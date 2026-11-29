@@ -18786,6 +18786,36 @@ function preflightDoctorLines(report) {
   return lines;
 }
 
+// src/cli/session-catalog-doctor.ts
+var END_MARKER_FILENAME = "review-ended.json";
+function sessionRows(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((row) => row !== null && typeof row === "object" && typeof row.sessionId === "string");
+}
+function sessionCatalogDoctorLines(catalog) {
+  const data = catalog ?? {};
+  const sessions = sessionRows(data.sessions);
+  const lines = [{
+    mark: "ok",
+    text: `Active sessions: ${sessions.length}`,
+    details: sessions.map((s) => `- ${s.sessionId} (${s.artifactCount ?? "?"} artifacts, ${s.title ?? s.sessionId})`)
+  }];
+  for (const s of sessionRows(data.unverifiedSessions)) {
+    const marker = `.deeppairing/sessions/${s.sessionId}/${END_MARKER_FILENAME}`;
+    lines.push({
+      mark: "warn",
+      text: `Standalone review ${s.sessionId}: its End marker can't be read`,
+      details: [
+        `${marker} exists but can't be read or verified, so deepPairing treats this review as closed and refuses every write to it.`,
+        "Its history is still readable: open it from the companion's session bar (read-only).",
+        `To keep it ended: restore ${END_MARKER_FILENAME} from a backup.`,
+        `To reopen it: move the damaged file aside, e.g. mv ${marker} ${marker}.damaged \u2014 with no marker the review reads as open and accepts writes again; End it again when you are done.`
+      ]
+    });
+  }
+  return lines;
+}
+
 // src/cli/doctor.ts
 function green(text) {
   return `\x1B[32m${text}\x1B[0m`;
@@ -19005,14 +19035,15 @@ async function doctor(cwd, opts = {}) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2e3);
-      const res = await fetch(`http://localhost:${port}/api/active-sessions`, { signal: controller.signal });
+      const res = await fetch(`http://localhost:${port}/api/active-sessions`, {
+        signal: controller.signal,
+        headers: daemonAuthHeaders(cwd)
+      });
       clearTimeout(timer);
       if (res.ok) {
-        const data = await res.json();
-        const list = data.sessions ?? [];
-        console.log(`  ${green("\u2713")} Active sessions: ${list.length}`);
-        for (const s of list) {
-          console.log(`    ${dim("-")} ${s.sessionId} ${dim(`(${s.artifactCount} artifacts, ${s.title})`)}`);
+        for (const line of sessionCatalogDoctorLines(await res.json())) {
+          console.log(`  ${line.mark === "ok" ? green("\u2713") : yellow("!")} ${line.text}`);
+          for (const d of line.details) console.log(`    ${dim(d)}`);
         }
       }
     } catch {
