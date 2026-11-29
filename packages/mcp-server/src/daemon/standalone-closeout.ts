@@ -207,6 +207,15 @@ export class StandaloneCloseout {
     return { state: this.entries.get(sessionId)?.close ? "closing" : "open" };
   }
 
+  /** Only a verifiably open standalone review can repair files during a read. */
+  readOptions(sessionId: string): { readOnly: true } | undefined {
+    if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) return;
+    try {
+      if (this.state(sessionId).state === "open") return;
+    } catch { /* A read may still serve its snapshot without repairs. */ }
+    return { readOnly: true };
+  }
+
   /** Release in a finally block after the operation settles, even on abort. */
   admitWrite(sessionId: string): (() => void) | undefined {
     if (this.state(sessionId).state !== "open") return;

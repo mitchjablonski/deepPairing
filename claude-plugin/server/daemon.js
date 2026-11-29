@@ -30449,21 +30449,21 @@ var FileStore = class _FileStore {
   static salvageArray = salvageArray;
   static salvageRecord = salvageRecord;
   /** Load a JSON file with graceful error handling and best-effort backup. */
-  loadJsonFile(filePath, fallback) {
+  loadJsonFile(filePath, fallback, options) {
     let bytes2;
     try {
       if (!fs18.existsSync(filePath)) {
         return fallback;
       }
       bytes2 = fs18.readFileSync(filePath, "utf-8");
-      this.observedRecordFiles.add(path17.basename(filePath));
+      if (!options?.readOnly) this.observedRecordFiles.add(path17.basename(filePath));
       return JSON.parse(bytes2);
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
         return fallback;
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
-      if (this.snapshotOnly) return fallback;
+      if (this.snapshotOnly || options?.readOnly) return fallback;
       try {
         fs18.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes2 !== void 0) this.backedUpCorruption[filePath] = bytes2;
@@ -32149,8 +32149,8 @@ var FileStore = class _FileStore {
    * Reads `globalLedgerPublish` from preferences.json. Set via the
    * one-time `init` prompt (or `node packages/mcp-server/dist/cli/init.js philosophy publish on/off`).
    */
-  globalLedgerPublishEnabled() {
-    return this.readPreferences().globalLedgerPublish === true;
+  globalLedgerPublishEnabled(options) {
+    return this.readPreferences(options).globalLedgerPublish === true;
   }
   /**
    * III8 — flip the per-project publish opt-in. Used by the `init`
@@ -32165,8 +32165,8 @@ var FileStore = class _FileStore {
       return true;
     });
   }
-  getGlobalLedgerPublish() {
-    return this.globalLedgerPublishEnabled();
+  getGlobalLedgerPublish(options) {
+    return this.globalLedgerPublishEnabled(options);
   }
   recordRejectedApproach(params) {
     const { description, reason, sourceArtifactId, concept } = params;
@@ -32460,8 +32460,8 @@ var FileStore = class _FileStore {
    * Get session memory context for the agent.
    * Returns rejected approaches and approved patterns from previous sessions.
    */
-  getSessionMemory() {
-    const prefs = this.readPreferences();
+  getSessionMemory(options) {
+    const prefs = this.readPreferences(options);
     return {
       rejectedApproaches: this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []),
       approvedPatterns: prefs.approvedPatterns ?? []
@@ -32473,10 +32473,10 @@ var FileStore = class _FileStore {
   getTeamPreferences() {
     return this.teamPreferences;
   }
-  readPreferences() {
+  readPreferences(options) {
     if (this.demoPreferences) return this.demoPreferences;
     const prefsPath = path17.join(this.basePath, "preferences.json");
-    return _FileStore.salvageRecord("preferences.json", this.loadJsonFile(prefsPath, {}), {});
+    return _FileStore.salvageRecord("preferences.json", this.loadJsonFile(prefsPath, {}, options), {});
   }
   /**
    * #408 — the ONLY way to change project preferences.json. The read, the
@@ -32897,10 +32897,10 @@ var FileStore = class _FileStore {
     writeJsonAtomic(this.preflightTracesPath(), map2);
     _FileStore.invalidateLedgerDigestCache(this.projectRoot);
   }
-  getPreflightTrace(artifactId) {
+  getPreflightTrace(artifactId, options) {
     const map2 = _FileStore.salvageRecord(
       "preflight-traces.json",
-      this.loadJsonFile(this.preflightTracesPath(), {}),
+      this.loadJsonFile(this.preflightTracesPath(), {}, options),
       {}
     );
     return map2[artifactId] ?? null;
@@ -33051,7 +33051,7 @@ var FileStore = class _FileStore {
       throw error51;
     }
   }
-  getFullState() {
+  getFullState(options) {
     this.assertAuthorizationReadable();
     return {
       sessionId: this.sessionId,
@@ -33086,8 +33086,8 @@ var FileStore = class _FileStore {
       // the companion UI can SHOW it (and the first-reject card can decide
       // whether to offer the enable). Reads from the global ledger are always
       // on; this flag gates WRITES only.
-      globalLedgerPublish: this.globalLedgerPublishEnabled(),
-      sessionMemory: this.getSessionMemory(),
+      globalLedgerPublish: this.globalLedgerPublishEnabled(options),
+      sessionMemory: this.getSessionMemory(options),
       engagementMetrics: this.getEngagementMetrics()
     };
   }
@@ -42114,6 +42114,15 @@ var StandaloneCloseout = class {
     if (marker) return { state: "ended", endedAt: marker.endedAt };
     return { state: this.entries.get(sessionId)?.close ? "closing" : "open" };
   }
+  /** Only a verifiably open standalone review can repair files during a read. */
+  readOptions(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) return;
+    try {
+      if (this.state(sessionId).state === "open") return;
+    } catch {
+    }
+    return { readOnly: true };
+  }
   /** Release in a finally block after the operation settles, even on abort. */
   admitWrite(sessionId) {
     if (this.state(sessionId).state !== "open") return;
@@ -42397,7 +42406,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   app.get("/api/state", async (c) => {
     const store = getStore(getSessionId(c));
     if (!store) return c.json(EMPTY_STATE);
-    return c.json(await store.getFullState());
+    return c.json(await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId())));
   });
   app.get("/api/requests", async (c) => {
     const store = getStore(getSessionId(c));
@@ -42815,7 +42824,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!store) return c.json({ trace: null });
     const artifactId = c.req.param("artifactId");
     if (!store.getPreflightTrace) return c.json({ trace: null });
-    const trace = await store.getPreflightTrace(artifactId);
+    const trace = await store.getPreflightTrace(artifactId, standaloneCloseout?.readOptions(store.getSessionId()));
     return c.json({ trace: trace ?? null });
   });
   app.get("/api/philosophy", async (c) => {
@@ -43179,7 +43188,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const store = getStore(getSessionId(c));
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const format = c.req.query("format") ?? "full";
-    const state = await store.getFullState();
+    const state = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
     const markdown = formatSessionMarkdown(state, format);
     return c.text(markdown, 200, { "Content-Type": "text/markdown; charset=utf-8" });
   });
@@ -43188,11 +43197,13 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const includeCodeParam = c.req.query("includeCode");
     const includeCode = includeCodeParam !== "0" && includeCodeParam !== "false";
-    const state = await store.getFullState();
+    const sessionId = store.getSessionId();
+    const state = await store.getFullState(standaloneCloseout?.readOptions(sessionId));
     const generatedAt = (/* @__PURE__ */ new Date()).toISOString();
     const secretMatches = scanExportForSecrets(state);
     const html = await assembleSessionHtml(state, {
-      store,
+      // End can commit between the state read and the per-artifact trace reads.
+      store: { getPreflightTrace: (id) => store.getPreflightTrace?.(id, standaloneCloseout?.readOptions(sessionId)) },
       includeCode,
       projectRoot: projectRoot2 ?? void 0,
       version: SERVER_VERSION,
@@ -43218,46 +43229,49 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!bodyVal.ok) return bodyVal.res;
     const parsed = PreferenceBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    if (parsed.data.autonomyLevel) {
-      await store.setAutonomyLevel(parsed.data.autonomyLevel);
-      broadcast({ type: "preference_changed", autonomyLevel: parsed.data.autonomyLevel }, sid);
-    }
-    if (parsed.data.detailDensity) {
-      await store.setDetailDensity(parsed.data.detailDensity);
-      broadcast({ type: "preference_changed", detailDensity: parsed.data.detailDensity }, sid);
-    }
-    if (parsed.data.persona && store.setPersona) {
-      await store.setPersona(parsed.data.persona);
-      broadcast({ type: "preference_changed", persona: parsed.data.persona }, sid);
-    }
-    if (parsed.data.globalLedgerPublish !== void 0) {
-      if (sid?.startsWith("demo_")) {
-        return c.json(
-          {
-            error: "publish_toggle_unsupported",
-            code: ERROR_CODES.publish_toggle_unsupported,
-            message: "This is a demo session \u2014 it never writes to your real project or your cross-project ledger. Open a real session to turn cross-project memory on."
-          },
-          409
+    const applyPreferences = async () => {
+      if (parsed.data.autonomyLevel) {
+        await store.setAutonomyLevel(parsed.data.autonomyLevel);
+        broadcast({ type: "preference_changed", autonomyLevel: parsed.data.autonomyLevel }, sid);
+      }
+      if (parsed.data.detailDensity) {
+        await store.setDetailDensity(parsed.data.detailDensity);
+        broadcast({ type: "preference_changed", detailDensity: parsed.data.detailDensity }, sid);
+      }
+      if (parsed.data.persona && store.setPersona) {
+        await store.setPersona(parsed.data.persona);
+        broadcast({ type: "preference_changed", persona: parsed.data.persona }, sid);
+      }
+      if (parsed.data.globalLedgerPublish !== void 0) {
+        if (sid?.startsWith("demo_")) {
+          return c.json(
+            {
+              error: "publish_toggle_unsupported",
+              code: ERROR_CODES.publish_toggle_unsupported,
+              message: "This is a demo session \u2014 it never writes to your real project or your cross-project ledger. Open a real session to turn cross-project memory on."
+            },
+            409
+          );
+        }
+        if (!store.setGlobalLedgerPublish) {
+          return c.json(
+            {
+              error: "publish_toggle_unsupported",
+              code: ERROR_CODES.publish_toggle_unsupported,
+              message: "This session's store has no project preferences file to write."
+            },
+            409
+          );
+        }
+        await store.setGlobalLedgerPublish(parsed.data.globalLedgerPublish);
+        broadcast(
+          { type: "preference_changed", globalLedgerPublish: parsed.data.globalLedgerPublish },
+          sid
         );
       }
-      if (!store.setGlobalLedgerPublish) {
-        return c.json(
-          {
-            error: "publish_toggle_unsupported",
-            code: ERROR_CODES.publish_toggle_unsupported,
-            message: "This session's store has no project preferences file to write."
-          },
-          409
-        );
-      }
-      await store.setGlobalLedgerPublish(parsed.data.globalLedgerPublish);
-      broadcast(
-        { type: "preference_changed", globalLedgerPublish: parsed.data.globalLedgerPublish },
-        sid
-      );
-    }
-    return c.json({ status: "updated" });
+      return c.json({ status: "updated" });
+    };
+    return parsed.data.persona && store.setPersona ? withReviewWrite(c, store, sid, applyPreferences) : applyPreferences();
   });
   app.get("/api/files", (c) => {
     if (authToken) {
@@ -44160,7 +44174,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (c.res.status >= 400 || handledStandaloneActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page)$/.test(c.req.path)) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
-    const store = c.req.method === "GET" || c.req.method === "HEAD" ? sessions.get(sid) : void 0;
+    const store = sessions.get(sid);
     if (store) {
       try {
         const review = standaloneStateForStore(store);
@@ -44209,7 +44223,9 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     }
   }
   function withSessionWrite(c, store, run) {
-    const sessionId = store.getSessionId();
+    return withSessionIdWrite(c, store.getSessionId(), run);
+  }
+  function withSessionIdWrite(c, sessionId, run) {
     if (!standaloneCloseout || !daemonProjectRoot || !isStandaloneSessionForProject(sessionId, daemonProjectRoot)) return run();
     return withStandaloneWrite(c, sessionId, run);
   }
@@ -44580,32 +44596,38 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { title } = parsed.body;
-    const meta3 = sessionMeta.get(sessionId);
-    if (meta3) meta3.title = title;
-    broadcast(sessionId, { type: "session_renamed", sessionId, title });
-    return c.json({ status: "renamed" });
+    return withSessionIdWrite(c, sessionId, () => {
+      const meta3 = sessionMeta.get(sessionId);
+      if (meta3) meta3.title = title;
+      broadcast(sessionId, { type: "session_renamed", sessionId, title });
+      return c.json({ status: "renamed" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/unregister", async (c) => {
     const sessionId = c.req.param("sessionId");
-    const store = sessions.get(sessionId);
-    if (store) store.forceFlush();
-    const stillLive = stanceExceptions ? stanceExceptions.unregister(sessionId, c.req.header(REGISTRATION_HEADER)) : false;
-    if (!stillLive) {
-      activeSessions?.delete(sessionId);
-      try {
-        onSessionLifecycle?.(sessionId, "unregistered");
-      } catch {
+    return withSessionIdWrite(c, sessionId, () => {
+      const store = sessions.get(sessionId);
+      if (store) store.forceFlush();
+      const stillLive = stanceExceptions ? stanceExceptions.unregister(sessionId, c.req.header(REGISTRATION_HEADER)) : false;
+      if (!stillLive) {
+        activeSessions?.delete(sessionId);
+        try {
+          onSessionLifecycle?.(sessionId, "unregistered");
+        } catch {
+        }
       }
-    }
-    return c.json({ status: "unregistered" });
+      return c.json({ status: "unregistered" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/recovered", async (c) => {
     const sessionId = c.req.param("sessionId");
     const r = requireStore(c, sessionId);
     if (!r.ok) return r.response;
-    log2(`[recovered] sid=${sessionId} \u2014 wrapper auto-re-registered after a 404`);
-    broadcast(sessionId, { type: "daemon_resumed", sessionId });
-    return c.json({ status: "broadcast" });
+    return withSessionWrite(c, r.store, () => {
+      log2(`[recovered] sid=${sessionId} \u2014 wrapper auto-re-registered after a 404`);
+      broadcast(sessionId, { type: "daemon_resumed", sessionId });
+      return c.json({ status: "broadcast" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/artifacts", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -44841,41 +44863,45 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, PostedReviewBody);
     if (!parsed.ok) return parsed.res;
-    r.store.recordPostedReview(parsed.data);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPostedReview(parsed.data);
+      return c.json({ status: "recorded" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/review-post-operations", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, ReviewPostOperationBody);
     if (!parsed.ok) return parsed.res;
-    const body = parsed.data;
-    const journal = r.store.reviewPosts;
-    try {
-      switch (body.action) {
-        case "reserve":
-          return c.json(journal.reserve(body.identity, body.repost));
-        case "sending":
-          journal.markSending(body.lease, body.identity);
-          break;
-        case "failed":
-          journal.failBeforeSending(body.lease);
-          break;
-        case "unsent":
-          journal.releaseUnsent(body.lease);
-          break;
-        case "unknown":
-          journal.markUnknown(body.lease);
-          break;
-        case "succeeded":
-          journal.succeed(body.lease, body.result);
-          break;
+    return withSessionWrite(c, r.store, () => {
+      const body = parsed.data;
+      const journal = r.store.reviewPosts;
+      try {
+        switch (body.action) {
+          case "reserve":
+            return c.json(journal.reserve(body.identity, body.repost));
+          case "sending":
+            journal.markSending(body.lease, body.identity);
+            break;
+          case "failed":
+            journal.failBeforeSending(body.lease);
+            break;
+          case "unsent":
+            journal.releaseUnsent(body.lease);
+            break;
+          case "unknown":
+            journal.markUnknown(body.lease);
+            break;
+          case "succeeded":
+            journal.succeed(body.lease, body.result);
+            break;
+        }
+        return c.json({ status: "recorded" });
+      } catch (err) {
+        if (!(err instanceof ReviewPostJournalError)) throw err;
+        return c.json({ error: err.message, code: ERROR_CODES.review_post_conflict, reason: err.reason }, 409);
       }
-      return c.json({ status: "recorded" });
-    } catch (err) {
-      if (!(err instanceof ReviewPostJournalError)) throw err;
-      return c.json({ error: err.message, code: ERROR_CODES.review_post_conflict, reason: err.reason }, 409);
-    }
+    });
   });
   app.post("/api/internal/sessions/:sessionId/comments", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -44990,25 +45016,27 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
     const body = await c.req.json().catch(() => null);
-    if (daemonProjectRoot && body?.kind === "preflight_block") {
-      try {
-        recordMetricEvent(daemonProjectRoot, {
-          kind: "preflight_block",
-          source: body.source === "team" ? "team" : "session"
-        });
-      } catch {
+    return withSessionWrite(c, r.store, () => {
+      if (daemonProjectRoot && body?.kind === "preflight_block") {
+        try {
+          recordMetricEvent(daemonProjectRoot, {
+            kind: "preflight_block",
+            source: body.source === "team" ? "team" : "session"
+          });
+        } catch {
+        }
       }
-    }
-    if (daemonProjectRoot && body?.kind === "preflight_near_miss") {
-      try {
-        recordMetricEvent(daemonProjectRoot, {
-          kind: "preflight_near_miss",
-          source: body.source === "team" ? "team" : "session"
-        });
-      } catch {
+      if (daemonProjectRoot && body?.kind === "preflight_near_miss") {
+        try {
+          recordMetricEvent(daemonProjectRoot, {
+            kind: "preflight_near_miss",
+            source: body.source === "team" ? "team" : "session"
+          });
+        } catch {
+        }
       }
-    }
-    return c.json({ ok: true });
+      return c.json({ ok: true });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/preflight-block", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -45018,8 +45046,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (!body || body.type !== "preflight_blocked") {
       return c.json({ ok: false, reason: "not_a_preflight_block" }, 400);
     }
-    broadcast(sessionId, stanceExceptions ? stanceExceptions.prepareBlockEvent(sessionId, c.req.header(REGISTRATION_HEADER), body) : body);
-    return c.json({ ok: true });
+    return withSessionWrite(c, r.store, () => {
+      broadcast(sessionId, stanceExceptions ? stanceExceptions.prepareBlockEvent(sessionId, c.req.header(REGISTRATION_HEADER), body) : body);
+      return c.json({ ok: true });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/stance-exceptions", (c) => {
     const sessionId = c.req.param("sessionId");
@@ -45169,8 +45199,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { artifactId } = parsed.body;
-    r.store.recordPlanReview(artifactId);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPlanReview(artifactId);
+      return c.json({ status: "recorded" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/plan-reviews/:artifactId/resolve", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45178,8 +45210,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { verdict, feedback } = parsed.body;
-    r.store.resolvePlanReview(c.req.param("artifactId"), verdict, feedback);
-    return c.json({ status: "resolved" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.resolvePlanReview(c.req.param("artifactId"), verdict, feedback);
+      return c.json({ status: "resolved" });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/plan-reviews/pending", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45203,7 +45237,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   app.get("/api/internal/sessions/:sessionId/state", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getFullState());
+    return c.json(r.store.getFullState(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
   app.get("/api/internal/sessions/:sessionId/review-post-state", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45218,13 +45252,15 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   app.post("/api/internal/sessions/:sessionId/flush", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    r.store.forceFlush();
-    return c.json({ status: "flushed" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.forceFlush();
+      return c.json({ status: "flushed" });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/memory", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getSessionMemory());
+    return c.json(r.store.getSessionMemory(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
   app.post("/api/internal/sessions/:sessionId/memory/rejected", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45236,14 +45272,16 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       const message = err instanceof external_exports.ZodError ? err.issues[0]?.message ?? "invalid body" : "invalid JSON";
       return c.json({ error: message, code: ERROR_CODES.validation_error }, 400);
     }
-    r.store.recordRejectedApproach(parsed);
-    if (daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
-      try {
-        recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
-      } catch {
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordRejectedApproach(parsed);
+      if (daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
+        try {
+          recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
+        } catch {
+        }
       }
-    }
-    return c.json({ status: "recorded" });
+      return c.json({ status: "recorded" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/memory/stance", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45255,14 +45293,16 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       const message = err instanceof external_exports.ZodError ? err.issues[0]?.message ?? "invalid body" : "invalid JSON";
       return c.json({ error: message, code: ERROR_CODES.validation_error }, 400);
     }
-    const result = r.store.addStance(parsed);
-    if ((result.status === "recorded" || result.status === "reason_added" || result.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
-      try {
-        recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
-      } catch {
+    return withSessionWrite(c, r.store, () => {
+      const result = r.store.addStance(parsed);
+      if ((result.status === "recorded" || result.status === "reason_added" || result.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
+        try {
+          recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
+        } catch {
+        }
       }
-    }
-    return c.json(result);
+      return c.json(result);
+    });
   });
   app.post("/api/internal/sessions/:sessionId/decisions/:decisionId/ledger", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -45324,7 +45364,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   app.get("/api/internal/sessions/:sessionId/memory/global-publish", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const enabled = r.store.getGlobalLedgerPublish?.() ?? false;
+    const enabled = r.store.getGlobalLedgerPublish?.(standaloneCloseout?.readOptions(r.store.getSessionId())) ?? false;
     return c.json({ enabled });
   });
   app.post("/api/internal/sessions/:sessionId/preflight-traces/:artifactId", async (c) => {
@@ -45333,13 +45373,15 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { trace } = parsed.body;
-    r.store.recordPreflightTrace?.(c.req.param("artifactId"), trace);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPreflightTrace?.(c.req.param("artifactId"), trace);
+      return c.json({ status: "recorded" });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/preflight-traces/:artifactId", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId")) ?? null;
+    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId"), standaloneCloseout?.readOptions(r.store.getSessionId())) ?? null;
     return c.json({ trace });
   });
   app.get("/api/internal/sessions/:sessionId/guardrails", async (c) => {
@@ -45390,8 +45432,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, PersonaPostBody);
     if (!parsed.ok) return parsed.res;
-    r.store.setPersona?.(parsed.data.persona);
-    return c.json({ status: "updated" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.setPersona?.(parsed.data.persona);
+      return c.json({ status: "updated" });
+    });
   });
   app.get("/api/internal/sessions", (c) => {
     const list2 = Array.from(sessions.entries()).flatMap(([id, store]) => {
@@ -46787,7 +46831,7 @@ function createDaemon(deps) {
       const out = [];
       for (const [sessionId, store] of sessions.entries()) {
         try {
-          const state = store.getFullState();
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
           out.push({ sessionId, decisions: state.decisions, artifacts: state.artifacts });
         } catch (err) {
           log2(`[decisions] live snapshot failed for ${sessionId}, using disk: ${err}`);
@@ -46986,6 +47030,7 @@ function createDaemon(deps) {
     }
     for (const [sessionId, store] of sessions) {
       try {
+        if (endedStandalone(store)) continue;
         store.forceFlush();
       } catch (error51) {
         log2(`[cleanup] failed to flush session ${sessionId}: ${errorMessage(error51)}`);
@@ -47106,7 +47151,7 @@ function createDaemon(deps) {
       const store = sessions.get(sessionId);
       if (store) {
         try {
-          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(), projectRoot: projectRoot2, projectHash: daemonProjectHash, daemonStartedAt: startedAt2 }));
+          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(standaloneCloseout.readOptions(sessionId)), projectRoot: projectRoot2, projectHash: daemonProjectHash, daemonStartedAt: startedAt2 }));
         } catch (error51) {
           const knownConflict = isSessionReviewConflictError(error51);
           log2(knownConflict ? `[ws] initial snapshot refused: session review conflict (session=${sessionId}): ${errorMessage(error51)}` : `[ws] initial snapshot failed (session=${sessionId}): ${errorMessage(error51)}`);
