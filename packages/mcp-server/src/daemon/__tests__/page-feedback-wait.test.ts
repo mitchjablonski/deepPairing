@@ -78,6 +78,41 @@ describe("passive page feedback wait", () => {
     expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "timed_out", companionSeen: true } });
   });
 
+  it("keeps the earlier disconnect cutoff when a delayed wake resumes after both deadlines", async () => {
+    const presence = new Presence();
+    presence.set(true);
+    const wait = begin(presence);
+    presence.set(false);
+    const now = vi.spyOn(performance, "now").mockReturnValue(40_000);
+    try {
+      expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "companion_disconnected", companionSeen: true } });
+    } finally { now.mockRestore(); }
+  });
+
+  it.each([7_000, 40_000])("a reconnect observed at %sms cannot cancel an already-expired disconnect grace", async (resumedAt) => {
+    const presence = new Presence();
+    presence.set(true);
+    const wait = begin(presence);
+    presence.set(false);
+    const now = vi.spyOn(performance, "now").mockReturnValue(resumedAt);
+    try {
+      presence.set(true);
+      expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "companion_disconnected", companionSeen: true } });
+    } finally { now.mockRestore(); }
+  });
+
+  it("a late reconnect preserves an earlier outer deadline rather than changing its winner", async () => {
+    const presence = new Presence();
+    presence.set(true);
+    const wait = begin(presence, 3_000);
+    presence.set(false);
+    const now = vi.spyOn(performance, "now").mockReturnValue(7_000);
+    try {
+      presence.set(true);
+      expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "timed_out", companionSeen: true } });
+    } finally { now.mockRestore(); }
+  });
+
   it("End wakes and wins even when unread feedback and the timeout are also ready", async () => {
     let ended = false;
     const wait = begin(undefined, 30_000, () => ended);
@@ -97,14 +132,14 @@ describe("passive page feedback wait", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("a human answer to an agent ask wakes without acknowledging either message", async () => {
+  it("a human answer to an agent ask wakes without changing either message's acknowledgement", async () => {
     store.addComment({ id: "ask", artifactId: "page", author: "agent", content: "Why?", intent: "question" });
     expect(hasPageFeedback(store, "page")).toBe(false);
     const wait = begin();
     store.addComment({ id: "answer", artifactId: "page", author: "human", content: "Because", parentCommentId: "ask" });
     expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "feedback_available", notes: [expect.objectContaining({ id: "answer" })] } });
     expect(store.getComment("answer")?.acknowledged).toBeFalsy();
-    expect(store.getComment("ask")?.acknowledged).toBeFalsy();
+    expect(store.getComment("ask")?.acknowledged).toBe(true);
   });
 
   it("human Resolve and Reopen remain passive unread feedback", () => {
@@ -125,6 +160,7 @@ describe("passive page feedback wait", () => {
     expect(hasPageFeedback(store, "sibling")).toBe(false);
     const status = reason === "ui_approve_button" ? "approved" : reason === "ui_revise_button" ? "revised" : "rejected";
     store.updateArtifactStatus("page", status, reason);
+    if (status === "approved") Object.assign(store.getArtifacts().find((a) => a.id === "page")!.statusHistory!.at(-1)!, { automatic: false });
     expect(hasPageFeedback(store, "page")).toBe(true);
   });
 
@@ -133,6 +169,45 @@ describe("passive page feedback wait", () => {
     const event = store.getArtifacts().find((a) => a.id === "page")!.statusHistory!.at(-1)!;
     Object.assign(event, { automatic: true });
     expect(hasPageFeedback(store, "page")).toBe(false);
+  });
+
+  it("uses only the latest verdict, without resurrecting an older manual approval", async () => {
+    store.updateArtifactStatus("page", "approved", "ui_approve_button");
+    Object.assign(store.getArtifacts().find((a) => a.id === "page")!.statusHistory!.at(-1)!, { automatic: false });
+    store.updateArtifactStatus("page", "approved", "ui_approve_button");
+    const event = store.getArtifacts().find((a) => a.id === "page")!.statusHistory!.at(-1)!;
+    Object.assign(event, { automatic: true });
+    expect(hasPageFeedback(store, "page")).toBe(false);
+    const wait = begin(undefined, 1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "timed_out" } });
+  });
+
+  it("includes a manual approval in waited payloads and preserves the immediate payload", async () => {
+    store.updateArtifactStatus("page", "approved", "ui_approve_button");
+    Object.assign(store.getArtifacts().find((a) => a.id === "page")!.statusHistory!.at(-1)!, { automatic: false });
+    expect(await begin().result).toMatchObject({ kind: "read", result: { waitStatus: "feedback_available", verdict: { status: "approved", at: expect.any(String) } } });
+    expect(readPageFeedback(store, "page")).not.toHaveProperty("verdict");
+  });
+
+  it("keeps an old approval visible without claiming unmarked history proves a manual click", async () => {
+    store.updateArtifactStatus("page", "approved", "ui_approve_button");
+    expect(hasPageFeedback(store, "page")).toBe(false);
+    const wait = begin(undefined, 1);
+    await vi.advanceTimersByTimeAsync(1);
+    const out = await wait.result;
+    expect(out).toMatchObject({ kind: "read", result: { waitStatus: "timed_out", artifact: { status: "approved" } } });
+    if (out.kind === "read") expect(out.result).not.toHaveProperty("verdict");
+  });
+
+  it("does not publish a bound verdict whose legitimate note is missing", async () => {
+    store.updateArtifactStatus("page", "revised", "ui_revise_button", { feedbackCommentId: "missing" });
+    expect(hasPageFeedback(store, "page")).toBe(false);
+    const wait = begin(undefined, 1);
+    await vi.advanceTimersByTimeAsync(1);
+    const out = await wait.result;
+    expect(out).toMatchObject({ kind: "read", result: { waitStatus: "timed_out" } });
+    if (out.kind === "read") expect(out.result).not.toHaveProperty("verdict");
   });
 
   it("counts omitted unread human feedback and reserves the complete wait envelope inside the cap", async () => {

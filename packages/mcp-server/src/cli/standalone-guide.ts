@@ -163,7 +163,10 @@ ${renderPageAuthoringGuide()}
   result also includes waitStatus: "feedback_available", "timed_out",
   "companion_disconnected", or "session_ended", and companionSeen (boolean).
   A timeout does not mean approval. Share the companionUrl before waiting;
-  companionSeen tells you whether the companion was observed for this session.
+  companionSeen tells you whether the companion was observed for this session
+  during the current wait, including when that wait began.
+  An older, unmarked approval stays visible in artifact.status. Only a
+  recorded human approval completes the wait as an approval verdict.
   Ctrl-C cancels the wait and exits 130. An incompatible daemon fails with
   an error; restart it with the current deepPairing version.
     -> {"sessionId","artifact":{"id","version","status"},"successor"?,
@@ -171,7 +174,8 @@ ${renderPageAuthoringGuide()}
         "notes":[...],"omittedNotes"}
   - verdict: present when the human's latest action on this version was
     Request changes (status "revised") or Reject (status "rejected"), with
-    "at". "reason" is their explanation, and "commentId" its id, when it can
+    "at". Wait results can also report an explicit human Approve (status
+    "approved"). "reason" is their explanation, and "commentId" its id, when it can
     be verified. If "reason" is missing, read notes for the human's words.
     "reasonTruncated" means only the start of a very long reason fit. Act on the reason before anything else: change the approach
     after a Reject, and address it before revising after Request changes.

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -25,7 +25,7 @@ async function stopProjectDaemon(projectRoot: string): Promise<void> {
 }
 
 test("standalone CLI resumes the exact session and reads browser feedback without consuming it", async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "dp-cli-review-")));
   const home = path.join(root, "home");
   const project = path.join(root, "project");
@@ -34,7 +34,8 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
   const manifest = JSON.parse(await fs.readFile(path.join(packageRoot, "package.json"), "utf8")) as {
     bin: { deeppairing: string };
   };
-  const entry = path.resolve(packageRoot, manifest.bin.deeppairing);
+  const installed = path.join(root, "installed", "node_modules", "@deeppairing", "mcp-server");
+  const entry = path.resolve(process.platform === "win32" ? packageRoot : installed, manifest.bin.deeppairing);
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOME: home, USERPROFILE: home, DEEPPAIRING_NO_OPEN: "1", CLAUDE_CONFIG_DIR: home,
   };
@@ -58,6 +59,19 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
   const sessionDirs = path.join(project, ".deeppairing", "sessions");
 
   try {
+    if (process.platform !== "win32") {
+      // Exercise the actual publication payload with CI's frozen dependencies.
+      // Pack locally on the runner, without publishing or fetching anything.
+      const { stdout } = await exec("npm", ["pack", "--offline", "--ignore-scripts", "--json", "--pack-destination", root], {
+        cwd: packageRoot, env, timeout: 20_000,
+      });
+      const [{ filename }] = JSON.parse(stdout) as [{ filename: string }];
+      await fs.mkdir(installed, { recursive: true });
+      await exec("tar", ["-xzf", path.join(root, path.basename(filename)), "--strip-components=1", "-C", installed], {
+        timeout: 15_000,
+      });
+      await fs.symlink(path.join(packageRoot, "node_modules"), path.join(installed, "node_modules"), "dir");
+    }
     const opened = await receipt("open");
     const url = new URL(opened.companionUrl);
     expect(url.searchParams.get("session")).toBe(opened.sessionId);
@@ -427,6 +441,103 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
       artifact: { id: mermaidPage.artifactId }, waitStatus: "timed_out", companionSeen: false,
     });
     await Promise.all([companionHydrated(), page.goto(beforeEnd.companionUrl)]);
+    // #757 — exercise the installed CLI's long wait against actual hydrated
+    // tabs. A test-only undici dispatch notification supplies a start barrier
+    // without adding a daemon diagnostic API or exposing credentials.
+    const preload = path.join(root, "wait-dispatch.mjs");
+    await fs.writeFile(preload, `import { channel } from 'node:diagnostics_channel';
+channel('undici:request:bodySent').subscribe(({ request }) => {
+  if (request.path.split('?')[0].endsWith('/read-page-feedback')) process.send?.({ waitingRequestDispatched: true });
+});
+`);
+    const children = new Set<ChildProcess>();
+    const startInstalledWait = async () => {
+      const child = spawn(process.execPath, ["--import", preload, entry, "read-page-feedback",
+        "--session-id", resumed.sessionId, "--artifact-id", mermaidPage.artifactId, "--wait-ms", "15000"], {
+        cwd: project, env: { ...env, DEEPPAIRING_PROJECT_ROOT: project }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+      });
+      children.add(child);
+      let stdout = "";
+      let stderr = "";
+      child.stdout!.on("data", (bytes) => { stdout += String(bytes); });
+      child.stderr!.on("data", (bytes) => { stderr += String(bytes); });
+      let settled = false;
+      const completed = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", (code, signal) => {
+          settled = true;
+          children.delete(child);
+          resolve({ code, signal, stdout, stderr });
+        });
+      });
+      const bound = setTimeout(() => child.kill("SIGKILL"), 20_000);
+      void completed.finally(() => clearTimeout(bound)).catch(() => {});
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("Installed page wait did not dispatch")), 10_000);
+        const done = () => { clearTimeout(timeout); resolve(); };
+        child.on("message", (message) => {
+          if ((message as { waitingRequestDispatched?: boolean })?.waitingRequestDispatched) done();
+        });
+        void completed.then(() => { clearTimeout(timeout); reject(new Error("Installed page wait exited before dispatch")); }, reject);
+      });
+      // A completed real daemon round-trip follows dispatch while exact tabs
+      // remain present; no wall-clock sleep guesses when the waiter starts.
+      expect(await waitPage(mermaidPage.artifactId, 100)).toMatchObject({ waitStatus: "timed_out", companionSeen: true });
+      return { child, completed, settled: () => settled };
+    };
+    const exactTab = await page.context().newPage();
+    const siblingTab = await page.context().newPage();
+    const hydrateTab = (tab: typeof page, target: SessionReceipt) => Promise.all([
+      tab.waitForResponse((response) => new URL(response.url()).pathname ===
+        `/api/companion-presence/${target.sessionId}/hydrated` && response.request().method() === "POST" && response.ok()),
+      tab.goto(target.companionUrl),
+    ]);
+    try {
+      const siblingReceipt = await receipt("resume", second.sessionId);
+      await hydrateTab(siblingTab, siblingReceipt);
+      await hydrateTab(exactTab, beforeEnd);
+      if (process.platform !== "win32") {
+        const interrupted = await startInstalledWait();
+        expect(interrupted.child.kill("SIGINT")).toBe(true);
+        expect(await interrupted.completed).toMatchObject({ code: 130, signal: null, stdout: "",
+          stderr: "deepPairing: Page feedback wait interrupted.\n" });
+      }
+
+      const disconnected = await startInstalledWait();
+      await page.goto("about:blank");
+      // One remaining exact tab keeps the wait alive; a sibling cannot take
+      // its place once that final exact tab leaves.
+      expect(await waitPage(mermaidPage.artifactId, 100)).toMatchObject({ waitStatus: "timed_out", companionSeen: true });
+      expect(disconnected.settled()).toBe(false);
+      await exactTab.goto("about:blank");
+      const lost = await disconnected.completed;
+      expect(lost).toMatchObject({ code: 0, signal: null, stderr: "" });
+      expect(JSON.parse(lost.stdout)).toMatchObject({ waitStatus: "companion_disconnected", companionSeen: true });
+
+      await hydrateTab(page, beforeEnd);
+      const reconnected = await startInstalledWait();
+      await page.goto("about:blank");
+      // Hydration within the grace interval cancels the old loss timer.
+      await hydrateTab(exactTab, beforeEnd);
+      // A bounded product wait runs past the old five-second grace. The
+      // original waiter must still be pending until real feedback arrives.
+      expect(await waitPage(mermaidPage.artifactId, 6_000)).toMatchObject({ waitStatus: "timed_out", companionSeen: true });
+      expect(reconnected.settled()).toBe(false);
+      const current = readDaemonInfo(project)!;
+      await new DaemonClient(current.port, resumed.sessionId, project, current.authToken!).addComment({
+        id: `cmt_reconnected_${randomUUID()}`, artifactId: mermaidPage.artifactId, author: "human", content: "Companion returned.",
+      });
+      const returned = await reconnected.completed;
+      expect(returned).toMatchObject({ code: 0, signal: null, stderr: "" });
+      expect(JSON.parse(returned.stdout)).toMatchObject({ waitStatus: "feedback_available", companionSeen: true });
+      await hydrateTab(page, beforeEnd);
+    } finally {
+      await Promise.all([...children].map((child) => new Promise<void>((resolve) => {
+        child.once("close", () => resolve());
+        child.kill("SIGKILL");
+      })));
+      await Promise.all([exactTab.close(), siblingTab.close()]);
+    }
     await page.getByRole("button", { name: "End review…", exact: true }).click();
     const endRequest = page.waitForResponse((response) =>
       new URL(response.url()).pathname === `/api/sessions/${resumed.sessionId}/end-review` && response.request().method() === "POST");

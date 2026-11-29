@@ -29,7 +29,11 @@ export async function waitForPageFeedback({ store, artifactId, deadline, signal,
     const current = presence?.snapshot(sessionId);
     if (current?.connected) {
       companionSeen = true;
-      disconnectedAt = undefined;
+      // A late callback cannot undo a cutoff which already expired while
+      // the event loop was busy. The earlier deadline still wins on resume.
+      if (disconnectedAt === undefined || performance.now() < disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS) {
+        disconnectedAt = undefined;
+      }
     } else if (companionSeen && disconnectedAt === undefined) {
       disconnectedAt = current?.disconnectedAt ?? performance.now();
     }
@@ -45,9 +49,10 @@ export async function waitForPageFeedback({ store, artifactId, deadline, signal,
       if (isEnded()) return { kind: "ended" as const, companionSeen };
       const now = performance.now();
       const available = hasPageFeedback(store, artifactId);
+      const lossDeadline = disconnectedAt === undefined ? undefined : disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS;
       const waitStatus = available ? "feedback_available" as const
-        : now >= deadline ? "timed_out" as const
-        : disconnectedAt !== undefined && now >= disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS
+        : now >= deadline && (lossDeadline === undefined || deadline <= lossDeadline) ? "timed_out" as const
+        : lossDeadline !== undefined && now >= lossDeadline
           ? "companion_disconnected" as const : undefined;
       // Reserve the largest wait envelope even while waiting. Availability
       // is independent of truncation: omitted unread comments still count.

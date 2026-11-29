@@ -1028,7 +1028,7 @@ export class FileStore implements IStore {
     artifactId: string,
     status: ArtifactStatus,
     reason: StatusTransitionReason = "unspecified",
-    options?: { feedbackCommentId?: string; automatic?: true },
+    options?: { feedbackCommentId?: string; automatic?: boolean },
   ): void {
     // #338 (F1) — refuse on a frozen writer before the verdict flip, the
     // checkpoint revoke, the metrics sample, and the feedback-waiter release.
@@ -1082,7 +1082,7 @@ export class FileStore implements IStore {
       ) && !this.comments.some((comment) => comment.id === feedbackCommentId) &&
         this.verdictFeedbackReservations(feedbackCommentId).length === 0;
       const event = { status, at: now, reason, ...(bindFeedback ? { feedbackCommentId } : {}),
-        ...(options?.automatic === true ? { automatic: true as const } : {}) };
+        ...(options?.automatic !== undefined ? { automatic: options.automatic } : {}) };
       history.push(event);
       art.statusHistory = history;
 

@@ -481,7 +481,7 @@ export interface IStore {
     artifactId: string,
     status: ArtifactStatus,
     reason?: StatusTransitionReason,
-    options?: { feedbackCommentId?: string; automatic?: true },
+    options?: { feedbackCommentId?: string; automatic?: boolean },
   ): MaybePromise<void>;
 
   /**

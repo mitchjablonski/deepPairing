@@ -106,8 +106,16 @@ export async function standaloneReadDecision(projectRoot: string, args: string[]
 }
 
 export async function standaloneReadPageFeedback(projectRoot: string, args: string[]) {
+  // parseArgs treats a separate negative string value as an ambiguous option.
+  // Let the wait-range validation handle both --wait-ms -1 and --wait-ms=-1.
+  const normalizedArgs = [...args];
+  for (let index = 0; index < normalizedArgs.length - 1; index++) {
+    if (normalizedArgs[index] === "--wait-ms" && /^-\d/.test(normalizedArgs[index + 1]!)) {
+      normalizedArgs.splice(index, 2, `--wait-ms=${normalizedArgs[index + 1]}`);
+    }
+  }
   const { values } = parseArgs({
-    args,
+    args: normalizedArgs,
     options: { "session-id": { type: "string" }, "artifact-id": { type: "string" }, "wait-ms": { type: "string" } },
   });
   const { "session-id": sessionId, "artifact-id": artifactId, "wait-ms": requestedWait } = values;
@@ -125,16 +133,26 @@ export async function standaloneReadPageFeedback(projectRoot: string, args: stri
     return client.readStandalonePageFeedback(projectRoot, artifactId, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
   }
   const cancellation = new AbortController();
-  const onInterrupt = () => cancellation.abort();
+  const interruptedError = () => Object.assign(new Error("Page feedback wait interrupted."), {
+    code: ERROR_CODES.standalone_page_wait_interrupted,
+  });
+  let rejectInterrupted!: (reason: Error) => void;
+  const interrupted = new Promise<never>((_resolve, reject) => { rejectInterrupted = reject; });
+  const onInterrupt = () => {
+    cancellation.abort();
+    rejectInterrupted(interruptedError());
+  };
   process.once("SIGINT", onInterrupt);
   try {
-    const { client } = await connectStandaloneSession(projectRoot, sessionId);
+    // Daemon discovery has no abort API. Stop awaiting it promptly; the losing
+    // connection promise stays observed and can never submit a feedback read.
+    const { client } = await Promise.race([connectStandaloneSession(projectRoot, sessionId), interrupted]);
     cancellation.signal.throwIfAborted();
     return await client.readStandalonePageFeedback(projectRoot, artifactId,
       AbortSignal.any([cancellation.signal, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS + waitMs)]), waitMs);
   } catch (err) {
     if (cancellation.signal.aborted) {
-      throw Object.assign(new Error("Page feedback wait interrupted."), { code: "standalone_page_wait_interrupted" });
+      throw interruptedError();
     }
     throw err;
   } finally {

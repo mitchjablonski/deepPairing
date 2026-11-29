@@ -121,6 +121,8 @@ export const ERROR_CODES = {
   review_post_conflict: "review_post_conflict",
   /** A standalone review request ID is already bound to different input. */
   standalone_operation_conflict: "standalone_operation_conflict",
+  /** The standalone page feedback wait was cancelled with Ctrl-C. */
+  standalone_page_wait_interrupted: "standalone_page_wait_interrupted",
   /** The standalone proposal matched a previously rejected approach. */
   rejected_approach_blocked: "rejected_approach_blocked",
   /** #680 slice 4 — "Rule this out" on a page spot: the anchored text can't

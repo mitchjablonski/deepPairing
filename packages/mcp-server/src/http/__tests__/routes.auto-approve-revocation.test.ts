@@ -44,8 +44,7 @@ describe("#521 — auto-approve commit re-check", () => {
     const auto = snapshot.artifacts.find((artifact) => artifact.id === "page_auto")!.statusHistory!.at(-1)!;
     const human = snapshot.artifacts.find((artifact) => artifact.id === "page_human")!.statusHistory!.at(-1)!;
     expect(auto).toMatchObject({ status: "approved", automatic: true });
-    expect(human).toMatchObject({ status: "approved" });
-    expect(human).not.toHaveProperty("automatic");
+    expect(human).toMatchObject({ status: "approved", automatic: false });
     // The additive provenance must not alter existing transition reasons.
     expect((auto as { reason?: string }).reason).toBe("ui_approve_button");
     expect((human as { reason?: string }).reason).toBe("ui_approve_button");

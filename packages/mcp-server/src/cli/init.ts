@@ -11,6 +11,7 @@
  */
 
 import fs from "node:fs";
+import { ERROR_CODES } from "../error-codes.js";
 import { doctor } from "./doctor.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1577,7 +1578,7 @@ ${helpInvocations}
     console.log(JSON.stringify(await read(cwd, args.slice(1))));
   } catch (err) {
     console.error(`deepPairing: ${errorMessage(err)}`);
-    process.exitCode = err instanceof Error && "code" in err && err.code === "standalone_page_wait_interrupted" ? 130 : 1;
+    process.exitCode = err instanceof Error && "code" in err && err.code === ERROR_CODES.standalone_page_wait_interrupted ? 130 : 1;
   }
 } else if (cmd === "guide") {
   // #681 — the standalone protocol, single-sourced in standalone-guide.ts.

@@ -5,6 +5,7 @@ import { ensureDaemon } from "../../daemon/lifecycle.js";
 import { createStandaloneSessionId } from "../../standalone-session-id.js";
 import { readSessionDirectories } from "../session-selection.js";
 import { standaloneReadPageFeedback } from "../standalone-session.js";
+import { ERROR_CODES } from "../../error-codes.js";
 
 vi.mock("../../daemon/lifecycle.js", () => ({ ensureDaemon: vi.fn() }));
 vi.mock("../session-selection.js", () => ({ readSessionDirectories: vi.fn() }));
@@ -26,6 +27,14 @@ describe("standalone page feedback wait CLI", () => {
     const read = setup();
     vi.mocked(ensureDaemon).mockClear();
     await expect(standaloneReadPageFeedback(root, [...args, "--wait-ms", wait])).rejects.toThrow("whole number from 1 to 30000");
+    expect(ensureDaemon).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("gives the same range error for --wait-ms=-1", async () => {
+    const read = setup();
+    vi.mocked(ensureDaemon).mockClear();
+    await expect(standaloneReadPageFeedback(root, [...args, "--wait-ms=-1"])).rejects.toThrow("whole number from 1 to 30000");
     expect(ensureDaemon).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
   });
@@ -57,8 +66,30 @@ describe("standalone page feedback wait CLI", () => {
         process.emit("SIGINT");
       });
     });
-    await expect(standaloneReadPageFeedback(root, [...args, "--wait-ms", "30000"])).rejects.toMatchObject({ code: "standalone_page_wait_interrupted" });
+    await expect(standaloneReadPageFeedback(root, [...args, "--wait-ms", "30000"])).rejects.toMatchObject({ code: ERROR_CODES.standalone_page_wait_interrupted });
     expect(requestSignal?.aborted).toBe(true);
+    expect(process.listenerCount("SIGINT")).toBe(listeners);
+  });
+
+  it.each(["resolve", "reject"] as const)("settles promptly on Ctrl-C during discovery and ignores a late %s", async (outcome) => {
+    const read = setup();
+    let finishConnection!: (value: Awaited<ReturnType<typeof ensureDaemon>>) => void;
+    let failConnection!: (reason: Error) => void;
+    vi.mocked(ensureDaemon).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finishConnection = resolve;
+      failConnection = reject;
+    }));
+    const listeners = process.listenerCount("SIGINT");
+    const pending = standaloneReadPageFeedback(root, [...args, "--wait-ms", "30000"]);
+    process.emit("SIGINT");
+    await expect(pending).rejects.toMatchObject({ code: ERROR_CODES.standalone_page_wait_interrupted });
+    expect(process.listenerCount("SIGINT")).toBe(listeners);
+    expect(read).not.toHaveBeenCalled();
+    if (outcome === "resolve") finishConnection({ port: 4881, authToken: "token" } as Awaited<ReturnType<typeof ensureDaemon>>);
+    else failConnection(new Error("late discovery failure"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(read).not.toHaveBeenCalled();
     expect(process.listenerCount("SIGINT")).toBe(listeners);
   });
 
