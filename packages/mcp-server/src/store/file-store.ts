@@ -2349,20 +2349,23 @@ export class FileStore implements IStore {
    * and unacked picks a pre-#711 daemon saved with no stamp (their
    * check_feedback write never ran). The standalone End closeout calls this after writers
    * drain and before its final flush and marker; a throw (busy preferences
-   * lock) fails that End attempt, retryably. Returns what was published.
+   * lock) fails that End attempt, retryably. Check the shared End budget before
+   * each owed pick, and announce completed writes even if a later one fails.
    */
-  reconcileDecisionLedgers(): Array<Extract<DecisionLedgerSettlement, { kind: "recorded" }>> {
+  reconcileDecisionLedgers(
+    checkDeadline: () => void,
+    onRecorded?: (recorded: Extract<DecisionLedgerSettlement, { kind: "recorded" }>) => void,
+  ): void {
     this.assertAuthorizationReadable();
-    const recorded: Array<Extract<DecisionLedgerSettlement, { kind: "recorded" }>> = [];
     for (const dec of this.decisions.values()) {
       if (!dec.response) continue;
       const legacyOwed = !dec.acknowledged && !dec.ledgerRecordedAt;
       if (!dec.ledgerPending && !legacyOwed) continue;
+      checkDeadline();
       const out = this.settleDecisionLedger(dec.decisionId);
       if (out.kind === "unsettled") throw new Error(`Decision ${dec.decisionId}'s choice is still settling; retry.`);
-      if (out.kind === "recorded") recorded.push(out);
+      if (out.kind === "recorded") onRecorded?.(out);
     }
-    return recorded;
   }
 
   /** #711 gate 1 — does decisions.json hold exactly this pick? Any read
