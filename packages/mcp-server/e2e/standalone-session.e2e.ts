@@ -1,12 +1,13 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { DaemonClient } from "../src/daemon/client.js";
 import { daemonAuthHeaders, evictDaemon, probeDaemonIdentity, readDaemonInfo, waitForPortRelease } from "../src/daemon/lifecycle.js";
+import { spawnDiagnosticProcess } from "./daemon-harness.js";
 import { expect, test } from "./test.js";
 
 const exec = promisify(execFile);
@@ -446,15 +447,19 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     // without adding a daemon diagnostic API or exposing credentials.
     const preload = path.join(root, "wait-dispatch.mjs");
     await fs.writeFile(preload, `import { channel } from 'node:diagnostics_channel';
+import { writeFileSync } from 'node:fs';
 channel('undici:request:bodySent').subscribe(({ request }) => {
-  if (request.path.split('?')[0].endsWith('/read-page-feedback')) process.send?.({ waitingRequestDispatched: true });
+  if (request.path.split('?')[0].endsWith('/read-page-feedback')) {
+    writeFileSync(process.env.DEEPPAIRING_E2E_WAIT_DISPATCH, '');
+  }
 });
 `);
     const children = new Set<ChildProcess>();
     const startInstalledWait = async () => {
-      const child = spawn(process.execPath, ["--import", preload, entry, "read-page-feedback",
+      const dispatched = path.join(root, `wait-dispatched-${randomUUID()}`);
+      const child = spawnDiagnosticProcess(process.execPath, ["--import", pathToFileURL(preload).href, entry, "read-page-feedback",
         "--session-id", resumed.sessionId, "--artifact-id", mermaidPage.artifactId, "--wait-ms", "15000"], {
-        cwd: project, env: { ...env, DEEPPAIRING_PROJECT_ROOT: project }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+        cwd: project, env: { ...env, DEEPPAIRING_PROJECT_ROOT: project, DEEPPAIRING_E2E_WAIT_DISPATCH: dispatched },
       });
       children.add(child);
       let stdout = "";
@@ -472,14 +477,9 @@ channel('undici:request:bodySent').subscribe(({ request }) => {
       });
       const bound = setTimeout(() => child.kill("SIGKILL"), 20_000);
       void completed.finally(() => clearTimeout(bound)).catch(() => {});
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Installed page wait did not dispatch")), 10_000);
-        const done = () => { clearTimeout(timeout); resolve(); };
-        child.on("message", (message) => {
-          if ((message as { waitingRequestDispatched?: boolean })?.waitingRequestDispatched) done();
-        });
-        void completed.then(() => { clearTimeout(timeout); reject(new Error("Installed page wait exited before dispatch")); }, reject);
-      });
+      await expect.poll(() => fs.access(dispatched).then(() => true, () => false), {
+        message: "Installed page wait dispatched", timeout: 10_000,
+      }).toBe(true);
       // A completed real daemon round-trip follows dispatch while exact tabs
       // remain present; no wall-clock sleep guesses when the waiter starts.
       expect(await waitPage(mermaidPage.artifactId, 100)).toMatchObject({ waitStatus: "timed_out", companionSeen: true });
