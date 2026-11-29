@@ -166,6 +166,21 @@ describe("deeppairing guide (#681)", () => {
     expect(guide).toMatch(/give the human the companionUrl and wait\s+for their review/);
   });
 
+  it("teaches that the human may end the review and that session_ended means stop (#711)", () => {
+    const flat = guide.replace(/\s+/g, " ");
+    expect(flat).toContain("The human can end the review from the companion (End review).");
+    expect(flat).toContain("It grants no approval, records no verdict and acknowledges no feedback");
+    expect(flat).toContain("including a wait already in progress");
+    expect(flat).toContain("A new present or revision is refused with the code session_ended");
+    expect(flat).toContain("While End is still settling the code is session_closing");
+    expect(flat).toContain("A same-UUID replay of a request that already completed still returns its receipt.");
+    expect(flat).toContain("When you see session_ended, stop: don't present again, don't keep polling");
+    expect(flat).toMatch(/"session_ended" or "session_closing": the human ended the review \(see 9\)/);
+    // The ending step stays inside the numbered protocol, before THE LOOP.
+    expect(guide.indexOf("9. WHEN THE HUMAN ENDS THE REVIEW")).toBeGreaterThan(guide.indexOf("8. REFUSALS"));
+    expect(guide.indexOf("9. WHEN THE HUMAN ENDS THE REVIEW")).toBeLessThan(guide.indexOf("THE LOOP"));
+  });
+
   it("names the clone CLI entry and never conflates it with the MCP server", () => {
     expect(guide).toContain("packages/mcp-server/dist/cli/init.js");
     expect(guide).toMatch(/dist\/standalone\.js\s+next to it is the MCP server, not this CLI/);

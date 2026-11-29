@@ -217,7 +217,7 @@ export interface Daemon {
   dispose: () => void;
   /** #680 slice 3 — the page file watch (exposed for tests and diagnostics). */
   pageWatcher: PageWatcher;
-  /** Internal coordinator. There is no End route yet. */
+  /** #711 — the End coordinator. The human action is POST /api/sessions/:sessionId/end-review (http/routes.ts). */
   standaloneCloseout: StandaloneCloseout;
 }
 
@@ -672,7 +672,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       const out: LiveDecisionSource[] = [];
       for (const [sessionId, store] of sessions.entries()) {
         try {
-          const state = store.getFullState();
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
           out.push({ sessionId, decisions: state.decisions, artifacts: state.artifacts });
         } catch (err) {
           log(`[decisions] live snapshot failed for ${sessionId}, using disk: ${err}`);
@@ -1032,9 +1032,11 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   function cleanup(): void {
     // #680 slice 3 — no file-watch record may land after the final flush.
     try { pageWatcher.dispose(); } catch {}
-    // Flush all sessions
+    // Flush acknowledged writes even if a closeout is still draining. This
+    // synchronous cleanup cannot interleave with the final marker commit.
     for (const [sessionId, store] of sessions) {
       try {
+        if (endedStandalone(store)) continue;
         store.forceFlush();
       } catch (error) {
         // One corrupt/conflicted session must not strand every later session
@@ -1256,7 +1258,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
         try {
           // AA4 — include projectHash so the browser can echo it in
           // X-Project-Hash and the per-session routes can verify.
-          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(), projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt }));
+          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(standaloneCloseout.readOptions(sessionId)), projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt }));
         } catch (error) {
           const knownConflict = isSessionReviewConflictError(error);
           log(knownConflict

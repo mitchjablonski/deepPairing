@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { SessionAnnotation, DecisionOption } from "@deeppairing/shared";
 import { buildTimeline, type TimelineEvent, type TimelineInput, annotationsByEventId } from "../lib/timeline";
-import { apiBase, apiGet, sessionHeaders } from "../lib/api";
+import { apiBase, apiGet, safeFetch, sessionHeaders } from "../lib/api";
 import { useToastStore } from "./toast";
 import { sessionVisits } from "../lib/session-visits";
 import {
@@ -77,8 +77,11 @@ interface ReplayState {
   play: () => void;
   pause: () => void;
   setSpeed: (s: 1 | 4 | 16) => void;
-  addAnnotation: (targetEventId: string, note: string, tags?: string[]) => Promise<void>;
-  removeAnnotation: (annotationId: string) => Promise<void>;
+  /** Resolves true once the daemon saved the note. A refusal (e.g. a 409
+   *  session_ended) toasts and resolves false, leaving local state as is. */
+  addAnnotation: (targetEventId: string, note: string, tags?: string[]) => Promise<boolean>;
+  /** Removes the note locally only after a 2xx; a refusal toasts and keeps it. */
+  removeAnnotation: (annotationId: string) => Promise<boolean>;
 }
 
 /**
@@ -342,36 +345,56 @@ export const useReplayStore = create<ReplayState>((set, get) => ({
     }
   },
 
+  // #711 — both mutations check the HTTP status (safeFetch throws on
+  // non-2xx): an ended review answers 409 session_ended, and a refused write
+  // must not look saved (or deleted) until the next reload.
   addAnnotation: async (targetEventId, note, tags) => {
-    const { sessionId, annotations } = get();
-    if (!sessionId) return;
+    const { sessionId } = get();
+    if (!sessionId) return false;
     try {
-      const res = await fetch(`${apiBase()}/api/sessions/${sessionId}/annotations`, {
+      const res = await safeFetch(`${apiBase()}/api/sessions/${sessionId}/annotations`, {
         method: "POST",
         headers: sessionHeaders(),
         body: JSON.stringify({ targetEventId, note, tags }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.annotation) {
-          set({ annotations: [...annotations, data.annotation] });
-        }
+      const data = await res.json().catch(() => null) as { annotation?: SessionAnnotation } | null;
+      if (data?.annotation && get().sessionId === sessionId) {
+        set({ annotations: [...get().annotations, data.annotation] });
       }
-    } catch {}
+      return true;
+    } catch (err) {
+      annotationRefused("Couldn't save the note", err);
+      return false;
+    }
   },
 
   removeAnnotation: async (annotationId) => {
-    const { sessionId, annotations } = get();
-    if (!sessionId) return;
+    const { sessionId } = get();
+    if (!sessionId) return false;
     try {
-      await fetch(`${apiBase()}/api/sessions/${sessionId}/annotations/${annotationId}`, {
+      await safeFetch(`${apiBase()}/api/sessions/${sessionId}/annotations/${annotationId}`, {
         method: "DELETE",
         headers: sessionHeaders(),
       });
-      set({ annotations: annotations.filter((a) => a.id !== annotationId) });
-    } catch {}
+      if (get().sessionId === sessionId) {
+        set({ annotations: get().annotations.filter((a) => a.id !== annotationId) });
+      }
+      return true;
+    } catch (err) {
+      annotationRefused("Couldn't delete the note", err);
+      return false;
+    }
   },
 }));
+
+function annotationRefused(title: string, err: unknown): void {
+  useToastStore.getState().push({
+    kind: "error",
+    title,
+    body: err instanceof Error ? err.message : "Try again.",
+    ttl: 8000,
+  });
+}
 
 /** Helper for consumers that want per-event annotations map. */
 export function useAnnotationsByEvent() {

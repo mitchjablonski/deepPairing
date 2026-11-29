@@ -64,6 +64,13 @@ export const ERROR_CODES = {
   session_ended: "session_ended",
   session_marker_invalid: "session_marker_invalid",
   session_save_pending: "session_save_pending",
+  /** #711 — End review named a session that is not a standalone review of
+   *  this project (a wrapper or demo session). 409, nothing written. */
+  session_not_standalone: "session_not_standalone",
+  /** #711 — End review did not complete (writes still settling, the closeout
+   *  deadline, or history End cannot reconcile). 503; the review stays open
+   *  and End can be retried. */
+  session_end_failed: "session_end_failed",
   /** F6 — decision resolve for a decision the bound session doesn't know. */
   decision_not_in_session: "decision_not_in_session",
   /** Context bank — a close-out aimed at a decision owned by ANOTHER project.

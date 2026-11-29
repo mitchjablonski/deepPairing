@@ -407,21 +407,21 @@ export class FileStore implements IStore {
   static salvageRecord = salvageRecord;
 
   /** Load a JSON file with graceful error handling and best-effort backup. */
-  private loadJsonFile<T>(filePath: string, fallback: T): T {
+  private loadJsonFile<T>(filePath: string, fallback: T, options?: { readOnly?: boolean }): T {
     let bytes: string | undefined;
     try {
       if (!fs.existsSync(filePath)) {
         return fallback;
       }
       bytes = fs.readFileSync(filePath, "utf-8");
-      this.observedRecordFiles.add(path.basename(filePath));
+      if (!options?.readOnly) this.observedRecordFiles.add(path.basename(filePath));
       return JSON.parse(bytes);
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
         return fallback;
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
-      if (this.snapshotOnly) return fallback;
+      if (this.snapshotOnly || options?.readOnly) return fallback;
       try {
         fs.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes !== undefined) this.backedUpCorruption[filePath] = bytes;
@@ -2657,8 +2657,8 @@ export class FileStore implements IStore {
    * Reads `globalLedgerPublish` from preferences.json. Set via the
    * one-time `init` prompt (or `node packages/mcp-server/dist/cli/init.js philosophy publish on/off`).
    */
-  private globalLedgerPublishEnabled(): boolean {
-    return this.readPreferences().globalLedgerPublish === true;
+  private globalLedgerPublishEnabled(options?: { readOnly?: boolean }): boolean {
+    return this.readPreferences(options).globalLedgerPublish === true;
   }
 
   /**
@@ -2675,8 +2675,8 @@ export class FileStore implements IStore {
     });
   }
 
-  getGlobalLedgerPublish(): boolean {
-    return this.globalLedgerPublishEnabled();
+  getGlobalLedgerPublish(options?: { readOnly?: boolean }): boolean {
+    return this.globalLedgerPublishEnabled(options);
   }
 
   recordRejectedApproach(params: {
@@ -3104,8 +3104,8 @@ export class FileStore implements IStore {
    * Get session memory context for the agent.
    * Returns rejected approaches and approved patterns from previous sessions.
    */
-  getSessionMemory(): { rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] } {
-    const prefs = this.readPreferences();
+  getSessionMemory(options?: { readOnly?: boolean }): { rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] } {
+    const prefs = this.readPreferences(options);
     return {
       rejectedApproaches: this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []),
       approvedPatterns: prefs.approvedPatterns ?? [],
@@ -3120,13 +3120,13 @@ export class FileStore implements IStore {
     return this.teamPreferences;
   }
 
-  private readPreferences(): Record<string, any> {
+  private readPreferences(options?: { readOnly?: boolean }): Record<string, any> {
     // Demo isolation — demo sessions read their own in-memory copy, never the
     // project's real preferences.json (whose rejectedApproaches feed the REAL
     // preflight, and whose globalLedgerPublish flag arms the global mirror).
     if (this.demoPreferences) return this.demoPreferences;
     const prefsPath = path.join(this.basePath, "preferences.json");
-    return FileStore.salvageRecord("preferences.json", this.loadJsonFile<unknown>(prefsPath, {}), {} as Record<string, any>);
+    return FileStore.salvageRecord("preferences.json", this.loadJsonFile<unknown>(prefsPath, {}, options), {} as Record<string, any>);
   }
 
   /**
@@ -3598,9 +3598,9 @@ export class FileStore implements IStore {
     FileStore.invalidateLedgerDigestCache(this.projectRoot);
   }
 
-  getPreflightTrace(artifactId: string): PreflightTrace | null {
+  getPreflightTrace(artifactId: string, options?: { readOnly?: boolean }): PreflightTrace | null {
     const map = FileStore.salvageRecord(
-      "preflight-traces.json", this.loadJsonFile<unknown>(this.preflightTracesPath(), {}), {} as Record<string, PreflightTrace>);
+      "preflight-traces.json", this.loadJsonFile<unknown>(this.preflightTracesPath(), {}, options), {} as Record<string, PreflightTrace>);
     return map[artifactId] ?? null;
   }
 
@@ -3776,7 +3776,7 @@ export class FileStore implements IStore {
     }
   }
 
-  getFullState() {
+  getFullState(options?: { readOnly?: boolean }) {
     this.assertAuthorizationReadable();
     return {
       sessionId: this.sessionId,
@@ -3808,8 +3808,8 @@ export class FileStore implements IStore {
       // the companion UI can SHOW it (and the first-reject card can decide
       // whether to offer the enable). Reads from the global ledger are always
       // on; this flag gates WRITES only.
-      globalLedgerPublish: this.globalLedgerPublishEnabled(),
-      sessionMemory: this.getSessionMemory(),
+      globalLedgerPublish: this.globalLedgerPublishEnabled(options),
+      sessionMemory: this.getSessionMemory(options),
       engagementMetrics: this.getEngagementMetrics(),
     };
   }
