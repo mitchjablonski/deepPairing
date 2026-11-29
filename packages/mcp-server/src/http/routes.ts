@@ -1998,6 +1998,50 @@ export function createHttpRoutes(
     });
   });
 
+  // #711 — the human "End review" action for one standalone review of this
+  // project. The path names the review (never the header/default store).
+  // Bearer + X-Project-Hash gated like every public mutation. Ending grants no
+  // approval, records no verdict and acknowledges no feedback: it only runs
+  // the closeout (drain, receipts, ledger reconcile, flush, marker), whose
+  // onEnded broadcasts `review_ended`. Idempotent: an ended review answers
+  // its recorded endedAt, and a click while closing joins the same close.
+  // A failed close leaves the review open for a retry. The public app has no
+  // agent-activity middleware, so End stamps no activity.
+  app.post("/api/sessions/:sessionId/end-review", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+      return c.json({ error: "Invalid session ID", code: ERROR_CODES.validation_error }, 400);
+    }
+    if (!standaloneCloseout || !projectRoot || !isStandaloneSessionForProject(sessionId, projectRoot)) {
+      return c.json({
+        error: "Only a standalone review of this project can be ended. Agent and demo sessions end when their agent exits.",
+        code: ERROR_CODES.session_not_standalone,
+      }, 409);
+    }
+    const missing = missingStandaloneSession(c, projectRoot, sessionId);
+    if (missing) return missing;
+    // A damaged marker throws the typed session_marker_invalid (onError → 409).
+    const state = standaloneCloseout.state(sessionId);
+    if (state.state === "ended") return c.json({ sessionId, endedAt: state.endedAt });
+    if (state.state !== "closing" && getStore(sessionId)?.getSessionId() !== sessionId) {
+      return c.json({
+        error: "This standalone review is not loaded. Resume it from its project before ending it.",
+        code: ERROR_CODES.session_not_registered,
+      }, 409);
+    }
+    try {
+      const marker = await standaloneCloseout.end(sessionId);
+      log(`[end-review] ${sessionId} ended at ${marker.endedAt}`);
+      return c.json({ sessionId, endedAt: marker.endedAt });
+    } catch (error) {
+      // Typed closeout and lock errors keep their own status (onError).
+      if (error instanceof StandaloneCloseoutError || isFileLockError(error)) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      log(`[end-review] ${sessionId} did not end: ${message}`);
+      return c.json({ error: message, code: ERROR_CODES.session_end_failed }, 503);
+    }
+  });
+
   // Save a re-pair prompt to .deeppairing/prompts/ so the developer can
   // reference it from their filesystem in a fresh Claude Code session.
   //

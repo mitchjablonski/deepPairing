@@ -275,15 +275,36 @@ ${renderPageAuthoringGuide()}
     the changed proposal with a new UUID. If you believe the block is a false
     positive, tell the human why. When the companion offers Allow once, only
     the human can choose it. An inline revision cannot use an allowance.
+  - "session_ended" or "session_closing": the human ended the review (see 9).
   - Any other code: fix what the message says. Use a new UUID if you change
     the input.
+
+9. WHEN THE HUMAN ENDS THE REVIEW
+  The human can end the review from the companion (End review). Ending
+  makes the review read-only. It grants no approval, records no verdict and
+  acknowledges no feedback: a card without a choice stays unchosen, and
+  pending comments stay readable but are not handled.
+  After End:
+  - read-decision --wait-ms answers waitStatus "session_ended" for a card
+    still awaiting a choice, including a wait already in progress. A choice
+    saved before End still reads "resolved".
+  - read-page-feedback still returns the saved verdict, comments and notes.
+    That feedback is final.
+  - A new present or revision is refused with the code session_ended (in a
+    JSON refusal, or in the stderr message). While End is still settling the
+    code is session_closing: retry once a few seconds later. A same-UUID
+    replay of a request that already completed still returns its receipt.
+  When you see session_ended, stop: don't present again, don't keep polling,
+  and don't resume the session to carry on. Tell the human what you finished
+  and what is left. New work needs a new session (deeppairing open).
 
 THE LOOP
   open (or resume) -> present -> give the human the companionUrl and wait
   for their review -> read-decision --wait-ms 30000, repeated while
   timed_out (or read-page-feedback for a page, once they have reviewed) ->
   act on the choice or the comments, or change the approach after a
-  rejection and present again.
+  rejection and present again. The loop ends when the human ends the review
+  (session_ended, step 9).
 
 NOTE, CLAUDE CODE ONLY (skip this unless you are Claude Code)
   The deepPairing Claude Code plugin adds MCP tools for the same loop and a

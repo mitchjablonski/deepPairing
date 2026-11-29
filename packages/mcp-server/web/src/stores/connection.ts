@@ -67,6 +67,10 @@ interface ActiveSession {
   /** #464 review — random per daemon process; the counter restarts on a daemon
    *  restart, so the change signal is (epoch, revision). */
   revisionEpoch?: string;
+  /** #711 — present only for a standalone review of this daemon's project
+   *  ("open" or "closing"; an ended review leaves the catalog). Drives the
+   *  End review control. Old daemons omit it. */
+  reviewState?: "open" | "closing";
 }
 
 interface SwitchSessionOptions {
@@ -1408,7 +1412,9 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
                 p.revisionEpoch === n.revisionEpoch &&
                 // D8 — every RENDERED field must be here (D6 review's drift
                 // warning); live drives the session-bar dot.
-                p.live === n.live
+                p.live === n.live &&
+                // #711 — drives the End review control.
+                p.reviewState === n.reviewState
               );
             });
           if (!same) set({ activeSessions: next });
