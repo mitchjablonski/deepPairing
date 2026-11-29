@@ -25,6 +25,8 @@ import { OFFLINE_ACT_REASON } from "../../hooks/useOfflineReason";
 // --- the fake daemon --------------------------------------------------------
 
 interface FakeDaemon {
+  /** Each page version the daemon has: id → version. */
+  versions: Record<string, number>;
   /** The page version that is the chain head (a re-anchor onto another is stale). */
   head: { id: string; version: number };
   /** Refuse every write as the #711 End admission does. */
@@ -32,6 +34,10 @@ interface FakeDaemon {
   /** Moves made by "another tab" before this one's request lands. */
   otherTab?: HtmlAnchor;
   requests: Array<{ url: string; body: any }>;
+  /** Hold the reply until the test calls the returned release. */
+  hold?: Promise<void>;
+  /** Run while the request is in flight, before the reply (e.g. a broadcast). */
+  inFlight?: () => void;
 }
 
 let daemon: FakeDaemon;
@@ -44,8 +50,16 @@ function storedComment(id: string): Comment | undefined {
   return Object.values(useArtifactStore.getState().comments).flat().find((c) => c.id === id);
 }
 
-function fakeFetch(input: RequestInfo, init?: RequestInit) {
+async function fakeFetch(input: RequestInfo, init?: RequestInit) {
   const url = String(input);
+  // The daemon's copy of the comment is what it held when the request
+  // arrived; anything the test does while the request is in flight comes after.
+  const arrived = /\/comments\/([^/]+)\/reanchor$/.exec(url);
+  const snapshot = arrived ? storedComment(arrived[1]!) : undefined;
+  if (arrived) {
+    if (daemon.hold) await daemon.hold;
+    daemon.inFlight?.();
+  }
   const m = /\/api\/comments\/([^/]+)\/reanchor$/.exec(url);
   if (!m || init?.method !== "POST") return Promise.resolve(json(200, {}));
   const body = JSON.parse(String(init.body));
@@ -53,14 +67,21 @@ function fakeFetch(input: RequestInfo, init?: RequestInit) {
   if (daemon.admission !== "open") {
     return Promise.resolve(json(409, { error: "refused", code: daemon.admission }));
   }
-  const current = storedComment(m[1]!);
+  const current = snapshot;
   if (!current) return Promise.resolve(json(404, { code: "comment_not_in_session" }));
   // The daemon's copy: what this tab has, plus any move another tab made.
   const serverReanchors = [...(current.reanchors ?? [])];
   if (daemon.otherTab) {
     serverReanchors.push({ htmlAnchor: daemon.otherTab, artifactId: daemon.head.id, version: daemon.head.version, at: "2026-01-03T00:00:00.000Z" });
   }
-  if (body.htmlAnchor.version !== daemon.head.version || body.artifactId !== daemon.head.id) {
+  // As the route: the anchor must be on the version it names (400), then the
+  // store's chain-head check (409 page_version_stale).
+  const pageVersion = daemon.versions[body.artifactId];
+  if (pageVersion === undefined) return Promise.resolve(json(404, { code: "artifact_not_in_session" }));
+  if (body.htmlAnchor.version !== pageVersion) {
+    return Promise.resolve(json(400, { code: "validation_error", error: `htmlAnchor.version: must be ${pageVersion}` }));
+  }
+  if (body.artifactId !== daemon.head.id) {
     return Promise.resolve(json(409, {
       code: "page_version_stale",
       successor: daemon.head,
@@ -155,7 +176,12 @@ beforeEach(() => {
   useArtifactStore.getState().addArtifact(pageArtifact);
   useToastStore.setState({ toasts: [] });
   useConnectionStore.setState({ reviewEnded: null, sessionId: null } as any);
-  daemon = { head: { id: pageArtifact.id, version: pageArtifact.version }, admission: "open", requests: [] };
+  daemon = {
+    versions: { [pageArtifact.id]: pageArtifact.version },
+    head: { id: pageArtifact.id, version: pageArtifact.version },
+    admission: "open",
+    requests: [],
+  };
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} unobserve() {} } as any);
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
 });
@@ -309,6 +335,7 @@ describe("PageArtifact — re-anchor an orphaned comment (#727)", () => {
     const { win } = renderOrphaned();
     await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
     fromFrame(win, { dp: "anchor", anchor: NEW_SPOT });
+    daemon.versions.art_page_002 = 2;
     daemon.head = { id: "art_page_002", version: 2 };
     await userEvent.click(screen.getByTestId("page-reanchor-move"));
     await waitFor(() => expect(toasts().some((t) => t.title === "Page is now v2; pick again")).toBe(true));
@@ -419,5 +446,117 @@ describe("PageArtifact — re-anchor an orphaned comment (#727)", () => {
     pinsStatus(fakeFrameWindow(), [true]);
     expect(screen.getByTestId("page-annotation")).toHaveAttribute("data-state", "open");
     expect(screen.getByTestId("page-annotation-state")).toHaveTextContent("Reopened");
+  });
+
+  // --- #755 review ---------------------------------------------------------
+
+  const moveTo = (quote: string, at: string, n = 1) => ({
+    htmlAnchor: { kind: "element", locator: `#gone-${n}`, quote, version: 1 } as HtmlAnchor,
+    artifactId: pageArtifact.id,
+    version: 1,
+    at,
+  });
+
+  it("P2 — a move from another tab mid-pick: sends the count seen at pick start, so the daemon refuses with a conflict (no silent second move)", async () => {
+    const { win } = renderOrphaned();
+    await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
+    fromFrame(win, { dp: "anchor", anchor: NEW_SPOT });
+    // Another tab moved it to a spot this version doesn't have either: still Orphaned.
+    act(() => {
+      useArtifactStore.getState().updateComment({ ...storedComment("cmt_1")!, reanchors: [moveTo("elsewhere", "2026-01-02T00:00:00.000Z")] });
+    });
+    pinsStatus(win, [false]);
+    expect(screen.getByTestId("page-reanchor-confirm")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("page-reanchor-move"));
+    await waitFor(() => expect(toasts().some((t) => t.title === "This comment was moved in another tab")).toBe(true));
+    expect(daemon.requests[0]!.body.expectedReanchors).toBe(0);
+    const stored = storedComment("cmt_1")!;
+    expect(stored.reanchors).toHaveLength(1);
+    expect(stored.reanchors![0]!.htmlAnchor.quote).toBe("elsewhere");
+    expect(screen.queryByTestId("page-reanchor-bar")).not.toBeInTheDocument();
+  });
+
+  it("P2 — another tab moving it to a spot this version has ends pick mode once the frame finds it", async () => {
+    const { win } = renderOrphaned();
+    await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
+    act(() => {
+      useArtifactStore.getState().updateComment({ ...storedComment("cmt_1")!, reanchors: [moveTo("Cache invalidation", "2026-01-02T00:00:00.000Z")] });
+    });
+    // Not checked yet: still picking.
+    expect(screen.getByTestId("page-reanchor-bar")).toBeInTheDocument();
+    pinsStatus(win, [true]);
+    expect(screen.queryByTestId("page-reanchor-bar")).not.toBeInTheDocument();
+    expect(live()).toBe("Re-anchoring stopped: comment 1 no longer needs a new spot (Open).");
+    expect(daemon.requests).toHaveLength(0);
+  });
+
+  it("P2 — resolving the comment mid-pick ends pick mode, says so, and restores pointing", async () => {
+    const { win } = renderOrphaned();
+    // Pointing off before picking.
+    await userEvent.click(screen.getByRole("button", { name: /pointing: on/i }));
+    await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
+    expect(screen.getByRole("button", { name: /pointing: on/i })).toBeInTheDocument();
+    act(() => {
+      useArtifactStore.getState().updateComment({ ...storedComment("cmt_1")!, humanResolvedAt: "2026-01-05T00:00:00.000Z" });
+    });
+    expect(screen.queryByTestId("page-reanchor-bar")).not.toBeInTheDocument();
+    expect(live()).toBe("Re-anchoring stopped: comment 1 no longer needs a new spot (Resolved by you).");
+    expect(screen.getByRole("button", { name: /pointing: off/i })).toBeInTheDocument();
+    const mode = win.postMessage.mock.calls.map((c) => c[0]).filter((m: any) => m?.dp === "mode").at(-1);
+    expect(mode).toMatchObject({ annotate: false });
+    expect(daemon.requests).toHaveLength(0);
+  });
+
+  it("P3-3 — cancelling restores the pointing state from before picking", async () => {
+    renderOrphaned();
+    await userEvent.click(screen.getByRole("button", { name: /pointing: on/i }));
+    await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
+    expect(screen.getByRole("button", { name: /pointing: on/i })).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("page-reanchor-cancel"));
+    expect(screen.getByRole("button", { name: /pointing: off/i })).toBeInTheDocument();
+  });
+
+  it("P3-1/P3-2 — while moving: Cancel is disabled, Escape is ignored, a frame anchor doesn't replace the spot", async () => {
+    const { win } = renderOrphaned();
+    let release!: () => void;
+    daemon.hold = new Promise<void>((r) => { release = r; });
+    await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
+    fromFrame(win, { dp: "anchor", anchor: NEW_SPOT });
+    await userEvent.click(screen.getByTestId("page-reanchor-move"));
+    expect(screen.getByTestId("page-reanchor-move")).toHaveTextContent("Moving…");
+    expect(screen.getByTestId("page-reanchor-cancel")).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    fromFrame(win, { dp: "key", key: "escape" });
+    fromFrame(win, { dp: "anchor", anchor: { kind: "element", locator: "h1", quote: "Cache invalidation" } });
+    expect(screen.getByTestId("page-reanchor-confirm")).toBeInTheDocument();
+    expect(screen.getByTestId("page-reanchor-new")).toHaveTextContent("Up to 60s");
+    await act(async () => { release(); });
+    await waitFor(() => expect(screen.queryByTestId("page-reanchor-bar")).not.toBeInTheDocument());
+    expect(daemon.requests).toHaveLength(1);
+    expect(daemon.requests[0]!.body.htmlAnchor.quote).toBe("Up to 60s");
+    expect(live()).toBe("Comment 1 moved to “Up to 60s”.");
+  });
+
+  it("P3-4 — the move's broadcast landing before the slower reply is kept (the reply doesn't overwrite it)", async () => {
+    const { win } = renderOrphaned();
+    await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
+    fromFrame(win, { dp: "anchor", anchor: NEW_SPOT });
+    daemon.inFlight = () => {
+      // The daemon's comment_updated for this move, already carrying a later
+      // field (the agent read it), arrives before the HTTP reply.
+      useArtifactStore.getState().updateComment({
+        ...storedComment("cmt_1")!,
+        acknowledged: true,
+        reanchors: [{ htmlAnchor: { ...NEW_SPOT, version: 1 } as HtmlAnchor, artifactId: pageArtifact.id, version: 1, at: "2026-01-02T00:00:00.000Z" }],
+      });
+    };
+    await userEvent.click(screen.getByTestId("page-reanchor-move"));
+    await waitFor(() => expect(screen.queryByTestId("page-reanchor-bar")).not.toBeInTheDocument());
+    // The reply carries the daemon's copy from before (acknowledged:false).
+    const stored = storedComment("cmt_1")!;
+    expect(stored.acknowledged).toBe(true);
+    expect(stored.reanchors).toHaveLength(1);
+    expect(stored.reanchors![0]!.at).toBe("2026-01-02T00:00:00.000Z");
   });
 });

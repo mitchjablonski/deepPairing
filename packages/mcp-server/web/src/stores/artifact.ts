@@ -611,8 +611,12 @@ export interface ArtifactState {
    *  - page_version_stale: "Page is now vN; pick again";
    *  - comment_reanchor_conflict: the response's current comment is applied;
    *  - session_ended / session_closing: the review's End state.
+   * `expectedReanchors` is the count the reviewer SAW when they started
+   * picking (not the store's count now): a move from another tab that landed
+   * mid-pick makes the daemon refuse with a conflict instead of this tab
+   * silently moving the comment again.
    */
-  reanchorComment: (commentId: string, artifactId: string, htmlAnchor: HtmlAnchor) => Promise<Comment>;
+  reanchorComment: (commentId: string, artifactId: string, htmlAnchor: HtmlAnchor, expectedReanchors: number) => Promise<Comment>;
 
   reset: () => void;
 }
@@ -1604,7 +1608,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     }
   },
 
-  reanchorComment: async (commentId, artifactId, htmlAnchor) => {
+  reanchorComment: async (commentId, artifactId, htmlAnchor, expectedReanchors) => {
     assertNotReplay("Moving a comment");
     const generationAtSubmit = storeGeneration;
     const existing = Object.values(get().comments).flat().find((c) => c.id === commentId);
@@ -1612,15 +1616,19 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     const routeTo = owner ?? tabSessionAtCall();
     if (isForeignSession(owner)) await guardForeignOwner("Moving a comment", owner);
     const key = existing?.target.artifactId;
-    // Apply a server copy of THIS comment, unless a newer one (more
-    // re-anchors, e.g. from a broadcast that overtook the response) is
-    // already in the store.
+    // Apply a server copy of THIS comment, unless the store already holds one
+    // at least as new: more re-anchors, or a broadcast that replaced the
+    // comment after this request started with as many re-anchors (the
+    // comment_updated for this very move, possibly carrying later fields such
+    // as an ack). A slower HTTP reply never overwrites it.
     const apply = (next: unknown): Comment | null => {
       const c = next as Comment | null | undefined;
       if (!existing || !c || c.id !== commentId || c.sessionId !== existing.sessionId || c.target?.artifactId !== key) return null;
       if (storeGeneration !== generationAtSubmit) return null;
       const current = (get().comments[key] ?? []).find((x) => x.id === commentId);
-      if (current && (current.reanchors?.length ?? 0) > (c.reanchors?.length ?? 0)) return current;
+      const currentN = current?.reanchors?.length ?? 0;
+      const nextN = c.reanchors?.length ?? 0;
+      if (current && (currentN > nextN || (current !== existing && currentN === nextN))) return current;
       set((state) => {
         supersedeRollbacks(`cmt:${commentId}:`);
         return upsertComment(state.comments, c);
@@ -1631,7 +1639,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       const res = await safeFetch(`${apiBase()}/api/comments/${commentId}/reanchor`, {
         method: "POST",
         headers: sessionHeaders(routeTo),
-        body: JSON.stringify({ artifactId, htmlAnchor, expectedReanchors: existing?.reanchors?.length ?? 0 }),
+        body: JSON.stringify({ artifactId, htmlAnchor, expectedReanchors }),
       });
       const result = (await res.json().catch(() => null)) as { comment?: Comment } | null;
       const applied = apply(result?.comment);

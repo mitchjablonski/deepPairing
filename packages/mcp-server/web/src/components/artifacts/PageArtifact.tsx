@@ -306,11 +306,16 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // being moved (its number and current spot); `pickTo` the new spot waiting
   // for the reviewer's confirm. While picking, the next anchor the frame posts
   // goes to the confirm step instead of the composer.
-  const [pick, setPick] = useState<{ commentId: string; n: number; from: HtmlAnchor } | null>(null);
+  // `seen` is the comment's re-anchor count when picking started: sent as
+  // expectedReanchors, so a move made elsewhere meanwhile is a conflict, not
+  // a silent second move. `pointing` is the pointing state to restore after.
+  const [pick, setPick] = useState<{ commentId: string; n: number; from: HtmlAnchor; seen: number; pointing: boolean } | null>(null);
   const [pickTo, setPickTo] = useState<HtmlAnchor | null>(null);
   const [moving, setMoving] = useState(false);
   const pickRef = useRef(pick);
   pickRef.current = pick;
+  const movingRef = useRef(moving);
+  movingRef.current = moving;
   const [pickFocusNonce, setPickFocusNonce] = useState(0);
   const pickBarRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
@@ -519,6 +524,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         acceptingFrame.current = element;
         if (pickRef.current) {
           // #727 — picking a re-anchor spot: confirm first, never the composer.
+          // While the move is in flight the proposed spot stays as sent.
+          if (movingRef.current) return;
           setPickTo({ ...anchor, version: artifact.version });
           setPickFocusNonce((n) => n + 1);
           return;
@@ -931,6 +938,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   /** Leave pick mode. `focusId` gets the comment's row back into view and
    *  focus (Enter on it opens its thread). */
   const endPick = useCallback((focusId: string | null, said: string | null) => {
+    // Pointing goes back to what it was before picking turned it on.
+    const before = pickRef.current;
+    if (before) setAnnotate(before.pointing);
     setPick(null);
     setPickTo(null);
     setMoving(false);
@@ -949,7 +959,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       setDraft(null);
       setPickTo(null);
       setMoving(false);
-      setPick({ commentId, n, from: pinAnchor(entry.comment) });
+      setPick({
+        commentId,
+        n,
+        from: pinAnchor(entry.comment),
+        seen: entry.comment.reanchors?.length ?? 0,
+        pointing: pointingRef.current,
+      });
       // Pointing on: the next click or selection in the page is the new spot.
       setAnnotate(true);
       setHighlightId(commentId);
@@ -961,7 +977,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   );
   const cancelPick = useCallback(() => {
     const p = pickRef.current;
-    if (!p) return;
+    // Not while the move is in flight: its reply decides.
+    if (!p || movingRef.current) return;
     endPick(p.commentId, `Re-anchoring cancelled. Comment ${p.n} was not moved.`);
   }, [endPick]);
   cancelPickRef.current = cancelPick;
@@ -970,7 +987,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!p || !pickTo || moving || offlineReason || !canMove) return;
     setMoving(true);
     try {
-      await reanchorComment(p.commentId, artifact.id, pickTo);
+      await reanchorComment(p.commentId, artifact.id, pickTo, p.seen);
       // The moved comment is open again at its new spot: an Orphaned-only
       // filter would hide the row we hand focus to.
       if (filterRef.current === "orphaned") setFilterPick("all");
@@ -984,17 +1001,12 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       endPick(p.commentId, `Comment ${p.n} was not moved.`);
     }
   }, [pickTo, moving, offlineReason, canMove, reanchorComment, artifact.id, endPick]);
-  // A different page, a page that went read-only or an ended review: out of
-  // pick mode. So is a comment that left the queue.
+  // A different page: out of pick mode (see also below, after the asks).
   useEffect(() => {
     setPick(null);
     setPickTo(null);
     setMoving(false);
   }, [artifact.id]);
-  useEffect(() => {
-    if (!pick) return;
-    if (!canMove || !queue.some((e) => e.comment.id === pick.commentId)) endPick(null, "Re-anchoring stopped.");
-  }, [pick, canMove, queue, endPick]);
   // Focus: entering pick mode moves it to the bar's Cancel (the bar says what
   // to do); a spot picked from the frame moves it to the confirm step only
   // while the reviewer is still in this page's frame.
@@ -1166,6 +1178,23 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     }
     return { answered, answerIds, checking: true };
   }, [asks, anchored, pinsKey, pinAsks, askPinStatus, artifact.id, artifact.version, parsedAsks, parsePendingRaw, running]);
+  // #727 — out of pick mode once the comment being moved is gone from the
+  // queue, the page can't take moves any more (read-only, closed, ended), or
+  // once the comment can't be re-anchored any more (you resolved it, the
+  // agent answered it, another tab moved it to a spot this version has).
+  // Not while the move is in flight: its own broadcast can land first, and
+  // the reply ends pick mode with the right words.
+  useEffect(() => {
+    if (!pick || moving) return;
+    const entry = queue.find((e) => e.comment.id === pick.commentId);
+    if (!canMove || !entry) return endPick(null, "Re-anchoring stopped.");
+    if (canReanchor(entry, { answersAsk: askAnswerIds.has(entry.comment.id) })) return;
+    // A move made elsewhere changes the pin list, and until the frame reports
+    // for it the comment isn't known to be found: wait for that report rather
+    // than stop on "not checked yet". Resolved or answered doesn't wait.
+    if (entry.state.kind !== "addressed" && !found) return;
+    endPick(entry.comment.id, `Re-anchoring stopped: comment ${pick.n} no longer needs a new spot (${stateLabel(entry.state).text}).`);
+  }, [pick, moving, canMove, queue, askAnswerIds, found, endPick]);
   const jumpToAsk = (index: number) => {
     const ask = asks[index];
     if (ask) postToFrame({ dp: "focus-ask", index, locator: ask.locator });
@@ -1549,7 +1578,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               <button
                 type="button"
                 onClick={cancelPick}
-                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11"
+                disabled={moving}
+                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
                 data-testid="page-reanchor-cancel"
               >
                 Cancel
@@ -1584,7 +1614,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               <button
                 type="button"
                 onClick={cancelPick}
-                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11"
+                disabled={moving}
+                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
                 data-testid="page-reanchor-cancel"
               >
                 Cancel
