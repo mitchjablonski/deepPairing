@@ -552,15 +552,6 @@ export function createDaemonRoutes(
       return standaloneCloseout.state(sid);
     }
   }
-  function standaloneReadOptions(store: FileStore): { readOnly?: boolean } {
-    try {
-      const review = standaloneStateForStore(store);
-      return review && review.state !== "open" ? { readOnly: true } : {};
-    } catch (error) {
-      if (!(error instanceof StandaloneCloseoutError) || error.code !== ERROR_CODES.session_marker_invalid) throw error;
-      return { readOnly: true };
-    }
-  }
   app.use("/api/internal/sessions/*", async (c, next) => {
     await next();
     // Exact standalone reads are silent. Guarded writers signal only while
@@ -1881,7 +1872,7 @@ export function createDaemonRoutes(
   app.get("/api/internal/sessions/:sessionId/state", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getFullState(standaloneReadOptions(r.store)));
+    return c.json(r.store.getFullState(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
 
   app.get("/api/internal/sessions/:sessionId/review-post-state", (c) => {
@@ -1910,7 +1901,7 @@ export function createDaemonRoutes(
   app.get("/api/internal/sessions/:sessionId/memory", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getSessionMemory(standaloneReadOptions(r.store)));
+    return c.json(r.store.getSessionMemory(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
 
   app.post("/api/internal/sessions/:sessionId/memory/rejected", async (c) => {
@@ -2035,7 +2026,7 @@ export function createDaemonRoutes(
   app.get("/api/internal/sessions/:sessionId/memory/global-publish", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const enabled = r.store.getGlobalLedgerPublish?.(standaloneReadOptions(r.store)) ?? false;
+    const enabled = r.store.getGlobalLedgerPublish?.(standaloneCloseout?.readOptions(r.store.getSessionId())) ?? false;
     return c.json({ enabled });
   });
 
@@ -2061,7 +2052,7 @@ export function createDaemonRoutes(
   app.get("/api/internal/sessions/:sessionId/preflight-traces/:artifactId", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId"), standaloneReadOptions(r.store)) ?? null;
+    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId"), standaloneCloseout?.readOptions(r.store.getSessionId())) ?? null;
     return c.json({ trace });
   });
 

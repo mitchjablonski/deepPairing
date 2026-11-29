@@ -228,6 +228,12 @@ it("reads corrupt traces and project preferences after End without repairing or 
   const prefsResponse = await get("memory/global-publish");
   expect(prefsResponse.status).toBe(200);
   expect(await prefsResponse.json()).toEqual({ enabled: false });
+  for (const resource of ["state", "export", "export.html"]) {
+    const response = await daemon.app.request(`/api/${resource}`, {
+      headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "X-Session-Id": sessionId },
+    });
+    expect(response.status, resource).toBe(200);
+  }
   expect(fs.readFileSync(trace, "utf8")).toBe("{ broken trace");
   expect(fs.readFileSync(prefs, "utf8")).toBe("{ broken preferences");
   expect([fs.readdirSync(sessionDir).sort(), fs.readdirSync(projectDir).sort()]).toEqual(before);

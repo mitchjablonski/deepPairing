@@ -672,7 +672,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       const out: LiveDecisionSource[] = [];
       for (const [sessionId, store] of sessions.entries()) {
         try {
-          const state = store.getFullState();
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
           out.push({ sessionId, decisions: state.decisions, artifacts: state.artifacts });
         } catch (err) {
           log(`[decisions] live snapshot failed for ${sessionId}, using disk: ${err}`);
@@ -1258,7 +1258,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
         try {
           // AA4 — include projectHash so the browser can echo it in
           // X-Project-Hash and the per-session routes can verify.
-          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(), projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt }));
+          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(standaloneCloseout.readOptions(sessionId)), projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt }));
         } catch (error) {
           const knownConflict = isSessionReviewConflictError(error);
           log(knownConflict

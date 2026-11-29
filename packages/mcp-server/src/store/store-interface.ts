@@ -428,7 +428,7 @@ export interface IStore {
     artifacts: Artifact[];
     postedReviews?: PostedReviewRecord[];
   }>;
-  getFullState(): MaybePromise<{
+  getFullState(options?: { readOnly?: boolean }): MaybePromise<{
     sessionId: string;
     artifacts: Artifact[];
     comments: Comment[];

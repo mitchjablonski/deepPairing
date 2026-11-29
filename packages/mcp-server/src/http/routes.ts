@@ -456,7 +456,7 @@ export function createHttpRoutes(
   app.get("/api/state", async (c) => {
     const store = getStore(getSessionId(c));
     if (!store) return c.json(EMPTY_STATE);
-    return c.json(await store.getFullState());
+    return c.json(await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId())));
   });
 
   // G1 (#198b) — the request composer. The human INITIATES a request to the
@@ -1594,7 +1594,7 @@ export function createHttpRoutes(
     const store = getStore(getSessionId(c));
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const format = (c.req.query("format") ?? "full") as "full" | "pr-description" | "pr-comments" | "adr" | "replay" | "learnings";
-    const state = await store.getFullState();
+    const state = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
     const markdown = formatSessionMarkdown(state, format);
     return c.text(markdown, 200, { "Content-Type": "text/markdown; charset=utf-8" });
   });
@@ -1615,7 +1615,7 @@ export function createHttpRoutes(
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const includeCodeParam = c.req.query("includeCode");
     const includeCode = includeCodeParam !== "0" && includeCodeParam !== "false";
-    const state: any = await store.getFullState();
+    const state: any = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
     const generatedAt = new Date().toISOString();
     // R3 — the last-moment secret scan, on the surface a HUMAN clicks. The MCP
     // tool and the CLI have warned since F6; this route — the Export menu's
