@@ -27,7 +27,7 @@ function noteFeedback(comment: Comment, humanResolvedAt: Comment["humanResolvedA
 }
 
 interface PageFeedbackVerdict {
-  status: "revised" | "rejected";
+  status: "approved" | "revised" | "rejected";
   at: string;
   commentId?: string;
   reason?: string;
@@ -43,6 +43,46 @@ export interface StandalonePageFeedbackRead {
   omittedNotes: number;
   comments: PageFeedbackComment[];
   omittedComments: number;
+  waitStatus?: PageFeedbackWaitStatus;
+  companionSeen?: boolean;
+}
+
+export type PageFeedbackWaitStatus = "feedback_available" | "timed_out" | "companion_disconnected" | "session_ended";
+export type PageFeedbackSource = Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments" | "getCommentsForArtifact">;
+
+function latestPageVerdict(page: Artifact) {
+  return page.statusHistory?.slice().reverse().find((entry) =>
+    entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" ||
+    (entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete"));
+}
+
+function boundVerdictComment(store: PageFeedbackSource, artifactId: string, commentId: string | undefined) {
+  if (!commentId) return;
+  const matches = store.getComments().filter((comment) => comment.id === commentId);
+  const comment = matches.length === 1 ? matches[0] : undefined;
+  if (comment?.verdictFeedback === true && comment.sessionId === store.getSessionId() &&
+    comment.target.artifactId === artifactId && comment.author === "human" &&
+    !comment.target.htmlAnchor && (comment.intent === undefined || comment.intent === "comment") &&
+    !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) return comment;
+}
+
+/** Passive availability uses the same unread human lane as the payload,
+ * including human resolve/reopen notices and replies answering agent asks.
+ * Agent messages and automatic status advances cannot complete this wait. */
+export function hasPageFeedback(store: PageFeedbackSource, artifactId: string): boolean {
+  const sessionId = store.getSessionId();
+  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  if (!page) return false;
+  const entry = latestPageVerdict(page);
+  // Older approvals did not distinguish manual clicks from countdowns;
+  // keep their status readable without treating it as human-only evidence.
+  if (entry && !("automatic" in entry && entry.automatic === true) && "reason" in entry && (
+    (entry.status === "approved" && entry.reason === "ui_approve_button" && "automatic" in entry && entry.automatic === false) ||
+    (entry.status === "revised" && entry.reason === "ui_revise_button") ||
+    (entry.status === "rejected" && entry.reason === "ui_reject_button")) &&
+    (!entry.feedbackCommentId || boundVerdictComment(store, artifactId, entry.feedbackCommentId))) return true;
+  return store.getCommentsForArtifact(artifactId).some((comment) =>
+    comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged);
 }
 
 function bytes(value: unknown): number {
@@ -69,8 +109,9 @@ function fitVerdictReason(result: StandalonePageFeedbackRead, verdict: PageFeedb
 }
 
 export function readPageFeedback(
-  store: Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments" | "getCommentsForArtifact">,
+  store: PageFeedbackSource,
   artifactId: string,
+  wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean },
 ): StandalonePageFeedbackRead | "metadata_too_large" | undefined {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
@@ -78,23 +119,13 @@ export function readPageFeedback(
   if (!page) return undefined;
 
   const successor = findPageSuccessor(page, artifacts);
-  const event = page.statusHistory?.slice().reverse().find((entry) =>
-    entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" ||
-    (entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete"));
-  const verdict: PageFeedbackVerdict | undefined = event?.status === "revised" || event?.status === "rejected"
+  const event = latestPageVerdict(page);
+  const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
+  const complete = !wait || !event?.feedbackCommentId || !!reasonComment;
+  const verdict: PageFeedbackVerdict | undefined = complete && event && !("automatic" in event && event.automatic === true) &&
+    ((wait && event.status === "approved" && "automatic" in event && event.automatic === false) || event.status === "revised" || event.status === "rejected")
     ? { status: event.status, at: event.at }
     : undefined;
-  let reasonComment: Comment | undefined;
-  if (verdict && event?.feedbackCommentId) {
-    const matches = store.getComments().filter((comment) => comment.id === event.feedbackCommentId);
-    const comment = matches.length === 1 ? matches[0] : undefined;
-    if (comment?.verdictFeedback === true && comment.sessionId === sessionId &&
-      comment.target.artifactId === artifactId && comment.author === "human" &&
-      !comment.target.htmlAnchor && (comment.intent === undefined || comment.intent === "comment") &&
-      !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) {
-      reasonComment = comment;
-    }
-  }
 
   const pending = store.getCommentsForArtifact(artifactId).filter((comment) =>
     comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && comment.id !== reasonComment?.id);
@@ -110,6 +141,7 @@ export function readPageFeedback(
     omittedNotes: pending.length - anchoredCount,
     comments: [],
     omittedComments: anchoredCount,
+    ...wait,
   };
   // Reserve the envelope and the verdict before either lane. Omission counts
   // only shrink, so this accounting stays conservative for every result.

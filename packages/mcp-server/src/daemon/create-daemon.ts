@@ -39,6 +39,7 @@ import { createHttpRoutes } from "../http/routes.js";
 import { mountStaticUi } from "../http/static-ui.js";
 import { createDaemonRoutes, createActiveSessionRoutes, type SessionMeta } from "./routes.js";
 import { StanceExceptionRegistry, type StanceFaultPoint } from "./stance-exceptions.js";
+import { CompanionPresence } from "./companion-presence.js";
 import { applyTopLevelGuards } from "../http/guards.js";
 import { runDemoScript } from "../demo-script.js";
 import { recordMetricEvent } from "../store/metrics-store.js";
@@ -598,6 +599,24 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // routes) — regression-pinned by create-daemon.test.ts.
   applyTopLevelGuards(app, { maxBodyBytes: 64 * 1024 });
 
+  const companionPresence = new CompanionPresence();
+  // Browser hydration acknowledgement only: no durable application mutation,
+  // wrapper registration or activity stamp. The nonce names one live socket.
+  app.post("/api/companion-presence/:sessionId/hydrated", async (c) => {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken}`) {
+      return c.json({ error: "Authorization required" }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch" }, 403);
+    }
+    const sessionId = c.req.param("sessionId");
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.nonce !== "string" || !companionPresence.acknowledge(sessionId, body.nonce)) {
+      return c.json({ error: "Snapshot connection is no longer current" }, 409);
+    }
+    return c.json({ hydrated: true });
+  });
+
   // Mount internal daemon routes (for MCP wrappers).
   // II1 — pass authToken so every /api/internal/* requires Authorization.
   const daemonRoutes = createDaemonRoutes(
@@ -617,6 +636,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       else pageWatcher.sync(sessionId);
     },
     standaloneCloseout,
+    companionPresence,
   );
   app.route("/", daemonRoutes);
 
@@ -1221,6 +1241,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       if (!clients) { clients = new Set(); wsClients.set(sessionId, clients); }
       let refusalDeadline: ReturnType<typeof setTimeout> | null = null;
       let cleanedUp = false;
+      let presenceNonce: string | undefined;
       const cleanup = () => {
         if (refusalDeadline) {
           clearTimeout(refusalDeadline);
@@ -1228,6 +1249,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
         }
         if (cleanedUp) return;
         cleanedUp = true;
+        if (presenceNonce) companionPresence.close(presenceNonce);
         clients!.delete(ws);
         if (clients!.size === 0) wsClients.delete(sessionId);
         checkAutoShutdown();
@@ -1258,7 +1280,12 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
         try {
           // AA4 — include projectHash so the browser can echo it in
           // X-Project-Hash and the per-session routes can verify.
-          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(standaloneCloseout.readOptions(sessionId)), projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt }));
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
+          if (isStandaloneSessionForProject(sessionId, projectRoot)) {
+            presenceNonce = companionPresence.offer(sessionId, () => !cleanedUp && ws.readyState === 1);
+          }
+          ws.send(JSON.stringify({ type: "connected", state, projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt,
+            ...(presenceNonce ? { companionPresenceNonce: presenceNonce } : {}) }));
         } catch (error) {
           const knownConflict = isSessionReviewConflictError(error);
           log(knownConflict

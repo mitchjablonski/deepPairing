@@ -1,1 +1,0 @@
-import{S as e}from"./artifact-BK8WJ50y.js";import{M as t}from"./index-Cx0-IaMu.js";function n(n){let r=t(n,e(e=>e.active));return r===`closed`||r===`frozen`}export{n as t};

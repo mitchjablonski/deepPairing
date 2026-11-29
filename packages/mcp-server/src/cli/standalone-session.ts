@@ -19,7 +19,7 @@ const PRESENT_OPTIONS_USAGE = "Usage: deeppairing present options --session-id I
 const PRESENT_PAGE_USAGE = "Usage: deeppairing present page --session-id ID --request-id UUID (--file page.html | --path page-inside-project.html) --title T [--summary S] [--concept C]";
 const PRESENT_USAGE = `${PRESENT_OPTIONS_USAGE}\n       ${PRESENT_PAGE_USAGE.replace(/^Usage: /, "")}`;
 const READ_DECISION_USAGE = "Usage: deeppairing read-decision --session-id ID --decision-id ID [--wait-ms MS]";
-const READ_PAGE_FEEDBACK_USAGE = "Usage: deeppairing read-page-feedback --session-id ID --artifact-id ID";
+const READ_PAGE_FEEDBACK_USAGE = "Usage: deeppairing read-page-feedback --session-id ID --artifact-id ID [--wait-ms MS]";
 const REVISE_PAGE_USAGE = "Usage: deeppairing revise-page --session-id ID --artifact-id ID --request-id UUID --file page.html --reason TEXT [--ack-comment-id ID ...]";
 const PRESENT_OPTIONS_RETRY = "Reuse the request ID for unchanged input. Use a new UUID if you change the input.";
 const requestIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
@@ -106,15 +106,58 @@ export async function standaloneReadDecision(projectRoot: string, args: string[]
 }
 
 export async function standaloneReadPageFeedback(projectRoot: string, args: string[]) {
+  // parseArgs treats a separate negative string value as an ambiguous option.
+  // Let the wait-range validation handle both --wait-ms -1 and --wait-ms=-1.
+  const normalizedArgs = [...args];
+  for (let index = 0; index < normalizedArgs.length - 1; index++) {
+    if (normalizedArgs[index] === "--wait-ms" && /^-\d/.test(normalizedArgs[index + 1]!)) {
+      normalizedArgs.splice(index, 2, `--wait-ms=${normalizedArgs[index + 1]}`);
+    }
+  }
   const { values } = parseArgs({
-    args,
-    options: { "session-id": { type: "string" }, "artifact-id": { type: "string" } },
+    args: normalizedArgs,
+    options: { "session-id": { type: "string" }, "artifact-id": { type: "string" }, "wait-ms": { type: "string" } },
   });
-  const { "session-id": sessionId, "artifact-id": artifactId } = values;
+  const { "session-id": sessionId, "artifact-id": artifactId, "wait-ms": requestedWait } = values;
   if (!sessionId || !artifactId?.trim()) throw new Error(READ_PAGE_FEEDBACK_USAGE);
+  let waitMs: number | undefined;
+  if (requestedWait !== undefined) {
+    waitMs = Number(requestedWait);
+    if (!/^\d+$/.test(requestedWait) || waitMs < 1 || waitMs > 30_000) {
+      throw new Error("--wait-ms must be a whole number from 1 to 30000.");
+    }
+  }
   requireStandaloneSession(projectRoot, sessionId);
-  const { client } = await connectStandaloneSession(projectRoot, sessionId);
-  return client.readStandalonePageFeedback(projectRoot, artifactId, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+  if (waitMs === undefined) {
+    const { client } = await connectStandaloneSession(projectRoot, sessionId);
+    return client.readStandalonePageFeedback(projectRoot, artifactId, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+  }
+  const cancellation = new AbortController();
+  const interruptedError = () => Object.assign(new Error("Page feedback wait interrupted."), {
+    code: ERROR_CODES.standalone_page_wait_interrupted,
+  });
+  let rejectInterrupted!: (reason: Error) => void;
+  const interrupted = new Promise<never>((_resolve, reject) => { rejectInterrupted = reject; });
+  const onInterrupt = () => {
+    cancellation.abort();
+    rejectInterrupted(interruptedError());
+  };
+  process.once("SIGINT", onInterrupt);
+  try {
+    // Daemon discovery has no abort API. Stop awaiting it promptly; the losing
+    // connection promise stays observed and can never submit a feedback read.
+    const { client } = await Promise.race([connectStandaloneSession(projectRoot, sessionId), interrupted]);
+    cancellation.signal.throwIfAborted();
+    return await client.readStandalonePageFeedback(projectRoot, artifactId,
+      AbortSignal.any([cancellation.signal, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS + waitMs)]), waitMs);
+  } catch (err) {
+    if (cancellation.signal.aborted) {
+      throw interruptedError();
+    }
+    throw err;
+  } finally {
+    process.removeListener("SIGINT", onInterrupt);
+  }
 }
 
 export async function standaloneRevisePage(projectRoot: string, args: string[]) {
