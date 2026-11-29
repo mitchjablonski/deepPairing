@@ -1,5 +1,5 @@
 import type { Comment, PageFileWatchOrphan } from "@deeppairing/shared";
-import { PAGE_FILE_WATCH_LIMITS } from "@deeppairing/shared";
+import { PAGE_FILE_WATCH_LIMITS, effectivePageAnchor } from "@deeppairing/shared";
 import { extractPageTextBlocks, PAGE_TEXT_MAX_BLOCKS } from "./page-text.js";
 
 /**
@@ -160,17 +160,18 @@ export interface RelocateResult {
 /**
  * Re-anchor every root page comment in `comments` (replies follow their
  * root) against `html`. Only HUMAN comments with an `htmlAnchor` count: those
- * are the pins the companion draws.
+ * are the pins the companion draws. #727 — a comment the human re-anchored is
+ * checked at its latest spot (effectivePageAnchor), not its original one.
  */
 export function relocatePageComments(html: string, comments: readonly Comment[]): RelocateResult {
   const hay = pageHaystack(html);
   const out: RelocateResult = { carried: [], orphaned: [], orphanedOverflow: 0, unknown: [] };
   const roots = comments
-    .filter((c) => c.author === "human" && !c.parentCommentId && c.target.htmlAnchor)
+    .filter((c) => c.author === "human" && !c.parentCommentId && effectivePageAnchor(c).htmlAnchor)
     .slice()
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   for (const c of roots) {
-    const a = c.target.htmlAnchor!;
+    const a = effectivePageAnchor(c).htmlAnchor!;
     const v = relocateHtmlAnchor(a, hay);
     if (v === "carried") out.carried.push(c.id);
     else if (v === "unknown") out.unknown.push(c.id);

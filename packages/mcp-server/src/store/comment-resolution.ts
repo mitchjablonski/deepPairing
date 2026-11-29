@@ -2,7 +2,10 @@ import type { Artifact, Comment } from "@deeppairing/shared";
 import type { CommentResolutionSnapshot } from "./store-interface.js";
 
 export function commentResolutionSnapshot(comment: Comment): CommentResolutionSnapshot {
-  return { id: comment.id, resolvedAt: comment.humanResolvedAt, token: comment.humanResolutionToken };
+  // #727 — the re-anchor count, present only once the comment was moved, so
+  // an ack taken before a later re-anchor leaves the moved comment queued.
+  const reanchors = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
+  return { id: comment.id, resolvedAt: comment.humanResolvedAt, token: comment.humanResolutionToken, ...(reanchors > 0 ? { reanchors } : {}) };
 }
 
 function time(value: string | null | undefined): number | undefined {
@@ -33,6 +36,12 @@ export function effectiveHumanResolution(comments: readonly Comment[], artifacts
     if (addressed && Number.isInteger(addressed.version) && addressed.version > 0) {
       const revisionAt = time(addressed.at) ?? time(revisionTimes.get(addressed.artifactId)) ?? rootAt;
       if (revisionAt >= resolvedAt) return undefined;
+    }
+    // #727 — a re-anchor is a human event on the comment: one after the
+    // resolve reopens it (the later timestamp wins; a tie keeps the resolve).
+    for (const reanchor of Array.isArray(comment.reanchors) ? comment.reanchors : []) {
+      const at = time(reanchor?.at);
+      if (at !== undefined && at > resolvedAt) return undefined;
     }
     const seen = new Set([comment.id]);
     const pending = [...(replies.get(comment.id) ?? [])];

@@ -30,7 +30,10 @@ import { detectAndRecordGateEscape } from "./preflight-residual.js";
 import { isCrossTerminalVerdictFlip, stalePageVerdictSuccessor } from "./verdict-guard.js";
 import { readPostedReviews, appendPostedReview, type PostedReviewRecord } from "./posted-reviews.js";
 import { ReviewPostJournal } from "./review-post-journal.js";
-import type { IStore, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import { reanchorRefusal } from "./comment-reanchor.js";
+import { effectiveHumanResolution } from "./comment-resolution.js";
+import { findPageSuccessor } from "../daemon/page-successor.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
@@ -70,6 +73,8 @@ const RetirementCommentFields = z.object({
 // compares the raw value and token, so unrelated rows can still settle.
 const DeliveryCommentFields = RetirementCommentFields.extend({
   humanResolvedAt: z.string().nullable().optional(),
+  // #727 — delivery compares the re-anchor count, so it must be a list.
+  reanchors: z.array(z.object({}).passthrough()).optional(),
 });
 
 /** #486 — one cross-project mirror refused by a busy ledger lock, queued in
@@ -1487,7 +1492,9 @@ export class FileStore implements IStore {
         for (const comment of comments) {
           const snapshot = snapshots.get(comment.id);
           if (snapshot && selected.has(comment.id) && snapshot.resolvedAt === comment.humanResolvedAt &&
-              snapshot.token === comment.humanResolutionToken) {
+              snapshot.token === comment.humanResolutionToken &&
+              // #727 — a re-anchor after delivery keeps the moved comment queued.
+              (snapshot.reanchors ?? 0) === (comment.reanchors?.length ?? 0)) {
             comment.acknowledged = true;
           }
         }
@@ -2043,6 +2050,46 @@ export class FileStore implements IStore {
     });
     if (requeued) this.notifyFeedbackWaiters();
     return changed;
+  }
+
+  /**
+   * #727 — append the human's re-anchor of an orphaned page comment. Runs
+   * against the durable comments under the session flush lock (like Resolve
+   * and Reopen), so the compare-and-swap on `expectedReanchors` and the
+   * chain-head check see the latest state. `target` is never rewritten. A
+   * comment the agent already read is put back in its queue (`requeued`).
+   */
+  reanchorComment(commentId: string, input: ReanchorCommentInput): ReanchorCommentResult {
+    const page = this.artifacts.find((a) => a.id === input.artifactId);
+    let requeued = false;
+    const result = this.updateDurableComments((comments): ReanchorCommentResult => {
+      const comment = comments.find((c) => c.id === commentId);
+      if (!comment) return { status: "not_found" };
+      if (page) {
+        const successor = findPageSuccessor(page, this.artifacts);
+        if (successor) return { status: "stale", successor: { id: successor.id, version: successor.version } };
+      }
+      const count = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
+      if (count !== input.expectedReanchors) return { status: "conflict", comment: { ...comment } };
+      const refusal = reanchorRefusal(comment, effectiveHumanResolution(comments, this.artifacts)(comment));
+      if (refusal) return { status: "not_reanchorable", reason: refusal };
+      if (!page) return { status: "not_found" };
+      const parsed = HtmlAnchorSchema.parse({ ...input.htmlAnchor, version: page.version });
+      if (comment.acknowledged) {
+        comment.acknowledged = false;
+        requeued = true;
+      }
+      comment.reanchors = [...(comment.reanchors ?? []), {
+        htmlAnchor: parsed,
+        artifactId: page.id,
+        version: page.version,
+        at: new Date().toISOString(),
+        ...(requeued ? { requeued: true as const } : {}),
+      }];
+      return { status: "reanchored", comment: { ...comment }, requeued };
+    });
+    if (requeued && result.status === "reanchored") this.notifyFeedbackWaiters();
+    return result;
   }
 
   // --- Decisions ---

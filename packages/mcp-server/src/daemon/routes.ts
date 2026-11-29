@@ -1447,6 +1447,8 @@ export function createDaemonRoutes(
       id: z.string(),
       resolvedAt: z.string().nullable().optional(),
       token: z.string().uuid().optional(),
+      // #727 — the delivered re-anchor count (absent = 0).
+      reanchors: z.number().int().nonnegative().optional(),
     })).optional().safeParse(delivered);
     if (!snapshots.success) {
       return c.json({ error: "Invalid delivered comment resolution state", code: ERROR_CODES.validation_error }, 400);

@@ -85,6 +85,16 @@ export const ERROR_CODES = {
   /** #725 — mark-resolved on a plain comment that answers one of a page's
    *  asks (resolving it would reopen the ask). */
   comment_answers_page_ask: "comment_answers_page_ask",
+  /** #727 — re-anchor refused for this comment (`reason`: reply,
+   *  agent_comment, not_anchored, rule_out, resolved or cap_reached). */
+  comment_not_reanchorable: "comment_not_reanchorable",
+  /** #727 — re-anchor compare-and-swap lost: the comment's re-anchor count
+   *  no longer matches `expectedReanchors` (another tab moved it). The
+   *  response carries the current `comment`; nothing was written. */
+  comment_reanchor_conflict: "comment_reanchor_conflict",
+  /** #727 — the page version named by a re-anchor is no longer the head of
+   *  its chain; the response carries the head as `successor`. */
+  page_version_stale: "page_version_stale",
   /** #172 — take-counter/insist targeted a suggestion the agent hasn't countered. */
   suggestion_not_countered: "suggestion_not_countered",
   /** #172 — agent tried to counter a suggestion the human INSISTED on (their

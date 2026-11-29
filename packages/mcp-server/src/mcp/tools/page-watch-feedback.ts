@@ -1,4 +1,5 @@
-import type { Artifact, FileWatchNoticeRef, PageFileWatchRecorded, PageFileWatchRefused } from "@deeppairing/shared";
+import type { Artifact, Comment, FileWatchNoticeRef, PageFileWatchRecorded, PageFileWatchRefused } from "@deeppairing/shared";
+import { reanchoredAtOrAfter } from "../../store/comment-reanchor.js";
 import { isClosedArtifactStatus, readFileWatch } from "@deeppairing/shared";
 
 /**
@@ -55,8 +56,13 @@ function refusedLine(a: Artifact, r: PageFileWatchRefused, ended = false): strin
  * revise, resolved) is consumed WITHOUT being reported: "your pair still sees
  * vN" would no longer be true (review P3-5a).
  */
-export function collectPageWatchNotices(artifacts: readonly Artifact[], refs: readonly FileWatchNoticeRef[]): PageWatchNotices {
+export function collectPageWatchNotices(
+  artifacts: readonly Artifact[],
+  refs: readonly FileWatchNoticeRef[],
+  comments: readonly Comment[] = [],
+): PageWatchNotices {
   const byId = new Map(artifacts.map((a) => [a.id, a]));
+  const commentsById = new Map(comments.map((c) => [c.id, c]));
   const out: FileWatchNoticeRef[] = [];
   const lines: string[] = [];
   const endedLines: string[] = [];
@@ -65,7 +71,12 @@ export function collectPageWatchNotices(artifacts: readonly Artifact[], refs: re
     const a = byId.get(ref.artifactId);
     if (!a || a.type !== "page") continue;
     const fw = readFileWatch(a.fileWatch);
-    const recorded = fw.recorded && !fw.recorded.delivered && fw.recorded.at === ref.recordedAt ? fw.recorded : undefined;
+    const stored = fw.recorded && !fw.recorded.delivered && fw.recorded.at === ref.recordedAt ? fw.recorded : undefined;
+    // #727 — an orphan entry recorded for this version is stale once the
+    // human re-anchored that comment onto this version or a later one.
+    const recorded = stored
+      ? { ...stored, orphaned: stored.orphaned.filter((o) => !reanchoredAtOrAfter(commentsById.get(o.commentId), a.version)) }
+      : undefined;
     const refusedLive = fw.refused && !fw.refused.delivered && fw.refused.at === ref.refusedAt && fw.refused.digest === ref.refusedDigest ? fw.refused : undefined;
     if (!recorded && !refusedLive) continue;
     out.push({

@@ -1,3 +1,4 @@
+import type { CommentNotReanchorableReason } from "./comment-reanchor.js";
 import type { Artifact, ArtifactType, BriefRef, FileWatchNoticeRef, ArtifactStatus, Comment, CommentRuleOut, CommentSuggestion, HtmlAnchor, SuggestionState, SuggestionCounter, DecisionOption, PreflightTrace, Request, RequestIntent, RequestScope, RequestSource } from "@deeppairing/shared";
 
 import type { PostedReviewRecord } from "./posted-reviews.js";
@@ -347,6 +348,25 @@ export interface CommentResolutionSnapshot {
   id: string;
   resolvedAt?: string | null;
   token?: string;
+  /** #727 — how many re-anchors the delivered comment had (absent = 0). An
+   *  acknowledgement whose count no longer matches leaves the comment queued. */
+  reanchors?: number;
+}
+
+/** #727 — what FileStore.reanchorComment did. Only `reanchored` wrote. */
+export type ReanchorCommentResult =
+  | { status: "reanchored"; comment: Comment; requeued: boolean }
+  | { status: "not_found" }
+  | { status: "not_reanchorable"; reason: CommentNotReanchorableReason }
+  /** The page version is no longer the chain head; `successor` is the head. */
+  | { status: "stale"; successor: { id: string; version: number } }
+  /** `expectedReanchors` no longer matches; `comment` is the current row. */
+  | { status: "conflict"; comment: Comment };
+
+export interface ReanchorCommentInput {
+  artifactId: string;
+  htmlAnchor: HtmlAnchor;
+  expectedReanchors: number;
 }
 
 /**
@@ -563,6 +583,10 @@ export interface IStore {
    * comment. Returns false for a missing comment or an already-open thread.
    */
   markCommentHumanResolved(commentId: string, resolvedAt?: string | null): MaybePromise<boolean>;
+  /** #727 — append a human re-anchor (compare-and-swap on the count, chain
+   *  head re-checked under the session flush lock). Optional: only the
+   *  daemon's FileStore serves the companion's re-anchor route. */
+  reanchorComment?(commentId: string, input: ReanchorCommentInput): MaybePromise<ReanchorCommentResult>;
   getComment(commentId: string): MaybePromise<Comment | undefined>;
   /**
    * #172 — patch a comment's `suggestion` state machine. Applies `update` over
