@@ -2,10 +2,11 @@ import type { Artifact, Comment } from "@deeppairing/shared";
 import type { CommentResolutionSnapshot } from "./store-interface.js";
 
 export function commentResolutionSnapshot(comment: Comment): CommentResolutionSnapshot {
-  // #727 — the re-anchor count, present only once the comment was moved, so
-  // an ack taken before a later re-anchor leaves the moved comment queued.
+  // #727 — the re-anchor count (always sent, 0 included: a snapshot without
+  // it is an older client's and skips the check), so an ack taken before a
+  // later re-anchor leaves the moved comment queued.
   const reanchors = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
-  return { id: comment.id, resolvedAt: comment.humanResolvedAt, token: comment.humanResolutionToken, ...(reanchors > 0 ? { reanchors } : {}) };
+  return { id: comment.id, resolvedAt: comment.humanResolvedAt, token: comment.humanResolutionToken, reanchors };
 }
 
 function time(value: string | null | undefined): number | undefined {

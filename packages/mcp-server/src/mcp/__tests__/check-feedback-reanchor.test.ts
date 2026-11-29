@@ -89,11 +89,61 @@ describe("check_feedback — a page comment the human re-anchored (#727)", () =>
       expect((earlier.structuredContent as any).comments.find((c: any) => c.id === "cmt")).not.toHaveProperty("reanchorCount");
       expect(store.getComment("cmt")!.acknowledged).toBe(false);
       const later = await callTool("check_feedback");
-      expect((later.structuredContent as any).comments.find((c: any) => c.id === "cmt")).toMatchObject({ reanchorCount: 1, htmlAnchor: NEW });
+      expect((later.structuredContent as any).comments.find((c: any) => c.id === "cmt")).toMatchObject({
+        reanchorCount: 1, htmlAnchor: NEW, reanchoredFrom: { htmlAnchor: OLD, version: 1 },
+      });
+      // It WAS delivered before the move, so it reads as already-read.
+      const line = lineFor(later.text as string, "rename this");
+      expect(line).toContain("RE-ANCHORED BY THE HUMAN");
+      expect(line).not.toContain("re-anchored by the human; originally");
       expect(store.getComment("cmt")!.acknowledged).toBe(true);
     } finally {
       race.mockRestore();
     }
+  });
+
+  it("after one read and two moves, names the spot the agent last saw, and stops once delivered", async () => {
+    const id = await presentPage();
+    const MID: HtmlAnchor = { kind: "element", locator: "h1", quote: "Cache", version: 1 };
+    store.addComment({ id: "cmt", artifactId: id, content: "rename this", author: "human", target: { artifactId: id, htmlAnchor: OLD } });
+    store.reanchorComment("cmt", { artifactId: id, htmlAnchor: MID, expectedReanchors: 0 });
+    await callTool("check_feedback");
+    expect(store.getComment("cmt")).toMatchObject({ acknowledged: true, reanchorsSeen: 1 });
+    store.reanchorComment("cmt", { artifactId: id, htmlAnchor: OLD, expectedReanchors: 1 });
+    store.reanchorComment("cmt", { artifactId: id, htmlAnchor: NEW, expectedReanchors: 2 });
+    const res = await callTool("check_feedback");
+    const line = lineFor(res.text as string, "rename this");
+    expect(line).toContain('RE-ANCHORED BY THE HUMAN: they moved this comment to a new spot (from "Cache" on v1)');
+    const c = (res.structuredContent as any).comments.find((x: any) => x.id === "cmt");
+    expect(c).toMatchObject({ reanchoredFrom: { htmlAnchor: MID, version: 1 }, reanchorCount: 3, htmlAnchor: NEW });
+    expect(store.getComment("cmt")!.reanchorsSeen).toBe(3);
+
+    // Re-delivered later for another reason (a reopen): no re-anchor note.
+    store.markCommentHumanResolved("cmt");
+    store.markCommentHumanResolved("cmt", null);
+    const again = await callTool("check_feedback");
+    const againLine = lineFor(again.text as string, "rename this");
+    expect(againLine).toContain("REOPENED BY THE HUMAN");
+    expect(againLine).not.toMatch(/re-anchored/i);
+  });
+
+  it("a move racing a passive-feedback ack is still reported as RE-ANCHORED", async () => {
+    const id = await presentPage();
+    store.addComment({ id: "cmt", artifactId: id, content: "rename this", author: "human", target: { artifactId: id, htmlAnchor: OLD } });
+    const acknowledge = store.acknowledgeComments.bind(store);
+    const race = vi.spyOn(store, "acknowledgeComments").mockImplementationOnce((ids, delivered) => {
+      store.reanchorComment("cmt", { artifactId: id, htmlAnchor: NEW, expectedReanchors: 0 });
+      acknowledge(ids, delivered);
+    });
+    try {
+      const { getPassiveFeedback } = await import("../tool-helpers.js");
+      expect(await getPassiveFeedback(store)).toContain("rename this");
+      expect(store.getComment("cmt")).toMatchObject({ acknowledged: false, reanchors: [{ requeued: true }] });
+    } finally {
+      race.mockRestore();
+    }
+    const res = await callTool("check_feedback");
+    expect(lineFor(res.text as string, "rename this")).toContain("RE-ANCHORED BY THE HUMAN");
   });
 
   it("does not drain a re-anchored comment through passive feedback", async () => {

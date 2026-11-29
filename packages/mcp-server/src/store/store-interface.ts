@@ -348,8 +348,10 @@ export interface CommentResolutionSnapshot {
   id: string;
   resolvedAt?: string | null;
   token?: string;
-  /** #727 — how many re-anchors the delivered comment had (absent = 0). An
-   *  acknowledgement whose count no longer matches leaves the comment queued. */
+  /** #727 — how many re-anchors the delivered comment had. An
+   *  acknowledgement whose count no longer matches leaves the comment queued
+   *  (and marks the unseen moves re-queued). Absent (an older client): no
+   *  re-anchor check. */
   reanchors?: number;
 }
 
@@ -357,6 +359,8 @@ export interface CommentResolutionSnapshot {
 export type ReanchorCommentResult =
   | { status: "reanchored"; comment: Comment; requeued: boolean }
   | { status: "not_found" }
+  /** The page version is not in this session (or not a page). */
+  | { status: "artifact_not_found" }
   | { status: "not_reanchorable"; reason: CommentNotReanchorableReason }
   /** The page version is no longer the chain head; `successor` is the head. */
   | { status: "stale"; successor: { id: string; version: number } }

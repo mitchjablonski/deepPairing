@@ -286,8 +286,8 @@ export const COMMENT_REANCHOR_MAX = 10;
 /**
  * #727 — one human re-anchor of an orphaned page comment: the new spot
  * (`htmlAnchor`) on page version `artifactId`/`version`, made at `at`.
- * `requeued` is set when the agent had already read the comment, so the move
- * put it back in the agent's queue (check_feedback words it as RE-ANCHORED BY
+ * `requeued` is set when the agent had already read the comment (or had it
+ * delivered while the move landed), so the move put it back in the agent's queue (check_feedback words it as RE-ANCHORED BY
  * THE HUMAN). Appended by the daemon's re-anchor route only; `target` is
  * never rewritten, so the page-revision proof digest, ask answering, rule-out
  * sourceAnchor and the duplicate key all keep reading the original anchor.
@@ -330,6 +330,13 @@ export const CommentSchema = z.object({
    * it and the store never copies it from a create request.
    */
   reanchors: z.array(CommentReanchorSchema).max(COMMENT_REANCHOR_MAX).optional(),
+  /**
+   * #727 — how many of `reanchors` the agent had been delivered when it last
+   * read this comment through check_feedback (absent = none, i.e. it saw the
+   * original spot, if it read the comment at all). A later move is reported
+   * as moved FROM the spot at that count. Server-set only.
+   */
+  reanchorsSeen: z.number().int().nonnegative().max(COMMENT_REANCHOR_MAX).optional(),
   /** Server-stamped only for the note owned by a page verdict history entry. */
   verdictFeedback: z.literal(true).optional(),
   /** Set when an agent-authored reply has answered this question. */

@@ -86,7 +86,8 @@ export const ERROR_CODES = {
    *  asks (resolving it would reopen the ask). */
   comment_answers_page_ask: "comment_answers_page_ask",
   /** #727 — re-anchor refused for this comment (`reason`: reply,
-   *  agent_comment, not_anchored, rule_out, resolved or cap_reached). */
+   *  agent_comment, not_anchored, rule_out, resolved, cap_reached or
+   *  page_closed). */
   comment_not_reanchorable: "comment_not_reanchorable",
   /** #727 — re-anchor compare-and-swap lost: the comment's re-anchor count
    *  no longer matches `expectedReanchors` (another tab moved it). The

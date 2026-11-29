@@ -1,6 +1,6 @@
 import type { Artifact, Comment, Request } from "@deeppairing/shared";
 import { suggestionSummary, describeRequestScope, findSpecEdgePath, decodeClaimSectionKey, effectivePageAnchor } from "@deeppairing/shared";
-import { originalAnchor, reanchoredFrom, type ReanchoredFrom } from "../../store/comment-reanchor.js";
+import { originalAnchor, type ReanchoredFrom } from "../../store/comment-reanchor.js";
 import { describeSkeletonLine } from "../skeleton-line.js";
 
 /**
@@ -387,27 +387,39 @@ export interface CommentDelivery {
 
 /**
  * #727 — a page comment the human re-anchored is delivered at its CURRENT
- * spot (its latest re-anchor), with a note saying it moved and where from.
- * Never read before: one parenthetical naming the original spot. Already read
- * (the re-anchor put it back in the queue): RE-ANCHORED BY THE HUMAN, and that
- * it is the same comment. Undefined for a comment that never moved, so every
- * other delivery is byte-for-byte unchanged.
+ * spot (its latest re-anchor). The note covers only the moves the agent has
+ * not been delivered yet (those after `reanchorsSeen`):
+ *  - never read: one parenthetical naming the original spot;
+ *  - read before (the first unseen move is marked `requeued`): RE-ANCHORED BY
+ *    THE HUMAN, from the spot it last saw, and that it is the same comment;
+ *  - no unseen move (re-delivered for another reason): no note.
+ * Undefined for a comment that never moved, so every other delivery is
+ * byte-for-byte unchanged.
  */
 function reanchorDelivery(c: Comment, arts: Artifact[]): { view: Comment; note: string; fields: Record<string, unknown> } | undefined {
   const list = Array.isArray(c.reanchors) ? c.reanchors : [];
   const effective = effectivePageAnchor(c);
   if (list.length === 0 || !effective.reanchored || !effective.htmlAnchor) return undefined;
-  const from = reanchoredFrom(c, arts) ?? {};
+  const view = { ...c, target: { ...c.target, artifactId: effective.artifactId, htmlAnchor: effective.htmlAnchor } };
+  const seen = Math.min(list.length, typeof c.reanchorsSeen === "number" && c.reanchorsSeen > 0 ? Math.floor(c.reanchorsSeen) : 0);
+  const unseen = list.slice(seen);
+  if (unseen.length === 0) return { view, note: "", fields: { reanchorCount: list.length } };
+  const read = unseen.some((r) => r?.requeued);
+  // The spot the agent last saw: the move at `seen`, else the original.
+  const lastSeen = list[seen - 1];
+  const from: ReanchoredFrom = read && lastSeen
+    ? { htmlAnchor: lastSeen.htmlAnchor, version: lastSeen.version }
+    : originalAnchor(c, arts);
   const spot = (a: ReanchoredFrom) => {
     const quote = a.htmlAnchor?.quote.trim();
     const where = quote ? `"${clipProse(quote, 80)}"` : a.htmlAnchor ? `\`${clipProse(a.htmlAnchor.locator, 80)}\`` : "its earlier spot";
     return `${where}${a.version != null ? ` on v${a.version}` : ""}`;
   };
-  const note = list.some((r) => r?.requeued)
+  const note = read
     ? ` → RE-ANCHORED BY THE HUMAN: they moved this comment to a new spot (from ${spot(from)}). It is the same comment: if you already handled it, don't redo it.`
-    : ` (re-anchored by the human; originally ${spot(originalAnchor(c, arts))})`;
+    : ` (re-anchored by the human; originally ${spot(from)})`;
   return {
-    view: { ...c, target: { ...c.target, artifactId: effective.artifactId, htmlAnchor: effective.htmlAnchor } },
+    view,
     note,
     fields: {
       reanchoredFrom: {

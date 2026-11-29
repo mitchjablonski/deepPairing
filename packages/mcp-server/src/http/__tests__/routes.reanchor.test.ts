@@ -33,14 +33,20 @@ const reanchor = (id: string, body: unknown) => app.request(`/api/comments/${id}
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
 });
 const comments = () => JSON.stringify(store.getComments());
+const diskComments = () => fs.readFileSync(path.join(tmpDir, ".deeppairing", "sessions", "test_session", "comments.json"), "utf8");
 
 async function expectRefused(id: string, body: unknown, status: number, code: string) {
+  store.forceFlush();
+  // An unrelated buffered row: a refusal must not flush it either.
+  store.addComment({ id: `buffered_${events.length}_${Math.random()}`, artifactId: "v1", content: "Unflushed note", author: "human" });
   const before = comments();
+  const beforeDisk = diskComments();
   const res = await reanchor(id, body);
   expect(res.status).toBe(status);
   const json = await res.json();
   expect(json.code).toBe(code);
   expect(comments()).toBe(before);
+  expect(diskComments()).toBe(beforeDisk);
   expect(events.filter((e) => e.type === "comment_updated")).toEqual([]);
   return json;
 }
@@ -97,6 +103,12 @@ describe("POST /api/comments/:id/reanchor (#727)", () => {
     store.createArtifact({ id: "v2", type: "page", title: "P", content: { title: "P", html: "<p>x</p>" }, parentId: "v1", version: 2 });
     const json = await expectRefused("c1", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 }, 409, "page_version_stale");
     expect(json.successor).toEqual({ id: "v2", version: 2 });
+  });
+
+  it("409 comment_not_reanchorable page_closed on an approved page", async () => {
+    store.updateArtifactStatus("v1", "approved", "ui_approve_button");
+    const json = await expectRefused("c1", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 }, 409, "comment_not_reanchorable");
+    expect(json.reason).toBe("page_closed");
   });
 
   it("409 comment_reanchor_conflict with the current comment when another tab moved it first", async () => {

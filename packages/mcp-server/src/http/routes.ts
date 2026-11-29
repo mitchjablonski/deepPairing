@@ -861,6 +861,12 @@ export function createHttpRoutes(
               message: "This comment belongs to a different session than the one this tab is bound to." },
             404,
           );
+        case "artifact_not_found":
+          return c.json(
+            { error: "artifact_not_in_session", code: ERROR_CODES.artifact_not_in_session,
+              message: "This artifact belongs to a different session than the one this tab is bound to." },
+            404,
+          );
         case "stale":
           return c.json(
             { error: "page_version_stale", code: ERROR_CODES.page_version_stale, successor: result.successor,

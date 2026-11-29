@@ -176,6 +176,12 @@ ${renderPageAuthoringGuide()}
     ruleOut.
     - ruleOut: the human ruled the anchored text out. Take it out of the
       page. The comment content is their reason.
+    - reanchoredFrom: present when the human moved the comment to a new
+      spot (its pin was no longer found). htmlAnchor is the new spot;
+      reanchoredFrom {htmlAnchor, version} is where it was before the move.
+      A moved comment is listed under the version it was moved onto, so it
+      can appear on a later version than the one it was first written on.
+      It is the same comment: if you already handled it, don't redo it.
   - notes: the human's pending notes with no anchor (same fields, no
     htmlAnchor). They apply to the page as a whole.
   - successor: the page has moved to a newer version. Read that version

@@ -1491,18 +1491,31 @@ export class FileStore implements IStore {
       this.updateDurableComments((comments) => {
         for (const comment of comments) {
           const snapshot = snapshots.get(comment.id);
-          if (snapshot && selected.has(comment.id) && snapshot.resolvedAt === comment.humanResolvedAt &&
-              snapshot.token === comment.humanResolutionToken &&
-              // #727 — a re-anchor after delivery keeps the moved comment queued.
-              (snapshot.reanchors ?? 0) === (comment.reanchors?.length ?? 0)) {
+          if (!snapshot || !selected.has(comment.id) || snapshot.resolvedAt !== comment.humanResolvedAt ||
+              snapshot.token !== comment.humanResolutionToken) continue;
+          const count = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
+          // #727 — a snapshot without the field comes from an older client:
+          // no re-anchor check (its ack lands, as it did before).
+          if (snapshot.reanchors === undefined || snapshot.reanchors === count) {
             comment.acknowledged = true;
+            if (count > 0) comment.reanchorsSeen = count;
+            continue;
           }
+          // #727 — the comment was delivered at `snapshot.reanchors`, then
+          // moved before this ack settled: it stays queued, and the moves the
+          // agent hasn't seen are marked as re-queued (it did read it).
+          const seen = Math.max(0, Math.min(snapshot.reanchors, count));
+          comment.reanchors = comment.reanchors!.map((entry, i) => (i >= seen ? { ...entry, requeued: true as const } : entry));
+          if (seen > 0) comment.reanchorsSeen = seen;
         }
       });
       return;
     }
     for (const c of this.comments) {
-      if (ids.includes(c.id)) c.acknowledged = true;
+      if (!ids.includes(c.id)) continue;
+      c.acknowledged = true;
+      const count = Array.isArray(c.reanchors) ? c.reanchors.length : 0;
+      if (count > 0) c.reanchorsSeen = count;
     }
     this.scheduleFlush();
   }
@@ -1510,14 +1523,36 @@ export class FileStore implements IStore {
   /** Run guarded settlement against the latest comment state under the same lock
    * as other writers, and expose the update only after its atomic disk write. */
   private updateDurableComments<T>(update: (comments: Comment[]) => T): T {
+    return this.updateDurableCommentsIf((comments) => ({ result: update(comments), write: true }));
+  }
+
+  /** As updateDurableComments, but writes only when `update` says so (#727:
+   *  a refused re-anchor writes nothing, not even other buffered rows). */
+  private updateDurableCommentsIf<T>(update: (comments: Comment[]) => { result: T; write: boolean }): T {
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
     return withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
       const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       const comments = merged.map((comment) => ({ ...comment }));
-      const result = update(comments);
-      this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
+      const { result, write } = update(comments);
+      if (write) this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
       return result;
     });
+  }
+
+  /** #727 — caller holds the session flush lock. This session's artifacts as
+   *  durable on disk, plus any this store holds that are not flushed yet. */
+  private readArtifactsUnderLock(): Artifact[] {
+    let disk: Artifact[] = [];
+    try {
+      const raw: unknown = JSON.parse(fs.readFileSync(path.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      if (!Array.isArray(raw)) throw new Error("Unreadable page artifact history.");
+      disk = raw.filter((a) => ArtifactSchema.safeParse(a).success) as Artifact[];
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+    const byId = new Map(disk.map((a) => [a.id, a]));
+    for (const a of this.artifacts) if (!byId.has(a.id)) byId.set(a.id, a);
+    return [...byId.values()];
   }
 
   /** Caller holds the session flush lock. Validate raw input before merging. */
@@ -2060,20 +2095,27 @@ export class FileStore implements IStore {
    * comment the agent already read is put back in its queue (`requeued`).
    */
   reanchorComment(commentId: string, input: ReanchorCommentInput): ReanchorCommentResult {
-    const page = this.artifacts.find((a) => a.id === input.artifactId);
     let requeued = false;
-    const result = this.updateDurableComments((comments): ReanchorCommentResult => {
+    const result = this.updateDurableCommentsIf((comments) => {
+      const refuse = (r: ReanchorCommentResult) => ({ result: r, write: false });
       const comment = comments.find((c) => c.id === commentId);
-      if (!comment) return { status: "not_found" };
-      if (page) {
-        const successor = findPageSuccessor(page, this.artifacts);
-        if (successor) return { status: "stale", successor: { id: successor.id, version: successor.version } };
+      if (!comment) return refuse({ status: "not_found" });
+      // Head and status from durable artifacts (another writer may have
+      // flushed a newer version), plus this store's unflushed ones.
+      const artifacts = this.readArtifactsUnderLock();
+      const memory = this.artifacts.find((a) => a.id === input.artifactId);
+      const disk = artifacts.find((a) => a.id === input.artifactId);
+      const page = memory ?? disk;
+      if (!page || page.type !== "page" || page.sessionId !== this.sessionId) return refuse({ status: "artifact_not_found" });
+      const successor = findPageSuccessor(page, artifacts);
+      if (successor) return refuse({ status: "stale", successor: { id: successor.id, version: successor.version } });
+      if (isClosedArtifactStatus(page.status) || (disk && isClosedArtifactStatus(disk.status))) {
+        return refuse({ status: "not_reanchorable", reason: "page_closed" });
       }
       const count = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
-      if (count !== input.expectedReanchors) return { status: "conflict", comment: { ...comment } };
-      const refusal = reanchorRefusal(comment, effectiveHumanResolution(comments, this.artifacts)(comment));
-      if (refusal) return { status: "not_reanchorable", reason: refusal };
-      if (!page) return { status: "not_found" };
+      if (count !== input.expectedReanchors) return refuse({ status: "conflict", comment: { ...comment } });
+      const refusal = reanchorRefusal(comment, effectiveHumanResolution(comments, artifacts)(comment));
+      if (refusal) return refuse({ status: "not_reanchorable", reason: refusal });
       const parsed = HtmlAnchorSchema.parse({ ...input.htmlAnchor, version: page.version });
       if (comment.acknowledged) {
         comment.acknowledged = false;
@@ -2086,7 +2128,7 @@ export class FileStore implements IStore {
         at: new Date().toISOString(),
         ...(requeued ? { requeued: true as const } : {}),
       }];
-      return { status: "reanchored", comment: { ...comment }, requeued };
+      return { result: { status: "reanchored", comment: { ...comment }, requeued } as ReanchorCommentResult, write: true };
     });
     if (requeued && result.status === "reanchored") this.notifyFeedbackWaiters();
     return result;

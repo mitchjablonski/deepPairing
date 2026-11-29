@@ -166,14 +166,54 @@ describe("FileStore.reanchorComment (#727)", () => {
     page("v1");
     anchored();
     const before = commentResolutionSnapshot(store.getComment("c1")!);
-    expect(before).not.toHaveProperty("reanchors");
+    expect(before.reanchors).toBe(0);
     store.reanchorComment("c1", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 });
     store.acknowledgeComments(["c1"], [before]);
-    expect(store.getComment("c1")!.acknowledged).toBe(false);
+    // Skipped only for the count: the unseen move is marked re-queued.
+    expect(store.getComment("c1")).toMatchObject({ acknowledged: false, reanchors: [{ requeued: true }] });
+    expect(store.getComment("c1")).not.toHaveProperty("reanchorsSeen");
     const after = commentResolutionSnapshot(store.getComment("c1")!);
     expect(after.reanchors).toBe(1);
     store.acknowledgeComments(["c1"], [after]);
+    expect(store.getComment("c1")).toMatchObject({ acknowledged: true, reanchorsSeen: 1 });
+  });
+
+  it("a snapshot without a reanchors field (an older client) skips the re-anchor check", () => {
+    page("v1");
+    anchored();
+    store.reanchorComment("c1", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 });
+    const { reanchors: _omit, ...old } = commentResolutionSnapshot(store.getComment("c1")!);
+    expect(old).not.toHaveProperty("reanchors");
+    store.acknowledgeComments(["c1"], [old]);
     expect(store.getComment("c1")!.acknowledged).toBe(true);
+  });
+
+  it("refuses a closed head, a head another writer flushed, and a page not in the session, writing nothing to disk", () => {
+    page("v1");
+    anchored();
+    store.forceFlush();
+    const file = path.join(fx.dir, ".deeppairing", "sessions", SESSION, "comments.json");
+    // Another process records v2 for the same session.
+    const other = fx.track(new FileStore(fx.dir, SESSION));
+    other.createArtifact({ id: "v2", type: "page", title: "Page", content: { title: "Page", html: "<p>x</p>" }, parentId: "v1", version: 2 });
+    other.forceFlush();
+    // A buffered unrelated comment must not be flushed by a refusal either.
+    store.addComment({ id: "buffered", artifactId: "v1", content: "Unflushed", author: "human" });
+    const before = fs.readFileSync(file, "utf8");
+    expect(store.reanchorComment("c1", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 }))
+      .toEqual({ status: "stale", successor: { id: "v2", version: 2 } });
+    expect(store.reanchorComment("c1", { artifactId: "missing", htmlAnchor: NEW, expectedReanchors: 0 }))
+      .toEqual({ status: "artifact_not_found" });
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("refuses a closed head with page_closed", () => {
+    page("v1");
+    anchored();
+    store.updateArtifactStatus("v1", "approved", "ui_approve_button");
+    expect(store.reanchorComment("c1", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 }))
+      .toEqual({ status: "not_reanchorable", reason: "page_closed" });
+    expect(store.getComment("c1")).not.toHaveProperty("reanchors");
   });
 });
 
