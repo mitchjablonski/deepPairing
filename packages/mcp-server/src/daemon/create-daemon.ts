@@ -217,7 +217,7 @@ export interface Daemon {
   dispose: () => void;
   /** #680 slice 3 — the page file watch (exposed for tests and diagnostics). */
   pageWatcher: PageWatcher;
-  /** Internal coordinator. There is no End route yet. */
+  /** #711 — the End coordinator. The human action is POST /api/sessions/:sessionId/end-review (http/routes.ts). */
   standaloneCloseout: StandaloneCloseout;
 }
 

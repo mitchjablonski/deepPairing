@@ -43,6 +43,7 @@ import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { ContextBankView } from "./components/ContextBankView";
 import { SkillLoadBanner } from "./components/SkillLoadBanner";
 import { ReviewEndedBanner } from "./components/ReviewEndedBanner";
+import { EndReviewControl } from "./components/EndReviewControl";
 import { useArtifactStore, scopedVisibleArtifacts } from "./stores/artifact";
 import { useReplayStore } from "./stores/replay";
 import { useConnectionStore, selectHydratedForBinding } from "./stores/connection";
@@ -1053,6 +1054,8 @@ function LiveApp() {
 
       {/* #711 gate 4 — the standalone review ended; writes are refused. */}
       <ReviewEndedBanner />
+      {/* #711 — End review, for an open standalone review only (asks first). */}
+      <EndReviewControl />
 
       {/* #477 — connected, but the first snapshot never applied: say so, with
           Reload (bar ON carries the same state on its line). */}
