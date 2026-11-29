@@ -160,3 +160,31 @@ describe("resolveAction (#714 resolve from the queue)", () => {
     expect(resolveAction(entryFor({ ...base, humanResolvedAt: "2026-01-02T00:00:00.000Z" } as Comment), { answersAsk: true })).toBeNull();
   });
 });
+
+describe("#727 — a re-anchor is a human event", () => {
+  const move = (n: number) => ({ htmlAnchor: { kind: "element" as const, locator: "h1", quote: "new" }, artifactId: "art_1", version: 1, at: at(n) });
+
+  it("a re-anchor after the addressing revision reopens; one before it doesn't", () => {
+    const addressed = { artifactId: "art_2", version: 2, at: at(5) };
+    expect(deriveCommentState(c("a", 1, { addressedIn: addressed, reanchors: [move(6)] }), [], false)).toEqual({ kind: "open", seen: false, reopened: true });
+    expect(deriveCommentState(c("a", 1, { addressedIn: addressed, reanchors: [move(4)] }), [], false)).toEqual({ kind: "addressed", via: "revision", version: 2 });
+  });
+
+  it("later wins against an answer and your resolve; a tie keeps the act", () => {
+    const agentReply = c("r", 3, { author: "agent", parentCommentId: "a" });
+    expect(deriveCommentState(c("a", 1, { reanchors: [move(4)] }), [agentReply], false).kind).toBe("open");
+    expect(deriveCommentState(c("a", 1, { reanchors: [move(3)] }), [agentReply], false)).toEqual({ kind: "addressed", via: "answer" });
+    expect(deriveCommentState(c("a", 1, { humanResolvedAt: at(5), reanchors: [move(6)] }), [], false).kind).toBe("open");
+    expect(deriveCommentState(c("a", 1, { humanResolvedAt: at(5), reanchors: [move(5)] }), [], false)).toEqual({ kind: "addressed", via: "resolved" });
+  });
+
+  it("a re-anchored comment the frame can't find is orphaned again; one never acted on stays plain open", () => {
+    expect(deriveCommentState(c("a", 1, { reanchors: [move(2)] }), [], true)).toEqual({ kind: "orphaned" });
+    expect(deriveCommentState(c("a", 1, { reanchors: [move(2)] }), [], false)).toEqual({ kind: "open", seen: false });
+  });
+
+  it("a malformed stored entry is ignored", () => {
+    const bad = c("a", 1, { addressedIn: { artifactId: "art_2", version: 2, at: at(5) }, reanchors: [{ ...move(6), at: "nope" }] });
+    expect(deriveCommentState(bad, [], false).kind).toBe("addressed");
+  });
+});

@@ -14,7 +14,8 @@ import type { Comment } from "@deeppairing/shared";
  *    → addressed ("Answered by the agent" / "Addressed in vN"). A plain agent
  *    clarifying question also counts as answered; your follow-up reopens it;
  *  - your own resolve (`humanResolvedAt`) as the latest act → "Resolved by you";
- *  - a human reply AFTER any of those → open again, shown as "Reopened";
+ *  - a human reply (or a re-anchor, #727) AFTER any of those → open again,
+ *    shown as "Reopened";
  *  - otherwise open. `seen` is the MCP drain-on-read bit (`acknowledged`
  *    with no revision stamp): the agent READ it, which is not acting on it.
  * An open (or reopened) comment whose spot is not on this version is
@@ -102,6 +103,13 @@ export function deriveCommentState(
   }
   const resolvedT = time(root.humanResolvedAt);
   if (resolvedT !== undefined) events.push({ t: resolvedT, kind: "resolve" });
+  // #727 — each re-anchor is the human acting on the comment: a later one
+  // reopens it against the agent's revision, answer or your resolve (a tie
+  // keeps the act, as on the server's effectiveHumanResolution).
+  for (const r of Array.isArray(root.reanchors) ? root.reanchors : []) {
+    const t = time(r?.at);
+    if (t !== undefined) events.push({ t, kind: "human" });
+  }
 
   let latest = events[0]!;
   for (const e of events) if (e.t > latest.t || (e.t === latest.t && RANK[e.kind] > RANK[latest.kind])) latest = e;
