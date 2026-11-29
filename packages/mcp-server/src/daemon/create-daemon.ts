@@ -1032,11 +1032,11 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   function cleanup(): void {
     // #680 slice 3 — no file-watch record may land after the final flush.
     try { pageWatcher.dispose(); } catch {}
-    // A standalone review's closeout owns its final flush. The warm store
-    // may still be present for reads after the durable End marker is written.
+    // Flush acknowledged writes even if a closeout is still draining. This
+    // synchronous cleanup cannot interleave with the final marker commit.
     for (const [sessionId, store] of sessions) {
       try {
-        if (isStandaloneSessionForProject(sessionId, projectRoot) && standaloneCloseout.state(sessionId).state !== "open") continue;
+        if (endedStandalone(store)) continue;
         store.forceFlush();
       } catch (error) {
         // One corrupt/conflicted session must not strand every later session

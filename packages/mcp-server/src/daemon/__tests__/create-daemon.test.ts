@@ -209,7 +209,9 @@ it("refuses remaining internal writers at End's cutoff without touching records,
 it("reads corrupt traces and project preferences after End without repairing or backing up either file", async () => {
   const { tmpDir, daemon } = makeDaemon();
   const sessionId = createStandaloneSessionId(tmpDir);
-  daemon.createSession(sessionId).forceFlush();
+  const store = daemon.createSession(sessionId);
+  store.createArtifact({ id: "plan", type: "plan", title: "Plan", content: {} });
+  store.forceFlush();
   await daemon.standaloneCloseout.end(sessionId);
   const sessionDir = path.join(tmpDir, ".deeppairing", "sessions", sessionId);
   const projectDir = path.join(tmpDir, ".deeppairing");
@@ -228,7 +230,7 @@ it("reads corrupt traces and project preferences after End without repairing or 
   const prefsResponse = await get("memory/global-publish");
   expect(prefsResponse.status).toBe(200);
   expect(await prefsResponse.json()).toEqual({ enabled: false });
-  for (const resource of ["state", "export", "export.html"]) {
+  for (const resource of ["state", "artifacts/plan/preflight-trace", "export", "export.html"]) {
     const response = await daemon.app.request(`/api/${resource}`, {
       headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "X-Session-Id": sessionId },
     });
@@ -237,6 +239,28 @@ it("reads corrupt traces and project preferences after End without repairing or 
   expect(fs.readFileSync(trace, "utf8")).toBe("{ broken trace");
   expect(fs.readFileSync(prefs, "utf8")).toBe("{ broken preferences");
   expect([fs.readdirSync(sessionDir).sort(), fs.readdirSync(projectDir).sort()]).toEqual(before);
+});
+
+it("flushes acknowledged review writes on shutdown while End is still draining", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = createStandaloneSessionId(tmpDir);
+  const store = daemon.createSession(sessionId);
+  store.createArtifact({ id: "plan", type: "plan", title: "Plan", content: {} });
+  store.forceFlush();
+  const dir = path.join(tmpDir, ".deeppairing", "sessions", sessionId);
+  const release = daemon.standaloneCloseout.admitWrite(sessionId);
+  expect(release).toBeTypeOf("function");
+  store.recordPlanReview("plan");
+  const ending = daemon.standaloneCloseout.end(sessionId);
+  try {
+    expect(daemon.standaloneCloseout.state(sessionId)).toEqual({ state: "closing" });
+    daemon.cleanup();
+    expect(fs.existsSync(path.join(dir, "review-ended.json"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "plan-reviews.json"), "utf8"))).toMatchObject([{ artifactId: "plan" }]);
+  } finally {
+    release?.();
+    await ending;
+  }
 });
 
 it("waits for the exact committed standalone choice and releases a disconnected HTTP waiter", async () => {

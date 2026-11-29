@@ -1043,7 +1043,7 @@ export function createHttpRoutes(
     if (!store) return c.json({ trace: null });
     const artifactId = c.req.param("artifactId");
     if (!store.getPreflightTrace) return c.json({ trace: null });
-    const trace = await store.getPreflightTrace(artifactId);
+    const trace = await store.getPreflightTrace(artifactId, standaloneCloseout?.readOptions(store.getSessionId()));
     return c.json({ trace: trace ?? null });
   });
 
@@ -1615,7 +1615,8 @@ export function createHttpRoutes(
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const includeCodeParam = c.req.query("includeCode");
     const includeCode = includeCodeParam !== "0" && includeCodeParam !== "false";
-    const state: any = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
+    const sessionId = store.getSessionId();
+    const state: any = await store.getFullState(standaloneCloseout?.readOptions(sessionId));
     const generatedAt = new Date().toISOString();
     // R3 — the last-moment secret scan, on the surface a HUMAN clicks. The MCP
     // tool and the CLI have warned since F6; this route — the Export menu's
@@ -1626,7 +1627,8 @@ export function createHttpRoutes(
     // Warn-only, never blocking: the download proceeds exactly as before.
     const secretMatches = scanExportForSecrets(state);
     const html = await assembleSessionHtml(state, {
-      store: store as any,
+      // End can commit between the state read and the per-artifact trace reads.
+      store: { getPreflightTrace: (id) => store.getPreflightTrace?.(id, standaloneCloseout?.readOptions(sessionId)) },
       includeCode,
       projectRoot: projectRoot ?? undefined,
       version: SERVER_VERSION,
