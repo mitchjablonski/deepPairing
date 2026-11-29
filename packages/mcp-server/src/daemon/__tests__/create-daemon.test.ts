@@ -96,6 +96,173 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("refuses remaining internal writers at End's cutoff without touching records, activity or project memory", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = createStandaloneSessionId(tmpDir);
+  const wrapperId = "s_remaining_end_writers";
+  for (const sid of [sessionId, wrapperId]) {
+    const store = daemon.createSession(sid);
+    store.createArtifact({ id: "plan", type: "plan", title: "Plan", content: {} });
+    store.recordPlanReview("plan");
+    store.forceFlush();
+  }
+  const post = (sid: string, route: string, body: Record<string, unknown>) => daemon.app.request(
+    `/api/internal/sessions/${sid}/${route}`, {
+      method: "POST",
+      headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir),
+        "X-Session-Id": sid, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const writes: Array<[string, Record<string, unknown>]> = [
+    ["plan-reviews", { artifactId: "new_plan" }],
+    ["plan-reviews/plan/resolve", { verdict: "approved", feedback: "Proceed" }],
+    ["memory/rejected", { description: "Avoid mutable global caches", reason: "Isolation" }],
+    ["memory/stance", { concept: "Prefer explicit dependency injection", reason: "Isolation",
+      addedVia: "mcp", requestedBy: "user", maxRows: 50 }],
+    ["posted-reviews", { pr: "https://github.com/example/project/pull/1", prNumber: 1,
+      event: "COMMENT", reviewId: 42, url: "https://github.com/example/project/pull/1#review-42",
+      postedAt: "2026-11-28T12:00:00.000Z", commentCount: 0 }],
+    ["review-post-operations", { action: "reserve", identity: {
+      target: "https://github.com/example/project/pull/2", event: "COMMENT",
+      payloadDigest: "a".repeat(64), authorizationDigest: "b".repeat(64),
+    }, repost: false }],
+    ["flush", {}],
+    ["preflight-traces/plan", { trace: { outcome: "allowed" } }],
+    ["persona", { persona: "stakeholder" }],
+    ["metrics", { kind: "preflight_block", source: "session" }],
+    ["preflight-block", { type: "preflight_blocked", artifactId: "plan", source: "session" }],
+    ["rename", { title: "Other title" }],
+    ["recovered", {}],
+    ["unregister", {}],
+  ];
+  const snapshot = (dir: string): Record<string, string> => Object.fromEntries(
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry): Array<[string, string]> => {
+      const file = path.join(dir, entry.name);
+      return entry.isDirectory()
+        ? Object.entries(snapshot(file)).map(([name, bytes]) => [path.join(entry.name, name), bytes])
+        : [[entry.name, fs.readFileSync(file).toString("base64")]];
+    }));
+  const root = path.join(tmpDir, ".deeppairing");
+  const preferences = (body: Record<string, unknown>) => daemon.app.request("/api/preferences", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir),
+      "X-Session-Id": sessionId, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const assertFrozen = async (code: "session_closing" | "session_ended") => {
+    const before = snapshot(root);
+    const meta = structuredClone(daemon.sessionMeta.get(sessionId));
+    for (const [route, body] of writes) {
+      const response = await post(sessionId, route, body);
+      expect(response.status, route).toBe(409);
+      expect(await response.json(), route).toMatchObject({ code });
+    }
+    // A mixed preference payload must refuse atomically: persona belongs to
+    // the frozen session, while autonomy alone is a project setting.
+    for (const body of [
+      { persona: "stakeholder" },
+      { persona: "stakeholder", autonomyLevel: "autonomous" },
+    ]) {
+      const response = await preferences(body);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code });
+    }
+    expect(snapshot(root)).toEqual(before);
+    expect(daemon.sessionMeta.get(sessionId)).toEqual(meta);
+  };
+  const release = daemon.standaloneCloseout.admitWrite(sessionId);
+  expect(release).toBeTypeOf("function");
+  const ending = daemon.standaloneCloseout.end(sessionId);
+  try {
+    await assertFrozen("session_closing");
+  } finally {
+    release?.();
+    await ending;
+  }
+  await assertFrozen("session_ended");
+  const endedDir = path.join(root, "sessions", sessionId);
+  const endedBytes = snapshot(endedDir);
+  const projectOnly = await preferences({ autonomyLevel: "balanced" });
+  expect(projectOnly.status).toBe(200);
+  expect(JSON.parse(fs.readFileSync(path.join(root, "preferences.json"), "utf8")))
+    .toMatchObject({ autonomyLevel: "balanced" });
+  expect(snapshot(endedDir)).toEqual(endedBytes);
+  // Valid wrapper bodies reach their original implementations, rather than
+  // passing because validation rejected the inputs before admission.
+  for (const [route, body] of writes) {
+    expect((await post(wrapperId, route, body)).status, route).toBe(200);
+  }
+  const endedFlush = vi.spyOn(daemon.sessions.get(sessionId)!, "forceFlush");
+  const wrapperFlush = vi.spyOn(daemon.sessions.get(wrapperId)!, "forceFlush");
+  const beforeCleanup = snapshot(path.join(root, "sessions", sessionId));
+  try {
+    daemon.cleanup();
+    expect(endedFlush).not.toHaveBeenCalled();
+    expect(wrapperFlush).toHaveBeenCalled();
+    expect(snapshot(path.join(root, "sessions", sessionId))).toEqual(beforeCleanup);
+  } finally {
+    endedFlush.mockRestore();
+    wrapperFlush.mockRestore();
+  }
+});
+
+it("reads corrupt traces and project preferences after End without repairing or backing up either file", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = createStandaloneSessionId(tmpDir);
+  const store = daemon.createSession(sessionId);
+  store.createArtifact({ id: "plan", type: "plan", title: "Plan", content: {} });
+  store.forceFlush();
+  await daemon.standaloneCloseout.end(sessionId);
+  const sessionDir = path.join(tmpDir, ".deeppairing", "sessions", sessionId);
+  const projectDir = path.join(tmpDir, ".deeppairing");
+  const trace = path.join(sessionDir, "preflight-traces.json");
+  const prefs = path.join(projectDir, "preferences.json");
+  // Corruption must occur AFTER closeout's legitimate reconciliation reads.
+  fs.writeFileSync(trace, "{ broken trace");
+  fs.writeFileSync(prefs, "{ broken preferences");
+  const before = [fs.readdirSync(sessionDir).sort(), fs.readdirSync(projectDir).sort()];
+  const get = (route: string) => daemon.app.request(`/api/internal/sessions/${sessionId}/${route}`, {
+    headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "X-Session-Id": sessionId },
+  });
+  const traceResponse = await get("preflight-traces/plan");
+  expect(traceResponse.status).toBe(200);
+  expect(await traceResponse.json()).toEqual({ trace: null });
+  const prefsResponse = await get("memory/global-publish");
+  expect(prefsResponse.status).toBe(200);
+  expect(await prefsResponse.json()).toEqual({ enabled: false });
+  for (const resource of ["state", "artifacts/plan/preflight-trace", "export", "export.html"]) {
+    const response = await daemon.app.request(`/api/${resource}`, {
+      headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "X-Session-Id": sessionId },
+    });
+    expect(response.status, resource).toBe(200);
+  }
+  expect(fs.readFileSync(trace, "utf8")).toBe("{ broken trace");
+  expect(fs.readFileSync(prefs, "utf8")).toBe("{ broken preferences");
+  expect([fs.readdirSync(sessionDir).sort(), fs.readdirSync(projectDir).sort()]).toEqual(before);
+});
+
+it("flushes acknowledged review writes on shutdown while End is still draining", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = createStandaloneSessionId(tmpDir);
+  const store = daemon.createSession(sessionId);
+  store.createArtifact({ id: "plan", type: "plan", title: "Plan", content: {} });
+  store.forceFlush();
+  const dir = path.join(tmpDir, ".deeppairing", "sessions", sessionId);
+  const release = daemon.standaloneCloseout.admitWrite(sessionId);
+  expect(release).toBeTypeOf("function");
+  store.recordPlanReview("plan");
+  const ending = daemon.standaloneCloseout.end(sessionId);
+  try {
+    expect(daemon.standaloneCloseout.state(sessionId)).toEqual({ state: "closing" });
+    daemon.cleanup();
+    expect(fs.existsSync(path.join(dir, "review-ended.json"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "plan-reviews.json"), "utf8"))).toMatchObject([{ artifactId: "plan" }]);
+  } finally {
+    release?.();
+    await ending;
+  }
+});
+
 it("waits for the exact committed standalone choice and releases a disconnected HTTP waiter", async () => {
   const { tmpDir, daemon } = makeDaemon();
   const sessionId = createStandaloneSessionId(tmpDir);
