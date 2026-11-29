@@ -94,6 +94,46 @@ function fixture() {
   };
 }
 
+describe("standalone page feedback wait protocol", () => {
+  it("validates wait budgets and preserves immediate read shape", async () => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const shown = await (await f.present(daemon, randomUUID(), page("<p>First draft</p>"))).json();
+      const artifactId = shown.structuredContent.artifactId;
+      for (const waitMs of [0, 30_001, 1.5, "1"]) {
+        expect((await f.request(daemon, "read-page-feedback", { artifactId, waitMs })).status).toBe(400);
+      }
+      const immediate = await (await f.request(daemon, "read-page-feedback", { artifactId })).json();
+      expect(immediate).not.toHaveProperty("waitStatus");
+      expect(immediate).not.toHaveProperty("companionSeen");
+      const waited = await (await f.request(daemon, "read-page-feedback", { artifactId, waitMs: 1 })).json();
+      expect(waited).toMatchObject({ sessionId: f.sessionId, artifact: { id: artifactId }, waitStatus: "timed_out", companionSeen: false });
+    } finally { f.dispose(); }
+  });
+
+  it("durable End wakes a parked read and also serves the same final payload cold", async () => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const shown = await (await f.present(daemon, randomUUID(), page("<p>First draft</p>"))).json();
+      const artifactId = shown.structuredContent.artifactId;
+      const store = daemon.sessions.get(f.sessionId)!;
+      const waiting = f.request(daemon, "read-page-feedback", { artifactId, waitMs: 30_000 });
+      await until(() => (store as unknown as { feedbackWaiters: unknown[] }).feedbackWaiters.length > 0);
+      await daemon.standaloneCloseout.end(f.sessionId);
+      const final = await (await waiting).json();
+      expect(final).toMatchObject({ sessionId: f.sessionId, artifact: { id: artifactId, status: "draft" }, waitStatus: "session_ended", companionSeen: false });
+      const cold = f.start();
+      const reread = await (await f.request(cold, "read-page-feedback", { artifactId, waitMs: 30_000 })).json();
+      expect(reread).toEqual(final);
+      expect(cold.sessions.size).toBe(0);
+    } finally { f.dispose(); }
+  });
+});
+
 describe("standalone page verdict and notes", () => {
   it("keeps equal-text notes distinct and restores the exact verdict reason after restart", async () => {
     const f = fixture();

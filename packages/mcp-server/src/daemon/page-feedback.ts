@@ -43,6 +43,26 @@ export interface StandalonePageFeedbackRead {
   omittedNotes: number;
   comments: PageFeedbackComment[];
   omittedComments: number;
+  waitStatus?: PageFeedbackWaitStatus;
+  companionSeen?: boolean;
+}
+
+export type PageFeedbackWaitStatus = "feedback_available" | "timed_out" | "companion_disconnected" | "session_ended";
+export type PageFeedbackSource = Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments" | "getCommentsForArtifact">;
+
+/** Passive availability uses the same unread human lane as the payload,
+ * including human resolve/reopen notices and replies answering agent asks.
+ * Agent messages and automatic status advances cannot complete this wait. */
+export function hasPageFeedback(store: PageFeedbackSource, artifactId: string): boolean {
+  const sessionId = store.getSessionId();
+  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  if (!page) return false;
+  if (page.statusHistory?.some((entry) => !("automatic" in entry && entry.automatic === true) && "reason" in entry && (
+    (entry.status === "approved" && entry.reason === "ui_approve_button") ||
+    (entry.status === "revised" && entry.reason === "ui_revise_button") ||
+    (entry.status === "rejected" && entry.reason === "ui_reject_button")))) return true;
+  return store.getCommentsForArtifact(artifactId).some((comment) =>
+    comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged);
 }
 
 function bytes(value: unknown): number {
@@ -69,8 +89,9 @@ function fitVerdictReason(result: StandalonePageFeedbackRead, verdict: PageFeedb
 }
 
 export function readPageFeedback(
-  store: Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments" | "getCommentsForArtifact">,
+  store: PageFeedbackSource,
   artifactId: string,
+  wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean },
 ): StandalonePageFeedbackRead | "metadata_too_large" | undefined {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
@@ -110,6 +131,7 @@ export function readPageFeedback(
     omittedNotes: pending.length - anchoredCount,
     comments: [],
     omittedComments: anchoredCount,
+    ...wait,
   };
   // Reserve the envelope and the verdict before either lane. Omission counts
   // only shrink, so this accounting stays conservative for every result.

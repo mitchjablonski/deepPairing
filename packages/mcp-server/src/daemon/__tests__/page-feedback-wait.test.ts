@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FileStore } from "../../store/file-store.js";
+import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
+import { hasPageFeedback, MAX_RESPONSE_BYTES, readPageFeedback } from "../page-feedback.js";
+import { waitForPageFeedback, type PageFeedbackPresence } from "../page-feedback-wait.js";
+
+class Presence implements PageFeedbackPresence {
+  current = { connected: false, companionSeen: false, disconnectedAt: undefined as number | undefined };
+  listeners = new Set<() => void>();
+  snapshot() { return this.current; }
+  subscribe(_sid: string, listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  set(connected: boolean) {
+    this.current = { connected, companionSeen: this.current.companionSeen || connected,
+      disconnectedAt: connected ? undefined : performance.now() };
+    for (const listener of this.listeners) listener();
+  }
+}
+
+let fx: GlobalStoreFixture;
+let store: FileStore;
+beforeEach(() => {
+  fx = withGlobalStore("dp-page-wait-");
+  store = fx.track(new FileStore(fx.dir, "s1"));
+  for (const id of ["page", "sibling"]) {
+    store.createArtifact({ id, type: "page", title: id, content: { title: id, html: "<h1>Hi</h1>" } });
+  }
+  store.forceFlush();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+});
+afterEach(() => {
+  store.dispose();
+  vi.useRealTimers();
+  fx.dispose();
+});
+
+function begin(presence = new Presence(), waitMs = 30_000, isEnded = () => false) {
+  const controller = new AbortController();
+  const result = waitForPageFeedback({ store, artifactId: "page", deadline: performance.now() + waitMs,
+    signal: controller.signal, presence, isEnded });
+  return { result, controller, presence };
+}
+
+describe("passive page feedback wait", () => {
+  it("ignores historical loss when initially absent and keeps one outer deadline across unrelated wakes", async () => {
+    const presence = new Presence();
+    presence.set(true);
+    presence.set(false);
+    const wait = begin(presence);
+    await vi.advanceTimersByTimeAsync(10_000);
+    store.addComment({ id: "other", artifactId: "sibling", author: "human", content: "Sibling" });
+    store.addComment({ id: "agent", artifactId: "page", author: "agent", content: "An ask", intent: "question" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "timed_out", companionSeen: false } });
+    expect(presence.listeners.size).toBe(0);
+  });
+
+  it("uses five seconds from the last hydrated disconnect; rehydration cancels the first grace", async () => {
+    const wait = begin();
+    wait.presence.set(true);
+    wait.presence.set(false);
+    await vi.advanceTimersByTimeAsync(4_000);
+    wait.presence.set(true);
+    await vi.advanceTimersByTimeAsync(6_000);
+    wait.presence.set(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "companion_disconnected", companionSeen: true } });
+  });
+
+  it("returns timed_out when the outer deadline ties the disconnect grace", async () => {
+    const presence = new Presence();
+    presence.set(true);
+    const wait = begin(presence, 5_000);
+    presence.set(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "timed_out", companionSeen: true } });
+  });
+
+  it("End wakes and wins even when unread feedback and the timeout are also ready", async () => {
+    let ended = false;
+    const wait = begin(undefined, 30_000, () => ended);
+    ended = true;
+    store.addComment({ id: "human", artifactId: "page", author: "human", content: "Feedback" });
+    store.notifyStandaloneReviewEnded();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await wait.result).toEqual({ kind: "ended", companionSeen: false });
+  });
+
+  it("cancellation removes the store waiter and presence listener immediately", async () => {
+    const wait = begin();
+    wait.controller.abort();
+    expect(await wait.result).toEqual({ kind: "aborted" });
+    expect(wait.presence.listeners.size).toBe(0);
+    expect((store as unknown as { feedbackWaiters: unknown[] }).feedbackWaiters).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a human answer to an agent ask wakes without acknowledging either message", async () => {
+    store.addComment({ id: "ask", artifactId: "page", author: "agent", content: "Why?", intent: "question" });
+    expect(hasPageFeedback(store, "page")).toBe(false);
+    const wait = begin();
+    store.addComment({ id: "answer", artifactId: "page", author: "human", content: "Because", parentCommentId: "ask" });
+    expect(await wait.result).toMatchObject({ kind: "read", result: { waitStatus: "feedback_available", notes: [expect.objectContaining({ id: "answer" })] } });
+    expect(store.getComment("answer")?.acknowledged).toBeFalsy();
+    expect(store.getComment("ask")?.acknowledged).toBeFalsy();
+  });
+
+  it("human Resolve and Reopen remain passive unread feedback", () => {
+    store.addComment({ id: "human", artifactId: "page", author: "human", content: "Done" });
+    store.forceFlush();
+    store.markCommentHumanResolved("human");
+    expect(hasPageFeedback(store, "page")).toBe(true);
+    expect(readPageFeedback(store, "page")).toMatchObject({ notes: [expect.objectContaining({ humanResolvedAt: expect.any(String) })] });
+    store.acknowledgeComments(["human"]);
+    expect(hasPageFeedback(store, "page")).toBe(false);
+    store.markCommentHumanResolved("human", null);
+    expect(hasPageFeedback(store, "page")).toBe(true);
+    expect(store.getComment("human")?.acknowledged).toBe(false);
+  });
+
+  it.each(["ui_approve_button", "ui_revise_button", "ui_reject_button"] as const)("detects %s with no comment but ignores automatic status changes", (reason) => {
+    store.updateArtifactStatus("sibling", "approved", "elicit_accept");
+    expect(hasPageFeedback(store, "sibling")).toBe(false);
+    const status = reason === "ui_approve_button" ? "approved" : reason === "ui_revise_button" ? "revised" : "rejected";
+    store.updateArtifactStatus("page", status, reason);
+    expect(hasPageFeedback(store, "page")).toBe(true);
+  });
+
+  it("does not count a countdown approval which shares the manual button reason", () => {
+    store.updateArtifactStatus("page", "approved", "ui_approve_button");
+    const event = store.getArtifacts().find((a) => a.id === "page")!.statusHistory!.at(-1)!;
+    Object.assign(event, { automatic: true });
+    expect(hasPageFeedback(store, "page")).toBe(false);
+  });
+
+  it("counts omitted unread human feedback and reserves the complete wait envelope inside the cap", async () => {
+    store.addComment({ id: "large", artifactId: "page", author: "human", content: "x".repeat(MAX_RESPONSE_BYTES + 1) });
+    const out = await begin().result;
+    expect(out).toMatchObject({ kind: "read", result: { waitStatus: "feedback_available", companionSeen: false, notes: [], omittedNotes: 1 } });
+    expect(Buffer.byteLength(JSON.stringify(out.kind === "read" ? out.result : null))).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+    const immediate = readPageFeedback(store, "page");
+    expect(immediate).not.toHaveProperty("waitStatus");
+    expect(immediate).not.toHaveProperty("companionSeen");
+  });
+});

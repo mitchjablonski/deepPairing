@@ -1442,7 +1442,7 @@ ${helpInvocations}
     dp read-decision --session-id ID --decision-id ID [--wait-ms MS]
                                            Read a saved choice and linked rejection reasons without consuming feedback.
                                            Optionally wait 1–30000 ms for the choice.
-    dp read-page-feedback --session-id ID --artifact-id ID
+    dp read-page-feedback --session-id ID --artifact-id ID [--wait-ms MS]
                                            Read the verdict and pending human feedback for one exact page version.
                                            JSON includes anchored comments and unanchored notes without acknowledging them.
                                            The verdict comes first within 50 items and 64 KiB. omittedComments and omittedNotes count overflow.
@@ -1577,7 +1577,7 @@ ${helpInvocations}
     console.log(JSON.stringify(await read(cwd, args.slice(1))));
   } catch (err) {
     console.error(`deepPairing: ${errorMessage(err)}`);
-    process.exitCode = 1;
+    process.exitCode = err instanceof Error && "code" in err && err.code === "standalone_page_wait_interrupted" ? 130 : 1;
   }
 } else if (cmd === "guide") {
   // #681 — the standalone protocol, single-sourced in standalone-guide.ts.

@@ -153,11 +153,19 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
 ${renderPageAuthoringGuide()}
 
 4. READ PAGE FEEDBACK
-  deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId>
+  deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> [--wait-ms MS]
   After presenting a page, this reads the human's verdict and pending
   feedback on that exact page version, newest first. Reading is passive and
   never acknowledges anything. Pending comments and notes remain eligible for
   later reads while they remain unacknowledged. The command returns immediately.
+  With --wait-ms (an integer from 1 to 30000), it waits up to that many
+  milliseconds for feedback on this exact page version. The single JSON
+  result also includes waitStatus: "feedback_available", "timed_out",
+  "companion_disconnected", or "session_ended", and companionSeen (boolean).
+  A timeout does not mean approval. Share the companionUrl before waiting;
+  companionSeen tells you whether the companion was observed for this session.
+  Ctrl-C cancels the wait and exits 130. An incompatible daemon fails with
+  an error; restart it with the current deepPairing version.
     -> {"sessionId","artifact":{"id","version","status"},"successor"?,
         "verdict"?,"comments":[...],"omittedComments",
         "notes":[...],"omittedNotes"}

@@ -540,15 +540,21 @@ export class DaemonClient implements IStore {
     return result;
   }
 
-  async readStandalonePageFeedback(expectedProjectRoot: string, artifactId: string, signal: AbortSignal): Promise<StandalonePageFeedbackRead> {
+  async readStandalonePageFeedback(expectedProjectRoot: string, artifactId: string, signal: AbortSignal, waitMs?: number): Promise<StandalonePageFeedbackRead> {
     let result: StandalonePageFeedbackRead;
     try {
       result = await this.request("/read-page-feedback", {
         method: "POST", signal, redirect: "error",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedProjectRoot, artifactId }),
+        body: JSON.stringify({ expectedProjectRoot, artifactId, ...(waitMs !== undefined ? { waitMs } : {}) }),
       }, true); // Do not register a wrapper or retry through one.
     } catch (err) {
+      // The pre-wait route rejects waitMs through its strict Zod body schema.
+      // Match only that legacy refusal, preserving other validation failures.
+      if (waitMs !== undefined && err instanceof Error && "status" in err && err.status === 400 &&
+        "code" in err && err.code === "validation_error" && err.message === '[deepPairing] Unrecognized key: "waitMs"') {
+        throw new Error("The daemon does not support the standalone page feedback wait protocol. Restart it with the current deepPairing version.");
+      }
       if (err instanceof Error && "status" in err && err.status === 404 && !("code" in err)) {
         throw new Error("The daemon does not support reading standalone page feedback. Restart it with the current deepPairing version.");
       }
@@ -556,6 +562,13 @@ export class DaemonClient implements IStore {
     }
     if (result?.sessionId !== this.sessionId || result.artifact?.id !== artifactId) {
       throw new Error("The daemon did not confirm the requested standalone session and page.");
+    }
+    if (waitMs !== undefined) {
+      const metadata = result as StandalonePageFeedbackRead & { waitStatus?: unknown; companionSeen?: unknown };
+      if (typeof metadata.companionSeen !== "boolean" ||
+        !["feedback_available", "timed_out", "companion_disconnected", "session_ended"].includes(metadata.waitStatus as string)) {
+        throw new Error("The daemon does not support the standalone page feedback wait protocol. Restart it with the current deepPairing version.");
+      }
     }
     return result;
   }

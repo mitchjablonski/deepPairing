@@ -256,7 +256,10 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     });
     expect(await fs.readdir(project)).not.toContain(".mcp.json");
 
-    await page.goto(reopened.companionUrl);
+    const companionHydrated = () => page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/companion-presence/${resumed.sessionId}/hydrated` &&
+      response.request().method() === "POST" && response.ok());
+    await Promise.all([companionHydrated(), page.goto(reopened.companionUrl)]);
     await page.locator(`button[data-artifact-item="${changed.artifactId}"]`).click();
     await expect(page.locator(`[data-dp-pane][data-artifact-id="${changed.artifactId}"]:not([inert])`)
       .getByRole("button", { name: "Select SQLite", exact: true })).toBeVisible();
@@ -278,6 +281,8 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
       "--session-id", sessionId, "--artifact-id", artifactId);
     const readPage = async (artifactId = presentedPage.artifactId) =>
       JSON.parse((await runPageRead(resumed.sessionId, artifactId)).stdout);
+    const waitPage = async (artifactId: string, waitMs: number) => JSON.parse((await run(project, "read-page-feedback",
+      "--session-id", resumed.sessionId, "--artifact-id", artifactId, "--wait-ms", String(waitMs))).stdout);
     await receipt("resume", second.sessionId);
     await expect(runPageRead(second.sessionId, presentedPage.artifactId)).rejects.toMatchObject({
       code: 1, stdout: "", stderr: expect.stringContaining("Page does not exist in this standalone session."),
@@ -313,6 +318,10 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
         { id: expect.any(String), parentCommentId: null, intent: "question", content: question,
           htmlAnchor: expect.objectContaining({ kind: "element", locator: expect.any(String), quote: "Replay plan", version: 1 }) },
       ],
+    });
+    expect(await readPage()).toEqual(pageFeedback);
+    expect(await waitPage(presentedPage.artifactId, 1_000)).toEqual({
+      ...pageFeedback, waitStatus: "feedback_available", companionSeen: true,
     });
     expect(await readPage()).toEqual(pageFeedback);
 
@@ -410,19 +419,29 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     await expect(mermaidFrame.locator("[data-dp-mermaid-note]")).toHaveCount(0);
     await page.goto("about:blank");
     await stopProjectDaemon(project);
-    await receipt("resume", resumed.sessionId);
+    const beforeEnd = await receipt("resume", resumed.sessionId);
     expect((await readPage(inline.artifactId)).verdict).toEqual(inlineFeedback.verdict);
     expect(await readPage(revised.artifactId)).not.toHaveProperty("verdict");
 
-    // The End command is not exposed yet. Seed the durable marker after the
-    // daemon has flushed, then exercise the cold CLI-to-browser history link.
+    expect(await waitPage(mermaidPage.artifactId, 100)).toMatchObject({
+      artifact: { id: mermaidPage.artifactId }, waitStatus: "timed_out", companionSeen: false,
+    });
+    await Promise.all([companionHydrated(), page.goto(beforeEnd.companionUrl)]);
+    await page.getByRole("button", { name: "End review…", exact: true }).click();
+    const endRequest = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/sessions/${resumed.sessionId}/end-review` && response.request().method() === "POST");
+    await page.getByRole("button", { name: "End review", exact: true }).click();
+    const endResponse = await endRequest;
+    expect(endResponse.ok()).toBe(true);
+    const ended = await endResponse.json();
+    expect(ended).toMatchObject({ sessionId: resumed.sessionId, endedAt: expect.any(String) });
+    expect(await waitPage(inline.artifactId, 1_000)).toMatchObject({
+      artifact: { id: inline.artifactId }, waitStatus: "session_ended", comments: [{ id: pendingId }],
+    });
+    await page.goto("about:blank");
     await stopProjectDaemon(project);
-    const endedAt = new Date().toISOString();
-    await fs.writeFile(path.join(sessionDirs, resumed.sessionId, "review-ended.json"), JSON.stringify({
-      version: 1, sessionId: resumed.sessionId, endedAt,
-    }), { mode: 0o600 });
     const history = await receipt("resume", resumed.sessionId);
-    expect(history).toMatchObject({ sessionId: resumed.sessionId, endedAt });
+    expect(history).toMatchObject({ sessionId: resumed.sessionId, endedAt: ended.endedAt });
     const historyUrl = new URL(history.companionUrl);
     expect([...historyUrl.searchParams]).toEqual([["history", resumed.sessionId]]);
     const sockets: string[] = [];

@@ -31,6 +31,7 @@ import { readStandaloneReplaySnapshot, StandaloneCloseoutError, type StandaloneC
 import type { StandaloneReplaySnapshot } from "./standalone-receipts.js";
 import { pageRevisionFeedbackIdsSchema } from "../store/page-revision-feedback.js";
 import { readPageFeedback } from "./page-feedback.js";
+import { MAX_PAGE_FEEDBACK_WAIT_MS, waitForPageFeedback, type PageFeedbackPresence } from "./page-feedback-wait.js";
 import { decisionFeedback, MAX_DECISION_WAIT_MS, type StandaloneDecisionRead } from "../mcp/tools/decision-feedback.js";
 
 const OpenStandaloneReviewBody = z.object({
@@ -76,6 +77,7 @@ const ReadStandaloneDecisionBody = z.object({
 const ReadStandalonePageFeedbackBody = z.object({
   expectedProjectRoot: z.string().min(1),
   artifactId: z.string().min(1),
+  waitMs: z.number().int().min(1).max(MAX_PAGE_FEEDBACK_WAIT_MS).optional(),
 }).strict();
 
 const RetirementBody = z.object({
@@ -487,6 +489,7 @@ export function createDaemonRoutes(
    */
   onSessionLifecycle?: (sessionId: string, event: "registered" | "unregistered") => void,
   standaloneCloseout?: StandaloneCloseout,
+  pageFeedbackPresence?: PageFeedbackPresence,
 ) {
   // U0.6 — same diagnostic seam as routes.ts. Wrapper-side mutations log
   // here; we want both UI clicks and agent-driven status updates in one log.
@@ -918,30 +921,44 @@ export function createDaemonRoutes(
       return c.body(null, 408);
     });
     app.post("/api/internal/sessions/:sessionId/read-page-feedback", async (c) => {
+      const signal = c.req.raw.signal;
       const parsed = await parseJsonBody(c, ReadStandalonePageFeedbackBody);
       if (!parsed.ok) return parsed.res;
-      const { expectedProjectRoot, artifactId } = parsed.data;
+      const { expectedProjectRoot, artifactId, waitMs } = parsed.data;
+      const deadline = performance.now() + (waitMs ?? 0);
       const sessionId = c.req.param("sessionId");
       const invalid = verifyStandaloneDirectory(c, projectRoot, sessionId, expectedProjectRoot);
       if (invalid) return invalid;
-      const ended = endedSnapshot(c, sessionId);
-      if (ended && "response" in ended) return ended.response;
-      let source: Parameters<typeof readPageFeedback>[0];
-      if (ended) {
-        source = ended.view;
-      } else {
-        const lookup = requireWarmStandaloneStore(c, expectedProjectRoot, sessionId, "read-page-feedback");
-        if (!lookup.ok) return lookup.response;
-        source = lookup.store;
+      const render = (result: ReturnType<typeof readPageFeedback>): Response => {
+        if (!result) return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+        if (result === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
+        return c.json(result);
+      };
+      const readEnded = (companionSeen: boolean): Response => {
+        const ended = endedSnapshot(c, sessionId);
+        if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
+        if ("response" in ended) return ended.response;
+        return render(readPageFeedback(ended.view, artifactId, waitMs === undefined ? undefined
+          : { waitStatus: "session_ended", companionSeen }));
+      };
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
       }
-      const result = readPageFeedback(source, artifactId);
-      if (!result) {
-        return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+      const lookup = requireWarmStandaloneStore(c, expectedProjectRoot, sessionId, "read-page-feedback");
+      if (!lookup.ok) return lookup.response;
+      if (waitMs === undefined) return render(readPageFeedback(lookup.store, artifactId));
+      const result = await waitForPageFeedback({
+        store: lookup.store, artifactId, deadline, signal, presence: pageFeedbackPresence,
+        isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
+        onWait: () => { refreshCompanionLink(); },
+      });
+      if (result.kind === "aborted") return c.body(null, 408);
+      if (result.kind === "ended") return readEnded(result.companionSeen);
+      // An End that committed while this await resumed still wins the result.
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
       }
-      if (result === "metadata_too_large") {
-        return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
-      }
-      return c.json(result);
+      return render(result.result);
     });
   }
 

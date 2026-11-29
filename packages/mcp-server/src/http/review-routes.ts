@@ -764,6 +764,9 @@ export function createReviewRoutes({
         ? `cmt_${nanoid(10)}` : undefined;
       try {
         if (feedbackCommentId) await store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId });
+        else if (target.type === "page" && status === "approved" && autoReason === "auto_confidence") {
+          await store.updateArtifactStatus(artifactId, status, reason, { automatic: true });
+        }
         else await store.updateArtifactStatus(artifactId, status, reason);
       } catch (err) {
         if (target.type === "page" && err instanceof ParentSupersededError && err.successorId) {
