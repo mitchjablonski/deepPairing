@@ -73,6 +73,30 @@ interface ActiveSession {
   reviewState?: "open" | "closing";
 }
 
+/**
+ * #711 — a standalone review the daemon still holds but whose End marker
+ * (`review-ended.json`) can't be verified. The catalog moves it out of
+ * `sessions` (it is never attachable: the exact lookup answers 409
+ * `session_marker_invalid`), so without this list it silently vanished from
+ * the session bar. It is shown as a read-only entry that opens history.
+ */
+export interface UnverifiedSession {
+  sessionId: string;
+  code: string;
+}
+
+/** The catalog's `unverifiedSessions`, keeping only well-formed rows. Absent
+ *  (old daemons, or nothing damaged) reads as an empty list. */
+function parseUnverifiedSessions(raw: unknown): UnverifiedSession[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((row: unknown) => {
+    if (row === null || typeof row !== "object") return [];
+    const { sessionId, code } = row as { sessionId?: unknown; code?: unknown };
+    if (typeof sessionId !== "string" || sessionId.length === 0) return [];
+    return [{ sessionId, code: typeof code === "string" ? code : "session_marker_invalid" }];
+  });
+}
+
 interface SwitchSessionOptions {
   /** Keep the current artifact frame until connected.state replaces it. */
   preserveStateUntilConnected?: boolean;
@@ -116,6 +140,9 @@ interface ConnectionState {
   autonomyLevel: "supervised" | "balanced" | "autonomous";
   adapter: ConnectionAdapter | null;
   activeSessions: ActiveSession[];
+  /** #711 — standalone reviews whose End marker can't be verified. Never
+   *  live-selectable; the session bar offers their read-only history. */
+  unverifiedSessions: UnverifiedSession[];
   /** U4 — daemon process identity. A different value across reconnects
    *  means the daemon restarted; we re-hydrate from the new instance and
    *  toast the user so they know any in-flight optimistic updates may
@@ -1192,6 +1219,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     autonomyLevel: "supervised",
     adapter: null,
     activeSessions: [],
+    unverifiedSessions: [],
     daemonStartedAt: null,
 
     connect: (sessionId?: string) => {
@@ -1418,6 +1446,13 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
               );
             });
           if (!same) set({ activeSessions: next });
+          // #711 — same equality bail for the damaged-marker list.
+          const nextUnverified = parseUnverifiedSessions(data.unverifiedSessions);
+          const prevUnverified = get().unverifiedSessions;
+          const sameUnverified =
+            prevUnverified.length === nextUnverified.length &&
+            prevUnverified.every((p, i) => p.sessionId === nextUnverified[i]?.sessionId && p.code === nextUnverified[i]?.code);
+          if (!sameUnverified) set({ unverifiedSessions: nextUnverified });
           return true;
         })
         .catch(() => false);
