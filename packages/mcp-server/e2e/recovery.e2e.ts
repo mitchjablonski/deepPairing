@@ -90,6 +90,9 @@ async function bootDaemon(): Promise<Daemon> {
             const base = Number(PORT_BASE);
             expect(info.port, "daemon bound inside the isolated port window").toBeGreaterThanOrEqual(base);
             expect(info.port, "daemon bound inside the isolated port window").toBeLessThan(base + Number(PORT_SPAN));
+            // The restart pins this port as DEEPPAIRING_PORT_BASE (span 1),
+            // which the daemon accepts only through 65000.
+            expect(info.port, "bound port must be a valid restart base (<= 65000)").toBeLessThanOrEqual(65_000);
             ownedRestartPort ??= info.port;
             return { proc, baseURL: `http://localhost:${info.port}`, token: info.authToken, startedAt: di.startedAt ?? "" };
           }
