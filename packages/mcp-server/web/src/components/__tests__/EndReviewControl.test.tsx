@@ -6,8 +6,10 @@ import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
+import { useConnectionGraceStore } from "../../lib/connectionGrace";
 
 const SID = "review_abcdef12_11111111-2222-4333-8444-555555555555";
+const SID_B = "review_abcdef12_66666666-7777-4888-9999-000000000000";
 
 function session(reviewState?: "open" | "closing", sessionId = SID) {
   return { sessionId, title: "Review", project: "p", artifactCount: 0, ...(reviewState ? { reviewState } : {}) };
@@ -20,7 +22,7 @@ function bind(opts: { reviewState?: "open" | "closing"; reviewEnded?: { endedAt?
     staleDaemon: false,
     sessionId: opts.sessionId ?? SID,
     reviewEnded: opts.reviewEnded ?? null,
-    activeSessions: [session(opts.reviewState, SID), session(undefined, "s_wrapper")],
+    activeSessions: [session(opts.reviewState, SID), { ...session("open", SID_B), title: "Second review" }, session(undefined, "s_wrapper")],
   } as never);
 }
 
@@ -37,6 +39,7 @@ afterEach(() => {
   cleanup();
   useConnectionStore.setState({ reviewEnded: null, activeSessions: [], sessionId: null } as never);
   useReplayStore.setState({ active: false } as never);
+  useConnectionGraceStore.setState({ everConnected: false, graceOver: false } as never);
   useToastStore.getState().dismissAll();
   vi.unstubAllGlobals();
 });
@@ -95,7 +98,10 @@ describe("#711 — EndReviewControl", () => {
 
     const busy = screen.getByRole("button", { name: "Ending…" });
     expect(busy).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    // Cancel stays focusable in flight (its handler ignores the click).
+    expect(screen.getByRole("button", { name: "Cancel" })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByTestId("end-review-confirm")).toBeInTheDocument();
     fireEvent.click(busy);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
@@ -120,11 +126,61 @@ describe("#711 — EndReviewControl", () => {
 
     const toasts = useToastStore.getState().toasts;
     expect(toasts).toHaveLength(1);
-    expect(toasts[0]).toMatchObject({ kind: "error", title: "Couldn't end the review" });
+    expect(toasts[0]).toMatchObject({ kind: "error", title: "Couldn't end the review “Review”" });
     expect(toasts[0]!.body).toMatch(/still settling/);
     expect(toasts[0]!.body).toMatch(/still open/);
     expect(useConnectionStore.getState().reviewEnded).toBeNull();
     expect(screen.getByRole("button", { name: "End review" })).not.toBeDisabled();
+    // Focus returns inside the confirm, so Escape still cancels after a failure.
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByTestId("end-review-confirm")).not.toBeInTheDocument();
+  });
+
+  it("starts with Cancel focused, not the destructive action", () => {
+    bind({ reviewState: "open" });
+    render(<EndReviewControl />);
+    fireEvent.click(screen.getByRole("button", { name: "End review…" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("disables End while the tab is offline", () => {
+    bind({ reviewState: "open" });
+    render(<EndReviewControl />);
+    fireEvent.click(screen.getByRole("button", { name: "End review…" }));
+    act(() => {
+      useConnectionGraceStore.setState({ everConnected: true } as never);
+      useConnectionStore.setState({ connected: false } as never);
+    });
+    expect(screen.getByRole("button", { name: "End review" })).toBeDisabled();
+    act(() => useConnectionStore.setState({ connected: true } as never));
+    expect(screen.getByRole("button", { name: "End review" })).not.toBeDisabled();
+  });
+
+  it("keeps in-flight and confirm state on the review it belongs to across a session switch", async () => {
+    let resolve!: (r: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((r) => { resolve = r; }));
+    vi.stubGlobal("fetch", fetchMock);
+    bind({ reviewState: "open" });
+    render(<EndReviewControl />);
+    fireEvent.click(screen.getByRole("button", { name: "End review…" }));
+    fireEvent.click(screen.getByRole("button", { name: "End review" }));
+    expect(screen.getByRole("button", { name: "Ending…" })).toBeDisabled();
+
+    // Switch to review B: nothing from A's request shows there.
+    act(() => useConnectionStore.setState({ sessionId: SID_B } as never));
+    expect(screen.queryByRole("button", { name: "Ending…" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "End review…" }));
+    expect(screen.getByRole("button", { name: "End review" })).not.toBeDisabled();
+
+    // A's response lands while B is bound: B's confirm stays open, and B is
+    // not marked ended.
+    await act(async () => { resolve(json({ sessionId: SID, endedAt: "2026-11-28T10:00:00.000Z" })); });
+    expect(screen.getByTestId("end-review-confirm")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "End review" })).not.toBeDisabled();
+    expect(useConnectionStore.getState().reviewEnded).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("is mounted by App for an open standalone review", () => {

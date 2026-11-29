@@ -19,7 +19,10 @@ export const END_REVIEW_CONFIRM_TEXT =
  * opens an inline confirm; nothing is sent until "End review", which is
  * disabled while the request is in flight or the tab is offline. Escape
  * cancels. A typed failure (closing, lock busy, writes still settling) is a
- * toast and the confirm stays open so you can retry. On success the daemon's
+ * toast naming the review, and the confirm stays open (Cancel refocused) so
+ * you can retry. The confirm and in-flight state belong to the session they
+ * were opened for: switching sessions neither carries "Ending…" over nor
+ * closes the other review's confirm. On success the daemon's
  * `review_ended` frame drives ReviewEndedBanner; the response sets the same
  * state in case that frame was missed.
  */
@@ -28,11 +31,17 @@ export function EndReviewControl() {
   const reviewEnded = useConnectionStore((s) => s.reviewEnded);
   const reviewState = useConnectionStore((s) =>
     s.sessionId ? s.activeSessions.find((a) => a.sessionId === s.sessionId)?.reviewState : undefined);
+  const reviewTitle = useConnectionStore((s) =>
+    s.sessionId ? s.activeSessions.find((a) => a.sessionId === s.sessionId)?.title : undefined);
   const replayOn = useReplayStore((s) => s.active);
   const offline = useOfflineReason();
-  const [open, setOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  // Keyed by session id, so the state never leaks onto another review.
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const [submittingFor, setSubmittingFor] = useState<string | null>(null);
+  const open = sessionId !== null && openFor === sessionId;
+  const submitting = sessionId !== null && submittingFor === sessionId;
   const openerRef = useRef<HTMLButtonElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const refocus = useRef(false);
 
   useEffect(() => {
@@ -41,21 +50,20 @@ export function EndReviewControl() {
       openerRef.current?.focus();
     }
   }, [open]);
-  // A different session is a different review: drop a half-open confirm.
-  useEffect(() => { setOpen(false); }, [sessionId]);
 
   if (!sessionId || reviewState !== "open" || reviewEnded || replayOn) return null;
 
   const cancel = () => {
     if (submitting) return;
     refocus.current = true;
-    setOpen(false);
+    setOpenFor(null);
   };
 
   const confirm = async () => {
     if (submitting || offline) return;
     const target = sessionId;
-    setSubmitting(true);
+    const label = reviewTitle && reviewTitle !== target ? `“${reviewTitle}”` : target;
+    setSubmittingFor(target);
     try {
       const res = await safeFetch(`${apiBase()}/api/sessions/${encodeURIComponent(target)}/end-review`, {
         method: "POST",
@@ -70,16 +78,18 @@ export function EndReviewControl() {
       if (conn.sessionId === target && !conn.reviewEnded) {
         useConnectionStore.setState({ reviewEnded: { ...(endedAt ? { endedAt } : {}), code: "session_ended" } });
       }
-      setOpen(false);
+      setOpenFor((current) => (current === target ? null : current));
     } catch (err) {
       useToastStore.getState().push({
         kind: "error",
-        title: "Couldn't end the review",
+        title: `Couldn't end the review ${label}`,
         body: `${err instanceof Error ? err.message : "Try again."} The review is still open.`,
         ttl: 8000,
       });
+      // Back to a focusable control inside the confirm, so Escape works.
+      if (useConnectionStore.getState().sessionId === target) setTimeout(() => cancelRef.current?.focus(), 0);
     } finally {
-      setSubmitting(false);
+      setSubmittingFor((current) => (current === target ? null : current));
     }
   };
 
@@ -98,7 +108,7 @@ export function EndReviewControl() {
         <button
           ref={openerRef}
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => setOpenFor(sessionId)}
           title="End this review and make it read-only (asks first)"
           className="px-1.5 py-0.5 rounded text-2xs text-text-muted hover:text-accent-red hover:bg-accent-red-dim/40 transition-colors cursor-pointer"
         >
@@ -108,9 +118,10 @@ export function EndReviewControl() {
         <div role="group" aria-label="End review" className="w-full flex flex-wrap items-center justify-end gap-2" data-testid="end-review-confirm">
           <p className="text-2xs text-text-secondary flex-1 min-w-48">{END_REVIEW_CONFIRM_TEXT}</p>
           <button
+            ref={cancelRef}
             type="button"
             onClick={cancel}
-            disabled={submitting}
+            aria-disabled={submitting}
             autoFocus
             className="px-2 py-1 text-2xs text-text-muted hover:text-text-secondary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >

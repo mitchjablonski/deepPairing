@@ -21,6 +21,9 @@ import { projectHashOf } from "../../project-root.js";
 import { createStandaloneSessionId } from "../../standalone-session-id.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
 import { ERROR_CODES } from "../../error-codes.js";
+import { ownLockIdentity } from "../../store/file-lock.js";
+import { SessionReviewConflictError } from "../../store/session-records.js";
+import { StandaloneCloseoutError } from "../standalone-closeout.js";
 
 const OPTS: DecisionOption[] = [
   { id: "o1", title: "Redis", description: "d", pros: ["fast"], cons: ["ops"], effort: "low", risk: "low", recommendation: true },
@@ -343,5 +346,73 @@ describe("#711 — POST /api/sessions/:sessionId/end-review", () => {
     const retried = await api.end(sessionId);
     expect(retried.status).toBe(200);
     expect(daemon.standaloneCloseout.state(sessionId).state).toBe("ended");
+  });
+
+  describe("typed failures leave the review open", () => {
+    // A live owner (the test runner's parent process) holds the lock.
+    const liveOwner = () => JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: new Date().toISOString(), nonce: "live" });
+
+    async function expectOpenAfter(daemon: Daemon, tmpDir: string, sessionId: string, response: Response, status: number, code: string) {
+      expect(response.status).toBe(status);
+      const body = await response.json() as { code: string; error?: string; message?: string };
+      expect(body.code).toBe(code);
+      expect(fs.existsSync(markerOf(tmpDir, sessionId))).toBe(false);
+      expect(daemon.standaloneCloseout.state(sessionId)).toEqual({ state: "open" });
+      return body;
+    }
+
+    it("a held session flush lock answers 503 lock_busy, and End succeeds once it is released", async () => {
+      const { tmpDir, daemon } = makeDaemon();
+      const api = client(daemon, tmpDir);
+      const sessionId = createStandaloneSessionId(tmpDir);
+      seedReview(daemon, sessionId);
+      const lock = path.join(sessionDir(tmpDir, sessionId), ".flush.lock");
+      fs.writeFileSync(lock, liveOwner());
+      await expectOpenAfter(daemon, tmpDir, sessionId, await api.end(sessionId), 503, ERROR_CODES.lock_busy);
+      fs.rmSync(lock);
+      expect((await api.end(sessionId)).status).toBe(200);
+    });
+
+    it("a watched save still pending answers 409 session_save_pending", async () => {
+      const { tmpDir, daemon } = makeDaemon();
+      const api = client(daemon, tmpDir);
+      const sessionId = createStandaloneSessionId(tmpDir);
+      seedReview(daemon, sessionId);
+      // A fake drain with the real watcher's refusal.
+      daemon.pageWatcher.drainQueuedSaves = async () => {
+        throw new StandaloneCloseoutError(ERROR_CODES.session_save_pending, "A watched page save is still pending; retry End review.");
+      };
+      await expectOpenAfter(daemon, tmpDir, sessionId, await api.end(sessionId), 409, ERROR_CODES.session_save_pending);
+    });
+
+    it("a review conflict at the final flush answers 409 session_review_conflict", async () => {
+      const { tmpDir, daemon } = makeDaemon();
+      const api = client(daemon, tmpDir);
+      const sessionId = createStandaloneSessionId(tmpDir);
+      const { store, planId } = seedReview(daemon, sessionId);
+      store.forceFlush = () => { throw new SessionReviewConflictError(planId); };
+      await expectOpenAfter(daemon, tmpDir, sessionId, await api.end(sessionId), 409, ERROR_CODES.session_review_conflict);
+    });
+
+    it("an unexpected error answers a generic session_end_failed and keeps its detail in the log", async () => {
+      const logs: string[] = [];
+      const fx = withGlobalStore("dp-end-review-");
+      fixtures.push(fx);
+      const daemon = createDaemon({
+        projectRoot: fx.dir, authToken: "test-token", log: (m) => logs.push(m),
+        exitProcess: () => {}, releaseListenSocket: () => {}, env: {},
+        pageWatch: { watch: () => ({ close() {} }), pollIntervalMs: 0 },
+      });
+      daemons.push(daemon);
+      const api = client(daemon, fx.dir);
+      const sessionId = createStandaloneSessionId(fx.dir);
+      const { store } = seedReview(daemon, sessionId);
+      const secret = "/home/someone/private/.deeppairing/sessions/x/decisions.json";
+      store.forceFlush = () => { throw new Error(`EACCES: permission denied, open '${secret}'`); };
+      const body = await expectOpenAfter(daemon, fx.dir, sessionId, await api.end(sessionId), 503, ERROR_CODES.session_end_failed);
+      expect(JSON.stringify(body)).not.toContain(secret);
+      expect(body.error).toMatch(/The review is still open/);
+      expect(logs.some((line) => line.includes(secret))).toBe(true);
+    });
   });
 });

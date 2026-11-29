@@ -191,6 +191,12 @@ function sessionDirExists(projectRoot: string, sessionId: string): boolean {
   }
 }
 
+/** #711 — StandaloneCloseout.end()'s own retryable messages, safe to show. */
+const END_REVIEW_RETRY_MESSAGES = new Set([
+  "Standalone closeout timed out; retry End review.",
+  "Standalone writes are still settling; retry End review.",
+]);
+
 export function createHttpRoutes(
   storeOrGetter: IStore | StoreGetter,
   // `string | undefined` (not `?:`) because broadcastFn below is required —
@@ -2034,10 +2040,15 @@ export function createHttpRoutes(
       log(`[end-review] ${sessionId} ended at ${marker.endedAt}`);
       return c.json({ sessionId, endedAt: marker.endedAt });
     } catch (error) {
-      // Typed closeout and lock errors keep their own status (onError).
-      if (error instanceof StandaloneCloseoutError || isFileLockError(error)) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      log(`[end-review] ${sessionId} did not end: ${message}`);
+      // Typed closeout, lock and review-conflict errors keep their own
+      // status and body (onError).
+      if (error instanceof StandaloneCloseoutError || isFileLockError(error) || isSessionReviewConflictError(error)) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      log(`[end-review] ${sessionId} did not end: ${detail}`);
+      // Only closeout's own retry messages are echoed; anything else may name
+      // filesystem paths, so it stays in the daemon log.
+      const message = END_REVIEW_RETRY_MESSAGES.has(detail) ? detail
+        : "End review could not finish. The review is still open: retry End review, or check the daemon log.";
       return c.json({ error: message, code: ERROR_CODES.session_end_failed }, 503);
     }
   });
