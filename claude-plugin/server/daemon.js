@@ -31958,20 +31958,20 @@ var FileStore = class _FileStore {
    * and unacked picks a pre-#711 daemon saved with no stamp (their
    * check_feedback write never ran). The standalone End closeout calls this after writers
    * drain and before its final flush and marker; a throw (busy preferences
-   * lock) fails that End attempt, retryably. Returns what was published.
+   * lock) fails that End attempt, retryably. Check the shared End budget before
+   * each owed pick, and announce completed writes even if a later one fails.
    */
-  reconcileDecisionLedgers() {
+  reconcileDecisionLedgers(checkDeadline, onRecorded) {
     this.assertAuthorizationReadable();
-    const recorded = [];
     for (const dec of this.decisions.values()) {
       if (!dec.response) continue;
       const legacyOwed = !dec.acknowledged && !dec.ledgerRecordedAt;
       if (!dec.ledgerPending && !legacyOwed) continue;
+      checkDeadline();
       const out = this.settleDecisionLedger(dec.decisionId);
       if (out.kind === "unsettled") throw new Error(`Decision ${dec.decisionId}'s choice is still settling; retry.`);
-      if (out.kind === "recorded") recorded.push(out);
+      if (out.kind === "recorded") onRecorded?.(out);
     }
-    return recorded;
   }
   /** #711 gate 1 — does decisions.json hold exactly this pick? Any read
    *  problem means "not proven". */
@@ -42169,13 +42169,12 @@ var StandaloneCloseout = class {
       if (watchDrainError) throw watchDrainError;
       checkDeadline();
       reconcileReceipts(this.projectRoot, dir, store, checkDeadline);
-      const recorded = store.reconcileDecisionLedgers();
-      if (recorded.length > 0) {
+      store.reconcileDecisionLedgers(checkDeadline, (recorded) => {
         try {
           this.onLedgerRecorded?.(sessionId, recorded);
         } catch {
         }
-      }
+      });
       checkDeadline();
       store.forceFlush();
       checkDeadline();
@@ -46487,9 +46486,7 @@ function createDaemon(deps) {
     // #711 gate 1 — an approval End's reconcile recorded is announced like a
     // resolve's: one `ledger_write` per pick (the broadcast tap counts it).
     (sessionId, recorded) => {
-      for (const r of recorded) {
-        broadcast(sessionId, { type: "ledger_write", kind: "approved", description: r.description, concept: r.concept, sourceArtifactId: r.artifactId });
-      }
+      broadcast(sessionId, { type: "ledger_write", kind: "approved", description: recorded.description, concept: recorded.concept, sourceArtifactId: recorded.artifactId });
     }
   );
   const demoRuns = /* @__PURE__ */ new Map();

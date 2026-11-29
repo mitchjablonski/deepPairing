@@ -289,9 +289,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // #711 gate 1 — an approval End's reconcile recorded is announced like a
     // resolve's: one `ledger_write` per pick (the broadcast tap counts it).
     (sessionId, recorded) => {
-      for (const r of recorded) {
-        broadcast(sessionId, { type: "ledger_write", kind: "approved", description: r.description, concept: r.concept, sourceArtifactId: r.artifactId });
-      }
+      broadcast(sessionId, { type: "ledger_write", kind: "approved", description: recorded.description, concept: recorded.concept, sourceArtifactId: recorded.artifactId });
     });
   const demoRuns = new Map<string, () => void>();
   // #470 — active allowances live ONLY here (O1). A restart ends every grant:
