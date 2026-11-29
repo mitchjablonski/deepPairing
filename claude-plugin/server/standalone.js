@@ -22316,7 +22316,9 @@ function isNeverApprovedStatus(status) {
 var ArtifactStatusHistoryEntrySchema = external_exports.object({
   status: ArtifactStatusSchema,
   at: external_exports.string().datetime(),
-  feedbackCommentId: external_exports.string().min(1).optional()
+  feedbackCommentId: external_exports.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: external_exports.boolean().optional()
 });
 var SecretWarningSchema = external_exports.object({
   /** The pattern prefix that matched, e.g. "AKIA", "sk-", "PEM". */
@@ -31393,6 +31395,8 @@ var ERROR_CODES = {
   review_post_conflict: "review_post_conflict",
   /** A standalone review request ID is already bound to different input. */
   standalone_operation_conflict: "standalone_operation_conflict",
+  /** The standalone page feedback wait was cancelled with Ctrl-C. */
+  standalone_page_wait_interrupted: "standalone_page_wait_interrupted",
   /** The standalone proposal matched a previously rejected approach. */
   rejected_approach_blocked: "rejected_approach_blocked",
   /** #680 slice 4 — "Rule this out" on a page spot: the anchored text can't
@@ -44849,7 +44853,7 @@ var DaemonClient = class {
     }
     return result;
   }
-  async readStandalonePageFeedback(expectedProjectRoot, artifactId, signal) {
+  async readStandalonePageFeedback(expectedProjectRoot, artifactId, signal, waitMs) {
     let result;
     try {
       result = await this.request("/read-page-feedback", {
@@ -44857,9 +44861,12 @@ var DaemonClient = class {
         signal,
         redirect: "error",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedProjectRoot, artifactId })
+        body: JSON.stringify({ expectedProjectRoot, artifactId, ...waitMs !== void 0 ? { waitMs } : {} })
       }, true);
     } catch (err) {
+      if (waitMs !== void 0 && err instanceof Error && "status" in err && err.status === 400 && "code" in err && err.code === "validation_error" && err.message === '[deepPairing] Unrecognized key: "waitMs"') {
+        throw new Error("The daemon does not support the standalone page feedback wait protocol. Restart it with the current deepPairing version.");
+      }
       if (err instanceof Error && "status" in err && err.status === 404 && !("code" in err)) {
         throw new Error("The daemon does not support reading standalone page feedback. Restart it with the current deepPairing version.");
       }
@@ -44867,6 +44874,12 @@ var DaemonClient = class {
     }
     if (result?.sessionId !== this.sessionId || result.artifact?.id !== artifactId) {
       throw new Error("The daemon did not confirm the requested standalone session and page.");
+    }
+    if (waitMs !== void 0) {
+      const metadata = result;
+      if (typeof metadata.companionSeen !== "boolean" || !["feedback_available", "timed_out", "companion_disconnected", "session_ended"].includes(metadata.waitStatus)) {
+        throw new Error("The daemon does not support the standalone page feedback wait protocol. Restart it with the current deepPairing version.");
+      }
     }
     return result;
   }

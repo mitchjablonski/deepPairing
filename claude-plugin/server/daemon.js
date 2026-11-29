@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes5, createHash: createHash7 } = __require("crypto");
+    var { randomBytes: randomBytes6, createHash: createHash7 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2826,7 +2826,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key2 = randomBytes5(16).toString("base64");
+      const key2 = randomBytes6(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -19990,7 +19990,9 @@ function isNeverApprovedStatus(status) {
 var ArtifactStatusHistoryEntrySchema = external_exports.object({
   status: ArtifactStatusSchema,
   at: external_exports.string().datetime(),
-  feedbackCommentId: external_exports.string().min(1).optional()
+  feedbackCommentId: external_exports.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: external_exports.boolean().optional()
 });
 var SecretWarningSchema = external_exports.object({
   /** The pattern prefix that matched, e.g. "AKIA", "sk-", "PEM". */
@@ -26582,7 +26584,7 @@ import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs32 from "node:fs";
 import path36 from "node:path";
 import { spawn } from "node:child_process";
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -26687,6 +26689,8 @@ var ERROR_CODES = {
   review_post_conflict: "review_post_conflict",
   /** A standalone review request ID is already bound to different input. */
   standalone_operation_conflict: "standalone_operation_conflict",
+  /** The standalone page feedback wait was cancelled with Ctrl-C. */
+  standalone_page_wait_interrupted: "standalone_page_wait_interrupted",
   /** The standalone proposal matched a previously rejected approach. */
   rejected_approach_blocked: "rejected_approach_blocked",
   /** #680 slice 4 — "Rule this out" on a page spot: the anchored text can't
@@ -31021,7 +31025,13 @@ var FileStore = class _FileStore {
       }
       const feedbackCommentId = options?.feedbackCommentId;
       const bindFeedback = art.type === "page" && feedbackCommentId && (status === "revised" && reason === "ui_revise_button" || status === "rejected" && reason === "ui_reject_button") && !this.comments.some((comment) => comment.id === feedbackCommentId) && this.verdictFeedbackReservations(feedbackCommentId).length === 0;
-      const event = { status, at: now, reason, ...bindFeedback ? { feedbackCommentId } : {} };
+      const event = {
+        status,
+        at: now,
+        reason,
+        ...bindFeedback ? { feedbackCommentId } : {},
+        ...options?.automatic !== void 0 ? { automatic: options.automatic } : {}
+      };
       history.push(event);
       art.statusHistory = history;
       if (reason === "comment_side_effect") {
@@ -38089,9 +38099,21 @@ function createReviewRoutes({
         if (!had) retractOnConflict = rejection.description;
       }
       const feedbackCommentId = feedback && target.type === "page" && (status === "revised" || status === "rejected") ? `cmt_${nanoid3(10)}` : void 0;
+      const addFeedbackComment = (content) => store.addComment({
+        id: feedbackCommentId ?? `cmt_${nanoid3(10)}`,
+        artifactId,
+        content,
+        author: "human",
+        verdictFeedback: true
+      });
+      let pageFeedbackComment;
       try {
-        if (feedbackCommentId) await store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId });
-        else await store.updateArtifactStatus(artifactId, status, reason);
+        const transition = feedbackCommentId ? store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId }) : target.type === "page" && status === "approved" ? store.updateArtifactStatus(artifactId, status, reason, { automatic: autoReason === "auto_confidence" }) : store.updateArtifactStatus(artifactId, status, reason);
+        if (transition) await transition;
+        if (target.type === "page" && feedback) {
+          const comment = addFeedbackComment(feedback);
+          pageFeedbackComment = comment instanceof Promise ? await comment : comment;
+        }
       } catch (err) {
         if (target.type === "page" && err instanceof ParentSupersededError && err.successorId) {
           return stalePageResponse(err.successorId, err.successorVersion);
@@ -38103,13 +38125,7 @@ function createReviewRoutes({
       }
       await updateTaskStatus(artifactId, store);
       if (feedback) {
-        const comment = await store.addComment({
-          id: feedbackCommentId ?? `cmt_${nanoid3(10)}`,
-          artifactId,
-          content: feedback,
-          author: "human",
-          verdictFeedback: true
-        });
+        const comment = pageFeedbackComment ?? await addFeedbackComment(feedback);
         broadcast({ type: "comment_added", comment }, sid2);
       }
       try {
@@ -43787,6 +43803,23 @@ function noteFeedback(comment, humanResolvedAt) {
     ...humanResolvedAt ? { humanResolvedAt } : {}
   };
 }
+function latestPageVerdict(page) {
+  return page.statusHistory?.slice().reverse().find((entry) => entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" || entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete");
+}
+function boundVerdictComment(store, artifactId, commentId) {
+  if (!commentId) return;
+  const matches = store.getComments().filter((comment2) => comment2.id === commentId);
+  const comment = matches.length === 1 ? matches[0] : void 0;
+  if (comment?.verdictFeedback === true && comment.sessionId === store.getSessionId() && comment.target.artifactId === artifactId && comment.author === "human" && !comment.target.htmlAnchor && (comment.intent === void 0 || comment.intent === "comment") && !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) return comment;
+}
+function hasPageFeedback(store, artifactId) {
+  const sessionId = store.getSessionId();
+  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  if (!page) return false;
+  const entry = latestPageVerdict(page);
+  if (entry && !("automatic" in entry && entry.automatic === true) && "reason" in entry && (entry.status === "approved" && entry.reason === "ui_approve_button" && "automatic" in entry && entry.automatic === false || entry.status === "revised" && entry.reason === "ui_revise_button" || entry.status === "rejected" && entry.reason === "ui_reject_button") && (!entry.feedbackCommentId || boundVerdictComment(store, artifactId, entry.feedbackCommentId))) return true;
+  return store.getCommentsForArtifact(artifactId).some((comment) => comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged);
+}
 function bytes(value) {
   return Buffer.byteLength(JSON.stringify(value));
 }
@@ -43806,22 +43839,16 @@ function fitVerdictReason(result, verdict, reason) {
   verdict.reason = reason.slice(0, wholeEnd(low));
   if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.reason;
 }
-function readPageFeedback(store, artifactId) {
+function readPageFeedback(store, artifactId, wait) {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
   const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
   if (!page) return void 0;
   const successor = findPageSuccessor(page, artifacts);
-  const event = page.statusHistory?.slice().reverse().find((entry) => entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" || entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete");
-  const verdict = event?.status === "revised" || event?.status === "rejected" ? { status: event.status, at: event.at } : void 0;
-  let reasonComment;
-  if (verdict && event?.feedbackCommentId) {
-    const matches = store.getComments().filter((comment2) => comment2.id === event.feedbackCommentId);
-    const comment = matches.length === 1 ? matches[0] : void 0;
-    if (comment?.verdictFeedback === true && comment.sessionId === sessionId && comment.target.artifactId === artifactId && comment.author === "human" && !comment.target.htmlAnchor && (comment.intent === void 0 || comment.intent === "comment") && !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) {
-      reasonComment = comment;
-    }
-  }
+  const event = latestPageVerdict(page);
+  const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
+  const complete = !wait || !event?.feedbackCommentId || !!reasonComment;
+  const verdict = complete && event && !("automatic" in event && event.automatic === true) && (wait && event.status === "approved" && "automatic" in event && event.automatic === false || event.status === "revised" || event.status === "rejected") ? { status: event.status, at: event.at } : void 0;
   const pending = store.getCommentsForArtifact(artifactId).filter((comment) => comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && comment.id !== reasonComment?.id);
   const effectiveResolution = effectiveHumanResolution(store.getComments(), artifacts);
   pending.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
@@ -43834,7 +43861,8 @@ function readPageFeedback(store, artifactId) {
     notes: [],
     omittedNotes: pending.length - anchoredCount,
     comments: [],
-    omittedComments: anchoredCount
+    omittedComments: anchoredCount,
+    ...wait
   };
   if (bytes(result) > MAX_RESPONSE_BYTES) return "metadata_too_large";
   if (verdict && reasonComment) {
@@ -43862,6 +43890,60 @@ function readPageFeedback(store, artifactId) {
   result.omittedNotes -= result.notes.length;
   result.omittedComments -= result.comments.length;
   return result;
+}
+
+// src/daemon/page-feedback-wait.ts
+var MAX_PAGE_FEEDBACK_WAIT_MS = 3e4;
+var PAGE_FEEDBACK_DISCONNECT_GRACE_MS = 5e3;
+async function waitForPageFeedback({ store, artifactId, deadline, signal, presence, isEnded, onWait }) {
+  const sessionId = store.getSessionId();
+  let companionSeen = presence?.snapshot(sessionId).connected ?? false;
+  let disconnectedAt;
+  let wake;
+  let startedWaiting = false;
+  const observePresence = () => {
+    const current = presence?.snapshot(sessionId);
+    if (current?.connected) {
+      companionSeen = true;
+      if (disconnectedAt === void 0 || performance.now() < disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS) {
+        disconnectedAt = void 0;
+      }
+    } else if (companionSeen && disconnectedAt === void 0) {
+      disconnectedAt = current?.disconnectedAt ?? performance.now();
+    }
+    wake?.abort();
+  };
+  const unsubscribe = presence?.subscribe(sessionId, observePresence);
+  const cancel = () => wake?.abort();
+  signal.addEventListener("abort", cancel);
+  try {
+    while (!signal.aborted) {
+      if (isEnded()) return { kind: "ended", companionSeen };
+      const now = performance.now();
+      const available = hasPageFeedback(store, artifactId);
+      const lossDeadline = disconnectedAt === void 0 ? void 0 : disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS;
+      const waitStatus = available ? "feedback_available" : now >= deadline && (lossDeadline === void 0 || deadline <= lossDeadline) ? "timed_out" : lossDeadline !== void 0 && now >= lossDeadline ? "companion_disconnected" : void 0;
+      const result = readPageFeedback(store, artifactId, {
+        waitStatus: waitStatus ?? "companion_disconnected",
+        companionSeen
+      });
+      if (!result || result === "metadata_too_large") return { kind: "read", result };
+      if (waitStatus) return { kind: "read", result };
+      if (!startedWaiting) {
+        onWait?.();
+        startedWaiting = true;
+      }
+      wake = new AbortController();
+      const until = disconnectedAt === void 0 ? deadline : Math.min(deadline, disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS);
+      await store.waitForFeedback(Math.max(1, Math.ceil(until - performance.now())), wake.signal, "review_end");
+      wake = void 0;
+    }
+    return { kind: "aborted" };
+  } finally {
+    wake?.abort();
+    unsubscribe?.();
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 // src/mcp/tools/decision-feedback.ts
@@ -43918,7 +44000,8 @@ var ReadStandaloneDecisionBody = external_exports.object({
 }).strict();
 var ReadStandalonePageFeedbackBody = external_exports.object({
   expectedProjectRoot: external_exports.string().min(1),
-  artifactId: external_exports.string().min(1)
+  artifactId: external_exports.string().min(1),
+  waitMs: external_exports.number().int().min(1).max(MAX_PAGE_FEEDBACK_WAIT_MS).optional()
 }).strict();
 var RetirementBody = external_exports.object({
   artifactId: external_exports.string().min(1),
@@ -44121,7 +44204,7 @@ function createActiveSessionRoutes(sessions, sessionMeta, daemonHash, activeSess
   });
   return app;
 }
-function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, logFn, daemonProjectRoot, authToken, activeSessions, stanceExceptions, refreshCompanionLink, onSessionLifecycle, standaloneCloseout) {
+function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, logFn, daemonProjectRoot, authToken, activeSessions, stanceExceptions, refreshCompanionLink, onSessionLifecycle, standaloneCloseout, pageFeedbackPresence) {
   const log2 = logFn ?? (() => {
   });
   const app = new Hono2();
@@ -44510,30 +44593,48 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       return c.body(null, 408);
     });
     app.post("/api/internal/sessions/:sessionId/read-page-feedback", async (c) => {
+      const signal = c.req.raw.signal;
       const parsed = await parseJsonBody(c, ReadStandalonePageFeedbackBody);
       if (!parsed.ok) return parsed.res;
-      const { expectedProjectRoot, artifactId } = parsed.data;
+      const { expectedProjectRoot, artifactId, waitMs } = parsed.data;
+      const deadline = performance.now() + (waitMs ?? 0);
       const sessionId = c.req.param("sessionId");
       const invalid = verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot);
       if (invalid) return invalid;
-      const ended = endedSnapshot2(c, sessionId);
-      if (ended && "response" in ended) return ended.response;
-      let source;
-      if (ended) {
-        source = ended.view;
-      } else {
-        const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
-        if (!lookup.ok) return lookup.response;
-        source = lookup.store;
+      const render = (result2) => {
+        if (!result2) return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+        if (result2 === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
+        return c.json(result2);
+      };
+      const readEnded = (companionSeen) => {
+        const ended = endedSnapshot2(c, sessionId);
+        if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
+        if ("response" in ended) return ended.response;
+        return render(readPageFeedback(ended.view, artifactId, waitMs === void 0 ? void 0 : { waitStatus: "session_ended", companionSeen }));
+      };
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
       }
-      const result = readPageFeedback(source, artifactId);
-      if (!result) {
-        return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+      const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
+      if (!lookup.ok) return lookup.response;
+      if (waitMs === void 0) return render(readPageFeedback(lookup.store, artifactId));
+      const result = await waitForPageFeedback({
+        store: lookup.store,
+        artifactId,
+        deadline,
+        signal,
+        presence: pageFeedbackPresence,
+        isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
+        onWait: () => {
+          refreshCompanionLink();
+        }
+      });
+      if (result.kind === "aborted") return c.body(null, 408);
+      if (result.kind === "ended") return readEnded(result.companionSeen);
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
       }
-      if (result === "metadata_too_large") {
-        return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
-      }
-      return c.json(result);
+      return render(result.result);
     });
   }
   app.post("/api/internal/sessions/:sessionId/register", async (c) => {
@@ -45457,6 +45558,65 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   });
   return app;
 }
+
+// src/daemon/companion-presence.ts
+import { randomBytes as randomBytes4 } from "node:crypto";
+var CompanionPresence = class {
+  constructor(now = () => performance.now()) {
+    this.now = now;
+  }
+  now;
+  connections = /* @__PURE__ */ new Map();
+  sessions = /* @__PURE__ */ new Map();
+  listeners = /* @__PURE__ */ new Map();
+  offer(sessionId, isOpen) {
+    const nonce = randomBytes4(24).toString("hex");
+    this.connections.set(nonce, { sessionId, hydrated: false, isOpen });
+    return nonce;
+  }
+  acknowledge(sessionId, nonce) {
+    const connection = this.connections.get(nonce);
+    if (!connection || connection.sessionId !== sessionId || !connection.isOpen()) return false;
+    if (connection.hydrated) return true;
+    connection.hydrated = true;
+    this.sessions.set(sessionId, { companionSeen: true });
+    this.notify(sessionId);
+    return true;
+  }
+  close(nonce) {
+    const connection = this.connections.get(nonce);
+    if (!connection) return;
+    this.connections.delete(nonce);
+    if (!connection.hydrated) return;
+    if (!this.connected(connection.sessionId)) {
+      this.sessions.set(connection.sessionId, { companionSeen: true, disconnectedAt: this.now() });
+      this.notify(connection.sessionId);
+    }
+  }
+  snapshot(sessionId) {
+    const state = this.sessions.get(sessionId);
+    return {
+      companionSeen: state?.companionSeen ?? false,
+      connected: this.connected(sessionId),
+      ...state?.disconnectedAt !== void 0 ? { disconnectedAt: state.disconnectedAt } : {}
+    };
+  }
+  subscribe(sessionId, listener) {
+    let set2 = this.listeners.get(sessionId);
+    if (!set2) this.listeners.set(sessionId, set2 = /* @__PURE__ */ new Set());
+    set2.add(listener);
+    return () => {
+      set2.delete(listener);
+      if (set2.size === 0) this.listeners.delete(sessionId);
+    };
+  }
+  connected(sessionId) {
+    return [...this.connections.values()].some((entry) => entry.sessionId === sessionId && entry.hydrated);
+  }
+  notify(sessionId) {
+    for (const listener of this.listeners.get(sessionId) ?? []) listener();
+  }
+};
 
 // src/demo-script.ts
 var DEFAULT_REJECTION_CONCEPT = "global mutable state for config";
@@ -46545,7 +46705,7 @@ function createDaemon(deps) {
   let boundPort = 0;
   const dpDir2 = path36.join(projectRoot2, ".deeppairing");
   const daemonInfoFile = path36.join(dpDir2, "daemon.json");
-  const instanceId = randomBytes4(12).toString("hex");
+  const instanceId = randomBytes5(12).toString("hex");
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
   const activeSessions = /* @__PURE__ */ new Set();
@@ -46659,7 +46819,7 @@ function createDaemon(deps) {
   const globalClients = /* @__PURE__ */ new Set();
   const demoReplayEvents = /* @__PURE__ */ new Map();
   const sessionRevisions = /* @__PURE__ */ new Map();
-  const revisionEpoch = randomBytes4(6).toString("hex");
+  const revisionEpoch = randomBytes5(6).toString("hex");
   function broadcast(sessionId, event) {
     let outgoing = event;
     if (PAGE_WATCH_SYNC_EVENTS.has(event?.type)) schedulePageWatchSync(sessionId);
@@ -46774,6 +46934,21 @@ function createDaemon(deps) {
     origin: (origin) => corsAllowedOrigin(origin)
   }));
   applyTopLevelGuards(app, { maxBodyBytes: 64 * 1024 });
+  const companionPresence = new CompanionPresence();
+  app.post("/api/companion-presence/:sessionId/hydrated", async (c) => {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
+      return c.json({ error: "Authorization required" }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch" }, 403);
+    }
+    const sessionId = c.req.param("sessionId");
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.nonce !== "string" || !companionPresence.acknowledge(sessionId, body.nonce)) {
+      return c.json({ error: "Snapshot connection is no longer current" }, 409);
+    }
+    return c.json({ hydrated: true });
+  });
   const daemonRoutes = createDaemonRoutes(
     sessions,
     sessionMeta,
@@ -46794,7 +46969,8 @@ function createDaemon(deps) {
       if (event === "registered") schedulePageWatchSync(sessionId);
       else pageWatcher.sync(sessionId);
     },
-    standaloneCloseout
+    standaloneCloseout,
+    companionPresence
   );
   app.route("/", daemonRoutes);
   const publicRoutes = createHttpRoutes(
@@ -46993,7 +47169,7 @@ function createDaemon(deps) {
       activeSessions.delete(oldest);
       demoReplayEvents.delete(oldest);
     }
-    const sessionId = `demo_${Date.now()}_${randomBytes4(4).toString("hex")}`;
+    const sessionId = `demo_${Date.now()}_${randomBytes5(4).toString("hex")}`;
     const store = createSession(sessionId);
     sessionMeta.set(sessionId, {
       title: "deepPairing demo",
@@ -47126,6 +47302,7 @@ function createDaemon(deps) {
       }
       let refusalDeadline = null;
       let cleanedUp = false;
+      let presenceNonce;
       const cleanup2 = () => {
         if (refusalDeadline) {
           clearTimeout(refusalDeadline);
@@ -47133,6 +47310,7 @@ function createDaemon(deps) {
         }
         if (cleanedUp) return;
         cleanedUp = true;
+        if (presenceNonce) companionPresence.close(presenceNonce);
         clients.delete(ws);
         if (clients.size === 0) wsClients.delete(sessionId);
         checkAutoShutdown();
@@ -47151,7 +47329,18 @@ function createDaemon(deps) {
       const store = sessions.get(sessionId);
       if (store) {
         try {
-          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(standaloneCloseout.readOptions(sessionId)), projectRoot: projectRoot2, projectHash: daemonProjectHash, daemonStartedAt: startedAt2 }));
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
+          if (isStandaloneSessionForProject(sessionId, projectRoot2)) {
+            presenceNonce = companionPresence.offer(sessionId, () => !cleanedUp && ws.readyState === 1);
+          }
+          ws.send(JSON.stringify({
+            type: "connected",
+            state,
+            projectRoot: projectRoot2,
+            projectHash: daemonProjectHash,
+            daemonStartedAt: startedAt2,
+            ...presenceNonce ? { companionPresenceNonce: presenceNonce } : {}
+          }));
         } catch (error51) {
           const knownConflict = isSessionReviewConflictError(error51);
           log2(knownConflict ? `[ws] initial snapshot refused: session review conflict (session=${sessionId}): ${errorMessage(error51)}` : `[ws] initial snapshot failed (session=${sessionId}): ${errorMessage(error51)}`);

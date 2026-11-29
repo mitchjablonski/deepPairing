@@ -15611,7 +15611,9 @@ var ArtifactStatusSchema = external_exports.enum([
 var ArtifactStatusHistoryEntrySchema = external_exports.object({
   status: ArtifactStatusSchema,
   at: external_exports.string().datetime(),
-  feedbackCommentId: external_exports.string().min(1).optional()
+  feedbackCommentId: external_exports.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: external_exports.boolean().optional()
 });
 var SecretWarningSchema = external_exports.object({
   /** The pattern prefix that matched, e.g. "AKIA", "sk-", "PEM". */
