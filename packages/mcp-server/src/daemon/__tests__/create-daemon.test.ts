@@ -1232,6 +1232,63 @@ it("End records a legacy unacked pick's approval exactly once", async () => {
   expect(approvedWrites() - before).toBe(1);
 });
 
+it.each(["deadline", "settlement failure"] as const)(
+  "End preserves completed ledger notifications and retries remaining picks after %s",
+  async (failure) => {
+    const { tmpDir, daemon } = makeDaemon();
+    const sessionId = createStandaloneSessionId(tmpDir);
+    const store = daemon.createSession(sessionId);
+    seedLedgerDecision(store, "Choose a cache");
+    store.createArtifact({ id: "decision2", type: "decision", title: "Choose a queue", content: { decisionId: "d2" } });
+    store.recordDecisionRequest({ decisionId: "d2", artifactId: "decision2", context: "Choose a queue", options: OPTS });
+    for (const id of ["d1", "d2"]) {
+      expect(store.resolveDecisionAtomic(id, "o2")).toMatchObject({ kind: "resolved" });
+      store.forceFlush();
+      store.settleResolution(id, true);
+    }
+    const { approved } = ledgerHarness(tmpDir, daemon);
+    const dir = path.join(tmpDir, ".deeppairing", "sessions", sessionId);
+    const markerPath = path.join(dir, "review-ended.json");
+    const diskDecisions = () => JSON.parse(fs.readFileSync(path.join(dir, "decisions.json"), "utf8"));
+    const approvedWrites = () => readMetrics(tmpDir).counts.ledgerWrites.approved;
+    const before = approvedWrites();
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const settle = store.settleDecisionLedger.bind(store);
+    const settlement = vi.spyOn(store, "settleDecisionLedger").mockImplementation((id) => {
+      if (failure === "settlement failure" && id === "d2") throw new Error("Second ledger settlement interrupted");
+      const out = settle(id);
+      if (id === "d1" && failure === "deadline") now = 10_000;
+      return out;
+    });
+    try {
+      await expect(daemon.standaloneCloseout.end(sessionId)).rejects.toThrow(
+        failure === "deadline" ? /timed out/i : "Second ledger settlement interrupted",
+      );
+      expect(settlement.mock.calls.map(([id]) => id)).toEqual(failure === "deadline" ? ["d1"] : ["d1", "d2"]);
+      expect(fs.existsSync(markerPath)).toBe(false);
+      expect(daemon.standaloneCloseout.state(sessionId)).toEqual({ state: "open" });
+      expect(diskDecisions()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ decisionId: "d1", ledgerRecordedAt: expect.any(String) }),
+        expect.objectContaining({ decisionId: "d2", ledgerPending: true }),
+      ]));
+      expect(approved()).toEqual(["Choose a cache: In-proc"]);
+      expect(approvedWrites() - before).toBe(1);
+    } finally {
+      settlement.mockRestore();
+      clock.mockRestore();
+    }
+    const marker = await daemon.standaloneCloseout.end(sessionId);
+    expect(JSON.parse(fs.readFileSync(markerPath, "utf8"))).toEqual(marker);
+    expect(approved()).toEqual(["Choose a cache: In-proc", "Choose a queue: In-proc"]);
+    expect(approvedWrites() - before).toBe(2);
+    expect(diskDecisions()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ decisionId: "d2", ledgerRecordedAt: expect.any(String) }),
+    ]));
+    expect(store.getDecision("d2")?.ledgerPending).toBeUndefined();
+  },
+);
+
 it("keeps an admitted pick and its ledger row across a failed End, then ends on retry", async () => {
   const { tmpDir, daemon } = makeDaemon();
   const sessionId = createStandaloneSessionId(tmpDir);
