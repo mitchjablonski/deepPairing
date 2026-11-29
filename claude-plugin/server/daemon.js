@@ -26630,6 +26630,13 @@ var ERROR_CODES = {
   session_ended: "session_ended",
   session_marker_invalid: "session_marker_invalid",
   session_save_pending: "session_save_pending",
+  /** #711 — End review named a session that is not a standalone review of
+   *  this project (a wrapper or demo session). 409, nothing written. */
+  session_not_standalone: "session_not_standalone",
+  /** #711 — End review did not complete (writes still settling, the closeout
+   *  deadline, or history End cannot reconcile). 503; the review stays open
+   *  and End can be retried. */
+  session_end_failed: "session_end_failed",
   /** F6 — decision resolve for a decision the bound session doesn't know. */
   decision_not_in_session: "decision_not_in_session",
   /** Context bank — a close-out aimed at a decision owned by ANOTHER project.
@@ -42273,6 +42280,10 @@ function sessionDirExists(projectRoot2, sessionId) {
     return false;
   }
 }
+var END_REVIEW_RETRY_MESSAGES = /* @__PURE__ */ new Set([
+  "Standalone closeout timed out; retry End review.",
+  "Standalone writes are still settling; retry End review."
+]);
 function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authToken, getLiveDecisionSources, stanceExceptions, standaloneCloseout) {
   const getStore = typeof storeOrGetter === "function" ? storeOrGetter : () => storeOrGetter;
   const broadcast = broadcastFn;
@@ -43422,6 +43433,39 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
       const annotation = s.addAnnotation({ targetEventId, note, tags });
       return c.json({ annotation });
     });
+  });
+  app.post("/api/sessions/:sessionId/end-review", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+      return c.json({ error: "Invalid session ID", code: ERROR_CODES.validation_error }, 400);
+    }
+    if (!standaloneCloseout || !projectRoot2 || !isStandaloneSessionForProject(sessionId, projectRoot2)) {
+      return c.json({
+        error: "Only a standalone review of this project can be ended. Agent and demo sessions end when their agent exits.",
+        code: ERROR_CODES.session_not_standalone
+      }, 409);
+    }
+    const missing = missingStandaloneSession(c, projectRoot2, sessionId);
+    if (missing) return missing;
+    const state = standaloneCloseout.state(sessionId);
+    if (state.state === "ended") return c.json({ sessionId, endedAt: state.endedAt });
+    if (state.state !== "closing" && getStore(sessionId)?.getSessionId() !== sessionId) {
+      return c.json({
+        error: "This standalone review is not loaded. Resume it from its project before ending it.",
+        code: ERROR_CODES.session_not_registered
+      }, 409);
+    }
+    try {
+      const marker = await standaloneCloseout.end(sessionId);
+      log2(`[end-review] ${sessionId} ended at ${marker.endedAt}`);
+      return c.json({ sessionId, endedAt: marker.endedAt });
+    } catch (error51) {
+      if (error51 instanceof StandaloneCloseoutError || isFileLockError(error51) || isSessionReviewConflictError(error51)) throw error51;
+      const detail = error51 instanceof Error ? error51.message : String(error51);
+      log2(`[end-review] ${sessionId} did not end: ${detail}`);
+      const message = END_REVIEW_RETRY_MESSAGES.has(detail) ? detail : "End review could not finish. The review is still open: retry End review, or check the daemon log.";
+      return c.json({ error: message, code: ERROR_CODES.session_end_failed }, 503);
+    }
   });
   app.post("/api/prompts", async (c) => {
     if (!projectRoot2) return c.json({ error: "No project root" }, 500);
