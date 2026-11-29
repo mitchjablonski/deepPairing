@@ -42,6 +42,7 @@ import { ConversationRail } from "./components/ConversationRail";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { ContextBankView } from "./components/ContextBankView";
 import { SkillLoadBanner } from "./components/SkillLoadBanner";
+import { UnverifiedSessionEntries } from "./components/UnverifiedSessionEntries";
 import { ReviewEndedBanner } from "./components/ReviewEndedBanner";
 import { EndReviewControl } from "./components/EndReviewControl";
 import { useArtifactStore, scopedVisibleArtifacts } from "./stores/artifact";
@@ -1016,6 +1017,8 @@ function LiveApp() {
             );
           })
         )}
+        {/* #711 — damaged-marker standalone reviews: read-only, never a tab. */}
+        <UnverifiedSessionEntries />
         {/* #569 proposal 1 — what you are looking at: "● Live · <project>" for
             real work, "Demo" for demo/sample content. Right-aligned, in the
             always-present session bar, far from the composer. */}

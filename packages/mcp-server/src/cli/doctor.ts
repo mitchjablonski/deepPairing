@@ -13,6 +13,7 @@ import { detectWorktreeMissingHooks, worktreeMissingHooksMessage } from "../work
 import { ensureGitignoreEntry, ensureStopHook, ensureCheckpointHook, ensurePreflightHook, ensureStanceAllowAskHook, HOOK_MARKERS, detectCrossScopeDpEntries, cleanDpEntriesFromScope, isPluginManaged, diagnoseLocalHooks, diagnoseStanceAllowAskHook, removeStanceAllowAskHook } from "./setup-tasks.js";
 import { inspectLocks, clearDeadLockFile } from "../store/file-lock.js";
 import { buildPreflightDoctorReport, preflightDoctorLines } from "./preflight-doctor.js";
+import { sessionCatalogDoctorLines } from "./session-catalog-doctor.js";
 
 function green(text: string): string {
   return `\x1b[32m${text}\x1b[0m`;
@@ -323,14 +324,20 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2000);
-      const res = await fetch(`http://localhost:${port}/api/active-sessions`, { signal: controller.signal });
+      // #711 — the catalog is behind the same X-Project-Hash gate as
+      // /api/state; without the headers a secured daemon answered 403 and
+      // this section printed nothing.
+      const res = await fetch(`http://localhost:${port}/api/active-sessions`, {
+        signal: controller.signal,
+        headers: daemonAuthHeaders(cwd),
+      });
       clearTimeout(timer);
       if (res.ok) {
-        const data: any = await res.json();
-        const list: any[] = data.sessions ?? [];
-        console.log(`  ${green("✓")} Active sessions: ${list.length}`);
-        for (const s of list) {
-          console.log(`    ${dim("-")} ${s.sessionId} ${dim(`(${s.artifactCount} artifacts, ${s.title})`)}`);
+        // #711 — damaged-marker standalone reviews (`unverifiedSessions`) are
+        // reported as warnings alongside the live list.
+        for (const line of sessionCatalogDoctorLines(await res.json())) {
+          console.log(`  ${line.mark === "ok" ? green("✓") : yellow("!")} ${line.text}`);
+          for (const d of line.details) console.log(`    ${dim(d)}`);
         }
       }
     } catch {}
