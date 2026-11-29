@@ -191,6 +191,12 @@ function sessionDirExists(projectRoot: string, sessionId: string): boolean {
   }
 }
 
+/** #711 — StandaloneCloseout.end()'s own retryable messages, safe to show. */
+const END_REVIEW_RETRY_MESSAGES = new Set([
+  "Standalone closeout timed out; retry End review.",
+  "Standalone writes are still settling; retry End review.",
+]);
+
 export function createHttpRoutes(
   storeOrGetter: IStore | StoreGetter,
   // `string | undefined` (not `?:`) because broadcastFn below is required —
@@ -2005,6 +2011,55 @@ export function createHttpRoutes(
       const annotation = s.addAnnotation({ targetEventId, note, tags });
       return c.json({ annotation });
     });
+  });
+
+  // #711 — the human "End review" action for one standalone review of this
+  // project. The path names the review (never the header/default store).
+  // Bearer + X-Project-Hash gated like every public mutation. Ending grants no
+  // approval, records no verdict and acknowledges no feedback: it only runs
+  // the closeout (drain, receipts, ledger reconcile, flush, marker), whose
+  // onEnded broadcasts `review_ended`. Idempotent: an ended review answers
+  // its recorded endedAt, and a click while closing joins the same close.
+  // A failed close leaves the review open for a retry. The public app has no
+  // agent-activity middleware, so End stamps no activity.
+  app.post("/api/sessions/:sessionId/end-review", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+      return c.json({ error: "Invalid session ID", code: ERROR_CODES.validation_error }, 400);
+    }
+    if (!standaloneCloseout || !projectRoot || !isStandaloneSessionForProject(sessionId, projectRoot)) {
+      return c.json({
+        error: "Only a standalone review of this project can be ended. Agent and demo sessions end when their agent exits.",
+        code: ERROR_CODES.session_not_standalone,
+      }, 409);
+    }
+    const missing = missingStandaloneSession(c, projectRoot, sessionId);
+    if (missing) return missing;
+    // A damaged marker throws the typed session_marker_invalid (onError → 409).
+    const state = standaloneCloseout.state(sessionId);
+    if (state.state === "ended") return c.json({ sessionId, endedAt: state.endedAt });
+    if (state.state !== "closing" && getStore(sessionId)?.getSessionId() !== sessionId) {
+      return c.json({
+        error: "This standalone review is not loaded. Resume it from its project before ending it.",
+        code: ERROR_CODES.session_not_registered,
+      }, 409);
+    }
+    try {
+      const marker = await standaloneCloseout.end(sessionId);
+      log(`[end-review] ${sessionId} ended at ${marker.endedAt}`);
+      return c.json({ sessionId, endedAt: marker.endedAt });
+    } catch (error) {
+      // Typed closeout, lock and review-conflict errors keep their own
+      // status and body (onError).
+      if (error instanceof StandaloneCloseoutError || isFileLockError(error) || isSessionReviewConflictError(error)) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      log(`[end-review] ${sessionId} did not end: ${detail}`);
+      // Only closeout's own retry messages are echoed; anything else may name
+      // filesystem paths, so it stays in the daemon log.
+      const message = END_REVIEW_RETRY_MESSAGES.has(detail) ? detail
+        : "End review could not finish. The review is still open: retry End review, or check the daemon log.";
+      return c.json({ error: message, code: ERROR_CODES.session_end_failed }, 503);
+    }
   });
 
   // Save a re-pair prompt to .deeppairing/prompts/ so the developer can
