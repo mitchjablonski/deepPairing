@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatClockTime } from "../lib/time";
 import { useReplayStore, useAnnotationsByEvent } from "../stores/replay";
+import { useConnectionStore } from "../stores/connection";
 import type { TimelineEvent } from "../lib/timeline";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { useUnsavedText } from "../lib/unsavedText";
@@ -262,7 +263,7 @@ export function ReplayScrubber({ readOnly = false }: { readOnly?: boolean } = {}
 
 function CurrentEventRow({
   event,
-  readOnly,
+  readOnly: viewerReadOnly,
   annotating,
   setAnnotating,
 }: {
@@ -271,6 +272,11 @@ function CurrentEventRow({
   annotating: boolean;
   setAnnotating: (on: boolean) => void;
 }) {
+  // #711 — an ended review is read-only: the daemon refuses note writes with
+  // session_ended, so its note controls are hidden (viewing stays).
+  const replaySessionId = useReplayStore((s) => s.sessionId);
+  const reviewEndedHere = useConnectionStore((s) => !!s.reviewEnded && s.sessionId !== null && s.sessionId === replaySessionId);
+  const readOnly = viewerReadOnly || reviewEndedHere;
   const offline = useOfflineReason(); // #487 review — act paths gate on the shared offline condition (#467)
   const addAnnotation = useReplayStore((s) => s.addAnnotation);
   const removeAnnotation = useReplayStore((s) => s.removeAnnotation);
@@ -283,7 +289,8 @@ function CurrentEventRow({
     if (offline) return; // #487 review — refused offline (the control is disabled too)
     const trimmed = note.trim();
     if (!trimmed) return;
-    await addAnnotation(event.id, trimmed);
+    // A refused save keeps the typed note (the store toasts why).
+    if (!(await addAnnotation(event.id, trimmed))) return;
     setNote("");
     setAnnotating(false);
   };
