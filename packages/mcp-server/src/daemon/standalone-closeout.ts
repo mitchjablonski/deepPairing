@@ -13,9 +13,10 @@ import { planStandaloneOptionsRecovery } from "./standalone-options.js";
 import { planStandalonePageRecovery } from "./standalone-page.js";
 import { readJsonFile, readRegularJsonFile, type StandaloneReplaySnapshot } from "./standalone-receipts.js";
 import { planStandalonePageRevisionRecovery } from "./standalone-revise-page.js";
+import { planStandaloneReplyRecovery } from "./standalone-reply.js";
 
-const receiptName = /^(present-options|present-page|revise-page)-([0-9a-f-]+)\.json$/;
-const receiptPrefix = /^(?:present-options|present-page|revise-page)-.*\.json$/;
+const receiptName = /^(present-options|present-page|revise-page|reply-comment)-([0-9a-f-]+)\.json$/;
+const receiptPrefix = /^(?:present-options|present-page|revise-page|reply-comment)-.*\.json$/;
 const operationIdSchema = z.string().uuid();
 const markerSchema = z.object({
   version: z.literal(1),
@@ -153,6 +154,7 @@ function reconcileReceipts(projectRoot: string, dir: string, store: FileStore, c
     checkDeadline();
     const repair = kind === "present-options" ? planStandaloneOptionsRecovery(projectRoot, store, operationId, quiet, snapshot) :
       kind === "present-page" ? planStandalonePageRecovery(projectRoot, store, operationId, snapshot) :
+      kind === "reply-comment" ? planStandaloneReplyRecovery(projectRoot, store, operationId, snapshot) :
       planStandalonePageRevisionRecovery(projectRoot, store, operationId, quiet, snapshot);
     if (repair) repairs.push(repair);
   }

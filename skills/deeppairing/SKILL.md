@@ -1,6 +1,6 @@
 ---
 name: deeppairing
-description: Use at the start of any coding task in a project that uses deepPairing, before you make a real design decision or hand your human something to review. Runs the deepPairing CLI guide, which explains how to present options and HTML pages for review in the browser companion, read your human's decision, and respect their past rejections.
+description: Use at the start of any coding task in a project that uses deepPairing, before you make a real design decision or hand your human something to review. Runs the deepPairing CLI guide, which explains how to present options and HTML pages in the browser companion, read decisions, reply to page feedback, and respect past rejections.
 ---
 
 # deepPairing

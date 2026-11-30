@@ -27,6 +27,7 @@ import { isStandaloneSessionForProject, isStandaloneSessionId } from "../standal
 import { presentStandaloneOptions, replayEndedStandaloneOptions } from "./standalone-options.js";
 import { presentStandalonePage, replayEndedStandalonePage } from "./standalone-page.js";
 import { replayEndedStandaloneRevision, reviseStandalonePage } from "./standalone-revise-page.js";
+import { standaloneReplyInputSchema, replyStandaloneComment, replayEndedStandaloneReply } from "./standalone-reply.js";
 import { readStandaloneReplaySnapshot, StandaloneCloseoutError, type StandaloneCloseout, type StandaloneReviewState } from "./standalone-closeout.js";
 import type { StandaloneReplaySnapshot } from "./standalone-receipts.js";
 import { pageRevisionFeedbackIdsSchema } from "../store/page-revision-feedback.js";
@@ -73,6 +74,10 @@ const ReadStandaloneDecisionBody = z.object({
   expectedProjectRoot: z.string().min(1),
   decisionId: z.string().min(1),
   waitMs: z.number().int().min(1).max(MAX_DECISION_WAIT_MS).optional(),
+}).strict();
+const ReplyStandaloneCommentBody = standaloneReplyInputSchema.extend({
+  operationId: z.string().uuid().transform((id) => id.toLowerCase()),
+  expectedProjectRoot: z.string().min(1),
 }).strict();
 const ReadStandalonePageFeedbackBody = z.object({
   expectedProjectRoot: z.string().min(1),
@@ -560,7 +565,7 @@ export function createDaemonRoutes(
     // Exact standalone reads are silent. Guarded writers signal only while
     // they hold admission, before End could commit.
     if (c.res.status >= 400 || handledStandaloneActivity.has(c) || (c.req.method === "POST" &&
-      /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page)$/.test(c.req.path))) return;
+      /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page|reply-comment)$/.test(c.req.path))) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
     const store = sessions.get(sid);
@@ -777,6 +782,23 @@ export function createDaemonRoutes(
         return c.json(result);
       }, () => endedReceipt(c, sessionId, (snapshot) =>
         replayEndedStandalonePage(projectRoot, sessionId, parsed.data.operationId, input, snapshot)));
+    });
+    app.post("/api/internal/sessions/:sessionId/reply-comment", async (c) => {
+      const parsed = await parseJsonBody(c, ReplyStandaloneCommentBody);
+      if (!parsed.ok) return parsed.res;
+      const { expectedProjectRoot, operationId, ...input } = parsed.data;
+      const sessionId = c.req.param("sessionId");
+      const invalid = verifyStandaloneDirectory(c, projectRoot, sessionId, expectedProjectRoot);
+      if (invalid) return invalid;
+      const store = sessions.get(sessionId);
+      if (!store && (standaloneCloseout?.state(sessionId).state ?? "open") === "open") {
+        return resumeRequired(c, sessionId, "reply-comment");
+      }
+      return withStandaloneWrite(c, sessionId, () => {
+        if (!store) return resumeRequired(c, sessionId, "reply-comment");
+        return c.json(replyStandaloneComment(projectRoot, store, operationId, input, (event) => broadcast(sessionId, event)));
+      }, () => endedReceipt(c, sessionId, (snapshot) =>
+        replayEndedStandaloneReply(projectRoot, sessionId, operationId, input, snapshot)));
     });
     app.post("/api/internal/sessions/:sessionId/revise-page", async (c) => {
       const parsed = await parseJsonBody(c, ReviseStandalonePageBody);

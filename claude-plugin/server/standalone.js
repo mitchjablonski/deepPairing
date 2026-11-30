@@ -31429,6 +31429,7 @@ var ERROR_CODES = {
   parent_superseded: "parent_superseded",
   /** A review verdict raced a change to the artifact content being reviewed. */
   session_review_conflict: "session_review_conflict",
+  suggestion_reply_unsupported: "suggestion_reply_unsupported",
   session_closing: "session_closing",
   session_ended: "session_ended",
   session_marker_invalid: "session_marker_invalid",
@@ -45009,6 +45010,22 @@ var DaemonClient = class {
     } catch (err) {
       if (err instanceof Error && "status" in err && err.status === 404 && !("code" in err)) {
         throw new Error("The daemon does not support standalone page revisions. Restart it with the current deepPairing version.");
+      }
+      throw err;
+    }
+  }
+  async replyStandaloneComment(expectedProjectRoot, operationId, artifactId, commentId, answer, signal) {
+    try {
+      return await this.request("/reply-comment", {
+        method: "POST",
+        signal,
+        redirect: "error",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedProjectRoot, operationId, artifactId, commentId, answer })
+      }, true);
+    } catch (err) {
+      if (err instanceof Error && "status" in err && err.status === 404 && !("code" in err)) {
+        throw new Error("The daemon does not support standalone comment replies. Restart it with the current deepPairing version.");
       }
       throw err;
     }
