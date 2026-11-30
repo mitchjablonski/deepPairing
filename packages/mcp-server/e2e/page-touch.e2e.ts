@@ -18,7 +18,7 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
       content: {
         title: "Touch page",
         html: '<style>body{margin:16px;font:16px/1.5 system-ui}p{margin:0 0 24px}</style>' +
-          `<p id="touch-copy">${quote} when opening a comment.</p><p>Another reviewable paragraph.</p>`,
+          `<button type="button">Focus this page</button><p id="touch-copy">${quote} when opening a comment.</p><p>Another reviewable paragraph.</p>`,
       },
     });
     await page.goto(`${daemon.baseURL}/?session=${session}`);
@@ -27,6 +27,7 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
     const iframe = artifact.locator("iframe");
     const frame = artifact.frameLocator("iframe");
     const paragraph = frame.locator("#touch-copy");
+    const composer = artifact.getByTestId("page-anchor-composer");
     await expect(paragraph).toBeVisible({ timeout: 15_000 });
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
     expect(await paragraph.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
@@ -35,9 +36,12 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
     await expect(control).toBeVisible();
     expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-    // A real browser tap establishes the annotator's touch pointer mode. Then
-    // seed a precise text selection in the live sandbox, without mocked rects.
-    await paragraph.tap();
+    // Touch a native control to enter the frame without pointing at the
+    // paragraph, which would open the composer and take focus out of the frame.
+    await frame.getByRole("button", { name: "Focus this page", exact: true }).tap();
+    await expect(iframe).toBeFocused();
+    await expect(composer).toHaveCount(0);
+    // Seed the range in the focused sandbox, using actual browser geometry.
     await iframe.scrollIntoViewIfNeeded();
     await paragraph.evaluate((element, selected) => {
       const text = element.firstChild!;
@@ -77,7 +81,6 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
     expect(actionBox.y + actionBox.height).toBeLessThanOrEqual(Math.min(812, frameBox.y + frameBox.height));
 
     await action.tap();
-    const composer = artifact.getByTestId("page-anchor-composer");
     await expect(composer).toHaveAttribute("data-placement", "below");
     await expect(composer.getByTestId("page-anchor-context").getByText(`“${quote}”`, { exact: true })).toBeVisible();
     const layout = await artifact.evaluate((element) => {
