@@ -18,7 +18,7 @@
  * The renderer's own sandbox and CSP are untouched.
  */
 
-/** Matches DAEMON_ORIGIN_META in the companion's mermaidFrameRenderer.ts. */
+/** Matches DAEMON_ORIGIN_META in the companion's lib/daemonOrigin.ts. */
 export const DAEMON_ORIGIN_META = "deeppairing-daemon-origin";
 
 /** A TCP port the webview may frame, or null. */

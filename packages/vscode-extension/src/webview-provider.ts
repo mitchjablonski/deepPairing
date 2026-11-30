@@ -3,7 +3,7 @@ import WebSocket from "ws";
 import * as fs from "fs";
 import * as path from "path";
 import { DAEMON_ORIGIN_META, daemonOrigin, validDaemonPort, webviewHeadTags } from "./webview-csp";
-import { DaemonBridge } from "./daemon-bridge";
+import { DaemonBridge, bridgeSessionId } from "./daemon-bridge";
 import { chooseDaemonPort, type DaemonCandidate } from "./daemon-choice";
 
 /**
@@ -58,7 +58,9 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
     // replays its snapshot into the fresh document.
     webviewView.webview.onDidReceiveMessage((msg) => {
       if (msg?.type === "dp:ready") {
-        this.bridge.ready();
+        // #760 — the companion names its bound session so the daemon replays
+        // that session's snapshot (see daemon-bridge.ts).
+        this.bridge.ready(bridgeSessionId(msg.sessionId));
       } else if (msg?.type === "dp:disconnect") {
         this.bridge.disconnect();
       }
@@ -145,8 +147,8 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
   // HH5 — fetch the daemon's projectHash so the WS upgrade carries the GG2
   // gate parameter. If it fails (daemon down or pre-GG2 daemon) we fall
   // through to the unhashed connect, the same back-compat behavior.
-  // The URL carries a project hash and no session id, so the webview receives
-  // the project's stream rather than a session you selected.
+  // The bridge appends the companion's bound session id (#760), when it has
+  // one, so the daemon replays that session's snapshot.
   private async resolveWsUrl(): Promise<string> {
     const port = this.serverPort;
     const info: unknown = await fetch(`http://localhost:${port}/api/daemon-info`)

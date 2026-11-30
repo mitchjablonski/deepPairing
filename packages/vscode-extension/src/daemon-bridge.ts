@@ -11,6 +11,11 @@
  * - Each socket's handlers act only while it is still the current socket, so
  *   late `message`/`close`/`error` events from a replaced socket never reach
  *   the new document or schedule a reconnect.
+ * - #760 — `dp:ready` may name the session the companion bound to. The socket
+ *   then subscribes to that session (`/ws?…&sessionId=`), so the daemon sends
+ *   its full `connected` snapshot, exactly as for a browser tab. A sessionless
+ *   socket only ever gets the session list, so a reloaded webview stayed
+ *   empty until the next live broadcast. Reconnects keep the last session.
  */
 
 /** The slice of a `ws` WebSocket the bridge uses. */
@@ -33,6 +38,19 @@ export interface DaemonBridgeDeps {
   clearTimer?(handle: unknown): void;
 }
 
+/** A session id the webview may bind the socket to, or undefined. The webview
+ *  is our own bundle, but the value still goes into a URL: accept only a
+ *  plain, bounded token. */
+export function bridgeSessionId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z0-9_.:-]{1,200}$/.test(value) ? value : undefined;
+}
+
+/** `url` subscribed to `sessionId` (unchanged when there is none). */
+export function withSessionId(url: string, sessionId: string | undefined): string {
+  if (!sessionId) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}sessionId=${encodeURIComponent(sessionId)}`;
+}
+
 const CONNECTING = 0;
 const OPEN = 1;
 
@@ -45,12 +63,16 @@ export class DaemonBridge {
   private reconnectTimer?: unknown;
   /** Set by disconnect() — suppresses auto-reconnect until the next ready(). */
   private disposed = false;
+  /** #760 — the session the webview bound to (from its last `dp:ready`). */
+  private sessionId?: string;
 
   constructor(private readonly deps: DaemonBridgeDeps) {}
 
-  /** The webview (re)loaded: reconnect so the daemon replays its snapshot. */
-  ready(): void {
+  /** The webview (re)loaded or switched session: reconnect so the daemon
+   *  replays its snapshot. `sessionId` is the session it bound to, if any. */
+  ready(sessionId?: string): void {
     this.disposed = false;
+    this.sessionId = bridgeSessionId(sessionId);
     if (this.ws) this.drop();
     this.connect();
   }
@@ -70,7 +92,7 @@ export class DaemonBridge {
       (url) => {
         if (gen !== this.generation) return;
         this.resolving = false;
-        if (!this.disposed) this.open(url);
+        if (!this.disposed) this.open(withSessionId(url, this.sessionId));
       },
       () => {
         if (gen !== this.generation) return;

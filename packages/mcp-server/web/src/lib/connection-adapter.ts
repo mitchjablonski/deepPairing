@@ -433,20 +433,32 @@ export function isVSCodeHostMessage(
 /**
  * VS Code webview adapter — communicates via postMessage with the extension host.
  * The extension host bridges to the real WebSocket.
+ *
+ * #760 — `dp:ready` names the bound session (when there is one) so the bridge
+ * subscribes its socket to that session and the daemon replays the session's
+ * snapshot, as it does for a browser tab. A sessionless socket only ever got
+ * the session list, so after hide/show or Reload Webviews the view stayed
+ * empty. `switchSession` re-sends `dp:ready` for the new session.
  */
 export class VSCodeAdapter implements ConnectionAdapter {
   private vscode: any;
   private messageHandler: ((data: any) => void) | null = null;
   private connectHandler: (() => void) | null = null;
   private disconnectHandler: (() => void) | null = null;
+  private listening = false;
 
-  constructor() {
+  constructor(private sessionId?: string) {
     // acquireVsCodeApi is injected by VS Code into webviews
     this.vscode = (window as any).acquireVsCodeApi?.();
   }
 
   connect(): void {
     if (!this.vscode) return;
+    if (this.listening) {
+      this.postReady();
+      return;
+    }
+    this.listening = true;
 
     window.addEventListener("message", (event) => {
       if (!isVSCodeHostMessage(event)) return;
@@ -466,7 +478,17 @@ export class VSCodeAdapter implements ConnectionAdapter {
     });
 
     // Tell extension host we're ready
-    this.vscode.postMessage({ type: "dp:ready" });
+    this.postReady();
+  }
+
+  /** Bind to another session: the bridge reconnects subscribed to it. */
+  switchSession(sessionId: string): void {
+    this.sessionId = sessionId;
+    if (this.listening) this.postReady();
+  }
+
+  private postReady(): void {
+    this.vscode?.postMessage(this.sessionId ? { type: "dp:ready", sessionId: this.sessionId } : { type: "dp:ready" });
   }
 
   disconnect(): void {
@@ -491,7 +513,7 @@ export class VSCodeAdapter implements ConnectionAdapter {
  */
 export function createAdapter(url?: string, sessionId?: string): ConnectionAdapter {
   if ((window as any).acquireVsCodeApi) {
-    return new VSCodeAdapter();
+    return new VSCodeAdapter(sessionId);
   }
   return new WebSocketAdapter(url, sessionId);
 }

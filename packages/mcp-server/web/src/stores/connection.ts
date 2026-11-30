@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createAdapter, type ConnectionAdapter } from "../lib/connection-adapter";
 import { apiGet, sessionHeaders, apiBase } from "../lib/api";
+import { vscodeWebviewDaemonHost } from "../lib/daemonOrigin";
 import { useHookStatusStore } from "./hookStatus";
 import { isDraftAwaitingReview } from "../lib/pending";
 import { pushDaemonRestartToast, pushStaleDaemonToast } from "../lib/daemon-restart";
@@ -1510,3 +1511,35 @@ useConnectionStore.subscribe((state, prev) => {
   const artifacts = useArtifactStore.getState();
   if (artifacts.sampleContent && !artifacts.sampleSessionIds.includes(sid)) artifacts.setSampleContent(false);
 });
+
+/**
+ * #760 — the VS Code webview document is the extension's bundled copy, so it
+ * carries no `window.__dpProjectHash` injection, and the II2 gate 403s every
+ * hash-less read (/api/active-sessions included). Before the bootstrap's first
+ * read, learn the hash from `/api/daemon-info` (the hash-exempt discovery
+ * route, same one the HH4 probe uses) on the extension-named daemon. Returns
+ * null off the webview or once a hash is known; a failed probe keeps today's
+ * behaviour.
+ */
+export function seedWebviewProjectHash(timeoutMs = 3000): Promise<void> | null {
+  // Synchronous null when there is nothing to do, so daemon-served pages
+  // bootstrap without even a microtask of delay.
+  if (useConnectionStore.getState().projectHash || vscodeWebviewDaemonHost() === null) return null;
+  return probeProjectHash(timeoutMs);
+}
+
+async function probeProjectHash(timeoutMs: number): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${apiBase()}/api/daemon-info`, { signal: controller.signal });
+    if (!res.ok) return;
+    const body = await res.json();
+    const hash = typeof body?.projectHash === "string" && body.projectHash ? body.projectHash : null;
+    if (hash && !useConnectionStore.getState().projectHash) useConnectionStore.setState({ projectHash: hash });
+  } catch {
+    // Daemon down or slow: the bootstrap falls back exactly as before.
+  } finally {
+    clearTimeout(timer);
+  }
+}

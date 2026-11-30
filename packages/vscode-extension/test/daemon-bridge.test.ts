@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DaemonBridge, type BridgeSocket } from "../src/daemon-bridge";
+import { DaemonBridge, bridgeSessionId, withSessionId, type BridgeSocket } from "../src/daemon-bridge";
 
 /** A fake `ws` socket driven by the test (implements the surface the bridge uses). */
 class FakeSocket implements BridgeSocket {
@@ -111,5 +111,40 @@ describe("#727 DaemonBridge", () => {
     h.bridge.ready();
     await h.flush();
     expect(h.sockets).toHaveLength(1);
+  });
+});
+
+describe("#760 DaemonBridge session binding", () => {
+  it("dp:ready with a session subscribes the socket to it, and reconnects keep it", async () => {
+    const h = harness();
+    h.bridge.ready("session_proj_1234abcd");
+    await h.flush();
+    expect(h.sockets[0]!.url).toBe("ws://localhost:29001/ws?sessionId=session_proj_1234abcd");
+    h.sockets[0]!.emit("open");
+    h.sockets[0]!.emit("close");
+    h.timers.at(-1)!.fn();
+    await h.flush();
+    expect(h.sockets[1]!.url).toBe("ws://localhost:29001/ws?sessionId=session_proj_1234abcd");
+  });
+
+  it("a later dp:ready without a session goes back to the project stream", async () => {
+    const h = harness();
+    h.bridge.ready("session_proj_1234abcd");
+    await h.flush();
+    h.bridge.ready();
+    await h.flush();
+    expect(h.sockets[1]!.url).toBe("ws://localhost:29001/ws");
+  });
+
+  it("only plain bounded session tokens are accepted", () => {
+    expect(bridgeSessionId("session_p_1234abcd_0f3e-aa")).toBe("session_p_1234abcd_0f3e-aa");
+    for (const bad of [undefined, null, 7, "", "a b", "x&projectHash=evil", "../x", "s".repeat(201)]) {
+      expect(bridgeSessionId(bad), String(bad)).toBeUndefined();
+    }
+  });
+
+  it("withSessionId appends to an existing query", () => {
+    expect(withSessionId("ws://localhost:1/ws?projectHash=h", "s1")).toBe("ws://localhost:1/ws?projectHash=h&sessionId=s1");
+    expect(withSessionId("ws://localhost:1/ws", undefined)).toBe("ws://localhost:1/ws");
   });
 });

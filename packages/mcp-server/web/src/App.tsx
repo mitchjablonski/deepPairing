@@ -47,7 +47,7 @@ import { ReviewEndedBanner } from "./components/ReviewEndedBanner";
 import { EndReviewControl } from "./components/EndReviewControl";
 import { useArtifactStore, scopedVisibleArtifacts } from "./stores/artifact";
 import { useReplayStore } from "./stores/replay";
-import { useConnectionStore, selectHydratedForBinding } from "./stores/connection";
+import { useConnectionStore, selectHydratedForBinding, seedWebviewProjectHash } from "./stores/connection";
 import { usePreflightBlockStore } from "./stores/preflightBlocks";
 import { useCrossProjectStore } from "./stores/crossProject";
 import { useContextBankStore } from "./stores/contextBank";
@@ -401,6 +401,10 @@ function LiveApp() {
   // the user directly on the demo session).
   useEffect(() => {
     const init = async () => {
+      // #760 — the VS Code webview has no injected project hash; learn it
+      // before the first gated read (no-op on daemon-served pages).
+      const seeding = seedWebviewProjectHash();
+      if (seeding) await seeding;
       refreshSessions();
       const requested = new URLSearchParams(window.location.search).get("session");
       try {
