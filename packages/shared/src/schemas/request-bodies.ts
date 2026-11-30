@@ -70,6 +70,18 @@ export const CommentBodySchema = z.object({
 });
 export type CommentBody = z.infer<typeof CommentBodySchema>;
 
+// #727 — POST /api/comments/:commentId/reanchor: the human moves an orphaned
+// page comment to a new spot on the page version under review. The anchor is
+// built by the annotator in the sandboxed frame, so it is checked strictly
+// (and its `version` must name that page version — checked by the route).
+// `expectedReanchors` is the re-anchor count the tab saw (compare-and-swap).
+export const CommentReanchorBodySchema = z.object({
+  artifactId: z.string().min(1).max(256),
+  htmlAnchor: HtmlAnchorSchema,
+  expectedReanchors: z.number().int().nonnegative(),
+});
+export type CommentReanchorBody = z.infer<typeof CommentReanchorBodySchema>;
+
 // POST /api/comments/:commentId/suggestion — human resolves a countered
 // suggestion. "take_counter" accepts the agent's counter; "insist" makes the
 // human's exact version authoritative (verbatim, no further round-trip).

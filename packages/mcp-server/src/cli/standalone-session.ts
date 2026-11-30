@@ -208,10 +208,18 @@ export async function standaloneRevisePage(projectRoot: string, args: string[]) 
   }
   if (details.sessionId !== sessionId || details.parentArtifactId !== artifactId.trim() ||
     typeof details.artifactId !== "string" || typeof details.version !== "number" ||
-    (acknowledgement.data && JSON.stringify(details.acknowledgedCommentIds) !== JSON.stringify([...acknowledgement.data].sort()))) {
+    (acknowledgement.data && !confirmsRevisionFeedback(details, acknowledgement.data))) {
     throw new Error("The daemon did not confirm the page revision. If retrying, use the same --request-id and revision input.");
   }
   return { ...details, ...receipt, companionUrl, isError: undefined };
+}
+
+function confirmsRevisionFeedback(details: Record<string, unknown>, requested: string[]): boolean {
+  const { acknowledgedCommentIds, deferredCommentIds = [] } = details;
+  if (!Array.isArray(acknowledgedCommentIds) || !Array.isArray(deferredCommentIds)) return false;
+  const settled = [...acknowledgedCommentIds, ...deferredCommentIds];
+  return pageRevisionFeedbackIdsSchema.safeParse(settled).success &&
+    JSON.stringify(settled.sort()) === JSON.stringify([...requested].sort());
 }
 
 export async function standalonePresent(projectRoot: string, args: string[]): Promise<PresentOptionsReceipt | PresentPageReceipt> {

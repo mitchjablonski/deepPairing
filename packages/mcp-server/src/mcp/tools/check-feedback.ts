@@ -6,7 +6,7 @@ import { deliverComment, commentSecretNote, requestSecretNote, requestScopeNote,
 import { decisionFeedback } from "./decision-feedback.js";
 import { SERVER_VERSION } from "../../version.js";
 import { ERROR_CODES } from "../../error-codes.js";
-import { collectUnansweredQuestions, describeRequestIntent, isClosedArtifactStatus, coerceChangesetContent, coercePageContent, errorMessage, undeliveredFileWatchRefs, PAGE_RENDER_ISSUES_VISUAL_ID, parsePageRenderIssues, describePageRenderIssues } from "@deeppairing/shared";
+import { collectUnansweredQuestions, describeRequestIntent, isClosedArtifactStatus, coerceChangesetContent, coercePageContent, errorMessage, undeliveredFileWatchRefs, PAGE_RENDER_ISSUES_VISUAL_ID, parsePageRenderIssues, describePageRenderIssues, effectivePageAnchor } from "@deeppairing/shared";
 import { getGlobalStore } from "../../store/global-store.js";
 import { AUTONOMY_POLICY_LINE } from "../autonomy-policy.js";
 import { formatWorkerStops, workerStopClause, type WorkerStopBatch } from "../../store/worker-stop-notices.js";
@@ -831,9 +831,11 @@ async function assembleCheckFeedback(
           // an unknown/absent target status (undefined) does not (unknown ids stay
           // live). Agent-authored replies never contribute (author gate).
           if (c.author === "human") {
-            const targetStatus = artsForTargets.find((x) => x.id === c.target.artifactId)?.status;
+            // #727 — a re-anchored comment belongs to the version it moved onto.
+            const onArtifactId = effectivePageAnchor(c).artifactId;
+            const targetStatus = artsForTargets.find((x) => x.id === onArtifactId)?.status;
             if (isClosedArtifactStatus(targetStatus)) {
-              commentOnlyOnClosed.push({ id: c.id, artifactId: c.target.artifactId });
+              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId });
             }
           }
           break;
@@ -1269,7 +1271,7 @@ async function assembleCheckFeedback(
   const pageWatchRefs = store.selectFileWatchNotices
     ? await store.selectFileWatchNotices(postWakeArtifacts)
     : undeliveredFileWatchRefs(postWakeArtifacts);
-  const pageWatch = collectPageWatchNotices(postWakeArtifacts, pageWatchRefs);
+  const pageWatch = collectPageWatchNotices(postWakeArtifacts, pageWatchRefs, fullState?.comments ?? allComments);
   if (pageWatch.prose) guidance(pageWatch.prose, pageWatch.endedProse);
   if (pageWatch.refs.length > 0) await store.acknowledgeFileWatchNotices?.(pageWatch.refs);
 

@@ -44,6 +44,33 @@ function begin(presence = new Presence(), waitMs = 30_000, isEnded = () => false
 }
 
 describe("passive page feedback wait", () => {
+  it("wakes the destination page of an unread comment moved from a direct predecessor", async () => {
+    const from = { kind: "element" as const, locator: "h1", quote: "Hi", version: 1 };
+    const to = { kind: "element" as const, locator: "p", quote: "Revised opening", version: 2 };
+    store.createArtifact({ id: "next", parentId: "page", version: 2, type: "page", title: "Next",
+      content: { title: "Next", html: "<p>Revised opening</p>" } });
+    store.addComment({ id: "move", artifactId: "page", author: "human", content: "Clarify", target: { htmlAnchor: from } });
+    store.forceFlush();
+    const controller = new AbortController();
+    const waiting = waitForPageFeedback({ store, artifactId: "next", deadline: performance.now() + 30_000,
+      signal: controller.signal, isEnded: () => false });
+    let outcome;
+    const observe = waiting.then((result) => { outcome = result; });
+    try {
+      expect(store.reanchorComment("move", { artifactId: "next", htmlAnchor: to, expectedReanchors: 0 }))
+        .toMatchObject({ status: "reanchored", requeued: false });
+      await vi.advanceTimersByTimeAsync(0);
+      const moved = { id: "move", htmlAnchor: to, reanchoredFrom: { htmlAnchor: from, version: 1 } };
+      expect(outcome).toMatchObject({ kind: "read", result: { waitStatus: "feedback_available", comments: [moved] } });
+      expect(readPageFeedback(store, "page")).toMatchObject({ notes: [], comments: [] });
+      expect(readPageFeedback(store, "next")).toMatchObject({ comments: [moved] });
+      expect(store.getComment("move")).toMatchObject({ acknowledged: false, target: { artifactId: "page", htmlAnchor: from } });
+    } finally {
+      controller.abort();
+      await observe;
+    }
+  });
+
   it("ignores historical loss when initially absent and keeps one outer deadline across unrelated wakes", async () => {
     const presence = new Presence();
     presence.set(true);

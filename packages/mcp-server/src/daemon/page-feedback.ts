@@ -1,4 +1,5 @@
-import type { Artifact, Comment, HtmlAnchor } from "@deeppairing/shared";
+import { effectivePageAnchor, type Artifact, type Comment, type HtmlAnchor } from "@deeppairing/shared";
+import { reanchoredFrom, type ReanchoredFrom } from "../store/comment-reanchor.js";
 import type { FileStore } from "../store/file-store.js";
 import { effectiveHumanResolution } from "../store/comment-resolution.js";
 import { findPageSuccessor } from "./page-successor.js";
@@ -11,7 +12,7 @@ function pageMetadata({ id, version, status }: Artifact) {
 }
 
 type PageFeedbackNote = Pick<Comment, "id" | "content" | "intent" | "parentCommentId" | "followUp" | "ruleOut" | "humanResolvedAt">;
-type PageFeedbackComment = PageFeedbackNote & { htmlAnchor: HtmlAnchor };
+type PageFeedbackComment = PageFeedbackNote & { htmlAnchor: HtmlAnchor; reanchoredFrom?: ReanchoredFrom };
 
 function noteFeedback(comment: Comment, humanResolvedAt: Comment["humanResolvedAt"]): PageFeedbackNote {
   const { id, content, intent, parentCommentId, followUp, ruleOut } = comment;
@@ -48,7 +49,12 @@ export interface StandalonePageFeedbackRead {
 }
 
 export type PageFeedbackWaitStatus = "feedback_available" | "timed_out" | "companion_disconnected" | "session_ended";
-export type PageFeedbackSource = Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments" | "getCommentsForArtifact">;
+export type PageFeedbackSource = Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments">;
+
+function isPendingPageComment(comment: Comment, sessionId: string, artifactId: string): boolean {
+  return comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged &&
+    effectivePageAnchor(comment).artifactId === artifactId;
+}
 
 function latestPageVerdict(page: Artifact) {
   return page.statusHistory?.slice().reverse().find((entry) =>
@@ -81,8 +87,7 @@ export function hasPageFeedback(store: PageFeedbackSource, artifactId: string): 
     (entry.status === "revised" && entry.reason === "ui_revise_button") ||
     (entry.status === "rejected" && entry.reason === "ui_reject_button")) &&
     (!entry.feedbackCommentId || boundVerdictComment(store, artifactId, entry.feedbackCommentId))) return true;
-  return store.getCommentsForArtifact(artifactId).some((comment) =>
-    comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged);
+  return store.getComments().some((comment) => isPendingPageComment(comment, sessionId, artifactId));
 }
 
 function bytes(value: unknown): number {
@@ -127,11 +132,12 @@ export function readPageFeedback(
     ? { status: event.status, at: event.at }
     : undefined;
 
-  const pending = store.getCommentsForArtifact(artifactId).filter((comment) =>
-    comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && comment.id !== reasonComment?.id);
-  const effectiveResolution = effectiveHumanResolution(store.getComments(), artifacts);
+  const comments = store.getComments();
+  const pending = comments.filter((comment) =>
+    isPendingPageComment(comment, sessionId, artifactId) && comment.id !== reasonComment?.id);
+  const effectiveResolution = effectiveHumanResolution(comments, artifacts);
   pending.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
-  const anchoredCount = pending.filter((comment) => comment.target.htmlAnchor).length;
+  const anchoredCount = pending.filter((comment) => effectivePageAnchor(comment).htmlAnchor).length;
   const result: StandalonePageFeedbackRead = {
     sessionId,
     artifact: pageMetadata(page),
@@ -157,13 +163,15 @@ export function readPageFeedback(
   for (const comment of pending) {
     if (items === MAX_COMMENTS) break;
     if (comment.content.length > MAX_RESPONSE_BYTES - responseBytes) continue;
-    const anchor = comment.target.htmlAnchor;
+    const anchor = effectivePageAnchor(comment).htmlAnchor;
     const feedback = noteFeedback(comment, effectiveResolution(comment));
-    const lane = anchor ? result.comments : result.notes;
-    const item = anchor ? { ...feedback, htmlAnchor: anchor } : feedback;
+    const from = anchor ? reanchoredFrom(comment, artifacts) : undefined;
+    const anchored = anchor && { ...feedback, htmlAnchor: anchor, ...(from && { reanchoredFrom: from }) };
+    const lane = anchored ? result.comments : result.notes;
+    const item = anchored || feedback;
     const added = bytes(item) + (lane.length ? 1 : 0);
     if (responseBytes + added > MAX_RESPONSE_BYTES) continue;
-    if (anchor) result.comments.push({ ...feedback, htmlAnchor: anchor });
+    if (anchored) result.comments.push(anchored);
     else result.notes.push(feedback);
     items++;
     responseBytes += added;

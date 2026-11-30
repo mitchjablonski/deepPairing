@@ -277,6 +277,30 @@ export const CommentAddressedInSchema = z.object({
 });
 export type CommentAddressedIn = z.infer<typeof CommentAddressedInSchema>;
 
+/**
+ * #727 — the most re-anchors one comment keeps. Past it the human is refused
+ * (409 comment_not_reanchorable, reason cap_reached).
+ */
+export const COMMENT_REANCHOR_MAX = 10;
+
+/**
+ * #727 — one human re-anchor of an orphaned page comment: the new spot
+ * (`htmlAnchor`) on page version `artifactId`/`version`, made at `at`.
+ * `requeued` is set when the agent had already read the comment (or had it
+ * delivered while the move landed), so the move put it back in the agent's queue (check_feedback words it as RE-ANCHORED BY
+ * THE HUMAN). Appended by the daemon's re-anchor route only; `target` is
+ * never rewritten, so the page-revision proof digest, ask answering, rule-out
+ * sourceAnchor and the duplicate key all keep reading the original anchor.
+ */
+export const CommentReanchorSchema = z.object({
+  htmlAnchor: HtmlAnchorSchema,
+  artifactId: z.string().min(1).max(256),
+  version: z.number().int().positive(),
+  at: z.string().datetime(),
+  requeued: z.literal(true).optional(),
+});
+export type CommentReanchor = z.infer<typeof CommentReanchorSchema>;
+
 export const CommentSchema = z.object({
   id: z.string(),
   sessionId: z.string(),
@@ -300,6 +324,19 @@ export const CommentSchema = z.object({
   ruleOut: CommentRuleOutSchema.optional(),
   // #714 gap 7 — the page revision that addressed this comment (see above).
   addressedIn: CommentAddressedInSchema.optional(),
+  /**
+   * #727 — the human's re-anchors of this page comment, oldest first (see
+   * CommentReanchorSchema). Server-set only: the create schemas never accept
+   * it and the store never copies it from a create request.
+   */
+  reanchors: z.array(CommentReanchorSchema).max(COMMENT_REANCHOR_MAX).optional(),
+  /**
+   * #727 — how many of `reanchors` the agent had been delivered when it last
+   * read this comment through check_feedback (absent = none, i.e. it saw the
+   * original spot, if it read the comment at all). A later move is reported
+   * as moved FROM the spot at that count. Server-set only.
+   */
+  reanchorsSeen: z.number().int().nonnegative().max(COMMENT_REANCHOR_MAX).optional(),
   /** Server-stamped only for the note owned by a page verdict history entry. */
   verdictFeedback: z.literal(true).optional(),
   /** Set when an agent-authored reply has answered this question. */
@@ -339,6 +376,33 @@ export const CommentSchema = z.object({
 });
 
 export type Comment = z.infer<typeof CommentSchema>;
+
+/**
+ * #727 — where a page comment points NOW: its latest re-anchor, else its
+ * original `target`. Pins, relocation, check_feedback delivery and
+ * read-page-feedback use this; the proof digest, ask answering, rule-out and
+ * the duplicate key stay on `target`. A malformed stored entry is ignored.
+ */
+export function effectivePageAnchor(
+  c: Pick<Comment, "target"> & { reanchors?: unknown },
+): { artifactId: string; htmlAnchor?: HtmlAnchor; version?: number; reanchored: boolean } {
+  const list = Array.isArray(c.reanchors) ? c.reanchors : [];
+  const last = list[list.length - 1] as Partial<CommentReanchor> | undefined;
+  if (last && typeof last.artifactId === "string" && last.htmlAnchor && typeof last.htmlAnchor === "object") {
+    return {
+      artifactId: last.artifactId,
+      htmlAnchor: last.htmlAnchor,
+      ...(typeof last.version === "number" ? { version: last.version } : {}),
+      reanchored: true,
+    };
+  }
+  return {
+    artifactId: c.target.artifactId,
+    ...(c.target.htmlAnchor ? { htmlAnchor: c.target.htmlAnchor } : {}),
+    ...(c.target.htmlAnchor?.version != null ? { version: c.target.htmlAnchor.version } : {}),
+    reanchored: false,
+  };
+}
 
 export const CreateCommentRequestSchema = z.object({
   target: CommentTargetSchema,

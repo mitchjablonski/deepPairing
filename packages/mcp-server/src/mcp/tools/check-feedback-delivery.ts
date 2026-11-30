@@ -1,5 +1,6 @@
 import type { Artifact, Comment, Request } from "@deeppairing/shared";
-import { suggestionSummary, describeRequestScope, findSpecEdgePath, decodeClaimSectionKey } from "@deeppairing/shared";
+import { suggestionSummary, describeRequestScope, findSpecEdgePath, decodeClaimSectionKey, effectivePageAnchor } from "@deeppairing/shared";
+import { originalAnchor, type ReanchoredFrom } from "../../store/comment-reanchor.js";
 import { describeSkeletonLine } from "../skeleton-line.js";
 
 /**
@@ -385,13 +386,62 @@ export interface CommentDelivery {
 }
 
 /**
+ * #727 — a page comment the human re-anchored is delivered at its CURRENT
+ * spot (its latest re-anchor). The note covers only the moves the agent has
+ * not been delivered yet (those after `reanchorsSeen`):
+ *  - never read: one parenthetical naming the original spot;
+ *  - read before (the first unseen move is marked `requeued`): RE-ANCHORED BY
+ *    THE HUMAN, from the spot it last saw, and that it is the same comment;
+ *  - no unseen move (re-delivered for another reason): no note.
+ * Undefined for a comment that never moved, so every other delivery is
+ * byte-for-byte unchanged.
+ */
+function reanchorDelivery(c: Comment, arts: Artifact[]): { view: Comment; note: string; fields: Record<string, unknown> } | undefined {
+  const list = Array.isArray(c.reanchors) ? c.reanchors : [];
+  const effective = effectivePageAnchor(c);
+  if (list.length === 0 || !effective.reanchored || !effective.htmlAnchor) return undefined;
+  const view = { ...c, target: { ...c.target, artifactId: effective.artifactId, htmlAnchor: effective.htmlAnchor } };
+  const seen = Math.min(list.length, typeof c.reanchorsSeen === "number" && c.reanchorsSeen > 0 ? Math.floor(c.reanchorsSeen) : 0);
+  const unseen = list.slice(seen);
+  if (unseen.length === 0) return { view, note: "", fields: { reanchorCount: list.length } };
+  const read = unseen.some((r) => r?.requeued);
+  // The spot the agent last saw: the move at `seen`, else the original.
+  const lastSeen = list[seen - 1];
+  const from: ReanchoredFrom = read && lastSeen
+    ? { htmlAnchor: lastSeen.htmlAnchor, version: lastSeen.version }
+    : originalAnchor(c, arts);
+  const spot = (a: ReanchoredFrom) => {
+    const quote = a.htmlAnchor?.quote.trim();
+    const where = quote ? `"${clipProse(quote, 80)}"` : a.htmlAnchor ? `\`${clipProse(a.htmlAnchor.locator, 80)}\`` : "its earlier spot";
+    return `${where}${a.version != null ? ` on v${a.version}` : ""}`;
+  };
+  const note = read
+    ? ` → RE-ANCHORED BY THE HUMAN: they moved this comment to a new spot (from ${spot(from)}). It is the same comment: if you already handled it, don't redo it.`
+    : ` (re-anchored by the human; originally ${spot(from)})`;
+  return {
+    view,
+    note,
+    fields: {
+      reanchoredFrom: {
+        ...(from.htmlAnchor ? structuredHtmlAnchor(from.htmlAnchor) : {}),
+        ...(from.version != null ? { version: from.version } : {}),
+      },
+      reanchorCount: list.length,
+    },
+  };
+}
+
+/**
  * Deliver ONE unacknowledged artifact comment: decide its bucket and produce the
  * exact prose line + structured object. Houses every per-lane branch once; the
  * caller dispatches on `bucket` into questionLines/suggestionLines/otherLines and
  * their structured arrays. `artsForTargets` is the current artifact snapshot,
  * used to resolve titles/options/removed-line content.
  */
-export function deliverComment(c: Comment, artsForTargets: Artifact[]): CommentDelivery {
+export function deliverComment(original: Comment, artsForTargets: Artifact[]): CommentDelivery {
+  const reanchor = original.suggestion ? undefined : reanchorDelivery(original, artsForTargets);
+  const c = reanchor?.view ?? original;
+  const reanchorNote = reanchor?.note ?? "";
   // #172 — a first-class suggested edit. The agent MUST respond via
   // answer_question. Deliver it prominently with the full original/
   // replacement so the response needs no re-derivation from the diff.
@@ -569,7 +619,7 @@ export function deliverComment(c: Comment, artsForTargets: Artifact[]): CommentD
   if (c.intent === "question" && !c.answeredByCommentId) {
     return {
       bucket: "question",
-      prose: `- ❓ QUESTION ${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}\n    → Answer via answer_question with commentId="${c.id}"`,
+      prose: `- ❓ QUESTION ${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}${reanchorNote}\n    → Answer via answer_question with commentId="${c.id}"`,
       structured: {
         commentId: c.id,
         artifactId: c.target.artifactId,
@@ -578,6 +628,7 @@ export function deliverComment(c: Comment, artsForTargets: Artifact[]): CommentD
         // artifact via the late lane) so normal delivery is byte-unchanged.
         ...(c.followUp ? { followUp: true as const } : {}),
         ...commonTargetFields(c, removedLine),
+        ...(reanchor?.fields ?? {}),
       },
       isFollowUp: !!c.followUp,
     };
@@ -602,7 +653,7 @@ export function deliverComment(c: Comment, artsForTargets: Artifact[]): CommentD
       : "";
   return {
     bucket: "comment",
-    prose: `- ${c.ruleOut ? "🚫 " : ""}${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}${ruleOutNote}${resolvedNote}`,
+    prose: `- ${c.ruleOut ? "🚫 " : ""}${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}${reanchorNote}${ruleOutNote}${resolvedNote}`,
     structured: {
       id: c.id,
       artifactId: c.target.artifactId,
@@ -614,6 +665,7 @@ export function deliverComment(c: Comment, artsForTargets: Artifact[]): CommentD
       ...(c.humanResolvedAt ? { humanResolvedAt: c.humanResolvedAt } : {}),
       ...(c.humanResolvedAt === null ? { reopenedByHuman: true as const } : {}),
       ...commonTargetFields(c, removedLine),
+      ...(reanchor?.fields ?? {}),
     },
     isFollowUp: !!c.followUp,
   };

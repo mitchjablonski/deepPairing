@@ -9,7 +9,7 @@ import type { BroadcastFn, ToolResult } from "../mcp/tools/types.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { withFileLock } from "../store/file-lock.js";
 import type { FileStore } from "../store/file-store.js";
-import { PageRevisionFeedbackConflictError, pageRevisionFeedbackProofSchema, provePageRevisionFeedback, type PageRevisionFeedbackRefusal } from "../store/page-revision-feedback.js";
+import { PageRevisionFeedbackConflictError, pageRevisionFeedbackIdsSchema, pageRevisionFeedbackProofSchema, provePageRevisionFeedback, type PageRevisionFeedbackRefusal } from "../store/page-revision-feedback.js";
 import { findPageSuccessor } from "./page-successor.js";
 import {
   operationDigest, readJsonFile, readRegularJsonFile, readSessionRecord, receiptDigestSchema,
@@ -26,7 +26,9 @@ const receiptSchema = z.object({
   trace: PreflightTraceSchema.optional(),
   feedback: pageRevisionFeedbackProofSchema.optional(),
   committed: z.literal(true).optional(),
-}).strict();
+  deferredCommentIds: pageRevisionFeedbackIdsSchema.optional(),
+}).strict().refine((receipt) => !receipt.deferredCommentIds || (receipt.committed &&
+  receipt.deferredCommentIds.every((id) => receipt.feedback?.commentIds.includes(id))));
 type Receipt = z.infer<typeof receiptSchema>;
 type RevisionInput = { artifactId: string; html: string; reason: string; ackCommentIds?: string[] };
 
@@ -58,13 +60,15 @@ function requireNote(comment: Record<string, unknown>, sessionId: string, parent
 }
 
 function revisionReply(child: Artifact, parentId: string, artifacts: readonly Artifact[],
-  feedback: Receipt["feedback"], replayed: boolean): ToolResult {
+  receipt: Receipt, replayed: boolean): ToolResult {
+  const { feedback, deferredCommentIds } = receipt;
   const latest = findPageSuccessor(child, artifacts);
   return {
     content: [{ type: "text", text: `Page ${parentId} was revised as ${child.id} (v${child.version}).` }],
     structuredContent: {
       sessionId: child.sessionId, parentArtifactId: parentId, artifactId: child.id, version: child.version, status: child.status,
-      ...(feedback ? { acknowledgedCommentIds: feedback.commentIds } : {}),
+      ...(feedback && { acknowledgedCommentIds: feedback.commentIds.filter((id) => !deferredCommentIds?.includes(id)) }),
+      ...(deferredCommentIds && { deferredCommentIds }),
       ...(feedback?.includesRuleOut ? { acknowledgementNote: "Acknowledgement leaves the rule-out status unchanged." } : {}),
       ...(replayed ? { replayed: true } : {}),
       ...(latest ? { currentArtifactId: latest.id, currentVersion: latest.version, currentStatus: latest.status } : {}),
@@ -116,7 +120,7 @@ export function replayEndedStandaloneRevision(projectRoot: string, sessionId: st
   }
   requireNote(note, sessionId, parentId, revisionNote(artifactId, input.reason));
   if (receipt.feedback) snapshot.verifyFeedback(parentId, receipt.feedback);
-  return revisionReply(child, parentId, snapshot.getArtifacts(), receipt.feedback, true);
+  return revisionReply(child, parentId, snapshot.getArtifacts(), receipt, true);
 }
 
 function revisionOperation(
@@ -250,7 +254,10 @@ function revisionOperation(
         const successors = rows.filter((row) => row.parentId === parentId);
         requireDurableVersion(rows.find((row) => row.id === parentId), successors.length === 1 ? successors[0] : undefined);
       }) : [];
-      save({ ...receipt, committed: true });
+      const settled = new Set(acknowledged.map((row) => row.id));
+      const deferred = feedback?.commentIds.filter((id) => !settled.has(id));
+      receipt = { ...receipt, committed: true, ...(deferred?.length ? { deferredCommentIds: deferred } : {}) };
+      save(receipt);
       broadcast({ type: "artifact_created", artifact: child });
       broadcast({ type: "artifact_updated", artifactId: parentId, status: "superseded" });
       broadcast({ type: "comment_added", comment });
@@ -263,7 +270,7 @@ function revisionOperation(
       if (snapshot) return { content: [] };
     }
 
-    return revisionReply(child, parentId, store.getArtifacts(), feedback, replayed);
+    return revisionReply(child, parentId, store.getArtifacts(), receipt, replayed);
   }
 
   function reconcile(snapshot?: StandaloneCloseoutSnapshot): boolean {

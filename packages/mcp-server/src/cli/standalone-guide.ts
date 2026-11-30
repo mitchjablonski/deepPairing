@@ -188,6 +188,12 @@ ${renderPageAuthoringGuide()}
     ruleOut.
     - ruleOut: the human ruled the anchored text out. Take it out of the
       page. The comment content is their reason.
+    - reanchoredFrom: present when the human moved the comment to a new
+      spot (its pin was no longer found). htmlAnchor is the new spot;
+      reanchoredFrom {htmlAnchor, version} is where it was before the move.
+      A moved comment is listed under the version it was moved onto, so it
+      can appear on a later version than the one it was first written on.
+      It is the same comment: if you already handled it, don't redo it.
   - notes: the human's pending notes with no anchor (same fields, no
     htmlAnchor). They apply to the page as a whole.
   - successor: the page has moved to a newer version. Read that version
@@ -234,8 +240,10 @@ ${renderPageAuthoringGuide()}
   read-page-feedback on its exact page version. Pass only ordinary IDs from
   comments to --ack-comment-id. Verdict reasons and unanchored notes stay on
   their original version. Read that exact version again after revising.
-  The receipt lists the acknowledgedCommentIds once the revision and
-  acknowledgements are saved.
+  The receipt lists acknowledgedCommentIds once they are saved. If a comment
+  moved before an interrupted revision could acknowledge it, deferredCommentIds
+  lists the selections that the revision left untouched. Read the current page
+  to find feedback that still needs attention.
   Including a comment that is already acknowledged is safe and records no
   additional change. Leave questions and suggestions out of --ack-comment-id.
   You can answer a question in the revised page. Its comment stays pending

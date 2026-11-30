@@ -30,7 +30,10 @@ import { detectAndRecordGateEscape } from "./preflight-residual.js";
 import { isCrossTerminalVerdictFlip, stalePageVerdictSuccessor } from "./verdict-guard.js";
 import { readPostedReviews, appendPostedReview, type PostedReviewRecord } from "./posted-reviews.js";
 import { ReviewPostJournal } from "./review-post-journal.js";
-import type { IStore, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import { reanchorRefusal } from "./comment-reanchor.js";
+import { effectiveHumanResolution } from "./comment-resolution.js";
+import { findPageSuccessor } from "../daemon/page-successor.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
@@ -70,6 +73,8 @@ const RetirementCommentFields = z.object({
 // compares the raw value and token, so unrelated rows can still settle.
 const DeliveryCommentFields = RetirementCommentFields.extend({
   humanResolvedAt: z.string().nullable().optional(),
+  // #727 — delivery compares the re-anchor count, so it must be a list.
+  reanchors: z.array(z.object({}).passthrough()).optional(),
 });
 
 /** #486 — one cross-project mirror refused by a busy ledger lock, queued in
@@ -1487,16 +1492,31 @@ export class FileStore implements IStore {
       this.updateDurableComments((comments) => {
         for (const comment of comments) {
           const snapshot = snapshots.get(comment.id);
-          if (snapshot && selected.has(comment.id) && snapshot.resolvedAt === comment.humanResolvedAt &&
-              snapshot.token === comment.humanResolutionToken) {
+          if (!snapshot || !selected.has(comment.id) || snapshot.resolvedAt !== comment.humanResolvedAt ||
+              snapshot.token !== comment.humanResolutionToken) continue;
+          const count = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
+          // #727 — a snapshot without the field comes from an older client:
+          // no re-anchor check (its ack lands, as it did before).
+          if (snapshot.reanchors === undefined || snapshot.reanchors === count) {
             comment.acknowledged = true;
+            if (count > 0) comment.reanchorsSeen = count;
+            continue;
           }
+          // #727 — the comment was delivered at `snapshot.reanchors`, then
+          // moved before this ack settled: it stays queued, and the moves the
+          // agent hasn't seen are marked as re-queued (it did read it).
+          const seen = Math.max(0, Math.min(snapshot.reanchors, count));
+          comment.reanchors = comment.reanchors!.map((entry, i) => (i >= seen ? { ...entry, requeued: true as const } : entry));
+          if (seen > 0) comment.reanchorsSeen = seen;
         }
       });
       return;
     }
     for (const c of this.comments) {
-      if (ids.includes(c.id)) c.acknowledged = true;
+      if (!ids.includes(c.id)) continue;
+      c.acknowledged = true;
+      const count = Array.isArray(c.reanchors) ? c.reanchors.length : 0;
+      if (count > 0) c.reanchorsSeen = count;
     }
     this.scheduleFlush();
   }
@@ -1504,14 +1524,36 @@ export class FileStore implements IStore {
   /** Run guarded settlement against the latest comment state under the same lock
    * as other writers, and expose the update only after its atomic disk write. */
   private updateDurableComments<T>(update: (comments: Comment[]) => T): T {
+    return this.updateDurableCommentsIf((comments) => ({ result: update(comments), write: true }));
+  }
+
+  /** As updateDurableComments, but writes only when `update` says so (#727:
+   *  a refused re-anchor writes nothing, not even other buffered rows). */
+  private updateDurableCommentsIf<T>(update: (comments: Comment[]) => { result: T; write: boolean }): T {
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
     return withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
       const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       const comments = merged.map((comment) => ({ ...comment }));
-      const result = update(comments);
-      this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
+      const { result, write } = update(comments);
+      if (write) this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
       return result;
     });
+  }
+
+  /** #727 — caller holds the session flush lock. This session's artifacts as
+   *  durable on disk, plus any this store holds that are not flushed yet. */
+  private readArtifactsUnderLock(): Artifact[] {
+    let disk: Artifact[] = [];
+    try {
+      const raw: unknown = JSON.parse(fs.readFileSync(path.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      if (!Array.isArray(raw)) throw new Error("Unreadable page artifact history.");
+      disk = raw.filter((a) => ArtifactSchema.safeParse(a).success) as Artifact[];
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+    const byId = new Map(disk.map((a) => [a.id, a]));
+    for (const a of this.artifacts) if (!byId.has(a.id)) byId.set(a.id, a);
+    return [...byId.values()];
   }
 
   /** Caller holds the session flush lock. Validate raw input before merging. */
@@ -1524,14 +1566,14 @@ export class FileStore implements IStore {
     if (!Array.isArray(artifacts) || artifacts.some((a) => !ArtifactSchema.safeParse(a).success)) {
       throw new Error("Unreadable page revision artifact history.");
     }
-    const { disk, local, baseline, merged, filePath, diskBytes } = this.readDurableComments(allowBuffered);
+    const { disk, local, baseline, merged, filePath, diskBytes } = this.readDurableComments(allowBuffered, DeliveryCommentFields);
     // Only genuinely new buffered rows may supplement disk. A previously
     // persisted row that disappeared or changed must fail both checks.
     const observed = new Set([...baseline, ...disk].map((c) => c.id));
     const comparable = allowBuffered ? [...disk, ...local.filter((c) => !observed.has(c.id))] : disk;
     const current = provePageRevisionFeedback(artifacts as Artifact[], comparable, this.sessionId, parentId, proof.commentIds, merged);
     if (current?.digest !== proof.digest) throw new PageRevisionFeedbackConflictError("Page revision feedback no longer matches its receipt.");
-    return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes };
+    return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes, current };
   }
 
   private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields) {
@@ -1562,7 +1604,14 @@ export class FileStore implements IStore {
   preparePageRevisionFeedback<T>(parentId: string, proof: PageRevisionFeedbackProof, create: (parent: Artifact) => T): T {
     this.assertAuthorizationReadable();
     return withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
-      const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, true);
+      const { artifacts, merged, filePath, diskBytes, current } = this.readDurablePageRevisionFeedback(parentId, proof, true);
+      const counts = new Map(merged.map((comment) => [comment.id, comment.reanchors?.length ?? 0]));
+      if (proof.commentIds.some((id, i) => {
+        const expected = proof.reanchorCounts?.[i] ?? 0;
+        return (current.reanchorCounts?.[i] ?? 0) !== expected || counts.get(id) !== expected;
+      })) {
+        throw new PageRevisionFeedbackConflictError("The selected page feedback moved during review. Read it before retrying the revision.");
+      }
       const parent = artifacts.find((artifact) => artifact.id === parentId);
       if (!parent || artifacts.some((artifact) => artifact.parentId === parentId)) {
         throw new PageRevisionFeedbackConflictError("Page revision predecessor already has a durable successor.");
@@ -1595,7 +1644,8 @@ export class FileStore implements IStore {
     return withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
       const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, false);
       verifyRevision(artifacts);
-      const selected = new Set(proof.commentIds);
+      const selected = new Map(proof.commentIds.map((id, i) => [id, proof.reanchorCounts?.[i] ?? 0]));
+      const acknowledged: Comment[] = [];
       // #714 gap 7 — also record WHICH revision addressed each comment, so the
       // companion can say "Addressed in vN" rather than the drain's "seen".
       // verifyRevision proved exactly one durable successor.
@@ -1604,17 +1654,25 @@ export class FileStore implements IStore {
         ? { artifactId: successor.id, version: successor.version, ...(successor.createdAt ? { at: successor.createdAt } : {}) }
         : undefined;
       const updated = merged.map((comment) => {
-        if (!selected.has(comment.id)) return comment;
+        const count = comment.reanchors?.length ?? 0;
+        // An older receipt cannot consume a move made after it selected this
+        // comment. Legacy receipts could only have observed the original pin.
+        if (selected.get(comment.id) !== count) return comment;
         // Keep the NEWEST addressing revision: a later revision that explicitly
         // re-addresses a reopened thread advances the stamp, while a same-receipt
         // retry (equal version) or recovery of an older receipt never rolls it back.
         // Page lineage versions are strictly increasing, so version order is lineage order.
         const advances = addressedIn && (!comment.addressedIn || addressedIn.version > comment.addressedIn.version);
-        const stamp = advances ? { addressedIn } : {};
-        return comment.acknowledged && !("addressedIn" in stamp) ? comment : { ...comment, acknowledged: true, ...stamp };
+        const row = {
+          ...comment, acknowledged: true,
+          ...(advances && { addressedIn }),
+          ...(count > 0 && { reanchorsSeen: count }),
+        };
+        acknowledged.push(row);
+        return row;
       });
       this.writeDurableComments(updated, filePath, diskBytes);
-      return updated.filter((comment) => selected.has(comment.id));
+      return acknowledged;
     });
   }
 
@@ -2044,6 +2102,55 @@ export class FileStore implements IStore {
     });
     if (requeued) this.notifyFeedbackWaiters();
     return changed;
+  }
+
+  /**
+   * #727 — append the human's re-anchor of an orphaned page comment. Runs
+   * against the durable comments under the session flush lock (like Resolve
+   * and Reopen), so the compare-and-swap on `expectedReanchors` and the
+   * chain-head check see the latest state. `target` is never rewritten. A
+   * comment the agent already read is put back in its queue (`requeued`).
+   */
+  reanchorComment(commentId: string, input: ReanchorCommentInput): ReanchorCommentResult {
+    let requeued = false;
+    const result = this.updateDurableCommentsIf((comments) => {
+      const refuse = (r: ReanchorCommentResult) => ({ result: r, write: false });
+      const comment = comments.find((c) => c.id === commentId);
+      if (!comment) return refuse({ status: "not_found" });
+      // Head and status from durable artifacts (another writer may have
+      // flushed a newer version), plus this store's unflushed ones.
+      const artifacts = this.readArtifactsUnderLock();
+      const memory = this.artifacts.find((a) => a.id === input.artifactId);
+      const disk = artifacts.find((a) => a.id === input.artifactId);
+      const page = memory ?? disk;
+      if (!page || page.type !== "page" || page.sessionId !== this.sessionId) return refuse({ status: "artifact_not_found" });
+      const successor = findPageSuccessor(page, artifacts);
+      if (successor) return refuse({ status: "stale", successor: { id: successor.id, version: successor.version } });
+      if (isClosedArtifactStatus(page.status) || (disk && isClosedArtifactStatus(disk.status))) {
+        return refuse({ status: "not_reanchorable", reason: "page_closed" });
+      }
+      const count = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
+      if (count !== input.expectedReanchors) return refuse({ status: "conflict", comment: { ...comment } });
+      const refusal = reanchorRefusal(comment, effectiveHumanResolution(comments, artifacts)(comment));
+      if (refusal) return refuse({ status: "not_reanchorable", reason: refusal });
+      const parsed = HtmlAnchorSchema.parse({ ...input.htmlAnchor, version: page.version });
+      if (comment.acknowledged) {
+        comment.acknowledged = false;
+        requeued = true;
+      }
+      comment.reanchors = [...(comment.reanchors ?? []), {
+        htmlAnchor: parsed,
+        artifactId: page.id,
+        version: page.version,
+        at: new Date().toISOString(),
+        ...(requeued ? { requeued: true as const } : {}),
+      }];
+      return { result: { status: "reanchored", comment: { ...comment }, requeued } as ReanchorCommentResult, write: true };
+    });
+    // A pending comment can become newly available on another page even if
+    // it has never been acknowledged.
+    if (result.status === "reanchored") this.notifyFeedbackWaiters();
+    return result;
   }
 
   // --- Decisions ---

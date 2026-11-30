@@ -544,7 +544,9 @@ export async function getPassiveFeedback(store: IStore, excludeIds: string[] = [
   const comments = await store.getUnacknowledgedComments();
   if (comments.length === 0) return "";
   // Keep obligations and explicit reopens for check_feedback's rich lane.
-  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c));
+  // #727 — a re-anchored comment too: only check_feedback says it moved.
+  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c) &&
+    !(Array.isArray(c.reanchors) && c.reanchors.length > 0));
   if (drainable.length === 0) return "";
   // Acknowledge ALL drainable comments (including N2-excluded ones — they have
   // now been seen/handled) so nothing re-surfaces on a later unrelated drain.

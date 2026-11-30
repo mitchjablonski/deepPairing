@@ -47,6 +47,8 @@ import { readPreflightBlocks } from "../store/preflight-block-log.js";
 import { registerStanceExceptionRoutes, type StanceExceptionRegistry } from "../daemon/stance-exceptions.js";
 import { maybeUpdateTaskStatus } from "../mcp/tasks-probe.js";
 import { pageAsksFor } from "../mcp/page-asks.js";
+import { reanchorRefusal } from "../store/comment-reanchor.js";
+import { effectiveHumanResolution } from "../store/comment-resolution.js";
 import { corsAllowedOrigin } from "./origin-policy.js";
 import { createReviewRoutes } from "./review-routes.js";
 import { withDecisionResolveLock } from "../store/decision-resolve-guard.js";
@@ -63,6 +65,7 @@ import { CommentBodySchema,
   CreateRequestBodySchema,
   DecisionCloseOutBodySchema,
   formatZodIssues,
+  CommentReanchorBodySchema,
   normalizeConceptKey, errorMessage, errorCode, isClosedArtifactStatus, commentAnswersAsk, coercePageContent } from "@deeppairing/shared";
 
 /**
@@ -767,6 +770,131 @@ export function createHttpRoutes(
         broadcast({ type: "comment_updated", comment }, sid);
       }
       return c.json({ status: reopened ? "reopened" : "unchanged", commentId, comment: comment ?? null });
+    });
+  });
+
+  // #727 — move an orphaned page comment to a new spot (the companion's
+  // Re-anchor). Read-only refusals first; then End admission (#711); then the
+  // store re-checks the chain head and the compare-and-swap under the session
+  // flush lock. `target` never changes (the proof digest and ask answering
+  // keep reading it); a re-anchor is appended to `reanchors`.
+  app.post("/api/comments/:commentId/reanchor", async (c) => {
+    const sid = getSessionId(c);
+    const store = getStore(sid);
+    if (!store) return c.json(NO_SESSION_RESPONSE, 409);
+    const commentId = c.req.param("commentId");
+    const existing = await store.getComment(commentId);
+    if (!existing) {
+      return c.json(
+        { error: "comment_not_in_session", code: ERROR_CODES.comment_not_in_session,
+          message: "This comment belongs to a different session than the one this tab is bound to." },
+        404,
+      );
+    }
+    const bodyVal = await readJsonValue(c);
+    if (!bodyVal.ok) return bodyVal.res;
+    const parsed = CommentReanchorBodySchema.safeParse(bodyVal.value);
+    if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
+    const { artifactId, htmlAnchor, expectedReanchors } = parsed.data;
+    const artifacts = await store.getArtifacts();
+    const comments = store instanceof FileStore ? store.getComments() : (await store.getFullState()).comments;
+    const refusal = reanchorRefusal(existing, effectiveHumanResolution(comments, artifacts)(existing));
+    if (refusal) {
+      return c.json(
+        { error: "comment_not_reanchorable", code: ERROR_CODES.comment_not_reanchorable, reason: refusal,
+          message: `This comment can't be moved (${refusal.replace(/_/g, " ")}).` },
+        409,
+      );
+    }
+    // Same refusal as mark-resolved: the comment answers one of its page's
+    // asks, and its spot is that answer.
+    const owner = artifacts.find((a) => a.id === existing.target.artifactId);
+    if (owner?.type === "page" && existing.intent !== "question") {
+      let answers = false;
+      try {
+        const asks = pageAsksFor(owner.id, coercePageContent(owner.content).html).filter((q) => q.id);
+        answers = asks.some((q) => commentAnswersAsk(q, existing, { artifactId: owner.id, version: owner.version }));
+      } catch { answers = false; }
+      if (answers) {
+        return c.json(
+          { error: "comment_answers_page_ask", code: ERROR_CODES.comment_answers_page_ask,
+            message: "This comment answers one of the page's asks; moving it would move the answer." },
+          409,
+        );
+      }
+    }
+    const page = artifacts.find((a) => a.id === artifactId);
+    if (!page) {
+      return c.json(
+        { error: "artifact_not_in_session", code: ERROR_CODES.artifact_not_in_session,
+          message: "This artifact belongs to a different session than the one this tab is bound to." },
+        404,
+      );
+    }
+    // The new spot must be on a version of the comment's own page.
+    const byId = new Map(artifacts.map((a) => [a.id, a]));
+    let inChain = false;
+    const seen = new Set<string>();
+    for (let a: Artifact | undefined = page; a && !seen.has(a.id); a = a.parentId ? byId.get(a.parentId) : undefined) {
+      seen.add(a.id);
+      if (a.type !== "page" || a.sessionId !== page.sessionId) break;
+      if (a.id === existing.target.artifactId) { inChain = true; break; }
+    }
+    if (!inChain) {
+      return c.json(
+        { error: "artifactId: not a version of this comment's page", code: ERROR_CODES.validation_error,
+          issues: [{ path: "artifactId", message: "not a version of this comment's page" }] },
+        400,
+      );
+    }
+    if (htmlAnchor.version !== page.version) {
+      return c.json(
+        { error: `htmlAnchor.version: must be ${page.version}, the version being re-anchored onto`, code: ERROR_CODES.validation_error,
+          issues: [{ path: "htmlAnchor.version", message: `must be ${page.version}` }] },
+        400,
+      );
+    }
+    if (!store.reanchorComment) {
+      return c.json({ error: "re-anchoring unsupported by this store", code: ERROR_CODES.unsupported }, 409);
+    }
+    const reanchor = store.reanchorComment.bind(store);
+    return withReviewWrite(c, store, sid, async (sid) => {
+      const result = await reanchor(commentId, { artifactId, htmlAnchor, expectedReanchors });
+      switch (result.status) {
+        case "not_found":
+          return c.json(
+            { error: "comment_not_in_session", code: ERROR_CODES.comment_not_in_session,
+              message: "This comment belongs to a different session than the one this tab is bound to." },
+            404,
+          );
+        case "artifact_not_found":
+          return c.json(
+            { error: "artifact_not_in_session", code: ERROR_CODES.artifact_not_in_session,
+              message: "This artifact belongs to a different session than the one this tab is bound to." },
+            404,
+          );
+        case "stale":
+          return c.json(
+            { error: "page_version_stale", code: ERROR_CODES.page_version_stale, successor: result.successor,
+              message: `This page has a newer version (v${result.successor.version}). Pick the spot again on it.` },
+            409,
+          );
+        case "conflict":
+          return c.json(
+            { error: "comment_reanchor_conflict", code: ERROR_CODES.comment_reanchor_conflict, comment: result.comment,
+              message: "This comment was moved in another tab. Its current spot is shown." },
+            409,
+          );
+        case "not_reanchorable":
+          return c.json(
+            { error: "comment_not_reanchorable", code: ERROR_CODES.comment_not_reanchorable, reason: result.reason,
+              message: `This comment can't be moved (${result.reason.replace(/_/g, " ")}).` },
+            409,
+          );
+        case "reanchored":
+          broadcast({ type: "comment_updated", comment: result.comment }, sid);
+          return c.json({ status: "reanchored", commentId, requeued: result.requeued, comment: result.comment });
+      }
     });
   });
 

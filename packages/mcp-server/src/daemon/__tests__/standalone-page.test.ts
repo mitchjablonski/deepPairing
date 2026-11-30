@@ -603,6 +603,96 @@ describe("authenticated standalone page revision", () => {
     }
   });
 
+  it.each([false, true])("recovers a revision without consuming a newer move (previous move: %s)", async (previousMove) => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const first = await (await f.present(daemon, randomUUID(), page("<p>First draft</p>"))).json();
+      const parentId = first.structuredContent.artifactId as string;
+      const store = daemon.sessions.get(f.sessionId)!;
+      const movedId = "cmt_moved";
+      const otherId = "cmt_other";
+      for (const id of [movedId, otherId]) {
+        store.addComment({ id, artifactId: parentId, author: "human", content: `Clarify ${id}`, target: anchored });
+      }
+      if (previousMove) {
+        expect(store.reanchorComment(movedId, {
+          artifactId: parentId, htmlAnchor: { ...anchored.htmlAnchor, version: 1 }, expectedReanchors: 0,
+        }).status).toBe("reanchored");
+      }
+      const operation = randomUUID();
+      const revise = (active: Daemon) => f.revise(active, operation, parentId, "<p>Second draft</p>", "Read feedback", [movedId, otherId]);
+      const interrupt = vi.spyOn(store, "acknowledgePageRevisionFeedback").mockImplementationOnce(() => {
+        throw new Error("Interrupted before feedback acknowledgement");
+      });
+      try {
+        expect((await revise(daemon)).status).toBe(500);
+      } finally {
+        interrupt.mockRestore();
+      }
+      const child = store.getArtifacts().find((row) => row.parentId === parentId)!;
+      expect(child).toBeDefined();
+      expect(store.reanchorComment(movedId, {
+        artifactId: child.id, htmlAnchor: { kind: "text", locator: "p", quote: "Second draft", version: 2 },
+        expectedReanchors: Number(previousMove),
+      }).status).toBe("reanchored");
+      const moved = structuredClone(store.getComment(movedId));
+      store.dispose();
+      daemon.dispose();
+      const restarted = f.start();
+      expect((await f.request(restarted, "open-review", { mode: "resume" })).status).toBe(200);
+      const expected = { artifactId: child.id, replayed: true, acknowledgedCommentIds: [otherId], deferredCommentIds: [movedId] };
+      for (let i = 0; i < 2; i++) {
+        const replay = await (await revise(restarted)).json();
+        expect(replay).toMatchObject({ structuredContent: expected });
+      }
+      const reopened = restarted.sessions.get(f.sessionId)!;
+      expect(reopened.getComment(movedId)).toEqual(moved);
+      expect(reopened.getComment(movedId)).toMatchObject({ acknowledged: false });
+      expect(reopened.getComment(movedId)).not.toHaveProperty("addressedIn");
+      expect(reopened.getComment(otherId)).toMatchObject({ acknowledged: true, addressedIn: { artifactId: child.id } });
+      const explicit = await (await f.revise(restarted, randomUUID(), child.id, "<p>Third draft</p>", "Address moved feedback", [movedId])).json();
+      expect(explicit).toMatchObject({ structuredContent: { version: 3, acknowledgedCommentIds: [movedId] } });
+      expect(reopened.getComment(movedId)).toMatchObject({ acknowledged: true, addressedIn: { version: 3 } });
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("refuses to create a revision when the selected comment moves before preparation", async () => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const first = await (await f.present(daemon, randomUUID(), page("<p>First draft</p>"))).json();
+      const parentId = first.structuredContent.artifactId as string;
+      const store = daemon.sessions.get(f.sessionId)!;
+      const id = "cmt_moved_before_prepare";
+      store.addComment({ id, artifactId: parentId, author: "human", content: "Clarify", target: anchored });
+      store.forceFlush();
+      const otherWriter = new FileStore(f.root, f.sessionId);
+      const prepare = store.preparePageRevisionFeedback.bind(store);
+      const race = vi.spyOn(store, "preparePageRevisionFeedback").mockImplementationOnce((parent, proof, create) => {
+        expect(otherWriter.reanchorComment(id, {
+          artifactId: parentId, htmlAnchor: { ...anchored.htmlAnchor, version: 1 }, expectedReanchors: 0,
+        }).status).toBe("reanchored");
+        return prepare(parent, proof, create);
+      });
+      try {
+        const result = await (await f.revise(daemon, randomUUID(), parentId, "<p>Second draft</p>", "Read feedback", [id])).json();
+        expect(result).toMatchObject({ isError: true, structuredContent: { code: "session_review_conflict" } });
+        expect(store.getArtifacts()).toMatchObject([{ id: parentId, status: "draft" }]);
+        expect(otherWriter.getComment(id)).toMatchObject({ acknowledged: false, reanchors: [expect.any(Object)] });
+      } finally {
+        race.mockRestore();
+        otherWriter.dispose();
+      }
+    } finally {
+      f.dispose();
+    }
+  });
+
   it("refuses stale companion verdicts and replays legacy committed pages with a changed parent status", async () => {
     const f = fixture();
     try {
