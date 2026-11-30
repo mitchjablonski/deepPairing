@@ -515,6 +515,15 @@ export class VSCodeAdapter implements ConnectionAdapter {
    *  (the bridge stops reconnecting too); other refusals keep the bridge's
    *  bounded backoff. Every refusal reaches the store. */
   private handleRefusal(data: { code?: unknown; message?: unknown; sessionId?: unknown }): void {
+    // #761 review — host messages are already queued when a switch happens:
+    // the bridge can drop the old socket but cannot retract a refusal it
+    // already posted. A refusal naming a session other than the one bound
+    // now belongs to the replaced socket; it must neither latch nor reach the
+    // store (which would show A's conflict on B). WebSocketAdapter needs no
+    // equivalent: switchSession bumps its lifecycle generation, and onmessage
+    // drops frames from the replaced socket before parsing.
+    const refusedSid = typeof data?.sessionId === "string" ? data.sessionId : "";
+    if (refusedSid && refusedSid !== this.sessionId) return;
     const code = typeof data?.code === "string" ? data.code : undefined;
     if (code === "session_review_conflict") {
       if (this.connectionRefused) return;

@@ -222,4 +222,29 @@ describe("#760 review P2-2 VSCodeAdapter surfaces refused snapshots", () => {
     adapter.retryAfterRefusal();
     expect(posted).toHaveLength(1);
   });
+
+  it("a queued refusal for the old session is ignored after switchSession; the new session's still latches", async () => {
+    const posted = asWebview();
+    vi.resetModules();
+    const { VSCodeAdapter } = await import("../connection-adapter");
+    const adapter = new VSCodeAdapter("session_a");
+    const got: unknown[] = [];
+    const refusals: unknown[] = [];
+    adapter.onMessage((d) => got.push(d));
+    adapter.onConnectionRefused((r) => refusals.push(r));
+    adapter.connect();
+    adapter.switchSession("session_b");
+    // A's refusal was posted before the bridge dropped A's socket.
+    host({ type: "connection_refused", code: "session_review_conflict", sessionId: "session_a", message: "A" });
+    expect(refusals).toEqual([]);
+    expect(got).toEqual([]);
+    adapter.retryAfterRefusal(); // not latched: no extra ready
+    expect(posted).toEqual([{ type: "dp:ready", sessionId: "session_a" }, { type: "dp:ready", sessionId: "session_b" }]);
+
+    host({ type: "connection_refused", code: "session_review_conflict", sessionId: "session_b", message: "B" });
+    expect(refusals).toEqual([{ code: "session_review_conflict", sessionId: "session_b", message: "B" }]);
+    adapter.retryAfterRefusal();
+    expect(posted.at(-1)).toEqual({ type: "dp:ready", sessionId: "session_b" });
+    expect(posted).toHaveLength(3);
+  });
 });
