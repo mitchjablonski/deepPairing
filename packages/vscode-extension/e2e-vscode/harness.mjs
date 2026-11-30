@@ -33,7 +33,7 @@ const req = createRequire(path.join(must("HARNESS_DEPS"), "noop.js"));
 const { _electron } = req("playwright-core");
 const { downloadAndUnzipVSCode } = req("@vscode/test-electron");
 const consoleStats = { cspApiRefusals: [], http401: [] };
-const CHECKS = new Set((env.CHECKS || "render,hideshow,crosssession,portmove,multiroot").split(","));
+const CHECKS = new Set((env.CHECKS || "render,hideshow,crosssession,portmove,auth,authdev,authuntrusted,multiroot").split(","));
 const OBSERVE_MS = Number(env.OBSERVE_MS || 130_000);
 const PORT_BASE = Number(env.PORT_BASE || 24000);
 const PORT_SPAN = 64;
@@ -126,24 +126,25 @@ class Daemon {
 
 // ---------------------------------------------------------------- vscode ---
 let codeExe;
-async function launch(workspaceArg, label) {
+async function launch(workspaceArg, label, opts = {}) {
   const root = path.join(OUT, `vscode-${label}`);
   const userData = path.join(root, "user-data");
   await fs.mkdir(path.join(userData, "User"), { recursive: true });
   await fs.writeFile(path.join(userData, "User/settings.json"), JSON.stringify({
     "workbench.startupEditor": "none", "telemetry.telemetryLevel": "off", "update.mode": "none",
     "extensions.autoUpdate": false, "extensions.autoCheckUpdates": false, "workbench.enableExperiments": false,
-    "security.workspace.trust.enabled": false, "window.restoreWindows": "none", "workbench.tips.enabled": false,
+    "security.workspace.trust.enabled": !!opts.untrusted, "security.workspace.trust.startupPrompt": "never",
+    "security.workspace.trust.emptyWindow": false, "window.restoreWindows": "none", "workbench.tips.enabled": false,
     "git.enabled": false, "chat.disableAIFeatures": true,
   }, null, 2));
   const args = [
     workspaceArg, `--user-data-dir=${userData}`, `--extensions-dir=${path.join(root, "extensions")}`,
     `--extensionDevelopmentPath=${path.join(REPO, "packages/vscode-extension")}`,
-    "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-telemetry",
+    ...(opts.untrusted ? [] : ["--disable-workspace-trust"]), "--skip-welcome", "--skip-release-notes", "--disable-telemetry",
     "--no-sandbox", "--disable-gpu", "--disable-updates", "--new-window",
   ];
   log(`launch VS Code (${label})`, args);
-  const app = await _electron.launch({ executablePath: codeExe, args, env: { ...env, VSCODE_SKIP_PRELAUNCH: "1" }, timeout: 90_000 });
+  const app = await _electron.launch({ executablePath: codeExe, args, env: { ...env, VSCODE_SKIP_PRELAUNCH: "1", ...(opts.env ?? {}) }, timeout: 90_000 });
   const proc = app.process();
   const outFile = fssync.createWriteStream(path.join(OUT, `vscode-${label}.stdout.log`));
   proc.stdout?.pipe(outFile); proc.stderr?.pipe(outFile);
@@ -156,8 +157,34 @@ async function launch(workspaceArg, label) {
   win.on("console", (m) => { if (/deeppairing|webview|mermaid|CSP|Content Security/i.test(m.text())) log(`[console:${label}] ${m.type()} ${m.text().slice(0, 400)}`); });
   await win.waitForSelector(".monaco-workbench", { timeout: 90_000 });
   await sleep(4000); // let the workbench settle (extension host start)
-  return { app, win, root };
+  const net = recordNetwork(win);
+  return { app, win, root, net };
 }
+
+/** Requests from any frame to a loopback daemon: method, origin+path, status and
+ *  whether Authorization was PRESENT (the value is never kept). */
+function recordNetwork(win) {
+  const rows = [];
+  const keep = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(u);
+  win.on("requestfinished", async (r) => {
+    if (!keep(r.url())) return;
+    try {
+      const h = await r.allHeaders(); const resp = await r.response();
+      const u = new URL(r.url());
+      rows.push({ t: Date.now(), method: r.method(), origin: u.origin, path: u.pathname, status: resp?.status() ?? null,
+        hasAuth: Object.keys(h).some((k) => k.toLowerCase() === "authorization"), url: r.url() });
+    } catch (e) { rows.push({ error: String(e), url: r.url().slice(0, 120) }); }
+  });
+  win.on("requestfailed", async (r) => {
+    if (!keep(r.url())) return;
+    let hasAuth = null; try { const h = await r.allHeaders(); hasAuth = Object.keys(h).some((k) => k.toLowerCase() === "authorization"); } catch {}
+    const u = new URL(r.url());
+    rows.push({ t: Date.now(), method: r.method(), origin: u.origin, path: u.pathname, status: "failed", failure: r.failure()?.errorText, hasAuth, url: r.url() });
+  });
+  return rows;
+}
+/** Network rows safe to write out: URLs carry no token, but strip query strings anyway. */
+const publicRows = (rows) => rows.map(({ url, ...r }) => r);
 
 async function palette(win, command) {
   await win.keyboard.press("F1");
@@ -302,6 +329,82 @@ async function stampDoc(win, value) {
 
 function record(name, pass, detail) { results.checks[name] = { pass, ...detail }; log(`CHECK ${name}: ${pass ? "PASS" : "FAIL"}`); }
 
+
+// ------------------------------------------------------------ #762 auth ---
+/** Booleans only: is `token` anywhere a page could hand it out? Everything is
+ *  pulled into this process and compared here; the token never enters a page. */
+async function tokenExposure(win, token) {
+  const out = { authElementPresent: null, inDocDom: null, inWindowGlobals: null, inStorage: null, inBridgeMessages: null,
+    inAnyFrameDom: null, inNetworkUrls: null, docFound: false };
+  const doc = await findDocFrame(win, 10_000);
+  if (!doc) return out;
+  out.docFound = true;
+  const dump = await doc.evaluate(() => {
+    const globals = [];
+    for (const k of Object.getOwnPropertyNames(window)) {
+      let v; try { v = window[k]; } catch { continue; }
+      if (typeof v === "string") globals.push(v);
+      else if (v && typeof v === "object" && !(v instanceof Node) && v !== window) {
+        try { const j = JSON.stringify(v); if (j && j.length < 2_000_000) globals.push(j); } catch {}
+      }
+    }
+    const st = (s) => { const o = {}; try { for (let i = 0; i < s.length; i++) { const k = s.key(i); o[k] = s.getItem(k); } } catch {} return JSON.stringify(o); };
+    return { html: document.documentElement.outerHTML, globals, local: st(localStorage), session: st(sessionStorage),
+      authEl: !!document.getElementById("deeppairing-webview-auth"), msgs: JSON.stringify(window.__dp728msgs ?? []) };
+  });
+  out.authElementPresent = dump.authEl;
+  out.inDocDom = dump.html.includes(token);
+  out.inWindowGlobals = dump.globals.some((g) => g.includes(token));
+  out.inStorage = dump.local.includes(token) || dump.session.includes(token);
+  out.inBridgeMessages = dump.msgs.includes(token);
+  let anyFrame = false;
+  for (const f of win.frames()) { try { if ((await f.content()).includes(token)) anyFrame = true; } catch {} }
+  out.inAnyFrameDom = anyFrame;
+  return out;
+}
+
+async function presentPage(daemon, sessionId, name) {
+  const rel = `review/${name}.html`;
+  await fs.mkdir(path.join(daemon.project, "review"), { recursive: true });
+  await fs.writeFile(path.join(daemon.project, rel), `<h1>${name}</h1><p>Approve me (${name}).</p><pre class="mermaid">${MERMAID}</pre>`);
+  const res = JSON.parse(await runCli(daemon, ["present", "page", "--session-id", sessionId, "--request-id", crypto.randomUUID(), "--path", rel, "--title", name]));
+  log(`presented page ${name}`, { artifactId: res.artifactId });
+  return res.artifactId;
+}
+
+async function pageStatus(daemon, sessionId, artifactId) {
+  try { return JSON.parse(await runCli(daemon, ["read-page-feedback", "--session-id", sessionId, "--artifact-id", artifactId])).artifactStatus ?? null; }
+  catch (e) { return `error: ${String(e).slice(0, 200)}`; }
+}
+
+/** Open the artifact and press its Approve button in the companion. */
+async function approveInView(win, artifactId) {
+  const ok = await waitFor(async () => {
+    const doc = await findDocFrame(win, 5000); if (!doc) return null;
+    await ensureArtifactOpen(doc, artifactId);
+    const pane = doc.locator(`[data-dp-pane][data-artifact-id="${artifactId}"]:not([inert])`);
+    const btn = pane.getByRole("button", { name: "Approve", exact: true }).first();
+    if (!(await btn.count())) return null;
+    await btn.click({ timeout: 5000 });
+    return true;
+  }, (v) => v === true, 30_000, 1500);
+  return ok.ok;
+}
+
+async function bannerState(win) {
+  const doc = await findDocFrame(win, 5000);
+  if (!doc) return null;
+  return doc.evaluate(() => {
+    const b = document.querySelector('[data-testid="webview-writes-banner"]');
+    return b ? { reason: b.getAttribute("data-reason"), text: b.textContent?.slice(0, 200) } : null;
+  });
+}
+
+async function daemonLog401(daemon) {
+  try { const t = await fs.readFile(path.join(daemon.project, ".deeppairing/daemon.log"), "utf8"); return (t.match(/\b401\b|daemon_auth_required/g) ?? []).length; }
+  catch { return null; }
+}
+
 // ------------------------------------------------------------------ main ---
 async function main() {
   await fs.mkdir(OUT, { recursive: true });
@@ -318,7 +421,8 @@ async function main() {
   const home = path.join(work, "home");
   const A = new Daemon("A", path.join(work, "projA"), home);
   const B = new Daemon("B", path.join(work, "projB"), home);
-  const daemons = [A, B];
+  const C = new Daemon("C", path.join(work, "projC"), home);
+  const daemons = [A, B, C];
   let session = null;
   const closeApp = async () => { if (session) { try { await session.app.close(); } catch {} session = null; } };
   try {
@@ -460,6 +564,139 @@ async function main() {
       }
       await closeApp();
       await saveResults();
+    }
+
+    // #762 — webview writes (trusted local desktop), restart, removal, token exposure.
+    if (CHECKS.has("auth")) {
+      await C.start();
+      const opened = JSON.parse(await runCli(C, ["open"]));
+      const S = opened.sessionId; results.authSession = S;
+      const art1 = await presentPage(C, S, "auth-page-1");
+      session = await launch(C.project, "auth");
+      const { win, net } = session;
+      await openCompanion(win);
+      const shown = await waitRendered(win, art1, 45_000);
+      await shot(win, "20-auth-open");
+      await stampDoc(win, "auth-1");
+      const exp1 = await tokenExposure(win, C.token);
+      const banner1 = await bannerState(win);
+      const n0 = net.length;
+      const approved = await approveInView(win, art1);
+      await sleep(3000);
+      const status1 = await pageStatus(C, S, art1);
+      await shot(win, "21-auth-approved");
+      const api = (rows) => rows.filter((r) => r.path?.startsWith("/api/"));
+      const writes1 = api(net.slice(n0)).filter((r) => r.method !== "GET");
+      const ack = api(net).filter((r) => r.path?.startsWith(`/api/companion-presence/`) && r.path.endsWith("/hydrated"));
+      const authRows = net.filter((r) => r.hasAuth);
+      const authOnlyToDaemon = authRows.every((r) => r.origin === `http://localhost:${C.port}`);
+      const urlLeak = net.some((r) => (r.url ?? "").includes(C.token));
+      record("auth-write", shown.ok && approved && status1 === "approved" && writes1.some((r) => r.hasAuth && r.status >= 200 && r.status < 300)
+        && ack.some((r) => r.hasAuth && r.status >= 200 && r.status < 300) && authOnlyToDaemon && !urlLeak, {
+        session: S, artifact: art1, clickedApprove: approved, storedStatus: status1, banner: banner1,
+        writes: publicRows(writes1), presenceAck: publicRows(ack), authRequests: authRows.length,
+        authOrigins: [...new Set(authRows.map((r) => r.origin))], authOnlyToDaemon, tokenInAnyUrl: urlLeak,
+        any401: api(net).filter((r) => r.status === 401).map((r) => `${r.method} ${r.path}`) });
+      record("auth-token-exposure", exp1.docFound && exp1.authElementPresent === false && !exp1.inDocDom && !exp1.inWindowGlobals
+        && !exp1.inStorage && !exp1.inBridgeMessages && !exp1.inAnyFrameDom && !urlLeak, { ...exp1, inNetworkUrls: urlLeak });
+
+      // 2. same-port restart: new pid + token, view must rebind and write again.
+      const old = { port: C.port, pid: C.proc?.pid, token: C.token };
+      await C.stop();
+      await sleep(1500);
+      await C.start();
+      const samePort = C.port === old.port, newToken = C.token !== old.token;
+      const rebuilt = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
+        (v) => v && v.stamp !== "auth-1", 45_000, 1000);
+      const art2 = await presentPage(C, S, "auth-page-2");
+      const shown2 = await waitRendered(win, art2, 45_000);
+      const n1 = net.length;
+      const approved2 = await approveInView(win, art2);
+      await sleep(3000);
+      const status2 = await pageStatus(C, S, art2);
+      const writes2 = api(net.slice(n1)).filter((r) => r.method !== "GET");
+      const exp2 = await tokenExposure(win, C.token);
+      const oldTokenSeen = (await tokenExposure(win, old.token));
+      await shot(win, "22-auth-after-same-port-restart");
+      record("auth-same-port-restart", samePort && newToken && rebuilt.ok && approved2 && status2 === "approved"
+        && writes2.some((r) => r.hasAuth && r.status >= 200 && r.status < 300), {
+        samePort, newPid: C.proc?.pid !== old.pid, newToken, documentRebuilt: rebuilt.ok, artifactShown: shown2.ok,
+        clickedApprove: approved2, storedStatus: status2, writes: publicRows(writes2),
+        newTokenExposure: exp2, oldTokenStillAnywhere: Object.entries(oldTokenSeen).filter(([k, v]) => k.startsWith("in") && v === true).map(([k]) => k) });
+
+      // 3. daemon.json removed (daemon left running): banner, no Authorization.
+      const art3 = await presentPage(C, S, "auth-page-3");
+      await waitRendered(win, art3, 45_000);
+      await stampDoc(win, "auth-2");
+      const n2 = net.length;
+      await fs.rm(path.join(C.project, ".deeppairing/daemon.json"));
+      const removedAt = Date.now();
+      const ban = await waitFor(() => bannerState(win), (v) => !!v, 20_000, 500);
+      await shot(win, "23-auth-daemon-json-removed");
+      const approved3 = await approveInView(win, art3).catch(() => false);
+      await sleep(2000);
+      const after = net.slice(n2);
+      const status3 = await pageStatus(C, S, art3);
+      let recreated = false; try { await fs.access(path.join(C.project, ".deeppairing/daemon.json")); recreated = true; } catch {}
+      record("auth-daemon-json-removed", ban.ok && after.filter((r) => r.hasAuth).length === 0 && status3 !== "approved", {
+        banner: ban.value, authRequestsAfterRemoval: after.filter((r) => r.hasAuth).length,
+        requestsAfterRemoval: publicRows(after).map((r) => `${r.method} ${r.path} ${r.status} auth=${r.hasAuth}`),
+        approveAttempted: approved3, storedStatusAfterAttempt: status3, daemonJsonRecreatedByHeartbeatBeforeEnd: recreated,
+        checkedWithinMs: Date.now() - removedAt });
+      results.authDaemonLog401 = await daemonLog401(C);
+      results.authNetwork = publicRows(net);
+      await closeApp();
+      // Restore daemon.json for the following contexts (restart writes it again).
+      if (!recreated) { await C.stop(); await sleep(1000); await C.start(); }
+      await saveResults();
+    }
+
+    // 4a. DEEPPAIRING_DEV=true: the dev document must carry no credential.
+    if (CHECKS.has("authdev")) {
+      if (!C.proc) await C.start();
+      session = await launch(C.project, "authdev", { env: { DEEPPAIRING_DEV: "true" } });
+      const { win, net } = session;
+      await openCompanion(win);
+      await sleep(8000);
+      let devDoc = null;
+      for (const f of win.frames()) {
+        if (!f.url().startsWith("vscode-webview://")) continue;
+        try {
+          const d = await f.evaluate(() => {
+            const el = document.getElementById("deeppairing-webview-auth");
+            return { hasRoot: !!document.querySelector("#root"), authEl: el ? el.textContent : null,
+              meta: document.querySelector('meta[name="deeppairing-daemon-origin"]')?.getAttribute("content") ?? null, html: document.documentElement.outerHTML };
+          });
+          if (d.hasRoot) devDoc = d;
+        } catch {}
+      }
+      await shot(win, "24-authdev");
+      const exp = devDoc ? { inDocDom: devDoc.html.includes(C.token) } : null;
+      let reason = null; try { reason = devDoc?.authEl ? JSON.parse(devDoc.authEl) : null; } catch { reason = { unparsable: true }; }
+      const authReq = net.filter((r) => r.hasAuth).length;
+      record("auth-dev-fail-closed", !!devDoc && reason?.writes === "unavailable" && reason?.reason === "dev" && !exp.inDocDom && authReq === 0, {
+        docFound: !!devDoc, authPayload: reason ? { writes: reason.writes, reason: reason.reason, hasTokenField: "token" in reason } : null,
+        tokenInDevDoc: exp?.inDocDom ?? null, authRequests: authReq, webviewRequests: publicRows(net).map((r) => `${r.method} ${r.origin}${r.path} ${r.status}`).slice(0, 20),
+        note: "dev document loads the companion from a Vite dev server on :3848, which is not running here; the banner itself cannot render" });
+      await closeApp();
+    }
+
+    // 4b. Untrusted workspace (trust enabled, startup prompt off -> restricted mode).
+    if (CHECKS.has("authuntrusted")) {
+      if (!C.proc) await C.start();
+      session = await launch(C.project, "authuntrusted", { untrusted: true });
+      const { win, net } = session;
+      await openCompanion(win);
+      const doc = await findDocFrame(win, 20_000);
+      const ban = doc ? await waitFor(() => bannerState(win), (v) => !!v, 20_000, 1000) : { ok: false, value: null };
+      const exp = doc ? await tokenExposure(win, C.token) : null;
+      const restricted = await win.evaluate(() => document.body.innerText.includes("Restricted Mode"));
+      await shot(win, "25-authuntrusted");
+      const authReq = net.filter((r) => r.hasAuth).length;
+      record("auth-untrusted-fail-closed", authReq === 0 && (!doc || (ban.value?.reason === "untrusted" && !exp.inDocDom)), {
+        restrictedModeShown: restricted, companionDocumentLoaded: !!doc, banner: ban.value, tokenExposure: exp, authRequests: authReq,
+        daemonInfoFromWebview: net.filter((r) => r.path === "/api/daemon-info").length });
+      await closeApp();
     }
 
     // 3. multi-root
