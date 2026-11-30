@@ -393,12 +393,19 @@ async function main() {
         const toast = await waitFor(() => win.evaluate(() => [...document.querySelectorAll(".notifications-toasts .notification-toast, .notification-list-item")]
           .map((e) => e.textContent || "")), (v) => v.some((t) => t.includes("deepPairing: Decision needed")), 20_000, 500);
         await shot(win, "10-cross-session-toast");
-        await sleep(4000);
+        // Sample the view for ~8 s: B's artifact must never appear, even briefly.
+        let leakText = null;
+        for (let i = 0; i < 16 && leakText === null; i++) {
+          const f = await findDocFrame(win, 3000);
+          leakText = f ? await f.evaluate((bid) => {
+            const t = document.body.innerText; const i = t.search(/Session B decision|replay backend for session B/);
+            if (document.querySelector(`[data-artifact-id="${bid}"], [data-artifact-item="${bid}"]`)) return `artifact element ${bid}`;
+            return i < 0 ? null : t.slice(Math.max(0, i - 200), i + 120);
+          }, presented.artifactId).catch(() => null) : null;
+          if (leakText) await shot(win, "10b-cross-session-leak");
+          else await sleep(500);
+        }
         const docAfter = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
-        const leakText = docAfter ? await (await findDocFrame(win, 5000)).evaluate(() => {
-          const t = document.body.innerText; const i = t.search(/Session B decision|replay backend for session B/);
-          return i < 0 ? null : t.slice(Math.max(0, i - 200), i + 120);
-        }) : null;
         const leaked = !!docAfter?.artifacts?.includes(presented.artifactId) || leakText !== null;
         record("crosssession-toast", toast.ok, { toastTexts: toast.value, sessionB: opened.sessionId, decisionId: presented.decisionId });
         record("crosssession-isolation", !leaked && !!docAfter, { bArtifactId: presented.artifactId, viewArtifacts: docAfter?.artifacts,
