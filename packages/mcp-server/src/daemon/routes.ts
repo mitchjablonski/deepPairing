@@ -31,6 +31,7 @@ import { readStandaloneReplaySnapshot, StandaloneCloseoutError, type StandaloneC
 import type { StandaloneReplaySnapshot } from "./standalone-receipts.js";
 import { pageRevisionFeedbackIdsSchema } from "../store/page-revision-feedback.js";
 import { readPageFeedback } from "./page-feedback.js";
+import { MAX_PAGE_FEEDBACK_WAIT_MS, waitForPageFeedback, type PageFeedbackPresence } from "./page-feedback-wait.js";
 import { decisionFeedback, MAX_DECISION_WAIT_MS, type StandaloneDecisionRead } from "../mcp/tools/decision-feedback.js";
 
 const OpenStandaloneReviewBody = z.object({
@@ -76,6 +77,7 @@ const ReadStandaloneDecisionBody = z.object({
 const ReadStandalonePageFeedbackBody = z.object({
   expectedProjectRoot: z.string().min(1),
   artifactId: z.string().min(1),
+  waitMs: z.number().int().min(1).max(MAX_PAGE_FEEDBACK_WAIT_MS).optional(),
 }).strict();
 
 const RetirementBody = z.object({
@@ -487,6 +489,7 @@ export function createDaemonRoutes(
    */
   onSessionLifecycle?: (sessionId: string, event: "registered" | "unregistered") => void,
   standaloneCloseout?: StandaloneCloseout,
+  pageFeedbackPresence?: PageFeedbackPresence,
 ) {
   // U0.6 — same diagnostic seam as routes.ts. Wrapper-side mutations log
   // here; we want both UI clicks and agent-driven status updates in one log.
@@ -560,9 +563,10 @@ export function createDaemonRoutes(
       /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page)$/.test(c.req.path))) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
-    const store = c.req.method === "GET" || c.req.method === "HEAD" ? sessions.get(sid) : undefined;
+    const store = sessions.get(sid);
     if (store) {
-      // Preserve a successful read even when its review marker is unreadable.
+      // Preserve a successful read or project-setting write even when its
+      // review marker is unreadable; neither revives the ended review.
       // Only a verifiably open review can signal agent activity.
       try {
         const review = standaloneStateForStore(store);
@@ -619,7 +623,10 @@ export function createDaemonRoutes(
   }
 
   function withSessionWrite(c: Context, store: FileStore, run: () => Response | Promise<Response>): Response | Promise<Response> {
-    const sessionId = store.getSessionId();
+    return withSessionIdWrite(c, store.getSessionId(), run);
+  }
+
+  function withSessionIdWrite(c: Context, sessionId: string, run: () => Response | Promise<Response>): Response | Promise<Response> {
     if (!standaloneCloseout || !daemonProjectRoot || !isStandaloneSessionForProject(sessionId, daemonProjectRoot)) return run();
     return withStandaloneWrite(c, sessionId, run);
   }
@@ -914,30 +921,44 @@ export function createDaemonRoutes(
       return c.body(null, 408);
     });
     app.post("/api/internal/sessions/:sessionId/read-page-feedback", async (c) => {
+      const signal = c.req.raw.signal;
       const parsed = await parseJsonBody(c, ReadStandalonePageFeedbackBody);
       if (!parsed.ok) return parsed.res;
-      const { expectedProjectRoot, artifactId } = parsed.data;
+      const { expectedProjectRoot, artifactId, waitMs } = parsed.data;
+      const deadline = performance.now() + (waitMs ?? 0);
       const sessionId = c.req.param("sessionId");
       const invalid = verifyStandaloneDirectory(c, projectRoot, sessionId, expectedProjectRoot);
       if (invalid) return invalid;
-      const ended = endedSnapshot(c, sessionId);
-      if (ended && "response" in ended) return ended.response;
-      let source: Parameters<typeof readPageFeedback>[0];
-      if (ended) {
-        source = ended.view;
-      } else {
-        const lookup = requireWarmStandaloneStore(c, expectedProjectRoot, sessionId, "read-page-feedback");
-        if (!lookup.ok) return lookup.response;
-        source = lookup.store;
+      const render = (result: ReturnType<typeof readPageFeedback>): Response => {
+        if (!result) return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+        if (result === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
+        return c.json(result);
+      };
+      const readEnded = (companionSeen: boolean): Response => {
+        const ended = endedSnapshot(c, sessionId);
+        if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
+        if ("response" in ended) return ended.response;
+        return render(readPageFeedback(ended.view, artifactId, waitMs === undefined ? undefined
+          : { waitStatus: "session_ended", companionSeen }));
+      };
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
       }
-      const result = readPageFeedback(source, artifactId);
-      if (!result) {
-        return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+      const lookup = requireWarmStandaloneStore(c, expectedProjectRoot, sessionId, "read-page-feedback");
+      if (!lookup.ok) return lookup.response;
+      if (waitMs === undefined) return render(readPageFeedback(lookup.store, artifactId));
+      const result = await waitForPageFeedback({
+        store: lookup.store, artifactId, deadline, signal, presence: pageFeedbackPresence,
+        isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
+        onWait: () => { refreshCompanionLink(); },
+      });
+      if (result.kind === "aborted") return c.body(null, 408);
+      if (result.kind === "ended") return readEnded(result.companionSeen);
+      // An End that committed while this await resumed still wins the result.
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
       }
-      if (result === "metadata_too_large") {
-        return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
-      }
-      return c.json(result);
+      return render(result.result);
     });
   }
 
@@ -1019,29 +1040,33 @@ export function createDaemonRoutes(
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { title } = parsed.body as { title: string };
-    const meta = sessionMeta.get(sessionId);
-    if (meta) meta.title = title;
-    broadcast(sessionId, { type: "session_renamed", sessionId, title });
-    return c.json({ status: "renamed" });
+    return withSessionIdWrite(c, sessionId, () => {
+      const meta = sessionMeta.get(sessionId);
+      if (meta) meta.title = title;
+      broadcast(sessionId, { type: "session_renamed", sessionId, title });
+      return c.json({ status: "renamed" });
+    });
   });
 
   app.post("/api/internal/sessions/:sessionId/unregister", async (c) => {
     const sessionId = c.req.param("sessionId");
-    const store = sessions.get(sessionId);
-    if (store) store.forceFlush();
-    // Don't delete from the data map — the session's store stays so the web UI
-    // can keep reading it. But DO drop it from the active set: with the wrapper
-    // gone, the daemon may idle-shut once the UI client also disconnects.
-    // #470 (§5) — "ended" means the registration is absent from the live map.
-    // #499 review P2 — with a registry, the session stays active while ANY of
-    // its registrations is live: a late shutdown from an evicted wrapper, or
-    // one of two fallback-mode wrappers leaving, must not mark it inactive.
-    const stillLive = stanceExceptions ? stanceExceptions.unregister(sessionId, c.req.header(REGISTRATION_HEADER)) : false;
-    if (!stillLive) {
-      activeSessions?.delete(sessionId);
-      try { onSessionLifecycle?.(sessionId, "unregistered"); } catch { /* never blocks unregistration */ }
-    }
-    return c.json({ status: "unregistered" });
+    return withSessionIdWrite(c, sessionId, () => {
+      const store = sessions.get(sessionId);
+      if (store) store.forceFlush();
+      // Don't delete from the data map — the session's store stays so the web UI
+      // can keep reading it. But DO drop it from the active set: with the wrapper
+      // gone, the daemon may idle-shut once the UI client also disconnects.
+      // #470 (§5) — "ended" means the registration is absent from the live map.
+      // #499 review P2 — with a registry, the session stays active while ANY of
+      // its registrations is live: a late shutdown from an evicted wrapper, or
+      // one of two fallback-mode wrappers leaving, must not mark it inactive.
+      const stillLive = stanceExceptions ? stanceExceptions.unregister(sessionId, c.req.header(REGISTRATION_HEADER)) : false;
+      if (!stillLive) {
+        activeSessions?.delete(sessionId);
+        try { onSessionLifecycle?.(sessionId, "unregistered"); } catch { /* never blocks unregistration */ }
+      }
+      return c.json({ status: "unregistered" });
+    });
   });
 
   // AA2 — DaemonClient hits this after auto-recovering from a 404
@@ -1053,9 +1078,11 @@ export function createDaemonRoutes(
     const sessionId = c.req.param("sessionId");
     const r = requireStore(c, sessionId);
     if (!r.ok) return r.response;
-    log(`[recovered] sid=${sessionId} — wrapper auto-re-registered after a 404`);
-    broadcast(sessionId, { type: "daemon_resumed", sessionId });
-    return c.json({ status: "broadcast" });
+    return withSessionWrite(c, r.store, () => {
+      log(`[recovered] sid=${sessionId} — wrapper auto-re-registered after a 404`);
+      broadcast(sessionId, { type: "daemon_resumed", sessionId });
+      return c.json({ status: "broadcast" });
+    });
   });
 
   // --- Artifacts ---
@@ -1367,8 +1394,10 @@ export function createDaemonRoutes(
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, PostedReviewBody);
     if (!parsed.ok) return parsed.res;
-    r.store.recordPostedReview(parsed.data as Parameters<typeof r.store.recordPostedReview>[0]);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPostedReview(parsed.data as Parameters<typeof r.store.recordPostedReview>[0]);
+      return c.json({ status: "recorded" });
+    });
   });
 
   // --- Comments ---
@@ -1380,22 +1409,24 @@ export function createDaemonRoutes(
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, ReviewPostOperationBody);
     if (!parsed.ok) return parsed.res;
-    const body = parsed.data;
-    const journal = r.store.reviewPosts;
-    try {
-      switch (body.action) {
-        case "reserve": return c.json(journal.reserve(body.identity, body.repost));
-        case "sending": journal.markSending(body.lease, body.identity); break;
-        case "failed": journal.failBeforeSending(body.lease); break;
-        case "unsent": journal.releaseUnsent(body.lease); break;
-        case "unknown": journal.markUnknown(body.lease); break;
-        case "succeeded": journal.succeed(body.lease, body.result); break;
+    return withSessionWrite(c, r.store, () => {
+      const body = parsed.data;
+      const journal = r.store.reviewPosts;
+      try {
+        switch (body.action) {
+          case "reserve": return c.json(journal.reserve(body.identity, body.repost));
+          case "sending": journal.markSending(body.lease, body.identity); break;
+          case "failed": journal.failBeforeSending(body.lease); break;
+          case "unsent": journal.releaseUnsent(body.lease); break;
+          case "unknown": journal.markUnknown(body.lease); break;
+          case "succeeded": journal.succeed(body.lease, body.result); break;
+        }
+        return c.json({ status: "recorded" });
+      } catch (err) {
+        if (!(err instanceof ReviewPostJournalError)) throw err;
+        return c.json({ error: err.message, code: ERROR_CODES.review_post_conflict, reason: err.reason }, 409);
       }
-      return c.json({ status: "recorded" });
-    } catch (err) {
-      if (!(err instanceof ReviewPostJournalError)) throw err;
-      return c.json({ error: err.message, code: ERROR_CODES.review_post_conflict, reason: err.reason }, 409);
-    }
+    });
   });
 
   app.post("/api/internal/sessions/:sessionId/comments", async (c) => {
@@ -1543,26 +1574,28 @@ export function createDaemonRoutes(
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
     const body = await c.req.json().catch(() => null);
-    if (daemonProjectRoot && body?.kind === "preflight_block") {
-      try {
-        recordMetricEvent(daemonProjectRoot, {
-          kind: "preflight_block",
-          source: body.source === "team" ? "team" : "session",
-        });
-      } catch {}
-    }
-    // Phase-1 (D) — admitted near-misses, routed here from the MCP-server
-    // process (whose broadcast is a no-op in standalone). Whitelisted by kind
-    // so the sink can't be abused to forge arbitrary counters.
-    if (daemonProjectRoot && body?.kind === "preflight_near_miss") {
-      try {
-        recordMetricEvent(daemonProjectRoot, {
-          kind: "preflight_near_miss",
-          source: body.source === "team" ? "team" : "session",
-        });
-      } catch {}
-    }
-    return c.json({ ok: true });
+    return withSessionWrite(c, r.store, () => {
+      if (daemonProjectRoot && body?.kind === "preflight_block") {
+        try {
+          recordMetricEvent(daemonProjectRoot, {
+            kind: "preflight_block",
+            source: body.source === "team" ? "team" : "session",
+          });
+        } catch {}
+      }
+      // Phase-1 (D) — admitted near-misses, routed here from the MCP-server
+      // process (whose broadcast is a no-op in standalone). Whitelisted by kind
+      // so the sink can't be abused to forge arbitrary counters.
+      if (daemonProjectRoot && body?.kind === "preflight_near_miss") {
+        try {
+          recordMetricEvent(daemonProjectRoot, {
+            kind: "preflight_near_miss",
+            source: body.source === "team" ? "team" : "session",
+          });
+        } catch {}
+      }
+      return c.json({ ok: true });
+    });
   });
 
   /**
@@ -1588,10 +1621,12 @@ export function createDaemonRoutes(
     if (!body || body.type !== "preflight_blocked") {
       return c.json({ ok: false, reason: "not_a_preflight_block" }, 400);
     }
-    // #470 — the daemon recomputes every stance-exception field (registration
-    // from the issued token, digest, eligibility); the caller's copies are dropped.
-    broadcast(sessionId, stanceExceptions ? stanceExceptions.prepareBlockEvent(sessionId, c.req.header(REGISTRATION_HEADER), body) : body);
-    return c.json({ ok: true });
+    return withSessionWrite(c, r.store, () => {
+      // #470 — the daemon recomputes every stance-exception field (registration
+      // from the issued token, digest, eligibility); the caller's copies are dropped.
+      broadcast(sessionId, stanceExceptions ? stanceExceptions.prepareBlockEvent(sessionId, c.req.header(REGISTRATION_HEADER), body) : body);
+      return c.json({ ok: true });
+    });
   });
 
   // --- #470 Stance exceptions (agent side: inspect + the operation route) ---
@@ -1806,8 +1841,10 @@ export function createDaemonRoutes(
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { artifactId } = parsed.body as { artifactId: string };
-    r.store.recordPlanReview(artifactId);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPlanReview(artifactId);
+      return c.json({ status: "recorded" });
+    });
   });
 
   app.post("/api/internal/sessions/:sessionId/plan-reviews/:artifactId/resolve", async (c) => {
@@ -1819,8 +1856,10 @@ export function createDaemonRoutes(
       verdict: Parameters<typeof r.store.resolvePlanReview>[1];
       feedback?: string;
     };
-    r.store.resolvePlanReview(c.req.param("artifactId"), verdict, feedback);
-    return c.json({ status: "resolved" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.resolvePlanReview(c.req.param("artifactId"), verdict, feedback);
+      return c.json({ status: "resolved" });
+    });
   });
 
   app.get("/api/internal/sessions/:sessionId/plan-reviews/pending", (c) => {
@@ -1852,7 +1891,7 @@ export function createDaemonRoutes(
   app.get("/api/internal/sessions/:sessionId/state", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getFullState());
+    return c.json(r.store.getFullState(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
 
   app.get("/api/internal/sessions/:sessionId/review-post-state", (c) => {
@@ -1870,8 +1909,10 @@ export function createDaemonRoutes(
   app.post("/api/internal/sessions/:sessionId/flush", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    r.store.forceFlush();
-    return c.json({ status: "flushed" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.forceFlush();
+      return c.json({ status: "flushed" });
+    });
   });
 
   // --- Memory ---
@@ -1879,7 +1920,7 @@ export function createDaemonRoutes(
   app.get("/api/internal/sessions/:sessionId/memory", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getSessionMemory());
+    return c.json(r.store.getSessionMemory(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
 
   app.post("/api/internal/sessions/:sessionId/memory/rejected", async (c) => {
@@ -1896,16 +1937,18 @@ export function createDaemonRoutes(
       const message = err instanceof z.ZodError ? err.issues[0]?.message ?? "invalid body" : "invalid JSON";
       return c.json({ error: message, code: ERROR_CODES.validation_error }, 400);
     }
-    r.store.recordRejectedApproach(parsed);
-    // FN3 — record the metric HERE (daemon-side truth point). Decision-resolution
-    // ledger writes come through this route via DaemonClient; the MCP wrapper's
-    // broadcast is a no-op, so the broadcast-tap never saw them (ledgerWrites
-    // sat ~0 in prod). Mirrors the /metrics + /answered F1 pattern. Exclude
-    // demo sessions, matching the broadcast tap's demo guard.
-    if (daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
-      try { recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" }); } catch {}
-    }
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordRejectedApproach(parsed);
+      // FN3 — record the metric HERE (daemon-side truth point). Decision-resolution
+      // ledger writes come through this route via DaemonClient; the MCP wrapper's
+      // broadcast is a no-op, so the broadcast-tap never saw them (ledgerWrites
+      // sat ~0 in prod). Mirrors the /metrics + /answered F1 pattern. Exclude
+      // demo sessions, matching the broadcast tap's demo guard.
+      if (daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
+        try { recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" }); } catch {}
+      }
+      return c.json({ status: "recorded" });
+    });
   });
 
   app.post("/api/internal/sessions/:sessionId/memory/stance", async (c) => {
@@ -1918,11 +1961,13 @@ export function createDaemonRoutes(
       const message = err instanceof z.ZodError ? err.issues[0]?.message ?? "invalid body" : "invalid JSON";
       return c.json({ error: message, code: ERROR_CODES.validation_error }, 400);
     }
-    const result = r.store.addStance(parsed);
-    if ((result.status === "recorded" || result.status === "reason_added" || result.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
-      try { recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" }); } catch {}
-    }
-    return c.json(result);
+    return withSessionWrite(c, r.store, () => {
+      const result = r.store.addStance(parsed);
+      if ((result.status === "recorded" || result.status === "reason_added" || result.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
+        try { recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" }); } catch {}
+      }
+      return c.json(result);
+    });
   });
 
   // #711 gate 1 — check_feedback's exact-pick ledger path: publish the owed
@@ -2000,7 +2045,7 @@ export function createDaemonRoutes(
   app.get("/api/internal/sessions/:sessionId/memory/global-publish", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const enabled = r.store.getGlobalLedgerPublish?.() ?? false;
+    const enabled = r.store.getGlobalLedgerPublish?.(standaloneCloseout?.readOptions(r.store.getSessionId())) ?? false;
     return c.json({ enabled });
   });
 
@@ -2017,14 +2062,16 @@ export function createDaemonRoutes(
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { trace } = parsed.body as { trace: PreflightTrace };
-    r.store.recordPreflightTrace?.(c.req.param("artifactId"), trace);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPreflightTrace?.(c.req.param("artifactId"), trace);
+      return c.json({ status: "recorded" });
+    });
   });
 
   app.get("/api/internal/sessions/:sessionId/preflight-traces/:artifactId", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId")) ?? null;
+    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId"), standaloneCloseout?.readOptions(r.store.getSessionId())) ?? null;
     return c.json({ trace });
   });
 
@@ -2104,8 +2151,10 @@ export function createDaemonRoutes(
     // 400 on an invalid value, nothing written.
     const parsed = await parseJsonBody(c, PersonaPostBody);
     if (!parsed.ok) return parsed.res;
-    r.store.setPersona?.(parsed.data.persona);
-    return c.json({ status: "updated" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.setPersona?.(parsed.data.persona);
+      return c.json({ status: "updated" });
+    });
   });
 
   // --- Active sessions list ---

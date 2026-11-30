@@ -12,9 +12,6 @@ function pageMetadata({ id, version, status }: Artifact) {
 }
 
 type PageFeedbackNote = Pick<Comment, "id" | "content" | "intent" | "parentCommentId" | "followUp" | "ruleOut" | "humanResolvedAt">;
-/** #727 — `htmlAnchor` is the comment's CURRENT spot (its latest re-anchor,
- *  else its original anchor); `reanchoredFrom` (present only for a moved
- *  comment) is where its latest re-anchor moved it from. */
 type PageFeedbackComment = PageFeedbackNote & { htmlAnchor: HtmlAnchor; reanchoredFrom?: ReanchoredFrom };
 
 function noteFeedback(comment: Comment, humanResolvedAt: Comment["humanResolvedAt"]): PageFeedbackNote {
@@ -31,7 +28,7 @@ function noteFeedback(comment: Comment, humanResolvedAt: Comment["humanResolvedA
 }
 
 interface PageFeedbackVerdict {
-  status: "revised" | "rejected";
+  status: "approved" | "revised" | "rejected";
   at: string;
   commentId?: string;
   reason?: string;
@@ -47,6 +44,50 @@ export interface StandalonePageFeedbackRead {
   omittedNotes: number;
   comments: PageFeedbackComment[];
   omittedComments: number;
+  waitStatus?: PageFeedbackWaitStatus;
+  companionSeen?: boolean;
+}
+
+export type PageFeedbackWaitStatus = "feedback_available" | "timed_out" | "companion_disconnected" | "session_ended";
+export type PageFeedbackSource = Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments">;
+
+function isPendingPageComment(comment: Comment, sessionId: string, artifactId: string): boolean {
+  return comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged &&
+    effectivePageAnchor(comment).artifactId === artifactId;
+}
+
+function latestPageVerdict(page: Artifact) {
+  return page.statusHistory?.slice().reverse().find((entry) =>
+    entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" ||
+    (entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete"));
+}
+
+function boundVerdictComment(store: PageFeedbackSource, artifactId: string, commentId: string | undefined) {
+  if (!commentId) return;
+  const matches = store.getComments().filter((comment) => comment.id === commentId);
+  const comment = matches.length === 1 ? matches[0] : undefined;
+  if (comment?.verdictFeedback === true && comment.sessionId === store.getSessionId() &&
+    comment.target.artifactId === artifactId && comment.author === "human" &&
+    !comment.target.htmlAnchor && (comment.intent === undefined || comment.intent === "comment") &&
+    !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) return comment;
+}
+
+/** Passive availability uses the same unread human lane as the payload,
+ * including human resolve/reopen notices and replies answering agent asks.
+ * Agent messages and automatic status advances cannot complete this wait. */
+export function hasPageFeedback(store: PageFeedbackSource, artifactId: string): boolean {
+  const sessionId = store.getSessionId();
+  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  if (!page) return false;
+  const entry = latestPageVerdict(page);
+  // Older approvals did not distinguish manual clicks from countdowns;
+  // keep their status readable without treating it as human-only evidence.
+  if (entry && !("automatic" in entry && entry.automatic === true) && "reason" in entry && (
+    (entry.status === "approved" && entry.reason === "ui_approve_button" && "automatic" in entry && entry.automatic === false) ||
+    (entry.status === "revised" && entry.reason === "ui_revise_button") ||
+    (entry.status === "rejected" && entry.reason === "ui_reject_button")) &&
+    (!entry.feedbackCommentId || boundVerdictComment(store, artifactId, entry.feedbackCommentId))) return true;
+  return store.getComments().some((comment) => isPendingPageComment(comment, sessionId, artifactId));
 }
 
 function bytes(value: unknown): number {
@@ -73,8 +114,9 @@ function fitVerdictReason(result: StandalonePageFeedbackRead, verdict: PageFeedb
 }
 
 export function readPageFeedback(
-  store: Pick<FileStore, "getSessionId" | "getArtifacts" | "getComments">,
+  store: PageFeedbackSource,
   artifactId: string,
+  wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean },
 ): StandalonePageFeedbackRead | "metadata_too_large" | undefined {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
@@ -82,30 +124,18 @@ export function readPageFeedback(
   if (!page) return undefined;
 
   const successor = findPageSuccessor(page, artifacts);
-  const event = page.statusHistory?.slice().reverse().find((entry) =>
-    entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" ||
-    (entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete"));
-  const verdict: PageFeedbackVerdict | undefined = event?.status === "revised" || event?.status === "rejected"
+  const event = latestPageVerdict(page);
+  const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
+  const complete = !wait || !event?.feedbackCommentId || !!reasonComment;
+  const verdict: PageFeedbackVerdict | undefined = complete && event && !("automatic" in event && event.automatic === true) &&
+    ((wait && event.status === "approved" && "automatic" in event && event.automatic === false) || event.status === "revised" || event.status === "rejected")
     ? { status: event.status, at: event.at }
     : undefined;
-  let reasonComment: Comment | undefined;
-  if (verdict && event?.feedbackCommentId) {
-    const matches = store.getComments().filter((comment) => comment.id === event.feedbackCommentId);
-    const comment = matches.length === 1 ? matches[0] : undefined;
-    if (comment?.verdictFeedback === true && comment.sessionId === sessionId &&
-      comment.target.artifactId === artifactId && comment.author === "human" &&
-      !comment.target.htmlAnchor && (comment.intent === undefined || comment.intent === "comment") &&
-      !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) {
-      reasonComment = comment;
-    }
-  }
 
-  // #727 — a comment is listed under the page version its EFFECTIVE anchor
-  // is on: a re-anchored comment moves to the version it was moved onto.
-  const pending = store.getComments().filter((comment) =>
-    effectivePageAnchor(comment).artifactId === artifactId &&
-    comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && comment.id !== reasonComment?.id);
-  const effectiveResolution = effectiveHumanResolution(store.getComments(), artifacts);
+  const comments = store.getComments();
+  const pending = comments.filter((comment) =>
+    isPendingPageComment(comment, sessionId, artifactId) && comment.id !== reasonComment?.id);
+  const effectiveResolution = effectiveHumanResolution(comments, artifacts);
   pending.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const anchoredCount = pending.filter((comment) => effectivePageAnchor(comment).htmlAnchor).length;
   const result: StandalonePageFeedbackRead = {
@@ -117,6 +147,7 @@ export function readPageFeedback(
     omittedNotes: pending.length - anchoredCount,
     comments: [],
     omittedComments: anchoredCount,
+    ...wait,
   };
   // Reserve the envelope and the verdict before either lane. Omission counts
   // only shrink, so this accounting stays conservative for every result.
@@ -134,12 +165,13 @@ export function readPageFeedback(
     if (comment.content.length > MAX_RESPONSE_BYTES - responseBytes) continue;
     const anchor = effectivePageAnchor(comment).htmlAnchor;
     const feedback = noteFeedback(comment, effectiveResolution(comment));
-    const lane = anchor ? result.comments : result.notes;
     const from = anchor ? reanchoredFrom(comment, artifacts) : undefined;
-    const item = anchor ? { ...feedback, htmlAnchor: anchor, ...(from ? { reanchoredFrom: from } : {}) } : feedback;
+    const anchored = anchor && { ...feedback, htmlAnchor: anchor, ...(from && { reanchoredFrom: from }) };
+    const lane = anchored ? result.comments : result.notes;
+    const item = anchored || feedback;
     const added = bytes(item) + (lane.length ? 1 : 0);
     if (responseBytes + added > MAX_RESPONSE_BYTES) continue;
-    if (anchor) result.comments.push(item as PageFeedbackComment);
+    if (anchored) result.comments.push(anchored);
     else result.notes.push(feedback);
     items++;
     responseBytes += added;

@@ -27,6 +27,29 @@ const post = (body: Record<string, unknown>) =>
 const statusNow = async () => (await store.getArtifacts()).find((a) => a.id === "art_1")?.status;
 
 describe("#521 — auto-approve commit re-check", () => {
+  it("distinguishes a countdown page approval from a human approval in durable status history", async () => {
+    store.setAutonomyLevel("balanced");
+    for (const id of ["page_auto", "page_human"]) {
+      store.createArtifact({ id, type: "page", title: "Page", content: {
+        title: "Page", html: "<p>Review this</p>", confidence: "high",
+      } });
+      const response = await app.request(`/api/artifacts/${id}/status`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "approved", ...(id === "page_auto" ? { reason: "auto_confidence" } : {}) }),
+      });
+      expect(response.status).toBe(200);
+    }
+    store.forceFlush();
+    const snapshot = FileStore.readSessionSnapshot(fx.dir, "test_session")!;
+    const auto = snapshot.artifacts.find((artifact) => artifact.id === "page_auto")!.statusHistory!.at(-1)!;
+    const human = snapshot.artifacts.find((artifact) => artifact.id === "page_human")!.statusHistory!.at(-1)!;
+    expect(auto).toMatchObject({ status: "approved", automatic: true });
+    expect(human).toMatchObject({ status: "approved", automatic: false });
+    // The additive provenance must not alter existing transition reasons.
+    expect((auto as { reason?: string }).reason).toBe("ui_approve_button");
+    expect((human as { reason?: string }).reason).toBe("ui_approve_button");
+  });
+
   it.each(["balanced", "autonomous"] as const)("refuses high-confidence debrief auto acknowledgement at %s without side effects", async (level) => {
     store.setAutonomyLevel(level);
     store.createArtifact({ id: "report", type: "debrief", title: "Report", content: { summary: "Done", confidence: "high" } });

@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { nanoid } from "nanoid";
-import type { Artifact, DecisionOption } from "@deeppairing/shared";
+import type { Artifact, Comment, DecisionOption } from "@deeppairing/shared";
 import {
   ChangesetReviewBodySchema,
   DecisionOptionNeverSuggestBodySchema,
@@ -762,9 +762,24 @@ export function createReviewRoutes({
 
       const feedbackCommentId = feedback && target.type === "page" && (status === "revised" || status === "rejected")
         ? `cmt_${nanoid(10)}` : undefined;
+      const addFeedbackComment = (content: string) => store.addComment({
+        id: feedbackCommentId ?? `cmt_${nanoid(10)}`,
+        artifactId, content, author: "human", verdictFeedback: true,
+      });
+      let pageFeedbackComment: Comment | undefined;
       try {
-        if (feedbackCommentId) await store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId });
-        else await store.updateArtifactStatus(artifactId, status, reason);
+        const transition = feedbackCommentId
+          ? store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId })
+          : target.type === "page" && status === "approved"
+            ? store.updateArtifactStatus(artifactId, status, reason, { automatic: autoReason === "auto_confidence" })
+            : store.updateArtifactStatus(artifactId, status, reason);
+        if (transition) await transition;
+        // FileStore wakes waiters during the verdict update. Its page note
+        // must be appended in the same turn before the waiters can resume.
+        if (target.type === "page" && feedback) {
+          const comment = addFeedbackComment(feedback);
+          pageFeedbackComment = comment instanceof Promise ? await comment : comment;
+        }
       } catch (err) {
         if (target.type === "page" && err instanceof ParentSupersededError && err.successorId) {
           return stalePageResponse(err.successorId, err.successorVersion);
@@ -784,13 +799,7 @@ export function createReviewRoutes({
       // rejects the unsafe artifact merge below, so the 409 is truthful about
       // the verdict without silently discarding the user's words.
       if (feedback) {
-        const comment = await store.addComment({
-          id: feedbackCommentId ?? `cmt_${nanoid(10)}`,
-          artifactId,
-          content: feedback,
-          author: "human",
-          verdictFeedback: true,
-        });
+        const comment = pageFeedbackComment ?? await addFeedbackComment(feedback);
         broadcast({ type: "comment_added", comment }, sid);
       }
 

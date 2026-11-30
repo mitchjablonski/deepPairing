@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes5, createHash: createHash7 } = __require("crypto");
+    var { randomBytes: randomBytes6, createHash: createHash7 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2826,7 +2826,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key2 = randomBytes5(16).toString("base64");
+      const key2 = randomBytes6(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -19990,7 +19990,9 @@ function isNeverApprovedStatus(status) {
 var ArtifactStatusHistoryEntrySchema = external_exports.object({
   status: ArtifactStatusSchema,
   at: external_exports.string().datetime(),
-  feedbackCommentId: external_exports.string().min(1).optional()
+  feedbackCommentId: external_exports.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: external_exports.boolean().optional()
 });
 var SecretWarningSchema = external_exports.object({
   /** The pattern prefix that matched, e.g. "AKIA", "sk-", "PEM". */
@@ -20297,6 +20299,14 @@ var CommentAddressedInSchema = external_exports.object({
    *  own artifact record. */
   at: external_exports.string().datetime().optional()
 });
+var COMMENT_REANCHOR_MAX = 10;
+var CommentReanchorSchema = external_exports.object({
+  htmlAnchor: HtmlAnchorSchema,
+  artifactId: external_exports.string().min(1).max(256),
+  version: external_exports.number().int().positive(),
+  at: external_exports.string().datetime(),
+  requeued: external_exports.literal(true).optional()
+});
 var CommentSchema = external_exports.object({
   id: external_exports.string(),
   sessionId: external_exports.string(),
@@ -20320,6 +20330,19 @@ var CommentSchema = external_exports.object({
   ruleOut: CommentRuleOutSchema.optional(),
   // #714 gap 7 — the page revision that addressed this comment (see above).
   addressedIn: CommentAddressedInSchema.optional(),
+  /**
+   * #727 — the human's re-anchors of this page comment, oldest first (see
+   * CommentReanchorSchema). Server-set only: the create schemas never accept
+   * it and the store never copies it from a create request.
+   */
+  reanchors: external_exports.array(CommentReanchorSchema).max(COMMENT_REANCHOR_MAX).optional(),
+  /**
+   * #727 — how many of `reanchors` the agent had been delivered when it last
+   * read this comment through check_feedback (absent = none, i.e. it saw the
+   * original spot, if it read the comment at all). A later move is reported
+   * as moved FROM the spot at that count. Server-set only.
+   */
+  reanchorsSeen: external_exports.number().int().nonnegative().max(COMMENT_REANCHOR_MAX).optional(),
   /** Server-stamped only for the note owned by a page verdict history entry. */
   verdictFeedback: external_exports.literal(true).optional(),
   /** Set when an agent-authored reply has answered this question. */
@@ -20357,6 +20380,24 @@ var CommentSchema = external_exports.object({
   acknowledged: external_exports.boolean(),
   createdAt: external_exports.string().datetime()
 });
+function effectivePageAnchor(c) {
+  const list2 = Array.isArray(c.reanchors) ? c.reanchors : [];
+  const last = list2[list2.length - 1];
+  if (last && typeof last.artifactId === "string" && last.htmlAnchor && typeof last.htmlAnchor === "object") {
+    return {
+      artifactId: last.artifactId,
+      htmlAnchor: last.htmlAnchor,
+      ...typeof last.version === "number" ? { version: last.version } : {},
+      reanchored: true
+    };
+  }
+  return {
+    artifactId: c.target.artifactId,
+    ...c.target.htmlAnchor ? { htmlAnchor: c.target.htmlAnchor } : {},
+    ...c.target.htmlAnchor?.version != null ? { version: c.target.htmlAnchor.version } : {},
+    reanchored: false
+  };
+}
 var CreateCommentRequestSchema = external_exports.object({
   target: CommentTargetSchema,
   content: external_exports.string().min(1),
@@ -21397,6 +21438,11 @@ var CommentBodySchema = external_exports.object({
   // #172 — a first-class suggested edit (intent === "suggestion"). Optional so
   // older clients keep working through the schema bump.
   suggestion: CommentSuggestionSchema.optional()
+});
+var CommentReanchorBodySchema = external_exports.object({
+  artifactId: external_exports.string().min(1).max(256),
+  htmlAnchor: HtmlAnchorSchema,
+  expectedReanchors: external_exports.number().int().nonnegative()
 });
 var SuggestionResolveBodySchema = external_exports.object({
   action: external_exports.enum(["take_counter", "insist"])
@@ -26582,7 +26628,7 @@ import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs32 from "node:fs";
 import path36 from "node:path";
 import { spawn } from "node:child_process";
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -26630,6 +26676,13 @@ var ERROR_CODES = {
   session_ended: "session_ended",
   session_marker_invalid: "session_marker_invalid",
   session_save_pending: "session_save_pending",
+  /** #711 — End review named a session that is not a standalone review of
+   *  this project (a wrapper or demo session). 409, nothing written. */
+  session_not_standalone: "session_not_standalone",
+  /** #711 — End review did not complete (writes still settling, the closeout
+   *  deadline, or history End cannot reconcile). 503; the review stays open
+   *  and End can be retried. */
+  session_end_failed: "session_end_failed",
   /** F6 — decision resolve for a decision the bound session doesn't know. */
   decision_not_in_session: "decision_not_in_session",
   /** Context bank — a close-out aimed at a decision owned by ANOTHER project.
@@ -26651,6 +26704,17 @@ var ERROR_CODES = {
   /** #725 — mark-resolved on a plain comment that answers one of a page's
    *  asks (resolving it would reopen the ask). */
   comment_answers_page_ask: "comment_answers_page_ask",
+  /** #727 — re-anchor refused for this comment (`reason`: reply,
+   *  agent_comment, not_anchored, rule_out, suggestion, resolved, cap_reached or
+   *  page_closed). */
+  comment_not_reanchorable: "comment_not_reanchorable",
+  /** #727 — re-anchor compare-and-swap lost: the comment's re-anchor count
+   *  no longer matches `expectedReanchors` (another tab moved it). The
+   *  response carries the current `comment`; nothing was written. */
+  comment_reanchor_conflict: "comment_reanchor_conflict",
+  /** #727 — the page version named by a re-anchor is no longer the head of
+   *  its chain; the response carries the head as `successor`. */
+  page_version_stale: "page_version_stale",
   /** #172 — take-counter/insist targeted a suggestion the agent hasn't countered. */
   suggestion_not_countered: "suggestion_not_countered",
   /** #172 — agent tried to counter a suggestion the human INSISTED on (their
@@ -26680,6 +26744,8 @@ var ERROR_CODES = {
   review_post_conflict: "review_post_conflict",
   /** A standalone review request ID is already bound to different input. */
   standalone_operation_conflict: "standalone_operation_conflict",
+  /** The standalone page feedback wait was cancelled with Ctrl-C. */
+  standalone_page_wait_interrupted: "standalone_page_wait_interrupted",
   /** The standalone proposal matched a previously rejected approach. */
   rejected_approach_blocked: "rejected_approach_blocked",
   /** #680 slice 4 — "Rule this out" on a page spot: the anchored text can't
@@ -30059,6 +30125,93 @@ var ReviewPostJournal = class {
   }
 };
 
+// src/store/comment-reanchor.ts
+function reanchorRefusal(comment, resolved) {
+  if (comment.parentCommentId) return "reply";
+  if (comment.author !== "human") return "agent_comment";
+  if (!comment.target.htmlAnchor) return "not_anchored";
+  if (comment.ruleOut) return "rule_out";
+  if (comment.intent === "suggestion" || comment.suggestion !== void 0) return "suggestion";
+  if (resolved) return "resolved";
+  if ((comment.reanchors?.length ?? 0) >= COMMENT_REANCHOR_MAX) return "cap_reached";
+  return void 0;
+}
+function reanchoredFrom(comment, artifacts) {
+  const list2 = Array.isArray(comment.reanchors) ? comment.reanchors : [];
+  if (list2.length === 0) return void 0;
+  const prev = list2.length > 1 ? list2[list2.length - 2] : void 0;
+  if (prev) return { htmlAnchor: prev.htmlAnchor, version: prev.version };
+  return originalAnchor(comment, artifacts);
+}
+function originalAnchor(comment, artifacts) {
+  const anchor = comment.target.htmlAnchor;
+  const version2 = anchor?.version ?? artifacts.find((a) => a.id === comment.target.artifactId)?.version;
+  return { ...anchor ? { htmlAnchor: anchor } : {}, ...version2 != null ? { version: version2 } : {} };
+}
+
+// src/store/comment-resolution.ts
+function time3(value) {
+  if (!value) return void 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : void 0;
+}
+function effectiveHumanResolution(comments, artifacts) {
+  const revisionTimes = new Map(artifacts.map((artifact) => [artifact.id, artifact.createdAt]));
+  const replies = /* @__PURE__ */ new Map();
+  for (const comment of comments) {
+    if (!comment.parentCommentId) continue;
+    const children = replies.get(comment.parentCommentId);
+    if (children) children.push(comment);
+    else replies.set(comment.parentCommentId, [comment]);
+  }
+  return (comment) => {
+    const stamp = comment.humanResolvedAt;
+    if (!stamp) return stamp;
+    const resolvedAt = time3(stamp);
+    const rootAt = time3(comment.createdAt) ?? 0;
+    if (resolvedAt === void 0 || rootAt > resolvedAt) return void 0;
+    const addressed = comment.addressedIn;
+    if (addressed && Number.isInteger(addressed.version) && addressed.version > 0) {
+      const revisionAt = time3(addressed.at) ?? time3(revisionTimes.get(addressed.artifactId)) ?? rootAt;
+      if (revisionAt >= resolvedAt) return void 0;
+    }
+    for (const reanchor of Array.isArray(comment.reanchors) ? comment.reanchors : []) {
+      const at = time3(reanchor?.at);
+      if (at !== void 0 && at > resolvedAt) return void 0;
+    }
+    const seen = /* @__PURE__ */ new Set([comment.id]);
+    const pending = [...replies.get(comment.id) ?? []];
+    while (pending.length) {
+      const reply = pending.pop();
+      if (seen.has(reply.id) || reply.sessionId !== comment.sessionId) continue;
+      seen.add(reply.id);
+      const replyAt = time3(reply.createdAt) ?? rootAt;
+      if (replyAt > resolvedAt || reply.author === "agent" && replyAt === resolvedAt) return void 0;
+      for (const nested of replies.get(reply.id) ?? []) pending.push(nested);
+    }
+    if (comment.answeredByCommentId && !seen.has(comment.answeredByCommentId) && rootAt >= resolvedAt) return void 0;
+    return stamp;
+  };
+}
+
+// src/daemon/page-successor.ts
+function findPageSuccessor(backing, artifacts) {
+  const rank = (a) => [isClosedArtifactStatus(a.status) ? 0 : 1, a.version ?? 0, Date.parse(a.createdAt ?? "") || 0];
+  const newer = (a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i];
+    return false;
+  };
+  let latest = backing;
+  const seen = /* @__PURE__ */ new Set([backing.id]);
+  while (true) {
+    const next = artifacts.reduce((best, a) => a.type === "page" && a.sessionId === backing.sessionId && a.parentId === latest.id && !seen.has(a.id) && (!best || newer(a, best)) ? a : best, void 0);
+    if (!next) return latest === backing ? void 0 : latest;
+    seen.add(next.id);
+    latest = next;
+  }
+}
+
 // src/store/store-interface.ts
 function validateSuggestionTransition(current, update) {
   if (update.state === "countered") {
@@ -30124,8 +30277,11 @@ var pageRevisionFeedbackIdsSchema = external_exports.array(external_exports.stri
 var pageRevisionFeedbackProofSchema = external_exports.object({
   commentIds: pageRevisionFeedbackIdsSchema,
   digest: external_exports.string().regex(/^[0-9a-f]{64}$/),
-  includesRuleOut: external_exports.literal(true).optional()
-}).strict();
+  includesRuleOut: external_exports.literal(true).optional(),
+  // Aligned with commentIds. The immutable digest still verifies old receipts
+  // and remains valid after a legitimate move.
+  reanchorCounts: external_exports.array(external_exports.number().int().nonnegative()).max(50).optional()
+}).strict().refine((proof) => !proof.reanchorCounts || proof.reanchorCounts.length === proof.commentIds.length);
 var PageRevisionFeedbackConflictError = class extends Error {
 };
 function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, requested, reconciledComments, onRefusal) {
@@ -30154,6 +30310,7 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
       byCommentId.set(comment.id, byCommentId.has(comment.id) ? null : comment);
     }
     const evidence2 = [];
+    const reanchorCounts = [];
     let includesRuleOut = false;
     for (const id of commentIds) {
       const comment = byCommentId.get(id);
@@ -30175,14 +30332,20 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
         return;
       }
       evidence2.push([id, [comment.target.artifactId, anchor.data, comment.content, comment.createdAt, comment.ruleOut]]);
+      reanchorCounts.push(comment.reanchors?.length ?? 0);
       includesRuleOut ||= comment.ruleOut !== void 0;
     }
-    return { serialized: JSON.stringify(evidence2), includesRuleOut };
+    return { serialized: JSON.stringify(evidence2), includesRuleOut, reanchorCounts };
   }
   const evidence = selectedEvidence(comments, onRefusal);
   if (!evidence || reconciledComments && selectedEvidence(reconciledComments)?.serialized !== evidence.serialized) return;
   const digest = createHash3("sha256").update(JSON.stringify([lineage, evidence.serialized])).digest("hex");
-  return { commentIds, digest, ...evidence.includesRuleOut ? { includesRuleOut: true } : {} };
+  return {
+    commentIds,
+    digest,
+    ...evidence.includesRuleOut && { includesRuleOut: true },
+    ...evidence.reanchorCounts.some((count2) => count2 > 0) && { reanchorCounts: evidence.reanchorCounts }
+  };
 }
 
 // src/store/file-store.ts
@@ -30204,7 +30367,9 @@ var RetirementCommentFields = external_exports.object({
   suggestion: external_exports.object({ state: external_exports.enum(["pending", "countered", "applied", "insisted"]) }).passthrough().optional()
 }).passthrough();
 var DeliveryCommentFields = RetirementCommentFields.extend({
-  humanResolvedAt: external_exports.string().nullable().optional()
+  humanResolvedAt: external_exports.string().nullable().optional(),
+  // #727 — delivery compares the re-anchor count, so it must be a list.
+  reanchors: external_exports.array(external_exports.object({}).passthrough()).optional()
 });
 var MIRROR_QUEUE_MAX = 200;
 var MIRROR_QUEUE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
@@ -30442,21 +30607,21 @@ var FileStore = class _FileStore {
   static salvageArray = salvageArray;
   static salvageRecord = salvageRecord;
   /** Load a JSON file with graceful error handling and best-effort backup. */
-  loadJsonFile(filePath, fallback) {
+  loadJsonFile(filePath, fallback, options) {
     let bytes2;
     try {
       if (!fs18.existsSync(filePath)) {
         return fallback;
       }
       bytes2 = fs18.readFileSync(filePath, "utf-8");
-      this.observedRecordFiles.add(path17.basename(filePath));
+      if (!options?.readOnly) this.observedRecordFiles.add(path17.basename(filePath));
       return JSON.parse(bytes2);
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
         return fallback;
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
-      if (this.snapshotOnly) return fallback;
+      if (this.snapshotOnly || options?.readOnly) return fallback;
       try {
         fs18.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes2 !== void 0) this.backedUpCorruption[filePath] = bytes2;
@@ -31014,7 +31179,13 @@ var FileStore = class _FileStore {
       }
       const feedbackCommentId = options?.feedbackCommentId;
       const bindFeedback = art.type === "page" && feedbackCommentId && (status === "revised" && reason === "ui_revise_button" || status === "rejected" && reason === "ui_reject_button") && !this.comments.some((comment) => comment.id === feedbackCommentId) && this.verdictFeedbackReservations(feedbackCommentId).length === 0;
-      const event = { status, at: now, reason, ...bindFeedback ? { feedbackCommentId } : {} };
+      const event = {
+        status,
+        at: now,
+        reason,
+        ...bindFeedback ? { feedbackCommentId } : {},
+        ...options?.automatic !== void 0 ? { automatic: options.automatic } : {}
+      };
       history.push(event);
       art.statusHistory = history;
       if (reason === "comment_side_effect") {
@@ -31264,29 +31435,59 @@ var FileStore = class _FileStore {
       this.updateDurableComments((comments) => {
         for (const comment of comments) {
           const snapshot = snapshots.get(comment.id);
-          if (snapshot && selected.has(comment.id) && snapshot.resolvedAt === comment.humanResolvedAt && snapshot.token === comment.humanResolutionToken) {
+          if (!snapshot || !selected.has(comment.id) || snapshot.resolvedAt !== comment.humanResolvedAt || snapshot.token !== comment.humanResolutionToken) continue;
+          const count2 = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
+          if (snapshot.reanchors === void 0 || snapshot.reanchors === count2) {
             comment.acknowledged = true;
+            if (count2 > 0) comment.reanchorsSeen = count2;
+            continue;
           }
+          const seen = Math.max(0, Math.min(snapshot.reanchors, count2));
+          comment.reanchors = comment.reanchors.map((entry, i) => i >= seen ? { ...entry, requeued: true } : entry);
+          if (seen > 0) comment.reanchorsSeen = seen;
         }
       });
       return;
     }
     for (const c of this.comments) {
-      if (ids.includes(c.id)) c.acknowledged = true;
+      if (!ids.includes(c.id)) continue;
+      c.acknowledged = true;
+      const count2 = Array.isArray(c.reanchors) ? c.reanchors.length : 0;
+      if (count2 > 0) c.reanchorsSeen = count2;
     }
     this.scheduleFlush();
   }
   /** Run guarded settlement against the latest comment state under the same lock
    * as other writers, and expose the update only after its atomic disk write. */
   updateDurableComments(update) {
+    return this.updateDurableCommentsIf((comments) => ({ result: update(comments), write: true }));
+  }
+  /** As updateDurableComments, but writes only when `update` says so (#727:
+   *  a refused re-anchor writes nothing, not even other buffered rows). */
+  updateDurableCommentsIf(update) {
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
     return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
       const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       const comments = merged.map((comment) => ({ ...comment }));
-      const result = update(comments);
-      this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
+      const { result, write } = update(comments);
+      if (write) this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
       return result;
     });
+  }
+  /** #727 — caller holds the session flush lock. This session's artifacts as
+   *  durable on disk, plus any this store holds that are not flushed yet. */
+  readArtifactsUnderLock() {
+    let disk = [];
+    try {
+      const raw2 = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      if (!Array.isArray(raw2)) throw new Error("Unreadable page artifact history.");
+      disk = raw2.filter((a) => ArtifactSchema.safeParse(a).success);
+    } catch (error51) {
+      if (errorCode(error51) !== "ENOENT") throw error51;
+    }
+    const byId = new Map(disk.map((a) => [a.id, a]));
+    for (const a of this.artifacts) if (!byId.has(a.id)) byId.set(a.id, a);
+    return [...byId.values()];
   }
   /** Caller holds the session flush lock. Validate raw input before merging. */
   readDurablePageRevisionFeedback(parentId, proof, allowBuffered) {
@@ -31294,12 +31495,12 @@ var FileStore = class _FileStore {
     if (!Array.isArray(artifacts) || artifacts.some((a) => !ArtifactSchema.safeParse(a).success)) {
       throw new Error("Unreadable page revision artifact history.");
     }
-    const { disk, local, baseline, merged, filePath, diskBytes } = this.readDurableComments(allowBuffered);
+    const { disk, local, baseline, merged, filePath, diskBytes } = this.readDurableComments(allowBuffered, DeliveryCommentFields);
     const observed = new Set([...baseline, ...disk].map((c) => c.id));
     const comparable = allowBuffered ? [...disk, ...local.filter((c) => !observed.has(c.id))] : disk;
     const current = provePageRevisionFeedback(artifacts, comparable, this.sessionId, parentId, proof.commentIds, merged);
     if (current?.digest !== proof.digest) throw new PageRevisionFeedbackConflictError("Page revision feedback no longer matches its receipt.");
-    return { artifacts, merged, filePath, diskBytes };
+    return { artifacts, merged, filePath, diskBytes, current };
   }
   readDurableComments(allowBuffered, fields = RetirementCommentFields) {
     const file2 = "comments.json";
@@ -31328,7 +31529,14 @@ var FileStore = class _FileStore {
   preparePageRevisionFeedback(parentId, proof, create) {
     this.assertAuthorizationReadable();
     return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
-      const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, true);
+      const { artifacts, merged, filePath, diskBytes, current } = this.readDurablePageRevisionFeedback(parentId, proof, true);
+      const counts = new Map(merged.map((comment) => [comment.id, comment.reanchors?.length ?? 0]));
+      if (proof.commentIds.some((id, i) => {
+        const expected = proof.reanchorCounts?.[i] ?? 0;
+        return (current.reanchorCounts?.[i] ?? 0) !== expected || counts.get(id) !== expected;
+      })) {
+        throw new PageRevisionFeedbackConflictError("The selected page feedback moved during review. Read it before retrying the revision.");
+      }
       const parent = artifacts.find((artifact) => artifact.id === parentId);
       if (!parent || artifacts.some((artifact) => artifact.parentId === parentId)) {
         throw new PageRevisionFeedbackConflictError("Page revision predecessor already has a durable successor.");
@@ -31353,17 +31561,25 @@ var FileStore = class _FileStore {
     return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
       const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, false);
       verifyRevision(artifacts);
-      const selected = new Set(proof.commentIds);
+      const selected = new Map(proof.commentIds.map((id, i) => [id, proof.reanchorCounts?.[i] ?? 0]));
+      const acknowledged = [];
       const successor = artifacts.find((artifact) => artifact.parentId === parentId);
       const addressedIn = successor ? { artifactId: successor.id, version: successor.version, ...successor.createdAt ? { at: successor.createdAt } : {} } : void 0;
       const updated = merged.map((comment) => {
-        if (!selected.has(comment.id)) return comment;
+        const count2 = comment.reanchors?.length ?? 0;
+        if (selected.get(comment.id) !== count2) return comment;
         const advances = addressedIn && (!comment.addressedIn || addressedIn.version > comment.addressedIn.version);
-        const stamp = advances ? { addressedIn } : {};
-        return comment.acknowledged && !("addressedIn" in stamp) ? comment : { ...comment, acknowledged: true, ...stamp };
+        const row = {
+          ...comment,
+          acknowledged: true,
+          ...advances && { addressedIn },
+          ...count2 > 0 && { reanchorsSeen: count2 }
+        };
+        acknowledged.push(row);
+        return row;
       });
       this.writeDurableComments(updated, filePath, diskBytes);
-      return updated.filter((comment) => selected.has(comment.id));
+      return acknowledged;
     });
   }
   getComment(commentId) {
@@ -31728,6 +31944,50 @@ var FileStore = class _FileStore {
     });
     if (requeued) this.notifyFeedbackWaiters();
     return changed;
+  }
+  /**
+   * #727 — append the human's re-anchor of an orphaned page comment. Runs
+   * against the durable comments under the session flush lock (like Resolve
+   * and Reopen), so the compare-and-swap on `expectedReanchors` and the
+   * chain-head check see the latest state. `target` is never rewritten. A
+   * comment the agent already read is put back in its queue (`requeued`).
+   */
+  reanchorComment(commentId, input) {
+    let requeued = false;
+    const result = this.updateDurableCommentsIf((comments) => {
+      const refuse2 = (r) => ({ result: r, write: false });
+      const comment = comments.find((c) => c.id === commentId);
+      if (!comment) return refuse2({ status: "not_found" });
+      const artifacts = this.readArtifactsUnderLock();
+      const memory = this.artifacts.find((a) => a.id === input.artifactId);
+      const disk = artifacts.find((a) => a.id === input.artifactId);
+      const page = memory ?? disk;
+      if (!page || page.type !== "page" || page.sessionId !== this.sessionId) return refuse2({ status: "artifact_not_found" });
+      const successor = findPageSuccessor(page, artifacts);
+      if (successor) return refuse2({ status: "stale", successor: { id: successor.id, version: successor.version } });
+      if (isClosedArtifactStatus(page.status) || disk && isClosedArtifactStatus(disk.status)) {
+        return refuse2({ status: "not_reanchorable", reason: "page_closed" });
+      }
+      const count2 = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
+      if (count2 !== input.expectedReanchors) return refuse2({ status: "conflict", comment: { ...comment } });
+      const refusal = reanchorRefusal(comment, effectiveHumanResolution(comments, artifacts)(comment));
+      if (refusal) return refuse2({ status: "not_reanchorable", reason: refusal });
+      const parsed = HtmlAnchorSchema.parse({ ...input.htmlAnchor, version: page.version });
+      if (comment.acknowledged) {
+        comment.acknowledged = false;
+        requeued = true;
+      }
+      comment.reanchors = [...comment.reanchors ?? [], {
+        htmlAnchor: parsed,
+        artifactId: page.id,
+        version: page.version,
+        at: (/* @__PURE__ */ new Date()).toISOString(),
+        ...requeued ? { requeued: true } : {}
+      }];
+      return { result: { status: "reanchored", comment: { ...comment }, requeued }, write: true };
+    });
+    if (result.status === "reanchored") this.notifyFeedbackWaiters();
+    return result;
   }
   // --- Decisions ---
   // C6c review — the interface narrowed options to DecisionOption[] but this
@@ -32142,8 +32402,8 @@ var FileStore = class _FileStore {
    * Reads `globalLedgerPublish` from preferences.json. Set via the
    * one-time `init` prompt (or `node packages/mcp-server/dist/cli/init.js philosophy publish on/off`).
    */
-  globalLedgerPublishEnabled() {
-    return this.readPreferences().globalLedgerPublish === true;
+  globalLedgerPublishEnabled(options) {
+    return this.readPreferences(options).globalLedgerPublish === true;
   }
   /**
    * III8 — flip the per-project publish opt-in. Used by the `init`
@@ -32158,8 +32418,8 @@ var FileStore = class _FileStore {
       return true;
     });
   }
-  getGlobalLedgerPublish() {
-    return this.globalLedgerPublishEnabled();
+  getGlobalLedgerPublish(options) {
+    return this.globalLedgerPublishEnabled(options);
   }
   recordRejectedApproach(params) {
     const { description, reason, sourceArtifactId, concept } = params;
@@ -32453,8 +32713,8 @@ var FileStore = class _FileStore {
    * Get session memory context for the agent.
    * Returns rejected approaches and approved patterns from previous sessions.
    */
-  getSessionMemory() {
-    const prefs = this.readPreferences();
+  getSessionMemory(options) {
+    const prefs = this.readPreferences(options);
     return {
       rejectedApproaches: this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []),
       approvedPatterns: prefs.approvedPatterns ?? []
@@ -32466,10 +32726,10 @@ var FileStore = class _FileStore {
   getTeamPreferences() {
     return this.teamPreferences;
   }
-  readPreferences() {
+  readPreferences(options) {
     if (this.demoPreferences) return this.demoPreferences;
     const prefsPath = path17.join(this.basePath, "preferences.json");
-    return _FileStore.salvageRecord("preferences.json", this.loadJsonFile(prefsPath, {}), {});
+    return _FileStore.salvageRecord("preferences.json", this.loadJsonFile(prefsPath, {}, options), {});
   }
   /**
    * #408 — the ONLY way to change project preferences.json. The read, the
@@ -32890,10 +33150,10 @@ var FileStore = class _FileStore {
     writeJsonAtomic(this.preflightTracesPath(), map2);
     _FileStore.invalidateLedgerDigestCache(this.projectRoot);
   }
-  getPreflightTrace(artifactId) {
+  getPreflightTrace(artifactId, options) {
     const map2 = _FileStore.salvageRecord(
       "preflight-traces.json",
-      this.loadJsonFile(this.preflightTracesPath(), {}),
+      this.loadJsonFile(this.preflightTracesPath(), {}, options),
       {}
     );
     return map2[artifactId] ?? null;
@@ -33044,7 +33304,7 @@ var FileStore = class _FileStore {
       throw error51;
     }
   }
-  getFullState() {
+  getFullState(options) {
     this.assertAuthorizationReadable();
     return {
       sessionId: this.sessionId,
@@ -33079,8 +33339,8 @@ var FileStore = class _FileStore {
       // the companion UI can SHOW it (and the first-reject card can decide
       // whether to offer the enable). Reads from the global ledger are always
       // on; this flag gates WRITES only.
-      globalLedgerPublish: this.globalLedgerPublishEnabled(),
-      sessionMemory: this.getSessionMemory(),
+      globalLedgerPublish: this.globalLedgerPublishEnabled(options),
+      sessionMemory: this.getSessionMemory(options),
       engagementMetrics: this.getEngagementMetrics()
     };
   }
@@ -37152,9 +37412,9 @@ function relocateHtmlAnchor(anchor, hay) {
 function relocatePageComments(html, comments) {
   const hay = pageHaystack(html);
   const out = { carried: [], orphaned: [], orphanedOverflow: 0, unknown: [] };
-  const roots = comments.filter((c) => c.author === "human" && !c.parentCommentId && c.target.htmlAnchor).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const roots = comments.filter((c) => c.author === "human" && !c.parentCommentId && effectivePageAnchor(c).htmlAnchor).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   for (const c of roots) {
-    const a = c.target.htmlAnchor;
+    const a = effectivePageAnchor(c).htmlAnchor;
     const v2 = relocateHtmlAnchor(a, hay);
     if (v2 === "carried") out.carried.push(c.id);
     else if (v2 === "unknown") out.unknown.push(c.id);
@@ -38082,9 +38342,21 @@ function createReviewRoutes({
         if (!had) retractOnConflict = rejection.description;
       }
       const feedbackCommentId = feedback && target.type === "page" && (status === "revised" || status === "rejected") ? `cmt_${nanoid3(10)}` : void 0;
+      const addFeedbackComment = (content) => store.addComment({
+        id: feedbackCommentId ?? `cmt_${nanoid3(10)}`,
+        artifactId,
+        content,
+        author: "human",
+        verdictFeedback: true
+      });
+      let pageFeedbackComment;
       try {
-        if (feedbackCommentId) await store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId });
-        else await store.updateArtifactStatus(artifactId, status, reason);
+        const transition = feedbackCommentId ? store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId }) : target.type === "page" && status === "approved" ? store.updateArtifactStatus(artifactId, status, reason, { automatic: autoReason === "auto_confidence" }) : store.updateArtifactStatus(artifactId, status, reason);
+        if (transition) await transition;
+        if (target.type === "page" && feedback) {
+          const comment = addFeedbackComment(feedback);
+          pageFeedbackComment = comment instanceof Promise ? await comment : comment;
+        }
       } catch (err) {
         if (target.type === "page" && err instanceof ParentSupersededError && err.successorId) {
           return stalePageResponse(err.successorId, err.successorVersion);
@@ -38096,13 +38368,7 @@ function createReviewRoutes({
       }
       await updateTaskStatus(artifactId, store);
       if (feedback) {
-        const comment = await store.addComment({
-          id: feedbackCommentId ?? `cmt_${nanoid3(10)}`,
-          artifactId,
-          content: feedback,
-          author: "human",
-          verdictFeedback: true
-        });
+        const comment = pageFeedbackComment ?? await addFeedbackComment(feedback);
         broadcast({ type: "comment_added", comment }, sid2);
       }
       try {
@@ -38195,47 +38461,6 @@ import path22 from "node:path";
 // src/mcp/tool-helpers.ts
 import { createHash as createHash5 } from "node:crypto";
 import { debuglog } from "node:util";
-
-// src/store/comment-resolution.ts
-function time3(value) {
-  if (!value) return void 0;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : void 0;
-}
-function effectiveHumanResolution(comments, artifacts) {
-  const revisionTimes = new Map(artifacts.map((artifact) => [artifact.id, artifact.createdAt]));
-  const replies = /* @__PURE__ */ new Map();
-  for (const comment of comments) {
-    if (!comment.parentCommentId) continue;
-    const children = replies.get(comment.parentCommentId);
-    if (children) children.push(comment);
-    else replies.set(comment.parentCommentId, [comment]);
-  }
-  return (comment) => {
-    const stamp = comment.humanResolvedAt;
-    if (!stamp) return stamp;
-    const resolvedAt = time3(stamp);
-    const rootAt = time3(comment.createdAt) ?? 0;
-    if (resolvedAt === void 0 || rootAt > resolvedAt) return void 0;
-    const addressed = comment.addressedIn;
-    if (addressed && Number.isInteger(addressed.version) && addressed.version > 0) {
-      const revisionAt = time3(addressed.at) ?? time3(revisionTimes.get(addressed.artifactId)) ?? rootAt;
-      if (revisionAt >= resolvedAt) return void 0;
-    }
-    const seen = /* @__PURE__ */ new Set([comment.id]);
-    const pending = [...replies.get(comment.id) ?? []];
-    while (pending.length) {
-      const reply = pending.pop();
-      if (seen.has(reply.id) || reply.sessionId !== comment.sessionId) continue;
-      seen.add(reply.id);
-      const replyAt = time3(reply.createdAt) ?? rootAt;
-      if (replyAt > resolvedAt || reply.author === "agent" && replyAt === resolvedAt) return void 0;
-      for (const nested of replies.get(reply.id) ?? []) pending.push(nested);
-    }
-    if (comment.answeredByCommentId && !seen.has(comment.answeredByCommentId) && rootAt >= resolvedAt) return void 0;
-    return stamp;
-  };
-}
 
 // src/mcp/tools/feedback-ownership.ts
 var LIVE_POLL_GRACE_MS = 60 * 1e3;
@@ -40450,24 +40675,6 @@ async function presentPage(ctx, args, opts = {}) {
   };
 }
 
-// src/daemon/page-successor.ts
-function findPageSuccessor(backing, artifacts) {
-  const rank = (a) => [isClosedArtifactStatus(a.status) ? 0 : 1, a.version ?? 0, Date.parse(a.createdAt ?? "") || 0];
-  const newer = (a, b) => {
-    const [x, y] = [rank(a), rank(b)];
-    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i];
-    return false;
-  };
-  let latest = backing;
-  const seen = /* @__PURE__ */ new Set([backing.id]);
-  while (true) {
-    const next = artifacts.reduce((best, a) => a.type === "page" && a.sessionId === backing.sessionId && a.parentId === latest.id && !seen.has(a.id) && (!best || newer(a, best)) ? a : best, void 0);
-    if (!next) return latest === backing ? void 0 : latest;
-    seen.add(next.id);
-    latest = next;
-  }
-}
-
 // src/daemon/standalone-page.ts
 var receiptSchema2 = external_exports.object({
   version: external_exports.literal(1),
@@ -41537,8 +41744,9 @@ var receiptSchema3 = external_exports.object({
   parentHistoryLength: external_exports.number().int().nonnegative().optional(),
   trace: PreflightTraceSchema.optional(),
   feedback: pageRevisionFeedbackProofSchema.optional(),
-  committed: external_exports.literal(true).optional()
-}).strict();
+  committed: external_exports.literal(true).optional(),
+  deferredCommentIds: pageRevisionFeedbackIdsSchema.optional()
+}).strict().refine((receipt) => !receipt.deferredCommentIds || receipt.committed && receipt.deferredCommentIds.every((id) => receipt.feedback?.commentIds.includes(id)));
 function revisionFingerprint({ artifactId, reason, html, ackCommentIds }) {
   return operationDigest({ artifactId, reason, html, ...ackCommentIds?.length ? { ackCommentIds } : {} });
 }
@@ -41559,7 +41767,8 @@ function requireNote(comment, sessionId, parentId, note) {
     throw new Error("Standalone revision note does not match its receipt.");
   }
 }
-function revisionReply(child, parentId, artifacts, feedback, replayed) {
+function revisionReply(child, parentId, artifacts, receipt, replayed) {
+  const { feedback, deferredCommentIds } = receipt;
   const latest = findPageSuccessor(child, artifacts);
   return {
     content: [{ type: "text", text: `Page ${parentId} was revised as ${child.id} (v${child.version}).` }],
@@ -41569,7 +41778,8 @@ function revisionReply(child, parentId, artifacts, feedback, replayed) {
       artifactId: child.id,
       version: child.version,
       status: child.status,
-      ...feedback ? { acknowledgedCommentIds: feedback.commentIds } : {},
+      ...feedback && { acknowledgedCommentIds: feedback.commentIds.filter((id) => !deferredCommentIds?.includes(id)) },
+      ...deferredCommentIds && { deferredCommentIds },
       ...feedback?.includesRuleOut ? { acknowledgementNote: "Acknowledgement leaves the rule-out status unchanged." } : {},
       ...replayed ? { replayed: true } : {},
       ...latest ? { currentArtifactId: latest.id, currentVersion: latest.version, currentStatus: latest.status } : {}
@@ -41611,7 +41821,7 @@ function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, inp
   }
   requireNote(note, sessionId, parentId, revisionNote(artifactId, input.reason));
   if (receipt.feedback) snapshot.verifyFeedback(parentId, receipt.feedback);
-  return revisionReply(child, parentId, snapshot.getArtifacts(), receipt.feedback, true);
+  return revisionReply(child, parentId, snapshot.getArtifacts(), receipt, true);
 }
 function revisionOperation(projectRoot2, store, operationId, broadcast) {
   const sessionId = store.getSessionId();
@@ -41733,7 +41943,10 @@ function revisionOperation(projectRoot2, store, operationId, broadcast) {
         const successors = rows.filter((row) => row.parentId === parentId);
         requireDurableVersion(rows.find((row) => row.id === parentId), successors.length === 1 ? successors[0] : void 0);
       }) : [];
-      save({ ...receipt, committed: true });
+      const settled = new Set(acknowledged.map((row) => row.id));
+      const deferred = feedback?.commentIds.filter((id) => !settled.has(id));
+      receipt = { ...receipt, committed: true, ...deferred?.length ? { deferredCommentIds: deferred } : {} };
+      save(receipt);
       broadcast({ type: "artifact_created", artifact: child });
       broadcast({ type: "artifact_updated", artifactId: parentId, status: "superseded" });
       broadcast({ type: "comment_added", comment });
@@ -41745,7 +41958,7 @@ function revisionOperation(projectRoot2, store, operationId, broadcast) {
       if (!diskTrace) throw new Error("Standalone revision is missing its durable preflight trace.");
       if (snapshot) return { content: [] };
     }
-    return revisionReply(child, parentId, store.getArtifacts(), feedback, replayed);
+    return revisionReply(child, parentId, store.getArtifacts(), receipt, replayed);
   }
   function reconcile(snapshot) {
     const receipt = read();
@@ -42107,6 +42320,15 @@ var StandaloneCloseout = class {
     if (marker) return { state: "ended", endedAt: marker.endedAt };
     return { state: this.entries.get(sessionId)?.close ? "closing" : "open" };
   }
+  /** Only a verifiably open standalone review can repair files during a read. */
+  readOptions(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) return;
+    try {
+      if (this.state(sessionId).state === "open") return;
+    } catch {
+    }
+    return { readOnly: true };
+  }
   /** Release in a finally block after the operation settles, even on abort. */
   admitWrite(sessionId) {
     if (this.state(sessionId).state !== "open") return;
@@ -42273,6 +42495,10 @@ function sessionDirExists(projectRoot2, sessionId) {
     return false;
   }
 }
+var END_REVIEW_RETRY_MESSAGES = /* @__PURE__ */ new Set([
+  "Standalone closeout timed out; retry End review.",
+  "Standalone writes are still settling; retry End review."
+]);
 function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authToken, getLiveDecisionSources, stanceExceptions, standaloneCloseout) {
   const getStore = typeof storeOrGetter === "function" ? storeOrGetter : () => storeOrGetter;
   const broadcast = broadcastFn;
@@ -42386,7 +42612,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   app.get("/api/state", async (c) => {
     const store = getStore(getSessionId(c));
     if (!store) return c.json(EMPTY_STATE);
-    return c.json(await store.getFullState());
+    return c.json(await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId())));
   });
   app.get("/api/requests", async (c) => {
     const store = getStore(getSessionId(c));
@@ -42614,6 +42840,164 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
       return c.json({ status: reopened ? "reopened" : "unchanged", commentId, comment: comment ?? null });
     });
   });
+  app.post("/api/comments/:commentId/reanchor", async (c) => {
+    const sid = getSessionId(c);
+    const store = getStore(sid);
+    if (!store) return c.json(NO_SESSION_RESPONSE, 409);
+    const commentId = c.req.param("commentId");
+    const existing = await store.getComment(commentId);
+    if (!existing) {
+      return c.json(
+        {
+          error: "comment_not_in_session",
+          code: ERROR_CODES.comment_not_in_session,
+          message: "This comment belongs to a different session than the one this tab is bound to."
+        },
+        404
+      );
+    }
+    const bodyVal = await readJsonValue(c);
+    if (!bodyVal.ok) return bodyVal.res;
+    const parsed = CommentReanchorBodySchema.safeParse(bodyVal.value);
+    if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
+    const { artifactId, htmlAnchor, expectedReanchors } = parsed.data;
+    const artifacts = await store.getArtifacts();
+    const comments = store instanceof FileStore ? store.getComments() : (await store.getFullState()).comments;
+    const refusal = reanchorRefusal(existing, effectiveHumanResolution(comments, artifacts)(existing));
+    if (refusal) {
+      return c.json(
+        {
+          error: "comment_not_reanchorable",
+          code: ERROR_CODES.comment_not_reanchorable,
+          reason: refusal,
+          message: `This comment can't be moved (${refusal.replace(/_/g, " ")}).`
+        },
+        409
+      );
+    }
+    const owner = artifacts.find((a) => a.id === existing.target.artifactId);
+    if (owner?.type === "page" && existing.intent !== "question") {
+      let answers = false;
+      try {
+        const asks = pageAsksFor(owner.id, coercePageContent(owner.content).html).filter((q) => q.id);
+        answers = asks.some((q) => commentAnswersAsk(q, existing, { artifactId: owner.id, version: owner.version }));
+      } catch {
+        answers = false;
+      }
+      if (answers) {
+        return c.json(
+          {
+            error: "comment_answers_page_ask",
+            code: ERROR_CODES.comment_answers_page_ask,
+            message: "This comment answers one of the page's asks; moving it would move the answer."
+          },
+          409
+        );
+      }
+    }
+    const page = artifacts.find((a) => a.id === artifactId);
+    if (!page) {
+      return c.json(
+        {
+          error: "artifact_not_in_session",
+          code: ERROR_CODES.artifact_not_in_session,
+          message: "This artifact belongs to a different session than the one this tab is bound to."
+        },
+        404
+      );
+    }
+    const byId = new Map(artifacts.map((a) => [a.id, a]));
+    let inChain = false;
+    const seen = /* @__PURE__ */ new Set();
+    for (let a = page; a && !seen.has(a.id); a = a.parentId ? byId.get(a.parentId) : void 0) {
+      seen.add(a.id);
+      if (a.type !== "page" || a.sessionId !== page.sessionId) break;
+      if (a.id === existing.target.artifactId) {
+        inChain = true;
+        break;
+      }
+    }
+    if (!inChain) {
+      return c.json(
+        {
+          error: "artifactId: not a version of this comment's page",
+          code: ERROR_CODES.validation_error,
+          issues: [{ path: "artifactId", message: "not a version of this comment's page" }]
+        },
+        400
+      );
+    }
+    if (htmlAnchor.version !== page.version) {
+      return c.json(
+        {
+          error: `htmlAnchor.version: must be ${page.version}, the version being re-anchored onto`,
+          code: ERROR_CODES.validation_error,
+          issues: [{ path: "htmlAnchor.version", message: `must be ${page.version}` }]
+        },
+        400
+      );
+    }
+    if (!store.reanchorComment) {
+      return c.json({ error: "re-anchoring unsupported by this store", code: ERROR_CODES.unsupported }, 409);
+    }
+    const reanchor = store.reanchorComment.bind(store);
+    return withReviewWrite(c, store, sid, async (sid2) => {
+      const result = await reanchor(commentId, { artifactId, htmlAnchor, expectedReanchors });
+      switch (result.status) {
+        case "not_found":
+          return c.json(
+            {
+              error: "comment_not_in_session",
+              code: ERROR_CODES.comment_not_in_session,
+              message: "This comment belongs to a different session than the one this tab is bound to."
+            },
+            404
+          );
+        case "artifact_not_found":
+          return c.json(
+            {
+              error: "artifact_not_in_session",
+              code: ERROR_CODES.artifact_not_in_session,
+              message: "This artifact belongs to a different session than the one this tab is bound to."
+            },
+            404
+          );
+        case "stale":
+          return c.json(
+            {
+              error: "page_version_stale",
+              code: ERROR_CODES.page_version_stale,
+              successor: result.successor,
+              message: `This page has a newer version (v${result.successor.version}). Pick the spot again on it.`
+            },
+            409
+          );
+        case "conflict":
+          return c.json(
+            {
+              error: "comment_reanchor_conflict",
+              code: ERROR_CODES.comment_reanchor_conflict,
+              comment: result.comment,
+              message: "This comment was moved in another tab. Its current spot is shown."
+            },
+            409
+          );
+        case "not_reanchorable":
+          return c.json(
+            {
+              error: "comment_not_reanchorable",
+              code: ERROR_CODES.comment_not_reanchorable,
+              reason: result.reason,
+              message: `This comment can't be moved (${result.reason.replace(/_/g, " ")}).`
+            },
+            409
+          );
+        case "reanchored":
+          broadcast({ type: "comment_updated", comment: result.comment }, sid2);
+          return c.json({ status: "reanchored", commentId, requeued: result.requeued, comment: result.comment });
+      }
+    });
+  });
   app.post("/api/comments/:commentId/suggestion", async (c) => {
     const sid = getSessionId(c);
     const store = getStore(sid);
@@ -42804,7 +43188,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!store) return c.json({ trace: null });
     const artifactId = c.req.param("artifactId");
     if (!store.getPreflightTrace) return c.json({ trace: null });
-    const trace = await store.getPreflightTrace(artifactId);
+    const trace = await store.getPreflightTrace(artifactId, standaloneCloseout?.readOptions(store.getSessionId()));
     return c.json({ trace: trace ?? null });
   });
   app.get("/api/philosophy", async (c) => {
@@ -43168,7 +43552,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const store = getStore(getSessionId(c));
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const format = c.req.query("format") ?? "full";
-    const state = await store.getFullState();
+    const state = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
     const markdown = formatSessionMarkdown(state, format);
     return c.text(markdown, 200, { "Content-Type": "text/markdown; charset=utf-8" });
   });
@@ -43177,11 +43561,13 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const includeCodeParam = c.req.query("includeCode");
     const includeCode = includeCodeParam !== "0" && includeCodeParam !== "false";
-    const state = await store.getFullState();
+    const sessionId = store.getSessionId();
+    const state = await store.getFullState(standaloneCloseout?.readOptions(sessionId));
     const generatedAt = (/* @__PURE__ */ new Date()).toISOString();
     const secretMatches = scanExportForSecrets(state);
     const html = await assembleSessionHtml(state, {
-      store,
+      // End can commit between the state read and the per-artifact trace reads.
+      store: { getPreflightTrace: (id) => store.getPreflightTrace?.(id, standaloneCloseout?.readOptions(sessionId)) },
       includeCode,
       projectRoot: projectRoot2 ?? void 0,
       version: SERVER_VERSION,
@@ -43207,46 +43593,49 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!bodyVal.ok) return bodyVal.res;
     const parsed = PreferenceBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    if (parsed.data.autonomyLevel) {
-      await store.setAutonomyLevel(parsed.data.autonomyLevel);
-      broadcast({ type: "preference_changed", autonomyLevel: parsed.data.autonomyLevel }, sid);
-    }
-    if (parsed.data.detailDensity) {
-      await store.setDetailDensity(parsed.data.detailDensity);
-      broadcast({ type: "preference_changed", detailDensity: parsed.data.detailDensity }, sid);
-    }
-    if (parsed.data.persona && store.setPersona) {
-      await store.setPersona(parsed.data.persona);
-      broadcast({ type: "preference_changed", persona: parsed.data.persona }, sid);
-    }
-    if (parsed.data.globalLedgerPublish !== void 0) {
-      if (sid?.startsWith("demo_")) {
-        return c.json(
-          {
-            error: "publish_toggle_unsupported",
-            code: ERROR_CODES.publish_toggle_unsupported,
-            message: "This is a demo session \u2014 it never writes to your real project or your cross-project ledger. Open a real session to turn cross-project memory on."
-          },
-          409
+    const applyPreferences = async () => {
+      if (parsed.data.autonomyLevel) {
+        await store.setAutonomyLevel(parsed.data.autonomyLevel);
+        broadcast({ type: "preference_changed", autonomyLevel: parsed.data.autonomyLevel }, sid);
+      }
+      if (parsed.data.detailDensity) {
+        await store.setDetailDensity(parsed.data.detailDensity);
+        broadcast({ type: "preference_changed", detailDensity: parsed.data.detailDensity }, sid);
+      }
+      if (parsed.data.persona && store.setPersona) {
+        await store.setPersona(parsed.data.persona);
+        broadcast({ type: "preference_changed", persona: parsed.data.persona }, sid);
+      }
+      if (parsed.data.globalLedgerPublish !== void 0) {
+        if (sid?.startsWith("demo_")) {
+          return c.json(
+            {
+              error: "publish_toggle_unsupported",
+              code: ERROR_CODES.publish_toggle_unsupported,
+              message: "This is a demo session \u2014 it never writes to your real project or your cross-project ledger. Open a real session to turn cross-project memory on."
+            },
+            409
+          );
+        }
+        if (!store.setGlobalLedgerPublish) {
+          return c.json(
+            {
+              error: "publish_toggle_unsupported",
+              code: ERROR_CODES.publish_toggle_unsupported,
+              message: "This session's store has no project preferences file to write."
+            },
+            409
+          );
+        }
+        await store.setGlobalLedgerPublish(parsed.data.globalLedgerPublish);
+        broadcast(
+          { type: "preference_changed", globalLedgerPublish: parsed.data.globalLedgerPublish },
+          sid
         );
       }
-      if (!store.setGlobalLedgerPublish) {
-        return c.json(
-          {
-            error: "publish_toggle_unsupported",
-            code: ERROR_CODES.publish_toggle_unsupported,
-            message: "This session's store has no project preferences file to write."
-          },
-          409
-        );
-      }
-      await store.setGlobalLedgerPublish(parsed.data.globalLedgerPublish);
-      broadcast(
-        { type: "preference_changed", globalLedgerPublish: parsed.data.globalLedgerPublish },
-        sid
-      );
-    }
-    return c.json({ status: "updated" });
+      return c.json({ status: "updated" });
+    };
+    return parsed.data.persona && store.setPersona ? withReviewWrite(c, store, sid, applyPreferences) : applyPreferences();
   });
   app.get("/api/files", (c) => {
     if (authToken) {
@@ -43422,6 +43811,39 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
       const annotation = s.addAnnotation({ targetEventId, note, tags });
       return c.json({ annotation });
     });
+  });
+  app.post("/api/sessions/:sessionId/end-review", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+      return c.json({ error: "Invalid session ID", code: ERROR_CODES.validation_error }, 400);
+    }
+    if (!standaloneCloseout || !projectRoot2 || !isStandaloneSessionForProject(sessionId, projectRoot2)) {
+      return c.json({
+        error: "Only a standalone review of this project can be ended. Agent and demo sessions end when their agent exits.",
+        code: ERROR_CODES.session_not_standalone
+      }, 409);
+    }
+    const missing = missingStandaloneSession(c, projectRoot2, sessionId);
+    if (missing) return missing;
+    const state = standaloneCloseout.state(sessionId);
+    if (state.state === "ended") return c.json({ sessionId, endedAt: state.endedAt });
+    if (state.state !== "closing" && getStore(sessionId)?.getSessionId() !== sessionId) {
+      return c.json({
+        error: "This standalone review is not loaded. Resume it from its project before ending it.",
+        code: ERROR_CODES.session_not_registered
+      }, 409);
+    }
+    try {
+      const marker = await standaloneCloseout.end(sessionId);
+      log2(`[end-review] ${sessionId} ended at ${marker.endedAt}`);
+      return c.json({ sessionId, endedAt: marker.endedAt });
+    } catch (error51) {
+      if (error51 instanceof StandaloneCloseoutError || isFileLockError(error51) || isSessionReviewConflictError(error51)) throw error51;
+      const detail = error51 instanceof Error ? error51.message : String(error51);
+      log2(`[end-review] ${sessionId} did not end: ${detail}`);
+      const message = END_REVIEW_RETRY_MESSAGES.has(detail) ? detail : "End review could not finish. The review is still open: retry End review, or check the daemon log.";
+      return c.json({ error: message, code: ERROR_CODES.session_end_failed }, 503);
+    }
   });
   app.post("/api/prompts", async (c) => {
     if (!projectRoot2) return c.json({ error: "No project root" }, 500);
@@ -43729,6 +44151,26 @@ function noteFeedback(comment, humanResolvedAt) {
     ...humanResolvedAt ? { humanResolvedAt } : {}
   };
 }
+function isPendingPageComment(comment, sessionId, artifactId) {
+  return comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && effectivePageAnchor(comment).artifactId === artifactId;
+}
+function latestPageVerdict(page) {
+  return page.statusHistory?.slice().reverse().find((entry) => entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" || entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete");
+}
+function boundVerdictComment(store, artifactId, commentId) {
+  if (!commentId) return;
+  const matches = store.getComments().filter((comment2) => comment2.id === commentId);
+  const comment = matches.length === 1 ? matches[0] : void 0;
+  if (comment?.verdictFeedback === true && comment.sessionId === store.getSessionId() && comment.target.artifactId === artifactId && comment.author === "human" && !comment.target.htmlAnchor && (comment.intent === void 0 || comment.intent === "comment") && !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) return comment;
+}
+function hasPageFeedback(store, artifactId) {
+  const sessionId = store.getSessionId();
+  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  if (!page) return false;
+  const entry = latestPageVerdict(page);
+  if (entry && !("automatic" in entry && entry.automatic === true) && "reason" in entry && (entry.status === "approved" && entry.reason === "ui_approve_button" && "automatic" in entry && entry.automatic === false || entry.status === "revised" && entry.reason === "ui_revise_button" || entry.status === "rejected" && entry.reason === "ui_reject_button") && (!entry.feedbackCommentId || boundVerdictComment(store, artifactId, entry.feedbackCommentId))) return true;
+  return store.getComments().some((comment) => isPendingPageComment(comment, sessionId, artifactId));
+}
 function bytes(value) {
   return Buffer.byteLength(JSON.stringify(value));
 }
@@ -43748,26 +44190,21 @@ function fitVerdictReason(result, verdict, reason) {
   verdict.reason = reason.slice(0, wholeEnd(low));
   if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.reason;
 }
-function readPageFeedback(store, artifactId) {
+function readPageFeedback(store, artifactId, wait) {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
   const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
   if (!page) return void 0;
   const successor = findPageSuccessor(page, artifacts);
-  const event = page.statusHistory?.slice().reverse().find((entry) => entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" || entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete");
-  const verdict = event?.status === "revised" || event?.status === "rejected" ? { status: event.status, at: event.at } : void 0;
-  let reasonComment;
-  if (verdict && event?.feedbackCommentId) {
-    const matches = store.getComments().filter((comment2) => comment2.id === event.feedbackCommentId);
-    const comment = matches.length === 1 ? matches[0] : void 0;
-    if (comment?.verdictFeedback === true && comment.sessionId === sessionId && comment.target.artifactId === artifactId && comment.author === "human" && !comment.target.htmlAnchor && (comment.intent === void 0 || comment.intent === "comment") && !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) {
-      reasonComment = comment;
-    }
-  }
-  const pending = store.getCommentsForArtifact(artifactId).filter((comment) => comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && comment.id !== reasonComment?.id);
-  const effectiveResolution = effectiveHumanResolution(store.getComments(), artifacts);
+  const event = latestPageVerdict(page);
+  const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
+  const complete = !wait || !event?.feedbackCommentId || !!reasonComment;
+  const verdict = complete && event && !("automatic" in event && event.automatic === true) && (wait && event.status === "approved" && "automatic" in event && event.automatic === false || event.status === "revised" || event.status === "rejected") ? { status: event.status, at: event.at } : void 0;
+  const comments = store.getComments();
+  const pending = comments.filter((comment) => isPendingPageComment(comment, sessionId, artifactId) && comment.id !== reasonComment?.id);
+  const effectiveResolution = effectiveHumanResolution(comments, artifacts);
   pending.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
-  const anchoredCount = pending.filter((comment) => comment.target.htmlAnchor).length;
+  const anchoredCount = pending.filter((comment) => effectivePageAnchor(comment).htmlAnchor).length;
   const result = {
     sessionId,
     artifact: pageMetadata(page),
@@ -43776,7 +44213,8 @@ function readPageFeedback(store, artifactId) {
     notes: [],
     omittedNotes: pending.length - anchoredCount,
     comments: [],
-    omittedComments: anchoredCount
+    omittedComments: anchoredCount,
+    ...wait
   };
   if (bytes(result) > MAX_RESPONSE_BYTES) return "metadata_too_large";
   if (verdict && reasonComment) {
@@ -43790,13 +44228,15 @@ function readPageFeedback(store, artifactId) {
   for (const comment of pending) {
     if (items === MAX_COMMENTS) break;
     if (comment.content.length > MAX_RESPONSE_BYTES - responseBytes) continue;
-    const anchor = comment.target.htmlAnchor;
+    const anchor = effectivePageAnchor(comment).htmlAnchor;
     const feedback = noteFeedback(comment, effectiveResolution(comment));
-    const lane = anchor ? result.comments : result.notes;
-    const item = anchor ? { ...feedback, htmlAnchor: anchor } : feedback;
+    const from = anchor ? reanchoredFrom(comment, artifacts) : void 0;
+    const anchored = anchor && { ...feedback, htmlAnchor: anchor, ...from && { reanchoredFrom: from } };
+    const lane = anchored ? result.comments : result.notes;
+    const item = anchored || feedback;
     const added = bytes(item) + (lane.length ? 1 : 0);
     if (responseBytes + added > MAX_RESPONSE_BYTES) continue;
-    if (anchor) result.comments.push({ ...feedback, htmlAnchor: anchor });
+    if (anchored) result.comments.push(anchored);
     else result.notes.push(feedback);
     items++;
     responseBytes += added;
@@ -43804,6 +44244,60 @@ function readPageFeedback(store, artifactId) {
   result.omittedNotes -= result.notes.length;
   result.omittedComments -= result.comments.length;
   return result;
+}
+
+// src/daemon/page-feedback-wait.ts
+var MAX_PAGE_FEEDBACK_WAIT_MS = 3e4;
+var PAGE_FEEDBACK_DISCONNECT_GRACE_MS = 5e3;
+async function waitForPageFeedback({ store, artifactId, deadline, signal, presence, isEnded, onWait }) {
+  const sessionId = store.getSessionId();
+  let companionSeen = presence?.snapshot(sessionId).connected ?? false;
+  let disconnectedAt;
+  let wake;
+  let startedWaiting = false;
+  const observePresence = () => {
+    const current = presence?.snapshot(sessionId);
+    if (current?.connected) {
+      companionSeen = true;
+      if (disconnectedAt === void 0 || performance.now() < disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS) {
+        disconnectedAt = void 0;
+      }
+    } else if (companionSeen && disconnectedAt === void 0) {
+      disconnectedAt = current?.disconnectedAt ?? performance.now();
+    }
+    wake?.abort();
+  };
+  const unsubscribe = presence?.subscribe(sessionId, observePresence);
+  const cancel = () => wake?.abort();
+  signal.addEventListener("abort", cancel);
+  try {
+    while (!signal.aborted) {
+      if (isEnded()) return { kind: "ended", companionSeen };
+      const now = performance.now();
+      const available = hasPageFeedback(store, artifactId);
+      const lossDeadline = disconnectedAt === void 0 ? void 0 : disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS;
+      const waitStatus = available ? "feedback_available" : now >= deadline && (lossDeadline === void 0 || deadline <= lossDeadline) ? "timed_out" : lossDeadline !== void 0 && now >= lossDeadline ? "companion_disconnected" : void 0;
+      const result = readPageFeedback(store, artifactId, {
+        waitStatus: waitStatus ?? "companion_disconnected",
+        companionSeen
+      });
+      if (!result || result === "metadata_too_large") return { kind: "read", result };
+      if (waitStatus) return { kind: "read", result };
+      if (!startedWaiting) {
+        onWait?.();
+        startedWaiting = true;
+      }
+      wake = new AbortController();
+      const until = disconnectedAt === void 0 ? deadline : Math.min(deadline, disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS);
+      await store.waitForFeedback(Math.max(1, Math.ceil(until - performance.now())), wake.signal, "review_end");
+      wake = void 0;
+    }
+    return { kind: "aborted" };
+  } finally {
+    wake?.abort();
+    unsubscribe?.();
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 // src/mcp/tools/decision-feedback.ts
@@ -43860,7 +44354,8 @@ var ReadStandaloneDecisionBody = external_exports.object({
 }).strict();
 var ReadStandalonePageFeedbackBody = external_exports.object({
   expectedProjectRoot: external_exports.string().min(1),
-  artifactId: external_exports.string().min(1)
+  artifactId: external_exports.string().min(1),
+  waitMs: external_exports.number().int().min(1).max(MAX_PAGE_FEEDBACK_WAIT_MS).optional()
 }).strict();
 var RetirementBody = external_exports.object({
   artifactId: external_exports.string().min(1),
@@ -44063,7 +44558,7 @@ function createActiveSessionRoutes(sessions, sessionMeta, daemonHash, activeSess
   });
   return app;
 }
-function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, logFn, daemonProjectRoot, authToken, activeSessions, stanceExceptions, refreshCompanionLink, onSessionLifecycle, standaloneCloseout) {
+function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, logFn, daemonProjectRoot, authToken, activeSessions, stanceExceptions, refreshCompanionLink, onSessionLifecycle, standaloneCloseout, pageFeedbackPresence) {
   const log2 = logFn ?? (() => {
   });
   const app = new Hono2();
@@ -44116,7 +44611,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (c.res.status >= 400 || handledStandaloneActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page)$/.test(c.req.path)) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
-    const store = c.req.method === "GET" || c.req.method === "HEAD" ? sessions.get(sid) : void 0;
+    const store = sessions.get(sid);
     if (store) {
       try {
         const review = standaloneStateForStore(store);
@@ -44165,7 +44660,9 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     }
   }
   function withSessionWrite(c, store, run) {
-    const sessionId = store.getSessionId();
+    return withSessionIdWrite(c, store.getSessionId(), run);
+  }
+  function withSessionIdWrite(c, sessionId, run) {
     if (!standaloneCloseout || !daemonProjectRoot || !isStandaloneSessionForProject(sessionId, daemonProjectRoot)) return run();
     return withStandaloneWrite(c, sessionId, run);
   }
@@ -44450,30 +44947,48 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       return c.body(null, 408);
     });
     app.post("/api/internal/sessions/:sessionId/read-page-feedback", async (c) => {
+      const signal = c.req.raw.signal;
       const parsed = await parseJsonBody(c, ReadStandalonePageFeedbackBody);
       if (!parsed.ok) return parsed.res;
-      const { expectedProjectRoot, artifactId } = parsed.data;
+      const { expectedProjectRoot, artifactId, waitMs } = parsed.data;
+      const deadline = performance.now() + (waitMs ?? 0);
       const sessionId = c.req.param("sessionId");
       const invalid = verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot);
       if (invalid) return invalid;
-      const ended = endedSnapshot2(c, sessionId);
-      if (ended && "response" in ended) return ended.response;
-      let source;
-      if (ended) {
-        source = ended.view;
-      } else {
-        const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
-        if (!lookup.ok) return lookup.response;
-        source = lookup.store;
+      const render = (result2) => {
+        if (!result2) return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+        if (result2 === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
+        return c.json(result2);
+      };
+      const readEnded = (companionSeen) => {
+        const ended = endedSnapshot2(c, sessionId);
+        if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
+        if ("response" in ended) return ended.response;
+        return render(readPageFeedback(ended.view, artifactId, waitMs === void 0 ? void 0 : { waitStatus: "session_ended", companionSeen }));
+      };
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
       }
-      const result = readPageFeedback(source, artifactId);
-      if (!result) {
-        return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+      const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
+      if (!lookup.ok) return lookup.response;
+      if (waitMs === void 0) return render(readPageFeedback(lookup.store, artifactId));
+      const result = await waitForPageFeedback({
+        store: lookup.store,
+        artifactId,
+        deadline,
+        signal,
+        presence: pageFeedbackPresence,
+        isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
+        onWait: () => {
+          refreshCompanionLink();
+        }
+      });
+      if (result.kind === "aborted") return c.body(null, 408);
+      if (result.kind === "ended") return readEnded(result.companionSeen);
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
       }
-      if (result === "metadata_too_large") {
-        return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
-      }
-      return c.json(result);
+      return render(result.result);
     });
   }
   app.post("/api/internal/sessions/:sessionId/register", async (c) => {
@@ -44536,32 +45051,38 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { title } = parsed.body;
-    const meta3 = sessionMeta.get(sessionId);
-    if (meta3) meta3.title = title;
-    broadcast(sessionId, { type: "session_renamed", sessionId, title });
-    return c.json({ status: "renamed" });
+    return withSessionIdWrite(c, sessionId, () => {
+      const meta3 = sessionMeta.get(sessionId);
+      if (meta3) meta3.title = title;
+      broadcast(sessionId, { type: "session_renamed", sessionId, title });
+      return c.json({ status: "renamed" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/unregister", async (c) => {
     const sessionId = c.req.param("sessionId");
-    const store = sessions.get(sessionId);
-    if (store) store.forceFlush();
-    const stillLive = stanceExceptions ? stanceExceptions.unregister(sessionId, c.req.header(REGISTRATION_HEADER)) : false;
-    if (!stillLive) {
-      activeSessions?.delete(sessionId);
-      try {
-        onSessionLifecycle?.(sessionId, "unregistered");
-      } catch {
+    return withSessionIdWrite(c, sessionId, () => {
+      const store = sessions.get(sessionId);
+      if (store) store.forceFlush();
+      const stillLive = stanceExceptions ? stanceExceptions.unregister(sessionId, c.req.header(REGISTRATION_HEADER)) : false;
+      if (!stillLive) {
+        activeSessions?.delete(sessionId);
+        try {
+          onSessionLifecycle?.(sessionId, "unregistered");
+        } catch {
+        }
       }
-    }
-    return c.json({ status: "unregistered" });
+      return c.json({ status: "unregistered" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/recovered", async (c) => {
     const sessionId = c.req.param("sessionId");
     const r = requireStore(c, sessionId);
     if (!r.ok) return r.response;
-    log2(`[recovered] sid=${sessionId} \u2014 wrapper auto-re-registered after a 404`);
-    broadcast(sessionId, { type: "daemon_resumed", sessionId });
-    return c.json({ status: "broadcast" });
+    return withSessionWrite(c, r.store, () => {
+      log2(`[recovered] sid=${sessionId} \u2014 wrapper auto-re-registered after a 404`);
+      broadcast(sessionId, { type: "daemon_resumed", sessionId });
+      return c.json({ status: "broadcast" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/artifacts", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -44797,41 +45318,45 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, PostedReviewBody);
     if (!parsed.ok) return parsed.res;
-    r.store.recordPostedReview(parsed.data);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPostedReview(parsed.data);
+      return c.json({ status: "recorded" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/review-post-operations", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, ReviewPostOperationBody);
     if (!parsed.ok) return parsed.res;
-    const body = parsed.data;
-    const journal = r.store.reviewPosts;
-    try {
-      switch (body.action) {
-        case "reserve":
-          return c.json(journal.reserve(body.identity, body.repost));
-        case "sending":
-          journal.markSending(body.lease, body.identity);
-          break;
-        case "failed":
-          journal.failBeforeSending(body.lease);
-          break;
-        case "unsent":
-          journal.releaseUnsent(body.lease);
-          break;
-        case "unknown":
-          journal.markUnknown(body.lease);
-          break;
-        case "succeeded":
-          journal.succeed(body.lease, body.result);
-          break;
+    return withSessionWrite(c, r.store, () => {
+      const body = parsed.data;
+      const journal = r.store.reviewPosts;
+      try {
+        switch (body.action) {
+          case "reserve":
+            return c.json(journal.reserve(body.identity, body.repost));
+          case "sending":
+            journal.markSending(body.lease, body.identity);
+            break;
+          case "failed":
+            journal.failBeforeSending(body.lease);
+            break;
+          case "unsent":
+            journal.releaseUnsent(body.lease);
+            break;
+          case "unknown":
+            journal.markUnknown(body.lease);
+            break;
+          case "succeeded":
+            journal.succeed(body.lease, body.result);
+            break;
+        }
+        return c.json({ status: "recorded" });
+      } catch (err) {
+        if (!(err instanceof ReviewPostJournalError)) throw err;
+        return c.json({ error: err.message, code: ERROR_CODES.review_post_conflict, reason: err.reason }, 409);
       }
-      return c.json({ status: "recorded" });
-    } catch (err) {
-      if (!(err instanceof ReviewPostJournalError)) throw err;
-      return c.json({ error: err.message, code: ERROR_CODES.review_post_conflict, reason: err.reason }, 409);
-    }
+    });
   });
   app.post("/api/internal/sessions/:sessionId/comments", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -44872,7 +45397,9 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const snapshots = external_exports.array(external_exports.object({
       id: external_exports.string(),
       resolvedAt: external_exports.string().nullable().optional(),
-      token: external_exports.string().uuid().optional()
+      token: external_exports.string().uuid().optional(),
+      // #727 — the delivered re-anchor count (absent = 0).
+      reanchors: external_exports.number().int().nonnegative().optional()
     })).optional().safeParse(delivered);
     if (!snapshots.success) {
       return c.json({ error: "Invalid delivered comment resolution state", code: ERROR_CODES.validation_error }, 400);
@@ -44946,25 +45473,27 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
     const body = await c.req.json().catch(() => null);
-    if (daemonProjectRoot && body?.kind === "preflight_block") {
-      try {
-        recordMetricEvent(daemonProjectRoot, {
-          kind: "preflight_block",
-          source: body.source === "team" ? "team" : "session"
-        });
-      } catch {
+    return withSessionWrite(c, r.store, () => {
+      if (daemonProjectRoot && body?.kind === "preflight_block") {
+        try {
+          recordMetricEvent(daemonProjectRoot, {
+            kind: "preflight_block",
+            source: body.source === "team" ? "team" : "session"
+          });
+        } catch {
+        }
       }
-    }
-    if (daemonProjectRoot && body?.kind === "preflight_near_miss") {
-      try {
-        recordMetricEvent(daemonProjectRoot, {
-          kind: "preflight_near_miss",
-          source: body.source === "team" ? "team" : "session"
-        });
-      } catch {
+      if (daemonProjectRoot && body?.kind === "preflight_near_miss") {
+        try {
+          recordMetricEvent(daemonProjectRoot, {
+            kind: "preflight_near_miss",
+            source: body.source === "team" ? "team" : "session"
+          });
+        } catch {
+        }
       }
-    }
-    return c.json({ ok: true });
+      return c.json({ ok: true });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/preflight-block", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -44974,8 +45503,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (!body || body.type !== "preflight_blocked") {
       return c.json({ ok: false, reason: "not_a_preflight_block" }, 400);
     }
-    broadcast(sessionId, stanceExceptions ? stanceExceptions.prepareBlockEvent(sessionId, c.req.header(REGISTRATION_HEADER), body) : body);
-    return c.json({ ok: true });
+    return withSessionWrite(c, r.store, () => {
+      broadcast(sessionId, stanceExceptions ? stanceExceptions.prepareBlockEvent(sessionId, c.req.header(REGISTRATION_HEADER), body) : body);
+      return c.json({ ok: true });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/stance-exceptions", (c) => {
     const sessionId = c.req.param("sessionId");
@@ -45125,8 +45656,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { artifactId } = parsed.body;
-    r.store.recordPlanReview(artifactId);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPlanReview(artifactId);
+      return c.json({ status: "recorded" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/plan-reviews/:artifactId/resolve", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45134,8 +45667,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { verdict, feedback } = parsed.body;
-    r.store.resolvePlanReview(c.req.param("artifactId"), verdict, feedback);
-    return c.json({ status: "resolved" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.resolvePlanReview(c.req.param("artifactId"), verdict, feedback);
+      return c.json({ status: "resolved" });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/plan-reviews/pending", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45159,7 +45694,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   app.get("/api/internal/sessions/:sessionId/state", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getFullState());
+    return c.json(r.store.getFullState(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
   app.get("/api/internal/sessions/:sessionId/review-post-state", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45174,13 +45709,15 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   app.post("/api/internal/sessions/:sessionId/flush", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    r.store.forceFlush();
-    return c.json({ status: "flushed" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.forceFlush();
+      return c.json({ status: "flushed" });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/memory", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getSessionMemory());
+    return c.json(r.store.getSessionMemory(standaloneCloseout?.readOptions(r.store.getSessionId())));
   });
   app.post("/api/internal/sessions/:sessionId/memory/rejected", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45192,14 +45729,16 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       const message = err instanceof external_exports.ZodError ? err.issues[0]?.message ?? "invalid body" : "invalid JSON";
       return c.json({ error: message, code: ERROR_CODES.validation_error }, 400);
     }
-    r.store.recordRejectedApproach(parsed);
-    if (daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
-      try {
-        recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
-      } catch {
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordRejectedApproach(parsed);
+      if (daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
+        try {
+          recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
+        } catch {
+        }
       }
-    }
-    return c.json({ status: "recorded" });
+      return c.json({ status: "recorded" });
+    });
   });
   app.post("/api/internal/sessions/:sessionId/memory/stance", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -45211,14 +45750,16 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       const message = err instanceof external_exports.ZodError ? err.issues[0]?.message ?? "invalid body" : "invalid JSON";
       return c.json({ error: message, code: ERROR_CODES.validation_error }, 400);
     }
-    const result = r.store.addStance(parsed);
-    if ((result.status === "recorded" || result.status === "reason_added" || result.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
-      try {
-        recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
-      } catch {
+    return withSessionWrite(c, r.store, () => {
+      const result = r.store.addStance(parsed);
+      if ((result.status === "recorded" || result.status === "reason_added" || result.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
+        try {
+          recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
+        } catch {
+        }
       }
-    }
-    return c.json(result);
+      return c.json(result);
+    });
   });
   app.post("/api/internal/sessions/:sessionId/decisions/:decisionId/ledger", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -45280,7 +45821,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   app.get("/api/internal/sessions/:sessionId/memory/global-publish", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const enabled = r.store.getGlobalLedgerPublish?.() ?? false;
+    const enabled = r.store.getGlobalLedgerPublish?.(standaloneCloseout?.readOptions(r.store.getSessionId())) ?? false;
     return c.json({ enabled });
   });
   app.post("/api/internal/sessions/:sessionId/preflight-traces/:artifactId", async (c) => {
@@ -45289,13 +45830,15 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
     const { trace } = parsed.body;
-    r.store.recordPreflightTrace?.(c.req.param("artifactId"), trace);
-    return c.json({ status: "recorded" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.recordPreflightTrace?.(c.req.param("artifactId"), trace);
+      return c.json({ status: "recorded" });
+    });
   });
   app.get("/api/internal/sessions/:sessionId/preflight-traces/:artifactId", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId")) ?? null;
+    const trace = r.store.getPreflightTrace?.(c.req.param("artifactId"), standaloneCloseout?.readOptions(r.store.getSessionId())) ?? null;
     return c.json({ trace });
   });
   app.get("/api/internal/sessions/:sessionId/guardrails", async (c) => {
@@ -45346,8 +45889,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (!r.ok) return r.response;
     const parsed = await parseJsonBody(c, PersonaPostBody);
     if (!parsed.ok) return parsed.res;
-    r.store.setPersona?.(parsed.data.persona);
-    return c.json({ status: "updated" });
+    return withSessionWrite(c, r.store, () => {
+      r.store.setPersona?.(parsed.data.persona);
+      return c.json({ status: "updated" });
+    });
   });
   app.get("/api/internal/sessions", (c) => {
     const list2 = Array.from(sessions.entries()).flatMap(([id, store]) => {
@@ -45369,6 +45914,65 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   });
   return app;
 }
+
+// src/daemon/companion-presence.ts
+import { randomBytes as randomBytes4 } from "node:crypto";
+var CompanionPresence = class {
+  constructor(now = () => performance.now()) {
+    this.now = now;
+  }
+  now;
+  connections = /* @__PURE__ */ new Map();
+  sessions = /* @__PURE__ */ new Map();
+  listeners = /* @__PURE__ */ new Map();
+  offer(sessionId, isOpen) {
+    const nonce = randomBytes4(24).toString("hex");
+    this.connections.set(nonce, { sessionId, hydrated: false, isOpen });
+    return nonce;
+  }
+  acknowledge(sessionId, nonce) {
+    const connection = this.connections.get(nonce);
+    if (!connection || connection.sessionId !== sessionId || !connection.isOpen()) return false;
+    if (connection.hydrated) return true;
+    connection.hydrated = true;
+    this.sessions.set(sessionId, { companionSeen: true });
+    this.notify(sessionId);
+    return true;
+  }
+  close(nonce) {
+    const connection = this.connections.get(nonce);
+    if (!connection) return;
+    this.connections.delete(nonce);
+    if (!connection.hydrated) return;
+    if (!this.connected(connection.sessionId)) {
+      this.sessions.set(connection.sessionId, { companionSeen: true, disconnectedAt: this.now() });
+      this.notify(connection.sessionId);
+    }
+  }
+  snapshot(sessionId) {
+    const state = this.sessions.get(sessionId);
+    return {
+      companionSeen: state?.companionSeen ?? false,
+      connected: this.connected(sessionId),
+      ...state?.disconnectedAt !== void 0 ? { disconnectedAt: state.disconnectedAt } : {}
+    };
+  }
+  subscribe(sessionId, listener) {
+    let set2 = this.listeners.get(sessionId);
+    if (!set2) this.listeners.set(sessionId, set2 = /* @__PURE__ */ new Set());
+    set2.add(listener);
+    return () => {
+      set2.delete(listener);
+      if (set2.size === 0) this.listeners.delete(sessionId);
+    };
+  }
+  connected(sessionId) {
+    return [...this.connections.values()].some((entry) => entry.sessionId === sessionId && entry.hydrated);
+  }
+  notify(sessionId) {
+    for (const listener of this.listeners.get(sessionId) ?? []) listener();
+  }
+};
 
 // src/demo-script.ts
 var DEFAULT_REJECTION_CONCEPT = "global mutable state for config";
@@ -46457,7 +47061,7 @@ function createDaemon(deps) {
   let boundPort = 0;
   const dpDir2 = path36.join(projectRoot2, ".deeppairing");
   const daemonInfoFile = path36.join(dpDir2, "daemon.json");
-  const instanceId = randomBytes4(12).toString("hex");
+  const instanceId = randomBytes5(12).toString("hex");
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
   const activeSessions = /* @__PURE__ */ new Set();
@@ -46571,7 +47175,7 @@ function createDaemon(deps) {
   const globalClients = /* @__PURE__ */ new Set();
   const demoReplayEvents = /* @__PURE__ */ new Map();
   const sessionRevisions = /* @__PURE__ */ new Map();
-  const revisionEpoch = randomBytes4(6).toString("hex");
+  const revisionEpoch = randomBytes5(6).toString("hex");
   function broadcast(sessionId, event) {
     let outgoing = event;
     if (PAGE_WATCH_SYNC_EVENTS.has(event?.type)) schedulePageWatchSync(sessionId);
@@ -46686,6 +47290,21 @@ function createDaemon(deps) {
     origin: (origin) => corsAllowedOrigin(origin)
   }));
   applyTopLevelGuards(app, { maxBodyBytes: 64 * 1024 });
+  const companionPresence = new CompanionPresence();
+  app.post("/api/companion-presence/:sessionId/hydrated", async (c) => {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
+      return c.json({ error: "Authorization required" }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch" }, 403);
+    }
+    const sessionId = c.req.param("sessionId");
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.nonce !== "string" || !companionPresence.acknowledge(sessionId, body.nonce)) {
+      return c.json({ error: "Snapshot connection is no longer current" }, 409);
+    }
+    return c.json({ hydrated: true });
+  });
   const daemonRoutes = createDaemonRoutes(
     sessions,
     sessionMeta,
@@ -46706,7 +47325,8 @@ function createDaemon(deps) {
       if (event === "registered") schedulePageWatchSync(sessionId);
       else pageWatcher.sync(sessionId);
     },
-    standaloneCloseout
+    standaloneCloseout,
+    companionPresence
   );
   app.route("/", daemonRoutes);
   const publicRoutes = createHttpRoutes(
@@ -46743,7 +47363,7 @@ function createDaemon(deps) {
       const out = [];
       for (const [sessionId, store] of sessions.entries()) {
         try {
-          const state = store.getFullState();
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
           out.push({ sessionId, decisions: state.decisions, artifacts: state.artifacts });
         } catch (err) {
           log2(`[decisions] live snapshot failed for ${sessionId}, using disk: ${err}`);
@@ -46905,7 +47525,7 @@ function createDaemon(deps) {
       activeSessions.delete(oldest);
       demoReplayEvents.delete(oldest);
     }
-    const sessionId = `demo_${Date.now()}_${randomBytes4(4).toString("hex")}`;
+    const sessionId = `demo_${Date.now()}_${randomBytes5(4).toString("hex")}`;
     const store = createSession(sessionId);
     sessionMeta.set(sessionId, {
       title: "deepPairing demo",
@@ -46942,6 +47562,7 @@ function createDaemon(deps) {
     }
     for (const [sessionId, store] of sessions) {
       try {
+        if (endedStandalone(store)) continue;
         store.forceFlush();
       } catch (error51) {
         log2(`[cleanup] failed to flush session ${sessionId}: ${errorMessage(error51)}`);
@@ -47037,6 +47658,7 @@ function createDaemon(deps) {
       }
       let refusalDeadline = null;
       let cleanedUp = false;
+      let presenceNonce;
       const cleanup2 = () => {
         if (refusalDeadline) {
           clearTimeout(refusalDeadline);
@@ -47044,6 +47666,7 @@ function createDaemon(deps) {
         }
         if (cleanedUp) return;
         cleanedUp = true;
+        if (presenceNonce) companionPresence.close(presenceNonce);
         clients.delete(ws);
         if (clients.size === 0) wsClients.delete(sessionId);
         checkAutoShutdown();
@@ -47062,7 +47685,18 @@ function createDaemon(deps) {
       const store = sessions.get(sessionId);
       if (store) {
         try {
-          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(), projectRoot: projectRoot2, projectHash: daemonProjectHash, daemonStartedAt: startedAt2 }));
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
+          if (isStandaloneSessionForProject(sessionId, projectRoot2)) {
+            presenceNonce = companionPresence.offer(sessionId, () => !cleanedUp && ws.readyState === 1);
+          }
+          ws.send(JSON.stringify({
+            type: "connected",
+            state,
+            projectRoot: projectRoot2,
+            projectHash: daemonProjectHash,
+            daemonStartedAt: startedAt2,
+            ...presenceNonce ? { companionPresenceNonce: presenceNonce } : {}
+          }));
         } catch (error51) {
           const knownConflict = isSessionReviewConflictError(error51);
           log2(knownConflict ? `[ws] initial snapshot refused: session review conflict (session=${sessionId}): ${errorMessage(error51)}` : `[ws] initial snapshot failed (session=${sessionId}): ${errorMessage(error51)}`);

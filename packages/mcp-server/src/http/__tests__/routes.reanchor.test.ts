@@ -99,6 +99,16 @@ describe("POST /api/comments/:id/reanchor (#727)", () => {
     await expectRefused("ans", { artifactId: "ask", htmlAnchor: NEW, expectedReanchors: 0 }, 409, "comment_answers_page_ask");
   });
 
+  it.each([false, true])("refuses a suggestion without moving its pin (structured: %s)", async (structured) => {
+    store.addComment({
+      id: "suggestion", artifactId: "v1", content: "Use clearer copy", author: "human",
+      target: { artifactId: "v1", htmlAnchor: OLD },
+      ...(structured ? { suggestion: { originalText: "Old intro text", replacementText: "Clear intro", lineStart: 1, lineEnd: 1, state: "pending" } } : { intent: "suggestion" }),
+    });
+    const json = await expectRefused("suggestion", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 }, 409, "comment_not_reanchorable");
+    expect(json.reason).toBe("suggestion");
+  });
+
   it("409 page_version_stale with the successor once the page was revised", async () => {
     store.createArtifact({ id: "v2", type: "page", title: "P", content: { title: "P", html: "<p>x</p>" }, parentId: "v1", version: 2 });
     const json = await expectRefused("c1", { artifactId: "v1", htmlAnchor: NEW, expectedReanchors: 0 }, 409, "page_version_stale");

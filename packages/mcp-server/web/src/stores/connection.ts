@@ -67,6 +67,34 @@ interface ActiveSession {
   /** #464 review — random per daemon process; the counter restarts on a daemon
    *  restart, so the change signal is (epoch, revision). */
   revisionEpoch?: string;
+  /** #711 — present only for a standalone review of this daemon's project
+   *  ("open" or "closing"; an ended review leaves the catalog). Drives the
+   *  End review control. Old daemons omit it. */
+  reviewState?: "open" | "closing";
+}
+
+/**
+ * #711 — a standalone review the daemon still holds but whose End marker
+ * (`review-ended.json`) can't be verified. The catalog moves it out of
+ * `sessions` (it is never attachable: the exact lookup answers 409
+ * `session_marker_invalid`), so without this list it silently vanished from
+ * the session bar. It is shown as a read-only entry that opens history.
+ */
+export interface UnverifiedSession {
+  sessionId: string;
+  code: string;
+}
+
+/** The catalog's `unverifiedSessions`, keeping only well-formed rows. Absent
+ *  (old daemons, or nothing damaged) reads as an empty list. */
+function parseUnverifiedSessions(raw: unknown): UnverifiedSession[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((row: unknown) => {
+    if (row === null || typeof row !== "object") return [];
+    const { sessionId, code } = row as { sessionId?: unknown; code?: unknown };
+    if (typeof sessionId !== "string" || sessionId.length === 0) return [];
+    return [{ sessionId, code: typeof code === "string" ? code : "session_marker_invalid" }];
+  });
 }
 
 interface SwitchSessionOptions {
@@ -112,6 +140,9 @@ interface ConnectionState {
   autonomyLevel: "supervised" | "balanced" | "autonomous";
   adapter: ConnectionAdapter | null;
   activeSessions: ActiveSession[];
+  /** #711 — standalone reviews whose End marker can't be verified. Never
+   *  live-selectable; the session bar offers their read-only history. */
+  unverifiedSessions: UnverifiedSession[];
   /** U4 — daemon process identity. A different value across reconnects
    *  means the daemon restarted; we re-hydrate from the new instance and
    *  toast the user so they know any in-flight optimistic updates may
@@ -528,6 +559,17 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
               // A complete snapshot is authoritative: it already contains
               // everything the superseded recovery had buffered.
               set({ hydrated: true, hydratedBinding: bindingKey(get()) });
+              // #712 — acknowledge only the exact snapshot we actually applied.
+              // Old daemons omit this nonce; replay/refused/stale frames never
+              // reach here. HTTP keeps the WebSocket receive-only.
+              if (typeof data.companionPresenceNonce === "string" &&
+                  isCurrent(messageConnection, messageSession) && get().connected &&
+                  get().sessionId === connectedSid) {
+                void fetch(`${apiBase()}/api/companion-presence/${encodeURIComponent(connectedSid)}/hydrated`, {
+                  method: "POST", headers: sessionHeaders(connectedSid),
+                  body: JSON.stringify({ nonce: data.companionPresenceNonce }),
+                }).catch(() => {});
+              }
             } else if (previousSessionId !== get().sessionId) {
               // A NEW daemon (AA4) advertised a different session and its
               // snapshot was refused: the old frame belongs to a session this
@@ -1188,6 +1230,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     autonomyLevel: "supervised",
     adapter: null,
     activeSessions: [],
+    unverifiedSessions: [],
     daemonStartedAt: null,
 
     connect: (sessionId?: string) => {
@@ -1408,10 +1451,19 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
                 p.revisionEpoch === n.revisionEpoch &&
                 // D8 — every RENDERED field must be here (D6 review's drift
                 // warning); live drives the session-bar dot.
-                p.live === n.live
+                p.live === n.live &&
+                // #711 — drives the End review control.
+                p.reviewState === n.reviewState
               );
             });
           if (!same) set({ activeSessions: next });
+          // #711 — same equality bail for the damaged-marker list.
+          const nextUnverified = parseUnverifiedSessions(data.unverifiedSessions);
+          const prevUnverified = get().unverifiedSessions;
+          const sameUnverified =
+            prevUnverified.length === nextUnverified.length &&
+            prevUnverified.every((p, i) => p.sessionId === nextUnverified[i]?.sessionId && p.code === nextUnverified[i]?.code);
+          if (!sameUnverified) set({ unverifiedSessions: nextUnverified });
           return true;
         })
         .catch(() => false);

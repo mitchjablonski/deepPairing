@@ -9,7 +9,10 @@ export const pageRevisionFeedbackProofSchema = z.object({
   commentIds: pageRevisionFeedbackIdsSchema,
   digest: z.string().regex(/^[0-9a-f]{64}$/),
   includesRuleOut: z.literal(true).optional(),
-}).strict();
+  // Aligned with commentIds. The immutable digest still verifies old receipts
+  // and remains valid after a legitimate move.
+  reanchorCounts: z.array(z.number().int().nonnegative()).max(50).optional(),
+}).strict().refine((proof) => !proof.reanchorCounts || proof.reanchorCounts.length === proof.commentIds.length);
 export type PageRevisionFeedbackProof = z.infer<typeof pageRevisionFeedbackProofSchema>;
 export type PageRevisionFeedbackRefusal = { id: string; kind?: "question" | "suggestion" };
 
@@ -54,6 +57,7 @@ export function provePageRevisionFeedback(
       byCommentId.set(comment.id, byCommentId.has(comment.id) ? null : comment);
     }
     const evidence = [];
+    const reanchorCounts: number[] = [];
     let includesRuleOut = false;
     for (const id of commentIds) {
       const comment = byCommentId.get(id);
@@ -76,12 +80,18 @@ export function provePageRevisionFeedback(
         return;
       }
       evidence.push([id, [comment.target.artifactId, anchor.data, comment.content, comment.createdAt, comment.ruleOut]]);
+      reanchorCounts.push(comment.reanchors?.length ?? 0);
       includesRuleOut ||= comment.ruleOut !== undefined;
     }
-    return { serialized: JSON.stringify(evidence), includesRuleOut };
+    return { serialized: JSON.stringify(evidence), includesRuleOut, reanchorCounts };
   }
   const evidence = selectedEvidence(comments, onRefusal);
   if (!evidence || (reconciledComments && selectedEvidence(reconciledComments)?.serialized !== evidence.serialized)) return;
   const digest = createHash("sha256").update(JSON.stringify([lineage, evidence.serialized])).digest("hex");
-  return { commentIds, digest, ...(evidence.includesRuleOut ? { includesRuleOut: true as const } : {}) };
+  return {
+    commentIds,
+    digest,
+    ...(evidence.includesRuleOut && { includesRuleOut: true as const }),
+    ...(evidence.reanchorCounts.some((count) => count > 0) && { reanchorCounts: evidence.reanchorCounts }),
+  };
 }

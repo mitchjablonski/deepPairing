@@ -194,6 +194,12 @@ function sessionDirExists(projectRoot: string, sessionId: string): boolean {
   }
 }
 
+/** #711 — StandaloneCloseout.end()'s own retryable messages, safe to show. */
+const END_REVIEW_RETRY_MESSAGES = new Set([
+  "Standalone closeout timed out; retry End review.",
+  "Standalone writes are still settling; retry End review.",
+]);
+
 export function createHttpRoutes(
   storeOrGetter: IStore | StoreGetter,
   // `string | undefined` (not `?:`) because broadcastFn below is required —
@@ -459,7 +465,7 @@ export function createHttpRoutes(
   app.get("/api/state", async (c) => {
     const store = getStore(getSessionId(c));
     if (!store) return c.json(EMPTY_STATE);
-    return c.json(await store.getFullState());
+    return c.json(await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId())));
   });
 
   // G1 (#198b) — the request composer. The human INITIATES a request to the
@@ -1171,7 +1177,7 @@ export function createHttpRoutes(
     if (!store) return c.json({ trace: null });
     const artifactId = c.req.param("artifactId");
     if (!store.getPreflightTrace) return c.json({ trace: null });
-    const trace = await store.getPreflightTrace(artifactId);
+    const trace = await store.getPreflightTrace(artifactId, standaloneCloseout?.readOptions(store.getSessionId()));
     return c.json({ trace: trace ?? null });
   });
 
@@ -1722,7 +1728,7 @@ export function createHttpRoutes(
     const store = getStore(getSessionId(c));
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const format = (c.req.query("format") ?? "full") as "full" | "pr-description" | "pr-comments" | "adr" | "replay" | "learnings";
-    const state = await store.getFullState();
+    const state = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
     const markdown = formatSessionMarkdown(state, format);
     return c.text(markdown, 200, { "Content-Type": "text/markdown; charset=utf-8" });
   });
@@ -1743,7 +1749,8 @@ export function createHttpRoutes(
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const includeCodeParam = c.req.query("includeCode");
     const includeCode = includeCodeParam !== "0" && includeCodeParam !== "false";
-    const state: any = await store.getFullState();
+    const sessionId = store.getSessionId();
+    const state: any = await store.getFullState(standaloneCloseout?.readOptions(sessionId));
     const generatedAt = new Date().toISOString();
     // R3 — the last-moment secret scan, on the surface a HUMAN clicks. The MCP
     // tool and the CLI have warned since F6; this route — the Export menu's
@@ -1754,7 +1761,8 @@ export function createHttpRoutes(
     // Warn-only, never blocking: the download proceeds exactly as before.
     const secretMatches = scanExportForSecrets(state);
     const html = await assembleSessionHtml(state, {
-      store: store as any,
+      // End can commit between the state read and the per-artifact trace reads.
+      store: { getPreflightTrace: (id) => store.getPreflightTrace?.(id, standaloneCloseout?.readOptions(sessionId)) },
       includeCode,
       projectRoot: projectRoot ?? undefined,
       version: SERVER_VERSION,
@@ -1785,67 +1793,74 @@ export function createHttpRoutes(
     if (!bodyVal.ok) return bodyVal.res;
     const parsed = PreferenceBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    if (parsed.data.autonomyLevel) {
-      await store.setAutonomyLevel(parsed.data.autonomyLevel);
-      broadcast({ type: "preference_changed", autonomyLevel: parsed.data.autonomyLevel }, sid);
-    }
-    // #139 — detail density: orthogonal to autonomy, so handle independently
-    // (a POST may carry either or both).
-    if (parsed.data.detailDensity) {
-      await store.setDetailDensity(parsed.data.detailDensity);
-      broadcast({ type: "preference_changed", detailDensity: parsed.data.detailDensity }, sid);
-    }
-    // Explanation persona (the WHO axis) — orthogonal to autonomy AND detail
-    // density, so handle independently (a POST may carry any combination). Guard
-    // the accessor: a read-only store may not implement it.
-    if (parsed.data.persona && store.setPersona) {
-      await store.setPersona(parsed.data.persona);
-      broadcast({ type: "preference_changed", persona: parsed.data.persona }, sid);
-    }
-    // Q2 — cross-project publish opt-in. Pre-Q2 the ONLY writer was the
-    // interactive `init` prompt (cli/init.ts) plus `philosophy publish on|off`
-    // — neither of which the marketplace install path ever runs. So the
-    // cross-project half of the product was structurally unreachable for the
-    // recommended install, while the README/plugin card claimed it flatly.
-    // `!== undefined` (not truthiness): turning it back OFF is the whole point
-    // of an honest toggle.
-    if (parsed.data.globalLedgerPublish !== undefined) {
-      // Q2 review H3 — a DEMO session must never appear to accept this. A demo
-      // FileStore writes to its in-memory demoPreferences layer, so the flip
-      // returned 200 while preferences.json was never created and the real
-      // session still read false — and the one-time first-reject card had
-      // already burned itself on the "success". The demo is the recommended
-      // first-value path, so that silently spent the single best moment we get
-      // to offer cross-project memory. Refuse it loudly instead; the client
-      // also declines to offer the card in a demo (stores/crossProject.ts).
-      if (sid?.startsWith("demo_")) {
-        return c.json(
-          {
-            error: "publish_toggle_unsupported",
-            code: ERROR_CODES.publish_toggle_unsupported,
-            message:
-              "This is a demo session — it never writes to your real project or your cross-project ledger. Open a real session to turn cross-project memory on.",
-          },
-          409,
+    const applyPreferences = async () => {
+      if (parsed.data.autonomyLevel) {
+        await store.setAutonomyLevel(parsed.data.autonomyLevel);
+        broadcast({ type: "preference_changed", autonomyLevel: parsed.data.autonomyLevel }, sid);
+      }
+      // #139 — detail density: orthogonal to autonomy, so handle independently
+      // (a POST may carry either or both).
+      if (parsed.data.detailDensity) {
+        await store.setDetailDensity(parsed.data.detailDensity);
+        broadcast({ type: "preference_changed", detailDensity: parsed.data.detailDensity }, sid);
+      }
+      // Explanation persona (the WHO axis) — orthogonal to autonomy AND detail
+      // density, so handle independently (a POST may carry any combination). Guard
+      // the accessor: a read-only store may not implement it.
+      if (parsed.data.persona && store.setPersona) {
+        await store.setPersona(parsed.data.persona);
+        broadcast({ type: "preference_changed", persona: parsed.data.persona }, sid);
+      }
+      // Q2 — cross-project publish opt-in. Pre-Q2 the ONLY writer was the
+      // interactive `init` prompt (cli/init.ts) plus `philosophy publish on|off`
+      // — neither of which the marketplace install path ever runs. So the
+      // cross-project half of the product was structurally unreachable for the
+      // recommended install, while the README/plugin card claimed it flatly.
+      // `!== undefined` (not truthiness): turning it back OFF is the whole point
+      // of an honest toggle.
+      if (parsed.data.globalLedgerPublish !== undefined) {
+        // Q2 review H3 — a DEMO session must never appear to accept this. A demo
+        // FileStore writes to its in-memory demoPreferences layer, so the flip
+        // returned 200 while preferences.json was never created and the real
+        // session still read false — and the one-time first-reject card had
+        // already burned itself on the "success". The demo is the recommended
+        // first-value path, so that silently spent the single best moment we get
+        // to offer cross-project memory. Refuse it loudly instead; the client
+        // also declines to offer the card in a demo (stores/crossProject.ts).
+        if (sid?.startsWith("demo_")) {
+          return c.json(
+            {
+              error: "publish_toggle_unsupported",
+              code: ERROR_CODES.publish_toggle_unsupported,
+              message:
+                "This is a demo session — it never writes to your real project or your cross-project ledger. Open a real session to turn cross-project memory on.",
+            },
+            409,
+          );
+        }
+        if (!store.setGlobalLedgerPublish) {
+          return c.json(
+            {
+              error: "publish_toggle_unsupported",
+              code: ERROR_CODES.publish_toggle_unsupported,
+              message: "This session's store has no project preferences file to write.",
+            },
+            409,
+          );
+        }
+        await store.setGlobalLedgerPublish(parsed.data.globalLedgerPublish);
+        broadcast(
+          { type: "preference_changed", globalLedgerPublish: parsed.data.globalLedgerPublish },
+          sid,
         );
       }
-      if (!store.setGlobalLedgerPublish) {
-        return c.json(
-          {
-            error: "publish_toggle_unsupported",
-            code: ERROR_CODES.publish_toggle_unsupported,
-            message: "This session's store has no project preferences file to write.",
-          },
-          409,
-        );
-      }
-      await store.setGlobalLedgerPublish(parsed.data.globalLedgerPublish);
-      broadcast(
-        { type: "preference_changed", globalLedgerPublish: parsed.data.globalLedgerPublish },
-        sid,
-      );
-    }
-    return c.json({ status: "updated" });
+      return c.json({ status: "updated" });
+    };
+    // Persona belongs to this review. Admit a mixed update before changing
+    // either its persona or project preferences.
+    return parsed.data.persona && store.setPersona
+      ? withReviewWrite(c, store, sid, applyPreferences)
+      : applyPreferences();
   });
 
   // Read a project file for the FileViewer
@@ -2124,6 +2139,55 @@ export function createHttpRoutes(
       const annotation = s.addAnnotation({ targetEventId, note, tags });
       return c.json({ annotation });
     });
+  });
+
+  // #711 — the human "End review" action for one standalone review of this
+  // project. The path names the review (never the header/default store).
+  // Bearer + X-Project-Hash gated like every public mutation. Ending grants no
+  // approval, records no verdict and acknowledges no feedback: it only runs
+  // the closeout (drain, receipts, ledger reconcile, flush, marker), whose
+  // onEnded broadcasts `review_ended`. Idempotent: an ended review answers
+  // its recorded endedAt, and a click while closing joins the same close.
+  // A failed close leaves the review open for a retry. The public app has no
+  // agent-activity middleware, so End stamps no activity.
+  app.post("/api/sessions/:sessionId/end-review", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+      return c.json({ error: "Invalid session ID", code: ERROR_CODES.validation_error }, 400);
+    }
+    if (!standaloneCloseout || !projectRoot || !isStandaloneSessionForProject(sessionId, projectRoot)) {
+      return c.json({
+        error: "Only a standalone review of this project can be ended. Agent and demo sessions end when their agent exits.",
+        code: ERROR_CODES.session_not_standalone,
+      }, 409);
+    }
+    const missing = missingStandaloneSession(c, projectRoot, sessionId);
+    if (missing) return missing;
+    // A damaged marker throws the typed session_marker_invalid (onError → 409).
+    const state = standaloneCloseout.state(sessionId);
+    if (state.state === "ended") return c.json({ sessionId, endedAt: state.endedAt });
+    if (state.state !== "closing" && getStore(sessionId)?.getSessionId() !== sessionId) {
+      return c.json({
+        error: "This standalone review is not loaded. Resume it from its project before ending it.",
+        code: ERROR_CODES.session_not_registered,
+      }, 409);
+    }
+    try {
+      const marker = await standaloneCloseout.end(sessionId);
+      log(`[end-review] ${sessionId} ended at ${marker.endedAt}`);
+      return c.json({ sessionId, endedAt: marker.endedAt });
+    } catch (error) {
+      // Typed closeout, lock and review-conflict errors keep their own
+      // status and body (onError).
+      if (error instanceof StandaloneCloseoutError || isFileLockError(error) || isSessionReviewConflictError(error)) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      log(`[end-review] ${sessionId} did not end: ${detail}`);
+      // Only closeout's own retry messages are echoed; anything else may name
+      // filesystem paths, so it stays in the daemon log.
+      const message = END_REVIEW_RETRY_MESSAGES.has(detail) ? detail
+        : "End review could not finish. The review is still open: retry End review, or check the daemon log.";
+      return c.json({ error: message, code: ERROR_CODES.session_end_failed }, 503);
+    }
   });
 
   // Save a re-pair prompt to .deeppairing/prompts/ so the developer can

@@ -452,7 +452,7 @@ export interface IStore {
     artifacts: Artifact[];
     postedReviews?: PostedReviewRecord[];
   }>;
-  getFullState(): MaybePromise<{
+  getFullState(options?: { readOnly?: boolean }): MaybePromise<{
     sessionId: string;
     artifacts: Artifact[];
     comments: Comment[];
@@ -505,7 +505,7 @@ export interface IStore {
     artifactId: string,
     status: ArtifactStatus,
     reason?: StatusTransitionReason,
-    options?: { feedbackCommentId?: string },
+    options?: { feedbackCommentId?: string; automatic?: boolean },
   ): MaybePromise<void>;
 
   /**
@@ -815,7 +815,7 @@ export interface IStore {
    * invisible breadcrumb.
    */
   recordPreflightTrace?(artifactId: string, trace: PreflightTrace): MaybePromise<void>;
-  getPreflightTrace?(artifactId: string): MaybePromise<PreflightTrace | null>;
+  getPreflightTrace?(artifactId: string, options?: { readOnly?: boolean }): MaybePromise<PreflightTrace | null>;
 
   /**
    * R1 (#279) — record that a GitHub review LANDED, so a second

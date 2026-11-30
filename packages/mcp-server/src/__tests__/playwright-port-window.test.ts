@@ -122,7 +122,8 @@ describe("Playwright daemon port isolation", () => {
         const base = Number(result.DEEPPAIRING_PORT_BASE);
         expect(base).toBeGreaterThanOrEqual(33_000);
         expect(base).toBeLessThanOrEqual(65_000);
-        expect(base + span - 1).toBeLessThanOrEqual(65_535);
+        // Every bindable port is itself a valid base (the recovery restart pin).
+        expect(base + span - 1).toBeLessThanOrEqual(65_000);
       }
     }
   });

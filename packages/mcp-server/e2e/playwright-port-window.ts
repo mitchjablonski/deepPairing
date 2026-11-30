@@ -40,7 +40,11 @@ export function playwrightPortEnv(
   const span = usableSpan(env.DEEPPAIRING_PORT_SPAN);
   // resolvePortWindow accepts bases only through 65000, even when a smaller
   // span would fit above it. An invalid base would silently use normal ports.
-  const lastBase = Math.min(MAX_BASE, MAX_PORT - span + 1);
+  // A derived window also ENDS by 65000: any port the daemon binds in it is
+  // then itself a valid base, which recovery.e2e.ts pins (span 1) to restart
+  // on the same origin. Ending above 65000 made that restart fall back to the
+  // canonical window and time out (seen with a bound port of 65059).
+  const lastBase = Math.min(MAX_BASE - span + 1, MAX_PORT - span + 1);
   const windowCount = Math.floor((lastBase - E2E_PORT_FLOOR) / span) + 1;
   const identity = [env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT, pid].filter(Boolean).join(":");
   const derivedBase = E2E_PORT_FLOOR + (hash(identity) % windowCount) * span;

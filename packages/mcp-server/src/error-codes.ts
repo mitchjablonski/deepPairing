@@ -64,6 +64,13 @@ export const ERROR_CODES = {
   session_ended: "session_ended",
   session_marker_invalid: "session_marker_invalid",
   session_save_pending: "session_save_pending",
+  /** #711 — End review named a session that is not a standalone review of
+   *  this project (a wrapper or demo session). 409, nothing written. */
+  session_not_standalone: "session_not_standalone",
+  /** #711 — End review did not complete (writes still settling, the closeout
+   *  deadline, or history End cannot reconcile). 503; the review stays open
+   *  and End can be retried. */
+  session_end_failed: "session_end_failed",
   /** F6 — decision resolve for a decision the bound session doesn't know. */
   decision_not_in_session: "decision_not_in_session",
   /** Context bank — a close-out aimed at a decision owned by ANOTHER project.
@@ -86,7 +93,7 @@ export const ERROR_CODES = {
    *  asks (resolving it would reopen the ask). */
   comment_answers_page_ask: "comment_answers_page_ask",
   /** #727 — re-anchor refused for this comment (`reason`: reply,
-   *  agent_comment, not_anchored, rule_out, resolved, cap_reached or
+   *  agent_comment, not_anchored, rule_out, suggestion, resolved, cap_reached or
    *  page_closed). */
   comment_not_reanchorable: "comment_not_reanchorable",
   /** #727 — re-anchor compare-and-swap lost: the comment's re-anchor count
@@ -125,6 +132,8 @@ export const ERROR_CODES = {
   review_post_conflict: "review_post_conflict",
   /** A standalone review request ID is already bound to different input. */
   standalone_operation_conflict: "standalone_operation_conflict",
+  /** The standalone page feedback wait was cancelled with Ctrl-C. */
+  standalone_page_wait_interrupted: "standalone_page_wait_interrupted",
   /** The standalone proposal matched a previously rejected approach. */
   rejected_approach_blocked: "rejected_approach_blocked",
   /** #680 slice 4 — "Rule this out" on a page spot: the anchored text can't
