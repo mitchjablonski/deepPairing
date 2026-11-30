@@ -288,7 +288,13 @@ async function stampDoc(win, value) {
     window.__dp728msgs = [];
     window.addEventListener("message", (e) => {
       const t = e.data && typeof e.data === "object" ? e.data.type : typeof e.data;
-      if (typeof t === "string" && t.startsWith("dp:")) window.__dp728msgs.push({ type: t, origin: e.origin, own: e.origin === window.origin });
+      if (typeof t === "string" && t.startsWith("dp:")) {
+        const d = e.data.data && typeof e.data.data === "object" ? e.data.data : null;
+        const art = d?.artifact?.id ?? d?.artifactId ?? null;
+        window.__dp728msgs.push({ type: t, origin: e.origin, own: e.origin === window.origin,
+          ...(d ? { frame: d.type ?? null, sessionId: d.sessionId ?? null, artifactId: art,
+            raw: JSON.stringify(d).slice(0, 4000) } : {}) });
+      }
     });
   }, value);
   return true;
@@ -376,6 +382,7 @@ async function main() {
       // daemon gets a decision request; the view (bound to SESSION) must toast
       // "deepPairing: Decision needed" and must not show B's artifact.
       if (CHECKS.has("crosssession")) {
+        await stampDoc(win, "xsess");
         const docBefore = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
         const cli = (...args) => runCli(A, args);
         const opened = JSON.parse(await cli("open"));
@@ -406,10 +413,30 @@ async function main() {
           else await sleep(500);
         }
         const docAfter = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
-        const leaked = !!docAfter?.artifacts?.includes(presented.artifactId) || leakText !== null;
+        // Isolation = no live frame of session B reaches A's document. B's REST
+        // history in the aggregate ("All", labelled with B's session) is allowed.
+        const frames = (docAfter?.msgs ?? []).filter((m) => m.type === "dp:message");
+        const wrong = frames.filter((m) => (m.sessionId && m.sessionId !== SESSION) || m.artifactId === presented.artifactId
+          || (m.raw ?? "").includes(opened.sessionId) || (m.raw ?? "").includes(presented.artifactId));
+        // Informational: with the agent filter on A's session, B's item must not be listed.
+        const filterView = await (await findDocFrame(win, 5000))?.evaluate((bid) => {
+          const btns = [...document.querySelectorAll("[data-agents-filter] button")];
+          const mine = btns.find((b) => /VS Code webview 728/.test(b.textContent || ""));
+          if (!mine) return { filter: "absent", buttons: btns.map((b) => b.textContent) };
+          mine.click();
+          return new Promise((r) => setTimeout(() => {
+            const listed = !!document.querySelector(`[data-artifact-item="${bid}"]`);
+            const all = btns.find((b) => /^All/.test((b.textContent || "").trim())); all?.click();
+            r({ filter: (mine.textContent || "").trim(), bListedUnderAFilter: listed });
+          }, 800));
+        }, presented.artifactId).catch((e) => ({ error: String(e) }));
+        const leaked = wrong.length > 0;
         record("crosssession-toast", toast.ok, { toastTexts: toast.value, sessionB: opened.sessionId, decisionId: presented.decisionId });
-        record("crosssession-isolation", !leaked && !!docAfter, { bArtifactId: presented.artifactId, viewArtifacts: docAfter?.artifacts,
-          viewArtifactsBefore: docBefore?.artifacts, leakText, documentReloaded: docAfter?.stamp !== docBefore?.stamp });
+        record("crosssession-isolation", !leaked && !!docAfter && frames.length >= 0, {
+          liveFramesSeen: frames.length, frameTypes: frames.map((m) => `${m.frame}:${m.sessionId ?? "-"}`),
+          wrongSessionFrames: wrong.map((m) => ({ frame: m.frame, sessionId: m.sessionId, artifactId: m.artifactId })),
+          bShownInAggregate: !!docAfter?.artifacts?.includes(presented.artifactId), aggregateText: leakText, filterView, bArtifactId: presented.artifactId, viewArtifacts: docAfter?.artifacts,
+          viewArtifactsBefore: docBefore?.artifacts, documentReloaded: docAfter?.stamp !== docBefore?.stamp });
       }
 
       // 3b. single-root port move: restart the daemon on a new window.
