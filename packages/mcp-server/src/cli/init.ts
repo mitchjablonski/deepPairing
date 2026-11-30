@@ -1450,6 +1450,8 @@ ${helpInvocations}
     dp revise-page --session-id ID --artifact-id ID --request-id UUID --file page.html --reason TEXT [--ack-comment-id ID ...]
                                            Replace the HTML on an inline page. Use a new request ID for changed input.
                                            Acknowledge up to 50 ordinary anchored comments on this page or a direct ancestor.
+    dp reply-comment --session-id ID --artifact-id ID --comment-id ID --request-id UUID --answer TEXT
+                                           Answer one exact human page comment. Reuse the request ID for unchanged reply input.
     dp guide [--json]                      Print the standalone review protocol for any shell-capable agent
     dp setup-agent --agent codex|cursor|copilot|opencode [--dry-run]
                                            Add a marked block to that agent's instruction file telling it to
@@ -1560,10 +1562,10 @@ ${helpInvocations}
     console.error(`deepPairing: ${errorMessage(err)}`);
     process.exitCode = 1;
   }
-} else if (cmd === "present" || cmd === "revise-page") {
+} else if (cmd === "present" || cmd === "revise-page" || cmd === "reply-comment") {
   try {
-    const { standalonePresent, standaloneRevisePage } = await import("./standalone-session.js");
-    const write = cmd === "present" ? standalonePresent : standaloneRevisePage;
+    const { standalonePresent, standaloneRevisePage, standaloneReplyComment } = await import("./standalone-session.js");
+    const write = cmd === "present" ? standalonePresent : cmd === "revise-page" ? standaloneRevisePage : standaloneReplyComment;
     const result = await write(cwd, args.slice(1));
     console.log(JSON.stringify(result));
     if (result.isError) process.exitCode = 1;

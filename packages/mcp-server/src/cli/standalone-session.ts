@@ -21,6 +21,7 @@ const PRESENT_USAGE = `${PRESENT_OPTIONS_USAGE}\n       ${PRESENT_PAGE_USAGE.rep
 const READ_DECISION_USAGE = "Usage: deeppairing read-decision --session-id ID --decision-id ID [--wait-ms MS]";
 const READ_PAGE_FEEDBACK_USAGE = "Usage: deeppairing read-page-feedback --session-id ID --artifact-id ID [--wait-ms MS]";
 const REVISE_PAGE_USAGE = "Usage: deeppairing revise-page --session-id ID --artifact-id ID --request-id UUID --file page.html --reason TEXT [--ack-comment-id ID ...]";
+const REPLY_COMMENT_USAGE = "Usage: deeppairing reply-comment --session-id ID --artifact-id ID --comment-id ID --request-id UUID --answer TEXT";
 const PRESENT_OPTIONS_RETRY = "Reuse the request ID for unchanged input. Use a new UUID if you change the input.";
 const requestIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
 
@@ -158,6 +159,52 @@ export async function standaloneReadPageFeedback(projectRoot: string, args: stri
   } finally {
     process.removeListener("SIGINT", onInterrupt);
   }
+}
+
+export async function standaloneReplyComment(projectRoot: string, args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      "session-id": { type: "string" }, "artifact-id": { type: "string" }, "comment-id": { type: "string" },
+      "request-id": { type: "string" }, answer: { type: "string" },
+    },
+  });
+  const { "session-id": sessionId, "artifact-id": rawArtifactId, "comment-id": rawCommentId,
+    "request-id": rawRequestId, answer: rawAnswer } = values;
+  if (!sessionId || !rawArtifactId?.trim() || !rawCommentId?.trim() || !rawRequestId || !rawAnswer?.trim()) {
+    throw new Error(REPLY_COMMENT_USAGE);
+  }
+  const answer = rawAnswer.trim();
+  if (answer.length > 4096) throw new Error("--answer must be at most 4096 characters.");
+  const requestId = requestIdSchema.safeParse(rawRequestId);
+  if (!requestId.success) throw new Error(`--request-id must be a UUID. ${PRESENT_OPTIONS_RETRY}`);
+  requireStandaloneSession(projectRoot, sessionId);
+  const artifactId = rawArtifactId.trim();
+  const commentId = rawCommentId.trim();
+  const receipt = { sessionId, requestId: requestId.data };
+  const { client } = await connectStandaloneSession(projectRoot, sessionId);
+  let result;
+  try {
+    result = await client.replyStandaloneComment(projectRoot, requestId.data, artifactId, commentId, answer,
+      AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+  } catch (err) {
+    throw new Error(`${errorMessage(err)} If retrying, use the same --request-id and reply input.`);
+  }
+  const details = result.structuredContent ?? {};
+  if (result.isError) {
+    return {
+      ...details, ...receipt, isError: true,
+      code: details.code ?? result._meta?.code ?? ERROR_CODES.validation_error,
+      message: result.content[0]?.text ?? "The daemon refused the comment reply.",
+    };
+  }
+  if (details.sessionId !== sessionId || details.requestId !== requestId.data ||
+    details.artifactId !== artifactId || details.commentId !== commentId ||
+    typeof details.replyCommentId !== "string" || !details.replyCommentId.trim() ||
+    (details.replayed !== undefined && details.replayed !== true)) {
+    throw new Error("The daemon did not confirm the comment reply. If retrying, use the same --request-id and reply input.");
+  }
+  return { ...details, ...receipt, isError: undefined };
 }
 
 export async function standaloneRevisePage(projectRoot: string, args: string[]) {

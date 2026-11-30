@@ -591,6 +591,23 @@ export class DaemonClient implements IStore {
     }
   }
 
+  async replyStandaloneComment(
+    expectedProjectRoot: string, operationId: string, artifactId: string, commentId: string, answer: string, signal: AbortSignal,
+  ): Promise<ToolResult> {
+    try {
+      return await this.request<ToolResult>("/reply-comment", {
+        method: "POST", signal, redirect: "error",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedProjectRoot, operationId, artifactId, commentId, answer }),
+      }, true); // Never recover through an agent wrapper.
+    } catch (err) {
+      if (err instanceof Error && "status" in err && err.status === 404 && !("code" in err)) {
+        throw new Error("The daemon does not support standalone comment replies. Restart it with the current deepPairing version.");
+      }
+      throw err;
+    }
+  }
+
   // --- Artifacts ---
 
   async createArtifact(params: CreateArtifactParams): Promise<Artifact> {
