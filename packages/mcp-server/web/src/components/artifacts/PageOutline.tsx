@@ -22,6 +22,11 @@ export interface PageOutlineProps {
   onJump: (index: number) => void;
   /** "rail" = the sticky side rail; "disclosure" = the collapsible narrow form. */
   variant: "rail" | "disclosure";
+  /** #727 — while re-anchoring comment `moveHereFor`, each heading offers
+   *  "Move here" (it only proposes the spot; the move is confirmed above the
+   *  frame). */
+  onMoveHere?: (index: number) => void;
+  moveHereFor?: number;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -53,7 +58,7 @@ function countLabel(c: RolledCount, one: string, many: string): string {
   return sub > 0 ? `${plural(c.total, one, many)} (${c.own} in this section, ${sub} in subsections)` : plural(c.total, one, many);
 }
 
-function OutlineList({ headings, commentCounts, changeCounts, active, onJump, variant }: PageOutlineProps) {
+function OutlineList({ headings, commentCounts, changeCounts, active, onJump, variant, onMoveHere, moveHereFor }: PageOutlineProps) {
   const minLevel = Math.min(...headings.map((h) => h.level));
   const commentRoll = rollUpCounts(headings, commentCounts);
   const changeRoll = rollUpCounts(headings, changeCounts);
@@ -72,7 +77,7 @@ function OutlineList({ headings, commentCounts, changeCounts, active, onJump, va
           .filter(Boolean)
           .join(", ");
         return (
-          <li key={i} style={{ paddingLeft: `${(h.level - minLevel) * 0.75}rem` }}>
+          <li key={i} style={{ paddingLeft: `${(h.level - minLevel) * 0.75}rem` }} className={onMoveHere ? "flex items-center gap-1" : undefined}>
             <button
               type="button"
               onClick={() => onJump(i)}
@@ -107,6 +112,18 @@ function OutlineList({ headings, commentCounts, changeCounts, active, onJump, va
                 </span>
               )}
             </button>
+            {onMoveHere && (
+              <button
+                type="button"
+                onClick={() => onMoveHere(i)}
+                aria-label={moveHereFor != null ? `Move comment ${moveHereFor} here: ${h.text}` : `Move here: ${h.text}`}
+                title="Propose this section as the comment's new spot (you confirm next)"
+                className="shrink-0 px-1 rounded border border-accent-amber/60 text-[10px] text-accent-amber hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11"
+                data-testid="page-outline-move-here"
+              >
+                Move here
+              </button>
+            )}
           </li>
         );
       })}

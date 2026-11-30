@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import type { Comment, HtmlAnchor } from "@deeppairing/shared";
+import { COMMENT_REANCHOR_MAX, effectivePageAnchor } from "@deeppairing/shared";
 import { htmlAnchorKindLabel } from "../../lib/htmlAnchorDisplay";
 import {
   QUEUE_FILTERS,
@@ -80,6 +81,33 @@ export function PinDot({ n, state }: { n: number; state: PageCommentState }) {
   );
 }
 
+/**
+ * #727 — may this row be re-anchored? Only an Orphaned row (its spot isn't on
+ * this version and nothing addressed or resolved it), and only what the
+ * daemon would accept: the human's own root comment, not a "Rule this out"
+ * note, under the re-anchor cap, and not an answer to one of the page's asks.
+ */
+export function canReanchor(entry: QueueEntry, opts: { answersAsk?: boolean } = {}): boolean {
+  const c = entry.comment;
+  if (entry.state.kind !== "orphaned") return false;
+  if (c.author !== "human" || c.parentCommentId || c.ruleOut || c.intent === "suggestion" || c.suggestion || opts.answersAsk) return false;
+  return (c.reanchors?.length ?? 0) < COMMENT_REANCHOR_MAX;
+}
+
+/** #727 — "Re-anchored" metadata: how often, and the version of the latest move. */
+function reanchoredNote(c: Comment): { text: string; title: string } | null {
+  const list = Array.isArray(c.reanchors) ? c.reanchors : [];
+  const last = list[list.length - 1];
+  if (!last) return null;
+  const v = typeof last.version === "number" ? ` on v${last.version}` : "";
+  const times = list.length > 1 ? ` ${list.length}×` : "";
+  const original = c.target.htmlAnchor?.quote?.trim();
+  return {
+    text: `Re-anchored${times}${v}`,
+    title: `You moved this comment to a new spot${v}.${original ? ` It was first made on “${original.slice(0, 120)}”.` : ""}`,
+  };
+}
+
 const CHIP_TONE: Record<QueueFilter, string> = {
   open: "text-accent-blue",
   addressed: "text-text-muted",
@@ -115,6 +143,13 @@ export interface PageReviewQueueProps {
   /** #725 — while the tab is offline (useOfflineReason), Resolve/Reopen are
    *  disabled with this reason as their tooltip, like every act button. */
   offlineReason?: string | null;
+  /** #727 — enter pick mode for an Orphaned row's Re-anchor (omitted on a
+   *  read-only page or an ended review → no button; offline → disabled). */
+  onReanchor?: (commentId: string) => void;
+  /** #727 — the comment being re-anchored right now, if any. */
+  pickingId?: string | null;
+  /** A move request is pending: keep its pick intact until the reply. */
+  moving?: boolean;
 }
 
 export function PageReviewQueue({
@@ -133,6 +168,9 @@ export function PageReviewQueue({
   onResolve,
   askAnswerIds,
   offlineReason = null,
+  onReanchor,
+  pickingId = null,
+  moving = false,
 }: PageReviewQueueProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const idBase = useId();
@@ -215,7 +253,11 @@ export function PageReviewQueue({
         <ol className="space-y-1.5" ref={listRef}>
           {visible.map((entry) => {
             const { comment: c, index: i, state, replies, missing } = entry;
-            const anchor = c.target.htmlAnchor as HtmlAnchor;
+            // #727 — the spot it points at now (its latest re-anchor).
+            const anchor = (effectivePageAnchor(c).htmlAnchor ?? c.target.htmlAnchor) as HtmlAnchor;
+            const moved = reanchoredNote(c);
+            const reanchorable = !!onReanchor && canReanchor(entry, { answersAsk: askAnswerIds?.has(c.id) === true });
+            const picking = pickingId === c.id;
             const chip = stateLabel(state);
             const highlighted = c.id === highlightId;
             const from = fromVersion(c);
@@ -256,6 +298,11 @@ export function PageReviewQueue({
                         </span>
                       )}
                       {from != null && <span className="text-text-muted italic">from v{from}</span>}
+                      {moved && (
+                        <span className="text-text-muted italic" title={moved.title} data-testid="page-annotation-reanchored">
+                          {moved.text}
+                        </span>
+                      )}
                     </span>
                     <AnchorContext anchor={anchor} />
                     {c.ruleOut && liveStances.has(c.ruleOut.description) && (
@@ -276,20 +323,40 @@ export function PageReviewQueue({
                     <span className="block text-xs text-text-primary line-clamp-3 break-words">{c.content}</span>
                   </span>
                 </button>
-                {action && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!offlineReason) onResolve!(c.id, action.kind === "resolve");
-                    }}
-                    disabled={!!offlineReason}
-                    title={offlineReason ?? action.title}
-                    aria-label={`${action.label} comment ${i + 1}`}
-                    className="shrink-0 self-start px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11 pointer-coarse:min-w-11 disabled:opacity-50 disabled:cursor-not-allowed"
-                    data-testid={action.kind === "resolve" ? "page-annotation-resolve" : "page-annotation-reopen"}
-                  >
-                    {action.label}
-                  </button>
+                {(action || reanchorable) && (
+                  <span className="shrink-0 self-start flex flex-col gap-1">
+                  {reanchorable && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!offlineReason && !moving) onReanchor!(c.id);
+                      }}
+                      disabled={!!offlineReason || moving}
+                      aria-pressed={picking}
+                      title={offlineReason ?? (moving ? "Wait for the current comment move to finish" : "Pick a new spot for this comment on this version of the page")}
+                      aria-label={`Re-anchor comment ${i + 1}`}
+                      className="px-2 py-1 rounded border border-accent-amber/60 text-2xs text-accent-amber hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11 pointer-coarse:min-w-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                      data-testid="page-annotation-reanchor"
+                    >
+                      Re-anchor
+                    </button>
+                  )}
+                  {action && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!offlineReason) onResolve!(c.id, action.kind === "resolve");
+                      }}
+                      disabled={!!offlineReason}
+                      title={offlineReason ?? action.title}
+                      aria-label={`${action.label} comment ${i + 1}`}
+                      className="px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11 pointer-coarse:min-w-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                      data-testid={action.kind === "resolve" ? "page-annotation-resolve" : "page-annotation-reopen"}
+                    >
+                      {action.label}
+                    </button>
+                  )}
+                  </span>
                 )}
               </li>
             );

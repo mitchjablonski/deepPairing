@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { Artifact, Comment, HtmlAnchor } from "@deeppairing/shared";
-import { coercePageContent, PAGE_HTML_MAX_BYTES, PAGE_RENDER_ISSUES_VISUAL_ID, readFileWatch } from "@deeppairing/shared";
+import { coercePageContent, effectivePageAnchor, HTML_ANCHOR_LIMITS, isClosedArtifactStatus, PAGE_HTML_MAX_BYTES, PAGE_RENDER_ISSUES_VISUAL_ID, readFileWatch } from "@deeppairing/shared";
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { ConceptBadge } from "../ConceptBadge";
 import { PrototypeFrame, type FrameAnnotation } from "../PrototypeFrame";
@@ -10,6 +10,8 @@ import { useChainComments } from "../../hooks/useChainComments";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { useReplayStore } from "../../stores/replay";
 import { useArtifactStore } from "../../stores/artifact";
+import { useConnectionStore } from "../../stores/connection";
+import { ApiError } from "../../lib/api";
 import { reviewLifecycle } from "../../lib/reviewLifecycle";
 import { ANNOTATOR_SCRIPT, annotatorScript } from "../../lib/pageAnnotator";
 import { sanitizePageHtml } from "../../lib/pageSanitize";
@@ -46,8 +48,9 @@ import { usePageAskVersions } from "../../hooks/usePageAskVersions";
 import { usePageLineage, usePageVersionDiff } from "../../hooks/usePageVersionDiff";
 import { PageChangeLine, PageRemovedList } from "./PageChangeSummary";
 import type { ChangeLocator } from "../../lib/pageVersionDiff";
+import type { PageOutlineHeading } from "../../lib/pageAnchorMessages";
 import { htmlAnchorKindLabel, isPageListedComment, sameHtmlAnchor } from "../../lib/htmlAnchorDisplay";
-import { AnchorContext, PageReviewQueue, type QueueFilterChoice } from "./PageReviewQueue";
+import { AnchorContext, PageReviewQueue, canReanchor, type QueueFilterChoice } from "./PageReviewQueue";
 import {
   buildQueue,
   deriveCommentState,
@@ -156,6 +159,42 @@ export function isPointingShortcut(e: Pick<KeyboardEvent, "key" | "metaKey" | "c
   return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "i" || e.key === "I");
 }
 
+/** #727 — where a page comment's pin goes NOW: its latest re-anchor, else
+ *  its original anchor. */
+export function pinAnchor(c: Comment): HtmlAnchor {
+  return (effectivePageAnchor(c).htmlAnchor ?? c.target.htmlAnchor) as HtmlAnchor;
+}
+
+/** #727 — did the human re-anchor this comment onto page version `version` or
+ *  later? The file watch's orphan entry for that version is then stale (the
+ *  same rule as the daemon's reanchoredAtOrAfter). */
+function reanchoredOnto(c: Comment, version: number): boolean {
+  const last = Array.isArray(c.reanchors) ? c.reanchors[c.reanchors.length - 1] : undefined;
+  return !!last && typeof last.version === "number" && last.version >= version;
+}
+
+/** #727 — the outline's "Move here": a section anchor on the heading itself
+ *  (kind element, its locator — `#id` when it has one — its text as the
+ *  quote, and the section set). */
+export function headingAnchor(h: PageOutlineHeading, version: number): HtmlAnchor {
+  const id = /^#[A-Za-z][\w-]*$/.test(h.locator) ? h.locator.slice(1) : "";
+  const text = h.text.trim();
+  return {
+    kind: "element",
+    locator: h.locator,
+    quote: text.slice(0, HTML_ANCHOR_LIMITS.quote),
+    section: { heading: text.slice(0, HTML_ANCHOR_LIMITS.sectionHeading), ...(id ? { id: id.slice(0, HTML_ANCHOR_LIMITS.sectionId) } : {}) },
+    version,
+  };
+}
+
+/** A quote for a sentence: clipped, or the locator when there's no text. */
+function shortQuote(a: HtmlAnchor): string {
+  const q = a.quote.trim().replace(/\s+/g, " ");
+  if (!q) return a.locator;
+  return q.length > 80 ? `${q.slice(0, 80)}…` : q;
+}
+
 /** The root comments that point at a spot on the page, oldest first: their
  *  order is the pin numbering. */
 export function anchoredPageComments(comments: Comment[]): Comment[] {
@@ -228,13 +267,16 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const liveStances = useMemo(() => new Set(rememberedRows.map((r) => r.description)), [rememberedRows]);
   const anchored = useMemo(() => anchoredPageComments(comments), [comments]);
   /** Identifies the anchored-comment list (the pin order the frame reports in). */
-  const anchoredKey = useMemo(() => anchored.map((c) => c.id).join("\u0000"), [anchored]);
+  // #727 — with each comment's re-anchor count: a move changes the pin's
+  // spot, so a found report for the old spots no longer matches.
+  const anchoredKey = useMemo(() => anchored.map((c) => `${c.id}:${c.reanchors?.length ?? 0}`).join("\u0000"), [anchored]);
   /** The pin list's tag, sent with `pins` and echoed by the frame on every
    *  report computed from that list: a report is used for ask completion
    *  only when its key matches the list on screen, so a delete + add while a
    *  report is in flight can't be misattributed. */
   const pinsKey = useMemo(() => askTextHash(anchoredKey) ?? "0", [anchoredKey]);
-  const anchors = useMemo(() => anchored.map((c) => c.target.htmlAnchor as HtmlAnchor), [anchored]);
+  // #727 — pins go at each comment's effective spot (its latest re-anchor).
+  const anchors = useMemo(() => anchored.map(pinAnchor), [anchored]);
   const pinIds = useMemo(() => anchored.map((c) => c.id), [anchored]);
   // #714 gap 7 — pin colours. Derived WITHOUT the frame's found report (an
   // orphaned comment has no pin to colour), and keyed by value, so a
@@ -260,6 +302,22 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const acceptingFrame = useRef<HTMLIFrameElement | null>(null);
   const [frameFocusNonce, setFrameFocusNonce] = useState(0);
   const composerBoxRef = useRef<HTMLDivElement>(null);
+  // #727 — pick mode: re-anchoring an orphaned comment. `pick` is the comment
+  // being moved (its number and current spot); `pickTo` the new spot waiting
+  // for the reviewer's confirm. While picking, the next anchor the frame posts
+  // goes to the confirm step instead of the composer.
+  // `seen` is the comment's re-anchor count when picking started: sent as
+  // expectedReanchors, so a move made elsewhere meanwhile is a conflict, not
+  // a silent second move. `pointing` is the pointing state to restore after.
+  const [pick, setPick] = useState<{ commentId: string; n: number; from: HtmlAnchor; seen: number; pointing: boolean } | null>(null);
+  const [pickTo, setPickTo] = useState<HtmlAnchor | null>(null);
+  const [moving, setMoving] = useState(false);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  const movingRef = useRef(false);
+  const [pickFocusNonce, setPickFocusNonce] = useState(0);
+  const pickBarRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
   const artifactIdRef = useRef(artifact.id);
   artifactIdRef.current = artifact.id;
 
@@ -284,8 +342,14 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const [running, setRunning] = useState(false);
   // #714 gaps 7+8 — the review queue and the composer beside its anchor.
   const queue = useMemo(
-    () => buildQueue(anchored, comments, (c, i) => (found ? found[i] === false : serverOrphans.has(c.id)), deriveOpts),
-    [anchored, comments, found, serverOrphans, deriveOpts],
+    () =>
+      buildQueue(
+        anchored,
+        comments,
+        (c, i) => (found ? found[i] === false : serverOrphans.has(c.id) && !reanchoredOnto(c, artifact.version)),
+        deriveOpts,
+      ),
+    [anchored, comments, found, serverOrphans, deriveOpts, artifact.version],
   );
   const counts = useMemo(() => queueCounts(queue), [queue]);
   // null = automatic: Open while anything is open, else All.
@@ -457,6 +521,14 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         // anchor only ever opens the composer; submitting stays explicit.
         if (readOnly || !pointingRef.current || !frameOwnsFocusRef.current(element)) return;
         acceptingFrame.current = element;
+        if (pickRef.current) {
+          // #727 — picking a re-anchor spot: confirm first, never the composer.
+          // While the move is in flight the proposed spot stays as sent.
+          if (movingRef.current) return;
+          setPickTo({ ...anchor, version: artifact.version });
+          setPickFocusNonce((n) => n + 1);
+          return;
+        }
         setDraft({ ...anchor, version: artifact.version });
         setExplicitOpen(false);
         setOpenNonce((n) => n + 1);
@@ -716,7 +788,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     // frame's bottom edge, next to it, rather than its centre.
     postToFrame(wide ? { dp: "focus", index } : { dp: "focus", index, block: "end" });
     setHighlightId(anchored[index]?.id ?? null);
-    if (!readOnly) {
+    // #727 — while picking a re-anchor spot the composer stays shut.
+    if (!readOnly && !pickRef.current) {
       acceptingFrame.current = null;
       setDraft({ ...anchor, version: artifact.version });
       setExplicitOpen(true);
@@ -740,7 +813,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       setHighlightId(next.comment.id);
       setReveal((r) => ({ nonce: r.nonce + 1, focus: true }));
       if (!next.missing) postToFrame(wideRef.current ? { dp: "focus", index: next.index } : { dp: "focus", index: next.index, block: "end" });
-      const anchor = next.comment.target.htmlAnchor as HtmlAnchor;
+      const anchor = pinAnchor(next.comment);
       const quote = anchor.quote.trim();
       announce(
         `Comment ${next.index + 1}, ${visible.indexOf(next) + 1} of ${visible.length}: ${stateLabel(next.state).text}. ` +
@@ -770,13 +843,16 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!annotate || running) setKbd(false);
   }, [annotate, running]);
 
+  /** #727 — set once cancelPick exists (below). */
+  const cancelPickRef = useRef<() => void>(() => {});
   frameKeyRef.current = (key) => {
     if (key === "toggle-kbd") toggleKbd();
     else if (key === "help") setHelpOpen((o) => !o);
     else if (key === "next") stepComment(1);
     else if (key === "prev") stepComment(-1);
     else if (key === "escape") {
-      if (helpOpen) setHelpOpen(false);
+      if (pickRef.current) cancelPickRef.current();
+      else if (helpOpen) setHelpOpen(false);
       else if (expanded) setExpanded(false);
     }
   };
@@ -847,6 +923,136 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     },
     [anchored, markQuestionResolved, reopenComment, announce, offlineReason],
   );
+
+  // #727 — re-anchor an orphaned comment. Never on a read-only or closed page, nor once
+  // this tab's bound review has ended (#711: every write is refused then);
+  // offline the button is disabled, like Resolve.
+  const reviewEnded = useConnectionStore((s) => s.reviewEnded);
+  const boundSession = useConnectionStore((s) => s.sessionId);
+  const ended = reviewEnded !== null && (!owner || owner === boundSession);
+  // An approved page is late-commentable but closed for moves: the daemon
+  // refuses a re-anchor onto it (page_closed), so don't offer one.
+  const canMove = !readOnly && !ended && !isClosedArtifactStatus(artifact.status);
+  const reanchorComment = useArtifactStore((s) => s.reanchorComment);
+  /** Leave pick mode. `focusId` gets the comment's row back into view and
+   *  focus (Enter on it opens its thread). */
+  const endPick = useCallback((focusId: string | null, said: string | null) => {
+    // Pointing goes back to what it was before picking turned it on.
+    const before = pickRef.current;
+    if (before) setAnnotate(before.pointing);
+    setPick(null);
+    setPickTo(null);
+    movingRef.current = false;
+    setMoving(false);
+    if (said) announce(said);
+    if (focusId) {
+      setHighlightId(focusId);
+      setReveal((r) => ({ nonce: r.nonce + 1, focus: true }));
+    }
+  }, [announce]);
+  const startPick = useCallback(
+    (commentId: string) => {
+      if (!canMove || offlineReason || movingRef.current) return;
+      const entry = queueRef.current.find((e) => e.comment.id === commentId);
+      if (!entry) return;
+      const n = entry.index + 1;
+      setDraft(null);
+      setPickTo(null);
+      setPick({
+        commentId,
+        n,
+        from: pinAnchor(entry.comment),
+        seen: entry.comment.reanchors?.length ?? 0,
+        pointing: pointingRef.current,
+      });
+      // Pointing on: the next click or selection in the page is the new spot.
+      setAnnotate(true);
+      setHighlightId(commentId);
+      announce(
+        `Re-anchoring comment ${n}. Click or select its new spot in the page, use comment mode, or pick a section in the outline. Escape cancels.`,
+      );
+    },
+    [canMove, offlineReason, announce],
+  );
+  const cancelPick = useCallback(() => {
+    const p = pickRef.current;
+    // Not while the move is in flight: its reply decides.
+    if (!p || movingRef.current) return;
+    endPick(p.commentId, `Re-anchoring cancelled. Comment ${p.n} was not moved.`);
+  }, [endPick]);
+  cancelPickRef.current = cancelPick;
+  const confirmMove = useCallback(async () => {
+    const p = pickRef.current;
+    if (!p || !pickTo || movingRef.current || offlineReason || !canMove) return;
+    movingRef.current = true;
+    setMoving(true);
+    try {
+      await reanchorComment(p.commentId, artifact.id, pickTo, p.seen);
+      // The moved comment is open again at its new spot: an Orphaned-only
+      // filter would hide the row we hand focus to.
+      if (filterRef.current === "orphaned") setFilterPick("all");
+      endPick(p.commentId, `Comment ${p.n} moved to “${shortQuote(pickTo)}”.`);
+    } catch (err) {
+      // Couldn't reach the daemon: keep the confirm step so it can be retried.
+      if (err instanceof ApiError && err.status === 0) {
+        movingRef.current = false;
+        setMoving(false);
+        return;
+      }
+      endPick(p.commentId, `Comment ${p.n} was not moved.`);
+    }
+  }, [pickTo, offlineReason, canMove, reanchorComment, artifact.id, endPick]);
+  // A different page: out of pick mode (see also below, after the asks).
+  useEffect(() => {
+    setPick(null);
+    setPickTo(null);
+    movingRef.current = false;
+    setMoving(false);
+  }, [artifact.id]);
+  // Focus: entering pick mode moves it to the bar's Cancel (the bar says what
+  // to do); a spot picked from the frame moves it to the confirm step only
+  // while the reviewer is still in this page's frame.
+  useEffect(() => {
+    if (pick && !pickTo) pickBarRef.current?.querySelector<HTMLButtonElement>("button")?.focus?.({ preventScroll: true });
+    // Only on entering pick mode, not on every re-render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pick?.commentId]);
+  useEffect(() => {
+    if (!pickFocusNonce || !frameOwnsFocus(acceptingFrame.current)) return;
+    confirmRef.current?.focus?.({ preventScroll: true });
+  }, [pickFocusNonce, frameOwnsFocus]);
+  const [confirmFocusNonce, setConfirmFocusNonce] = useState(0);
+  useEffect(() => {
+    if (confirmFocusNonce) confirmRef.current?.focus?.({ preventScroll: true });
+  }, [confirmFocusNonce]);
+  useEffect(() => {
+    if (!pick || !pickTo) return;
+    announce(`Move comment ${pick.n} from “${shortQuote(pick.from)}” to “${shortQuote(pickTo)}”? Move comment or Cancel.`);
+    // Once per picked spot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickTo]);
+  // Escape cancels pick mode from anywhere in the companion (the review area
+  // handles it first when focus is inside it).
+  useEffect(() => {
+    if (!pick) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const root = rootRef.current;
+      if (!root || !root.isConnected || root.closest("[inert]")) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      cancelPick();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pick, cancelPick]);
+  const moveHere = (index: number) => {
+    const h = headings[index];
+    if (!pick || !h || movingRef.current) return;
+    setPickTo(headingAnchor(h, artifact.version));
+    // An explicit companion action: focus follows to the confirm step.
+    setConfirmFocusNonce((n) => n + 1);
+  };
 
   // #714 gap 4 — per-section badges. The frame says which section each pin
   // and change mark sits in; the companion decides what counts: a comment the
@@ -942,6 +1148,10 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         // version (ask continuity); whether its pin relocates in the current
         // view is irrelevant to it, as it is for check_feedback.
         if (isEarlierVersionComment(c, current)) return commentAnswersAsk(ref, c, current, { earlierAsks });
+        // #727 — a re-anchored comment's pin (and so the frame's report for
+        // it) is its NEW spot, but moving a comment never makes it an answer:
+        // like the daemon, judge it on its original target, without the frame.
+        if (c.reanchors?.length) return commentAnswersAsk(ref, c, current, {});
         // A current-version comment whose spot the (pre-Run) frame can't find
         // doesn't count; one it found inside this ask does.
         if (preRunFound && preRunFound[i] === false) return false;
@@ -970,6 +1180,23 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     }
     return { answered, answerIds, checking: true };
   }, [asks, anchored, pinsKey, pinAsks, askPinStatus, artifact.id, artifact.version, parsedAsks, parsePendingRaw, running]);
+  // #727 — out of pick mode once the comment being moved is gone from the
+  // queue, the page can't take moves any more (read-only, closed, ended), or
+  // once the comment can't be re-anchored any more (you resolved it, the
+  // agent answered it, another tab moved it to a spot this version has).
+  // Not while the move is in flight: its own broadcast can land first, and
+  // the reply ends pick mode with the right words.
+  useEffect(() => {
+    if (!pick || moving) return;
+    const entry = queue.find((e) => e.comment.id === pick.commentId);
+    if (!canMove || !entry) return endPick(null, "Re-anchoring stopped.");
+    if (canReanchor(entry, { answersAsk: askAnswerIds.has(entry.comment.id) })) return;
+    // A move made elsewhere changes the pin list, and until the frame reports
+    // for it the comment isn't known to be found: wait for that report rather
+    // than stop on "not checked yet". Resolved or answered doesn't wait.
+    if (entry.state.kind !== "addressed" && !found) return;
+    endPick(entry.comment.id, `Re-anchoring stopped: comment ${pick.n} no longer needs a new spot (${stateLabel(entry.state).text}).`);
+  }, [pick, moving, canMove, queue, askAnswerIds, found, endPick]);
   const jumpToAsk = (index: number) => {
     const ask = asks[index];
     if (ask) postToFrame({ dp: "focus-ask", index, locator: ask.locator });
@@ -992,14 +1219,18 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     changeCounts: showChanges ? sectionCounts.changes : [],
     active: activeSection,
     onJump: jumpToHeading,
+    // #727 — while picking, each section offers "Move here".
+    ...(pick && !moving ? { onMoveHere: moveHere, moveHereFor: pick.n } : {}),
   };
 
   const draftComments = draft
     ? comments.filter((c) => {
+        // #727 — a root at its effective spot (a moved comment threads where
+        // its pin is now); replies thread under their anchored root.
+        if (!c.parentCommentId && isPageListedComment("page", c)) return sameHtmlAnchor(pinAnchor(c), draft);
         if (sameHtmlAnchor(c.target.htmlAnchor, draft)) return true;
-        // Replies thread under their anchored root.
         const root = anchored.find((r) => r.id === c.parentCommentId);
-        return !!root && sameHtmlAnchor(root.target.htmlAnchor, draft);
+        return !!root && sameHtmlAnchor(pinAnchor(root), draft);
       })
     : [];
 
@@ -1088,6 +1319,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       onResolve={readOnly ? undefined : onResolve}
       askAnswerIds={askAnswerIds}
       offlineReason={offlineReason}
+      onReanchor={canMove ? startPick : undefined}
+      pickingId={pick?.commentId ?? null}
+      moving={moving}
     />
   );
   const hoverEntry = hover ? queue.find((e) => e.comment.id === hover.id) : undefined;
@@ -1249,7 +1483,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         data-testid="page-review-area"
         data-expanded={expanded ? "true" : "false"}
         onKeyDown={(e) => {
-          if (!expanded || e.key !== "Escape" || e.defaultPrevented) return;
+          if (e.key !== "Escape" || e.defaultPrevented) return;
+          // #727 — Escape leaves pick mode first.
+          if (pick) {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelPick();
+            return;
+          }
+          if (!expanded) return;
           e.preventDefault();
           e.stopPropagation();
           setExpanded(false);
@@ -1320,6 +1562,71 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       )}
       <PageRenderIssues diagnostics={diagnostics} />
       <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} />
+      {pick && (
+        // #727 — pick mode, compact and above the frame (never over it, and
+        // clear of the composer, which stays shut while picking).
+        <div
+          className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg border border-accent-amber/50 bg-accent-amber/10 text-xs text-text-primary"
+          role="region"
+          aria-label={`Re-anchor comment ${pick.n}`}
+          data-testid="page-reanchor-bar"
+          ref={pickBarRef}
+        >
+          {!pickTo ? (
+            <>
+              <span className="flex-1 min-w-0 break-words" data-testid="page-reanchor-prompt">
+                Pick the new spot for comment {pick.n} (“{shortQuote(pick.from)}”). Esc cancels.
+                {headings.length > 0 && <span className="text-text-muted"> Or choose Move here on a section in the outline.</span>}
+              </span>
+              <button
+                type="button"
+                onClick={cancelPick}
+                disabled={moving}
+                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                data-testid="page-reanchor-cancel"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <div
+              className="flex-1 min-w-0 flex flex-wrap items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue rounded"
+              role="group"
+              aria-labelledby={`${hintId}-reanchor`}
+              tabIndex={-1}
+              ref={confirmRef}
+              data-testid="page-reanchor-confirm"
+            >
+              <span id={`${hintId}-reanchor`} className="flex-1 min-w-0 break-words">
+                Move comment {pick.n}: <span className="italic text-text-secondary">“{shortQuote(pick.from)}”</span> →{" "}
+                <span className="italic" data-testid="page-reanchor-new">“{shortQuote(pickTo)}”</span>
+                {pickTo.section?.heading?.trim() && (
+                  <span className="text-text-muted"> (in “{pickTo.section.heading.trim()}”)</span>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => void confirmMove()}
+                disabled={moving || !!offlineReason}
+                title={offlineReason ?? "Move the comment here. The agent is told it was moved."}
+                className="shrink-0 px-2 py-0.5 rounded border border-accent-blue bg-accent-blue-dim/40 text-text-primary hover:bg-accent-blue-dim/60 pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                data-testid="page-reanchor-move"
+              >
+                {moving ? "Moving…" : "Move comment"}
+              </button>
+              <button
+                type="button"
+                onClick={cancelPick}
+                disabled={moving}
+                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                data-testid="page-reanchor-cancel"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {/* #714 gap 4 — the outline: a sticky rail beside the frame when the
           panel is wide, a collapsible disclosure above it when narrow.
           #714 gaps 7+8 — ONE review column (composer + queue), always the same
