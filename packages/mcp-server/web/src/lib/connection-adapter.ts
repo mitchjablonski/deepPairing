@@ -445,7 +445,11 @@ export class VSCodeAdapter implements ConnectionAdapter {
   private messageHandler: ((data: any) => void) | null = null;
   private connectHandler: (() => void) | null = null;
   private disconnectHandler: (() => void) | null = null;
+  private refusalHandler: ((info: ConnectionRefusal) => void) | null = null;
   private listening = false;
+  /** A typed review-conflict refusal: the bridge has latched its reconnects
+   *  off for this session; `retryAfterRefusal` or `switchSession` re-arm it. */
+  private connectionRefused = false;
 
   constructor(private sessionId?: string) {
     // acquireVsCodeApi is injected by VS Code into webviews
@@ -473,6 +477,12 @@ export class VSCodeAdapter implements ConnectionAdapter {
       } else if (msg.type === "dp:disconnected") {
         this.disconnectHandler?.();
       } else if (msg.type === "dp:message") {
+        // As in WebSocketAdapter: a refusal is a transport verdict, never
+        // session content. Surface it instead of reducing it.
+        if (msg.data?.type === "connection_refused") {
+          this.handleRefusal(msg.data);
+          return;
+        }
         this.messageHandler?.(msg.data);
       }
     });
@@ -483,8 +493,38 @@ export class VSCodeAdapter implements ConnectionAdapter {
 
   /** Bind to another session: the bridge reconnects subscribed to it. */
   switchSession(sessionId: string): void {
+    this.connectionRefused = false;
     this.sessionId = sessionId;
     if (this.listening) this.postReady();
+  }
+
+  onConnectionRefused(handler: (info: ConnectionRefusal) => void): void {
+    this.refusalHandler = handler;
+  }
+
+  /** One deliberate retry after a latched refusal (the toast's action). A
+   *  fresh `dp:ready` makes the bridge drop its latch and reconnect once; a
+   *  daemon that refuses again simply re-latches. */
+  retryAfterRefusal(): void {
+    if (!this.connectionRefused) return;
+    this.connectionRefused = false;
+    if (this.listening) this.postReady();
+  }
+
+  /** Mirrors WebSocketAdapter.handleRefusal: typed review conflicts latch
+   *  (the bridge stops reconnecting too); other refusals keep the bridge's
+   *  bounded backoff. Every refusal reaches the store. */
+  private handleRefusal(data: { code?: unknown; message?: unknown; sessionId?: unknown }): void {
+    const code = typeof data?.code === "string" ? data.code : undefined;
+    if (code === "session_review_conflict") {
+      if (this.connectionRefused) return;
+      this.connectionRefused = true;
+    }
+    this.refusalHandler?.({
+      code,
+      message: typeof data?.message === "string" ? data.message : undefined,
+      sessionId: typeof data?.sessionId === "string" && data.sessionId ? data.sessionId : undefined,
+    });
   }
 
   private postReady(): void {

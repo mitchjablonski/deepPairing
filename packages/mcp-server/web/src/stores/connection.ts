@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { createAdapter, type ConnectionAdapter } from "../lib/connection-adapter";
 import { apiGet, sessionHeaders, apiBase } from "../lib/api";
 import { vscodeWebviewDaemonHost } from "../lib/daemonOrigin";
+import { selectDefaultSession } from "../lib/selectDefaultSession";
 import { useHookStatusStore } from "./hookStatus";
 import { isDraftAwaitingReview } from "../lib/pending";
 import { pushDaemonRestartToast, pushStaleDaemonToast } from "../lib/daemon-restart";
@@ -420,8 +421,15 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       inboundSid !== currentSid &&
       !isNewDaemon
     ) return;
+    // #760 review P3-1 — a session-bound socket only ever receives frames
+    // stamped with ITS session id (broadcast/broadcastAll/sendHookGate all
+    // stamp the recipient's binding). So once this tab is bound, any other
+    // string sessionId is a late frame from the socket a switch is replacing
+    // (switchSession publishes the new id before the adapter swaps sockets).
+    // `connected` keeps its own new-daemon rule above; unbound tabs
+    // (project stream, sessionId null) are unaffected.
     if (
-      data.type === "daemon_resumed" &&
+      data.type !== "connected" &&
       typeof data.sessionId === "string" &&
       currentSid != null &&
       data.sessionId !== currentSid
@@ -522,6 +530,25 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           // events that carry the same hash.
           const adapter = get().adapter;
           if (adapter?.refreshUrl) adapter.refreshUrl();
+
+          // #760 review P3-2 — VS Code webview only. A project-stream
+          // `connected` (no snapshot) with no bound session means the
+          // bootstrap could not bind (e.g. its first read failed against a
+          // stale daemon.json). Bind now with the bootstrap's own default
+          // rule; switchSession re-sends dp:ready and the bridge replays the
+          // chosen session's snapshot. Browser tabs keep their behaviour.
+          if (
+            !data.state &&
+            Array.isArray(data.sessions) &&
+            get().sessionId == null &&
+            vscodeWebviewDaemonHost() !== null
+          ) {
+            void get().refreshSessions().then(() => {
+              if (get().adapter !== adapter || get().sessionId != null) return;
+              const chosen = selectDefaultSession(get().activeSessions);
+              if (chosen) get().switchSession(chosen.sessionId);
+            });
+          }
 
           // A reconnect while browsing history must not replace the historical
           // frame. During replay exit, however, this is the awaited live state.

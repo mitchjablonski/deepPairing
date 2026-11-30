@@ -9,6 +9,7 @@ import { computePending, isPendingBannerVisible, isSinglePendingInView } from ".
 import { computeAttention, orderedPendingArtifacts } from "./lib/attention";
 import { attentionHolds } from "./lib/attentionCopy";
 import { selectDefaultSession } from "./lib/selectDefaultSession";
+import { vscodeWebviewDaemonHost } from "./lib/daemonOrigin";
 import { enterSessionReplay, openSessionReplay } from "./lib/session-replay";
 import { useAgentRecentlyActive } from "./hooks/useAgentRecentlyActive";
 import { useSessionVisits } from "./hooks/useSessionVisits";
@@ -495,10 +496,16 @@ function LiveApp() {
    * unknown one. Both are fail-soft inside their stores — a dead daemon leaves
    * the chip idle and the offer unoffered, never a broken shell.
    */
+  // #760 review P3-3 — the VS Code webview learns its project hash
+  // asynchronously (seedWebviewProjectHash); wait for it there instead of
+  // 403ing once. Daemon-served pages have it from the first render.
+  const bootstrapProjectHash = useConnectionStore((s) => s.projectHash);
+  const awaitingWebviewHash = bootstrapProjectHash == null && vscodeWebviewDaemonHost() !== null;
   useEffect(() => {
+    if (awaitingWebviewHash) return;
     void usePreflightBlockStore.getState().load();
     void useCrossProjectStore.getState().hydrateFromServer();
-  }, [sessionId]);
+  }, [sessionId, awaitingWebviewHash]);
 
   // PP3 — poll for new sessions only while the tab is visible AND connected
   // (was a bare 10s setInterval that fired forever, even hidden/disconnected).

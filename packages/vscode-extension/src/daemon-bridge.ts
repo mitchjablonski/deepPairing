@@ -16,6 +16,18 @@
  *   its full `connected` snapshot, exactly as for a browser tab. A sessionless
  *   socket only ever gets the session list, so a reloaded webview stayed
  *   empty until the next live broadcast. Reconnects keep the last session.
+ * - A session-bound socket only receives THAT session's broadcasts, but the
+ *   extension's VS Code notifications ("Decision needed", "Plan review") are
+ *   project-wide. So while a session is bound, a second, sessionless socket
+ *   runs for notifications only; its frames never reach the webview. With no
+ *   session bound, the one (sessionless) socket does both, as before.
+ * - Backoff resets only after a `connected` frame (the daemon assembled the
+ *   snapshot), not on `open`: a refused snapshot (`connection_refused`, then a
+ *   1011 close) otherwise retried once a second forever. As in the browser
+ *   adapter, a typed `session_review_conflict` refusal latches reconnects off
+ *   until the next `ready()` (the webview's Retry or a session switch); other
+ *   refusals keep the bounded exponential backoff. The refusal frame is still
+ *   forwarded so the companion can say why.
  */
 
 /** The slice of a `ws` WebSocket the bridge uses. */
@@ -54,37 +66,34 @@ export function withSessionId(url: string, sessionId: string | undefined): strin
 const CONNECTING = 0;
 const OPEN = 1;
 
-export class DaemonBridge {
+interface ChannelHandlers {
+  /** Post to the webview (the session/view channel only). */
+  post?(msg: unknown): void;
+  /** Each parsed daemon frame. */
+  onFrame?(msg: Record<string, unknown>): void;
+}
+
+/** One reconnecting daemon socket. Every handler acts only while its socket
+ *  is current, and a stopped channel never reconnects. */
+class Channel {
   private ws?: BridgeSocket;
   /** Bumped whenever the current socket is dropped; stale async work checks it. */
   private generation = 0;
   private resolving = false;
   private reconnectAttempt = 0;
   private reconnectTimer?: unknown;
-  /** Set by disconnect() — suppresses auto-reconnect until the next ready(). */
-  private disposed = false;
-  /** #760 — the session the webview bound to (from its last `dp:ready`). */
-  private sessionId?: string;
+  private stopped = false;
+  /** A typed review-conflict refusal: no auto-reconnect until replaced. */
+  private refused = false;
 
-  constructor(private readonly deps: DaemonBridgeDeps) {}
+  constructor(
+    private readonly deps: DaemonBridgeDeps,
+    private readonly sessionId: string | undefined,
+    private readonly handlers: ChannelHandlers,
+  ) {}
 
-  /** The webview (re)loaded or switched session: reconnect so the daemon
-   *  replays its snapshot. `sessionId` is the session it bound to, if any. */
-  ready(sessionId?: string): void {
-    this.disposed = false;
-    this.sessionId = bridgeSessionId(sessionId);
-    if (this.ws) this.drop();
-    this.connect();
-  }
-
-  /** Stop: close the socket and never auto-reconnect until ready(). */
-  disconnect(): void {
-    this.disposed = true;
-    this.drop();
-  }
-
-  private connect(): void {
-    if (this.disposed || this.resolving) return;
+  start(): void {
+    if (this.stopped || this.resolving || this.refused) return;
     if (this.ws && (this.ws.readyState === CONNECTING || this.ws.readyState === OPEN)) return;
     const gen = this.generation;
     this.resolving = true;
@@ -92,7 +101,7 @@ export class DaemonBridge {
       (url) => {
         if (gen !== this.generation) return;
         this.resolving = false;
-        if (!this.disposed) this.open(withSessionId(url, this.sessionId));
+        if (!this.stopped) this.open(withSessionId(url, this.sessionId));
       },
       () => {
         if (gen !== this.generation) return;
@@ -100,6 +109,16 @@ export class DaemonBridge {
         this.scheduleReconnect();
       },
     );
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.generation++;
+    this.resolving = false;
+    this.clearReconnect();
+    const ws = this.ws;
+    this.ws = undefined;
+    try { ws?.close(); } catch { /* already gone */ }
   }
 
   private open(url: string): void {
@@ -113,20 +132,28 @@ export class DaemonBridge {
     this.ws = ws;
     ws.on("open", () => {
       if (this.ws !== ws) return;
-      this.reconnectAttempt = 0;
-      this.deps.post({ type: "dp:connected" });
+      this.handlers.post?.({ type: "dp:connected" });
     });
     ws.on("message", (data) => {
       if (this.ws !== ws) return;
       let parsed: unknown;
       try { parsed = JSON.parse(data.toString()); } catch { return; }
-      this.deps.post({ type: "dp:message", data: parsed });
-      if (parsed && typeof parsed === "object") this.deps.onDaemonMessage?.(parsed as Record<string, unknown>);
+      if (parsed && typeof parsed === "object") {
+        const frame = parsed as Record<string, unknown>;
+        // Reset the backoff only once the daemon delivered its snapshot.
+        if (frame.type === "connected") this.reconnectAttempt = 0;
+        if (frame.type === "connection_refused" && frame.code === "session_review_conflict") {
+          this.refused = true;
+          this.clearReconnect();
+        }
+      }
+      this.handlers.post?.({ type: "dp:message", data: parsed });
+      if (parsed && typeof parsed === "object") this.handlers.onFrame?.(parsed as Record<string, unknown>);
     });
     ws.on("close", () => {
       if (this.ws !== ws) return;
       this.ws = undefined;
-      this.deps.post({ type: "dp:disconnected" });
+      this.handlers.post?.({ type: "dp:disconnected" });
       this.scheduleReconnect();
     });
     ws.on("error", () => {
@@ -135,29 +162,58 @@ export class DaemonBridge {
     });
   }
 
-  private drop(): void {
-    this.generation++;
-    this.resolving = false;
-    this.clearReconnect();
-    const ws = this.ws;
-    this.ws = undefined;
-    try { ws?.close(); } catch { /* already gone */ }
-  }
-
   private clearReconnect(): void {
     if (this.reconnectTimer !== undefined) (this.deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>)))(this.reconnectTimer);
     this.reconnectTimer = undefined;
   }
 
   private scheduleReconnect(): void {
-    if (this.disposed) return;
+    if (this.stopped || this.refused) return;
     this.clearReconnect();
     this.reconnectAttempt++;
     const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempt - 1), 30000);
     const set = this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.reconnectTimer = set(() => {
       this.reconnectTimer = undefined;
-      if (!this.disposed) this.connect();
+      if (!this.stopped) this.start();
     }, delay);
+  }
+}
+
+export class DaemonBridge {
+  /** The webview's channel (session-bound when a session is). */
+  private view?: Channel;
+  /** #760 — project-wide notifications while `view` is session-bound. */
+  private notifications?: Channel;
+
+  constructor(private readonly deps: DaemonBridgeDeps) {}
+
+  /** The webview (re)loaded or switched session: reconnect so the daemon
+   *  replays its snapshot. `sessionId` is the session it bound to, if any. */
+  ready(sessionId?: string): void {
+    const sid = bridgeSessionId(sessionId);
+    this.stopAll();
+    const notify = (msg: Record<string, unknown>) => this.deps.onDaemonMessage?.(msg);
+    this.view = new Channel(this.deps, sid, {
+      post: (msg) => this.deps.post(msg),
+      ...(sid ? {} : { onFrame: notify }),
+    });
+    this.view.start();
+    if (sid) {
+      this.notifications = new Channel(this.deps, undefined, { onFrame: notify });
+      this.notifications.start();
+    }
+  }
+
+  /** Stop: close every socket and never auto-reconnect until ready(). */
+  disconnect(): void {
+    this.stopAll();
+  }
+
+  private stopAll(): void {
+    this.view?.stop();
+    this.notifications?.stop();
+    this.view = undefined;
+    this.notifications = undefined;
   }
 }

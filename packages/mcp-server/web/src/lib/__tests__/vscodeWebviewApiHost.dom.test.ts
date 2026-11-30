@@ -137,6 +137,22 @@ describe("#760 project hash seed for the webview bootstrap", () => {
     expect(seedWebviewProjectHash()).toBeNull();
   });
 
+  it("a probe that never answers is abandoned after the timeout", async () => {
+    asWebview();
+    addMeta("http://localhost:29901");
+    let aborted = false;
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => { aborted = true; reject(new DOMException("aborted", "AbortError")); });
+    }));
+    vi.resetModules();
+    const { seedWebviewProjectHash, useConnectionStore } = await import("../../stores/connection");
+    const started = Date.now();
+    await seedWebviewProjectHash(30);
+    expect(aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(useConnectionStore.getState().projectHash).toBeNull();
+  });
+
   it("a failed probe leaves the hash unset", async () => {
     asWebview();
     addMeta("http://localhost:29901");
@@ -167,5 +183,43 @@ describe("#760 VSCodeAdapter binds the bridge socket to the session", () => {
     const { VSCodeAdapter } = await import("../connection-adapter");
     new VSCodeAdapter().connect();
     expect(posted).toEqual([{ type: "dp:ready" }]);
+  });
+});
+
+describe("#760 review P2-2 VSCodeAdapter surfaces refused snapshots", () => {
+  const host = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { origin: location.origin, data: { type: "dp:message", data } }));
+
+  it("a review-conflict refusal reaches onConnectionRefused (not the reducer) and Retry re-sends dp:ready once", async () => {
+    const posted = asWebview();
+    vi.resetModules();
+    const { VSCodeAdapter } = await import("../connection-adapter");
+    const adapter = new VSCodeAdapter("session_a");
+    const got: unknown[] = [];
+    const refusals: unknown[] = [];
+    adapter.onMessage((d) => got.push(d));
+    adapter.onConnectionRefused((r) => refusals.push(r));
+    adapter.connect();
+    host({ type: "connection_refused", code: "session_review_conflict", sessionId: "session_a", message: "review" });
+    host({ type: "connection_refused", code: "session_review_conflict", sessionId: "session_a", message: "review" });
+    expect(got).toEqual([]);
+    expect(refusals).toEqual([{ code: "session_review_conflict", sessionId: "session_a", message: "review" }]);
+
+    adapter.retryAfterRefusal();
+    adapter.retryAfterRefusal(); // not latched any more: no second ready
+    expect(posted).toEqual([{ type: "dp:ready", sessionId: "session_a" }, { type: "dp:ready", sessionId: "session_a" }]);
+  });
+
+  it("a generic refusal is reported without latching (the bridge keeps its bounded backoff)", async () => {
+    const posted = asWebview();
+    vi.resetModules();
+    const { VSCodeAdapter } = await import("../connection-adapter");
+    const adapter = new VSCodeAdapter("session_a");
+    const refusals: unknown[] = [];
+    adapter.onConnectionRefused((r) => refusals.push(r));
+    adapter.connect();
+    host({ type: "connection_refused", sessionId: "session_a", message: "temporarily unavailable" });
+    expect(refusals).toEqual([{ code: undefined, sessionId: "session_a", message: "temporarily unavailable" }]);
+    adapter.retryAfterRefusal();
+    expect(posted).toHaveLength(1);
   });
 });
