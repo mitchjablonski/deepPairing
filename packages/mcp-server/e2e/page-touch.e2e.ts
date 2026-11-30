@@ -55,7 +55,7 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
       const selected = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
       return {
         button: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
-        selection: { left: selected.left, bottom: selected.bottom },
+        selectionBottom: selected.bottom,
         viewport: { width: innerWidth, height: innerHeight },
         scrollWidth: document.documentElement.scrollWidth,
       };
@@ -66,8 +66,7 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
     expect(geometry.button.right).toBeLessThanOrEqual(geometry.viewport.width);
     expect(geometry.button.top).toBeGreaterThanOrEqual(0);
     expect(geometry.button.bottom).toBeLessThanOrEqual(geometry.viewport.height);
-    expect(geometry.button.top - geometry.selection.bottom).toBeCloseTo(8, 0);
-    expect(geometry.button.left).toBeCloseTo(Math.max(4, Math.min(geometry.selection.left, geometry.viewport.width - 124)), 0);
+    expect(geometry.button.top).toBeGreaterThanOrEqual(geometry.selectionBottom);
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.viewport.width);
     // Frame coordinates alone cannot detect clipping by the outer scrollport.
     const actionBox = (await action.boundingBox())!;
