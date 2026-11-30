@@ -321,7 +321,7 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     await ruleOutPanel.getByRole("textbox").fill(rejectedReason);
     await ruleOutPanel.getByRole("button", { name: "Rule it out", exact: true }).click();
     await expect(composer.getByTestId("page-rule-out-recorded")).toBeVisible();
-    const pageFeedback = await readPage();
+    let pageFeedback = await readPage();
     expect(pageFeedback).toEqual({
       sessionId: resumed.sessionId,
       artifact: { id: presentedPage.artifactId, version: 1, status: "draft" },
@@ -338,6 +338,41 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     expect(await waitPage(presentedPage.artifactId, 1_000)).toEqual({
       ...pageFeedback, waitStatus: "feedback_available", companionSeen: true,
     });
+    expect(await readPage()).toEqual(pageFeedback);
+
+    // The installed CLI answers the exact question the human posted in the
+    // browser, without consuming another pending comment on the same page.
+    const questionComment = pageFeedback.comments.find((comment: { content: string }) => comment.content === question);
+    expect(questionComment).toMatchObject({ id: expect.any(String), intent: "question" });
+    const replyRequestId = randomUUID();
+    const answer = "The recovery procedure is documented in the synthetic replay runbook.";
+    const runReply = () => run(project, "reply-comment", "--session-id", resumed.sessionId,
+      "--artifact-id", presentedPage.artifactId, "--comment-id", questionComment.id,
+      "--request-id", replyRequestId, "--answer", answer);
+    const replied = JSON.parse((await runReply()).stdout);
+    expect(replied).toEqual({
+      sessionId: resumed.sessionId, requestId: replyRequestId, artifactId: presentedPage.artifactId,
+      commentId: questionComment.id, replyCommentId: expect.any(String),
+    });
+    expect(replied.replyCommentId).not.toBe(questionComment.id);
+    expect(JSON.parse((await runReply()).stdout)).toEqual({ ...replied, replayed: true });
+    const storedReplies = (await resumedClient.getCommentsForArtifact(presentedPage.artifactId))
+      .filter((comment) => comment.id === replied.replyCommentId);
+    expect(storedReplies).toEqual([expect.objectContaining({
+      author: "agent", parentCommentId: questionComment.id, content: answer,
+    })]);
+    await frame.getByRole("heading", { name: "Replay plan" }).click();
+    await expect(composer.getByText(question, { exact: true }).and(page.locator(":not(textarea)"))).toBeVisible();
+    await expect(composer.getByText(answer, { exact: true })).toBeVisible();
+    await expect(composer.getByText("Agent", { exact: true })).toBeVisible();
+    await expect(composer.getByText(answer, { exact: true })).toHaveCount(1);
+    pageFeedback = {
+      ...pageFeedback,
+      comments: pageFeedback.comments.filter((comment: { id: string }) => comment.id !== questionComment.id),
+    };
+    expect(pageFeedback.comments).toHaveLength(1);
+    expect(pageFeedback.comments[0].content).toBe(rejectedReason);
+    expect(await readPage()).toEqual(pageFeedback);
     expect(await readPage()).toEqual(pageFeedback);
 
     // Saving the file records v2 through the daemon's watch; a retry of the

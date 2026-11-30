@@ -4,6 +4,8 @@ import { retirementFeedback, type RetirementInput, type RetirementOutcome } from
 import { classifyStaleResolve, classifyClosedDecision, type DecisionResolveOutcome, type ResolutionAnnouncement } from "./decision-resolve-guard.js";
 import path from "node:path";
 import crypto from "node:crypto";
+import { CommentSchema, effectivePageAnchor } from "@deeppairing/shared";
+import { ERROR_CODES } from "../error-codes.js";
 import type { Artifact, ArtifactAdmission, ArtifactType, ArtifactStatus, BriefRef, Comment, CommentRuleOut, HtmlAnchor, FileWatchNoticeRef, PageFileWatch, PageFileWatchRecorded, PageFileWatchRefused, CommentSuggestion, SessionAnnotation, TeamPreference, PreflightTrace, Request, RequestIntent, RequestScope, RequestSource } from "@deeppairing/shared";
 import { ArtifactSchema, BriefRefSchema, suggestionSummary, isLateCommentableStatus, isClosedArtifactStatus, errorMessage, errorCode, isSkeletonLiveVisualId, isLivePlanVersion, sanitizeSkeletonAnchor, sanitizeHtmlAnchor, readFileWatch, HtmlAnchorSchema, CommentRuleOutSchema } from "@deeppairing/shared";
 import { nanoid } from "nanoid";
@@ -2074,6 +2076,38 @@ export class FileStore implements IStore {
     const before = this.renderFailures.length;
     this.renderFailures = this.renderFailures.filter((r) => r.artifactId !== artifactId);
     if (this.renderFailures.length !== before) this.scheduleFlush();
+  }
+
+  /** Commit one standalone answer and its exact delivery/link in one durable transaction. */
+  replyStandaloneComment(input: { artifactId: string; commentId: string; answer: string; replyCommentId: string },
+    prepare: (parent: Comment, reply: Comment) => void): Comment {
+    this.assertAuthorizationReadable();
+    return this.updateDurableCommentsIf((comments) => {
+      const artifacts = z.array(ArtifactSchema).parse(JSON.parse(fs.readFileSync(path.join(this.sessionDir(), "artifacts.json"), "utf8")));
+      if (new Set(artifacts.map((a) => a.id)).size !== artifacts.length || artifacts.some((a) => a.sessionId !== this.sessionId)) {
+        throw new Error("Standalone reply artifact history is ambiguous.");
+      }
+      const page = artifacts.find((a) => a.id === input.artifactId && a.sessionId === this.sessionId && a.type === "page");
+      const parent = comments.find((c) => c.id === input.commentId);
+      if (!page || !parent || !CommentSchema.safeParse(parent).success || parent.sessionId !== this.sessionId ||
+        parent.author !== "human" || effectivePageAnchor(parent).artifactId !== page.id) {
+        throw Object.assign(new Error("Supply an exact human comment on the requested effective page."), { code: "validation_error" });
+      }
+      if (parent.intent === "suggestion" || parent.suggestion) {
+        throw Object.assign(new Error("Suggestions use their separate review flow."), { code: ERROR_CODES.suggestion_reply_unsupported });
+      }
+      if (comments.some((c) => c.id === input.replyCommentId)) throw new Error("Standalone reply identity already exists without a verified receipt.");
+      const secretWarnings = scanForSecrets(input.answer);
+      const reply: Comment = { id: input.replyCommentId, sessionId: this.sessionId, target: { ...parent.target },
+        parentCommentId: parent.id, author: "agent", content: input.answer, answeredByCommentId: null,
+        acknowledged: true, createdAt: new Date().toISOString(),
+        ...(secretWarnings.length ? { secretWarnings } : {}) };
+      prepare(parent, reply);
+      comments.push(reply);
+      parent.answeredByCommentId = reply.id;
+      parent.acknowledged = true;
+      return { result: reply, write: true };
+    });
   }
 
   markCommentAnswered(commentId: string, answerCommentId: string): void {
