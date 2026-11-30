@@ -23,6 +23,8 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import fssync from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
+import { execFile } from "node:child_process";
 
 const env = process.env;
 const REPO = must("DP_REPO");
@@ -30,7 +32,8 @@ const OUT = must("OUT");
 const req = createRequire(path.join(must("HARNESS_DEPS"), "noop.js"));
 const { _electron } = req("playwright-core");
 const { downloadAndUnzipVSCode } = req("@vscode/test-electron");
-const CHECKS = new Set((env.CHECKS || "render,hideshow,portmove,multiroot").split(","));
+const consoleStats = { cspApiRefusals: [], http401: [] };
+const CHECKS = new Set((env.CHECKS || "render,hideshow,crosssession,portmove,multiroot").split(","));
 const OBSERVE_MS = Number(env.OBSERVE_MS || 130_000);
 const PORT_BASE = Number(env.PORT_BASE || 24000);
 const PORT_SPAN = 64;
@@ -54,6 +57,7 @@ async function saveResults() {
 class Daemon {
   constructor(name, project, home) { Object.assign(this, { name, project, home }); this.proc = null; }
   async start(base = PORT_BASE) {
+    this.base = base;
     const entry = path.join(REPO, "packages/mcp-server/dist/daemon/index.js");
     await fs.mkdir(this.project, { recursive: true });
     await fs.mkdir(this.home, { recursive: true });
@@ -144,6 +148,11 @@ async function launch(workspaceArg, label) {
   const outFile = fssync.createWriteStream(path.join(OUT, `vscode-${label}.stdout.log`));
   proc.stdout?.pipe(outFile); proc.stderr?.pipe(outFile);
   const win = await app.firstWindow({ timeout: 90_000 });
+  win.on("console", (m) => {
+    const t = m.text();
+    if (/Content Security Policy/i.test(t) && /\/api\//.test(t)) consoleStats.cspApiRefusals.push(`${label}: ${t.slice(0, 240)}`);
+    if (/status of 401/.test(t)) consoleStats.http401.push(`${label}: ${t.slice(0, 200)} @ ${m.location()?.url?.slice(0, 160) ?? ""}`);
+  });
   win.on("console", (m) => { if (/deeppairing|webview|mermaid|CSP|Content Security/i.test(m.text())) log(`[console:${label}] ${m.type()} ${m.text().slice(0, 400)}`); });
   await win.waitForSelector(".monaco-workbench", { timeout: 90_000 });
   await sleep(4000); // let the workbench settle (extension host start)
@@ -241,6 +250,21 @@ async function waitRendered(win, id, timeout = 45_000) {
   }, (v) => v.doc && v.doc.artifacts.includes(id) && v.m.rendered > 0, timeout, 1500);
 }
 
+/** The product CLI (`deeppairing`) against a daemon's project, in its port window. */
+function runCli(daemon, args) {
+  const entry = path.join(REPO, "packages/mcp-server/dist/cli/init.js");
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [entry, ...args], {
+      cwd: daemon.project, timeout: 25_000,
+      env: { ...env, HOME: daemon.home, USERPROFILE: daemon.home, DEEPPAIRING_PROJECT_ROOT: daemon.project, DEEPPAIRING_NO_OPEN: "1",
+        BROWSER: "none", DEEPPAIRING_PORT_BASE: String(daemon.base), DEEPPAIRING_PORT_SPAN: String(PORT_SPAN), CLAUDE_CONFIG_DIR: daemon.home },
+    }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`cli ${args.join(" ")} failed: ${err.message} stdout=${stdout} stderr=${stderr}`));
+      else resolve(stdout);
+    });
+  });
+}
+
 async function liveProbe(win, daemon, id, title) {
   await sleep(1500); // let a just-(re)built document finish its dp:ready reconnect
   await daemon.seedPage(id, title);
@@ -305,6 +329,8 @@ async function main() {
       const docAfter = await findDocFrame(win, 5000);
       const live = docAfter ? await docState(docAfter) : null;
       await shot(win, "02-render-live");
+      record("snapshot-first-open", r1.ok, { artifacts: r1.value?.doc?.artifacts, renderedOnOpen: r1.value?.m?.rendered,
+        text: r1.value?.doc?.text?.slice(0, 200) });
       record("render", r2.ok, {
         liveArrivalRendered: r2.ok, snapshotArtifactShownOnFirstOpen: !!r1.value?.doc?.artifacts?.includes("pg-snapshot"),
         svgSample: r2.value?.m?.svgSample, fallbackNotes: r2.value?.m?.notes,
@@ -320,14 +346,16 @@ async function main() {
         await sleep(3000);
         await shot(win, "03-hidden-explorer");
         await openCompanion(win);
-        const hSnap = await waitRendered(win, "pg-live", 20_000);
+        const hSnap = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
+          (v) => v && ["pg-snapshot", "pg-live"].every((id) => v.artifacts.includes(id)), 30_000, 1500);
         await shot(win, "04-after-show");
         const hd = await findDocFrame(win, 5000); const hs = hd ? await docState(hd) : null;
         const hLive = await liveProbe(win, A, "pg-after-show", "After show page");
         await shot(win, "04b-after-show-live");
         await stampDoc(win, "before-reload");
         await palette(win, "Developer: Reload Webviews");
-        const rSnap = await waitRendered(win, "pg-after-show", 20_000);
+        const rSnap = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
+          (v) => v && ["pg-snapshot", "pg-live", "pg-after-show"].every((id) => v.artifacts.includes(id)), 30_000, 1500);
         await shot(win, "05-after-reload-webviews");
         const rd = await findDocFrame(win, 5000); const rs = rd ? await docState(rd) : null;
         const rLive = await liveProbe(win, A, "pg-after-reload", "After reload page");
@@ -338,6 +366,35 @@ async function main() {
         });
         record("hideshow-reconnect", hLive.ok && rLive.ok, { liveAfterShow: hLive.ok, liveAfterReload: rLive.ok,
           renderedAfterReload: rLive.value?.m?.rendered });
+      }
+
+      // 2b. cross-session notification: a standalone session B on the same
+      // daemon gets a decision request; the view (bound to SESSION) must toast
+      // "deepPairing: Decision needed" and must not show B's artifact.
+      if (CHECKS.has("crosssession")) {
+        const docBefore = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
+        const cli = (...args) => runCli(A, args);
+        const opened = JSON.parse(await cli("open"));
+        log("standalone session B", opened);
+        const optsFile = path.join(OUT, "options-b.json");
+        await fs.writeFile(optsFile, JSON.stringify({
+          title: "Session B decision", context: "Pick a replay backend for session B",
+          options: [
+            { id: "redis", title: "Redis Streams", description: "Use Redis Streams", pros: [], cons: [], effort: "medium", risk: "medium" },
+            { id: "local", title: "Local file", description: "Keep a local replay file", pros: [], cons: [], effort: "low", risk: "low" },
+          ],
+        }));
+        const presented = JSON.parse(await cli("present", "options", "--session-id", opened.sessionId, "--request-id", crypto.randomUUID(), "--file", optsFile));
+        log("presented in B", presented);
+        const toast = await waitFor(() => win.evaluate(() => [...document.querySelectorAll(".notifications-toasts .notification-toast, .notification-list-item")]
+          .map((e) => e.textContent || "")), (v) => v.some((t) => t.includes("deepPairing: Decision needed")), 20_000, 500);
+        await shot(win, "10-cross-session-toast");
+        await sleep(4000);
+        const docAfter = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
+        const leaked = !!docAfter?.artifacts?.includes(presented.artifactId) || /Session B decision|replay backend for session B/.test(docAfter?.text ?? "");
+        record("crosssession-toast", toast.ok, { toastTexts: toast.value, sessionB: opened.sessionId, decisionId: presented.decisionId });
+        record("crosssession-isolation", !leaked && !!docAfter, { bArtifactId: presented.artifactId, viewArtifacts: docAfter?.artifacts,
+          viewArtifactsBefore: docBefore?.artifacts, documentReloaded: docAfter?.stamp !== docBefore?.stamp });
       }
 
       // 3b. single-root port move: restart the daemon on a new window.
@@ -430,6 +487,9 @@ async function main() {
   } finally {
     await closeApp();
     for (const d of daemons) await d.stop();
+    results.console = { cspApiRefusalCount: consoleStats.cspApiRefusals.length, cspApiRefusals: consoleStats.cspApiRefusals.slice(0, 20),
+      http401Count: consoleStats.http401.length, http401: consoleStats.http401.slice(0, 20) };
+    record("no-csp-api-refusals", consoleStats.cspApiRefusals.length === 0, { count: consoleStats.cspApiRefusals.length });
     results.finishedUtc = new Date().toISOString();
     await saveResults();
   }
