@@ -314,8 +314,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const [moving, setMoving] = useState(false);
   const pickRef = useRef(pick);
   pickRef.current = pick;
-  const movingRef = useRef(moving);
-  movingRef.current = moving;
+  const movingRef = useRef(false);
   const [pickFocusNonce, setPickFocusNonce] = useState(0);
   const pickBarRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
@@ -943,6 +942,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (before) setAnnotate(before.pointing);
     setPick(null);
     setPickTo(null);
+    movingRef.current = false;
     setMoving(false);
     if (said) announce(said);
     if (focusId) {
@@ -952,13 +952,12 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   }, [announce]);
   const startPick = useCallback(
     (commentId: string) => {
-      if (!canMove || offlineReason) return;
+      if (!canMove || offlineReason || movingRef.current) return;
       const entry = queueRef.current.find((e) => e.comment.id === commentId);
       if (!entry) return;
       const n = entry.index + 1;
       setDraft(null);
       setPickTo(null);
-      setMoving(false);
       setPick({
         commentId,
         n,
@@ -984,7 +983,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   cancelPickRef.current = cancelPick;
   const confirmMove = useCallback(async () => {
     const p = pickRef.current;
-    if (!p || !pickTo || moving || offlineReason || !canMove) return;
+    if (!p || !pickTo || movingRef.current || offlineReason || !canMove) return;
+    movingRef.current = true;
     setMoving(true);
     try {
       await reanchorComment(p.commentId, artifact.id, pickTo, p.seen);
@@ -995,16 +995,18 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     } catch (err) {
       // Couldn't reach the daemon: keep the confirm step so it can be retried.
       if (err instanceof ApiError && err.status === 0) {
+        movingRef.current = false;
         setMoving(false);
         return;
       }
       endPick(p.commentId, `Comment ${p.n} was not moved.`);
     }
-  }, [pickTo, moving, offlineReason, canMove, reanchorComment, artifact.id, endPick]);
+  }, [pickTo, offlineReason, canMove, reanchorComment, artifact.id, endPick]);
   // A different page: out of pick mode (see also below, after the asks).
   useEffect(() => {
     setPick(null);
     setPickTo(null);
+    movingRef.current = false;
     setMoving(false);
   }, [artifact.id]);
   // Focus: entering pick mode moves it to the bar's Cancel (the bar says what
@@ -1046,7 +1048,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   }, [pick, cancelPick]);
   const moveHere = (index: number) => {
     const h = headings[index];
-    if (!pick || !h) return;
+    if (!pick || !h || movingRef.current) return;
     setPickTo(headingAnchor(h, artifact.version));
     // An explicit companion action: focus follows to the confirm step.
     setConfirmFocusNonce((n) => n + 1);
@@ -1319,6 +1321,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       offlineReason={offlineReason}
       onReanchor={canMove ? startPick : undefined}
       pickingId={pick?.commentId ?? null}
+      moving={moving}
     />
   );
   const hoverEntry = hover ? queue.find((e) => e.comment.id === hover.id) : undefined;

@@ -90,7 +90,7 @@ export function PinDot({ n, state }: { n: number; state: PageCommentState }) {
 export function canReanchor(entry: QueueEntry, opts: { answersAsk?: boolean } = {}): boolean {
   const c = entry.comment;
   if (entry.state.kind !== "orphaned") return false;
-  if (c.author !== "human" || c.parentCommentId || c.ruleOut || opts.answersAsk) return false;
+  if (c.author !== "human" || c.parentCommentId || c.ruleOut || c.intent === "suggestion" || c.suggestion || opts.answersAsk) return false;
   return (c.reanchors?.length ?? 0) < COMMENT_REANCHOR_MAX;
 }
 
@@ -148,6 +148,8 @@ export interface PageReviewQueueProps {
   onReanchor?: (commentId: string) => void;
   /** #727 — the comment being re-anchored right now, if any. */
   pickingId?: string | null;
+  /** A move request is pending: keep its pick intact until the reply. */
+  moving?: boolean;
 }
 
 export function PageReviewQueue({
@@ -168,6 +170,7 @@ export function PageReviewQueue({
   offlineReason = null,
   onReanchor,
   pickingId = null,
+  moving = false,
 }: PageReviewQueueProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const idBase = useId();
@@ -326,11 +329,11 @@ export function PageReviewQueue({
                     <button
                       type="button"
                       onClick={() => {
-                        if (!offlineReason) onReanchor!(c.id);
+                        if (!offlineReason && !moving) onReanchor!(c.id);
                       }}
-                      disabled={!!offlineReason}
+                      disabled={!!offlineReason || moving}
                       aria-pressed={picking}
-                      title={offlineReason ?? "Pick a new spot for this comment on this version of the page"}
+                      title={offlineReason ?? (moving ? "Wait for the current comment move to finish" : "Pick a new spot for this comment on this version of the page")}
                       aria-label={`Re-anchor comment ${i + 1}`}
                       className="px-2 py-1 rounded border border-accent-amber/60 text-2xs text-accent-amber hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11 pointer-coarse:min-w-11 disabled:opacity-50 disabled:cursor-not-allowed"
                       data-testid="page-annotation-reanchor"
