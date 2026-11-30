@@ -74,6 +74,7 @@ class Daemon {
             if (!(meta.port >= base && meta.port < base + PORT_SPAN)) throw new Error("daemon escaped port window");
             Object.assign(this, { port: meta.port, token: meta.authToken, hash: info.projectHash });
             log(`daemon ${this.name} up pid=${this.proc.pid} port=${this.port}`);
+            this.registered = false; // a restarted daemon has no live session until re-registered
             this.keepalive();
             return;
           }
@@ -96,8 +97,10 @@ class Daemon {
       body: JSON.stringify(body),
     });
     if (!r.ok) throw new Error(`seed ${this.name} ${route}: HTTP ${r.status} ${await r.text()}`);
+    if (route === "register") this.registered = true;
   }
   async seedPage(id, title) {
+    if (!this.registered) await this.post("register", { title: `VS Code webview 728 ${this.name}` });
     await this.post("artifacts", {
       id, type: "page", title,
       content: { title, html: `<h1 id="h-${id}">${title}</h1><p>Diagram below (daemon ${this.name}).</p><pre class="mermaid">${MERMAID}</pre>` },
