@@ -194,7 +194,9 @@ async function docState(f) {
     csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content") ?? null,
     stamp: window.__dp728stamp ?? null,
     msgs: window.__dp728msgs ?? null,
-    artifacts: [...document.querySelectorAll("[data-artifact-id]")].map((e) => e.getAttribute("data-artifact-id")),
+    // Pane ids plus the session rail's items (a bound session lists every artifact there).
+    artifacts: [...new Set([...document.querySelectorAll("[data-artifact-id], [data-artifact-item]")]
+      .map((e) => e.getAttribute("data-artifact-id") || e.getAttribute("data-artifact-item")))],
     text: document.body.innerText.slice(0, 600),
   }));
 }
@@ -233,7 +235,9 @@ async function waitFor(fn, pred, timeout, every = 1000) {
 /** Open the artifact in the companion if it isn't the focused pane already. */
 async function ensureArtifactOpen(doc, id) {
   return doc.evaluate((id) => {
-    if (document.querySelector(`[data-dp-pane][data-artifact-id="${id}"]`)) return "pane";
+    if (document.querySelector(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`)) return "pane";
+    const item = document.querySelector(`button[data-artifact-item="${id}"]`);
+    if (item) { item.click(); return "rail"; }
     const el = document.querySelector(`[data-artifact-id="${id}"]`);
     if (el) { el.scrollIntoView?.(); (el.querySelector("button") || el).click(); return "clicked"; }
     return "absent";
@@ -391,10 +395,14 @@ async function main() {
         await shot(win, "10-cross-session-toast");
         await sleep(4000);
         const docAfter = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
-        const leaked = !!docAfter?.artifacts?.includes(presented.artifactId) || /Session B decision|replay backend for session B/.test(docAfter?.text ?? "");
+        const leakText = docAfter ? await (await findDocFrame(win, 5000)).evaluate(() => {
+          const t = document.body.innerText; const i = t.search(/Session B decision|replay backend for session B/);
+          return i < 0 ? null : t.slice(Math.max(0, i - 200), i + 120);
+        }) : null;
+        const leaked = !!docAfter?.artifacts?.includes(presented.artifactId) || leakText !== null;
         record("crosssession-toast", toast.ok, { toastTexts: toast.value, sessionB: opened.sessionId, decisionId: presented.decisionId });
         record("crosssession-isolation", !leaked && !!docAfter, { bArtifactId: presented.artifactId, viewArtifacts: docAfter?.artifacts,
-          viewArtifactsBefore: docBefore?.artifacts, documentReloaded: docAfter?.stamp !== docBefore?.stamp });
+          viewArtifactsBefore: docBefore?.artifacts, leakText, documentReloaded: docAfter?.stamp !== docBefore?.stamp });
       }
 
       // 3b. single-root port move: restart the daemon on a new window.
