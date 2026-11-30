@@ -202,7 +202,7 @@ export function PageReviewQueue({
                 type="button"
                 onClick={() => onFilter(f)}
                 aria-pressed={filter === f}
-                className={`px-1.5 py-0.5 rounded border text-2xs pointer-coarse:min-h-11 ${
+                className={`px-1.5 py-0.5 rounded border text-2xs pointer-coarse:min-h-[max(44px,2.75rem)] ${
                   filter === f
                     ? "border-accent-blue bg-accent-blue-dim/40 text-text-primary"
                     : "border-border-default text-text-secondary hover:bg-surface-elevated"
@@ -222,7 +222,7 @@ export function PageReviewQueue({
               aria-label="Previous comment"
               aria-keyshortcuts="["
               title="Previous comment ( [ )"
-              className="px-1.5 py-0.5 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              className="px-1.5 py-0.5 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)]"
               data-testid="page-queue-prev"
             >
               ‹
@@ -233,7 +233,7 @@ export function PageReviewQueue({
               aria-label="Next comment"
               aria-keyshortcuts="]"
               title="Next comment ( ] )"
-              className="px-1.5 py-0.5 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              className="px-1.5 py-0.5 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)]"
               data-testid="page-queue-next"
             >
               ›
@@ -335,7 +335,7 @@ export function PageReviewQueue({
                       aria-pressed={picking}
                       title={offlineReason ?? (moving ? "Wait for the current comment move to finish" : "Pick a new spot for this comment on this version of the page")}
                       aria-label={`Re-anchor comment ${i + 1}`}
-                      className="px-2 py-1 rounded border border-accent-amber/60 text-2xs text-accent-amber hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11 pointer-coarse:min-w-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="px-2 py-1 rounded border border-accent-amber/60 text-2xs text-accent-amber hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed"
                       data-testid="page-annotation-reanchor"
                     >
                       Re-anchor
@@ -350,7 +350,7 @@ export function PageReviewQueue({
                       disabled={!!offlineReason}
                       title={offlineReason ?? action.title}
                       aria-label={`${action.label} comment ${i + 1}`}
-                      className="px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11 pointer-coarse:min-w-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed"
                       data-testid={action.kind === "resolve" ? "page-annotation-resolve" : "page-annotation-reopen"}
                     >
                       {action.label}

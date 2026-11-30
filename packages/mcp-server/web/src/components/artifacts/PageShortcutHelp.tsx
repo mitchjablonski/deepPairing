@@ -50,7 +50,7 @@ export function PageShortcutHelp({
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-keyshortcuts="?"
-        className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11"
+        className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)]"
         data-testid="page-shortcuts-toggle"
       >
         Shortcuts <kbd className="ml-0.5 font-mono text-[9px] text-text-muted">?</kbd>

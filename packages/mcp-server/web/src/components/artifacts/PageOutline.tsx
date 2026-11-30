@@ -118,7 +118,7 @@ function OutlineList({ headings, commentCounts, changeCounts, active, onJump, va
                 onClick={() => onMoveHere(i)}
                 aria-label={moveHereFor != null ? `Move comment ${moveHereFor} here: ${h.text}` : `Move here: ${h.text}`}
                 title="Propose this section as the comment's new spot (you confirm next)"
-                className="shrink-0 px-1 rounded border border-accent-amber/60 text-[10px] text-accent-amber hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-11"
+                className="shrink-0 px-1 rounded border border-accent-amber/60 text-[10px] text-accent-amber hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-[max(44px,2.75rem)]"
                 data-testid="page-outline-move-here"
               >
                 Move here
