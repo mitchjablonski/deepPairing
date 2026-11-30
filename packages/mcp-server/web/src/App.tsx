@@ -45,6 +45,7 @@ import { ContextBankView } from "./components/ContextBankView";
 import { SkillLoadBanner } from "./components/SkillLoadBanner";
 import { UnverifiedSessionEntries } from "./components/UnverifiedSessionEntries";
 import { ReviewEndedBanner } from "./components/ReviewEndedBanner";
+import { WebviewWritesBanner } from "./components/WebviewWritesBanner";
 import { EndReviewControl } from "./components/EndReviewControl";
 import { useArtifactStore, scopedVisibleArtifacts } from "./stores/artifact";
 import { useReplayStore } from "./stores/replay";
@@ -1067,6 +1068,7 @@ function LiveApp() {
       {tabOffline && <DisconnectBanner />}
 
       {/* #711 gate 4 — the standalone review ended; writes are refused. */}
+      <WebviewWritesBanner />
       <ReviewEndedBanner />
       {/* #711 — End review, for an open standalone review only (asks first). */}
       <EndReviewControl />

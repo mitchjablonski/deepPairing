@@ -16,9 +16,21 @@ live VS Code smoke test.
   `src/webview-provider.ts` carries a session id. The webview opens a WebSocket
   with a project hash and nothing else, so it gets whatever the daemon sends for
   the project. You cannot pick a session, and you cannot switch between two.
-- **No authenticated REST bridge.** The provider reads a port out of
-  `.deeppairing/daemon.json` and opens a raw WebSocket to `localhost`. There is
-  no token and no authenticated HTTP path from the webview to the daemon.
+- **Writes work in trusted local desktop VS Code only**
+  ([#762](https://github.com/mitchjablonski/deepPairing/issues/762)). The
+  provider builds one binding from a single `daemon.json`: port, pid,
+  `startedAt`, project root and hash, plus the token. The token comes from that
+  file, or from the per-user token sidecar when the sidecar names the same
+  daemon. The binding counts only if `http://localhost:<port>/api/daemon-info`
+  reports that same daemon. The token reaches only the production document,
+  as non-executable JSON in `<head>`. The companion reads it once and keeps it
+  in memory. It attaches the token only to requests for that exact origin that
+  carry the bound project hash, and it never follows a redirect with it.
+  Remote or forwarded workspaces, VS Code for Web, untrusted workspaces and the
+  dev document get no token. There, and whenever the daemon can't be verified,
+  the view is read-only and a banner says why. A restart, rotated token,
+  removed `daemon.json` or daemon switch rebuilds the document with the new
+  binding, or with none.
 - **No reconnect or disposal parity.** The provider has its own reconnect
   backoff and its own disposal path. This assessment did not compare either
   against the browser client. Daemon restarts, changed ports, repeated

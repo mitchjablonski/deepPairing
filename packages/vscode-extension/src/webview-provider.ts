@@ -1,10 +1,15 @@
 import * as vscode from "vscode";
 import WebSocket from "ws";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { DAEMON_ORIGIN_META, daemonOrigin, validDaemonPort, webviewHeadTags } from "./webview-csp";
 import { DaemonBridge, bridgeSessionId } from "./daemon-bridge";
-import { chooseDaemonPort, type DaemonCandidate } from "./daemon-choice";
+import { chooseDaemonPort } from "./daemon-choice";
+import {
+  bindingKey, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
+  type BindingContext, type BindingDeps, type BindingResult, type DaemonDiscovery, type TokenSidecar,
+} from "./daemon-binding";
 
 /**
  * Provides the deepPairing companion UI as a VS Code webview sidebar.
@@ -28,6 +33,13 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
   private readonly bridge: DaemonBridge;
   /** Watches each workspace's .deeppairing/daemon.json so we re-discover after activation. */
   private daemonWatchers: vscode.FileSystemWatcher[] = [];
+  /** #762 — the daemon.json behind `discoveredPort` (null when none names it). */
+  private chosen: DaemonDiscovery | null = null;
+  /** #762 — the write binding the current document was rendered with. */
+  private binding: BindingResult = { kind: "unavailable", reason: "no-daemon" };
+  /** Bumped by every binding refresh; a stale async result is dropped. */
+  private bindingGeneration = 0;
+  private disposables: vscode.Disposable[] = [];
 
   constructor(private readonly extensionUri: vscode.Uri) {
     this.bridge = new DaemonBridge({
@@ -38,11 +50,11 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  resolveWebviewView(
+  async resolveWebviewView(
     webviewView: vscode.WebviewView,
     _context: vscode.WebviewViewResolveContext,
     _token: vscode.CancellationToken,
-  ) {
+  ): Promise<void> {
     this.view = webviewView;
 
     // Discover server port
@@ -66,14 +78,65 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
+    // #762 — trust granted later: re-evaluate the write binding.
+    this.disposables.push(vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      void this.refreshBinding(webviewView.webview, true);
+    }));
+
     webviewView.onDidDispose(() => {
       this.bridge.disconnect();
+      this.bindingGeneration++;
       for (const w of this.daemonWatchers) w.dispose();
       this.daemonWatchers = [];
+      for (const d of this.disposables) d.dispose();
+      this.disposables = [];
     });
 
-    // Load the webview HTML
+    // Load the webview HTML once the write binding is known, so a credential
+    // does not cost a second document load.
+    await this.refreshBinding(webviewView.webview, false);
     webviewView.webview.html = this.getHtml(webviewView.webview);
+  }
+
+  /** #762 — VS Code facts that gate the credential (see daemon-binding.ts). */
+  private bindingContext(): BindingContext {
+    return {
+      remoteName: vscode.env.remoteName,
+      webUi: vscode.env.uiKind === vscode.UIKind.Web,
+      trusted: vscode.workspace.isTrusted,
+      dev: process.env.DEEPPAIRING_DEV === "true",
+    };
+  }
+
+  private bindingDeps(): BindingDeps {
+    return {
+      readDiscovery: (file) => readDiscoveryFile(file),
+      readSidecar: (projectRoot) => readSidecarFile(projectRoot),
+      fetchDaemonInfo: async (port) => {
+        const res = await fetch(`http://localhost:${port}/api/daemon-info`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(1500),
+        });
+        return res.ok ? res.json() : null;
+      },
+    };
+  }
+
+  /**
+   * #762 — re-select and verify the write binding for the followed daemon.
+   * Rebuilds the document (when `render`) only if the binding changed: a new
+   * token, a restart on the same port, the daemon gone, trust granted. A
+   * result that arrives after a newer refresh started is dropped, so a
+   * workspace or daemon switch mid-verification never applies a stale one.
+   */
+  private async refreshBinding(webview: vscode.Webview, render: boolean): Promise<void> {
+    const generation = ++this.bindingGeneration;
+    const chosen = this.chosen;
+    const result = await resolveBinding(chosen, this.bindingContext(), this.bindingDeps());
+    if (generation !== this.bindingGeneration || chosen !== this.chosen) return;
+    const changed = bindingKey(result) !== bindingKey(this.binding);
+    this.binding = result;
+    if (changed && render) webview.html = this.getHtml(webview);
   }
 
   /** Webview options. #727 — `portMapping` for the daemon port is
@@ -91,13 +154,17 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  // Port discovery reads .deeppairing/daemon.json directly. There is no
-  // authenticated bootstrap and no token on the connection that follows.
+  // Port discovery reads .deeppairing/daemon.json directly. #762 — it also
+  // records WHICH daemon.json names the followed port, so the write binding
+  // (daemon-binding.ts) is built from that one file.
   private discoverPort(): void {
     const workspaceFolders = vscode.workspace.workspaceFolders;
-    if (!workspaceFolders) return;
+    if (!workspaceFolders) {
+      this.chosen = null;
+      return;
+    }
 
-    const candidates: DaemonCandidate[] = [];
+    const candidates: Array<{ port: number; mtimeMs: number; discovery: DaemonDiscovery | null }> = [];
     for (const folder of workspaceFolders) {
       const daemonFile = path.join(folder.uri.fsPath, ".deeppairing", "daemon.json");
       try {
@@ -105,7 +172,7 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
         const stat = fs.statSync(daemonFile);
         const info = JSON.parse(fs.readFileSync(daemonFile, "utf-8"));
         if (validDaemonPort(info?.port) === null) continue;
-        candidates.push({ port: info.port, mtimeMs: stat.mtimeMs });
+        candidates.push({ port: info.port, mtimeMs: stat.mtimeMs, discovery: parseDiscovery(info, daemonFile, stat.mtimeMs) });
       } catch { /* skip */ }
     }
     // First discovery takes the freshest daemon.json; after that the current
@@ -116,6 +183,10 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
       this.serverPort = chosen;
       this.discoveredPort = chosen;
     }
+    // The freshest daemon.json naming the followed port, or none (removed).
+    const naming = candidates.filter((c) => c.port === this.discoveredPort);
+    const freshest = naming.reduce<(typeof naming)[number] | null>((a, b) => (a && a.mtimeMs >= b.mtimeMs ? a : b), null);
+    this.chosen = freshest?.discovery ?? null;
   }
 
   private watchDaemonFiles(webview: vscode.Webview): void {
@@ -132,10 +203,17 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
           // Daemon moved (or appeared). The webview's CSP frame-src, port
           // mapping and daemon-origin meta name the old port, so rebuild the
           // document; its fresh "dp:ready" reconnects on the new port.
+          // #762 — the old binding is withdrawn at once; the new daemon's is
+          // verified below and the document rebuilt again if it binds.
           this.bridge.disconnect();
+          this.bindingGeneration++;
+          this.binding = { kind: "unavailable", reason: "unverified" };
           this.applyOptions(webview);
           webview.html = this.getHtml(webview);
         }
+        // #762 — same port: a restart (new pid/startedAt/token), removal, or
+        // just a heartbeat. Only a changed binding rebuilds the document.
+        void this.refreshBinding(webview, true);
       };
       watcher.onDidCreate(onChange);
       watcher.onDidChange(onChange);
@@ -187,6 +265,7 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   ${daemonOriginMetaTag(this.discoveredPort)}
+  ${webviewAuthTag({ kind: "unavailable", reason: "dev" })}
   <title>deepPairing</title>
 </head>
 <body>
@@ -211,7 +290,14 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
 
       // Content-Security-Policy for the webview, plus (#727) frame-src and the
       // daemon-origin meta for the Mermaid renderer frame, exact port only.
-      html = html.replace("<head>", `<head>\n${webviewHeadTags(webview.cspSource, this.discoveredPort)}`);
+      // #762 — and the write binding, as non-executable JSON. Only a binding
+      // for the exact port this document names carries a credential.
+      const binding: BindingResult =
+        this.binding.kind === "bound" && this.binding.binding.port === this.discoveredPort
+          ? this.binding
+          : this.binding.kind === "bound" ? { kind: "unavailable", reason: "unverified" } : this.binding;
+      const head = `<head>\n${webviewHeadTags(webview.cspSource, this.discoveredPort)}\n${webviewAuthTag(binding)}`;
+      html = html.replace("<head>", () => head);
 
       return html;
     } catch {
@@ -232,4 +318,30 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
 function daemonOriginMetaTag(port: number | null): string {
   const origin = daemonOrigin(port);
   return origin ? `<meta name="${DAEMON_ORIGIN_META}" content="${origin}">` : "";
+}
+
+/** #762 — re-read one daemon.json for the binding's identity re-check. */
+function readDiscoveryFile(file: string): DaemonDiscovery | null {
+  try {
+    const stat = fs.statSync(file);
+    return parseDiscovery(JSON.parse(fs.readFileSync(file, "utf-8")), file, stat.mtimeMs);
+  } catch {
+    return null;
+  }
+}
+
+/** #762 — the daemon's token sidecar (III9), only from a regular file this
+ *  user owns: the sidecar lives in a shared tmp directory when
+ *  XDG_RUNTIME_DIR is unset, so a symlink or another user's file is refused. */
+function readSidecarFile(projectRoot: string): TokenSidecar | null {
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  for (const file of sidecarCandidates(projectRoot, process.env.XDG_RUNTIME_DIR, os.tmpdir())) {
+    try {
+      const st = fs.lstatSync(file);
+      if (!st.isFile() || (uid !== undefined && st.uid !== uid)) continue;
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+      if (parsed && typeof parsed === "object") return parsed as TokenSidecar;
+    } catch { /* next candidate */ }
+  }
+  return null;
 }

@@ -1,0 +1,239 @@
+/**
+ * #762 — the webview's write credential, as one verified daemon binding.
+ *
+ * Pure (no `vscode` import; fs, HTTP and environment are injected) so it is
+ * unit-testable.
+ *
+ * The daemon injects its bearer token only into HTML it serves itself. The
+ * VS Code view renders the extension's bundled copy, so writes there 401ed.
+ * This module decides whether the extension may hand that view the token, and
+ * which one.
+ *
+ * Boundary (agreed on #762):
+ *  - Trusted LOCAL desktop VS Code only. A remote or forwarded workspace, the
+ *    web UI, an untrusted workspace and the dev document get no credential and
+ *    stay read-only, with a reason the companion can show.
+ *  - Workspace folder, daemon identity, loopback destination, project hash and
+ *    credential are selected together, from ONE daemon.json:
+ *      1. the token comes from that daemon.json, or (III9, non-POSIX project
+ *         dirs) the per-user token sidecar, accepted only when it names the
+ *         same pid/port/projectRoot (the readDaemonInfo contract);
+ *      2. `http://localhost:<port>/api/daemon-info` (the exact destination the
+ *         view's requests go to) must report the same pid, startedAt,
+ *         projectRoot and project hash;
+ *      3. daemon.json is re-read afterwards and must still name that daemon.
+ *    Any mismatch (stale file, another daemon on the port, a restart mid-way)
+ *    means no credential. One daemon's token is never paired with another
+ *    port or daemon.
+ *  - The result is delivered only as escaped, non-executable JSON in the
+ *    production document's <head> (see webviewAuthTag), never in the CSP,
+ *    URLs, logs, storage or bridge messages.
+ */
+import * as crypto from "crypto";
+import * as path from "path";
+
+/** The <head> element carrying the binding. Matches the companion's
+ *  lib/webviewAuth.ts. */
+export const WEBVIEW_AUTH_ELEMENT_ID = "deeppairing-webview-auth";
+
+/** Why the view gets no credential. */
+export type WritesUnavailableReason =
+  | "remote" // remote or forwarded workspace, or the web UI
+  | "untrusted" // workspace not trusted
+  | "dev" // development document
+  | "no-daemon" // no daemon.json for the followed daemon
+  | "no-credential" // the daemon's token could not be read
+  | "unverified"; // the daemon at the port is not the one daemon.json names
+
+export interface DaemonDiscovery {
+  /** The daemon.json this came from. */
+  file: string;
+  pid: number;
+  port: number;
+  startedAt: string;
+  projectRoot: string;
+  authToken?: string;
+  mtimeMs: number;
+}
+
+export interface VerifiedBinding {
+  origin: string;
+  port: number;
+  pid: number;
+  startedAt: string;
+  projectRoot: string;
+  projectHash: string;
+  token: string;
+}
+
+export type BindingResult =
+  | { kind: "bound"; binding: VerifiedBinding }
+  | { kind: "unavailable"; reason: WritesUnavailableReason };
+
+export interface BindingContext {
+  /** `vscode.env.remoteName` (undefined for a local window). */
+  remoteName: string | undefined;
+  /** `vscode.env.uiKind === UIKind.Web`. */
+  webUi: boolean;
+  /** `vscode.workspace.isTrusted`. */
+  trusted: boolean;
+  /** The development document (DEEPPAIRING_DEV). */
+  dev: boolean;
+}
+
+export interface TokenSidecar {
+  authToken?: unknown;
+  pid?: unknown;
+  port?: unknown;
+  projectRoot?: unknown;
+}
+
+export interface BindingDeps {
+  /** Re-read and parse a daemon.json (null when gone or invalid). */
+  readDiscovery(file: string): DaemonDiscovery | null;
+  /** The token sidecar for a project root, already checked to be a regular
+   *  file this user owns (null when absent or unsafe). */
+  readSidecar(projectRoot: string): TokenSidecar | null;
+  /** GET http://localhost:<port>/api/daemon-info, parsed (null on failure). */
+  fetchDaemonInfo(port: number): Promise<unknown>;
+}
+
+/** Same derivation as the daemon (project-root.ts `projectHashOf`). */
+export function projectHashOf(projectRoot: string): string {
+  return crypto.createHash("sha256").update(projectRoot).digest("hex").slice(0, 8);
+}
+
+/** Where the daemon may have put its token sidecar (token.ts
+ *  `tokenSidecarPath`): `$XDG_RUNTIME_DIR/deeppairing` when that is an
+ *  absolute directory, else `<tmpdir>/deeppairing`. The extension host's
+ *  environment can differ from the daemon's, so both are candidates; the
+ *  pid/port/projectRoot guard and the HTTP identity check reject a stale one. */
+export function sidecarCandidates(projectRoot: string, xdgRuntimeDir: string | undefined, tmpdir: string): string[] {
+  const name = `${projectHashOf(projectRoot)}.json`;
+  const out: string[] = [];
+  const xdg = xdgRuntimeDir?.trim();
+  if (xdg && path.isAbsolute(xdg)) out.push(path.join(xdg, "deeppairing", name));
+  out.push(path.join(tmpdir, "deeppairing", name));
+  return out;
+}
+
+/** A daemon port, or null. */
+function validPort(port: unknown): number | null {
+  return typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+}
+
+/** The daemon mints 32 random bytes as hex; accept a plain bounded token. */
+export function validToken(token: unknown): token is string {
+  return typeof token === "string" && /^[A-Za-z0-9_-]{32,256}$/.test(token);
+}
+
+/** Parse a daemon.json body. Every identity field is required: a file
+ *  without them cannot be verified and gets no credential. */
+export function parseDiscovery(raw: unknown, file: string, mtimeMs: number): DaemonDiscovery | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const port = validPort(r.port);
+  if (port === null) return null;
+  if (typeof r.pid !== "number" || !Number.isInteger(r.pid) || r.pid <= 0) return null;
+  if (typeof r.startedAt !== "string" || !r.startedAt) return null;
+  if (typeof r.projectRoot !== "string" || !r.projectRoot) return null;
+  return {
+    file, port, pid: r.pid, startedAt: r.startedAt, projectRoot: r.projectRoot, mtimeMs,
+    ...(validToken(r.authToken) ? { authToken: r.authToken } : {}),
+  };
+}
+
+/** Why this VS Code context may not hold a credential at all, or null. */
+export function contextGate(ctx: BindingContext): WritesUnavailableReason | null {
+  if (ctx.dev) return "dev";
+  if (ctx.remoteName !== undefined || ctx.webUi) return "remote";
+  if (!ctx.trusted) return "untrusted";
+  return null;
+}
+
+function sameDaemon(a: DaemonDiscovery, b: DaemonDiscovery): boolean {
+  return a.pid === b.pid && a.port === b.port && a.startedAt === b.startedAt && a.projectRoot === b.projectRoot;
+}
+
+/** The token for exactly this daemon: daemon.json's own, else a sidecar
+ *  that names the same daemon. */
+function tokenFor(d: DaemonDiscovery, deps: BindingDeps): string | null {
+  if (d.authToken) return d.authToken;
+  const s = deps.readSidecar(d.projectRoot);
+  if (!s || !validToken(s.authToken)) return null;
+  if (s.pid !== undefined && s.pid !== d.pid) return null;
+  if (s.port !== undefined && s.port !== d.port) return null;
+  if (s.projectRoot !== undefined && s.projectRoot !== d.projectRoot) return null;
+  return s.authToken;
+}
+
+/** Select and verify the binding for the followed daemon. */
+export async function resolveBinding(
+  chosen: DaemonDiscovery | null,
+  ctx: BindingContext,
+  deps: BindingDeps,
+): Promise<BindingResult> {
+  const gate = contextGate(ctx);
+  if (gate) return { kind: "unavailable", reason: gate };
+  if (!chosen) return { kind: "unavailable", reason: "no-daemon" };
+  const token = tokenFor(chosen, deps);
+  if (!token) return { kind: "unavailable", reason: "no-credential" };
+  const projectHash = projectHashOf(chosen.projectRoot);
+
+  let info: unknown;
+  try {
+    info = await deps.fetchDaemonInfo(chosen.port);
+  } catch {
+    info = null;
+  }
+  const i = (info && typeof info === "object" ? info : {}) as Record<string, unknown>;
+  if (
+    i.pid !== chosen.pid ||
+    i.startedAt !== chosen.startedAt ||
+    i.projectRoot !== chosen.projectRoot ||
+    i.projectHash !== projectHash
+  ) return { kind: "unavailable", reason: "unverified" };
+
+  // The file may have been rewritten by a restart while we were asking.
+  const again = deps.readDiscovery(chosen.file);
+  if (!again || !sameDaemon(again, chosen)) return { kind: "unavailable", reason: "unverified" };
+
+  return {
+    kind: "bound",
+    binding: {
+      origin: `http://localhost:${chosen.port}`,
+      port: chosen.port, pid: chosen.pid, startedAt: chosen.startedAt,
+      projectRoot: chosen.projectRoot, projectHash, token,
+    },
+  };
+}
+
+/** Identity of a result, for "did the document's binding change?". Holds a
+ *  token fingerprint, not the token. */
+export function bindingKey(r: BindingResult): string {
+  if (r.kind === "unavailable") return `unavailable:${r.reason}`;
+  const b = r.binding;
+  const fp = crypto.createHash("sha256").update(b.token).digest("hex").slice(0, 16);
+  return `bound:${b.origin}:${b.pid}:${b.startedAt}:${b.projectHash}:${fp}`;
+}
+
+/** JSON safe inside an HTML <script> element (no `</script>`, no comment or
+ *  CDATA openers, no line separators that break JS parsers). */
+export function escapeJsonForHtml(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+/** The <head> tag for the production document: non-executable JSON (a
+ *  `type="application/json"` script is never run, so the CSP's script-src is
+ *  unchanged). Only a bound result carries the token; otherwise the reason. */
+export function webviewAuthTag(r: BindingResult): string {
+  const payload = r.kind === "bound"
+    ? { origin: r.binding.origin, projectHash: r.binding.projectHash, token: r.binding.token }
+    : { writes: "unavailable", reason: r.reason };
+  return `<script type="application/json" id="${WEBVIEW_AUTH_ELEMENT_ID}">${escapeJsonForHtml(payload)}</script>`;
+}
