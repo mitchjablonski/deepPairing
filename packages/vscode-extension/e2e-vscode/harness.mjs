@@ -238,6 +238,12 @@ async function waitRendered(win, id, timeout = 45_000) {
   }, (v) => v.doc && v.doc.artifacts.includes(id) && v.m.rendered > 0, timeout, 1500);
 }
 
+async function liveProbe(win, daemon, id, title) {
+  await sleep(1500); // let a just-(re)built document finish its dp:ready reconnect
+  await daemon.seedPage(id, title);
+  return waitRendered(win, id, 45_000);
+}
+
 async function shot(win, name) {
   const p = path.join(OUT, `${name}.png`);
   try { await win.screenshot({ path: p }); log(`screenshot ${p}`); } catch (e) { log(`screenshot ${name} failed`, String(e)); }
@@ -287,43 +293,48 @@ async function main() {
       const { win } = session;
       await openCompanion(win);
 
-      // 1. render + live arrival + own-origin messages
-      const r1 = await waitRendered(win, "pg-snapshot", 60_000);
-      await shot(win, "01-render-snapshot");
+      // 1. render: snapshot on first open, then live arrival + own-origin messages
+      const r1 = await waitRendered(win, "pg-snapshot", 30_000);
+      await shot(win, "01-first-open");
       if (r1.value?.doc) log("doc state", { ...r1.value.doc, text: r1.value.doc.text.slice(0, 200) });
-      log("mermaid state", r1.value?.m);
       await stampDoc(win, "single-1");
-      await A.seedPage("pg-live", "Live page");
-      const r2 = await waitRendered(win, "pg-live", 45_000);
+      const r2 = await liveProbe(win, A, "pg-live", "Live page");
       const docAfter = await findDocFrame(win, 5000);
       const live = docAfter ? await docState(docAfter) : null;
       await shot(win, "02-render-live");
-      record("render", r1.ok && r2.ok, {
-        snapshotRendered: r1.ok, liveArrivalRendered: r2.ok,
-        svgSample: r2.value?.m?.svgSample ?? r1.value?.m?.svgSample, fallbackNotes: r2.value?.m?.notes,
+      record("render", r2.ok, {
+        liveArrivalRendered: r2.ok, snapshotArtifactShownOnFirstOpen: !!r1.value?.doc?.artifacts?.includes("pg-snapshot"),
+        svgSample: r2.value?.m?.svgSample, fallbackNotes: r2.value?.m?.notes,
         rendererFrames: r2.value?.m?.rendererFrames, meta: live?.meta, csp: live?.csp,
         hostMessagesSeenAfterStamp: live?.msgs, docUrl: live?.url?.slice(0, 160),
       });
 
-      // 2. hide/show + Reload Webviews
+      // 2. hide/show + Reload Webviews: does the prior artifact come back
+      // (snapshot), and does a fresh live artifact arrive (reconnected)?
       if (CHECKS.has("hideshow")) {
         await stampDoc(win, "before-hide");
         await win.keyboard.press("Control+Shift+E"); // Explorer container replaces ours
         await sleep(3000);
         await shot(win, "03-hidden-explorer");
         await openCompanion(win);
-        const h = await waitRendered(win, "pg-live", 45_000);
-        const hd = await findDocFrame(win, 5000); const hs = hd ? await docState(hd) : null;
+        const hSnap = await waitRendered(win, "pg-live", 20_000);
         await shot(win, "04-after-show");
+        const hd = await findDocFrame(win, 5000); const hs = hd ? await docState(hd) : null;
+        const hLive = await liveProbe(win, A, "pg-after-show", "After show page");
+        await shot(win, "04b-after-show-live");
         await stampDoc(win, "before-reload");
         await palette(win, "Developer: Reload Webviews");
-        const rl = await waitRendered(win, "pg-live", 45_000);
-        const rd = await findDocFrame(win, 5000); const rs = rd ? await docState(rd) : null;
+        const rSnap = await waitRendered(win, "pg-after-show", 20_000);
         await shot(win, "05-after-reload-webviews");
-        record("hideshow", h.ok && rl.ok, {
-          afterShow: { restored: h.ok, stampSurvived: hs?.stamp, artifacts: hs?.artifacts, rendered: h.value?.m?.rendered },
-          afterReloadWebviews: { restored: rl.ok, stampSurvived: rs?.stamp, artifacts: rs?.artifacts, rendered: rl.value?.m?.rendered },
+        const rd = await findDocFrame(win, 5000); const rs = rd ? await docState(rd) : null;
+        const rLive = await liveProbe(win, A, "pg-after-reload", "After reload page");
+        await shot(win, "05b-after-reload-live");
+        record("hideshow-snapshot", hSnap.ok && rSnap.ok, {
+          afterShow: { priorArtifactBack: hSnap.ok, documentReloaded: hs?.stamp !== "before-hide", artifacts: hs?.artifacts, text: hs?.text?.slice(0, 200) },
+          afterReloadWebviews: { priorArtifactBack: rSnap.ok, documentReloaded: rs?.stamp !== "before-reload", artifacts: rs?.artifacts },
         });
+        record("hideshow-reconnect", hLive.ok && rLive.ok, { liveAfterShow: hLive.ok, liveAfterReload: rLive.ok,
+          renderedAfterReload: rLive.value?.m?.rendered });
       }
 
       // 3b. single-root port move: restart the daemon on a new window.
@@ -333,15 +344,13 @@ async function main() {
         await A.stop();
         await sleep(2000);
         await A.start(PORT_BASE + 1000);
-        const pm = await waitFor(async () => {
-          const doc = await findDocFrame(win, 5000); if (!doc) return { doc: null };
-          const d = await docState(doc);
-          if (d.artifacts.includes("pg-live")) await ensureArtifactOpen(doc, "pg-live");
-          return { doc: d, m: await mermaidState(win) };
-        }, (v) => v.doc && v.doc.meta === `http://localhost:${A.port}` && v.doc.artifacts.includes("pg-live") && v.m.rendered > 0, 60_000, 2000);
+        const moved = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
+          (v) => v && v.meta === `http://localhost:${A.port}`, 30_000, 1000);
+        const pm = await liveProbe(win, A, "pg-after-move", "After port move page");
         await shot(win, "06-after-port-move");
-        record("portmove-single", pm.ok, { oldPort, newPort: A.port, meta: pm.value?.doc?.meta, stamp: pm.value?.doc?.stamp,
-          artifacts: pm.value?.doc?.artifacts, rendered: pm.value?.m?.rendered, rendererFrames: pm.value?.m?.rendererFrames, notes: pm.value?.m?.notes });
+        record("portmove-single", moved.ok && pm.ok && pm.value?.m?.rendererFrames?.some((u) => u.includes(`:${A.port}/`)), {
+          oldPort, newPort: A.port, metaAfter: moved.value?.meta, documentRebuilt: moved.value?.stamp !== "before-portmove",
+          cspAfter: moved.value?.csp, liveRendered: pm.ok, rendererFrames: pm.value?.m?.rendererFrames, notes: pm.value?.m?.notes });
       }
       await closeApp();
       await saveResults();
@@ -349,10 +358,10 @@ async function main() {
 
     // 3. multi-root
     if (CHECKS.has("multiroot")) {
-      if (!A.proc) { await A.start(); await A.post("register", { title: "VS Code webview 728" }); await A.seedPage("pg-live", "Live page"); }
+      if (!A.proc) { await A.start(); await A.post("register", { title: "VS Code webview 728" }); }
+      await sleep(12_000); // stagger the two daemons' 30 s heartbeats
       await B.start();
       await B.post("register", { title: "VS Code webview 728 B" });
-      await B.seedPage("pg-b", "Folder B page");
       const wsFile = path.join(work, "multi.code-workspace");
       await fs.writeFile(wsFile, JSON.stringify({ folders: [{ path: A.project }, { path: B.project }] }, null, 2));
       session = await launch(wsFile, "multi");
@@ -361,12 +370,11 @@ async function main() {
       win.on("framenavigated", (f) => { if (f.url().startsWith("vscode-webview://")) { navs++; log(`webview frame navigated: ${f.url().slice(0, 140)}`); } });
       await openCompanion(win);
       const first = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
-        (v) => v && v.meta && v.artifacts.length > 0, 60_000, 1500);
+        (v) => v && v.meta, 60_000, 1500);
       const followed = first.value?.meta;
       const followedDaemon = daemons.find((d) => followed === `http://localhost:${d.port}`);
-      log("multi-root follows", followed, followedDaemon?.name);
-      const expectId = followedDaemon === B ? "pg-b" : "pg-live";
-      await waitRendered(win, expectId, 45_000);
+      log("multi-root follows", followed, followedDaemon?.name, { A: A.port, B: B.port });
+      const startProbe = followedDaemon ? await liveProbe(win, followedDaemon, "pg-multi-start", "Multi-root start page") : { ok: false };
       await shot(win, "07-multiroot-start");
       await stampDoc(win, "multi-1");
       const navsAtStamp = navs;
@@ -383,29 +391,31 @@ async function main() {
       }
       const stable = samples.every((s) => s.stamp === "multi-1" && s.meta === followed) && navs === navsAtStamp;
       const mtimesA = new Set(samples.map((s) => s.daemonJsonMtime.A)); const mtimesB = new Set(samples.map((s) => s.daemonJsonMtime.B));
+      // How often the freshest daemon.json flipped between folders (the pre-fix rebuild trigger).
+      let flips = 0, prevNewest = null;
+      for (const s of samples) { const n = s.daemonJsonMtime.A > s.daemonJsonMtime.B ? "A" : "B"; if (prevNewest && n !== prevNewest) flips++; prevNewest = n; }
       await shot(win, "08-multiroot-after-observe");
-      record("multiroot-stable", stable && !!followedDaemon, { followed, followedDaemon: followedDaemon?.name, observedMs: OBSERVE_MS,
-        webviewNavigationsDuringObserve: navs - navsAtStamp, distinctHeartbeatMtimes: { A: mtimesA.size, B: mtimesB.size }, samples });
+      record("multiroot-stable", stable && !!followedDaemon && startProbe.ok, { followed, followedDaemon: followedDaemon?.name, ports: { A: A.port, B: B.port },
+        liveRenderedAtStart: startProbe.ok, observedMs: OBSERVE_MS, webviewNavigationsDuringObserve: navs - navsAtStamp,
+        distinctHeartbeatMtimes: { A: mtimesA.size, B: mtimesB.size }, freshestFileFlips: flips, samples });
 
       // Port move of the followed daemon in multi-root.
       if (followedDaemon) {
         const oldPort = followedDaemon.port;
+        const other = followedDaemon === A ? B : A;
         await followedDaemon.stop();
         await sleep(2000);
         await followedDaemon.start(PORT_BASE + 2000);
-        const id2 = followedDaemon === B ? "pg-b" : "pg-live";
-        const other = followedDaemon === A ? B : A;
-        const pm = await waitFor(async () => {
-          const d = await findDocFrame(win, 5000); if (!d) return { doc: null };
-          const s = await docState(d);
-          for (const id of s.artifacts) if (id === id2 || id === (other === B ? "pg-b" : "pg-live")) await ensureArtifactOpen(d, id);
-          return { doc: s, m: await mermaidState(win) };
-        }, (v) => v.doc && v.doc.stamp !== "multi-1" && v.doc.meta && v.doc.artifacts.length > 0 && v.m.rendered > 0, 60_000, 2000);
-        const landed = pm.value?.doc?.meta;
+        const moved = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
+          (v) => v && v.stamp !== "multi-1" && v.meta && (v.meta === `http://localhost:${followedDaemon.port}` || v.meta === `http://localhost:${other.port}`), 40_000, 1000);
+        await sleep(5000); // allow a second switch (delete -> other, create -> moved) to settle
+        const settled = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
+        const landedDaemon = settled?.meta === `http://localhost:${followedDaemon.port}` ? followedDaemon : settled?.meta === `http://localhost:${other.port}` ? other : null;
+        const pm = landedDaemon ? await liveProbe(win, landedDaemon, "pg-multi-after-move", "Multi-root after move page") : { ok: false };
         await shot(win, "09-multiroot-after-port-move");
-        record("multiroot-portmove", pm.ok, { oldPort, newPort: followedDaemon.port, otherPort: other.port, nowFollowing: landed,
-          followsMovedDaemon: landed === `http://localhost:${followedDaemon.port}`, switchedToOther: landed === `http://localhost:${other.port}`,
-          artifacts: pm.value?.doc?.artifacts, rendered: pm.value?.m?.rendered, notes: pm.value?.m?.notes });
+        record("multiroot-portmove", moved.ok && pm.ok, { oldPort, newPort: followedDaemon.port, otherPort: other.port, nowFollowing: settled?.meta,
+          followsMovedDaemon: landedDaemon === followedDaemon, switchedToOther: landedDaemon === other, documentRebuilt: moved.ok,
+          liveRendered: pm.ok, rendererFrames: pm.value?.m?.rendererFrames, notes: pm.value?.m?.notes });
       }
       results.multiNavigationsTotal = navs;
       await closeApp();

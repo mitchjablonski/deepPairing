@@ -1,6 +1,7 @@
 # One harness run under Xvfb. Env: CHECKS (optional), OBSERVE_MS (optional), RUNTAG.
 set -eo pipefail
 cd "$JOB"
+if [ -n "${BRANCH:-}" ]; then git -C repo fetch -q origin && git -C repo checkout -q -B "$BRANCH" "origin/$BRANCH" && echo "harness at $(git -C repo rev-parse --short HEAD)"; fi
 code=$(ls -d "$JOB"/vscode-cache/*/code | head -1)
 OUT="$JOB/out/${RUNTAG:-run}-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$OUT"
 echo "OUT=$OUT"
