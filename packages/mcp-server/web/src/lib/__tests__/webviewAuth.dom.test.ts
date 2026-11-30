@@ -232,3 +232,20 @@ describe("#762 read-only banner", () => {
     cleanup();
   });
 });
+
+describe("#762 review P2-2 — the no-credential banner doesn't advise a restart", () => {
+  it("names the environment mismatch and points at the browser companion", async () => {
+    const { render, screen, cleanup } = await import("@testing-library/react");
+    const { createElement } = await import("react");
+    setup({ writes: "unavailable", reason: "no-credential" });
+    const m = await freshAuth();
+    m.initWebviewAuth();
+    const { WebviewWritesBanner } = await import("../../components/WebviewWritesBanner");
+    render(createElement(WebviewWritesBanner));
+    const text = screen.getByTestId("webview-writes-banner").textContent ?? "";
+    expect(text).toMatch(/can't read the daemon's credential/);
+    expect(text).toMatch(/browser companion/);
+    expect(text).not.toMatch(/restart/i);
+    cleanup();
+  });
+});

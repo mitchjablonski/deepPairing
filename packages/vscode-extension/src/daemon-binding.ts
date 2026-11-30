@@ -68,7 +68,11 @@ export interface VerifiedBinding {
 
 export type BindingResult =
   | { kind: "bound"; binding: VerifiedBinding }
-  | { kind: "unavailable"; reason: WritesUnavailableReason };
+  /** `probeFailed`: daemon.json and the token checked out, but
+   *  /api/daemon-info gave no answer (timeout, refused). It is not evidence
+   *  of another daemon, so the provider keeps an existing binding for the
+   *  same identity instead of reloading the document (see keepBinding). */
+  | { kind: "unavailable"; reason: WritesUnavailableReason; probeFailed?: true };
 
 export interface BindingContext {
   /** `vscode.env.remoteName` (undefined for a local window). */
@@ -91,9 +95,9 @@ export interface TokenSidecar {
 export interface BindingDeps {
   /** Re-read and parse a daemon.json (null when gone or invalid). */
   readDiscovery(file: string): DaemonDiscovery | null;
-  /** The token sidecar for a project root, already checked to be a regular
-   *  file this user owns (null when absent or unsafe). */
-  readSidecar(projectRoot: string): TokenSidecar | null;
+  /** Every candidate token sidecar for a project root, in preference order,
+   *  each already checked to be a regular file this user owns. */
+  readSidecars(projectRoot: string): TokenSidecar[];
   /** GET http://localhost:<port>/api/daemon-info, parsed (null on failure). */
   fetchDaemonInfo(port: number): Promise<unknown>;
 }
@@ -155,16 +159,19 @@ function sameDaemon(a: DaemonDiscovery, b: DaemonDiscovery): boolean {
   return a.pid === b.pid && a.port === b.port && a.startedAt === b.startedAt && a.projectRoot === b.projectRoot;
 }
 
-/** The token for exactly this daemon: daemon.json's own, else a sidecar
- *  that names the same daemon. */
-function tokenFor(d: DaemonDiscovery, deps: BindingDeps): string | null {
+/** The token for exactly this daemon: daemon.json's own, else the first
+ *  sidecar candidate that names the same daemon (a stale file in one
+ *  location must not hide the live one in the other). */
+export function tokenFor(d: DaemonDiscovery, deps: Pick<BindingDeps, "readSidecars">): string | null {
   if (d.authToken) return d.authToken;
-  const s = deps.readSidecar(d.projectRoot);
-  if (!s || !validToken(s.authToken)) return null;
-  if (s.pid !== undefined && s.pid !== d.pid) return null;
-  if (s.port !== undefined && s.port !== d.port) return null;
-  if (s.projectRoot !== undefined && s.projectRoot !== d.projectRoot) return null;
-  return s.authToken;
+  for (const s of deps.readSidecars(d.projectRoot)) {
+    if (!validToken(s.authToken)) continue;
+    if (s.pid !== undefined && s.pid !== d.pid) continue;
+    if (s.port !== undefined && s.port !== d.port) continue;
+    if (s.projectRoot !== undefined && s.projectRoot !== d.projectRoot) continue;
+    return s.authToken;
+  }
+  return null;
 }
 
 /** Select and verify the binding for the followed daemon. */
@@ -186,6 +193,7 @@ export async function resolveBinding(
   } catch {
     info = null;
   }
+  if (!info || typeof info !== "object") return { kind: "unavailable", reason: "unverified", probeFailed: true };
   const i = (info && typeof info === "object" ? info : {}) as Record<string, unknown>;
   if (
     i.pid !== chosen.pid ||
@@ -206,6 +214,32 @@ export async function resolveBinding(
       projectRoot: chosen.projectRoot, projectHash, token,
     },
   };
+}
+
+/**
+ * #762 review — should an existing binding survive this result? Only when the
+ * new result is a failed probe (no answer, not a contradicting one) AND the
+ * daemon.json being followed still names exactly the bound daemon with the
+ * same token. A restart, a removed file or a mismatching answer withdraws.
+ * Without this, one slow heartbeat probe reloaded the document twice.
+ */
+export function keepBinding(
+  current: BindingResult,
+  next: BindingResult,
+  chosen: DaemonDiscovery | null,
+  deps: Pick<BindingDeps, "readSidecars">,
+): boolean {
+  if (current.kind !== "bound" || next.kind !== "unavailable" || !next.probeFailed || !chosen) return false;
+  const b = current.binding;
+  return chosen.pid === b.pid && chosen.port === b.port && chosen.startedAt === b.startedAt &&
+    chosen.projectRoot === b.projectRoot && tokenFor(chosen, deps) === b.token;
+}
+
+/** The binding a document naming `port` may carry: a bound result only for
+ *  that exact port, never another daemon's. */
+export function bindingForDocument(binding: BindingResult, port: number | null): BindingResult {
+  if (binding.kind !== "bound") return binding;
+  return binding.binding.port === port ? binding : { kind: "unavailable", reason: "unverified" };
 }
 
 /** Identity of a result, for "did the document's binding change?". Holds a

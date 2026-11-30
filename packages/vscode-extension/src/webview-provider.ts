@@ -7,7 +7,7 @@ import { DAEMON_ORIGIN_META, daemonOrigin, validDaemonPort, webviewHeadTags } fr
 import { DaemonBridge, bridgeSessionId } from "./daemon-bridge";
 import { chooseDaemonPort } from "./daemon-choice";
 import {
-  bindingKey, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
+  bindingForDocument, bindingKey, keepBinding, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
   type BindingContext, type BindingDeps, type BindingResult, type DaemonDiscovery, type TokenSidecar,
 } from "./daemon-binding";
 
@@ -111,7 +111,7 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
   private bindingDeps(): BindingDeps {
     return {
       readDiscovery: (file) => readDiscoveryFile(file),
-      readSidecar: (projectRoot) => readSidecarFile(projectRoot),
+      readSidecars: (projectRoot) => readSidecarFiles(projectRoot),
       fetchDaemonInfo: async (port) => {
         const res = await fetch(`http://localhost:${port}/api/daemon-info`, {
           redirect: "error",
@@ -132,8 +132,11 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
   private async refreshBinding(webview: vscode.Webview, render: boolean): Promise<void> {
     const generation = ++this.bindingGeneration;
     const chosen = this.chosen;
-    const result = await resolveBinding(chosen, this.bindingContext(), this.bindingDeps());
+    const deps = this.bindingDeps();
+    const result = await resolveBinding(chosen, this.bindingContext(), deps);
     if (generation !== this.bindingGeneration || chosen !== this.chosen) return;
+    // A heartbeat whose probe timed out must not reload the document twice.
+    if (keepBinding(this.binding, result, chosen, deps)) return;
     const changed = bindingKey(result) !== bindingKey(this.binding);
     this.binding = result;
     if (changed && render) webview.html = this.getHtml(webview);
@@ -292,10 +295,7 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
       // daemon-origin meta for the Mermaid renderer frame, exact port only.
       // #762 — and the write binding, as non-executable JSON. Only a binding
       // for the exact port this document names carries a credential.
-      const binding: BindingResult =
-        this.binding.kind === "bound" && this.binding.binding.port === this.discoveredPort
-          ? this.binding
-          : this.binding.kind === "bound" ? { kind: "unavailable", reason: "unverified" } : this.binding;
+      const binding = bindingForDocument(this.binding, this.discoveredPort);
       const head = `<head>\n${webviewHeadTags(webview.cspSource, this.discoveredPort)}\n${webviewAuthTag(binding)}`;
       html = html.replace("<head>", () => head);
 
@@ -331,17 +331,19 @@ function readDiscoveryFile(file: string): DaemonDiscovery | null {
 }
 
 /** #762 — the daemon's token sidecar (III9), only from a regular file this
- *  user owns: the sidecar lives in a shared tmp directory when
+ *  user owns (all candidates, in order; tokenFor picks the one naming the
+ *  followed daemon): the sidecar lives in a shared tmp directory when
  *  XDG_RUNTIME_DIR is unset, so a symlink or another user's file is refused. */
-function readSidecarFile(projectRoot: string): TokenSidecar | null {
+function readSidecarFiles(projectRoot: string): TokenSidecar[] {
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  const out: TokenSidecar[] = [];
   for (const file of sidecarCandidates(projectRoot, process.env.XDG_RUNTIME_DIR, os.tmpdir())) {
     try {
       const st = fs.lstatSync(file);
       if (!st.isFile() || (uid !== undefined && st.uid !== uid)) continue;
       const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
-      if (parsed && typeof parsed === "object") return parsed as TokenSidecar;
+      if (parsed && typeof parsed === "object") out.push(parsed as TokenSidecar);
     } catch { /* next candidate */ }
   }
-  return null;
+  return out;
 }

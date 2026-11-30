@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as path from "node:path";
 import {
-  bindingKey, contextGate, escapeJsonForHtml, parseDiscovery, projectHashOf, resolveBinding, sidecarCandidates,
+  bindingForDocument, bindingKey, contextGate, keepBinding, escapeJsonForHtml, parseDiscovery, projectHashOf, resolveBinding, sidecarCandidates,
   webviewAuthTag, type BindingDeps, type DaemonDiscovery,
 } from "../src/daemon-binding";
 import { projectHashOf as daemonProjectHashOf } from "../../mcp-server/src/project-root";
@@ -14,7 +14,7 @@ const okInfo = { pid: 7, startedAt: "s", projectRoot: "/w", projectHash: project
 function deps(over: Partial<BindingDeps> = {}): BindingDeps {
   return {
     readDiscovery: () => d,
-    readSidecar: () => null,
+    readSidecars: () => [],
     fetchDaemonInfo: async () => okInfo,
     ...over,
   };
@@ -61,7 +61,7 @@ describe("#762 daemon-binding", () => {
         .toEqual({ kind: "unavailable", reason: "unverified" });
     }
     expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo: async () => { throw new Error("down"); } })))
-      .toEqual({ kind: "unavailable", reason: "unverified" });
+      .toEqual({ kind: "unavailable", reason: "unverified", probeFailed: true });
   });
 
   it("a restart while verifying (daemon.json re-read names another daemon) fails closed", async () => {
@@ -72,9 +72,11 @@ describe("#762 daemon-binding", () => {
   it("takes a sidecar token only when it names the same pid, port and project", async () => {
     const noToken = { ...d, authToken: undefined };
     const sidecar = { authToken: TOKEN, pid: 7, port: 29200, projectRoot: "/w" };
-    expect((await resolveBinding(noToken, LOCAL, deps({ readSidecar: () => sidecar }))).kind).toBe("bound");
+    expect((await resolveBinding(noToken, LOCAL, deps({ readSidecars: () => [sidecar] }))).kind).toBe("bound");
+    // A stale first candidate (XDG) must not hide the live second one (tmp).
+    expect((await resolveBinding(noToken, LOCAL, deps({ readSidecars: () => [{ ...sidecar, pid: 99, authToken: "9".repeat(64) }, sidecar] })))).toMatchObject({ kind: "bound", binding: { token: TOKEN } });
     for (const wrong of [{ pid: 8 }, { port: 1 }, { projectRoot: "/other" }, { authToken: "x" }]) {
-      expect(await resolveBinding(noToken, LOCAL, deps({ readSidecar: () => ({ ...sidecar, ...wrong }) })), JSON.stringify(wrong))
+      expect(await resolveBinding(noToken, LOCAL, deps({ readSidecars: () => [{ ...sidecar, ...wrong }] })), JSON.stringify(wrong))
         .toEqual({ kind: "unavailable", reason: "no-credential" });
     }
     expect(await resolveBinding(null, LOCAL, deps())).toEqual({ kind: "unavailable", reason: "no-daemon" });
@@ -96,5 +98,28 @@ describe("#762 daemon-binding", () => {
     expect(bound).toContain(TOKEN);
     expect(webviewAuthTag({ kind: "unavailable", reason: "remote" })).toBe(
       '<script type="application/json" id="deeppairing-webview-auth">{"writes":"unavailable","reason":"remote"}</script>');
+  });
+
+  it("keepBinding: a failed probe keeps a binding only while daemon.json names the same daemon and token", async () => {
+    const bound = await resolveBinding(d, LOCAL, deps());
+    const failed = { kind: "unavailable", reason: "unverified", probeFailed: true } as const;
+    const noSidecars = { readSidecars: () => [] };
+    expect(keepBinding(bound, failed, d, noSidecars)).toBe(true);
+    for (const changed of [{ pid: 8 }, { startedAt: "s2" }, { port: 1 }, { projectRoot: "/x" }, { authToken: "e".repeat(64) }]) {
+      expect(keepBinding(bound, failed, { ...d, ...changed }, noSidecars), JSON.stringify(changed)).toBe(false);
+    }
+    expect(keepBinding(bound, failed, null, noSidecars)).toBe(false);
+    // A contradicting answer (not a failed probe) always withdraws.
+    expect(keepBinding(bound, { kind: "unavailable", reason: "unverified" }, d, noSidecars)).toBe(false);
+    expect(keepBinding({ kind: "unavailable", reason: "no-daemon" }, failed, d, noSidecars)).toBe(false);
+  });
+
+  it("bindingForDocument: a credential only rides a document naming its own port", async () => {
+    const bound = await resolveBinding(d, LOCAL, deps());
+    expect(bindingForDocument(bound, 29200)).toBe(bound);
+    expect(bindingForDocument(bound, 29201)).toEqual({ kind: "unavailable", reason: "unverified" });
+    expect(bindingForDocument(bound, null)).toEqual({ kind: "unavailable", reason: "unverified" });
+    const none = { kind: "unavailable", reason: "remote" } as const;
+    expect(bindingForDocument(none, 29200)).toBe(none);
   });
 });

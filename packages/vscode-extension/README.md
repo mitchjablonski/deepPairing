@@ -31,6 +31,13 @@ live VS Code smoke test.
   the view is read-only and a banner says why. A restart, rotated token,
   removed `daemon.json` or daemon switch rebuilds the document with the new
   binding, or with none.
+- **A WSL daemon opened from Windows VS Code is read-only.** When the project
+  sits on a Windows drive (`/mnt/c/...`) and the daemon runs in WSL, the daemon
+  keeps its token in a WSL-only sidecar, because that drive can't hold a 0600
+  file. A local Windows VS Code window can't read the sidecar, so the view stays
+  read-only and says so. A WSL remote window is also read-only in this slice,
+  because remote windows get no credential. Use the browser companion for
+  writes in that setup.
 - **No reconnect or disposal parity.** The provider has its own reconnect
   backoff and its own disposal path. This assessment did not compare either
   against the browser client. Daemon restarts, changed ports, repeated

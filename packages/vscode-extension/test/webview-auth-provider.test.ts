@@ -25,6 +25,8 @@ let tmp: string;
 let extDir: string;
 /** port -> what /api/daemon-info answers (or a pending promise). */
 let live: Map<number, Daemon | Promise<Daemon | null>>;
+/** A daemon-info probe that times out (no answer at all). */
+const TIMEOUT = { port: 0, pid: 0, startedAt: "", projectRoot: "" } as Daemon;
 const fetched: string[] = [];
 
 function writeDaemonJson(folder: string, d: Daemon, opts: { withToken?: boolean } = {}): void {
@@ -67,12 +69,14 @@ beforeEach(() => {
   live = new Map();
   fetched.length = 0;
   vi.stubEnv("XDG_RUNTIME_DIR", path.join(tmp, "xdg"));
+  vi.stubEnv("TMPDIR", path.join(tmp, "tmpdir"));
   vi.stubEnv("DEEPPAIRING_DEV", "");
   vi.stubGlobal("fetch", async (url: string) => {
     fetched.push(url);
     const port = Number(new URL(url).port);
     const d = await live.get(port);
     if (!d) throw new TypeError("connection refused");
+    if (d === TIMEOUT) throw new DOMException("timed out", "TimeoutError");
     return new Response(JSON.stringify(info(d)));
   });
 });
@@ -280,5 +284,53 @@ describe("#762 provider write binding", () => {
     fakeVscode.grantTrust();
     await flush();
     expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+  });
+
+  it("review P2-1: a heartbeat whose probe fails keeps the binding: exactly one document", async () => {
+    const a = folder("a");
+    const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+    writeDaemonJson(a, dA);
+    live.set(29101, dA);
+    fakeVscode.setFolders([a]);
+    const v = await open();
+
+    live.set(29101, TIMEOUT);
+    writeDaemonJson(a, dA);
+    fakeVscode.fireWatchers("change");
+    await flush();
+    live.set(29101, dA);
+    writeDaemonJson(a, dA);
+    fakeVscode.fireWatchers("change");
+    await flush();
+    expect(v.htmls).toHaveLength(1);
+    expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+
+    // A failed probe does NOT shield a real restart.
+    const d2: Daemon = { port: 29101, pid: 202, startedAt: "t2", projectRoot: a, token: TOKEN_A2 };
+    live.set(29101, TIMEOUT);
+    writeDaemonJson(a, d2);
+    fakeVscode.fireWatchers("change");
+    await flush();
+    expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+    expect(tokensIn(v.webview.html)).toEqual([]);
+  });
+
+  it("review P3-2: a stale XDG sidecar does not hide the live tmpdir one", async () => {
+    const a = folder("a");
+    const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+    writeDaemonJson(a, dA, { withToken: false });
+    live.set(29101, dA);
+    fakeVscode.setFolders([a]);
+    const name = `${projectHashOf(a)}.json`;
+    for (const [dir, body] of [
+      [path.join(tmp, "xdg", "deeppairing"), { authToken: TOKEN_B, pid: 999, port: 29101, projectRoot: a }],
+      [path.join(tmp, "tmpdir", "deeppairing"), { authToken: TOKEN_A, pid: 101, port: 29101, projectRoot: a }],
+    ] as const) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), JSON.stringify(body));
+    }
+    const v = await open();
+    expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+    expect(tokensIn(v.webview.html)).toEqual([TOKEN_A]);
   });
 });
