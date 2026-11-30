@@ -1503,7 +1503,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           onClick={() => setExpanded((v) => !v)}
           aria-pressed={expanded}
           title={expanded ? "Back to the normal view (Esc)" : "Fill the window with the page and its review"}
-          className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11"
+          className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)]"
           data-testid="page-expand-toggle"
         >
           {expanded ? "Collapse" : "Expand"}
@@ -1545,7 +1545,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
                 ? "Comment mode isn't available once the page's scripts run. Click or select text to comment."
                 : "Comment without a mouse: arrow keys or Tab move between blocks in the page, Enter comments on one, Escape leaves (C)"
             }
-            className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed"
             data-testid="page-kbd-toggle"
           >
             {kbdOn ? "Comment mode: on" : "Comment mode: off"}
@@ -1582,7 +1582,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
                 type="button"
                 onClick={cancelPick}
                 disabled={moving}
-                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed"
                 data-testid="page-reanchor-cancel"
               >
                 Cancel
@@ -1609,7 +1609,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
                 onClick={() => void confirmMove()}
                 disabled={moving || !!offlineReason}
                 title={offlineReason ?? "Move the comment here. The agent is told it was moved."}
-                className="shrink-0 px-2 py-0.5 rounded border border-accent-blue bg-accent-blue-dim/40 text-text-primary hover:bg-accent-blue-dim/60 pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="shrink-0 px-2 py-0.5 rounded border border-accent-blue bg-accent-blue-dim/40 text-text-primary hover:bg-accent-blue-dim/60 pointer-coarse:min-h-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed"
                 data-testid="page-reanchor-move"
               >
                 {moving ? "Moving…" : "Move comment"}
@@ -1618,7 +1618,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
                 type="button"
                 onClick={cancelPick}
                 disabled={moving}
-                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="shrink-0 px-2 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed"
                 data-testid="page-reanchor-cancel"
               >
                 Cancel
