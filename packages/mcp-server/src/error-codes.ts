@@ -60,6 +60,7 @@ export const ERROR_CODES = {
   parent_superseded: "parent_superseded",
   /** A review verdict raced a change to the artifact content being reviewed. */
   session_review_conflict: "session_review_conflict",
+  suggestion_reply_unsupported: "suggestion_reply_unsupported",
   session_closing: "session_closing",
   session_ended: "session_ended",
   session_marker_invalid: "session_marker_invalid",

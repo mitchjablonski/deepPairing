@@ -425,9 +425,9 @@ var require_permessage_deflate = __commonJS({
        */
       decompress(data, fin, callback) {
         zlibLimiter.add((done) => {
-          this._decompress(data, fin, (err, result) => {
+          this._decompress(data, fin, (err, result2) => {
             done();
-            callback(err, result);
+            callback(err, result2);
           });
         });
       }
@@ -441,9 +441,9 @@ var require_permessage_deflate = __commonJS({
        */
       compress(data, fin, callback) {
         zlibLimiter.add((done) => {
-          this._compress(data, fin, (err, result) => {
+          this._compress(data, fin, (err, result2) => {
             done();
-            callback(err, result);
+            callback(err, result2);
           });
         });
       }
@@ -4363,7 +4363,7 @@ var serve = (options, listeningListener) => {
 // src/daemon/index.ts
 import crypto7 from "node:crypto";
 import fs33 from "node:fs";
-import path37 from "node:path";
+import path38 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance from the shell. Only allow this if you asked for it.";
@@ -5246,10 +5246,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path38) {
-  if (!path38)
+function getElementAtPath(obj2, path39) {
+  if (!path39)
     return obj2;
-  return path38.reduce((acc, key2) => acc?.[key2], obj2);
+  return path39.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -5658,11 +5658,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path38, issues) {
+function prefixIssues(path39, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path38);
+    iss.path.unshift(path39);
     return iss;
   });
 }
@@ -5809,16 +5809,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path38 = []) => {
+  const processError = (error52, path39 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path38, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path39, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path38, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path38, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
       } else {
-        const fullpath = [...path38, ...issue2.path];
+        const fullpath = [...path39, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -5844,23 +5844,23 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
   return fieldErrors;
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
-  const result = { errors: [] };
-  const processError = (error52, path38 = []) => {
+  const result2 = { errors: [] };
+  const processError = (error52, path39 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path38, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path39, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path38, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path38, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
       } else {
-        const fullpath = [...path38, ...issue2.path];
+        const fullpath = [...path39, ...issue2.path];
         if (fullpath.length === 0) {
-          result.errors.push(mapper(issue2));
+          result2.errors.push(mapper(issue2));
           continue;
         }
-        let curr = result;
+        let curr = result2;
         let i = 0;
         while (i < fullpath.length) {
           const el = fullpath[i];
@@ -5883,12 +5883,12 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
     }
   };
   processError(error51);
-  return result;
+  return result2;
 }
 function toDotPath(_path) {
   const segs = [];
-  const path38 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path38) {
+  const path39 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path39) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -5917,52 +5917,52 @@ function prettifyError(error51) {
 // ../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-  const result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise) {
+  const result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise) {
     throw new $ZodAsyncError();
   }
-  if (result.issues.length) {
-    const e = new (_params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+  if (result2.issues.length) {
+    const e = new (_params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
     captureStackTrace(e, _params?.callee);
     throw e;
   }
-  return result.value;
+  return result2.value;
 };
 var parse = /* @__PURE__ */ _parse($ZodRealError);
 var _parseAsync = (_Err) => async (schema, value, _ctx, params) => {
   const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-  let result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise)
-    result = await result;
-  if (result.issues.length) {
-    const e = new (params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+  let result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise)
+    result2 = await result2;
+  if (result2.issues.length) {
+    const e = new (params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
     captureStackTrace(e, params?.callee);
     throw e;
   }
-  return result.value;
+  return result2.value;
 };
 var parseAsync = /* @__PURE__ */ _parseAsync($ZodRealError);
 var _safeParse = (_Err) => (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-  const result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise) {
+  const result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise) {
     throw new $ZodAsyncError();
   }
-  return result.issues.length ? {
+  return result2.issues.length ? {
     success: false,
-    error: new (_Err ?? $ZodError)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
-  } : { success: true, data: result.value };
+    error: new (_Err ?? $ZodError)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+  } : { success: true, data: result2.value };
 };
 var safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
 var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-  let result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise)
-    result = await result;
-  return result.issues.length ? {
+  let result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise)
+    result2 = await result2;
+  return result2.issues.length ? {
     success: false,
-    error: new _Err(result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
-  } : { success: true, data: result.value };
+    error: new _Err(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+  } : { success: true, data: result2.value };
 };
 var safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
 var _encode = (_Err) => (schema, value, _ctx) => {
@@ -6665,22 +6665,22 @@ var $ZodCheckEndsWith = /* @__PURE__ */ $constructor("$ZodCheckEndsWith", (inst,
     });
   };
 });
-function handleCheckPropertyResult(result, payload, property) {
-  if (result.issues.length) {
-    payload.issues.push(...prefixIssues(property, result.issues));
+function handleCheckPropertyResult(result2, payload, property) {
+  if (result2.issues.length) {
+    payload.issues.push(...prefixIssues(property, result2.issues));
   }
 }
 var $ZodCheckProperty = /* @__PURE__ */ $constructor("$ZodCheckProperty", (inst, def) => {
   $ZodCheck.init(inst, def);
   inst._zod.check = (payload) => {
-    const result = def.schema._zod.run({
+    const result2 = def.schema._zod.run({
       value: payload.value[def.property],
       issues: []
     }, {});
-    if (result instanceof Promise) {
-      return result.then((result2) => handleCheckPropertyResult(result2, payload, def.property));
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleCheckPropertyResult(result3, payload, def.property));
     }
-    handleCheckPropertyResult(result, payload, def.property);
+    handleCheckPropertyResult(result2, payload, def.property);
     return;
   };
 });
@@ -6842,13 +6842,13 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
         }
         return handleCanaryResult(canary, payload, ctx);
       }
-      const result = inst._zod.parse(payload, ctx);
-      if (result instanceof Promise) {
+      const result2 = inst._zod.parse(payload, ctx);
+      if (result2 instanceof Promise) {
         if (ctx.async === false)
           throw new $ZodAsyncError();
-        return result.then((result2) => runChecks(result2, checks, ctx));
+        return result2.then((result3) => runChecks(result3, checks, ctx));
       }
-      return runChecks(result, checks, ctx);
+      return runChecks(result2, checks, ctx);
     };
   }
   defineLazy(inst, "~standard", () => ({
@@ -7370,11 +7370,11 @@ var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
     return payload;
   };
 });
-function handleArrayResult(result, final, index) {
-  if (result.issues.length) {
-    final.issues.push(...prefixIssues(index, result.issues));
+function handleArrayResult(result2, final, index) {
+  if (result2.issues.length) {
+    final.issues.push(...prefixIssues(index, result2.issues));
   }
-  final.value[index] = result.value;
+  final.value[index] = result2.value;
 }
 var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   $ZodType.init(inst, def);
@@ -7393,14 +7393,14 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
     const proms = [];
     for (let i = 0; i < input.length; i++) {
       const item = input[i];
-      const result = def.element._zod.run({
+      const result2 = def.element._zod.run({
         value: item,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        proms.push(result.then((result2) => handleArrayResult(result2, payload, i)));
+      if (result2 instanceof Promise) {
+        proms.push(result2.then((result3) => handleArrayResult(result3, payload, i)));
       } else {
-        handleArrayResult(result, payload, i);
+        handleArrayResult(result2, payload, i);
       }
     }
     if (proms.length) {
@@ -7409,16 +7409,16 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
     return payload;
   };
 });
-function handlePropertyResult(result, final, key2, input, isOptionalIn, isOptionalOut) {
+function handlePropertyResult(result2, final, key2, input, isOptionalIn, isOptionalOut) {
   const isPresent = key2 in input;
-  if (result.issues.length) {
+  if (result2.issues.length) {
     if (isOptionalIn && isOptionalOut && !isPresent) {
       return;
     }
-    final.issues.push(...prefixIssues(key2, result.issues));
+    final.issues.push(...prefixIssues(key2, result2.issues));
   }
   if (!isPresent && !isOptionalIn) {
-    if (!result.issues.length) {
+    if (!result2.issues.length) {
       final.issues.push({
         code: "invalid_type",
         expected: "nonoptional",
@@ -7428,12 +7428,12 @@ function handlePropertyResult(result, final, key2, input, isOptionalIn, isOption
     }
     return;
   }
-  if (result.value === void 0) {
+  if (result2.value === void 0) {
     if (isPresent) {
       final.value[key2] = void 0;
     }
   } else {
-    final.value[key2] = result.value;
+    final.value[key2] = result2.value;
   }
 }
 function normalizeDef(def) {
@@ -7681,9 +7681,9 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   };
 });
 function handleUnionResults(results, final, inst, ctx) {
-  for (const result of results) {
-    if (result.issues.length === 0) {
-      final.value = result.value;
+  for (const result2 of results) {
+    if (result2.issues.length === 0) {
+      final.value = result2.value;
       return final;
     }
   }
@@ -7696,7 +7696,7 @@ function handleUnionResults(results, final, inst, ctx) {
     code: "invalid_union",
     input: final.value,
     inst,
-    errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+    errors: results.map((result2) => result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
   });
   return final;
 }
@@ -7725,17 +7725,17 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
     let async = false;
     const results = [];
     for (const option of def.options) {
-      const result = option._zod.run({
+      const result2 = option._zod.run({
         value: payload.value,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        results.push(result);
+      if (result2 instanceof Promise) {
+        results.push(result2);
         async = true;
       } else {
-        if (result.issues.length === 0)
-          return result;
-        results.push(result);
+        if (result2.issues.length === 0)
+          return result2;
+        results.push(result2);
       }
     }
     if (!async)
@@ -7756,7 +7756,7 @@ function handleExclusiveUnionResults(results, final, inst, ctx) {
       code: "invalid_union",
       input: final.value,
       inst,
-      errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+      errors: results.map((result2) => result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
     });
   } else {
     final.issues.push({
@@ -7780,15 +7780,15 @@ var $ZodXor = /* @__PURE__ */ $constructor("$ZodXor", (inst, def) => {
     let async = false;
     const results = [];
     for (const option of def.options) {
-      const result = option._zod.run({
+      const result2 = option._zod.run({
         value: payload.value,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        results.push(result);
+      if (result2 instanceof Promise) {
+        results.push(result2);
         async = true;
       } else {
-        results.push(result);
+        results.push(result2);
       }
     }
     if (!async)
@@ -7924,7 +7924,7 @@ function mergeValues(a, b) {
   }
   return { valid: false, mergeErrorPath: [] };
 }
-function handleIntersectionResults(result, left, right) {
+function handleIntersectionResults(result2, left, right) {
   const unrecKeys = /* @__PURE__ */ new Map();
   let unrecIssue;
   for (const iss of left.issues) {
@@ -7936,7 +7936,7 @@ function handleIntersectionResults(result, left, right) {
         unrecKeys.get(k).l = true;
       }
     } else {
-      result.issues.push(iss);
+      result2.issues.push(iss);
     }
   }
   for (const iss of right.issues) {
@@ -7947,21 +7947,21 @@ function handleIntersectionResults(result, left, right) {
         unrecKeys.get(k).r = true;
       }
     } else {
-      result.issues.push(iss);
+      result2.issues.push(iss);
     }
   }
   const bothKeys = [...unrecKeys].filter(([, f]) => f.l && f.r).map(([k]) => k);
   if (bothKeys.length && unrecIssue) {
-    result.issues.push({ ...unrecIssue, keys: bothKeys });
+    result2.issues.push({ ...unrecIssue, keys: bothKeys });
   }
-  if (aborted(result))
-    return result;
+  if (aborted(result2))
+    return result2;
   const merged = mergeValues(left.value, right.value);
   if (!merged.valid) {
     throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged.mergeErrorPath)}`);
   }
-  result.value = merged.data;
-  return result;
+  result2.value = merged.data;
+  return result2;
 }
 var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
   $ZodType.init(inst, def);
@@ -8020,11 +8020,11 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
       const rest = input.slice(items.length);
       for (const el of rest) {
         i++;
-        const result = def.rest._zod.run({ value: el, issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((r) => handleTupleResult(r, payload, i)));
+        const result2 = def.rest._zod.run({ value: el, issues: [] }, ctx);
+        if (result2 instanceof Promise) {
+          proms.push(result2.then((r) => handleTupleResult(r, payload, i)));
         } else {
-          handleTupleResult(result, payload, i);
+          handleTupleResult(result2, payload, i);
         }
       }
     }
@@ -8041,11 +8041,11 @@ function getTupleOptStart(items, key2) {
   }
   return 0;
 }
-function handleTupleResult(result, final, index) {
-  if (result.issues.length) {
-    final.issues.push(...prefixIssues(index, result.issues));
+function handleTupleResult(result2, final, index) {
+  if (result2.issues.length) {
+    final.issues.push(...prefixIssues(index, result2.issues));
   }
-  final.value[index] = result.value;
+  final.value[index] = result2.value;
 }
 function handleTupleResults(itemResults, final, items, input, optoutStart) {
   for (let i = 0; i < items.length; i++) {
@@ -8106,19 +8106,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
             continue;
           }
           const outKey = keyResult.value;
-          const result = def.valueType._zod.run({ value: input[key2], issues: [] }, ctx);
-          if (result instanceof Promise) {
-            proms.push(result.then((result2) => {
-              if (result2.issues.length) {
-                payload.issues.push(...prefixIssues(key2, result2.issues));
+          const result2 = def.valueType._zod.run({ value: input[key2], issues: [] }, ctx);
+          if (result2 instanceof Promise) {
+            proms.push(result2.then((result3) => {
+              if (result3.issues.length) {
+                payload.issues.push(...prefixIssues(key2, result3.issues));
               }
-              payload.value[outKey] = result2.value;
+              payload.value[outKey] = result3.value;
             }));
           } else {
-            if (result.issues.length) {
-              payload.issues.push(...prefixIssues(key2, result.issues));
+            if (result2.issues.length) {
+              payload.issues.push(...prefixIssues(key2, result2.issues));
             }
-            payload.value[outKey] = result.value;
+            payload.value[outKey] = result2.value;
           }
         }
       }
@@ -8173,19 +8173,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           }
           continue;
         }
-        const result = def.valueType._zod.run({ value: input[key2], issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((result2) => {
-            if (result2.issues.length) {
-              payload.issues.push(...prefixIssues(key2, result2.issues));
+        const result2 = def.valueType._zod.run({ value: input[key2], issues: [] }, ctx);
+        if (result2 instanceof Promise) {
+          proms.push(result2.then((result3) => {
+            if (result3.issues.length) {
+              payload.issues.push(...prefixIssues(key2, result3.issues));
             }
-            payload.value[keyResult.value] = result2.value;
+            payload.value[keyResult.value] = result3.value;
           }));
         } else {
-          if (result.issues.length) {
-            payload.issues.push(...prefixIssues(key2, result.issues));
+          if (result2.issues.length) {
+            payload.issues.push(...prefixIssues(key2, result2.issues));
           }
-          payload.value[keyResult.value] = result.value;
+          payload.value[keyResult.value] = result2.value;
         }
       }
     }
@@ -8272,22 +8272,22 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
     const proms = [];
     payload.value = /* @__PURE__ */ new Set();
     for (const item of input) {
-      const result = def.valueType._zod.run({ value: item, issues: [] }, ctx);
-      if (result instanceof Promise) {
-        proms.push(result.then((result2) => handleSetResult(result2, payload)));
+      const result2 = def.valueType._zod.run({ value: item, issues: [] }, ctx);
+      if (result2 instanceof Promise) {
+        proms.push(result2.then((result3) => handleSetResult(result3, payload)));
       } else
-        handleSetResult(result, payload);
+        handleSetResult(result2, payload);
     }
     if (proms.length)
       return Promise.all(proms).then(() => payload);
     return payload;
   };
 });
-function handleSetResult(result, final) {
-  if (result.issues.length) {
-    final.issues.push(...result.issues);
+function handleSetResult(result2, final) {
+  if (result2.issues.length) {
+    final.issues.push(...result2.issues);
   }
-  final.value.add(result.value);
+  final.value.add(result2.value);
 }
 var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
@@ -8370,11 +8370,11 @@ var $ZodTransform = /* @__PURE__ */ $constructor("$ZodTransform", (inst, def) =>
     return payload;
   };
 });
-function handleOptionalResult(result, input) {
-  if (input === void 0 && (result.issues.length || result.fallback)) {
+function handleOptionalResult(result2, input) {
+  if (input === void 0 && (result2.issues.length || result2.fallback)) {
     return { issues: [], value: void 0 };
   }
-  return result;
+  return result2;
 }
 var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
   $ZodType.init(inst, def);
@@ -8390,10 +8390,10 @@ var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
   inst._zod.parse = (payload, ctx) => {
     if (def.innerType._zod.optin === "optional") {
       const input = payload.value;
-      const result = def.innerType._zod.run(payload, ctx);
-      if (result instanceof Promise)
-        return result.then((r) => handleOptionalResult(r, input));
-      return handleOptionalResult(result, input);
+      const result2 = def.innerType._zod.run(payload, ctx);
+      if (result2 instanceof Promise)
+        return result2.then((r) => handleOptionalResult(r, input));
+      return handleOptionalResult(result2, input);
     }
     if (payload.value === void 0) {
       return payload;
@@ -8438,11 +8438,11 @@ var $ZodDefault = /* @__PURE__ */ $constructor("$ZodDefault", (inst, def) => {
       payload.value = def.defaultValue;
       return payload;
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleDefaultResult(result2, def));
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleDefaultResult(result3, def));
     }
-    return handleDefaultResult(result, def);
+    return handleDefaultResult(result2, def);
   };
 });
 function handleDefaultResult(payload, def) {
@@ -8472,11 +8472,11 @@ var $ZodNonOptional = /* @__PURE__ */ $constructor("$ZodNonOptional", (inst, def
     return v2 ? new Set([...v2].filter((x) => x !== void 0)) : void 0;
   });
   inst._zod.parse = (payload, ctx) => {
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleNonOptionalResult(result2, inst));
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleNonOptionalResult(result3, inst));
     }
-    return handleNonOptionalResult(result, inst);
+    return handleNonOptionalResult(result2, inst);
   };
 });
 function handleNonOptionalResult(payload, inst) {
@@ -8496,14 +8496,14 @@ var $ZodSuccess = /* @__PURE__ */ $constructor("$ZodSuccess", (inst, def) => {
     if (ctx.direction === "backward") {
       throw new $ZodEncodeError("ZodSuccess");
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => {
-        payload.value = result2.issues.length === 0;
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => {
+        payload.value = result3.issues.length === 0;
         return payload;
       });
     }
-    payload.value = result.issues.length === 0;
+    payload.value = result2.issues.length === 0;
     return payload;
   };
 });
@@ -8516,15 +8516,15 @@ var $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
     if (ctx.direction === "backward") {
       return def.innerType._zod.run(payload, ctx);
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => {
-        payload.value = result2.value;
-        if (result2.issues.length) {
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => {
+        payload.value = result3.value;
+        if (result3.issues.length) {
           payload.value = def.catchValue({
             ...payload,
             error: {
-              issues: result2.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+              issues: result3.issues.map((iss) => finalizeIssue(iss, ctx, config()))
             },
             input: payload.value
           });
@@ -8534,12 +8534,12 @@ var $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
         return payload;
       });
     }
-    payload.value = result.value;
-    if (result.issues.length) {
+    payload.value = result2.value;
+    if (result2.issues.length) {
       payload.value = def.catchValue({
         ...payload,
         error: {
-          issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+          issues: result2.issues.map((iss) => finalizeIssue(iss, ctx, config()))
         },
         input: payload.value
       });
@@ -8615,24 +8615,24 @@ var $ZodCodec = /* @__PURE__ */ $constructor("$ZodCodec", (inst, def) => {
     }
   };
 });
-function handleCodecAResult(result, def, ctx) {
-  if (result.issues.length) {
-    result.aborted = true;
-    return result;
+function handleCodecAResult(result2, def, ctx) {
+  if (result2.issues.length) {
+    result2.aborted = true;
+    return result2;
   }
   const direction = ctx.direction || "forward";
   if (direction === "forward") {
-    const transformed = def.transform(result.value, result);
+    const transformed = def.transform(result2.value, result2);
     if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.out, ctx));
+      return transformed.then((value) => handleCodecTxResult(result2, value, def.out, ctx));
     }
-    return handleCodecTxResult(result, transformed, def.out, ctx);
+    return handleCodecTxResult(result2, transformed, def.out, ctx);
   } else {
-    const transformed = def.reverseTransform(result.value, result);
+    const transformed = def.reverseTransform(result2.value, result2);
     if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.in, ctx));
+      return transformed.then((value) => handleCodecTxResult(result2, value, def.in, ctx));
     }
-    return handleCodecTxResult(result, transformed, def.in, ctx);
+    return handleCodecTxResult(result2, transformed, def.in, ctx);
   }
 }
 function handleCodecTxResult(left, value, nextSchema, ctx) {
@@ -8655,11 +8655,11 @@ var $ZodReadonly = /* @__PURE__ */ $constructor("$ZodReadonly", (inst, def) => {
     if (ctx.direction === "backward") {
       return def.innerType._zod.run(payload, ctx);
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then(handleReadonlyResult);
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then(handleReadonlyResult);
     }
-    return handleReadonlyResult(result);
+    return handleReadonlyResult(result2);
   };
 });
 function handleReadonlyResult(payload) {
@@ -8721,11 +8721,11 @@ var $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
     }
     return function(...args) {
       const parsedArgs = inst._def.input ? parse(inst._def.input, args) : args;
-      const result = Reflect.apply(func, this, parsedArgs);
+      const result2 = Reflect.apply(func, this, parsedArgs);
       if (inst._def.output) {
-        return parse(inst._def.output, result);
+        return parse(inst._def.output, result2);
       }
-      return result;
+      return result2;
     };
   };
   inst.implementAsync = (func) => {
@@ -8734,11 +8734,11 @@ var $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
     }
     return async function(...args) {
       const parsedArgs = inst._def.input ? await parseAsync(inst._def.input, args) : args;
-      const result = await Reflect.apply(func, this, parsedArgs);
+      const result2 = await Reflect.apply(func, this, parsedArgs);
       if (inst._def.output) {
-        return await parseAsync(inst._def.output, result);
+        return await parseAsync(inst._def.output, result2);
       }
-      return result;
+      return result2;
     };
   };
   inst._zod.parse = (payload, _ctx) => {
@@ -8827,8 +8827,8 @@ var $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
     return;
   };
 });
-function handleRefineResult(result, payload, input, inst) {
-  if (!result) {
+function handleRefineResult(result2, payload, input, inst) {
+  if (!result2) {
     const _iss = {
       code: "custom",
       input,
@@ -12203,12 +12203,12 @@ var error28 = () => {
     }
   };
   function getSizing(origin, unitType, inclusive, targetShouldBe) {
-    const result = Sizable[origin] ?? null;
-    if (result === null)
-      return result;
+    const result2 = Sizable[origin] ?? null;
+    if (result2 === null)
+      return result2;
     return {
-      unit: result.unit[unitType],
-      verb: result.verb[targetShouldBe][inclusive ? "inclusive" : "notInclusive"]
+      unit: result2.unit[unitType],
+      verb: result2.verb[targetShouldBe][inclusive ? "inclusive" : "notInclusive"]
     };
   }
   const FormatDictionary = {
@@ -15923,11 +15923,11 @@ function process2(schema, ctx, _params = { path: [], schemaPath: [] }) {
     }
     return seen.schema;
   }
-  const result = { schema: {}, count: 1, cycle: void 0, path: _params.path };
-  ctx.seen.set(schema, result);
+  const result2 = { schema: {}, count: 1, cycle: void 0, path: _params.path };
+  ctx.seen.set(schema, result2);
   const overrideSchema = schema._zod.toJSONSchema?.();
   if (overrideSchema) {
-    result.schema = overrideSchema;
+    result2.schema = overrideSchema;
   } else {
     const params = {
       ..._params,
@@ -15935,9 +15935,9 @@ function process2(schema, ctx, _params = { path: [], schemaPath: [] }) {
       path: _params.path
     };
     if (schema._zod.processJSONSchema) {
-      schema._zod.processJSONSchema(ctx, result.schema, params);
+      schema._zod.processJSONSchema(ctx, result2.schema, params);
     } else {
-      const _json = result.schema;
+      const _json = result2.schema;
       const processor = ctx.processors[def.type];
       if (!processor) {
         throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
@@ -15946,22 +15946,22 @@ function process2(schema, ctx, _params = { path: [], schemaPath: [] }) {
     }
     const parent = schema._zod.parent;
     if (parent) {
-      if (!result.ref)
-        result.ref = parent;
+      if (!result2.ref)
+        result2.ref = parent;
       process2(parent, ctx, params);
       ctx.seen.get(parent).isParent = true;
     }
   }
   const meta3 = ctx.metadataRegistry.get(schema);
   if (meta3)
-    Object.assign(result.schema, meta3);
+    Object.assign(result2.schema, meta3);
   if (ctx.io === "input" && isTransforming(schema)) {
-    delete result.schema.examples;
-    delete result.schema.default;
+    delete result2.schema.examples;
+    delete result2.schema.default;
   }
-  if (ctx.io === "input" && "_prefault" in result.schema)
-    (_a3 = result.schema).default ?? (_a3.default = result.schema._prefault);
-  delete result.schema._prefault;
+  if (ctx.io === "input" && "_prefault" in result2.schema)
+    (_a3 = result2.schema).default ?? (_a3.default = result2.schema._prefault);
+  delete result2.schema._prefault;
   const _result = ctx.seen.get(schema);
   return _result.schema;
 }
@@ -16124,13 +16124,13 @@ function finalize(ctx, schema) {
   for (const entry of [...ctx.seen.entries()].reverse()) {
     flattenRef(entry[0]);
   }
-  const result = {};
+  const result2 = {};
   if (ctx.target === "draft-2020-12") {
-    result.$schema = "https://json-schema.org/draft/2020-12/schema";
+    result2.$schema = "https://json-schema.org/draft/2020-12/schema";
   } else if (ctx.target === "draft-07") {
-    result.$schema = "http://json-schema.org/draft-07/schema#";
+    result2.$schema = "http://json-schema.org/draft-07/schema#";
   } else if (ctx.target === "draft-04") {
-    result.$schema = "http://json-schema.org/draft-04/schema#";
+    result2.$schema = "http://json-schema.org/draft-04/schema#";
   } else if (ctx.target === "openapi-3.0") {
   } else {
   }
@@ -16138,12 +16138,12 @@ function finalize(ctx, schema) {
     const id = ctx.external.registry.get(schema)?.id;
     if (!id)
       throw new Error("Schema is missing an `id` property");
-    result.$id = ctx.external.uri(id);
+    result2.$id = ctx.external.uri(id);
   }
-  Object.assign(result, root.def ?? root.schema);
+  Object.assign(result2, root.def ?? root.schema);
   const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
-  if (rootMetaId !== void 0 && result.id === rootMetaId)
-    delete result.id;
+  if (rootMetaId !== void 0 && result2.id === rootMetaId)
+    delete result2.id;
   const defs = ctx.external?.defs ?? {};
   for (const entry of ctx.seen.entries()) {
     const seen = entry[1];
@@ -16157,14 +16157,14 @@ function finalize(ctx, schema) {
   } else {
     if (Object.keys(defs).length > 0) {
       if (ctx.target === "draft-2020-12") {
-        result.$defs = defs;
+        result2.$defs = defs;
       } else {
-        result.definitions = defs;
+        result2.definitions = defs;
       }
     }
   }
   try {
-    const finalized = JSON.parse(JSON.stringify(result));
+    const finalized = JSON.parse(JSON.stringify(result2));
     Object.defineProperty(finalized, "~standard", {
       value: {
         ...schema["~standard"],
@@ -16861,8 +16861,8 @@ var JSONSchemaGenerator = class {
         this.ctx.external = _params.external;
     }
     extractDefs(this.ctx, schema);
-    const result = finalize(this.ctx, schema);
-    const { "~standard": _, ...plainResult } = result;
+    const result2 = finalize(this.ctx, schema);
+    const { "~standard": _, ...plainResult } = result2;
     return plainResult;
   }
 };
@@ -18580,13 +18580,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path38 = ref.slice(1).split("/").filter(Boolean);
-  if (path38.length === 0) {
+  const path39 = ref.slice(1).split("/").filter(Boolean);
+  if (path39.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path38[0] === defsKey) {
-    const key2 = path38[1];
+  if (path39[0] === defsKey) {
+    const key2 = path39[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -18811,11 +18811,11 @@ function convertBaseSchema(schema, ctx) {
         } else if (schemasToIntersect.length === 1) {
           zodSchema = schemasToIntersect[0];
         } else {
-          let result = z.intersection(schemasToIntersect[0], schemasToIntersect[1]);
+          let result2 = z.intersection(schemasToIntersect[0], schemasToIntersect[1]);
           for (let i = 2; i < schemasToIntersect.length; i++) {
-            result = z.intersection(result, schemasToIntersect[i]);
+            result2 = z.intersection(result2, schemasToIntersect[i]);
           }
-          zodSchema = result;
+          zodSchema = result2;
         }
         break;
       }
@@ -18900,12 +18900,12 @@ function convertSchema(schema, ctx) {
     if (schema.allOf.length === 0) {
       baseSchema = hasExplicitType ? baseSchema : z.any();
     } else {
-      let result = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
+      let result2 = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
       const startIdx = hasExplicitType ? 0 : 1;
       for (let i = startIdx; i < schema.allOf.length; i++) {
-        result = z.intersection(result, convertSchema(schema.allOf[i], ctx));
+        result2 = z.intersection(result2, convertSchema(schema.allOf[i], ctx));
       }
-      baseSchema = result;
+      baseSchema = result2;
     }
   }
   if (schema.nullable === true && ctx.version === "openapi-3.0") {
@@ -21951,8 +21951,8 @@ var TeamPreferencesFileSchema = external_exports.object({
   preferences: external_exports.array(TeamPreferenceSchema)
 });
 function parseTeamPreferencesFile(raw2) {
-  const result = TeamPreferencesFileSchema.safeParse(raw2);
-  return result.success ? result.data : null;
+  const result2 = TeamPreferencesFileSchema.safeParse(raw2);
+  return result2.success ? result2.data : null;
 }
 
 // ../shared/dist/schemas/preflight-trace.js
@@ -24578,26 +24578,26 @@ var handleParsingNestedValues = (form, key2, value) => {
 };
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/url.js
-var splitPath = (path38) => {
-  const paths = path38.split("/");
+var splitPath = (path39) => {
+  const paths = path39.split("/");
   if (paths[0] === "") {
     paths.shift();
   }
   return paths;
 };
 var splitRoutingPath = (routePath) => {
-  const { groups, path: path38 } = extractGroupsFromPath(routePath);
-  const paths = splitPath(path38);
+  const { groups, path: path39 } = extractGroupsFromPath(routePath);
+  const paths = splitPath(path39);
   return replaceGroupMarks(paths, groups);
 };
-var extractGroupsFromPath = (path38) => {
+var extractGroupsFromPath = (path39) => {
   const groups = [];
-  path38 = path38.replace(/\{[^}]+\}/g, (match2, index) => {
+  path39 = path39.replace(/\{[^}]+\}/g, (match2, index) => {
     const mark = `@${index}`;
     groups.push([mark, match2]);
     return mark;
   });
-  return { groups, path: path38 };
+  return { groups, path: path39 };
 };
 var replaceGroupMarks = (paths, groups) => {
   for (let i = groups.length - 1; i >= 0; i--) {
@@ -24654,8 +24654,8 @@ var getPath = (request) => {
       const queryIndex = url2.indexOf("?", i);
       const hashIndex = url2.indexOf("#", i);
       const end = queryIndex === -1 ? hashIndex === -1 ? void 0 : hashIndex : hashIndex === -1 ? queryIndex : Math.min(queryIndex, hashIndex);
-      const path38 = url2.slice(start, end);
-      return tryDecodeURI(path38.includes("%25") ? path38.replace(/%25/g, "%2525") : path38);
+      const path39 = url2.slice(start, end);
+      return tryDecodeURI(path39.includes("%25") ? path39.replace(/%25/g, "%2525") : path39);
     } else if (charCode === 63 || charCode === 35) {
       break;
     }
@@ -24663,8 +24663,8 @@ var getPath = (request) => {
   return url2.slice(start, i);
 };
 var getPathNoStrict = (request) => {
-  const result = getPath(request);
-  return result.length > 1 && result.at(-1) === "/" ? result.slice(0, -1) : result;
+  const result2 = getPath(request);
+  return result2.length > 1 && result2.at(-1) === "/" ? result2.slice(0, -1) : result2;
 };
 var mergePath = (base, sub, ...rest) => {
   if (rest.length) {
@@ -24672,11 +24672,11 @@ var mergePath = (base, sub, ...rest) => {
   }
   return `${base?.[0] === "/" ? "" : "/"}${base}${sub === "/" ? "" : `${base?.at(-1) === "/" ? "" : "/"}${sub?.[0] === "/" ? sub.slice(1) : sub}`}`;
 };
-var checkOptionalParameter = (path38) => {
-  if (path38.charCodeAt(path38.length - 1) !== 63 || !path38.includes(":")) {
+var checkOptionalParameter = (path39) => {
+  if (path39.charCodeAt(path39.length - 1) !== 63 || !path39.includes(":")) {
     return null;
   }
-  const segments = path38.split("/");
+  const segments = path39.split("/");
   const results = [];
   let basePath = "";
   segments.forEach((segment) => {
@@ -24817,9 +24817,9 @@ var HonoRequest = class {
    */
   path;
   bodyCache = {};
-  constructor(request, path38 = "/", matchResult = [[]]) {
+  constructor(request, path39 = "/", matchResult = [[]]) {
     this.raw = request;
-    this.path = path38;
+    this.path = path39;
     this.#matchResult = matchResult;
     this.#validatedData = {};
   }
@@ -25571,8 +25571,8 @@ var Hono = class _Hono {
         return this;
       };
     });
-    this.on = (method, path38, ...handlers) => {
-      for (const p of [path38].flat()) {
+    this.on = (method, path39, ...handlers) => {
+      for (const p of [path39].flat()) {
         this.#path = p;
         for (const m of [method].flat()) {
           handlers.map((handler) => {
@@ -25629,8 +25629,8 @@ var Hono = class _Hono {
    * app.route("/api", app2) // GET /api/user
    * ```
    */
-  route(path38, app) {
-    const subApp = this.basePath(path38);
+  route(path39, app) {
+    const subApp = this.basePath(path39);
     app.routes.map((r) => {
       let handler;
       if (app.errorHandler === errorHandler) {
@@ -25656,9 +25656,9 @@ var Hono = class _Hono {
    * const api = new Hono().basePath('/api')
    * ```
    */
-  basePath(path38) {
+  basePath(path39) {
     const subApp = this.#clone();
-    subApp._basePath = mergePath(this._basePath, path38);
+    subApp._basePath = mergePath(this._basePath, path39);
     return subApp;
   }
   /**
@@ -25732,7 +25732,7 @@ var Hono = class _Hono {
    * })
    * ```
    */
-  mount(path38, applicationHandler, options) {
+  mount(path39, applicationHandler, options) {
     let replaceRequest;
     let optionHandler;
     if (options) {
@@ -25759,7 +25759,7 @@ var Hono = class _Hono {
       return [c.env, executionContext];
     };
     replaceRequest ||= (() => {
-      const mergedPath = mergePath(this._basePath, path38);
+      const mergedPath = mergePath(this._basePath, path39);
       const pathPrefixLength = mergedPath === "/" ? 0 : mergedPath.length;
       return (request) => {
         const url2 = new URL(request.url);
@@ -25774,19 +25774,19 @@ var Hono = class _Hono {
       }
       await next();
     };
-    this.#addRoute(METHOD_NAME_ALL, mergePath(path38, "*"), handler);
+    this.#addRoute(METHOD_NAME_ALL, mergePath(path39, "*"), handler);
     return this;
   }
-  #addRoute(method, path38, handler, baseRoutePath) {
+  #addRoute(method, path39, handler, baseRoutePath) {
     method = method.toUpperCase();
-    path38 = mergePath(this._basePath, path38);
+    path39 = mergePath(this._basePath, path39);
     const r = {
       basePath: baseRoutePath !== void 0 ? mergePath(this._basePath, baseRoutePath) : this._basePath,
-      path: path38,
+      path: path39,
       method,
       handler
     };
-    this.router.add(method, path38, [handler, r]);
+    this.router.add(method, path39, [handler, r]);
     this.routes.push(r);
   }
   #handleError(err, c) {
@@ -25799,10 +25799,10 @@ var Hono = class _Hono {
     if (method === "HEAD") {
       return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
     }
-    const path38 = this.getPath(request, { env });
-    const matchResult = this.router.match(method, path38);
+    const path39 = this.getPath(request, { env });
+    const matchResult = this.router.match(method, path39);
     const c = new Context(request, {
-      path: path38,
+      path: path39,
       matchResult,
       env,
       executionCtx,
@@ -25902,7 +25902,7 @@ var Hono = class _Hono {
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/matcher.js
 var emptyParam = [];
-function match(method, path38) {
+function match(method, path39) {
   const matchers = this.buildAllMatchers();
   const match2 = ((method2, path210) => {
     const matcher = matchers[method2] || matchers[METHOD_NAME_ALL];
@@ -25918,7 +25918,7 @@ function match(method, path38) {
     return [matcher[1][index], match3];
   });
   this.match = match2;
-  return match2(method, path38);
+  return match2(method, path39);
 }
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/node.js
@@ -26033,12 +26033,12 @@ var Node = class _Node {
 var Trie = class {
   #context = { varIndex: 0 };
   #root = new Node();
-  insert(path38, index, pathErrorCheckOnly) {
+  insert(path39, index, pathErrorCheckOnly) {
     const paramAssoc = [];
     const groups = [];
     for (let i = 0; ; ) {
       let replaced = false;
-      path38 = path38.replace(/\{[^}]+\}/g, (m) => {
+      path39 = path39.replace(/\{[^}]+\}/g, (m) => {
         const mark = `@\\${i}`;
         groups[i] = [mark, m];
         i++;
@@ -26049,7 +26049,7 @@ var Trie = class {
         break;
       }
     }
-    const tokens = path38.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
+    const tokens = path39.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
     for (let i = groups.length - 1; i >= 0; i--) {
       const [mark] = groups[i];
       for (let j = tokens.length - 1; j >= 0; j--) {
@@ -26088,9 +26088,9 @@ var Trie = class {
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/router.js
 var nullMatcher = [/^$/, [], /* @__PURE__ */ Object.create(null)];
 var wildcardRegExpCache = /* @__PURE__ */ Object.create(null);
-function buildWildcardRegExp(path38) {
-  return wildcardRegExpCache[path38] ??= new RegExp(
-    path38 === "*" ? "" : `^${path38.replace(
+function buildWildcardRegExp(path39) {
+  return wildcardRegExpCache[path39] ??= new RegExp(
+    path39 === "*" ? "" : `^${path39.replace(
       /\/\*$|([.\\+*[^\]$()])/g,
       (_, metaChar) => metaChar ? `\\${metaChar}` : "(?:|/.*)"
     )}$`
@@ -26112,17 +26112,17 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   );
   const staticMap = /* @__PURE__ */ Object.create(null);
   for (let i = 0, j = -1, len = routesWithStaticPathFlag.length; i < len; i++) {
-    const [pathErrorCheckOnly, path38, handlers] = routesWithStaticPathFlag[i];
+    const [pathErrorCheckOnly, path39, handlers] = routesWithStaticPathFlag[i];
     if (pathErrorCheckOnly) {
-      staticMap[path38] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
+      staticMap[path39] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
     } else {
       j++;
     }
     let paramAssoc;
     try {
-      paramAssoc = trie.insert(path38, j, pathErrorCheckOnly);
+      paramAssoc = trie.insert(path39, j, pathErrorCheckOnly);
     } catch (e) {
-      throw e === PATH_ERROR ? new UnsupportedPathError(path38) : e;
+      throw e === PATH_ERROR ? new UnsupportedPathError(path39) : e;
     }
     if (pathErrorCheckOnly) {
       continue;
@@ -26156,12 +26156,12 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   }
   return [regexp, handlerMap, staticMap];
 }
-function findMiddleware(middleware, path38) {
+function findMiddleware(middleware, path39) {
   if (!middleware) {
     return void 0;
   }
   for (const k of Object.keys(middleware).sort((a, b) => b.length - a.length)) {
-    if (buildWildcardRegExp(k).test(path38)) {
+    if (buildWildcardRegExp(k).test(path39)) {
       return [...middleware[k]];
     }
   }
@@ -26175,7 +26175,7 @@ var RegExpRouter = class {
     this.#middleware = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
     this.#routes = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
   }
-  add(method, path38, handler) {
+  add(method, path39, handler) {
     const middleware = this.#middleware;
     const routes = this.#routes;
     if (!middleware || !routes) {
@@ -26190,18 +26190,18 @@ var RegExpRouter = class {
         });
       });
     }
-    if (path38 === "/*") {
-      path38 = "*";
+    if (path39 === "/*") {
+      path39 = "*";
     }
-    const paramCount = (path38.match(/\/:/g) || []).length;
-    if (/\*$/.test(path38)) {
-      const re = buildWildcardRegExp(path38);
+    const paramCount = (path39.match(/\/:/g) || []).length;
+    if (/\*$/.test(path39)) {
+      const re = buildWildcardRegExp(path39);
       if (method === METHOD_NAME_ALL) {
         Object.keys(middleware).forEach((m) => {
-          middleware[m][path38] ||= findMiddleware(middleware[m], path38) || findMiddleware(middleware[METHOD_NAME_ALL], path38) || [];
+          middleware[m][path39] ||= findMiddleware(middleware[m], path39) || findMiddleware(middleware[METHOD_NAME_ALL], path39) || [];
         });
       } else {
-        middleware[method][path38] ||= findMiddleware(middleware[method], path38) || findMiddleware(middleware[METHOD_NAME_ALL], path38) || [];
+        middleware[method][path39] ||= findMiddleware(middleware[method], path39) || findMiddleware(middleware[METHOD_NAME_ALL], path39) || [];
       }
       Object.keys(middleware).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
@@ -26219,7 +26219,7 @@ var RegExpRouter = class {
       });
       return;
     }
-    const paths = checkOptionalParameter(path38) || [path38];
+    const paths = checkOptionalParameter(path39) || [path39];
     for (let i = 0, len = paths.length; i < len; i++) {
       const path210 = paths[i];
       Object.keys(routes).forEach((m) => {
@@ -26246,13 +26246,13 @@ var RegExpRouter = class {
     const routes = [];
     let hasOwnRoute = method === METHOD_NAME_ALL;
     [this.#middleware, this.#routes].forEach((r) => {
-      const ownRoute = r[method] ? Object.keys(r[method]).map((path38) => [path38, r[method][path38]]) : [];
+      const ownRoute = r[method] ? Object.keys(r[method]).map((path39) => [path39, r[method][path39]]) : [];
       if (ownRoute.length !== 0) {
         hasOwnRoute ||= true;
         routes.push(...ownRoute);
       } else if (method !== METHOD_NAME_ALL) {
         routes.push(
-          ...Object.keys(r[METHOD_NAME_ALL]).map((path38) => [path38, r[METHOD_NAME_ALL][path38]])
+          ...Object.keys(r[METHOD_NAME_ALL]).map((path39) => [path39, r[METHOD_NAME_ALL][path39]])
         );
       }
     });
@@ -26272,13 +26272,13 @@ var SmartRouter = class {
   constructor(init) {
     this.#routers = init.routers;
   }
-  add(method, path38, handler) {
+  add(method, path39, handler) {
     if (!this.#routes) {
       throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
     }
-    this.#routes.push([method, path38, handler]);
+    this.#routes.push([method, path39, handler]);
   }
-  match(method, path38) {
+  match(method, path39) {
     if (!this.#routes) {
       throw new Error("Fatal error");
     }
@@ -26293,7 +26293,7 @@ var SmartRouter = class {
         for (let i2 = 0, len2 = routes.length; i2 < len2; i2++) {
           router.add(...routes[i2]);
         }
-        res = router.match(method, path38);
+        res = router.match(method, path39);
       } catch (e) {
         if (e instanceof UnsupportedPathError) {
           continue;
@@ -26343,10 +26343,10 @@ var Node2 = class _Node2 {
     }
     this.#patterns = [];
   }
-  insert(method, path38, handler) {
+  insert(method, path39, handler) {
     this.#order = ++this.#order;
     let curNode = this;
-    const parts = splitRoutingPath(path38);
+    const parts = splitRoutingPath(path39);
     const possibleKeys = [];
     for (let i = 0, len = parts.length; i < len; i++) {
       const p = parts[i];
@@ -26395,12 +26395,12 @@ var Node2 = class _Node2 {
       }
     }
   }
-  search(method, path38) {
+  search(method, path39) {
     const handlerSets = [];
     this.#params = emptyParams;
     const curNode = this;
     let curNodes = [curNode];
-    const parts = splitPath(path38);
+    const parts = splitPath(path39);
     const curNodesQueue = [];
     const len = parts.length;
     let partOffsets = null;
@@ -26442,13 +26442,13 @@ var Node2 = class _Node2 {
           if (matcher instanceof RegExp) {
             if (partOffsets === null) {
               partOffsets = new Array(len);
-              let offset = path38[0] === "/" ? 1 : 0;
+              let offset = path39[0] === "/" ? 1 : 0;
               for (let p = 0; p < len; p++) {
                 partOffsets[p] = offset;
                 offset += parts[p].length + 1;
               }
             }
-            const restPathString = path38.substring(partOffsets[i]);
+            const restPathString = path39.substring(partOffsets[i]);
             const m = matcher.exec(restPathString);
             if (m) {
               params[name] = m[0];
@@ -26501,18 +26501,18 @@ var TrieRouter = class {
   constructor() {
     this.#node = new Node2();
   }
-  add(method, path38, handler) {
-    const results = checkOptionalParameter(path38);
+  add(method, path39, handler) {
+    const results = checkOptionalParameter(path39);
     if (results) {
       for (let i = 0, len = results.length; i < len; i++) {
         this.#node.insert(method, results[i], handler);
       }
       return;
     }
-    this.#node.insert(method, path38, handler);
+    this.#node.insert(method, path39, handler);
   }
-  match(method, path38) {
-    return this.#node.search(method, path38);
+  match(method, path39) {
+    return this.#node.search(method, path39);
   }
 };
 
@@ -26626,7 +26626,7 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 // src/daemon/create-daemon.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs32 from "node:fs";
-import path36 from "node:path";
+import path37 from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes as randomBytes5 } from "node:crypto";
 
@@ -26672,6 +26672,7 @@ var ERROR_CODES = {
   parent_superseded: "parent_superseded",
   /** A review verdict raced a change to the artifact content being reviewed. */
   session_review_conflict: "session_review_conflict",
+  suggestion_reply_unsupported: "suggestion_reply_unsupported",
   session_closing: "session_closing",
   session_ended: "session_ended",
   session_marker_invalid: "session_marker_invalid",
@@ -27216,11 +27217,11 @@ function withFileLock(lockPath, run, opts = {}) {
     Atomics.wait(waitArray, 0, 0, 10);
   }
   heldLocks.add(key2);
-  let result;
+  let result2;
   let failed = false;
   let failure;
   try {
-    result = run();
+    result2 = run();
   } catch (err) {
     failed = true;
     failure = err;
@@ -27235,7 +27236,7 @@ function withFileLock(lockPath, run, opts = {}) {
     }
   }
   if (failed) throw failure;
-  return result;
+  return result2;
 }
 function lockBusyBody(err) {
   return {
@@ -28340,11 +28341,11 @@ function readTeamPreferences(basePath) {
   }
 }
 function loadTeamPreferences(basePath) {
-  const result = readTeamPreferences(basePath);
-  if (result.status === "invalid" || result.status === "unreadable") {
-    console.warn(`[deepPairing] team.json ${result.status}; ignoring team rules`);
+  const result2 = readTeamPreferences(basePath);
+  if (result2.status === "invalid" || result2.status === "unreadable") {
+    console.warn(`[deepPairing] team.json ${result2.status}; ignoring team rules`);
   }
-  return result.preferences;
+  return result2.preferences;
 }
 
 // src/store/engagement-metrics.ts
@@ -29087,15 +29088,15 @@ function ledgerDigest(projectRoot2) {
     }
   }
   const topCitedStances = Array.from(cites.values()).sort((a, b) => b.citationCount - a.citationCount).slice(0, 200);
-  const result = {
+  const result2 = {
     shapedThisProject,
     nearMissesThisProject,
     blockedThisProject,
     sessionsTouched,
     topCitedStances
   };
-  ledgerDigestCache.set(projectRoot2, { computedAt: Date.now(), result });
-  return result;
+  ledgerDigestCache.set(projectRoot2, { computedAt: Date.now(), result: result2 });
+  return result2;
 }
 
 // src/store/preflight-residual.ts
@@ -29536,9 +29537,9 @@ function runPreflightGuarded(input, indexOf = (i) => i) {
     return { entry: { ...entry, concept: c.concept ?? void 0 }, i };
   });
   const run = (list2, team = input.teamPreferences) => runPreflight({ ...input, rejectedApproaches: list2.map((e) => e.entry), teamPreferences: team });
-  let result;
+  let result2;
   try {
-    result = run(entries);
+    result2 = run(entries);
   } catch (err) {
     const survivors = entries.filter((e) => {
       try {
@@ -29551,9 +29552,9 @@ function runPreflightGuarded(input, indexOf = (i) => i) {
     });
     if (survivors.length === entries.length) throw err;
     entries = survivors;
-    result = run(entries);
+    result2 = run(entries);
   }
-  return { result, coerced: coerced.sort((a, b) => a - b), skipped: skipped.sort((a, b) => a - b) };
+  return { result: result2, coerced: coerced.sort((a, b) => a - b), skipped: skipped.sort((a, b) => a - b) };
 }
 
 // src/store/preflight-residual.ts
@@ -29759,9 +29760,9 @@ function reviewPostDigest(value) {
   };
   return createHash2("sha256").update(JSON.stringify(stable(value))).digest("hex");
 }
-function resultMatches(identity, result) {
+function resultMatches(identity, result2) {
   const states = { COMMENT: "COMMENTED", REQUEST_CHANGES: "CHANGES_REQUESTED", APPROVE: "APPROVED" };
-  return result.state === states[identity.event] && (!identity.reviewedHeadSha || result.commitId === identity.reviewedHeadSha) && result.htmlUrl.toLowerCase() === `${identity.target}#pullrequestreview-${result.id}`;
+  return result2.state === states[identity.event] && (!identity.reviewedHeadSha || result2.commitId === identity.reviewedHeadSha) && result2.htmlUrl.toLowerCase() === `${identity.target}#pullrequestreview-${result2.id}`;
 }
 function readBoundedFile(file2, maxBytes) {
   const entry = fs17.lstatSync(file2);
@@ -30099,8 +30100,8 @@ var ReviewPostJournal = class {
       op.state = "unknown";
     });
   }
-  succeed(lease, result) {
-    const parsed = resultSchema.parse(result);
+  succeed(lease, result2) {
+    const parsed = resultSchema.parse(result2);
     this.transition(lease, (op) => {
       if (op.operatorAcknowledgement) {
         throw new ReviewPostJournalError("stale", "The original review-post lease was permanently fenced by operator acknowledgement");
@@ -30113,8 +30114,8 @@ var ReviewPostJournal = class {
     });
   }
   /** No POST: caller must independently verify the remote review before recording recovery. */
-  reconcileSucceeded(operationId, identity, result) {
-    const parsed = resultSchema.parse(result);
+  reconcileSucceeded(operationId, identity, result2) {
+    const parsed = resultSchema.parse(result2);
     this.update(operationId, (op) => {
       if (!["sending", "unknown", "abandoned", "succeeded"].includes(op.state) || reviewPostDigest(op.identity) !== reviewPostDigest(reviewPostIdentitySchema.parse(identity)) || !resultMatches(op.identity, parsed) || op.result && reviewPostDigest(op.result) !== reviewPostDigest(parsed)) {
         throw new ReviewPostJournalError("stale", "Remote review does not match the unresolved operation");
@@ -31469,9 +31470,9 @@ var FileStore = class _FileStore {
     return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
       const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       const comments = merged.map((comment) => ({ ...comment }));
-      const { result, write } = update(comments);
+      const { result: result2, write } = update(comments);
       if (write) this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
-      return result;
+      return result2;
     });
   }
   /** #727 — caller holds the session flush lock. This session's artifacts as
@@ -31922,6 +31923,43 @@ var FileStore = class _FileStore {
     this.renderFailures = this.renderFailures.filter((r) => r.artifactId !== artifactId);
     if (this.renderFailures.length !== before) this.scheduleFlush();
   }
+  /** Commit one standalone answer and its exact delivery/link in one durable transaction. */
+  replyStandaloneComment(input, prepare) {
+    this.assertAuthorizationReadable();
+    return this.updateDurableCommentsIf((comments) => {
+      const artifacts = external_exports.array(ArtifactSchema).parse(JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8")));
+      if (new Set(artifacts.map((a) => a.id)).size !== artifacts.length || artifacts.some((a) => a.sessionId !== this.sessionId)) {
+        throw new Error("Standalone reply artifact history is ambiguous.");
+      }
+      const page = artifacts.find((a) => a.id === input.artifactId && a.sessionId === this.sessionId && a.type === "page");
+      const parent = comments.find((c) => c.id === input.commentId);
+      if (!page || !parent || !CommentSchema.safeParse(parent).success || parent.sessionId !== this.sessionId || parent.author !== "human" || effectivePageAnchor(parent).artifactId !== page.id) {
+        throw Object.assign(new Error("Supply an exact human comment on the requested effective page."), { code: "validation_error" });
+      }
+      if (parent.intent === "suggestion" || parent.suggestion) {
+        throw Object.assign(new Error("Suggestions use their separate review flow."), { code: ERROR_CODES.suggestion_reply_unsupported });
+      }
+      if (comments.some((c) => c.id === input.replyCommentId)) throw new Error("Standalone reply identity already exists without a verified receipt.");
+      const secretWarnings = scanForSecrets(input.answer);
+      const reply = {
+        id: input.replyCommentId,
+        sessionId: this.sessionId,
+        target: { ...parent.target },
+        parentCommentId: parent.id,
+        author: "agent",
+        content: input.answer,
+        answeredByCommentId: null,
+        acknowledged: true,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+        ...secretWarnings.length ? { secretWarnings } : {}
+      };
+      prepare(parent, reply);
+      comments.push(reply);
+      parent.answeredByCommentId = reply.id;
+      parent.acknowledged = true;
+      return { result: reply, write: true };
+    });
+  }
   markCommentAnswered(commentId, answerCommentId) {
     const parent = this.comments.find((c) => c.id === commentId);
     if (parent) {
@@ -31954,7 +31992,7 @@ var FileStore = class _FileStore {
    */
   reanchorComment(commentId, input) {
     let requeued = false;
-    const result = this.updateDurableCommentsIf((comments) => {
+    const result2 = this.updateDurableCommentsIf((comments) => {
       const refuse2 = (r) => ({ result: r, write: false });
       const comment = comments.find((c) => c.id === commentId);
       if (!comment) return refuse2({ status: "not_found" });
@@ -31986,8 +32024,8 @@ var FileStore = class _FileStore {
       }];
       return { result: { status: "reanchored", comment: { ...comment }, requeued }, write: true };
     });
-    if (result.status === "reanchored") this.notifyFeedbackWaiters();
-    return result;
+    if (result2.status === "reanchored") this.notifyFeedbackWaiters();
+    return result2;
   }
   // --- Decisions ---
   // C6c review — the interface narrowed options to DecisionOption[] but this
@@ -32511,7 +32549,7 @@ var FileStore = class _FileStore {
   addStance(params) {
     const { concept, reason, addedVia, requestedBy, maxRows } = params;
     const key2 = normalizeConceptKey2(concept);
-    let result = null;
+    let result2 = null;
     this.mutatePreferences((prefs) => {
       const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
       const existing = rejected.find(
@@ -32526,30 +32564,30 @@ var FileStore = class _FileStore {
           if (!existing.reason) existing.reason = reason;
           existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
           prefs.rejectedApproaches = rejected;
-          result = { status: "widened", row: { ...existing } };
+          result2 = { status: "widened", row: { ...existing } };
           return true;
         }
         if (existing.reason) {
-          result = { status: "exists", row: { ...existing } };
+          result2 = { status: "exists", row: { ...existing } };
           return false;
         }
         existing.reason = reason;
         existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
         prefs.rejectedApproaches = rejected;
-        result = { status: "reason_added", row: { ...existing } };
+        result2 = { status: "reason_added", row: { ...existing } };
         return true;
       }
       if (rejected.length >= maxRows) {
-        result = { status: "cap_reached", count: rejected.length };
+        result2 = { status: "cap_reached", count: rejected.length };
         return false;
       }
       const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), addedVia, requestedBy };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
-      result = { status: "recorded", row: { ...row } };
+      result2 = { status: "recorded", row: { ...row } };
       return true;
     });
-    const out = result;
+    const out = result2;
     if (!out) throw new Error("addStance: the preferences transaction produced no result");
     if (this.isDemoSession || !this.globalLedgerPublishEnabled()) return out;
     let mirror = null;
@@ -33391,7 +33429,7 @@ var FileStore = class _FileStore {
 
 // src/http/routes.ts
 import fs27 from "node:fs";
-import path30 from "node:path";
+import path31 from "node:path";
 
 // src/store/context-bank.ts
 import fs19 from "node:fs";
@@ -34224,7 +34262,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path38 = sanitizePath(file2.path, projectRoot2);
+  const path39 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc2(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -34241,7 +34279,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc2(path38)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc2(path39)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -34360,9 +34398,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path38 = sanitizePath(e.filePath, projectRoot2);
+    const path39 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path38 ? `<p class="anchor"><code>${esc2(path38 + range)}</code></p>` : "";
+    let anchor = path39 ? `<p class="anchor"><code>${esc2(path39 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -34519,9 +34557,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path38 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path39 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc2(path38)}</code><span class="chip chip--${esc2(content.changeType)}">${esc2(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc2(path39)}</code><span class="chip chip--${esc2(content.changeType)}">${esc2(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -35286,23 +35324,23 @@ function transformProse(seg, atTextStart) {
 }
 function neutralizeVoice(text) {
   if (!text) return text ?? "";
-  let result = "";
+  let result2 = "";
   let lastIndex = 0;
   let atTextStart = true;
   for (const m of text.matchAll(CODE_SEGMENT)) {
     const idx = m.index ?? 0;
     const prose = text.slice(lastIndex, idx);
     if (prose) {
-      result += transformProse(prose, atTextStart);
+      result2 += transformProse(prose, atTextStart);
       atTextStart = false;
     }
-    result += m[0];
+    result2 += m[0];
     atTextStart = false;
     lastIndex = idx + m[0].length;
   }
   const tail = text.slice(lastIndex);
-  if (tail) result += transformProse(tail, atTextStart);
-  return result;
+  if (tail) result2 += transformProse(tail, atTextStart);
+  return result2;
 }
 function formatPrDescription(state) {
   const sections = [];
@@ -38453,7 +38491,7 @@ function isStandaloneSessionForProject(id, projectRoot2) {
 
 // src/daemon/standalone-closeout.ts
 import fs26 from "node:fs";
-import path29 from "node:path";
+import path30 from "node:path";
 
 // src/daemon/standalone-options.ts
 import path22 from "node:path";
@@ -38534,7 +38572,7 @@ async function preflightRejectedApproaches(store, broadcast, toolName, proposalS
     globalAdvisoryConcepts,
     ...opts.rawEditTextFrom !== void 0 ? { rawEditTextFrom: opts.rawEditTextFrom } : {}
   });
-  const result = guarded.result;
+  const result2 = guarded.result;
   if (guarded.coerced.length > 0 || guarded.skipped.length > 0) {
     const bad = (/* @__PURE__ */ new Set([...guarded.coerced, ...guarded.skipped])).size;
     try {
@@ -38543,31 +38581,31 @@ async function preflightRejectedApproaches(store, broadcast, toolName, proposalS
     } catch {
     }
   }
-  if (!result.blocked) {
-    for (const nm of opts.excludeStances?.length ? [] : result.trace.nearMisses) {
+  if (!result2.blocked) {
+    for (const nm of opts.excludeStances?.length ? [] : result2.trace.nearMisses) {
       if (nm.source === "session" || nm.source === "team") {
         void store.recordMetric?.({ kind: "preflight_near_miss", source: nm.source });
       }
     }
-    return { ok: true, trace: result.trace };
+    return { ok: true, trace: result2.trace };
   }
   if (opts.advisory) {
-    return { ok: true, trace: result.trace, advisory: result.block.message };
+    return { ok: true, trace: result2.trace, advisory: result2.block.message };
   }
-  const blockEvent = result.block.broadcastEvent;
+  const blockEvent = result2.block.broadcastEvent;
   if (!opts.deferRecord) {
     broadcast(blockEvent);
     void store.recordPreflightBlock?.(blockEvent);
-    void store.recordMetric?.({ kind: "preflight_block", source: result.block.source });
+    void store.recordMetric?.({ kind: "preflight_block", source: result2.block.source });
   }
-  const blockSummary = formatPreflightTraceSummary(result.trace);
+  const blockSummary = formatPreflightTraceSummary(result2.trace);
   return {
     ok: false,
-    trace: result.trace,
+    trace: result2.trace,
     event: blockEvent,
-    source: result.block.source,
+    source: result2.block.source,
     response: {
-      content: [{ type: "text", text: result.block.message + blockSummary }],
+      content: [{ type: "text", text: result2.block.message + blockSummary }],
       isError: true,
       // IV10 — REJECTED_APPROACH_BLOCKED is the headline machine code
       // the agent (and any downstream tooling) should branch on. The
@@ -38648,19 +38686,32 @@ function topDistinctStyleLines(located, limit) {
   return { shown: distinct.slice(0, limit), rest: Math.max(0, distinct.length - limit) };
 }
 function formatStyleWarnings(type, content) {
-  let result;
+  let result2;
   try {
-    result = lintArtifactContent(type, content);
+    result2 = lintArtifactContent(type, content);
   } catch {
     return "";
   }
-  if (result.violations.length === 0) return "";
-  const located = result.fields.flatMap((f) => f.violations.map((v2) => ({ path: f.path, v: v2 })));
+  if (result2.violations.length === 0) return "";
+  const located = result2.fields.flatMap((f) => f.violations.map((v2) => ({ path: f.path, v: v2 })));
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path38, v: v2 }) => `- ${path38}: ${v2.message}`);
-  return styleBlock(result.score, lines, rest);
+  const lines = shown.map(({ path: path39, v: v2 }) => `- ${path39}: ${v2.message}`);
+  return styleBlock(result2.score, lines, rest);
+}
+function formatProseStyleWarnings(label, text, mode = "strict") {
+  let result2;
+  try {
+    result2 = lintProse(text, { mode });
+  } catch {
+    return "";
+  }
+  if (result2.violations.length === 0) return "";
+  const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
+  const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
+  const rest = located.length - shown.length;
+  return styleBlock(result2.score, shown.map(({ path: path39, v: v2 }) => `- ${path39}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -38804,9 +38855,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path38) {
+function receivedSize(input, path39) {
   let cur = input;
-  for (const seg of path38) {
+  for (const seg of path39) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -38829,8 +38880,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path38) {
-  return path38.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path39) {
+  return path39.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw2 = err.issues;
@@ -38856,9 +38907,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path38 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path39 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path38}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path39}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -39143,7 +39194,7 @@ function aliasSectionField(sections, from, to) {
   return sections.map((s) => aliasField(s, from, to));
 }
 function validatePresentFindingsInput(args) {
-  const result = ResearchContentSchema.safeParse({
+  const result2 = ResearchContentSchema.safeParse({
     summary: args?.summary,
     // `findings` carries per-finding `concept` (R4 P-A) — passed whole, so the
     // schema validates + preserves it; a malformed concept errors loudly here.
@@ -39153,10 +39204,10 @@ function validatePresentFindingsInput(args) {
     // normalizes a file_map visual's cross-family change kind (added→create).
     visuals: aliasPlanVisuals(args?.visuals)
   });
-  if (result.success) return admit("present_findings", result.data);
+  if (result2.success) return admit("present_findings", result2.data);
   const truncated = detectTruncatedCall("present_findings", args, "summary", "findings");
   if (truncated) return { ok: false, error: truncated };
-  return { ok: false, error: formatValidationError("present_findings", result.error, EXAMPLE_FINDINGS, args) };
+  return { ok: false, error: formatValidationError("present_findings", result2.error, EXAMPLE_FINDINGS, args) };
 }
 var PresentOptionsInputSchema = external_exports.object({
   context: external_exports.string().min(1),
@@ -39172,11 +39223,11 @@ var PresentOptionsInputSchema = external_exports.object({
 });
 function validatePresentOptionsInput(args) {
   const aliased = aliasField(args, "question", "context");
-  const result = PresentOptionsInputSchema.safeParse(aliased);
-  if (result.success) return admit("present_options", result.data);
+  const result2 = PresentOptionsInputSchema.safeParse(aliased);
+  if (result2.success) return admit("present_options", result2.data);
   const truncated = detectTruncatedCall("present_options", aliased, "context", "options");
   if (truncated) return { ok: false, error: truncated };
-  return { ok: false, error: formatValidationError("present_options", result.error, EXAMPLE_OPTIONS, args) };
+  return { ok: false, error: formatValidationError("present_options", result2.error, EXAMPLE_OPTIONS, args) };
 }
 function validatePresentSpecInput(args) {
   const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
@@ -39221,7 +39272,7 @@ function validatePresentPlanInput(args) {
   return admit("present_plan", { title: titleParse.data.title, ...contentParse.data });
 }
 function validatePresentCodeChangeInput(args) {
-  const result = CodeChangeContentSchema.safeParse({
+  const result2 = CodeChangeContentSchema.safeParse({
     filePath: args?.filePath,
     // M1.2 — accept the changeset family (added/modified/deleted) too.
     changeType: aliasFileKind(args?.changeType, TO_CODE_FILE_KIND),
@@ -39232,8 +39283,8 @@ function validatePresentCodeChangeInput(args) {
     // Y5 — pass the agent-supplied concept through so the artifact carries it.
     concept: args?.concept
   });
-  if (result.success) return admit("present_code_change", result.data);
-  return { ok: false, error: formatValidationError("present_code_change", result.error, EXAMPLE_CODE_CHANGE, args) };
+  if (result2.success) return admit("present_code_change", result2.data);
+  return { ok: false, error: formatValidationError("present_code_change", result2.error, EXAMPLE_CODE_CHANGE, args) };
 }
 function validatePresentChangesetInput(args) {
   const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
@@ -39316,7 +39367,7 @@ Each claim: {requirementId, claim: "met"|"unmet"|"unknown", evidence?, notRun?, 
   return admit("present_debrief", { title: titleParse.data.title, ...contentParse.data });
 }
 function validatePresentExplainerInput(args) {
-  const result = ExplainerContentSchema.safeParse({
+  const result2 = ExplainerContentSchema.safeParse({
     title: args?.title,
     overview: args?.overview,
     // S1 — accept the debrief's `title` spelling on an explainer section and
@@ -39332,10 +39383,10 @@ function validatePresentExplainerInput(args) {
     // R4 P-C — the honest-gaps list.
     unknowns: args?.unknowns
   });
-  if (result.success) return admit("present_explainer", result.data);
+  if (result2.success) return admit("present_explainer", result2.data);
   const truncated = detectTruncatedCall("present_explainer", args, "overview", "sections");
   if (truncated) return { ok: false, error: truncated };
-  return { ok: false, error: formatValidationError("present_explainer", result.error, EXAMPLE_EXPLAINER, args) };
+  return { ok: false, error: formatValidationError("present_explainer", result2.error, EXAMPLE_EXPLAINER, args) };
 }
 var EXAMPLE_PAGE = `{
   "title": "Session cache: three invalidation strategies",
@@ -39368,17 +39419,17 @@ function pageTooLargeError(toolName, bytes2) {
   );
 }
 function validatePresentPageInput(args) {
-  const result = PresentPageInputSchema.safeParse({
+  const result2 = PresentPageInputSchema.safeParse({
     title: args?.title,
     summary: args?.summary,
     html: args?.html,
     path: args?.path,
     concept: args?.concept
   });
-  if (!result.success) {
-    return { ok: false, error: formatValidationError("present_page", result.error, EXAMPLE_PAGE, args) };
+  if (!result2.success) {
+    return { ok: false, error: formatValidationError("present_page", result2.error, EXAMPLE_PAGE, args) };
   }
-  const d = result.data;
+  const d = result2.data;
   if (d.html === void 0 === (d.path === void 0)) {
     return {
       ok: false,
@@ -39405,21 +39456,21 @@ function validateRevisePageInput(args) {
   if (args && args.sourcePath !== void 0) {
     return { ok: false, error: pageError("revise_artifact", "`sourcePath` is set by the server; leave it out of the revised content.") };
   }
-  const result = PageContentSchema.safeParse({
+  const result2 = PageContentSchema.safeParse({
     title: args?.title,
     summary: args?.summary,
     html: args?.html,
     concept: args?.concept
   });
-  if (!result.success) {
-    return { ok: false, error: formatValidationError("revise_artifact", result.error, EXAMPLE_PAGE, args) };
+  if (!result2.success) {
+    return { ok: false, error: formatValidationError("revise_artifact", result2.error, EXAMPLE_PAGE, args) };
   }
-  const bytes2 = utf8ByteLength(result.data.html);
+  const bytes2 = utf8ByteLength(result2.data.html);
   if (bytes2 > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("revise_artifact", bytes2) };
-  return { ok: true, data: result.data };
+  return { ok: true, data: result2.data };
 }
 function validateLogReasoningInput(args) {
-  const result = ReasoningContentSchema.safeParse({
+  const result2 = ReasoningContentSchema.safeParse({
     action: args?.action,
     reasoning: args?.reasoning,
     concept: args?.concept,
@@ -39429,8 +39480,8 @@ function validateLogReasoningInput(args) {
     alternativeDetails: args?.alternativeDetails,
     confidence: args?.confidence
   });
-  if (result.success) return admit("log_reasoning", result.data);
-  return { ok: false, error: formatValidationError("log_reasoning", result.error, EXAMPLE_REASONING, args) };
+  if (result2.success) return admit("log_reasoning", result2.data);
+  return { ok: false, error: formatValidationError("log_reasoning", result2.error, EXAMPLE_REASONING, args) };
 }
 var ARTIFACT_TITLE = external_exports.string().min(1).describe("Descriptive title for this artifact (e.g. 'Authentication System Analysis')");
 var SERVED_REQUEST_ID = external_exports.string().optional().describe("If this artifact serves a human request (from check_feedback's 'Human requests' block), the request id (e.g. 'req_ab12cd34ef') \u2014 links it so the request clears");
@@ -39631,10 +39682,10 @@ async function beginStanceOperation(ctx, toolName, args) {
   const handle = { operationId: `op_${nanoid3(16)}`, callFingerprint: callFingerprint(toolName, args) };
   if (!ctx.store.runStanceOperation) return { handle };
   try {
-    const result = await ctx.store.runStanceOperation(handle.operationId, { callFingerprint: handle.callFingerprint });
-    if (result?.status === "replayed") return { handle, replay: result };
-    if (result?.status === "none") return { handle };
-    return { handle, refusal: probeRefusal(false, `unexpected status ${String(result?.status)}`) };
+    const result2 = await ctx.store.runStanceOperation(handle.operationId, { callFingerprint: handle.callFingerprint });
+    if (result2?.status === "replayed") return { handle, replay: result2 };
+    if (result2?.status === "none") return { handle };
+    return { handle, refusal: probeRefusal(false, `unexpected status ${String(result2?.status)}`) };
   } catch (error51) {
     const e = error51;
     if (e.status === 404 && !e.code) return { handle };
@@ -39710,7 +39761,7 @@ async function admitBlockedProposal(ctx, input) {
   if (candidates.length === 0 || !resolved) return refuse2(pre.event, pre.source, pre.response, inactiveLine);
   const regate = await input.regate(candidates.map((c) => c.stance));
   if (regate && !regate.ok) return refuse2(regate.event, regate.source, regate.response);
-  const result = await ctx.store.runStanceOperation(handle.operationId, {
+  const result2 = await ctx.store.runStanceOperation(handle.operationId, {
     callFingerprint: handle.callFingerprint,
     admission: {
       exceptionIds: candidates.map((c) => c.id),
@@ -39722,14 +39773,14 @@ async function admitBlockedProposal(ctx, input) {
       block: { ...pre.event }
     }
   });
-  if (result.status === "admitted" || result.status === "replayed") return { admitted: result, rebound };
-  const dep = result.dependency;
-  if (result.code === "stance_exception_dependencies_changed" && dep && typeof result.newBlockId === "string") {
+  if (result2.status === "admitted" || result2.status === "replayed") return { admitted: result2, rebound };
+  const dep = result2.dependency;
+  if (result2.code === "stance_exception_dependencies_changed" && dep && typeof result2.newBlockId === "string") {
     void ctx.store.recordMetric?.({ kind: "preflight_block", source: "session" });
     return { response: withLine(pre.response, `${STANCE_MESSAGES.dependencyChanged(dep)}
 ${STANCE_MESSAGES.blockHint}`) };
   }
-  const line = dep ? STANCE_MESSAGES.dependencyChanged(dep) : result.reason === "client_snapshot_mismatch" || result.reason === "snapshot_mismatch" ? STANCE_MESSAGES.versionMismatch : STANCE_MESSAGES.inactive(String(result.state ?? result.reason ?? ""), result.artifactId, result.ceilingAt);
+  const line = dep ? STANCE_MESSAGES.dependencyChanged(dep) : result2.reason === "client_snapshot_mismatch" || result2.reason === "snapshot_mismatch" ? STANCE_MESSAGES.versionMismatch : STANCE_MESSAGES.inactive(String(result2.state ?? result2.reason ?? ""), result2.artifactId, result2.ceilingAt);
   return refuse2(pre.event, pre.source, pre.response, line);
 }
 
@@ -39741,10 +39792,10 @@ async function readArtifacts(ctx) {
     return null;
   }
 }
-function withSuffix(result, suffix) {
-  if (!suffix) return result;
-  const [first, ...rest] = result.content;
-  return { ...result, content: [{ type: "text", text: `${first.text}${suffix}` }, ...rest] };
+function withSuffix(result2, suffix) {
+  if (!suffix) return result2;
+  const [first, ...rest] = result2.content;
+  return { ...result2, content: [{ type: "text", text: `${first.text}${suffix}` }, ...rest] };
 }
 async function normalizeBrief(ctx, args) {
   if (!hasRawBriefRef(args)) return { notes: [] };
@@ -39954,8 +40005,8 @@ function optionsReplayReply(artifactId, decisionId) {
   };
 }
 function replayEndedStandaloneOptions(projectRoot2, sessionId, operationId, args, readSnapshot) {
-  const { artifactId, decisionId, receiptPath } = optionsIdentity(projectRoot2, sessionId, operationId);
-  const saved = readRegularJsonFile(receiptPath);
+  const { artifactId, decisionId, receiptPath: receiptPath2 } = optionsIdentity(projectRoot2, sessionId, operationId);
+  const saved = readRegularJsonFile(receiptPath2);
   if (saved === void 0) return null;
   const receipt = receiptSchema.parse(saved);
   if (!receipt.committed) return null;
@@ -39974,10 +40025,10 @@ function replayEndedStandaloneOptions(projectRoot2, sessionId, operationId, args
 }
 function optionsOperation(projectRoot2, store, operationId, broadcast) {
   const sessionId = store.getSessionId();
-  const { dir, receiptPath, artifactId, decisionId } = optionsIdentity(projectRoot2, sessionId, operationId);
-  const save = (receipt) => writeJsonAtomic(receiptPath, receipt, 2, { mode: 384 });
+  const { dir, receiptPath: receiptPath2, artifactId, decisionId } = optionsIdentity(projectRoot2, sessionId, operationId);
+  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
   const lock = (run) => withFileLock(path22.join(dir, ".standalone-options.lock"), run);
-  const readReceipt = () => receiptSchema.parse(readJsonFile(receiptPath));
+  const readReceipt = () => receiptSchema.parse(readJsonFile(receiptPath2));
   function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
     const diskArtifact = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
     const diskDecision = snapshot ? snapshot.record("decisions.json", "decisionId", decisionId) : readSessionRecord(dir, "decisions.json", "decisionId", decisionId);
@@ -39991,7 +40042,7 @@ function optionsOperation(projectRoot2, store, operationId, broadcast) {
         if (operationDigest(DecisionRequestSchema.parse(diskArtifact.content)) !== receipt.decisionDigest || operationDigest(DecisionRequestSchema.parse(diskDecision)) !== receipt.decisionDigest) {
           throw new Error("Durable standalone decision does not match its prepared receipt.");
         }
-        if (!snapshot) save({ ...receipt, committed: true });
+        if (!snapshot) save2({ ...receipt, committed: true });
       }
       return optionsReplayReply(artifactId, decisionId);
     }
@@ -40030,7 +40081,7 @@ function optionsOperation(projectRoot2, store, operationId, broadcast) {
     broadcast({ type: "daemon_resumed" });
     return repaired;
   }
-  return { artifactId, decisionId, receiptPath, save, lock, readReceipt, recover };
+  return { artifactId, decisionId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover };
 }
 function planStandaloneOptionsRecovery(projectRoot2, store, operationId, broadcast, snapshot) {
   const operation = optionsOperation(projectRoot2, store, operationId, broadcast);
@@ -40042,13 +40093,13 @@ function planStandaloneOptionsRecovery(projectRoot2, store, operationId, broadca
   };
 }
 async function presentStandaloneOptions(projectRoot2, store, operationId, args, port, broadcast) {
-  const { artifactId, decisionId, receiptPath, save, lock, readReceipt, recover } = optionsOperation(projectRoot2, store, operationId, broadcast);
+  const { artifactId, decisionId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover } = optionsOperation(projectRoot2, store, operationId, broadcast);
   const fingerprint = optionsFingerprint(args);
   const conflict = () => standaloneOperationConflict("options input");
   const existing = lock(() => {
-    const saved = readJsonFile(receiptPath);
+    const saved = readJsonFile(receiptPath2);
     if (saved === void 0) {
-      save({ version: 1, fingerprint });
+      save2({ version: 1, fingerprint });
       return null;
     }
     const receipt = receiptSchema.parse(saved);
@@ -40056,7 +40107,7 @@ async function presentStandaloneOptions(projectRoot2, store, operationId, args, 
   });
   if (existing) return existing;
   let refusalReason;
-  const result = await handlePresentOptions({
+  const result2 = await handlePresentOptions({
     store,
     port,
     broadcast,
@@ -40085,7 +40136,7 @@ async function presentStandaloneOptions(projectRoot2, store, operationId, args, 
         proposalDigest: operationDigest({ type: input.type, title: input.title, content: input.content }),
         decisionDigest: operationDigest(DecisionRequestSchema.parse(decision))
       };
-      save(prepared);
+      save2(prepared);
       const artifact = store.createArtifact(input);
       store.recordDecisionRequest(decision);
       store.forceFlush();
@@ -40093,10 +40144,10 @@ async function presentStandaloneOptions(projectRoot2, store, operationId, args, 
       return { artifact };
     })
   });
-  if (result.isError && refusalReason !== void 0) {
-    return { ...result, structuredContent: { ...result.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
+  if (result2.isError && refusalReason !== void 0) {
+    return { ...result2, structuredContent: { ...result2.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
   }
-  return result;
+  return result2;
 }
 
 // src/daemon/standalone-page.ts
@@ -40728,8 +40779,8 @@ function pageReplayReply(artifactId, disk, artifacts) {
   };
 }
 function replayEndedStandalonePage(projectRoot2, sessionId, operationId, input, readSnapshot) {
-  const { artifactId, receiptPath } = pageIdentity(projectRoot2, sessionId, operationId);
-  const saved = readRegularJsonFile(receiptPath);
+  const { artifactId, receiptPath: receiptPath2 } = pageIdentity(projectRoot2, sessionId, operationId);
+  const saved = readRegularJsonFile(receiptPath2);
   if (saved === void 0) return null;
   const receipt = receiptSchema2.parse(saved);
   if (!receipt.committed) return null;
@@ -40746,10 +40797,10 @@ function replayEndedStandalonePage(projectRoot2, sessionId, operationId, input, 
 }
 function pageOperation(projectRoot2, store, operationId) {
   const sessionId = store.getSessionId();
-  const { dir, receiptPath, artifactId } = pageIdentity(projectRoot2, sessionId, operationId);
-  const save = (receipt) => writeJsonAtomic(receiptPath, receipt, 2, { mode: 384 });
+  const { dir, receiptPath: receiptPath2, artifactId } = pageIdentity(projectRoot2, sessionId, operationId);
+  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
   const lock = (run) => withFileLock(path24.join(dir, ".standalone-page.lock"), run);
-  const readReceipt = () => receiptSchema2.parse(readJsonFile(receiptPath));
+  const readReceipt = () => receiptSchema2.parse(readJsonFile(receiptPath2));
   function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
     const disk = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
     if (disk) {
@@ -40760,7 +40811,7 @@ function pageOperation(projectRoot2, store, operationId) {
         if (!receipt.contentDigest || contentDigest(disk.content) !== receipt.contentDigest) {
           throw new Error("Durable standalone page does not match its prepared receipt.");
         }
-        if (!snapshot) save({ ...receipt, committed: true });
+        if (!snapshot) save2({ ...receipt, committed: true });
       }
       if (snapshot) return { content: [] };
       return pageReplayReply(artifactId, disk, store.getArtifacts());
@@ -40775,7 +40826,7 @@ function pageOperation(projectRoot2, store, operationId) {
     store.forceFlush();
     return recover(receipt, true);
   }
-  return { artifactId, receiptPath, save, lock, readReceipt, recover };
+  return { artifactId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover };
 }
 function planStandalonePageRecovery(projectRoot2, store, operationId, snapshot) {
   const operation = pageOperation(projectRoot2, store, operationId);
@@ -40792,12 +40843,12 @@ async function presentStandalonePage(projectRoot2, store, operationId, input, po
   }
   const args = pageArgs(input);
   const fingerprint = callFingerprint("present_page", args);
-  const { artifactId, receiptPath, save, lock, readReceipt, recover } = pageOperation(projectRoot2, store, operationId);
+  const { artifactId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover } = pageOperation(projectRoot2, store, operationId);
   const conflict = () => standaloneOperationConflict("page input");
   const existing = lock(() => {
-    const saved = readJsonFile(receiptPath);
+    const saved = readJsonFile(receiptPath2);
     if (saved === void 0) {
-      save({ version: 1, fingerprint });
+      save2({ version: 1, fingerprint });
       return null;
     }
     const receipt = receiptSchema2.parse(saved);
@@ -40806,7 +40857,7 @@ async function presentStandalonePage(projectRoot2, store, operationId, input, po
   if (existing) return existing;
   let refusalReason;
   let sourcePath;
-  const result = await presentPage({
+  const result2 = await presentPage({
     store,
     port,
     broadcast,
@@ -40832,7 +40883,7 @@ async function presentStandalonePage(projectRoot2, store, operationId, input, po
         const replay = recover(receipt);
         if (replay) return { replay };
         const prepared = { ...receipt, contentDigest: contentDigest(createInput.content) };
-        save(prepared);
+        save2(prepared);
         const artifact = store.createArtifact(createInput);
         store.forceFlush();
         recover(prepared, true);
@@ -40841,11 +40892,11 @@ async function presentStandalonePage(projectRoot2, store, operationId, input, po
       })
     }
   });
-  if (result.isError && refusalReason !== void 0) {
-    return { ...result, structuredContent: { ...result.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
+  if (result2.isError && refusalReason !== void 0) {
+    return { ...result2, structuredContent: { ...result2.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
   }
-  if (result.isError || result.structuredContent?.replayed === true) return result;
-  return { ...result, structuredContent: { ...result.structuredContent, artifactId, ...sourcePath ? { sourcePath } : {} } };
+  if (result2.isError || result2.structuredContent?.replayed === true) return result2;
+  return { ...result2, structuredContent: { ...result2.structuredContent, artifactId, ...sourcePath ? { sourcePath } : {} } };
 }
 
 // src/daemon/standalone-revise-page.ts
@@ -41826,13 +41877,13 @@ function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, inp
 function revisionOperation(projectRoot2, store, operationId, broadcast) {
   const sessionId = store.getSessionId();
   const dir = path28.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const receiptPath = path28.join(dir, `revise-page-${operationId}.json`);
+  const receiptPath2 = path28.join(dir, `revise-page-${operationId}.json`);
   const key2 = standaloneOperationKey(projectRoot2, sessionId, "revise_page", operationId);
   const artifactId = `art_${key2}`;
   const commentId = `cmt_${key2}`;
-  const save = (receipt) => writeJsonAtomic(receiptPath, receipt, 2, { mode: 384 });
+  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
   const lock = (run) => withFileLock(path28.join(dir, ".standalone-revise-page.lock"), run);
-  const read = () => receiptSchema3.parse(readJsonFile(receiptPath));
+  const read = () => receiptSchema3.parse(readJsonFile(receiptPath2));
   function target(parentId) {
     const artifacts = store.getArtifacts();
     const parent = artifacts.find((a) => a.id === parentId && a.type === "page" && a.sessionId === sessionId);
@@ -41946,7 +41997,7 @@ function revisionOperation(projectRoot2, store, operationId, broadcast) {
       const settled = new Set(acknowledged.map((row) => row.id));
       const deferred = feedback?.commentIds.filter((id) => !settled.has(id));
       receipt = { ...receipt, committed: true, ...deferred?.length ? { deferredCommentIds: deferred } : {} };
-      save(receipt);
+      save2(receipt);
       broadcast({ type: "artifact_created", artifact: child });
       broadcast({ type: "artifact_updated", artifactId: parentId, status: "superseded" });
       broadcast({ type: "comment_added", comment });
@@ -41993,7 +42044,7 @@ function revisionOperation(projectRoot2, store, operationId, broadcast) {
     recover(receipt, true, { parentId: child.parentId, reason: child.agentReasoning, ackCommentIds }, snapshot);
     return !receipt.committed;
   }
-  return { artifactId, receiptPath, save, lock, read, target, recover, reconcile };
+  return { artifactId, receiptPath: receiptPath2, save: save2, lock, read, target, recover, reconcile };
 }
 function planStandalonePageRevisionRecovery(projectRoot2, store, operationId, broadcast, snapshot) {
   const operation = revisionOperation(projectRoot2, store, operationId, broadcast);
@@ -42007,17 +42058,17 @@ async function reviseStandalonePage(projectRoot2, store, operationId, input, bro
   const { artifactId: parentId, reason, html } = input;
   const ackCommentIds = [...input.ackCommentIds ?? []].sort();
   const fingerprint = revisionFingerprint({ artifactId: parentId, reason, html, ackCommentIds });
-  const { artifactId, receiptPath, save, lock, read, target: findTarget, recover: recoverOperation } = revisionOperation(projectRoot2, store, operationId, broadcast);
+  const { artifactId, receiptPath: receiptPath2, save: save2, lock, read, target: findTarget, recover: recoverOperation } = revisionOperation(projectRoot2, store, operationId, broadcast);
   const target = () => findTarget(parentId);
   const recover = (receipt, replayed) => recoverOperation(receipt, replayed, { parentId, reason, ackCommentIds });
   const existing = lock(() => {
-    const saved = readJsonFile(receiptPath);
+    const saved = readJsonFile(receiptPath2);
     if (saved !== void 0) {
       const receipt = receiptSchema3.parse(saved);
       if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("revision input");
       const replay = recover(receipt, true);
       if (replay) return replay;
-    } else save({ version: 1, fingerprint });
+    } else save2({ version: 1, fingerprint });
     return null;
   });
   if (existing) return existing;
@@ -42039,7 +42090,7 @@ async function reviseStandalonePage(projectRoot2, store, operationId, input, bro
     return refused(message, ERROR_CODES.validation_error);
   }
   let blockReason;
-  const result = await handleReviseArtifact({
+  const result2 = await handleReviseArtifact({
     store,
     broadcast,
     helpers: {
@@ -42079,7 +42130,7 @@ async function reviseStandalonePage(projectRoot2, store, operationId, input, bro
           ...feedback ? { feedback } : {}
         };
         const create = () => {
-          save(prepared);
+          save2(prepared);
           store.createArtifact(params);
         };
         if (feedback) {
@@ -42109,34 +42160,194 @@ async function reviseStandalonePage(projectRoot2, store, operationId, input, bro
       })
     }
   }, { artifactId: parentId, mode: "supersede", reason, title: parent.metadata.title, content: { ...parent.metadata, html } });
-  if (result.isError && result.structuredContent === void 0) {
+  if (result2.isError && result2.structuredContent === void 0) {
     const replay = lock(() => {
       const receipt = read();
       return receipt.fingerprint === fingerprint ? recover(receipt, true) : standaloneOperationConflict("revision input");
     });
     if (replay) return replay;
-    if (result._meta?.code === TOOL_ERROR_CODES.REJECTED_APPROACH_BLOCKED) {
-      return { ...result, structuredContent: { code: ERROR_CODES.rejected_approach_blocked, reason: blockReason } };
+    if (result2._meta?.code === TOOL_ERROR_CODES.REJECTED_APPROACH_BLOCKED) {
+      return { ...result2, structuredContent: { code: ERROR_CODES.rejected_approach_blocked, reason: blockReason } };
     }
     const parent2 = target();
     if ("isError" in parent2) return parent2;
   }
-  if (!result.isError && result.structuredContent?.replayed !== true) {
+  if (!result2.isError && result2.structuredContent?.replayed !== true) {
     const warnings = safeLintPage(html);
     if (warnings.length > 0) {
       return {
-        ...result,
-        content: result.content.map((c, i) => i === 0 && c.type === "text" ? { ...c, text: c.text + formatPageLintWarnings(warnings) } : c),
-        structuredContent: { ...result.structuredContent, warnings }
+        ...result2,
+        content: result2.content.map((c, i) => i === 0 && c.type === "text" ? { ...c, text: c.text + formatPageLintWarnings(warnings) } : c),
+        structuredContent: { ...result2.structuredContent, warnings }
       };
     }
   }
-  return result;
+  return result2;
+}
+
+// src/daemon/standalone-reply.ts
+import path29 from "node:path";
+var standaloneReplyInputSchema = external_exports.object({
+  artifactId: external_exports.string().trim().min(1).max(128),
+  commentId: external_exports.string().trim().min(1).max(128),
+  answer: external_exports.string().trim().min(1).max(4096)
+}).strict();
+var receiptSchema4 = external_exports.object({
+  version: external_exports.literal(1),
+  fingerprint: receiptDigestSchema,
+  artifactId: external_exports.string().min(1),
+  commentId: external_exports.string().min(1),
+  parentDigest: receiptDigestSchema,
+  replyDigest: receiptDigestSchema,
+  reanchorCount: external_exports.number().int().nonnegative(),
+  anchorDigest: receiptDigestSchema,
+  committed: external_exports.literal(true).optional()
+}).strict();
+var parentDigest = (parent) => operationDigest([
+  parent.id,
+  parent.sessionId,
+  parent.target,
+  parent.parentCommentId,
+  parent.author,
+  parent.content,
+  parent.createdAt,
+  parent.intent
+]);
+var replyDigest = (reply) => operationDigest([
+  reply.id,
+  reply.sessionId,
+  reply.target,
+  reply.parentCommentId,
+  reply.author,
+  reply.content,
+  reply.createdAt
+]);
+var directory = (root, sessionId) => path29.join(root, ".deeppairing", "sessions", sessionId);
+var receiptPath = (root, sessionId, operationId) => path29.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
+var replyId = (root, sessionId, operationId) => `cmt_${standaloneOperationKey(root, sessionId, "reply_comment", operationId)}`;
+var save = (file2, receipt) => writeJsonAtomic(file2, receipt, 2, { mode: 384 });
+function verify(root, sessionId, operationId, receipt, record3) {
+  const reply = record3("comments.json", "id", replyId(root, sessionId, operationId));
+  if (!reply) {
+    if (receipt.committed) throw new Error("Standalone reply is missing its durable answer.");
+    return;
+  }
+  const parent = record3("comments.json", "id", receipt.commentId);
+  const page = ArtifactSchema.safeParse(record3("artifacts.json", "id", receipt.artifactId));
+  const parsedParent = CommentSchema.safeParse(parent);
+  if (!page.success || page.data.type !== "page" || page.data.sessionId !== sessionId || !parsedParent.success || !CommentSchema.safeParse(reply).success || !parent || parent.sessionId !== sessionId || parent.author !== "human" || parentDigest(parent) !== receipt.parentDigest || reply.sessionId !== sessionId || reply.author !== "agent" || reply.parentCommentId !== receipt.commentId || replyDigest(reply) !== receipt.replyDigest || operationDigest(reply.target) !== operationDigest(parent.target) || typeof reply.content !== "string" || operationDigest({ artifactId: receipt.artifactId, commentId: receipt.commentId, answer: reply.content }) !== receipt.fingerprint) {
+    throw new Error("Standalone reply does not match its durable receipt.");
+  }
+  const history = parsedParent.data.reanchors ?? [];
+  const historicalAnchor = effectivePageAnchor({ ...parsedParent.data, reanchors: history.slice(0, receipt.reanchorCount) });
+  if (history.length < receipt.reanchorCount || historicalAnchor.artifactId !== receipt.artifactId || operationDigest(historicalAnchor) !== receipt.anchorDigest) throw new Error("Standalone reply's effective page proof changed.");
+  const linked = typeof parent.answeredByCommentId === "string" ? record3("comments.json", "id", parent.answeredByCommentId) : void 0;
+  if (!linked || !CommentSchema.safeParse(linked).success || linked.author !== "agent" || linked.sessionId !== sessionId || linked.parentCommentId !== parent.id || operationDigest(linked.target) !== operationDigest(parent.target) || typeof linked.createdAt !== "string" || typeof reply.createdAt !== "string" || linked.createdAt < reply.createdAt) {
+    throw new Error("Standalone reply is missing its atomic answered link or a valid newer answer.");
+  }
+  return reply;
+}
+function result(sessionId, operationId, receipt, reply, replayed) {
+  const proseStyleWarnings = formatProseStyleWarnings("answer", String(reply.content));
+  return {
+    content: [{ type: "text", text: `Answered ${receipt.commentId}.${proseStyleWarnings}` }],
+    structuredContent: {
+      requestId: operationId,
+      sessionId,
+      artifactId: receipt.artifactId,
+      commentId: receipt.commentId,
+      replyCommentId: reply.id,
+      ...proseStyleWarnings ? { proseStyleWarnings: proseStyleWarnings.trim() } : {},
+      ...replayed ? { replayed: true } : {}
+    }
+  };
+}
+function replayEndedStandaloneReply(root, sessionId, operationId, input, readSnapshot) {
+  const raw2 = readRegularJsonFile(receiptPath(root, sessionId, operationId));
+  if (raw2 === void 0) return null;
+  const receipt = receiptSchema4.parse(raw2);
+  if (receipt.fingerprint !== operationDigest(input)) return standaloneOperationConflict("reply input");
+  if (!receipt.committed) return null;
+  const snapshot = readSnapshot();
+  const reply = verify(root, sessionId, operationId, receipt, snapshot.record);
+  const page = snapshot.artifact(receipt.artifactId);
+  if (page?.type !== "page" || page.sessionId !== sessionId || !reply) throw new Error("Standalone reply page is missing.");
+  return result(sessionId, operationId, receipt, reply, true);
+}
+function replyStandaloneComment(root, store, operationId, input, broadcast) {
+  const sessionId = store.getSessionId();
+  const file2 = receiptPath(root, sessionId, operationId);
+  const announce = (reply) => {
+    const parent = store.getComment(input.commentId);
+    broadcast({ type: "comment_added", comment: reply });
+    if (parent) broadcast({ type: "comment_updated", comment: parent });
+    if (parent?.intent === "question") broadcast({
+      type: "question_answered",
+      questionId: parent.id,
+      answerId: String(reply.id),
+      artifactId: parent.target.artifactId,
+      answerExcerpt: String(reply.content).slice(0, 120)
+    });
+  };
+  return withFileLock(path29.join(directory(root, sessionId), ".standalone-reply.lock"), () => {
+    const fingerprint = operationDigest(input);
+    const raw2 = readRegularJsonFile(file2);
+    if (raw2 !== void 0) {
+      const receipt = receiptSchema4.parse(raw2);
+      if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("reply input");
+      const reply = verify(
+        root,
+        sessionId,
+        operationId,
+        receipt,
+        (name, key2, id) => readSessionRecord(directory(root, sessionId), name, key2, id)
+      );
+      if (reply) {
+        if (!receipt.committed) {
+          save(file2, { ...receipt, committed: true });
+          announce(reply);
+        }
+        return result(sessionId, operationId, receipt, reply, true);
+      }
+    }
+    let prepared;
+    try {
+      const reply = store.replyStandaloneComment({ ...input, replyCommentId: replyId(root, sessionId, operationId) }, (parent, reply2) => {
+        prepared = {
+          version: 1,
+          fingerprint,
+          artifactId: input.artifactId,
+          commentId: input.commentId,
+          parentDigest: parentDigest(parent),
+          replyDigest: replyDigest(reply2),
+          reanchorCount: parent.reanchors?.length ?? 0,
+          anchorDigest: operationDigest(effectivePageAnchor(parent))
+        };
+        save(file2, prepared);
+      });
+      save(file2, { ...prepared, committed: true });
+      announce({ ...reply });
+      return result(sessionId, operationId, prepared, { ...reply }, false);
+    } catch (error51) {
+      if (error51 instanceof Error && "code" in error51 && [ERROR_CODES.validation_error, ERROR_CODES.suggestion_reply_unsupported].includes(error51.code)) {
+        return { isError: true, content: [{ type: "text", text: error51.message }], structuredContent: { code: error51.code } };
+      }
+      throw error51;
+    }
+  });
+}
+function planStandaloneReplyRecovery(root, store, operationId, snapshot) {
+  const file2 = receiptPath(root, store.getSessionId(), operationId);
+  const receipt = receiptSchema4.parse(readRegularJsonFile(file2));
+  const reply = verify(root, store.getSessionId(), operationId, receipt, snapshot.record);
+  const page = snapshot.artifact(receipt.artifactId);
+  if (page?.type !== "page" || page.sessionId !== store.getSessionId()) throw new Error("Standalone reply page is missing.");
+  if (reply && !receipt.committed) return () => save(file2, { ...receipt, committed: true });
 }
 
 // src/daemon/standalone-closeout.ts
-var receiptName = /^(present-options|present-page|revise-page)-([0-9a-f-]+)\.json$/;
-var receiptPrefix = /^(?:present-options|present-page|revise-page)-.*\.json$/;
+var receiptName = /^(present-options|present-page|revise-page|reply-comment)-([0-9a-f-]+)\.json$/;
+var receiptPrefix = /^(?:present-options|present-page|revise-page|reply-comment)-.*\.json$/;
 var operationIdSchema = external_exports.string().uuid();
 var markerSchema = external_exports.object({
   version: external_exports.literal(1),
@@ -42151,7 +42362,7 @@ var StandaloneCloseoutError = class extends Error {
   code;
 };
 function readCollection(dir, file2, schema, key2) {
-  const raw2 = readRegularJsonFile(path29.join(dir, file2));
+  const raw2 = readRegularJsonFile(path30.join(dir, file2));
   if (raw2 === void 0) return /* @__PURE__ */ new Map();
   if (!Array.isArray(raw2)) throw new Error("Standalone review has a malformed durable collection.");
   const rows = /* @__PURE__ */ new Map();
@@ -42189,7 +42400,7 @@ function closeoutSnapshot(dir, sessionId, store) {
     at: external_exports.string().datetime(),
     acknowledged: external_exports.boolean().optional()
   }), (row) => JSON.stringify([row.artifactId, row.visualId]));
-  const rawTraces = readRegularJsonFile(path29.join(dir, "preflight-traces.json"));
+  const rawTraces = readRegularJsonFile(path30.join(dir, "preflight-traces.json"));
   const traces = external_exports.record(external_exports.string(), PreflightTraceSchema).parse(rawTraces === void 0 ? {} : rawTraces);
   for (const [id, trace] of Object.entries(traces)) {
     if (trace.artifactId !== id) throw new Error("Standalone review has a mismatched durable preflight trace.");
@@ -42242,13 +42453,13 @@ function closeoutSnapshot(dir, sessionId, store) {
   };
 }
 function readStandaloneReplaySnapshot(projectRoot2, sessionId) {
-  return closeoutSnapshot(path29.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
+  return closeoutSnapshot(path30.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
 }
 function reconcileReceipts(projectRoot2, dir, store, checkDeadline) {
   const receipts = [];
-  const directory = fs26.opendirSync(dir);
+  const directory2 = fs26.opendirSync(dir);
   try {
-    for (let file2 = directory.readSync(); file2; file2 = directory.readSync()) {
+    for (let file2 = directory2.readSync(); file2; file2 = directory2.readSync()) {
       checkDeadline();
       if (!receiptPrefix.test(file2.name)) continue;
       const match2 = receiptName.exec(file2.name);
@@ -42258,7 +42469,7 @@ function reconcileReceipts(projectRoot2, dir, store, checkDeadline) {
       receipts.push({ kind: match2[1], operationId: match2[2] });
     }
   } finally {
-    directory.closeSync();
+    directory2.closeSync();
   }
   const snapshot = closeoutSnapshot(dir, store.getSessionId(), store);
   const quiet = () => {
@@ -42267,7 +42478,7 @@ function reconcileReceipts(projectRoot2, dir, store, checkDeadline) {
   receipts.sort((a, b) => a.kind.localeCompare(b.kind) || a.operationId.localeCompare(b.operationId));
   for (const { kind, operationId } of receipts) {
     checkDeadline();
-    const repair = kind === "present-options" ? planStandaloneOptionsRecovery(projectRoot2, store, operationId, quiet, snapshot) : kind === "present-page" ? planStandalonePageRecovery(projectRoot2, store, operationId, snapshot) : planStandalonePageRevisionRecovery(projectRoot2, store, operationId, quiet, snapshot);
+    const repair = kind === "present-options" ? planStandaloneOptionsRecovery(projectRoot2, store, operationId, quiet, snapshot) : kind === "present-page" ? planStandalonePageRecovery(projectRoot2, store, operationId, snapshot) : kind === "reply-comment" ? planStandaloneReplyRecovery(projectRoot2, store, operationId, snapshot) : planStandalonePageRevisionRecovery(projectRoot2, store, operationId, quiet, snapshot);
     if (repair) repairs.push(repair);
   }
   for (const repair of repairs) {
@@ -42295,14 +42506,14 @@ var StandaloneCloseout = class {
     if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) {
       throw new Error("Review does not belong to this standalone project.");
     }
-    const dir = path29.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
+    const dir = path30.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
     if (!fs26.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error("Standalone review does not exist.");
     }
     return dir;
   }
   readMarker(dir, sessionId) {
-    const file2 = path29.join(dir, "review-ended.json");
+    const file2 = path30.join(dir, "review-ended.json");
     try {
       const stat = fs26.lstatSync(file2, { throwIfNoEntry: false });
       if (!stat) return;
@@ -42400,12 +42611,12 @@ var StandaloneCloseout = class {
       checkDeadline();
       store.forceFlush();
       checkDeadline();
-      const committed = withSessionFlushLock(path29.join(dir, ".flush.lock"), () => {
+      const committed = withSessionFlushLock(path30.join(dir, ".flush.lock"), () => {
         const existing = this.readMarker(dir, sessionId);
         if (existing) return existing;
         checkDeadline();
         const committed2 = { version: 1, sessionId, endedAt: (/* @__PURE__ */ new Date()).toISOString() };
-        writeJsonAtomic(path29.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
+        writeJsonAtomic(path30.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
         return committed2;
       });
       this.onEnded?.(sessionId, committed.endedAt);
@@ -42490,7 +42701,7 @@ var EMPTY_STATE = {
 function sessionDirExists(projectRoot2, sessionId) {
   if (!sessionId || sessionId.includes("/") || sessionId.includes("\\") || sessionId.includes("..")) return false;
   try {
-    return fs27.existsSync(path30.join(projectRoot2, ".deeppairing", "sessions", sessionId));
+    return fs27.existsSync(path31.join(projectRoot2, ".deeppairing", "sessions", sessionId));
   } catch {
     return false;
   }
@@ -42942,8 +43153,8 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     }
     const reanchor = store.reanchorComment.bind(store);
     return withReviewWrite(c, store, sid, async (sid2) => {
-      const result = await reanchor(commentId, { artifactId, htmlAnchor, expectedReanchors });
-      switch (result.status) {
+      const result2 = await reanchor(commentId, { artifactId, htmlAnchor, expectedReanchors });
+      switch (result2.status) {
         case "not_found":
           return c.json(
             {
@@ -42967,8 +43178,8 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
             {
               error: "page_version_stale",
               code: ERROR_CODES.page_version_stale,
-              successor: result.successor,
-              message: `This page has a newer version (v${result.successor.version}). Pick the spot again on it.`
+              successor: result2.successor,
+              message: `This page has a newer version (v${result2.successor.version}). Pick the spot again on it.`
             },
             409
           );
@@ -42977,7 +43188,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
             {
               error: "comment_reanchor_conflict",
               code: ERROR_CODES.comment_reanchor_conflict,
-              comment: result.comment,
+              comment: result2.comment,
               message: "This comment was moved in another tab. Its current spot is shown."
             },
             409
@@ -42987,14 +43198,14 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
             {
               error: "comment_not_reanchorable",
               code: ERROR_CODES.comment_not_reanchorable,
-              reason: result.reason,
-              message: `This comment can't be moved (${result.reason.replace(/_/g, " ")}).`
+              reason: result2.reason,
+              message: `This comment can't be moved (${result2.reason.replace(/_/g, " ")}).`
             },
             409
           );
         case "reanchored":
-          broadcast({ type: "comment_updated", comment: result.comment }, sid2);
-          return c.json({ status: "reanchored", commentId, requeued: result.requeued, comment: result.comment });
+          broadcast({ type: "comment_updated", comment: result2.comment }, sid2);
+          return c.json({ status: "reanchored", commentId, requeued: result2.requeued, comment: result2.comment });
       }
     });
   });
@@ -43054,7 +43265,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const parsed = DecisionCloseOutBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
     const { projectRoot: targetRoot, sessionId: bodySessionId, note } = parsed.data;
-    if (targetRoot && (!projectRoot2 || path30.resolve(targetRoot) !== path30.resolve(projectRoot2))) {
+    if (targetRoot && (!projectRoot2 || path31.resolve(targetRoot) !== path31.resolve(projectRoot2))) {
       return c.json(
         {
           error: "cross_project_close_out_unsupported",
@@ -43319,9 +43530,9 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
         400
       );
     }
-    let result;
+    let result2;
     try {
-      result = getGlobalStore().removeConcept(concept);
+      result2 = getGlobalStore().removeConcept(concept);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return c.json(
@@ -43329,20 +43540,20 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
         409
       );
     }
-    if (!result) {
+    if (!result2) {
       return c.json(
         { error: `No stance recorded for "${concept}".`, code: ERROR_CODES.stance_not_found },
         404
       );
     }
     log2(
-      `[philosophy/remove] removed "${result.concept}" (${result.instanceCount} instance(s)); backup at ${result.backupPath}`
+      `[philosophy/remove] removed "${result2.concept}" (${result2.instanceCount} instance(s)); backup at ${result2.backupPath}`
     );
     return c.json({
       status: "removed",
-      concept: result.concept,
-      instancesRemoved: result.instanceCount,
-      backupPath: result.backupPath
+      concept: result2.concept,
+      instancesRemoved: result2.instanceCount,
+      backupPath: result2.backupPath
     });
   });
   app.post("/api/philosophy/override", async (c) => {
@@ -43377,9 +43588,9 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
         409
       );
     }
-    const result = await store.overrideRejectedApproach({ description, concept });
-    broadcast({ type: "stance_overridden", concept: concept ?? description, retired: result.retired }, sid);
-    return c.json({ status: "overridden", concept: concept ?? description, ...result });
+    const result2 = await store.overrideRejectedApproach({ description, concept });
+    broadcast({ type: "stance_overridden", concept: concept ?? description, retired: result2.retired }, sid);
+    return c.json({ status: "overridden", concept: concept ?? description, ...result2 });
   });
   app.get("/api/philosophy/digest", async (c) => {
     const sinceDays = Math.min(Math.max(Number(c.req.query("sinceDays") ?? 7), 1), 90);
@@ -43652,9 +43863,9 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!filePath || !projectRoot2) {
       return c.json({ error: "path parameter required" }, 400);
     }
-    const resolved = path30.resolve(projectRoot2, filePath.startsWith("/") ? filePath.slice(1) : filePath);
-    const resolvedRoot = path30.resolve(projectRoot2);
-    if (!resolved.startsWith(resolvedRoot + path30.sep) && resolved !== resolvedRoot) {
+    const resolved = path31.resolve(projectRoot2, filePath.startsWith("/") ? filePath.slice(1) : filePath);
+    const resolvedRoot = path31.resolve(projectRoot2);
+    if (!resolved.startsWith(resolvedRoot + path31.sep) && resolved !== resolvedRoot) {
       return c.json({ error: "Path outside project root" }, 403);
     }
     let realResolved;
@@ -43666,7 +43877,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
       if (errorCode(err) === "ENOENT") return c.json({ error: "File not found" }, 404);
       return c.json({ error: "Cannot read file" }, 500);
     }
-    if (!realResolved.startsWith(realRoot + path30.sep) && realResolved !== realRoot) {
+    if (!realResolved.startsWith(realRoot + path31.sep) && realResolved !== realRoot) {
       return c.json({ error: "Path outside project root" }, 403);
     }
     try {
@@ -43692,7 +43903,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   });
   app.get("/api/hook-state", (c) => {
     if (!projectRoot2) return c.json({ version: 1, fires: [] });
-    const statePath = path30.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const statePath = path31.join(projectRoot2, ".deeppairing", "hooks-state.json");
     if (!fs27.existsSync(statePath)) return c.json({ version: 1, fires: [] });
     try {
       const raw2 = JSON.parse(fs27.readFileSync(statePath, "utf-8"));
@@ -43783,14 +43994,14 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
       return c.json({ error: "Invalid session ID" }, 400);
     }
-    const result = FileStore.readAnnotationsIfSessionExists(projectRoot2, sessionId);
-    if (!result.ok) {
-      return c.json({ error: result.message }, 500);
+    const result2 = FileStore.readAnnotationsIfSessionExists(projectRoot2, sessionId);
+    if (!result2.ok) {
+      return c.json({ error: result2.message }, 500);
     }
-    if (!result.exists) {
+    if (!result2.exists) {
       return c.json({ error: "Session not found" }, 404);
     }
-    return c.json({ annotations: result.annotations });
+    return c.json({ annotations: result2.annotations });
   });
   app.post("/api/sessions/:sessionId/annotations", async (c) => {
     const sessionId = c.req.param("sessionId");
@@ -43865,13 +44076,13 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const sessionTag = sanitize(body?.sessionId);
     const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
     const filename = [ts, sessionTag, decisionTag].filter(Boolean).join("_") + ".md";
-    const promptsDir = path30.join(projectRoot2, ".deeppairing", "prompts");
+    const promptsDir = path31.join(projectRoot2, ".deeppairing", "prompts");
     try {
       fs27.mkdirSync(promptsDir, { recursive: true });
-      const fullPath = path30.join(promptsDir, filename);
-      const resolved = path30.resolve(fullPath);
-      const resolvedDir = path30.resolve(promptsDir);
-      if (!resolved.startsWith(resolvedDir + path30.sep)) {
+      const fullPath = path31.join(promptsDir, filename);
+      const resolved = path31.resolve(fullPath);
+      const resolvedDir = path31.resolve(promptsDir);
+      if (!resolved.startsWith(resolvedDir + path31.sep)) {
         return c.json({ error: "invalid path" }, 400);
       }
       try {
@@ -43881,12 +44092,12 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
         if (errorCode(err) !== "ENOENT") throw err;
       }
       const realDir = fs27.realpathSync(resolvedDir);
-      const realRoot = fs27.realpathSync(path30.resolve(projectRoot2));
-      if (!realDir.startsWith(realRoot + path30.sep) && realDir !== realRoot) {
+      const realRoot = fs27.realpathSync(path31.resolve(projectRoot2));
+      if (!realDir.startsWith(realRoot + path31.sep) && realDir !== realRoot) {
         return c.json({ error: "invalid path" }, 400);
       }
       fs27.writeFileSync(resolved, content, "utf-8");
-      const relPath = path30.relative(projectRoot2, resolved);
+      const relPath = path31.relative(projectRoot2, resolved);
       return c.json({ status: "saved", path: resolved, relPath });
     } catch (err) {
       return c.json({ error: errorMessage(err, "Save failed") }, 500);
@@ -43913,7 +44124,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
 
 // src/http/static-ui.ts
 import fs28 from "node:fs";
-import path31 from "node:path";
+import path32 from "node:path";
 var MIME_TYPES = {
   html: "text/html",
   js: "application/javascript",
@@ -43972,10 +44183,10 @@ function mountStaticUi(app, opts) {
   app.get("/*", async (c, next) => {
     if (c.req.path.startsWith("/api/")) return next();
     const filePath = c.req.path === "/" ? "/index.html" : c.req.path;
-    const fullPath = path31.join(webDistPath, filePath);
-    const resolvedPath = path31.resolve(fullPath);
-    const resolvedBase = path31.resolve(webDistPath);
-    if (!resolvedPath.startsWith(resolvedBase + path31.sep) && resolvedPath !== resolvedBase) {
+    const fullPath = path32.join(webDistPath, filePath);
+    const resolvedPath = path32.resolve(fullPath);
+    const resolvedBase = path32.resolve(webDistPath);
+    if (!resolvedPath.startsWith(resolvedBase + path32.sep) && resolvedPath !== resolvedBase) {
       return c.notFound();
     }
     if (filePath === MERMAID_RENDERER_DOC) {
@@ -43991,7 +44202,7 @@ function mountStaticUi(app, opts) {
       });
     }
     if (fs28.existsSync(fullPath)) {
-      const ext = path31.extname(filePath).slice(1);
+      const ext = path32.extname(filePath).slice(1);
       if (ext === "html") return serveInjectedIndex(fullPath);
       const content = fs28.readFileSync(fullPath);
       const headers = { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" };
@@ -44001,7 +44212,7 @@ function mountStaticUi(app, opts) {
       }
       return new Response(content, { headers });
     }
-    const indexPath = path31.join(webDistPath, "index.html");
+    const indexPath = path32.join(webDistPath, "index.html");
     if (fs28.existsSync(indexPath)) {
       return serveInjectedIndex(indexPath);
     }
@@ -44011,7 +44222,7 @@ function mountStaticUi(app, opts) {
 
 // src/daemon/routes.ts
 import fs29 from "node:fs";
-import path32 from "node:path";
+import path33 from "node:path";
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/middleware/body-limit/index.js
 var ERROR_MESSAGE = "Payload Too Large";
@@ -44174,9 +44385,9 @@ function hasPageFeedback(store, artifactId) {
 function bytes(value) {
   return Buffer.byteLength(JSON.stringify(value));
 }
-function fitVerdictReason(result, verdict, reason) {
+function fitVerdictReason(result2, verdict, reason) {
   verdict.reason = reason;
-  if (bytes(result) <= MAX_RESPONSE_BYTES) return;
+  if (bytes(result2) <= MAX_RESPONSE_BYTES) return;
   verdict.reasonTruncated = true;
   const wholeEnd = (end) => end > 0 && /[\uD800-\uDBFF]/.test(reason[end - 1]) && /[\uDC00-\uDFFF]/.test(reason[end] ?? "") ? end - 1 : end;
   let low = 0;
@@ -44184,11 +44395,11 @@ function fitVerdictReason(result, verdict, reason) {
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     verdict.reason = reason.slice(0, wholeEnd(mid));
-    if (bytes(result) <= MAX_RESPONSE_BYTES) low = mid;
+    if (bytes(result2) <= MAX_RESPONSE_BYTES) low = mid;
     else high = mid - 1;
   }
   verdict.reason = reason.slice(0, wholeEnd(low));
-  if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.reason;
+  if (bytes(result2) > MAX_RESPONSE_BYTES) delete verdict.reason;
 }
 function readPageFeedback(store, artifactId, wait) {
   const sessionId = store.getSessionId();
@@ -44205,7 +44416,7 @@ function readPageFeedback(store, artifactId, wait) {
   const effectiveResolution = effectiveHumanResolution(comments, artifacts);
   pending.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const anchoredCount = pending.filter((comment) => effectivePageAnchor(comment).htmlAnchor).length;
-  const result = {
+  const result2 = {
     sessionId,
     artifact: pageMetadata(page),
     ...successor && { successor: pageMetadata(successor) },
@@ -44216,14 +44427,14 @@ function readPageFeedback(store, artifactId, wait) {
     omittedComments: anchoredCount,
     ...wait
   };
-  if (bytes(result) > MAX_RESPONSE_BYTES) return "metadata_too_large";
+  if (bytes(result2) > MAX_RESPONSE_BYTES) return "metadata_too_large";
   if (verdict && reasonComment) {
     verdict.commentId = reasonComment.id;
-    if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.commentId;
-    fitVerdictReason(result, verdict, reasonComment.content);
-    if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.reasonTruncated;
+    if (bytes(result2) > MAX_RESPONSE_BYTES) delete verdict.commentId;
+    fitVerdictReason(result2, verdict, reasonComment.content);
+    if (bytes(result2) > MAX_RESPONSE_BYTES) delete verdict.reasonTruncated;
   }
-  let responseBytes = bytes(result);
+  let responseBytes = bytes(result2);
   let items = verdict ? 1 : 0;
   for (const comment of pending) {
     if (items === MAX_COMMENTS) break;
@@ -44232,18 +44443,18 @@ function readPageFeedback(store, artifactId, wait) {
     const feedback = noteFeedback(comment, effectiveResolution(comment));
     const from = anchor ? reanchoredFrom(comment, artifacts) : void 0;
     const anchored = anchor && { ...feedback, htmlAnchor: anchor, ...from && { reanchoredFrom: from } };
-    const lane = anchored ? result.comments : result.notes;
+    const lane = anchored ? result2.comments : result2.notes;
     const item = anchored || feedback;
     const added = bytes(item) + (lane.length ? 1 : 0);
     if (responseBytes + added > MAX_RESPONSE_BYTES) continue;
-    if (anchored) result.comments.push(anchored);
-    else result.notes.push(feedback);
+    if (anchored) result2.comments.push(anchored);
+    else result2.notes.push(feedback);
     items++;
     responseBytes += added;
   }
-  result.omittedNotes -= result.notes.length;
-  result.omittedComments -= result.comments.length;
-  return result;
+  result2.omittedNotes -= result2.notes.length;
+  result2.omittedComments -= result2.comments.length;
+  return result2;
 }
 
 // src/daemon/page-feedback-wait.ts
@@ -44277,12 +44488,12 @@ async function waitForPageFeedback({ store, artifactId, deadline, signal, presen
       const available = hasPageFeedback(store, artifactId);
       const lossDeadline = disconnectedAt === void 0 ? void 0 : disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS;
       const waitStatus = available ? "feedback_available" : now >= deadline && (lossDeadline === void 0 || deadline <= lossDeadline) ? "timed_out" : lossDeadline !== void 0 && now >= lossDeadline ? "companion_disconnected" : void 0;
-      const result = readPageFeedback(store, artifactId, {
+      const result2 = readPageFeedback(store, artifactId, {
         waitStatus: waitStatus ?? "companion_disconnected",
         companionSeen
       });
-      if (!result || result === "metadata_too_large") return { kind: "read", result };
-      if (waitStatus) return { kind: "read", result };
+      if (!result2 || result2 === "metadata_too_large") return { kind: "read", result: result2 };
+      if (waitStatus) return { kind: "read", result: result2 };
       if (!startedWaiting) {
         onWait?.();
         startedWaiting = true;
@@ -44351,6 +44562,10 @@ var ReadStandaloneDecisionBody = external_exports.object({
   expectedProjectRoot: external_exports.string().min(1),
   decisionId: external_exports.string().min(1),
   waitMs: external_exports.number().int().min(1).max(MAX_DECISION_WAIT_MS).optional()
+}).strict();
+var ReplyStandaloneCommentBody = standaloneReplyInputSchema.extend({
+  operationId: external_exports.string().uuid().transform((id) => id.toLowerCase()),
+  expectedProjectRoot: external_exports.string().min(1)
 }).strict();
 var ReadStandalonePageFeedbackBody = external_exports.object({
   expectedProjectRoot: external_exports.string().min(1),
@@ -44608,7 +44823,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   }
   app.use("/api/internal/sessions/*", async (c, next) => {
     await next();
-    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page)$/.test(c.req.path)) return;
+    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page|reply-comment)$/.test(c.req.path)) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
     const store = sessions.get(sid);
@@ -44681,7 +44896,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     return store;
   }
   function reviewDir(projectRoot2, sessionId) {
-    return path32.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    return path33.join(projectRoot2, ".deeppairing", "sessions", sessionId);
   }
   function verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot = projectRoot2) {
     if (expectedProjectRoot !== projectRoot2 || !isStandaloneSessionForProject(sessionId, projectRoot2)) {
@@ -44721,8 +44936,8 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       return { ok: true, store };
     }, endedReceipt2 = function(c, sessionId, read) {
       try {
-        const result = read(() => readStandaloneReplaySnapshot(projectRoot2, sessionId));
-        if (result) return c.json(result);
+        const result2 = read(() => readStandaloneReplaySnapshot(projectRoot2, sessionId));
+        if (result2) return c.json(result2);
       } catch {
         return c.json({
           error: "The saved standalone operation could not be verified. Check the review's session files.",
@@ -44803,7 +45018,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       return withStandaloneWrite(c, sessionId, async () => {
         const store = sessions.get(sessionId) ?? installSession(sessionId, {});
         const port = refreshCompanionLink();
-        const result = await presentStandaloneOptions(
+        const result2 = await presentStandaloneOptions(
           daemonProjectRoot,
           store,
           parsed.data.operationId,
@@ -44811,7 +45026,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
           port,
           (event) => broadcast(sessionId, event)
         );
-        return c.json(result);
+        return c.json(result2);
       }, () => endedReceipt2(c, sessionId, (snapshot) => replayEndedStandaloneOptions(projectRoot2, sessionId, parsed.data.operationId, parsed.data.args, snapshot)));
     });
     app.post("/api/internal/sessions/:sessionId/present-page", async (c) => {
@@ -44840,7 +45055,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
           onSessionLifecycle?.(sessionId, "registered");
         } catch {
         }
-        const result = await presentStandalonePage(
+        const result2 = await presentStandalonePage(
           projectRoot2,
           store,
           parsed.data.operationId,
@@ -44848,8 +45063,24 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
           port,
           (event) => broadcast(sessionId, event)
         );
-        return c.json(result);
+        return c.json(result2);
       }, () => endedReceipt2(c, sessionId, (snapshot) => replayEndedStandalonePage(projectRoot2, sessionId, parsed.data.operationId, input, snapshot)));
+    });
+    app.post("/api/internal/sessions/:sessionId/reply-comment", async (c) => {
+      const parsed = await parseJsonBody(c, ReplyStandaloneCommentBody);
+      if (!parsed.ok) return parsed.res;
+      const { expectedProjectRoot, operationId, ...input } = parsed.data;
+      const sessionId = c.req.param("sessionId");
+      const invalid = verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot);
+      if (invalid) return invalid;
+      const store = sessions.get(sessionId);
+      if (!store && (standaloneCloseout?.state(sessionId).state ?? "open") === "open") {
+        return resumeRequired2(c, sessionId, "reply-comment");
+      }
+      return withStandaloneWrite(c, sessionId, () => {
+        if (!store) return resumeRequired2(c, sessionId, "reply-comment");
+        return c.json(replyStandaloneComment(projectRoot2, store, operationId, input, (event) => broadcast(sessionId, event)));
+      }, () => endedReceipt2(c, sessionId, (snapshot) => replayEndedStandaloneReply(projectRoot2, sessionId, operationId, input, snapshot)));
     });
     app.post("/api/internal/sessions/:sessionId/revise-page", async (c) => {
       const parsed = await parseJsonBody(c, ReviseStandalonePageBody);
@@ -44876,14 +45107,14 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       const input = { artifactId, html, reason, ackCommentIds };
       return withStandaloneWrite(c, sessionId, async () => {
         if (!store) return resumeRequired2(c, sessionId, "revise-page");
-        const result = await reviseStandalonePage(
+        const result2 = await reviseStandalonePage(
           projectRoot2,
           store,
           operationId,
           input,
           (event) => broadcast(sessionId, event)
         );
-        return c.json(result);
+        return c.json(result2);
       }, () => endedReceipt2(c, sessionId, (snapshot) => replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, input, snapshot)));
     });
     app.post("/api/internal/sessions/:sessionId/read-decision", async (c) => {
@@ -44955,10 +45186,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       const sessionId = c.req.param("sessionId");
       const invalid = verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot);
       if (invalid) return invalid;
-      const render = (result2) => {
-        if (!result2) return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
-        if (result2 === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
-        return c.json(result2);
+      const render = (result3) => {
+        if (!result3) return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+        if (result3 === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
+        return c.json(result3);
       };
       const readEnded = (companionSeen) => {
         const ended = endedSnapshot2(c, sessionId);
@@ -44972,7 +45203,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
       if (!lookup.ok) return lookup.response;
       if (waitMs === void 0) return render(readPageFeedback(lookup.store, artifactId));
-      const result = await waitForPageFeedback({
+      const result2 = await waitForPageFeedback({
         store: lookup.store,
         artifactId,
         deadline,
@@ -44983,12 +45214,12 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
           refreshCompanionLink();
         }
       });
-      if (result.kind === "aborted") return c.body(null, 408);
-      if (result.kind === "ended") return readEnded(result.companionSeen);
+      if (result2.kind === "aborted") return c.body(null, 408);
+      if (result2.kind === "ended") return readEnded(result2.companionSeen);
       if (standaloneCloseout?.state(sessionId).state === "ended") {
-        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
+        return readEnded(result2.result && result2.result !== "metadata_too_large" ? result2.result.companionSeen ?? false : false);
       }
-      return render(result.result);
+      return render(result2.result);
     });
   }
   app.post("/api/internal/sessions/:sessionId/register", async (c) => {
@@ -45014,8 +45245,8 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         if (!isStandaloneSessionForProject(sessionId, daemonProjectRoot)) {
           return c.json({ error: "This standalone session does not belong to the daemon's project.", code: ERROR_CODES.project_mismatch }, 403);
         }
-        const directory = path32.join(daemonProjectRoot, ".deeppairing", "sessions", sessionId);
-        if (!fs29.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+        const directory2 = path33.join(daemonProjectRoot, ".deeppairing", "sessions", sessionId);
+        if (!fs29.lstatSync(directory2, { throwIfNoEntry: false })?.isDirectory()) {
           return c.json({ error: "Standalone session does not exist in this project.", code: ERROR_CODES.session_not_registered }, 404);
         }
         const state = standaloneCloseout?.state(sessionId).state;
@@ -45224,14 +45455,14 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     if (!parsed.ok) return parsed.res;
     if (parsed.data.artifactId !== c.req.param("artifactId")) return c.json({ error: "artifactId mismatch", code: ERROR_CODES.validation_error }, 400);
     return withSessionWrite(c, r.store, () => {
-      const result = r.store.retireArtifact(parsed.data);
-      if (result.kind === "committed" || result.kind === "already_retired" && result.repaired) {
+      const result2 = r.store.retireArtifact(parsed.data);
+      if (result2.kind === "committed" || result2.kind === "already_retired" && result2.repaired) {
         const owner = r.store.getSessionId();
-        broadcast(owner, { type: "artifact_content_updated", artifact: result.artifact });
-        broadcast(owner, { type: "artifact_updated", artifactId: result.artifact.id, status: result.artifact.status });
-        if (result.marker && result.markerAdded) broadcast(owner, { type: "comment_added", comment: result.marker });
+        broadcast(owner, { type: "artifact_content_updated", artifact: result2.artifact });
+        broadcast(owner, { type: "artifact_updated", artifactId: result2.artifact.id, status: result2.artifact.status });
+        if (result2.marker && result2.markerAdded) broadcast(owner, { type: "comment_added", comment: result2.marker });
       }
-      return c.json(result);
+      return c.json(result2);
     });
   });
   app.post("/api/internal/sessions/:sessionId/artifacts/:artifactId/status", async (c) => {
@@ -45751,14 +45982,14 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       return c.json({ error: message, code: ERROR_CODES.validation_error }, 400);
     }
     return withSessionWrite(c, r.store, () => {
-      const result = r.store.addStance(parsed);
-      if ((result.status === "recorded" || result.status === "reason_added" || result.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
+      const result2 = r.store.addStance(parsed);
+      if ((result2.status === "recorded" || result2.status === "reason_added" || result2.status === "widened") && daemonProjectRoot && !c.req.param("sessionId").startsWith("demo_")) {
         try {
           recordMetricEvent(daemonProjectRoot, { kind: "ledger_write", verdict: "rejected" });
         } catch {
         }
       }
-      return c.json(result);
+      return c.json(result2);
     });
   });
   app.post("/api/internal/sessions/:sessionId/decisions/:decisionId/ledger", async (c) => {
@@ -45804,11 +46035,11 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
     const body = await c.req.json().catch(() => ({}));
-    const result = await r.store.overrideRejectedApproach({
+    const result2 = await r.store.overrideRejectedApproach({
       description: typeof body?.description === "string" ? body.description : void 0,
       concept: typeof body?.concept === "string" ? body.concept : void 0
     });
-    return c.json({ status: "overridden", ...result });
+    return c.json({ status: "overridden", ...result2 });
   });
   app.post("/api/internal/sessions/:sessionId/memory/global-publish", async (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
@@ -46226,12 +46457,12 @@ async function sendPing(url2, payload) {
 // src/daemon/token.ts
 import fs30 from "node:fs";
 import os5 from "node:os";
-import path33 from "node:path";
+import path34 from "node:path";
 function fsHonorsPosixMode(dir) {
   let probe = null;
   try {
     fs30.mkdirSync(dir, { recursive: true });
-    probe = path33.join(dir, `.dp-mode-probe-${process.pid}-${Date.now()}`);
+    probe = path34.join(dir, `.dp-mode-probe-${process.pid}-${Date.now()}`);
     const fd = fs30.openSync(probe, "w", 384);
     fs30.closeSync(fd);
     try {
@@ -46258,20 +46489,20 @@ function tokenPlacement(opts) {
 }
 function runtimeBaseDir() {
   const xdg = process.env.XDG_RUNTIME_DIR?.trim();
-  if (xdg && path33.isAbsolute(xdg)) {
+  if (xdg && path34.isAbsolute(xdg)) {
     try {
-      if (fs30.statSync(xdg).isDirectory()) return path33.join(xdg, "deeppairing");
+      if (fs30.statSync(xdg).isDirectory()) return path34.join(xdg, "deeppairing");
     } catch {
     }
   }
-  return path33.join(os5.tmpdir(), "deeppairing");
+  return path34.join(os5.tmpdir(), "deeppairing");
 }
 function tokenSidecarPath(projectRoot2) {
-  return path33.join(runtimeBaseDir(), `${projectHashOf(projectRoot2)}.json`);
+  return path34.join(runtimeBaseDir(), `${projectHashOf(projectRoot2)}.json`);
 }
 function writeTokenSidecar(projectRoot2, payload) {
   const file2 = tokenSidecarPath(projectRoot2);
-  const dir = path33.dirname(file2);
+  const dir = path34.dirname(file2);
   fs30.mkdirSync(dir, { recursive: true, mode: 448 });
   try {
     fs30.chmodSync(dir, 448);
@@ -46372,9 +46603,9 @@ function shouldAutoOpenBrowser(env) {
 }
 
 // src/daemon/lifecycle.ts
-import path34 from "node:path";
+import path35 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-var __thisDir2 = path34.dirname(fileURLToPath3(import.meta.url));
+var __thisDir2 = path35.dirname(fileURLToPath3(import.meta.url));
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
   try {
     const controller = new AbortController();
@@ -46397,7 +46628,7 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
 
 // src/daemon/page-watch.ts
 import fs31 from "node:fs";
-import path35 from "node:path";
+import path36 from "node:path";
 import crypto6 from "node:crypto";
 
 // src/page-watch-timing.ts
@@ -46619,7 +46850,7 @@ var PageWatcher = class {
       });
       return entry.draining;
     });
-    const failed = (await Promise.allSettled(drains)).find((result) => result.status === "rejected");
+    const failed = (await Promise.allSettled(drains)).find((result2) => result2.status === "rejected");
     if (failed) throw failed.reason;
   }
   dispose() {
@@ -46634,8 +46865,8 @@ var PageWatcher = class {
   }
   start(sessionId, a) {
     const sourcePath = sourceOf(a);
-    if (!sourcePath || path35.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
-    const absPath = path35.resolve(this.rootReal, sourcePath);
+    if (!sourcePath || path36.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
+    const absPath = path36.resolve(this.rootReal, sourcePath);
     const entry = {
       sessionId,
       artifactId: a.id,
@@ -46654,8 +46885,8 @@ var PageWatcher = class {
       grace: null
     };
     this.entries.set(this.key(sessionId, a.id), entry);
-    const dir = path35.dirname(absPath);
-    const base = path35.basename(absPath);
+    const dir = path36.dirname(absPath);
+    const base = path36.basename(absPath);
     try {
       const watchFn = this.deps.watch ?? ((d, l) => fs31.watch(d, l));
       const w = watchFn(dir, (_event, filename) => {
@@ -47059,8 +47290,8 @@ function createDaemon(deps) {
   } = deps;
   const daemonProjectHash = projectHashOf(projectRoot2);
   let boundPort = 0;
-  const dpDir2 = path36.join(projectRoot2, ".deeppairing");
-  const daemonInfoFile = path36.join(dpDir2, "daemon.json");
+  const dpDir2 = path37.join(projectRoot2, ".deeppairing");
+  const daemonInfoFile = path37.join(dpDir2, "daemon.json");
   const instanceId = randomBytes5(12).toString("hex");
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
@@ -47469,7 +47700,7 @@ function createDaemon(deps) {
     return c.json({ status: "evicting", pid: process.pid });
   });
   app.get("/api/skill-status", (c) => {
-    const claudeMdPath = path36.join(projectRoot2, "CLAUDE.md");
+    const claudeMdPath = path37.join(projectRoot2, "CLAUDE.md");
     let claudeMdHasMarker = false;
     try {
       if (fs32.existsSync(claudeMdPath)) {
@@ -47509,7 +47740,7 @@ function createDaemon(deps) {
       return c.json({ error: "Demo requests must come from the companion UI." }, 403);
     }
     const MAX_DEMO_SESSIONS = 5;
-    const sessionRoot = path36.resolve(dpDir2, "sessions");
+    const sessionRoot = path37.resolve(dpDir2, "sessions");
     const diskIds = fs32.existsSync(sessionRoot) ? fs32.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
     const demoIds = [.../* @__PURE__ */ new Set([...diskIds, ...Array.from(sessions.keys()).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id))])].sort();
     while (demoIds.length >= MAX_DEMO_SESSIONS) {
@@ -47517,8 +47748,8 @@ function createDaemon(deps) {
       demoRuns.get(oldest)?.();
       demoRuns.delete(oldest);
       sessions.get(oldest)?.dispose();
-      const demoDir = path36.resolve(sessionRoot, oldest);
-      if (path36.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
+      const demoDir = path37.resolve(sessionRoot, oldest);
+      if (path37.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
       fs32.rmSync(demoDir, { recursive: true, force: true });
       sessions.delete(oldest);
       sessionMeta.delete(oldest);
@@ -47545,9 +47776,9 @@ function createDaemon(deps) {
     { epoch: revisionEpoch, counts: sessionRevisions },
     (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot2) ? standaloneCloseout.state(sessionId) : void 0
   ));
-  const __thisDir3 = path36.dirname(fileURLToPath4(import.meta.url));
-  const monorepoWebDist = path36.join(__thisDir3, "../../dist/web");
-  const webDistCandidates = [monorepoWebDist, path36.join(__thisDir3, "web")];
+  const __thisDir3 = path37.dirname(fileURLToPath4(import.meta.url));
+  const monorepoWebDist = path37.join(__thisDir3, "../../dist/web");
+  const webDistCandidates = [monorepoWebDist, path37.join(__thisDir3, "web")];
   const webDistPath = webDistCandidates.find((p) => fs32.existsSync(p)) ?? monorepoWebDist;
   mountStaticUi(app, {
     webDistPath,
@@ -47870,7 +48101,7 @@ function createDaemon(deps) {
         gateFiresSeen.delete(oldest);
       }
     };
-    const hooksStatePath = path36.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const hooksStatePath = path37.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const broadcastNewFires = () => {
       try {
         if (!fs32.existsSync(hooksStatePath)) return;
@@ -47936,10 +48167,10 @@ function createDaemon(deps) {
     } catch {
     }
     try {
-      const hooksDir = path36.dirname(hooksStatePath);
+      const hooksDir = path37.dirname(hooksStatePath);
       fs32.mkdirSync(hooksDir, { recursive: true });
       const watcher = watch(hooksDir, (_event, filename) => {
-        if (filename === "hooks-state.json" || filename === path36.basename(hooksStatePath)) {
+        if (filename === "hooks-state.json" || filename === path37.basename(hooksStatePath)) {
           broadcastNewFires();
         }
       });
@@ -48009,7 +48240,7 @@ function createDaemon(deps) {
     const pingDecision = decidePing(env);
     if (pingDecision.shouldSend) {
       pingTimer = setTimeout(() => {
-        const claudeMdPath = path36.join(projectRoot2, "CLAUDE.md");
+        const claudeMdPath = path37.join(projectRoot2, "CLAUDE.md");
         let claudeMdHasMarker = false;
         try {
           if (fs32.existsSync(claudeMdPath)) {
@@ -48114,8 +48345,8 @@ function createDaemon(deps) {
 // src/daemon/index.ts
 var MAX_PORT_ATTEMPTS = 10;
 var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(process.cwd()).projectRoot;
-var dpDir = path37.join(projectRoot, ".deeppairing");
-var logFile = path37.join(dpDir, "daemon.log");
+var dpDir = path38.join(projectRoot, ".deeppairing");
+var logFile = path38.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
 var daemonAuthToken = crypto7.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
@@ -48139,7 +48370,7 @@ function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [daemon] ${msg}
 `;
   try {
-    fs33.mkdirSync(path37.dirname(logFile), { recursive: true });
+    fs33.mkdirSync(path38.dirname(logFile), { recursive: true });
     maybeRotateLog();
     fs33.appendFileSync(logFile, line);
   } catch {
@@ -48214,11 +48445,11 @@ async function main() {
   });
   process.stderr.on("error", () => {
   });
-  for (const result of runDaemonStartupSetup(projectRoot)) {
-    if (!result.ok) {
-      log(`Setup task warning: ${result.message}`);
-    } else if (result.changed) {
-      log(`Setup task: ${result.message}`);
+  for (const result2 of runDaemonStartupSetup(projectRoot)) {
+    if (!result2.ok) {
+      log(`Setup task warning: ${result2.message}`);
+    } else if (result2.changed) {
+      log(`Setup task: ${result2.message}`);
     }
   }
   try {
@@ -48233,7 +48464,7 @@ async function main() {
   for (let attempt = 0; attempt < MAX_PORT_ATTEMPTS; attempt++) {
     const candidate = BASE_PORT + (preferredPort - BASE_PORT + attempt) % PORT_SPAN;
     const candidateServer = serve({ fetch: daemon.app.fetch, port: candidate, hostname: "127.0.0.1" });
-    const result = await new Promise((resolve) => {
+    const result2 = await new Promise((resolve) => {
       const s = candidateServer;
       const onError = (err) => {
         s.off?.("listening", onListening);
@@ -48250,7 +48481,7 @@ async function main() {
         setTimeout(() => resolve({ ok: true }), 50);
       }
     });
-    if (result.ok) {
+    if (result2.ok) {
       server = candidateServer;
       httpServer = candidateServer;
       port = candidate;
@@ -48258,11 +48489,11 @@ async function main() {
       if (attempt > 0) log(`Preferred port ${preferredPort} busy \u2014 bound to ${candidate} instead (recorded in daemon.json).`);
       break;
     }
-    lastBindErr = result.err;
-    if (result.err?.code !== "EADDRINUSE") {
-      log(`FATAL bind error on port ${candidate}: ${result.err}`);
+    lastBindErr = result2.err;
+    if (result2.err?.code !== "EADDRINUSE") {
+      log(`FATAL bind error on port ${candidate}: ${result2.err}`);
       process.stderr.write(
-        `deepPairing daemon: bind failed \u2014 ${result.err?.message ?? result.err}
+        `deepPairing daemon: bind failed \u2014 ${result2.err?.message ?? result2.err}
 Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
 `
       );

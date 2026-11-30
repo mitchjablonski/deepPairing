@@ -30,6 +30,7 @@ export const GUIDE_COMMANDS = [
   "present page",
   "read-decision",
   "read-page-feedback",
+  "reply-comment",
   "revise-page",
 ] as const;
 
@@ -212,6 +213,22 @@ ${renderPageAuthoringGuide()}
   omittedNotes counts unanchored notes that didn't fit. Returned comments
   and notes stay whole. File-watch notices are not included.
 
+4a. ANSWER A COMMENT
+  deeppairing reply-comment --session-id <sessionId> --artifact-id <artifactId> --comment-id <commentId> --request-id <uuid> --answer "Your answer"
+  Read the exact page version with read-page-feedback first. Use its artifact
+  id and the human comment's id; the reply is threaded under that exact comment,
+  as an Agent message in the companion. Do not substitute a sibling comment
+  or the id of a newer page version. The answer must be nonempty after trimming
+  and at most 4096 characters. This command answers ordinary human comments
+  and questions; suggestions use their separate review flow.
+    -> {"sessionId","requestId","artifactId","commentId","replyCommentId"}
+  Only the targeted human comment is acknowledged. Other pending comments
+  and notes remain pending. Read the page again to see what still needs work.
+  Reuse the same UUID and identical reply input after an interrupted command:
+  it returns the original replyCommentId with "replayed": true, without a
+  duplicate message. Changed target or answer needs a new UUID. A completed
+  request can replay read-only after End, including after a daemon restart.
+
 5. REVISE A PAGE
   How you ship a new version depends on how you presented the page.
 
@@ -247,7 +264,9 @@ ${renderPageAuthoringGuide()}
   Including a comment that is already acknowledged is safe and records no
   additional change. Leave questions and suggestions out of --ack-comment-id.
   You can answer a question in the revised page. Its comment stays pending
-  until handled. Use the separate suggestion review flow for suggestions.
+  until handled with reply-comment (step 4a), which posts a threaded Agent
+  answer and acknowledges that exact human comment.
+  Use the separate suggestion review flow for suggestions.
   Acknowledging a Rule this out comment leaves the rule-out status unchanged.
   For a watched page, edit the source file. If the target moved, the refusal
   includes currentArtifactId. Read that version before deciding what to revise.
@@ -272,11 +291,11 @@ ${renderPageAuthoringGuide()}
   be answered.
 
 7. REQUEST IDS
-  Every present or revision needs --request-id, a UUID you generate (for example
+  Every present, revision or reply needs --request-id, a UUID you generate (for example
   \`node -e "console.log(crypto.randomUUID())"\`).
   - Retrying unchanged input (a timeout, a crash, output you never saw): reuse
-    the SAME UUID. You get the original artifact back with "replayed": true,
-    never a duplicate card.
+    the SAME UUID. You get the original result back with "replayed": true,
+    never a duplicate card or reply.
   - Changed anything (a flag, or the bytes of a --file page or revision):
     use a NEW UUID. Reusing a UUID with different input is refused with
     standalone_operation_conflict. For a revision, changing the set of
@@ -311,9 +330,10 @@ ${renderPageAuthoringGuide()}
   - read-page-feedback still returns the saved verdict, comments and notes.
     That feedback is final.
   - A new present or revision is refused with the code session_ended (in a
-    JSON refusal, or in the stderr message). While End is still settling the
-    code is session_closing: retry once a few seconds later. A same-UUID
-    replay of a request that already completed still returns its receipt.
+    JSON refusal, or in the stderr message). New replies are refused too.
+    While End is still settling, the code is session_closing. Retry once a
+    few seconds later. A same-UUID replay of a request that already completed
+    still returns its receipt.
   When you see session_ended, stop: don't present again, don't keep polling,
   and don't resume the session to carry on. Tell the human what you finished
   and what is left. New work needs a new session (deeppairing open).
