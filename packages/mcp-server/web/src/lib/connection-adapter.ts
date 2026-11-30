@@ -513,8 +513,13 @@ export class VSCodeAdapter implements ConnectionAdapter {
 
   /** Mirrors WebSocketAdapter.handleRefusal: typed review conflicts latch
    *  (the bridge stops reconnecting too); other refusals keep the bridge's
-   *  bounded backoff. Every refusal reaches the store. */
+   *  bounded backoff. Refusals for the current binding reach the store. */
   private handleRefusal(data: { code?: unknown; message?: unknown; sessionId?: unknown }): void {
+    const sessionId = typeof data?.sessionId === "string" && data.sessionId ? data.sessionId : undefined;
+    // A frame posted by the old bridge can already be queued when we switch.
+    // Reject its named session before it can latch or affect the new binding.
+    // Unbound adapters and unscoped refusals retain their existing behavior.
+    if (this.sessionId && sessionId && sessionId !== this.sessionId) return;
     const code = typeof data?.code === "string" ? data.code : undefined;
     if (code === "session_review_conflict") {
       if (this.connectionRefused) return;
@@ -523,7 +528,7 @@ export class VSCodeAdapter implements ConnectionAdapter {
     this.refusalHandler?.({
       code,
       message: typeof data?.message === "string" ? data.message : undefined,
-      sessionId: typeof data?.sessionId === "string" && data.sessionId ? data.sessionId : undefined,
+      sessionId,
     });
   }
 

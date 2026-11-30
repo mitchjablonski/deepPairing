@@ -189,6 +189,62 @@ describe("#760 VSCodeAdapter binds the bridge socket to the session", () => {
 describe("#760 review P2-2 VSCodeAdapter surfaces refused snapshots", () => {
   const host = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { origin: location.origin, data: { type: "dp:message", data } }));
 
+  it("ignores a queued old-session refusal before latching and still handles the new session's refusal", async () => {
+    const posted = asWebview();
+    vi.resetModules();
+    const { VSCodeAdapter } = await import("../connection-adapter");
+    const adapter = new VSCodeAdapter("session_a");
+    const got: unknown[] = [];
+    const refusals: unknown[] = [];
+    adapter.onMessage((data) => got.push(data));
+    adapter.onConnectionRefused((info) => refusals.push(info));
+    adapter.connect();
+    const queued = Promise.resolve().then(() => {
+      host({ type: "connection_refused", code: "session_review_conflict", sessionId: "session_a", message: "old review" });
+      host({ type: "connection_refused", sessionId: "session_a", message: "old snapshot unavailable" });
+    });
+    adapter.switchSession("session_b");
+    await queued;
+    expect(refusals).toEqual([]);
+    expect(got).toEqual([]);
+    adapter.retryAfterRefusal();
+    expect(posted).toEqual([{ type: "dp:ready", sessionId: "session_a" }, { type: "dp:ready", sessionId: "session_b" }]);
+
+    const current = { type: "connection_refused", code: "session_review_conflict", sessionId: "session_b", message: "current review" };
+    host(current);
+    host(current);
+    expect(refusals).toEqual([{ code: current.code, sessionId: "session_b", message: current.message }]);
+    expect(got).toEqual([]);
+    adapter.retryAfterRefusal();
+    adapter.retryAfterRefusal();
+    expect(posted).toEqual([
+      { type: "dp:ready", sessionId: "session_a" },
+      { type: "dp:ready", sessionId: "session_b" },
+      { type: "dp:ready", sessionId: "session_b" },
+    ]);
+  });
+
+  it.each([
+    { bound: undefined, named: "session_a", expected: "session_a" },
+    { bound: "session_b", named: undefined, expected: undefined },
+    { bound: "session_b", named: "", expected: undefined },
+  ])("preserves unbound or unscoped refusal behavior ($bound, $named)", async ({ bound, named, expected }) => {
+    const posted = asWebview();
+    vi.resetModules();
+    const { VSCodeAdapter } = await import("../connection-adapter");
+    const adapter = new VSCodeAdapter(bound);
+    const refusals: unknown[] = [];
+    adapter.onConnectionRefused((info) => refusals.push(info));
+    adapter.connect();
+    host({ type: "connection_refused", code: "session_review_conflict", sessionId: named, message: "review" });
+    expect(refusals).toEqual([{ code: "session_review_conflict", sessionId: expected, message: "review" }]);
+    adapter.retryAfterRefusal();
+    adapter.retryAfterRefusal();
+    expect(posted).toEqual(bound
+      ? [{ type: "dp:ready", sessionId: bound }, { type: "dp:ready", sessionId: bound }]
+      : [{ type: "dp:ready" }, { type: "dp:ready" }]);
+  });
+
   it("a review-conflict refusal reaches onConnectionRefused (not the reducer) and Retry re-sends dp:ready once", async () => {
     const posted = asWebview();
     vi.resetModules();
