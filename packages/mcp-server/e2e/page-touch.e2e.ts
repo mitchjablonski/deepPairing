@@ -18,7 +18,8 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
       content: {
         title: "Touch page",
         html: '<style>body{margin:16px;font:16px/1.5 system-ui}p{margin:0 0 24px}</style>' +
-          `<button type="button">Focus this page</button><p id="touch-copy">${quote} when opening a comment.</p><p>Another reviewable paragraph.</p>`,
+          '<details id="touch-focus"><summary>Fixture details</summary><p>Open before selecting text.</p></details>' +
+          `<p id="touch-copy">${quote} when opening a comment.</p><p>Another reviewable paragraph.</p>`,
       },
     });
     await page.goto(`${daemon.baseURL}/?session=${session}`);
@@ -36,9 +37,10 @@ test("a coarse 375px page keeps its selection action tappable and posts the text
     await expect(control).toBeVisible();
     expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-    // Touch a native control to enter the frame without pointing at the
-    // paragraph, which would open the composer and take focus out of the frame.
-    await frame.getByRole("button", { name: "Focus this page", exact: true }).tap();
+    // Pointing leaves native summary toggles available before Run. Touch
+    // this disclosure to establish touch mode and focus without making a pin.
+    await frame.getByText("Fixture details", { exact: true }).tap();
+    await expect(frame.locator("#touch-focus")).toHaveJSProperty("open", true);
     await expect(iframe).toBeFocused();
     await expect(composer).toHaveCount(0);
     // Seed the range in the focused sandbox, using actual browser geometry.
