@@ -373,8 +373,13 @@ async function presentPage(daemon, sessionId, name) {
 }
 
 async function pageStatus(daemon, sessionId, artifactId) {
-  try { return JSON.parse(await runCli(daemon, ["read-page-feedback", "--session-id", sessionId, "--artifact-id", artifactId])).artifactStatus ?? null; }
-  catch (e) { return `error: ${String(e).slice(0, 200)}`; }
+  // The stored record, read back from the daemon's internal route for that session.
+  try {
+    const r = await fetch(`http://127.0.0.1:${daemon.port}/api/internal/sessions/${sessionId}/artifacts`, { headers: { Authorization: `Bearer ${daemon.token}` } });
+    if (!r.ok) return `http ${r.status}`;
+    const a = (await r.json()).artifacts?.find((x) => x.id === artifactId);
+    return a ? a.status : "absent";
+  } catch (e) { return `error: ${String(e).slice(0, 120)}`; }
 }
 
 /** Open the artifact and press its Approve button in the companion. */
