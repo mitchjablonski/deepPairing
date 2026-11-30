@@ -521,9 +521,12 @@ export class VSCodeAdapter implements ConnectionAdapter {
     // now belongs to the replaced socket; it must neither latch nor reach the
     // store (which would show A's conflict on B). WebSocketAdapter needs no
     // equivalent: switchSession bumps its lifecycle generation, and onmessage
-    // drops frames from the replaced socket before parsing.
+    // drops frames from the replaced socket before parsing. An UNBOUND
+    // adapter has no binding to protect: the bridge has already latched on a
+    // named conflict, so dropping it here would strand the view with no
+    // toast and no Retry. Only a bound adapter fences named refusals.
     const refusedSid = typeof data?.sessionId === "string" ? data.sessionId : "";
-    if (refusedSid && refusedSid !== this.sessionId) return;
+    if (this.sessionId && refusedSid && refusedSid !== this.sessionId) return;
     const code = typeof data?.code === "string" ? data.code : undefined;
     if (code === "session_review_conflict") {
       if (this.connectionRefused) return;

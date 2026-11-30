@@ -189,6 +189,27 @@ describe("#760 VSCodeAdapter binds the bridge socket to the session", () => {
 describe("#760 review P2-2 VSCodeAdapter surfaces refused snapshots", () => {
   const host = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { origin: location.origin, data: { type: "dp:message", data } }));
 
+  it.each([
+    { bound: undefined, named: "session_a", expected: "session_a" },
+    { bound: "session_b", named: undefined, expected: undefined },
+    { bound: "session_b", named: "", expected: undefined },
+  ])("an unbound or unscoped refusal still surfaces and Retry re-sends one ready ($bound, $named)", async ({ bound, named, expected }) => {
+    const posted = asWebview();
+    vi.resetModules();
+    const { VSCodeAdapter } = await import("../connection-adapter");
+    const adapter = new VSCodeAdapter(bound);
+    const refusals: unknown[] = [];
+    adapter.onConnectionRefused((info) => refusals.push(info));
+    adapter.connect();
+    host({ type: "connection_refused", code: "session_review_conflict", sessionId: named, message: "review" });
+    expect(refusals).toEqual([{ code: "session_review_conflict", sessionId: expected, message: "review" }]);
+    adapter.retryAfterRefusal();
+    adapter.retryAfterRefusal();
+    expect(posted).toEqual(bound
+      ? [{ type: "dp:ready", sessionId: bound }, { type: "dp:ready", sessionId: bound }]
+      : [{ type: "dp:ready" }, { type: "dp:ready" }]);
+  });
+
   it("a review-conflict refusal reaches onConnectionRefused (not the reducer) and Retry re-sends dp:ready once", async () => {
     const posted = asWebview();
     vi.resetModules();
