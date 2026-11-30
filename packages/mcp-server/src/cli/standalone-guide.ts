@@ -153,17 +153,29 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
 ${renderPageAuthoringGuide()}
 
 4. READ PAGE FEEDBACK
-  deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId>
+  deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> [--wait-ms MS]
   After presenting a page, this reads the human's verdict and pending
   feedback on that exact page version, newest first. Reading is passive and
   never acknowledges anything. Pending comments and notes remain eligible for
   later reads while they remain unacknowledged. The command returns immediately.
+  With --wait-ms (an integer from 1 to 30000), it waits up to that many
+  milliseconds for feedback on this exact page version. The single JSON
+  result also includes waitStatus: "feedback_available", "timed_out",
+  "companion_disconnected", or "session_ended", and companionSeen (boolean).
+  A timeout does not mean approval. Share the companionUrl before waiting;
+  companionSeen tells you whether the companion was observed for this session
+  during the current wait, including when that wait began.
+  An older, unmarked approval stays visible in artifact.status. Only a
+  recorded human approval completes the wait as an approval verdict.
+  Ctrl-C cancels the wait and exits 130. An incompatible daemon fails with
+  an error; restart it with the current deepPairing version.
     -> {"sessionId","artifact":{"id","version","status"},"successor"?,
         "verdict"?,"comments":[...],"omittedComments",
         "notes":[...],"omittedNotes"}
   - verdict: present when the human's latest action on this version was
     Request changes (status "revised") or Reject (status "rejected"), with
-    "at". "reason" is their explanation, and "commentId" its id, when it can
+    "at". Wait results can also report an explicit human Approve (status
+    "approved"). "reason" is their explanation, and "commentId" its id, when it can
     be verified. If "reason" is missing, read notes for the human's words.
     "reasonTruncated" means only the start of a very long reason fit. Act on the reason before anything else: change the approach
     after a Reject, and address it before revising after Request changes.
@@ -228,8 +240,10 @@ ${renderPageAuthoringGuide()}
   read-page-feedback on its exact page version. Pass only ordinary IDs from
   comments to --ack-comment-id. Verdict reasons and unanchored notes stay on
   their original version. Read that exact version again after revising.
-  The receipt lists the acknowledgedCommentIds once the revision and
-  acknowledgements are saved.
+  The receipt lists acknowledgedCommentIds once they are saved. If a comment
+  moved before an interrupted revision could acknowledge it, deferredCommentIds
+  lists the selections that the revision left untouched. Read the current page
+  to find feedback that still needs attention.
   Including a comment that is already acknowledged is safe and records no
   additional change. Leave questions and suggestions out of --ack-comment-id.
   You can answer a question in the revised page. Its comment stays pending

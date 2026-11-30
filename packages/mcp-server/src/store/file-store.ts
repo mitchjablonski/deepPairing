@@ -1033,7 +1033,7 @@ export class FileStore implements IStore {
     artifactId: string,
     status: ArtifactStatus,
     reason: StatusTransitionReason = "unspecified",
-    options?: { feedbackCommentId?: string },
+    options?: { feedbackCommentId?: string; automatic?: boolean },
   ): void {
     // #338 (F1) — refuse on a frozen writer before the verdict flip, the
     // checkpoint revoke, the metrics sample, and the feedback-waiter release.
@@ -1086,7 +1086,8 @@ export class FileStore implements IStore {
         (status === "revised" && reason === "ui_revise_button") || (status === "rejected" && reason === "ui_reject_button")
       ) && !this.comments.some((comment) => comment.id === feedbackCommentId) &&
         this.verdictFeedbackReservations(feedbackCommentId).length === 0;
-      const event = { status, at: now, reason, ...(bindFeedback ? { feedbackCommentId } : {}) };
+      const event = { status, at: now, reason, ...(bindFeedback ? { feedbackCommentId } : {}),
+        ...(options?.automatic !== undefined ? { automatic: options.automatic } : {}) };
       history.push(event);
       art.statusHistory = history;
 
@@ -1565,14 +1566,14 @@ export class FileStore implements IStore {
     if (!Array.isArray(artifacts) || artifacts.some((a) => !ArtifactSchema.safeParse(a).success)) {
       throw new Error("Unreadable page revision artifact history.");
     }
-    const { disk, local, baseline, merged, filePath, diskBytes } = this.readDurableComments(allowBuffered);
+    const { disk, local, baseline, merged, filePath, diskBytes } = this.readDurableComments(allowBuffered, DeliveryCommentFields);
     // Only genuinely new buffered rows may supplement disk. A previously
     // persisted row that disappeared or changed must fail both checks.
     const observed = new Set([...baseline, ...disk].map((c) => c.id));
     const comparable = allowBuffered ? [...disk, ...local.filter((c) => !observed.has(c.id))] : disk;
     const current = provePageRevisionFeedback(artifacts as Artifact[], comparable, this.sessionId, parentId, proof.commentIds, merged);
     if (current?.digest !== proof.digest) throw new PageRevisionFeedbackConflictError("Page revision feedback no longer matches its receipt.");
-    return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes };
+    return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes, current };
   }
 
   private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields) {
@@ -1603,7 +1604,14 @@ export class FileStore implements IStore {
   preparePageRevisionFeedback<T>(parentId: string, proof: PageRevisionFeedbackProof, create: (parent: Artifact) => T): T {
     this.assertAuthorizationReadable();
     return withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
-      const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, true);
+      const { artifacts, merged, filePath, diskBytes, current } = this.readDurablePageRevisionFeedback(parentId, proof, true);
+      const counts = new Map(merged.map((comment) => [comment.id, comment.reanchors?.length ?? 0]));
+      if (proof.commentIds.some((id, i) => {
+        const expected = proof.reanchorCounts?.[i] ?? 0;
+        return (current.reanchorCounts?.[i] ?? 0) !== expected || counts.get(id) !== expected;
+      })) {
+        throw new PageRevisionFeedbackConflictError("The selected page feedback moved during review. Read it before retrying the revision.");
+      }
       const parent = artifacts.find((artifact) => artifact.id === parentId);
       if (!parent || artifacts.some((artifact) => artifact.parentId === parentId)) {
         throw new PageRevisionFeedbackConflictError("Page revision predecessor already has a durable successor.");
@@ -1636,7 +1644,8 @@ export class FileStore implements IStore {
     return withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
       const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, false);
       verifyRevision(artifacts);
-      const selected = new Set(proof.commentIds);
+      const selected = new Map(proof.commentIds.map((id, i) => [id, proof.reanchorCounts?.[i] ?? 0]));
+      const acknowledged: Comment[] = [];
       // #714 gap 7 — also record WHICH revision addressed each comment, so the
       // companion can say "Addressed in vN" rather than the drain's "seen".
       // verifyRevision proved exactly one durable successor.
@@ -1645,17 +1654,25 @@ export class FileStore implements IStore {
         ? { artifactId: successor.id, version: successor.version, ...(successor.createdAt ? { at: successor.createdAt } : {}) }
         : undefined;
       const updated = merged.map((comment) => {
-        if (!selected.has(comment.id)) return comment;
+        const count = comment.reanchors?.length ?? 0;
+        // An older receipt cannot consume a move made after it selected this
+        // comment. Legacy receipts could only have observed the original pin.
+        if (selected.get(comment.id) !== count) return comment;
         // Keep the NEWEST addressing revision: a later revision that explicitly
         // re-addresses a reopened thread advances the stamp, while a same-receipt
         // retry (equal version) or recovery of an older receipt never rolls it back.
         // Page lineage versions are strictly increasing, so version order is lineage order.
         const advances = addressedIn && (!comment.addressedIn || addressedIn.version > comment.addressedIn.version);
-        const stamp = advances ? { addressedIn } : {};
-        return comment.acknowledged && !("addressedIn" in stamp) ? comment : { ...comment, acknowledged: true, ...stamp };
+        const row = {
+          ...comment, acknowledged: true,
+          ...(advances && { addressedIn }),
+          ...(count > 0 && { reanchorsSeen: count }),
+        };
+        acknowledged.push(row);
+        return row;
       });
       this.writeDurableComments(updated, filePath, diskBytes);
-      return updated.filter((comment) => selected.has(comment.id));
+      return acknowledged;
     });
   }
 
@@ -2130,7 +2147,9 @@ export class FileStore implements IStore {
       }];
       return { result: { status: "reanchored", comment: { ...comment }, requeued } as ReanchorCommentResult, write: true };
     });
-    if (requeued && result.status === "reanchored") this.notifyFeedbackWaiters();
+    // A pending comment can become newly available on another page even if
+    // it has never been acknowledged.
+    if (result.status === "reanchored") this.notifyFeedbackWaiters();
     return result;
   }
 

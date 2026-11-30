@@ -22316,7 +22316,9 @@ function isNeverApprovedStatus(status) {
 var ArtifactStatusHistoryEntrySchema = external_exports.object({
   status: ArtifactStatusSchema,
   at: external_exports.string().datetime(),
-  feedbackCommentId: external_exports.string().min(1).optional()
+  feedbackCommentId: external_exports.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: external_exports.boolean().optional()
 });
 var SecretWarningSchema = external_exports.object({
   /** The pattern prefix that matched, e.g. "AKIA", "sk-", "PEM". */
@@ -22614,14 +22616,6 @@ var CommentAddressedInSchema = external_exports.object({
    *  own artifact record. */
   at: external_exports.string().datetime().optional()
 });
-var COMMENT_REANCHOR_MAX = 10;
-var CommentReanchorSchema = external_exports.object({
-  htmlAnchor: HtmlAnchorSchema,
-  artifactId: external_exports.string().min(1).max(256),
-  version: external_exports.number().int().positive(),
-  at: external_exports.string().datetime(),
-  requeued: external_exports.literal(true).optional()
-});
 var CommentSchema = external_exports.object({
   id: external_exports.string(),
   sessionId: external_exports.string(),
@@ -22645,19 +22639,6 @@ var CommentSchema = external_exports.object({
   ruleOut: CommentRuleOutSchema.optional(),
   // #714 gap 7 — the page revision that addressed this comment (see above).
   addressedIn: CommentAddressedInSchema.optional(),
-  /**
-   * #727 — the human's re-anchors of this page comment, oldest first (see
-   * CommentReanchorSchema). Server-set only: the create schemas never accept
-   * it and the store never copies it from a create request.
-   */
-  reanchors: external_exports.array(CommentReanchorSchema).max(COMMENT_REANCHOR_MAX).optional(),
-  /**
-   * #727 — how many of `reanchors` the agent had been delivered when it last
-   * read this comment through check_feedback (absent = none, i.e. it saw the
-   * original spot, if it read the comment at all). A later move is reported
-   * as moved FROM the spot at that count. Server-set only.
-   */
-  reanchorsSeen: external_exports.number().int().nonnegative().max(COMMENT_REANCHOR_MAX).optional(),
   /** Server-stamped only for the note owned by a page verdict history entry. */
   verdictFeedback: external_exports.literal(true).optional(),
   /** Set when an agent-authored reply has answered this question. */
@@ -22695,24 +22676,6 @@ var CommentSchema = external_exports.object({
   acknowledged: external_exports.boolean(),
   createdAt: external_exports.string().datetime()
 });
-function effectivePageAnchor(c) {
-  const list2 = Array.isArray(c.reanchors) ? c.reanchors : [];
-  const last = list2[list2.length - 1];
-  if (last && typeof last.artifactId === "string" && last.htmlAnchor && typeof last.htmlAnchor === "object") {
-    return {
-      artifactId: last.artifactId,
-      htmlAnchor: last.htmlAnchor,
-      ...typeof last.version === "number" ? { version: last.version } : {},
-      reanchored: true
-    };
-  }
-  return {
-    artifactId: c.target.artifactId,
-    ...c.target.htmlAnchor ? { htmlAnchor: c.target.htmlAnchor } : {},
-    ...c.target.htmlAnchor?.version != null ? { version: c.target.htmlAnchor.version } : {},
-    reanchored: false
-  };
-}
 var CreateCommentRequestSchema = external_exports.object({
   target: CommentTargetSchema,
   content: external_exports.string().min(1),
@@ -23831,11 +23794,6 @@ var CommentBodySchema = external_exports.object({
   // #172 — a first-class suggested edit (intent === "suggestion"). Optional so
   // older clients keep working through the schema bump.
   suggestion: CommentSuggestionSchema.optional()
-});
-var CommentReanchorBodySchema = external_exports.object({
-  artifactId: external_exports.string().min(1).max(256),
-  htmlAnchor: HtmlAnchorSchema,
-  expectedReanchors: external_exports.number().int().nonnegative()
 });
 var SuggestionResolveBodySchema = external_exports.object({
   action: external_exports.enum(["take_counter", "insist"])
@@ -29929,18 +29887,6 @@ var PENDING_DRAFT_TYPES = ["research", "spec", "plan", "decision", "code_change"
 var WAITING_DRAFT_TYPES = ["research", "spec", "plan", "code_change", "changeset", "page", "debrief", "explainer"];
 var ACKNOWLEDGE_ONLY_DRAFT_TYPES = ["explainer", "debrief"];
 
-// src/store/comment-reanchor.ts
-function originalAnchor(comment, artifacts) {
-  const anchor = comment.target.htmlAnchor;
-  const version2 = anchor?.version ?? artifacts.find((a) => a.id === comment.target.artifactId)?.version;
-  return { ...anchor ? { htmlAnchor: anchor } : {}, ...version2 != null ? { version: version2 } : {} };
-}
-function reanchoredAtOrAfter(comment, version2) {
-  const list2 = Array.isArray(comment?.reanchors) ? comment.reanchors : [];
-  const last = list2[list2.length - 1];
-  return !!last && typeof last.version === "number" && last.version >= version2;
-}
-
 // src/mcp/skeleton-line.ts
 var skeletonVisualId = (relPath) => `${SKELETON_VISUAL_PREFIX}${relPath}`;
 var isSkeletonVisualId = (id) => isAnySkeletonVisualId(id);
@@ -30197,39 +30143,7 @@ function commonTargetFields(c, removedLine) {
     ...structuredHtmlAnchor(c.target.htmlAnchor)
   };
 }
-function reanchorDelivery(c, arts) {
-  const list2 = Array.isArray(c.reanchors) ? c.reanchors : [];
-  const effective = effectivePageAnchor(c);
-  if (list2.length === 0 || !effective.reanchored || !effective.htmlAnchor) return void 0;
-  const view = { ...c, target: { ...c.target, artifactId: effective.artifactId, htmlAnchor: effective.htmlAnchor } };
-  const seen = Math.min(list2.length, typeof c.reanchorsSeen === "number" && c.reanchorsSeen > 0 ? Math.floor(c.reanchorsSeen) : 0);
-  const unseen = list2.slice(seen);
-  if (unseen.length === 0) return { view, note: "", fields: { reanchorCount: list2.length } };
-  const read = unseen.some((r) => r?.requeued);
-  const lastSeen = list2[seen - 1];
-  const from = read && lastSeen ? { htmlAnchor: lastSeen.htmlAnchor, version: lastSeen.version } : originalAnchor(c, arts);
-  const spot = (a) => {
-    const quote = a.htmlAnchor?.quote.trim();
-    const where = quote ? `"${clipProse(quote, 80)}"` : a.htmlAnchor ? `\`${clipProse(a.htmlAnchor.locator, 80)}\`` : "its earlier spot";
-    return `${where}${a.version != null ? ` on v${a.version}` : ""}`;
-  };
-  const note = read ? ` \u2192 RE-ANCHORED BY THE HUMAN: they moved this comment to a new spot (from ${spot(from)}). It is the same comment: if you already handled it, don't redo it.` : ` (re-anchored by the human; originally ${spot(from)})`;
-  return {
-    view,
-    note,
-    fields: {
-      reanchoredFrom: {
-        ...from.htmlAnchor ? structuredHtmlAnchor(from.htmlAnchor) : {},
-        ...from.version != null ? { version: from.version } : {}
-      },
-      reanchorCount: list2.length
-    }
-  };
-}
-function deliverComment(original, artsForTargets) {
-  const reanchor = original.suggestion ? void 0 : reanchorDelivery(original, artsForTargets);
-  const c = reanchor?.view ?? original;
-  const reanchorNote = reanchor?.note ?? "";
+function deliverComment(c, artsForTargets) {
   if (c.suggestion) {
     const s = c.suggestion;
     const range = s.lineEnd > s.lineStart ? `${s.lineStart}\u2013${s.lineEnd}` : `${s.lineStart}`;
@@ -30338,7 +30252,7 @@ ${s.replacementText}${note ? `
   if (c.intent === "question" && !c.answeredByCommentId) {
     return {
       bucket: "question",
-      prose: `- \u2753 QUESTION ${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}${reanchorNote}
+      prose: `- \u2753 QUESTION ${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}
     \u2192 Answer via answer_question with commentId="${c.id}"`,
       structured: {
         commentId: c.id,
@@ -30347,8 +30261,7 @@ ${s.replacementText}${note ? `
         // #187 — spread ONLY when the store stamped it (posted to an approved
         // artifact via the late lane) so normal delivery is byte-unchanged.
         ...c.followUp ? { followUp: true } : {},
-        ...commonTargetFields(c, removedLine),
-        ...reanchor?.fields ?? {}
+        ...commonTargetFields(c, removedLine)
       },
       isFollowUp: !!c.followUp
     };
@@ -30357,7 +30270,7 @@ ${s.replacementText}${note ? `
   const resolvedNote = c.humanResolvedAt ? " \u2192 RESOLVED BY THE HUMAN: they marked this done themselves; no change is needed for it unless they reopen it." : c.humanResolvedAt === null ? " \u2192 REOPENED BY THE HUMAN: they had marked this done, then reopened it; it needs your attention again." : "";
   return {
     bucket: "comment",
-    prose: `- ${c.ruleOut ? "\u{1F6AB} " : ""}${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}${reanchorNote}${ruleOutNote}${resolvedNote}`,
+    prose: `- ${c.ruleOut ? "\u{1F6AB} " : ""}${humanLabel} [${loc}] ${followUpPrefix}${c.content}${commentSecretNote(c)}${ruleOutNote}${resolvedNote}`,
     structured: {
       id: c.id,
       artifactId: c.target.artifactId,
@@ -30368,8 +30281,7 @@ ${s.replacementText}${note ? `
       ...c.ruleOut ? { ruleOut: { description: c.ruleOut.description } } : {},
       ...c.humanResolvedAt ? { humanResolvedAt: c.humanResolvedAt } : {},
       ...c.humanResolvedAt === null ? { reopenedByHuman: true } : {},
-      ...commonTargetFields(c, removedLine),
-      ...reanchor?.fields ?? {}
+      ...commonTargetFields(c, removedLine)
     },
     isFollowUp: !!c.followUp
   };
@@ -31335,8 +31247,7 @@ import { debuglog } from "node:util";
 
 // src/store/comment-resolution.ts
 function commentResolutionSnapshot(comment) {
-  const reanchors = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
-  return { id: comment.id, resolvedAt: comment.humanResolvedAt, token: comment.humanResolutionToken, reanchors };
+  return { id: comment.id, resolvedAt: comment.humanResolvedAt, token: comment.humanResolutionToken };
 }
 function time3(value) {
   if (!value) return void 0;
@@ -31362,10 +31273,6 @@ function effectiveHumanResolution(comments, artifacts) {
     if (addressed && Number.isInteger(addressed.version) && addressed.version > 0) {
       const revisionAt = time3(addressed.at) ?? time3(revisionTimes.get(addressed.artifactId)) ?? rootAt;
       if (revisionAt >= resolvedAt) return void 0;
-    }
-    for (const reanchor of Array.isArray(comment.reanchors) ? comment.reanchors : []) {
-      const at = time3(reanchor?.at);
-      if (at !== void 0 && at > resolvedAt) return void 0;
     }
     const seen = /* @__PURE__ */ new Set([comment.id]);
     const pending = [...replies.get(comment.id) ?? []];
@@ -31459,17 +31366,6 @@ var ERROR_CODES = {
   /** #725 — mark-resolved on a plain comment that answers one of a page's
    *  asks (resolving it would reopen the ask). */
   comment_answers_page_ask: "comment_answers_page_ask",
-  /** #727 — re-anchor refused for this comment (`reason`: reply,
-   *  agent_comment, not_anchored, rule_out, resolved, cap_reached or
-   *  page_closed). */
-  comment_not_reanchorable: "comment_not_reanchorable",
-  /** #727 — re-anchor compare-and-swap lost: the comment's re-anchor count
-   *  no longer matches `expectedReanchors` (another tab moved it). The
-   *  response carries the current `comment`; nothing was written. */
-  comment_reanchor_conflict: "comment_reanchor_conflict",
-  /** #727 — the page version named by a re-anchor is no longer the head of
-   *  its chain; the response carries the head as `successor`. */
-  page_version_stale: "page_version_stale",
   /** #172 — take-counter/insist targeted a suggestion the agent hasn't countered. */
   suggestion_not_countered: "suggestion_not_countered",
   /** #172 — agent tried to counter a suggestion the human INSISTED on (their
@@ -31499,6 +31395,8 @@ var ERROR_CODES = {
   review_post_conflict: "review_post_conflict",
   /** A standalone review request ID is already bound to different input. */
   standalone_operation_conflict: "standalone_operation_conflict",
+  /** The standalone page feedback wait was cancelled with Ctrl-C. */
+  standalone_page_wait_interrupted: "standalone_page_wait_interrupted",
   /** The standalone proposal matched a previously rejected approach. */
   rejected_approach_blocked: "rejected_approach_blocked",
   /** #680 slice 4 — "Rule this out" on a page spot: the anchored text can't
@@ -32703,7 +32601,7 @@ function isObligationBearingComment(c) {
 async function getPassiveFeedback(store, excludeIds = []) {
   const comments = await store.getUnacknowledgedComments();
   if (comments.length === 0) return "";
-  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c) && !(Array.isArray(c.reanchors) && c.reanchors.length > 0));
+  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c));
   if (drainable.length === 0) return "";
   try {
     await store.acknowledgeComments(drainable.map((c) => c.id), drainable.map(commentResolutionSnapshot));
@@ -37219,9 +37117,8 @@ function refusedLine(a, r, ended = false) {
   }
   return `- \u26A0 A save to ${r.sourcePath} could not be recorded for ${a.id} "${a.title}": ${r.message}. ${visible}`;
 }
-function collectPageWatchNotices(artifacts, refs, comments = []) {
+function collectPageWatchNotices(artifacts, refs) {
   const byId = new Map(artifacts.map((a) => [a.id, a]));
-  const commentsById = new Map(comments.map((c) => [c.id, c]));
   const out = [];
   const lines = [];
   const endedLines = [];
@@ -37230,8 +37127,7 @@ function collectPageWatchNotices(artifacts, refs, comments = []) {
     const a = byId.get(ref.artifactId);
     if (!a || a.type !== "page") continue;
     const fw = readFileWatch(a.fileWatch);
-    const stored = fw.recorded && !fw.recorded.delivered && fw.recorded.at === ref.recordedAt ? fw.recorded : void 0;
-    const recorded = stored ? { ...stored, orphaned: stored.orphaned.filter((o) => !reanchoredAtOrAfter(commentsById.get(o.commentId), a.version)) } : void 0;
+    const recorded = fw.recorded && !fw.recorded.delivered && fw.recorded.at === ref.recordedAt ? fw.recorded : void 0;
     const refusedLive = fw.refused && !fw.refused.delivered && fw.refused.at === ref.refusedAt && fw.refused.digest === ref.refusedDigest ? fw.refused : void 0;
     if (!recorded && !refusedLive) continue;
     out.push({
@@ -38227,10 +38123,9 @@ Adjust your approach based on this guidance.`, directive);
           otherLines.push(delivery.prose);
           structuredComments.push(delivery.structured);
           if (c.author === "human") {
-            const onArtifactId = effectivePageAnchor(c).artifactId;
-            const targetStatus = artsForTargets.find((x) => x.id === onArtifactId)?.status;
+            const targetStatus = artsForTargets.find((x) => x.id === c.target.artifactId)?.status;
             if (isClosedArtifactStatus(targetStatus)) {
-              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId });
+              commentOnlyOnClosed.push({ id: c.id, artifactId: c.target.artifactId });
             }
           }
           break;
@@ -38503,7 +38398,7 @@ ${lines.join("\n")}`
     );
   }
   const pageWatchRefs = store.selectFileWatchNotices ? await store.selectFileWatchNotices(postWakeArtifacts) : undeliveredFileWatchRefs(postWakeArtifacts);
-  const pageWatch = collectPageWatchNotices(postWakeArtifacts, pageWatchRefs, fullState?.comments ?? allComments);
+  const pageWatch = collectPageWatchNotices(postWakeArtifacts, pageWatchRefs);
   if (pageWatch.prose) guidance(pageWatch.prose, pageWatch.endedProse);
   if (pageWatch.refs.length > 0) await store.acknowledgeFileWatchNotices?.(pageWatch.refs);
   const workerStops = postWakeWorkerStops.stops;
@@ -41027,9 +40922,7 @@ var RetirementCommentFields = external_exports.object({
   suggestion: external_exports.object({ state: external_exports.enum(["pending", "countered", "applied", "insisted"]) }).passthrough().optional()
 }).passthrough();
 var DeliveryCommentFields = RetirementCommentFields.extend({
-  humanResolvedAt: external_exports.string().nullable().optional(),
-  // #727 — delivery compares the re-anchor count, so it must be a list.
-  reanchors: external_exports.array(external_exports.object({}).passthrough()).optional()
+  humanResolvedAt: external_exports.string().nullable().optional()
 });
 var MIRROR_QUEUE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
 var ParentSupersededError = class extends Error {
@@ -44960,7 +44853,7 @@ var DaemonClient = class {
     }
     return result;
   }
-  async readStandalonePageFeedback(expectedProjectRoot, artifactId, signal) {
+  async readStandalonePageFeedback(expectedProjectRoot, artifactId, signal, waitMs) {
     let result;
     try {
       result = await this.request("/read-page-feedback", {
@@ -44968,9 +44861,12 @@ var DaemonClient = class {
         signal,
         redirect: "error",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedProjectRoot, artifactId })
+        body: JSON.stringify({ expectedProjectRoot, artifactId, ...waitMs !== void 0 ? { waitMs } : {} })
       }, true);
     } catch (err) {
+      if (waitMs !== void 0 && err instanceof Error && "status" in err && err.status === 400 && "code" in err && err.code === "validation_error" && err.message === '[deepPairing] Unrecognized key: "waitMs"') {
+        throw new Error("The daemon does not support the standalone page feedback wait protocol. Restart it with the current deepPairing version.");
+      }
       if (err instanceof Error && "status" in err && err.status === 404 && !("code" in err)) {
         throw new Error("The daemon does not support reading standalone page feedback. Restart it with the current deepPairing version.");
       }
@@ -44978,6 +44874,12 @@ var DaemonClient = class {
     }
     if (result?.sessionId !== this.sessionId || result.artifact?.id !== artifactId) {
       throw new Error("The daemon did not confirm the requested standalone session and page.");
+    }
+    if (waitMs !== void 0) {
+      const metadata = result;
+      if (typeof metadata.companionSeen !== "boolean" || !["feedback_available", "timed_out", "companion_disconnected", "session_ended"].includes(metadata.waitStatus)) {
+        throw new Error("The daemon does not support the standalone page feedback wait protocol. Restart it with the current deepPairing version.");
+      }
     }
     return result;
   }

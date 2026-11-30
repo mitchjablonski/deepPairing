@@ -77,6 +77,47 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("#712 applied Companion snapshot acknowledgement", () => {
+  const snapshot = (sessionId = "A") => ({ sessionId, artifacts: [], comments: [], requests: [], decisions: [] });
+  it("acknowledges the exact nonce only after installing a complete live snapshot", async () => {
+    let hydratedAtAck = false;
+    const fetcher = vi.fn((url: string) => {
+      if (String(url).includes("/api/companion-presence/")) hydratedAtAck = useConnectionStore.getState().hydrated;
+      return Promise.resolve(new Response("{}"));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    useConnectionStore.getState().connect("A");
+    activeAdapter.emit({ type: "connected", projectRoot: "/p", projectHash: "hash", state: snapshot(), companionPresenceNonce: "nonce-a" });
+    await flush();
+    const calls = fetcher.mock.calls.filter(([url]) => String(url).includes("/api/companion-presence/"));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0]).toContain("/api/companion-presence/A/hydrated");
+    expect(hydratedAtAck).toBe(true);
+  });
+
+  it("never acknowledges incomplete, sibling, obsolete, replayed or old-bundle frames", async () => {
+    const fetcher = vi.fn((_url: string) => Promise.resolve(new Response("{}")));
+    vi.stubGlobal("fetch", fetcher);
+    useConnectionStore.getState().connect("A");
+    activeAdapter.emit({ type: "connected", state: { sessionId: "A", artifacts: [] }, companionPresenceNonce: "partial" });
+    await flush();
+    activeAdapter.emit({ type: "connected", state: snapshot("B"), companionPresenceNonce: "sibling" });
+    await flush();
+    activeAdapter.emit({ type: "connected", state: snapshot(), companionPresenceNonce: "obsolete" });
+    activeAdapter.disconnect();
+    await flush();
+    activeAdapter.connect();
+    const { useReplayStore } = await import("../replay");
+    useReplayStore.setState({ active: true });
+    activeAdapter.emit({ type: "connected", state: snapshot(), companionPresenceNonce: "replay" });
+    await flush();
+    useReplayStore.setState({ active: false });
+    activeAdapter.emit({ type: "connected", state: snapshot() });
+    await flush();
+    expect(fetcher.mock.calls.some((args) => String(args[0]).includes("/api/companion-presence/"))).toBe(false);
+  });
+});
+
 describe("semantic session transitions across transport reconnects", () => {
   it("keeps an in-flight same-session navigation current across a transport reconnect", async () => {
     const { beginSessionTransition, isCurrentSessionTransition } = await import("../../lib/session-transition");

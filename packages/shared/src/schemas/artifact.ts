@@ -181,6 +181,8 @@ export const ArtifactStatusHistoryEntrySchema = z.object({
   status: ArtifactStatusSchema,
   at: z.string().datetime(),
   feedbackCommentId: z.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: z.boolean().optional(),
 });
 export type ArtifactStatusHistoryEntry = z.infer<typeof ArtifactStatusHistoryEntrySchema>;
 

@@ -559,6 +559,17 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
               // A complete snapshot is authoritative: it already contains
               // everything the superseded recovery had buffered.
               set({ hydrated: true, hydratedBinding: bindingKey(get()) });
+              // #712 — acknowledge only the exact snapshot we actually applied.
+              // Old daemons omit this nonce; replay/refused/stale frames never
+              // reach here. HTTP keeps the WebSocket receive-only.
+              if (typeof data.companionPresenceNonce === "string" &&
+                  isCurrent(messageConnection, messageSession) && get().connected &&
+                  get().sessionId === connectedSid) {
+                void fetch(`${apiBase()}/api/companion-presence/${encodeURIComponent(connectedSid)}/hydrated`, {
+                  method: "POST", headers: sessionHeaders(connectedSid),
+                  body: JSON.stringify({ nonce: data.companionPresenceNonce }),
+                }).catch(() => {});
+              }
             } else if (previousSessionId !== get().sessionId) {
               // A NEW daemon (AA4) advertised a different session and its
               // snapshot was refused: the old frame belongs to a session this

@@ -15611,7 +15611,9 @@ var ArtifactStatusSchema = external_exports.enum([
 var ArtifactStatusHistoryEntrySchema = external_exports.object({
   status: ArtifactStatusSchema,
   at: external_exports.string().datetime(),
-  feedbackCommentId: external_exports.string().min(1).optional()
+  feedbackCommentId: external_exports.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: external_exports.boolean().optional()
 });
 var SecretWarningSchema = external_exports.object({
   /** The pattern prefix that matched, e.g. "AKIA", "sk-", "PEM". */
@@ -15905,14 +15907,6 @@ var CommentAddressedInSchema = external_exports.object({
    *  own artifact record. */
   at: external_exports.string().datetime().optional()
 });
-var COMMENT_REANCHOR_MAX = 10;
-var CommentReanchorSchema = external_exports.object({
-  htmlAnchor: HtmlAnchorSchema,
-  artifactId: external_exports.string().min(1).max(256),
-  version: external_exports.number().int().positive(),
-  at: external_exports.string().datetime(),
-  requeued: external_exports.literal(true).optional()
-});
 var CommentSchema = external_exports.object({
   id: external_exports.string(),
   sessionId: external_exports.string(),
@@ -15936,19 +15930,6 @@ var CommentSchema = external_exports.object({
   ruleOut: CommentRuleOutSchema.optional(),
   // #714 gap 7 — the page revision that addressed this comment (see above).
   addressedIn: CommentAddressedInSchema.optional(),
-  /**
-   * #727 — the human's re-anchors of this page comment, oldest first (see
-   * CommentReanchorSchema). Server-set only: the create schemas never accept
-   * it and the store never copies it from a create request.
-   */
-  reanchors: external_exports.array(CommentReanchorSchema).max(COMMENT_REANCHOR_MAX).optional(),
-  /**
-   * #727 — how many of `reanchors` the agent had been delivered when it last
-   * read this comment through check_feedback (absent = none, i.e. it saw the
-   * original spot, if it read the comment at all). A later move is reported
-   * as moved FROM the spot at that count. Server-set only.
-   */
-  reanchorsSeen: external_exports.number().int().nonnegative().max(COMMENT_REANCHOR_MAX).optional(),
   /** Server-stamped only for the note owned by a page verdict history entry. */
   verdictFeedback: external_exports.literal(true).optional(),
   /** Set when an agent-authored reply has answered this question. */
@@ -16405,11 +16386,6 @@ var CommentBodySchema = external_exports.object({
   // #172 — a first-class suggested edit (intent === "suggestion"). Optional so
   // older clients keep working through the schema bump.
   suggestion: CommentSuggestionSchema.optional()
-});
-var CommentReanchorBodySchema = external_exports.object({
-  artifactId: external_exports.string().min(1).max(256),
-  htmlAnchor: HtmlAnchorSchema,
-  expectedReanchors: external_exports.number().int().nonnegative()
 });
 var SuggestionResolveBodySchema = external_exports.object({
   action: external_exports.enum(["take_counter", "insist"])

@@ -6,12 +6,13 @@ import { COMMENT_REANCHOR_MAX, type Artifact, type Comment, type HtmlAnchor } fr
  *  - `agent_comment`: only the human's own comments are pins;
  *  - `not_anchored`: it never pointed at a spot on a page;
  *  - `rule_out`: a "Rule this out" comment names the stance's own text;
+ *  - `suggestion`: suggestions have their own review and delivery state;
  *  - `resolved`: the human (effectively) resolved it;
  *  - `cap_reached`: it was already re-anchored COMMENT_REANCHOR_MAX times;
  *  - `page_closed`: the page version is closed (approved, rejected, …) with
  *    no newer version to move it onto (store check, under the lock).
  */
-export type CommentNotReanchorableReason = "reply" | "agent_comment" | "not_anchored" | "rule_out" | "resolved" | "cap_reached" | "page_closed";
+export type CommentNotReanchorableReason = "reply" | "agent_comment" | "not_anchored" | "rule_out" | "suggestion" | "resolved" | "cap_reached" | "page_closed";
 
 /** The read-only refusal, or undefined when the comment may move. `resolved`
  *  is the EFFECTIVE resolution (effectiveHumanResolution), not the raw stamp. */
@@ -20,6 +21,7 @@ export function reanchorRefusal(comment: Comment, resolved: Comment["humanResolv
   if (comment.author !== "human") return "agent_comment";
   if (!comment.target.htmlAnchor) return "not_anchored";
   if (comment.ruleOut) return "rule_out";
+  if (comment.intent === "suggestion" || comment.suggestion !== undefined) return "suggestion";
   if (resolved) return "resolved";
   if ((comment.reanchors?.length ?? 0) >= COMMENT_REANCHOR_MAX) return "cap_reached";
   return undefined;

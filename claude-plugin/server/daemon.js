@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes5, createHash: createHash7 } = __require("crypto");
+    var { randomBytes: randomBytes6, createHash: createHash7 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2826,7 +2826,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key2 = randomBytes5(16).toString("base64");
+      const key2 = randomBytes6(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -19990,7 +19990,9 @@ function isNeverApprovedStatus(status) {
 var ArtifactStatusHistoryEntrySchema = external_exports.object({
   status: ArtifactStatusSchema,
   at: external_exports.string().datetime(),
-  feedbackCommentId: external_exports.string().min(1).optional()
+  feedbackCommentId: external_exports.string().min(1).optional(),
+  /** True for countdown page approval, false for explicit human page approval. */
+  automatic: external_exports.boolean().optional()
 });
 var SecretWarningSchema = external_exports.object({
   /** The pattern prefix that matched, e.g. "AKIA", "sk-", "PEM". */
@@ -20297,14 +20299,6 @@ var CommentAddressedInSchema = external_exports.object({
    *  own artifact record. */
   at: external_exports.string().datetime().optional()
 });
-var COMMENT_REANCHOR_MAX = 10;
-var CommentReanchorSchema = external_exports.object({
-  htmlAnchor: HtmlAnchorSchema,
-  artifactId: external_exports.string().min(1).max(256),
-  version: external_exports.number().int().positive(),
-  at: external_exports.string().datetime(),
-  requeued: external_exports.literal(true).optional()
-});
 var CommentSchema = external_exports.object({
   id: external_exports.string(),
   sessionId: external_exports.string(),
@@ -20328,19 +20322,6 @@ var CommentSchema = external_exports.object({
   ruleOut: CommentRuleOutSchema.optional(),
   // #714 gap 7 — the page revision that addressed this comment (see above).
   addressedIn: CommentAddressedInSchema.optional(),
-  /**
-   * #727 — the human's re-anchors of this page comment, oldest first (see
-   * CommentReanchorSchema). Server-set only: the create schemas never accept
-   * it and the store never copies it from a create request.
-   */
-  reanchors: external_exports.array(CommentReanchorSchema).max(COMMENT_REANCHOR_MAX).optional(),
-  /**
-   * #727 — how many of `reanchors` the agent had been delivered when it last
-   * read this comment through check_feedback (absent = none, i.e. it saw the
-   * original spot, if it read the comment at all). A later move is reported
-   * as moved FROM the spot at that count. Server-set only.
-   */
-  reanchorsSeen: external_exports.number().int().nonnegative().max(COMMENT_REANCHOR_MAX).optional(),
   /** Server-stamped only for the note owned by a page verdict history entry. */
   verdictFeedback: external_exports.literal(true).optional(),
   /** Set when an agent-authored reply has answered this question. */
@@ -20378,24 +20359,6 @@ var CommentSchema = external_exports.object({
   acknowledged: external_exports.boolean(),
   createdAt: external_exports.string().datetime()
 });
-function effectivePageAnchor(c) {
-  const list2 = Array.isArray(c.reanchors) ? c.reanchors : [];
-  const last = list2[list2.length - 1];
-  if (last && typeof last.artifactId === "string" && last.htmlAnchor && typeof last.htmlAnchor === "object") {
-    return {
-      artifactId: last.artifactId,
-      htmlAnchor: last.htmlAnchor,
-      ...typeof last.version === "number" ? { version: last.version } : {},
-      reanchored: true
-    };
-  }
-  return {
-    artifactId: c.target.artifactId,
-    ...c.target.htmlAnchor ? { htmlAnchor: c.target.htmlAnchor } : {},
-    ...c.target.htmlAnchor?.version != null ? { version: c.target.htmlAnchor.version } : {},
-    reanchored: false
-  };
-}
 var CreateCommentRequestSchema = external_exports.object({
   target: CommentTargetSchema,
   content: external_exports.string().min(1),
@@ -21436,11 +21399,6 @@ var CommentBodySchema = external_exports.object({
   // #172 — a first-class suggested edit (intent === "suggestion"). Optional so
   // older clients keep working through the schema bump.
   suggestion: CommentSuggestionSchema.optional()
-});
-var CommentReanchorBodySchema = external_exports.object({
-  artifactId: external_exports.string().min(1).max(256),
-  htmlAnchor: HtmlAnchorSchema,
-  expectedReanchors: external_exports.number().int().nonnegative()
 });
 var SuggestionResolveBodySchema = external_exports.object({
   action: external_exports.enum(["take_counter", "insist"])
@@ -26626,7 +26584,7 @@ import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs32 from "node:fs";
 import path36 from "node:path";
 import { spawn } from "node:child_process";
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -26702,17 +26660,6 @@ var ERROR_CODES = {
   /** #725 — mark-resolved on a plain comment that answers one of a page's
    *  asks (resolving it would reopen the ask). */
   comment_answers_page_ask: "comment_answers_page_ask",
-  /** #727 — re-anchor refused for this comment (`reason`: reply,
-   *  agent_comment, not_anchored, rule_out, resolved, cap_reached or
-   *  page_closed). */
-  comment_not_reanchorable: "comment_not_reanchorable",
-  /** #727 — re-anchor compare-and-swap lost: the comment's re-anchor count
-   *  no longer matches `expectedReanchors` (another tab moved it). The
-   *  response carries the current `comment`; nothing was written. */
-  comment_reanchor_conflict: "comment_reanchor_conflict",
-  /** #727 — the page version named by a re-anchor is no longer the head of
-   *  its chain; the response carries the head as `successor`. */
-  page_version_stale: "page_version_stale",
   /** #172 — take-counter/insist targeted a suggestion the agent hasn't countered. */
   suggestion_not_countered: "suggestion_not_countered",
   /** #172 — agent tried to counter a suggestion the human INSISTED on (their
@@ -26742,6 +26689,8 @@ var ERROR_CODES = {
   review_post_conflict: "review_post_conflict",
   /** A standalone review request ID is already bound to different input. */
   standalone_operation_conflict: "standalone_operation_conflict",
+  /** The standalone page feedback wait was cancelled with Ctrl-C. */
+  standalone_page_wait_interrupted: "standalone_page_wait_interrupted",
   /** The standalone proposal matched a previously rejected approach. */
   rejected_approach_blocked: "rejected_approach_blocked",
   /** #680 slice 4 — "Rule this out" on a page spot: the anchored text can't
@@ -30121,92 +30070,6 @@ var ReviewPostJournal = class {
   }
 };
 
-// src/store/comment-reanchor.ts
-function reanchorRefusal(comment, resolved) {
-  if (comment.parentCommentId) return "reply";
-  if (comment.author !== "human") return "agent_comment";
-  if (!comment.target.htmlAnchor) return "not_anchored";
-  if (comment.ruleOut) return "rule_out";
-  if (resolved) return "resolved";
-  if ((comment.reanchors?.length ?? 0) >= COMMENT_REANCHOR_MAX) return "cap_reached";
-  return void 0;
-}
-function reanchoredFrom(comment, artifacts) {
-  const list2 = Array.isArray(comment.reanchors) ? comment.reanchors : [];
-  if (list2.length === 0) return void 0;
-  const prev = list2.length > 1 ? list2[list2.length - 2] : void 0;
-  if (prev) return { htmlAnchor: prev.htmlAnchor, version: prev.version };
-  return originalAnchor(comment, artifacts);
-}
-function originalAnchor(comment, artifacts) {
-  const anchor = comment.target.htmlAnchor;
-  const version2 = anchor?.version ?? artifacts.find((a) => a.id === comment.target.artifactId)?.version;
-  return { ...anchor ? { htmlAnchor: anchor } : {}, ...version2 != null ? { version: version2 } : {} };
-}
-
-// src/store/comment-resolution.ts
-function time3(value) {
-  if (!value) return void 0;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : void 0;
-}
-function effectiveHumanResolution(comments, artifacts) {
-  const revisionTimes = new Map(artifacts.map((artifact) => [artifact.id, artifact.createdAt]));
-  const replies = /* @__PURE__ */ new Map();
-  for (const comment of comments) {
-    if (!comment.parentCommentId) continue;
-    const children = replies.get(comment.parentCommentId);
-    if (children) children.push(comment);
-    else replies.set(comment.parentCommentId, [comment]);
-  }
-  return (comment) => {
-    const stamp = comment.humanResolvedAt;
-    if (!stamp) return stamp;
-    const resolvedAt = time3(stamp);
-    const rootAt = time3(comment.createdAt) ?? 0;
-    if (resolvedAt === void 0 || rootAt > resolvedAt) return void 0;
-    const addressed = comment.addressedIn;
-    if (addressed && Number.isInteger(addressed.version) && addressed.version > 0) {
-      const revisionAt = time3(addressed.at) ?? time3(revisionTimes.get(addressed.artifactId)) ?? rootAt;
-      if (revisionAt >= resolvedAt) return void 0;
-    }
-    for (const reanchor of Array.isArray(comment.reanchors) ? comment.reanchors : []) {
-      const at = time3(reanchor?.at);
-      if (at !== void 0 && at > resolvedAt) return void 0;
-    }
-    const seen = /* @__PURE__ */ new Set([comment.id]);
-    const pending = [...replies.get(comment.id) ?? []];
-    while (pending.length) {
-      const reply = pending.pop();
-      if (seen.has(reply.id) || reply.sessionId !== comment.sessionId) continue;
-      seen.add(reply.id);
-      const replyAt = time3(reply.createdAt) ?? rootAt;
-      if (replyAt > resolvedAt || reply.author === "agent" && replyAt === resolvedAt) return void 0;
-      for (const nested of replies.get(reply.id) ?? []) pending.push(nested);
-    }
-    if (comment.answeredByCommentId && !seen.has(comment.answeredByCommentId) && rootAt >= resolvedAt) return void 0;
-    return stamp;
-  };
-}
-
-// src/daemon/page-successor.ts
-function findPageSuccessor(backing, artifacts) {
-  const rank = (a) => [isClosedArtifactStatus(a.status) ? 0 : 1, a.version ?? 0, Date.parse(a.createdAt ?? "") || 0];
-  const newer = (a, b) => {
-    const [x, y] = [rank(a), rank(b)];
-    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i];
-    return false;
-  };
-  let latest = backing;
-  const seen = /* @__PURE__ */ new Set([backing.id]);
-  while (true) {
-    const next = artifacts.reduce((best, a) => a.type === "page" && a.sessionId === backing.sessionId && a.parentId === latest.id && !seen.has(a.id) && (!best || newer(a, best)) ? a : best, void 0);
-    if (!next) return latest === backing ? void 0 : latest;
-    seen.add(next.id);
-    latest = next;
-  }
-}
-
 // src/store/store-interface.ts
 function validateSuggestionTransition(current, update) {
   if (update.state === "countered") {
@@ -30352,9 +30215,7 @@ var RetirementCommentFields = external_exports.object({
   suggestion: external_exports.object({ state: external_exports.enum(["pending", "countered", "applied", "insisted"]) }).passthrough().optional()
 }).passthrough();
 var DeliveryCommentFields = RetirementCommentFields.extend({
-  humanResolvedAt: external_exports.string().nullable().optional(),
-  // #727 — delivery compares the re-anchor count, so it must be a list.
-  reanchors: external_exports.array(external_exports.object({}).passthrough()).optional()
+  humanResolvedAt: external_exports.string().nullable().optional()
 });
 var MIRROR_QUEUE_MAX = 200;
 var MIRROR_QUEUE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
@@ -31164,7 +31025,13 @@ var FileStore = class _FileStore {
       }
       const feedbackCommentId = options?.feedbackCommentId;
       const bindFeedback = art.type === "page" && feedbackCommentId && (status === "revised" && reason === "ui_revise_button" || status === "rejected" && reason === "ui_reject_button") && !this.comments.some((comment) => comment.id === feedbackCommentId) && this.verdictFeedbackReservations(feedbackCommentId).length === 0;
-      const event = { status, at: now, reason, ...bindFeedback ? { feedbackCommentId } : {} };
+      const event = {
+        status,
+        at: now,
+        reason,
+        ...bindFeedback ? { feedbackCommentId } : {},
+        ...options?.automatic !== void 0 ? { automatic: options.automatic } : {}
+      };
       history.push(event);
       art.statusHistory = history;
       if (reason === "comment_side_effect") {
@@ -31414,59 +31281,29 @@ var FileStore = class _FileStore {
       this.updateDurableComments((comments) => {
         for (const comment of comments) {
           const snapshot = snapshots.get(comment.id);
-          if (!snapshot || !selected.has(comment.id) || snapshot.resolvedAt !== comment.humanResolvedAt || snapshot.token !== comment.humanResolutionToken) continue;
-          const count2 = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
-          if (snapshot.reanchors === void 0 || snapshot.reanchors === count2) {
+          if (snapshot && selected.has(comment.id) && snapshot.resolvedAt === comment.humanResolvedAt && snapshot.token === comment.humanResolutionToken) {
             comment.acknowledged = true;
-            if (count2 > 0) comment.reanchorsSeen = count2;
-            continue;
           }
-          const seen = Math.max(0, Math.min(snapshot.reanchors, count2));
-          comment.reanchors = comment.reanchors.map((entry, i) => i >= seen ? { ...entry, requeued: true } : entry);
-          if (seen > 0) comment.reanchorsSeen = seen;
         }
       });
       return;
     }
     for (const c of this.comments) {
-      if (!ids.includes(c.id)) continue;
-      c.acknowledged = true;
-      const count2 = Array.isArray(c.reanchors) ? c.reanchors.length : 0;
-      if (count2 > 0) c.reanchorsSeen = count2;
+      if (ids.includes(c.id)) c.acknowledged = true;
     }
     this.scheduleFlush();
   }
   /** Run guarded settlement against the latest comment state under the same lock
    * as other writers, and expose the update only after its atomic disk write. */
   updateDurableComments(update) {
-    return this.updateDurableCommentsIf((comments) => ({ result: update(comments), write: true }));
-  }
-  /** As updateDurableComments, but writes only when `update` says so (#727:
-   *  a refused re-anchor writes nothing, not even other buffered rows). */
-  updateDurableCommentsIf(update) {
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
     return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
       const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       const comments = merged.map((comment) => ({ ...comment }));
-      const { result, write } = update(comments);
-      if (write) this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
+      const result = update(comments);
+      this.writeDurableComments(comments, filePath, diskBytes, { clearRetirementBlock: false });
       return result;
     });
-  }
-  /** #727 — caller holds the session flush lock. This session's artifacts as
-   *  durable on disk, plus any this store holds that are not flushed yet. */
-  readArtifactsUnderLock() {
-    let disk = [];
-    try {
-      const raw2 = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8"));
-      if (!Array.isArray(raw2)) throw new Error("Unreadable page artifact history.");
-      disk = raw2.filter((a) => ArtifactSchema.safeParse(a).success);
-    } catch (error51) {
-      if (errorCode(error51) !== "ENOENT") throw error51;
-    }
-    const byId = new Map(disk.map((a) => [a.id, a]));
-    for (const a of this.artifacts) if (!byId.has(a.id)) byId.set(a.id, a);
-    return [...byId.values()];
   }
   /** Caller holds the session flush lock. Validate raw input before merging. */
   readDurablePageRevisionFeedback(parentId, proof, allowBuffered) {
@@ -31908,50 +31745,6 @@ var FileStore = class _FileStore {
     });
     if (requeued) this.notifyFeedbackWaiters();
     return changed;
-  }
-  /**
-   * #727 — append the human's re-anchor of an orphaned page comment. Runs
-   * against the durable comments under the session flush lock (like Resolve
-   * and Reopen), so the compare-and-swap on `expectedReanchors` and the
-   * chain-head check see the latest state. `target` is never rewritten. A
-   * comment the agent already read is put back in its queue (`requeued`).
-   */
-  reanchorComment(commentId, input) {
-    let requeued = false;
-    const result = this.updateDurableCommentsIf((comments) => {
-      const refuse2 = (r) => ({ result: r, write: false });
-      const comment = comments.find((c) => c.id === commentId);
-      if (!comment) return refuse2({ status: "not_found" });
-      const artifacts = this.readArtifactsUnderLock();
-      const memory = this.artifacts.find((a) => a.id === input.artifactId);
-      const disk = artifacts.find((a) => a.id === input.artifactId);
-      const page = memory ?? disk;
-      if (!page || page.type !== "page" || page.sessionId !== this.sessionId) return refuse2({ status: "artifact_not_found" });
-      const successor = findPageSuccessor(page, artifacts);
-      if (successor) return refuse2({ status: "stale", successor: { id: successor.id, version: successor.version } });
-      if (isClosedArtifactStatus(page.status) || disk && isClosedArtifactStatus(disk.status)) {
-        return refuse2({ status: "not_reanchorable", reason: "page_closed" });
-      }
-      const count2 = Array.isArray(comment.reanchors) ? comment.reanchors.length : 0;
-      if (count2 !== input.expectedReanchors) return refuse2({ status: "conflict", comment: { ...comment } });
-      const refusal = reanchorRefusal(comment, effectiveHumanResolution(comments, artifacts)(comment));
-      if (refusal) return refuse2({ status: "not_reanchorable", reason: refusal });
-      const parsed = HtmlAnchorSchema.parse({ ...input.htmlAnchor, version: page.version });
-      if (comment.acknowledged) {
-        comment.acknowledged = false;
-        requeued = true;
-      }
-      comment.reanchors = [...comment.reanchors ?? [], {
-        htmlAnchor: parsed,
-        artifactId: page.id,
-        version: page.version,
-        at: (/* @__PURE__ */ new Date()).toISOString(),
-        ...requeued ? { requeued: true } : {}
-      }];
-      return { result: { status: "reanchored", comment: { ...comment }, requeued }, write: true };
-    });
-    if (requeued && result.status === "reanchored") this.notifyFeedbackWaiters();
-    return result;
   }
   // --- Decisions ---
   // C6c review — the interface narrowed options to DecisionOption[] but this
@@ -37376,9 +37169,9 @@ function relocateHtmlAnchor(anchor, hay) {
 function relocatePageComments(html, comments) {
   const hay = pageHaystack(html);
   const out = { carried: [], orphaned: [], orphanedOverflow: 0, unknown: [] };
-  const roots = comments.filter((c) => c.author === "human" && !c.parentCommentId && effectivePageAnchor(c).htmlAnchor).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const roots = comments.filter((c) => c.author === "human" && !c.parentCommentId && c.target.htmlAnchor).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   for (const c of roots) {
-    const a = effectivePageAnchor(c).htmlAnchor;
+    const a = c.target.htmlAnchor;
     const v2 = relocateHtmlAnchor(a, hay);
     if (v2 === "carried") out.carried.push(c.id);
     else if (v2 === "unknown") out.unknown.push(c.id);
@@ -38306,9 +38099,21 @@ function createReviewRoutes({
         if (!had) retractOnConflict = rejection.description;
       }
       const feedbackCommentId = feedback && target.type === "page" && (status === "revised" || status === "rejected") ? `cmt_${nanoid3(10)}` : void 0;
+      const addFeedbackComment = (content) => store.addComment({
+        id: feedbackCommentId ?? `cmt_${nanoid3(10)}`,
+        artifactId,
+        content,
+        author: "human",
+        verdictFeedback: true
+      });
+      let pageFeedbackComment;
       try {
-        if (feedbackCommentId) await store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId });
-        else await store.updateArtifactStatus(artifactId, status, reason);
+        const transition = feedbackCommentId ? store.updateArtifactStatus(artifactId, status, reason, { feedbackCommentId }) : target.type === "page" && status === "approved" ? store.updateArtifactStatus(artifactId, status, reason, { automatic: autoReason === "auto_confidence" }) : store.updateArtifactStatus(artifactId, status, reason);
+        if (transition) await transition;
+        if (target.type === "page" && feedback) {
+          const comment = addFeedbackComment(feedback);
+          pageFeedbackComment = comment instanceof Promise ? await comment : comment;
+        }
       } catch (err) {
         if (target.type === "page" && err instanceof ParentSupersededError && err.successorId) {
           return stalePageResponse(err.successorId, err.successorVersion);
@@ -38320,13 +38125,7 @@ function createReviewRoutes({
       }
       await updateTaskStatus(artifactId, store);
       if (feedback) {
-        const comment = await store.addComment({
-          id: feedbackCommentId ?? `cmt_${nanoid3(10)}`,
-          artifactId,
-          content: feedback,
-          author: "human",
-          verdictFeedback: true
-        });
+        const comment = pageFeedbackComment ?? await addFeedbackComment(feedback);
         broadcast({ type: "comment_added", comment }, sid2);
       }
       try {
@@ -38419,6 +38218,47 @@ import path22 from "node:path";
 // src/mcp/tool-helpers.ts
 import { createHash as createHash5 } from "node:crypto";
 import { debuglog } from "node:util";
+
+// src/store/comment-resolution.ts
+function time3(value) {
+  if (!value) return void 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : void 0;
+}
+function effectiveHumanResolution(comments, artifacts) {
+  const revisionTimes = new Map(artifacts.map((artifact) => [artifact.id, artifact.createdAt]));
+  const replies = /* @__PURE__ */ new Map();
+  for (const comment of comments) {
+    if (!comment.parentCommentId) continue;
+    const children = replies.get(comment.parentCommentId);
+    if (children) children.push(comment);
+    else replies.set(comment.parentCommentId, [comment]);
+  }
+  return (comment) => {
+    const stamp = comment.humanResolvedAt;
+    if (!stamp) return stamp;
+    const resolvedAt = time3(stamp);
+    const rootAt = time3(comment.createdAt) ?? 0;
+    if (resolvedAt === void 0 || rootAt > resolvedAt) return void 0;
+    const addressed = comment.addressedIn;
+    if (addressed && Number.isInteger(addressed.version) && addressed.version > 0) {
+      const revisionAt = time3(addressed.at) ?? time3(revisionTimes.get(addressed.artifactId)) ?? rootAt;
+      if (revisionAt >= resolvedAt) return void 0;
+    }
+    const seen = /* @__PURE__ */ new Set([comment.id]);
+    const pending = [...replies.get(comment.id) ?? []];
+    while (pending.length) {
+      const reply = pending.pop();
+      if (seen.has(reply.id) || reply.sessionId !== comment.sessionId) continue;
+      seen.add(reply.id);
+      const replyAt = time3(reply.createdAt) ?? rootAt;
+      if (replyAt > resolvedAt || reply.author === "agent" && replyAt === resolvedAt) return void 0;
+      for (const nested of replies.get(reply.id) ?? []) pending.push(nested);
+    }
+    if (comment.answeredByCommentId && !seen.has(comment.answeredByCommentId) && rootAt >= resolvedAt) return void 0;
+    return stamp;
+  };
+}
 
 // src/mcp/tools/feedback-ownership.ts
 var LIVE_POLL_GRACE_MS = 60 * 1e3;
@@ -40633,6 +40473,24 @@ async function presentPage(ctx, args, opts = {}) {
   };
 }
 
+// src/daemon/page-successor.ts
+function findPageSuccessor(backing, artifacts) {
+  const rank = (a) => [isClosedArtifactStatus(a.status) ? 0 : 1, a.version ?? 0, Date.parse(a.createdAt ?? "") || 0];
+  const newer = (a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i];
+    return false;
+  };
+  let latest = backing;
+  const seen = /* @__PURE__ */ new Set([backing.id]);
+  while (true) {
+    const next = artifacts.reduce((best, a) => a.type === "page" && a.sessionId === backing.sessionId && a.parentId === latest.id && !seen.has(a.id) && (!best || newer(a, best)) ? a : best, void 0);
+    if (!next) return latest === backing ? void 0 : latest;
+    seen.add(next.id);
+    latest = next;
+  }
+}
+
 // src/daemon/standalone-page.ts
 var receiptSchema2 = external_exports.object({
   version: external_exports.literal(1),
@@ -42792,164 +42650,6 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
       return c.json({ status: reopened ? "reopened" : "unchanged", commentId, comment: comment ?? null });
     });
   });
-  app.post("/api/comments/:commentId/reanchor", async (c) => {
-    const sid = getSessionId(c);
-    const store = getStore(sid);
-    if (!store) return c.json(NO_SESSION_RESPONSE, 409);
-    const commentId = c.req.param("commentId");
-    const existing = await store.getComment(commentId);
-    if (!existing) {
-      return c.json(
-        {
-          error: "comment_not_in_session",
-          code: ERROR_CODES.comment_not_in_session,
-          message: "This comment belongs to a different session than the one this tab is bound to."
-        },
-        404
-      );
-    }
-    const bodyVal = await readJsonValue(c);
-    if (!bodyVal.ok) return bodyVal.res;
-    const parsed = CommentReanchorBodySchema.safeParse(bodyVal.value);
-    if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    const { artifactId, htmlAnchor, expectedReanchors } = parsed.data;
-    const artifacts = await store.getArtifacts();
-    const comments = store instanceof FileStore ? store.getComments() : (await store.getFullState()).comments;
-    const refusal = reanchorRefusal(existing, effectiveHumanResolution(comments, artifacts)(existing));
-    if (refusal) {
-      return c.json(
-        {
-          error: "comment_not_reanchorable",
-          code: ERROR_CODES.comment_not_reanchorable,
-          reason: refusal,
-          message: `This comment can't be moved (${refusal.replace(/_/g, " ")}).`
-        },
-        409
-      );
-    }
-    const owner = artifacts.find((a) => a.id === existing.target.artifactId);
-    if (owner?.type === "page" && existing.intent !== "question") {
-      let answers = false;
-      try {
-        const asks = pageAsksFor(owner.id, coercePageContent(owner.content).html).filter((q) => q.id);
-        answers = asks.some((q) => commentAnswersAsk(q, existing, { artifactId: owner.id, version: owner.version }));
-      } catch {
-        answers = false;
-      }
-      if (answers) {
-        return c.json(
-          {
-            error: "comment_answers_page_ask",
-            code: ERROR_CODES.comment_answers_page_ask,
-            message: "This comment answers one of the page's asks; moving it would move the answer."
-          },
-          409
-        );
-      }
-    }
-    const page = artifacts.find((a) => a.id === artifactId);
-    if (!page) {
-      return c.json(
-        {
-          error: "artifact_not_in_session",
-          code: ERROR_CODES.artifact_not_in_session,
-          message: "This artifact belongs to a different session than the one this tab is bound to."
-        },
-        404
-      );
-    }
-    const byId = new Map(artifacts.map((a) => [a.id, a]));
-    let inChain = false;
-    const seen = /* @__PURE__ */ new Set();
-    for (let a = page; a && !seen.has(a.id); a = a.parentId ? byId.get(a.parentId) : void 0) {
-      seen.add(a.id);
-      if (a.type !== "page" || a.sessionId !== page.sessionId) break;
-      if (a.id === existing.target.artifactId) {
-        inChain = true;
-        break;
-      }
-    }
-    if (!inChain) {
-      return c.json(
-        {
-          error: "artifactId: not a version of this comment's page",
-          code: ERROR_CODES.validation_error,
-          issues: [{ path: "artifactId", message: "not a version of this comment's page" }]
-        },
-        400
-      );
-    }
-    if (htmlAnchor.version !== page.version) {
-      return c.json(
-        {
-          error: `htmlAnchor.version: must be ${page.version}, the version being re-anchored onto`,
-          code: ERROR_CODES.validation_error,
-          issues: [{ path: "htmlAnchor.version", message: `must be ${page.version}` }]
-        },
-        400
-      );
-    }
-    if (!store.reanchorComment) {
-      return c.json({ error: "re-anchoring unsupported by this store", code: ERROR_CODES.unsupported }, 409);
-    }
-    const reanchor = store.reanchorComment.bind(store);
-    return withReviewWrite(c, store, sid, async (sid2) => {
-      const result = await reanchor(commentId, { artifactId, htmlAnchor, expectedReanchors });
-      switch (result.status) {
-        case "not_found":
-          return c.json(
-            {
-              error: "comment_not_in_session",
-              code: ERROR_CODES.comment_not_in_session,
-              message: "This comment belongs to a different session than the one this tab is bound to."
-            },
-            404
-          );
-        case "artifact_not_found":
-          return c.json(
-            {
-              error: "artifact_not_in_session",
-              code: ERROR_CODES.artifact_not_in_session,
-              message: "This artifact belongs to a different session than the one this tab is bound to."
-            },
-            404
-          );
-        case "stale":
-          return c.json(
-            {
-              error: "page_version_stale",
-              code: ERROR_CODES.page_version_stale,
-              successor: result.successor,
-              message: `This page has a newer version (v${result.successor.version}). Pick the spot again on it.`
-            },
-            409
-          );
-        case "conflict":
-          return c.json(
-            {
-              error: "comment_reanchor_conflict",
-              code: ERROR_CODES.comment_reanchor_conflict,
-              comment: result.comment,
-              message: "This comment was moved in another tab. Its current spot is shown."
-            },
-            409
-          );
-        case "not_reanchorable":
-          return c.json(
-            {
-              error: "comment_not_reanchorable",
-              code: ERROR_CODES.comment_not_reanchorable,
-              reason: result.reason,
-              message: `This comment can't be moved (${result.reason.replace(/_/g, " ")}).`
-            },
-            409
-          );
-        case "reanchored":
-          broadcast({ type: "comment_updated", comment: result.comment }, sid2);
-          return c.json({ status: "reanchored", commentId, requeued: result.requeued, comment: result.comment });
-      }
-    });
-  });
   app.post("/api/comments/:commentId/suggestion", async (c) => {
     const sid = getSessionId(c);
     const store = getStore(sid);
@@ -44103,6 +43803,23 @@ function noteFeedback(comment, humanResolvedAt) {
     ...humanResolvedAt ? { humanResolvedAt } : {}
   };
 }
+function latestPageVerdict(page) {
+  return page.statusHistory?.slice().reverse().find((entry) => entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" || entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete");
+}
+function boundVerdictComment(store, artifactId, commentId) {
+  if (!commentId) return;
+  const matches = store.getComments().filter((comment2) => comment2.id === commentId);
+  const comment = matches.length === 1 ? matches[0] : void 0;
+  if (comment?.verdictFeedback === true && comment.sessionId === store.getSessionId() && comment.target.artifactId === artifactId && comment.author === "human" && !comment.target.htmlAnchor && (comment.intent === void 0 || comment.intent === "comment") && !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) return comment;
+}
+function hasPageFeedback(store, artifactId) {
+  const sessionId = store.getSessionId();
+  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  if (!page) return false;
+  const entry = latestPageVerdict(page);
+  if (entry && !("automatic" in entry && entry.automatic === true) && "reason" in entry && (entry.status === "approved" && entry.reason === "ui_approve_button" && "automatic" in entry && entry.automatic === false || entry.status === "revised" && entry.reason === "ui_revise_button" || entry.status === "rejected" && entry.reason === "ui_reject_button") && (!entry.feedbackCommentId || boundVerdictComment(store, artifactId, entry.feedbackCommentId))) return true;
+  return store.getCommentsForArtifact(artifactId).some((comment) => comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged);
+}
 function bytes(value) {
   return Buffer.byteLength(JSON.stringify(value));
 }
@@ -44122,26 +43839,20 @@ function fitVerdictReason(result, verdict, reason) {
   verdict.reason = reason.slice(0, wholeEnd(low));
   if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.reason;
 }
-function readPageFeedback(store, artifactId) {
+function readPageFeedback(store, artifactId, wait) {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
   const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
   if (!page) return void 0;
   const successor = findPageSuccessor(page, artifacts);
-  const event = page.statusHistory?.slice().reverse().find((entry) => entry.status === "revised" || entry.status === "rejected" || entry.status === "approved" || entry.status === "obsolete" && "reason" in entry && entry.reason === "ui_dismiss_obsolete");
-  const verdict = event?.status === "revised" || event?.status === "rejected" ? { status: event.status, at: event.at } : void 0;
-  let reasonComment;
-  if (verdict && event?.feedbackCommentId) {
-    const matches = store.getComments().filter((comment2) => comment2.id === event.feedbackCommentId);
-    const comment = matches.length === 1 ? matches[0] : void 0;
-    if (comment?.verdictFeedback === true && comment.sessionId === sessionId && comment.target.artifactId === artifactId && comment.author === "human" && !comment.target.htmlAnchor && (comment.intent === void 0 || comment.intent === "comment") && !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) {
-      reasonComment = comment;
-    }
-  }
-  const pending = store.getComments().filter((comment) => effectivePageAnchor(comment).artifactId === artifactId && comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && comment.id !== reasonComment?.id);
+  const event = latestPageVerdict(page);
+  const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
+  const complete = !wait || !event?.feedbackCommentId || !!reasonComment;
+  const verdict = complete && event && !("automatic" in event && event.automatic === true) && (wait && event.status === "approved" && "automatic" in event && event.automatic === false || event.status === "revised" || event.status === "rejected") ? { status: event.status, at: event.at } : void 0;
+  const pending = store.getCommentsForArtifact(artifactId).filter((comment) => comment.sessionId === sessionId && comment.author === "human" && !comment.acknowledged && comment.id !== reasonComment?.id);
   const effectiveResolution = effectiveHumanResolution(store.getComments(), artifacts);
   pending.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
-  const anchoredCount = pending.filter((comment) => effectivePageAnchor(comment).htmlAnchor).length;
+  const anchoredCount = pending.filter((comment) => comment.target.htmlAnchor).length;
   const result = {
     sessionId,
     artifact: pageMetadata(page),
@@ -44150,7 +43861,8 @@ function readPageFeedback(store, artifactId) {
     notes: [],
     omittedNotes: pending.length - anchoredCount,
     comments: [],
-    omittedComments: anchoredCount
+    omittedComments: anchoredCount,
+    ...wait
   };
   if (bytes(result) > MAX_RESPONSE_BYTES) return "metadata_too_large";
   if (verdict && reasonComment) {
@@ -44164,14 +43876,13 @@ function readPageFeedback(store, artifactId) {
   for (const comment of pending) {
     if (items === MAX_COMMENTS) break;
     if (comment.content.length > MAX_RESPONSE_BYTES - responseBytes) continue;
-    const anchor = effectivePageAnchor(comment).htmlAnchor;
+    const anchor = comment.target.htmlAnchor;
     const feedback = noteFeedback(comment, effectiveResolution(comment));
     const lane = anchor ? result.comments : result.notes;
-    const from = anchor ? reanchoredFrom(comment, artifacts) : void 0;
-    const item = anchor ? { ...feedback, htmlAnchor: anchor, ...from ? { reanchoredFrom: from } : {} } : feedback;
+    const item = anchor ? { ...feedback, htmlAnchor: anchor } : feedback;
     const added = bytes(item) + (lane.length ? 1 : 0);
     if (responseBytes + added > MAX_RESPONSE_BYTES) continue;
-    if (anchor) result.comments.push(item);
+    if (anchor) result.comments.push({ ...feedback, htmlAnchor: anchor });
     else result.notes.push(feedback);
     items++;
     responseBytes += added;
@@ -44179,6 +43890,60 @@ function readPageFeedback(store, artifactId) {
   result.omittedNotes -= result.notes.length;
   result.omittedComments -= result.comments.length;
   return result;
+}
+
+// src/daemon/page-feedback-wait.ts
+var MAX_PAGE_FEEDBACK_WAIT_MS = 3e4;
+var PAGE_FEEDBACK_DISCONNECT_GRACE_MS = 5e3;
+async function waitForPageFeedback({ store, artifactId, deadline, signal, presence, isEnded, onWait }) {
+  const sessionId = store.getSessionId();
+  let companionSeen = presence?.snapshot(sessionId).connected ?? false;
+  let disconnectedAt;
+  let wake;
+  let startedWaiting = false;
+  const observePresence = () => {
+    const current = presence?.snapshot(sessionId);
+    if (current?.connected) {
+      companionSeen = true;
+      if (disconnectedAt === void 0 || performance.now() < disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS) {
+        disconnectedAt = void 0;
+      }
+    } else if (companionSeen && disconnectedAt === void 0) {
+      disconnectedAt = current?.disconnectedAt ?? performance.now();
+    }
+    wake?.abort();
+  };
+  const unsubscribe = presence?.subscribe(sessionId, observePresence);
+  const cancel = () => wake?.abort();
+  signal.addEventListener("abort", cancel);
+  try {
+    while (!signal.aborted) {
+      if (isEnded()) return { kind: "ended", companionSeen };
+      const now = performance.now();
+      const available = hasPageFeedback(store, artifactId);
+      const lossDeadline = disconnectedAt === void 0 ? void 0 : disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS;
+      const waitStatus = available ? "feedback_available" : now >= deadline && (lossDeadline === void 0 || deadline <= lossDeadline) ? "timed_out" : lossDeadline !== void 0 && now >= lossDeadline ? "companion_disconnected" : void 0;
+      const result = readPageFeedback(store, artifactId, {
+        waitStatus: waitStatus ?? "companion_disconnected",
+        companionSeen
+      });
+      if (!result || result === "metadata_too_large") return { kind: "read", result };
+      if (waitStatus) return { kind: "read", result };
+      if (!startedWaiting) {
+        onWait?.();
+        startedWaiting = true;
+      }
+      wake = new AbortController();
+      const until = disconnectedAt === void 0 ? deadline : Math.min(deadline, disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS);
+      await store.waitForFeedback(Math.max(1, Math.ceil(until - performance.now())), wake.signal, "review_end");
+      wake = void 0;
+    }
+    return { kind: "aborted" };
+  } finally {
+    wake?.abort();
+    unsubscribe?.();
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 // src/mcp/tools/decision-feedback.ts
@@ -44235,7 +44000,8 @@ var ReadStandaloneDecisionBody = external_exports.object({
 }).strict();
 var ReadStandalonePageFeedbackBody = external_exports.object({
   expectedProjectRoot: external_exports.string().min(1),
-  artifactId: external_exports.string().min(1)
+  artifactId: external_exports.string().min(1),
+  waitMs: external_exports.number().int().min(1).max(MAX_PAGE_FEEDBACK_WAIT_MS).optional()
 }).strict();
 var RetirementBody = external_exports.object({
   artifactId: external_exports.string().min(1),
@@ -44438,7 +44204,7 @@ function createActiveSessionRoutes(sessions, sessionMeta, daemonHash, activeSess
   });
   return app;
 }
-function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, logFn, daemonProjectRoot, authToken, activeSessions, stanceExceptions, refreshCompanionLink, onSessionLifecycle, standaloneCloseout) {
+function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, logFn, daemonProjectRoot, authToken, activeSessions, stanceExceptions, refreshCompanionLink, onSessionLifecycle, standaloneCloseout, pageFeedbackPresence) {
   const log2 = logFn ?? (() => {
   });
   const app = new Hono2();
@@ -44827,30 +44593,48 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       return c.body(null, 408);
     });
     app.post("/api/internal/sessions/:sessionId/read-page-feedback", async (c) => {
+      const signal = c.req.raw.signal;
       const parsed = await parseJsonBody(c, ReadStandalonePageFeedbackBody);
       if (!parsed.ok) return parsed.res;
-      const { expectedProjectRoot, artifactId } = parsed.data;
+      const { expectedProjectRoot, artifactId, waitMs } = parsed.data;
+      const deadline = performance.now() + (waitMs ?? 0);
       const sessionId = c.req.param("sessionId");
       const invalid = verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot);
       if (invalid) return invalid;
-      const ended = endedSnapshot2(c, sessionId);
-      if (ended && "response" in ended) return ended.response;
-      let source;
-      if (ended) {
-        source = ended.view;
-      } else {
-        const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
-        if (!lookup.ok) return lookup.response;
-        source = lookup.store;
+      const render = (result2) => {
+        if (!result2) return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+        if (result2 === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
+        return c.json(result2);
+      };
+      const readEnded = (companionSeen) => {
+        const ended = endedSnapshot2(c, sessionId);
+        if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
+        if ("response" in ended) return ended.response;
+        return render(readPageFeedback(ended.view, artifactId, waitMs === void 0 ? void 0 : { waitStatus: "session_ended", companionSeen }));
+      };
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
       }
-      const result = readPageFeedback(source, artifactId);
-      if (!result) {
-        return c.json({ error: "Page does not exist in this standalone session.", code: ERROR_CODES.artifact_not_in_session }, 404);
+      const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
+      if (!lookup.ok) return lookup.response;
+      if (waitMs === void 0) return render(readPageFeedback(lookup.store, artifactId));
+      const result = await waitForPageFeedback({
+        store: lookup.store,
+        artifactId,
+        deadline,
+        signal,
+        presence: pageFeedbackPresence,
+        isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
+        onWait: () => {
+          refreshCompanionLink();
+        }
+      });
+      if (result.kind === "aborted") return c.body(null, 408);
+      if (result.kind === "ended") return readEnded(result.companionSeen);
+      if (standaloneCloseout?.state(sessionId).state === "ended") {
+        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
       }
-      if (result === "metadata_too_large") {
-        return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
-      }
-      return c.json(result);
+      return render(result.result);
     });
   }
   app.post("/api/internal/sessions/:sessionId/register", async (c) => {
@@ -45259,9 +45043,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const snapshots = external_exports.array(external_exports.object({
       id: external_exports.string(),
       resolvedAt: external_exports.string().nullable().optional(),
-      token: external_exports.string().uuid().optional(),
-      // #727 — the delivered re-anchor count (absent = 0).
-      reanchors: external_exports.number().int().nonnegative().optional()
+      token: external_exports.string().uuid().optional()
     })).optional().safeParse(delivered);
     if (!snapshots.success) {
       return c.json({ error: "Invalid delivered comment resolution state", code: ERROR_CODES.validation_error }, 400);
@@ -45776,6 +45558,65 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   });
   return app;
 }
+
+// src/daemon/companion-presence.ts
+import { randomBytes as randomBytes4 } from "node:crypto";
+var CompanionPresence = class {
+  constructor(now = () => performance.now()) {
+    this.now = now;
+  }
+  now;
+  connections = /* @__PURE__ */ new Map();
+  sessions = /* @__PURE__ */ new Map();
+  listeners = /* @__PURE__ */ new Map();
+  offer(sessionId, isOpen) {
+    const nonce = randomBytes4(24).toString("hex");
+    this.connections.set(nonce, { sessionId, hydrated: false, isOpen });
+    return nonce;
+  }
+  acknowledge(sessionId, nonce) {
+    const connection = this.connections.get(nonce);
+    if (!connection || connection.sessionId !== sessionId || !connection.isOpen()) return false;
+    if (connection.hydrated) return true;
+    connection.hydrated = true;
+    this.sessions.set(sessionId, { companionSeen: true });
+    this.notify(sessionId);
+    return true;
+  }
+  close(nonce) {
+    const connection = this.connections.get(nonce);
+    if (!connection) return;
+    this.connections.delete(nonce);
+    if (!connection.hydrated) return;
+    if (!this.connected(connection.sessionId)) {
+      this.sessions.set(connection.sessionId, { companionSeen: true, disconnectedAt: this.now() });
+      this.notify(connection.sessionId);
+    }
+  }
+  snapshot(sessionId) {
+    const state = this.sessions.get(sessionId);
+    return {
+      companionSeen: state?.companionSeen ?? false,
+      connected: this.connected(sessionId),
+      ...state?.disconnectedAt !== void 0 ? { disconnectedAt: state.disconnectedAt } : {}
+    };
+  }
+  subscribe(sessionId, listener) {
+    let set2 = this.listeners.get(sessionId);
+    if (!set2) this.listeners.set(sessionId, set2 = /* @__PURE__ */ new Set());
+    set2.add(listener);
+    return () => {
+      set2.delete(listener);
+      if (set2.size === 0) this.listeners.delete(sessionId);
+    };
+  }
+  connected(sessionId) {
+    return [...this.connections.values()].some((entry) => entry.sessionId === sessionId && entry.hydrated);
+  }
+  notify(sessionId) {
+    for (const listener of this.listeners.get(sessionId) ?? []) listener();
+  }
+};
 
 // src/demo-script.ts
 var DEFAULT_REJECTION_CONCEPT = "global mutable state for config";
@@ -46864,7 +46705,7 @@ function createDaemon(deps) {
   let boundPort = 0;
   const dpDir2 = path36.join(projectRoot2, ".deeppairing");
   const daemonInfoFile = path36.join(dpDir2, "daemon.json");
-  const instanceId = randomBytes4(12).toString("hex");
+  const instanceId = randomBytes5(12).toString("hex");
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
   const activeSessions = /* @__PURE__ */ new Set();
@@ -46978,7 +46819,7 @@ function createDaemon(deps) {
   const globalClients = /* @__PURE__ */ new Set();
   const demoReplayEvents = /* @__PURE__ */ new Map();
   const sessionRevisions = /* @__PURE__ */ new Map();
-  const revisionEpoch = randomBytes4(6).toString("hex");
+  const revisionEpoch = randomBytes5(6).toString("hex");
   function broadcast(sessionId, event) {
     let outgoing = event;
     if (PAGE_WATCH_SYNC_EVENTS.has(event?.type)) schedulePageWatchSync(sessionId);
@@ -47093,6 +46934,21 @@ function createDaemon(deps) {
     origin: (origin) => corsAllowedOrigin(origin)
   }));
   applyTopLevelGuards(app, { maxBodyBytes: 64 * 1024 });
+  const companionPresence = new CompanionPresence();
+  app.post("/api/companion-presence/:sessionId/hydrated", async (c) => {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
+      return c.json({ error: "Authorization required" }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch" }, 403);
+    }
+    const sessionId = c.req.param("sessionId");
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.nonce !== "string" || !companionPresence.acknowledge(sessionId, body.nonce)) {
+      return c.json({ error: "Snapshot connection is no longer current" }, 409);
+    }
+    return c.json({ hydrated: true });
+  });
   const daemonRoutes = createDaemonRoutes(
     sessions,
     sessionMeta,
@@ -47113,7 +46969,8 @@ function createDaemon(deps) {
       if (event === "registered") schedulePageWatchSync(sessionId);
       else pageWatcher.sync(sessionId);
     },
-    standaloneCloseout
+    standaloneCloseout,
+    companionPresence
   );
   app.route("/", daemonRoutes);
   const publicRoutes = createHttpRoutes(
@@ -47312,7 +47169,7 @@ function createDaemon(deps) {
       activeSessions.delete(oldest);
       demoReplayEvents.delete(oldest);
     }
-    const sessionId = `demo_${Date.now()}_${randomBytes4(4).toString("hex")}`;
+    const sessionId = `demo_${Date.now()}_${randomBytes5(4).toString("hex")}`;
     const store = createSession(sessionId);
     sessionMeta.set(sessionId, {
       title: "deepPairing demo",
@@ -47445,6 +47302,7 @@ function createDaemon(deps) {
       }
       let refusalDeadline = null;
       let cleanedUp = false;
+      let presenceNonce;
       const cleanup2 = () => {
         if (refusalDeadline) {
           clearTimeout(refusalDeadline);
@@ -47452,6 +47310,7 @@ function createDaemon(deps) {
         }
         if (cleanedUp) return;
         cleanedUp = true;
+        if (presenceNonce) companionPresence.close(presenceNonce);
         clients.delete(ws);
         if (clients.size === 0) wsClients.delete(sessionId);
         checkAutoShutdown();
@@ -47470,7 +47329,18 @@ function createDaemon(deps) {
       const store = sessions.get(sessionId);
       if (store) {
         try {
-          ws.send(JSON.stringify({ type: "connected", state: store.getFullState(standaloneCloseout.readOptions(sessionId)), projectRoot: projectRoot2, projectHash: daemonProjectHash, daemonStartedAt: startedAt2 }));
+          const state = store.getFullState(standaloneCloseout.readOptions(sessionId));
+          if (isStandaloneSessionForProject(sessionId, projectRoot2)) {
+            presenceNonce = companionPresence.offer(sessionId, () => !cleanedUp && ws.readyState === 1);
+          }
+          ws.send(JSON.stringify({
+            type: "connected",
+            state,
+            projectRoot: projectRoot2,
+            projectHash: daemonProjectHash,
+            daemonStartedAt: startedAt2,
+            ...presenceNonce ? { companionPresenceNonce: presenceNonce } : {}
+          }));
         } catch (error51) {
           const knownConflict = isSessionReviewConflictError(error51);
           log2(knownConflict ? `[ws] initial snapshot refused: session review conflict (session=${sessionId}): ${errorMessage(error51)}` : `[ws] initial snapshot failed (session=${sessionId}): ${errorMessage(error51)}`);
