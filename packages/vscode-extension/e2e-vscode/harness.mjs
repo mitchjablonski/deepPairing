@@ -412,6 +412,9 @@ async function main() {
           if (leakText) await shot(win, "10b-cross-session-leak");
           else await sleep(500);
         }
+        // Positive control for the frame instrument: an A-session artifact
+        // seeded now must be seen as a live frame stamped with A's session.
+        const control = await liveProbe(win, A, "pg-xsess-control", "Cross-session control page");
         const docAfter = await findDocFrame(win, 5000).then((d) => (d ? docState(d) : null));
         // Isolation = no live frame of session B reaches A's document. B's REST
         // history in the aggregate ("All", labelled with B's session) is allowed.
@@ -432,7 +435,8 @@ async function main() {
         }, presented.artifactId).catch((e) => ({ error: String(e) }));
         const leaked = wrong.length > 0;
         record("crosssession-toast", toast.ok, { toastTexts: toast.value, sessionB: opened.sessionId, decisionId: presented.decisionId });
-        record("crosssession-isolation", !leaked && !!docAfter && frames.length >= 0, {
+        const controlFrames = frames.filter((m) => m.artifactId === "pg-xsess-control" && m.sessionId === SESSION).length;
+        record("crosssession-isolation", !leaked && !!docAfter && controlFrames > 0, { controlRendered: control.ok, controlFrames,
           liveFramesSeen: frames.length, frameTypes: frames.map((m) => `${m.frame}:${m.sessionId ?? "-"}`),
           wrongSessionFrames: wrong.map((m) => ({ frame: m.frame, sessionId: m.sessionId, artifactId: m.artifactId })),
           bShownInAggregate: !!docAfter?.artifacts?.includes(presented.artifactId), aggregateText: leakText, filterView, bArtifactId: presented.artifactId, viewArtifacts: docAfter?.artifacts,

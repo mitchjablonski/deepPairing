@@ -1,7 +1,7 @@
 # Build an exact PR head in the job clone. Needs: PR, PR_SHA. guard.sh sourced first.
 set -eo pipefail
 cd "$JOB/repo"
-git fetch -q origin "pull/$PR/head"
+git fetch -q origin "${PR_REF:-pull/$PR/head}"
 git checkout -q -f --detach "$PR_SHA"
 test "$(git rev-parse HEAD)" = "$PR_SHA"
 echo "repo at $(git rev-parse HEAD) (FETCH_HEAD $(git rev-parse FETCH_HEAD))"
