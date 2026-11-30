@@ -172,7 +172,7 @@ describe("deeppairing guide (#681)", () => {
     expect(flat).toContain("It grants no approval, records no verdict and acknowledges no feedback");
     expect(flat).toContain("including a wait already in progress");
     expect(flat).toContain("A new present or revision is refused with the code session_ended");
-    expect(flat).toContain("While End is still settling the code is session_closing");
+    expect(flat).toContain("While End is still settling, the code is session_closing");
     expect(flat).toContain("A same-UUID replay of a request that already completed still returns its receipt.");
     expect(flat).toContain("When you see session_ended, stop: don't present again, don't keep polling");
     expect(flat).toMatch(/"session_ended" or "session_closing": the human ended the review \(see 9\)/);

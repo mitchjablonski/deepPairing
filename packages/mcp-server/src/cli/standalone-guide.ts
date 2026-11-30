@@ -263,9 +263,10 @@ ${renderPageAuthoringGuide()}
   to find feedback that still needs attention.
   Including a comment that is already acknowledged is safe and records no
   additional change. Leave questions and suggestions out of --ack-comment-id.
-  You can answer a question with reply-comment (step 4a). Merely putting an
-  answer in the revised page leaves its comment pending. Use the separate
-  suggestion review flow for suggestions.
+  You can answer a question in the revised page. Its comment stays pending
+  until handled with reply-comment (step 4a), which posts a threaded Agent
+  answer and acknowledges that exact human comment.
+  Use the separate suggestion review flow for suggestions.
   Acknowledging a Rule this out comment leaves the rule-out status unchanged.
   For a watched page, edit the source file. If the target moved, the refusal
   includes currentArtifactId. Read that version before deciding what to revise.
@@ -330,9 +331,9 @@ ${renderPageAuthoringGuide()}
     That feedback is final.
   - A new present or revision is refused with the code session_ended (in a
     JSON refusal, or in the stderr message). New replies are refused too.
-    While End is settling, the code is session_closing: retry once a few
-    seconds later. A same-UUID
-    replay of a request that already completed still returns its receipt.
+    While End is still settling, the code is session_closing. Retry once a
+    few seconds later. A same-UUID replay of a request that already completed
+    still returns its receipt.
   When you see session_ended, stop: don't present again, don't keep polling,
   and don't resume the session to carry on. Tell the human what you finished
   and what is left. New work needs a new session (deeppairing open).

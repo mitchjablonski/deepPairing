@@ -6,6 +6,10 @@ import { createStandaloneSessionId } from "../../standalone-session-id.js";
 import { readSessionDirectories } from "../session-selection.js";
 import { standaloneReplyComment } from "../standalone-session.js";
 
+// The server project shares its module cache between specs (isolate: false).
+// Reload the CLI with this spec's dependency mocks, rather than retaining a
+// standalone-session import bound to another spec's session-directory mock.
+vi.hoisted(() => vi.resetModules());
 vi.mock("../../daemon/lifecycle.js", () => ({ ensureDaemon: vi.fn() }));
 vi.mock("../session-selection.js", () => ({ readSessionDirectories: vi.fn() }));
 
