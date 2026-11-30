@@ -5,6 +5,7 @@
  * Safe to import in non-browser contexts (SSR, node test runners): `window`
  * access is guarded so module load doesn't throw.
  */
+import { vscodeWebviewDaemonHost } from "./daemonOrigin";
 
 // MP1 (multi-project spike) — the host:port the SPA currently talks to.
 // Defaults to the page's own origin (the daemon that served the HTML), but the
@@ -14,8 +15,17 @@
 // mutable host only ever equals the page origin in production (tests aside).
 // Mutable module state read by
 // API_BASE / wsBase / sessionHeaders so a switch doesn't require reload.
+//
+// #760 — in the VS Code webview the page's own host is the `vscode-webview:`
+// id, not a daemon: every /api fetch built from it is refused by the webview
+// CSP (`connect-src http://localhost:*`), so the snapshot never loads. There
+// the extension-named daemon origin (exact loopback meta in <head>, see
+// daemonOrigin.ts) is the default host instead. Resolved once at module load,
+// before any REST call; the extension rebuilds the document when the daemon's
+// port changes.
 const defaultHost =
-  typeof window !== "undefined" && window.location?.host ? window.location.host : "";
+  vscodeWebviewDaemonHost() ??
+  (typeof window !== "undefined" && window.location?.host ? window.location.host : "");
 let currentHost = defaultHost;
 
 /** Repoint the SPA at a project's daemon host:port (e.g. "localhost:3851"). */

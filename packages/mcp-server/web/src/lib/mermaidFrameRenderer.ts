@@ -36,6 +36,7 @@ import {
   MERMAID_RENDERER_PATH, MermaidRendererMessageSchema, type MermaidRenderRequest,
 } from "./mermaidRendererProtocol";
 import type { MermaidRenderer, PageTheme } from "./pageMermaid";
+import { DAEMON_ORIGIN_META, parseLoopbackDaemonOrigin, readDaemonOriginMeta } from "./daemonOrigin";
 
 /** A live renderer frame: where to post, and how to tear it down. */
 export interface RendererFrame {
@@ -288,30 +289,18 @@ export function rendererHostSupported(protocol: string | undefined): boolean {
   return protocol === "http:" || protocol === "https:";
 }
 
-/** Meta tag the VS Code extension sets to the daemon origin it trusts. */
-export const DAEMON_ORIGIN_META = "deeppairing-daemon-origin";
-
-/** A loopback daemon origin, exactly `http://<loopback>:<port>` (no path,
- *  credentials, query or trailing slash). */
-const LOOPBACK_DAEMON_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})$/;
+export { DAEMON_ORIGIN_META, readDaemonOriginMeta };
 
 /** Where to load the renderer page from on this host, or null when it can't
  *  load at all. A valid embedder-named daemon origin wins (the VS Code
  *  webview, whose location may be `vscode-webview:` or, on VS Code for Web,
- *  `https:`); only a loopback `http://host:port` counts. Otherwise a
- *  daemon-served page (http/https) uses the relative path, as before. */
+ *  `https:`); only a loopback `http://host:port` counts (see daemonOrigin.ts).
+ *  Otherwise a daemon-served page (http/https) uses the relative path, as
+ *  before. */
 export function rendererUrlForHost(protocol: string | undefined, daemonOrigin: string | null | undefined): string | null {
-  const origin = daemonOrigin?.trim() ?? "";
-  const m = LOOPBACK_DAEMON_ORIGIN.exec(origin);
-  if (m && Number(m[1]) <= 65535) return `${origin}${MERMAID_RENDERER_PATH}`;
+  const parsed = parseLoopbackDaemonOrigin(daemonOrigin);
+  if (parsed) return `${parsed.origin}${MERMAID_RENDERER_PATH}`;
   return rendererHostSupported(protocol) ? MERMAID_RENDERER_PATH : null;
-}
-
-/** The embedder's daemon-origin meta, read from `<head>` only (the shared
- *  renderer reads it once, when first created). */
-export function readDaemonOriginMeta(): string | null {
-  if (typeof document === "undefined") return null;
-  return document.querySelector(`head > meta[name="${DAEMON_ORIGIN_META}"]`)?.getAttribute("content") ?? null;
 }
 
 let shared: MermaidFrameRenderer | null = null;

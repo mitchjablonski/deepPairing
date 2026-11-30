@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { createAdapter, type ConnectionAdapter } from "../lib/connection-adapter";
 import { apiGet, sessionHeaders, apiBase } from "../lib/api";
+import { vscodeWebviewDaemonHost } from "../lib/daemonOrigin";
+import { selectDefaultSession } from "../lib/selectDefaultSession";
 import { useHookStatusStore } from "./hookStatus";
 import { isDraftAwaitingReview } from "../lib/pending";
 import { pushDaemonRestartToast, pushStaleDaemonToast } from "../lib/daemon-restart";
@@ -419,8 +421,15 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       inboundSid !== currentSid &&
       !isNewDaemon
     ) return;
+    // #760 review P3-1 — a session-bound socket only ever receives frames
+    // stamped with ITS session id (broadcast/broadcastAll/sendHookGate all
+    // stamp the recipient's binding). So once this tab is bound, any other
+    // string sessionId is a late frame from the socket a switch is replacing
+    // (switchSession publishes the new id before the adapter swaps sockets).
+    // `connected` keeps its own new-daemon rule above; unbound tabs
+    // (project stream, sessionId null) are unaffected.
     if (
-      data.type === "daemon_resumed" &&
+      data.type !== "connected" &&
       typeof data.sessionId === "string" &&
       currentSid != null &&
       data.sessionId !== currentSid
@@ -521,6 +530,25 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           // events that carry the same hash.
           const adapter = get().adapter;
           if (adapter?.refreshUrl) adapter.refreshUrl();
+
+          // #760 review P3-2 — VS Code webview only. A project-stream
+          // `connected` (no snapshot) with no bound session means the
+          // bootstrap could not bind (e.g. its first read failed against a
+          // stale daemon.json). Bind now with the bootstrap's own default
+          // rule; switchSession re-sends dp:ready and the bridge replays the
+          // chosen session's snapshot. Browser tabs keep their behaviour.
+          if (
+            !data.state &&
+            Array.isArray(data.sessions) &&
+            get().sessionId == null &&
+            vscodeWebviewDaemonHost() !== null
+          ) {
+            void get().refreshSessions().then(() => {
+              if (get().adapter !== adapter || get().sessionId != null) return;
+              const chosen = selectDefaultSession(get().activeSessions);
+              if (chosen) get().switchSession(chosen.sessionId);
+            });
+          }
 
           // A reconnect while browsing history must not replace the historical
           // frame. During replay exit, however, this is the awaited live state.
@@ -1510,3 +1538,35 @@ useConnectionStore.subscribe((state, prev) => {
   const artifacts = useArtifactStore.getState();
   if (artifacts.sampleContent && !artifacts.sampleSessionIds.includes(sid)) artifacts.setSampleContent(false);
 });
+
+/**
+ * #760 — the VS Code webview document is the extension's bundled copy, so it
+ * carries no `window.__dpProjectHash` injection, and the II2 gate 403s every
+ * hash-less read (/api/active-sessions included). Before the bootstrap's first
+ * read, learn the hash from `/api/daemon-info` (the hash-exempt discovery
+ * route, same one the HH4 probe uses) on the extension-named daemon. Returns
+ * null off the webview or once a hash is known; a failed probe keeps today's
+ * behaviour.
+ */
+export function seedWebviewProjectHash(timeoutMs = 3000): Promise<void> | null {
+  // Synchronous null when there is nothing to do, so daemon-served pages
+  // bootstrap without even a microtask of delay.
+  if (useConnectionStore.getState().projectHash || vscodeWebviewDaemonHost() === null) return null;
+  return probeProjectHash(timeoutMs);
+}
+
+async function probeProjectHash(timeoutMs: number): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${apiBase()}/api/daemon-info`, { signal: controller.signal });
+    if (!res.ok) return;
+    const body = await res.json();
+    const hash = typeof body?.projectHash === "string" && body.projectHash ? body.projectHash : null;
+    if (hash && !useConnectionStore.getState().projectHash) useConnectionStore.setState({ projectHash: hash });
+  } catch {
+    // Daemon down or slow: the bootstrap falls back exactly as before.
+  } finally {
+    clearTimeout(timer);
+  }
+}

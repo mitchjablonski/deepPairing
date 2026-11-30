@@ -56,7 +56,7 @@ describe("#727 webview CSP for the Mermaid renderer frame", () => {
     // of the web bundle: read the companion source text.
     const fs = await import("node:fs");
     const path = await import("node:path");
-    const src = fs.readFileSync(path.join(__dirname, "../../mcp-server/web/src/lib/mermaidFrameRenderer.ts"), "utf-8");
+    const src = fs.readFileSync(path.join(__dirname, "../../mcp-server/web/src/lib/daemonOrigin.ts"), "utf-8");
     expect(src).toContain(`export const DAEMON_ORIGIN_META = "${DAEMON_ORIGIN_META}";`);
   });
 });

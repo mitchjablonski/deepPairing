@@ -433,20 +433,36 @@ export function isVSCodeHostMessage(
 /**
  * VS Code webview adapter — communicates via postMessage with the extension host.
  * The extension host bridges to the real WebSocket.
+ *
+ * #760 — `dp:ready` names the bound session (when there is one) so the bridge
+ * subscribes its socket to that session and the daemon replays the session's
+ * snapshot, as it does for a browser tab. A sessionless socket only ever got
+ * the session list, so after hide/show or Reload Webviews the view stayed
+ * empty. `switchSession` re-sends `dp:ready` for the new session.
  */
 export class VSCodeAdapter implements ConnectionAdapter {
   private vscode: any;
   private messageHandler: ((data: any) => void) | null = null;
   private connectHandler: (() => void) | null = null;
   private disconnectHandler: (() => void) | null = null;
+  private refusalHandler: ((info: ConnectionRefusal) => void) | null = null;
+  private listening = false;
+  /** A typed review-conflict refusal: the bridge has latched its reconnects
+   *  off for this session; `retryAfterRefusal` or `switchSession` re-arm it. */
+  private connectionRefused = false;
 
-  constructor() {
+  constructor(private sessionId?: string) {
     // acquireVsCodeApi is injected by VS Code into webviews
     this.vscode = (window as any).acquireVsCodeApi?.();
   }
 
   connect(): void {
     if (!this.vscode) return;
+    if (this.listening) {
+      this.postReady();
+      return;
+    }
+    this.listening = true;
 
     window.addEventListener("message", (event) => {
       if (!isVSCodeHostMessage(event)) return;
@@ -461,12 +477,70 @@ export class VSCodeAdapter implements ConnectionAdapter {
       } else if (msg.type === "dp:disconnected") {
         this.disconnectHandler?.();
       } else if (msg.type === "dp:message") {
+        // As in WebSocketAdapter: a refusal is a transport verdict, never
+        // session content. Surface it instead of reducing it.
+        if (msg.data?.type === "connection_refused") {
+          this.handleRefusal(msg.data);
+          return;
+        }
         this.messageHandler?.(msg.data);
       }
     });
 
     // Tell extension host we're ready
-    this.vscode.postMessage({ type: "dp:ready" });
+    this.postReady();
+  }
+
+  /** Bind to another session: the bridge reconnects subscribed to it. */
+  switchSession(sessionId: string): void {
+    this.connectionRefused = false;
+    this.sessionId = sessionId;
+    if (this.listening) this.postReady();
+  }
+
+  onConnectionRefused(handler: (info: ConnectionRefusal) => void): void {
+    this.refusalHandler = handler;
+  }
+
+  /** One deliberate retry after a latched refusal (the toast's action). A
+   *  fresh `dp:ready` makes the bridge drop its latch and reconnect once; a
+   *  daemon that refuses again simply re-latches. */
+  retryAfterRefusal(): void {
+    if (!this.connectionRefused) return;
+    this.connectionRefused = false;
+    if (this.listening) this.postReady();
+  }
+
+  /** Mirrors WebSocketAdapter.handleRefusal: typed review conflicts latch
+   *  (the bridge stops reconnecting too); other refusals keep the bridge's
+   *  bounded backoff. Every refusal reaches the store. */
+  private handleRefusal(data: { code?: unknown; message?: unknown; sessionId?: unknown }): void {
+    // #761 review — host messages are already queued when a switch happens:
+    // the bridge can drop the old socket but cannot retract a refusal it
+    // already posted. A refusal naming a session other than the one bound
+    // now belongs to the replaced socket; it must neither latch nor reach the
+    // store (which would show A's conflict on B). WebSocketAdapter needs no
+    // equivalent: switchSession bumps its lifecycle generation, and onmessage
+    // drops frames from the replaced socket before parsing. An UNBOUND
+    // adapter has no binding to protect: the bridge has already latched on a
+    // named conflict, so dropping it here would strand the view with no
+    // toast and no Retry. Only a bound adapter fences named refusals.
+    const refusedSid = typeof data?.sessionId === "string" ? data.sessionId : "";
+    if (this.sessionId && refusedSid && refusedSid !== this.sessionId) return;
+    const code = typeof data?.code === "string" ? data.code : undefined;
+    if (code === "session_review_conflict") {
+      if (this.connectionRefused) return;
+      this.connectionRefused = true;
+    }
+    this.refusalHandler?.({
+      code,
+      message: typeof data?.message === "string" ? data.message : undefined,
+      sessionId: typeof data?.sessionId === "string" && data.sessionId ? data.sessionId : undefined,
+    });
+  }
+
+  private postReady(): void {
+    this.vscode?.postMessage(this.sessionId ? { type: "dp:ready", sessionId: this.sessionId } : { type: "dp:ready" });
   }
 
   disconnect(): void {
@@ -491,7 +565,7 @@ export class VSCodeAdapter implements ConnectionAdapter {
  */
 export function createAdapter(url?: string, sessionId?: string): ConnectionAdapter {
   if ((window as any).acquireVsCodeApi) {
-    return new VSCodeAdapter();
+    return new VSCodeAdapter(sessionId);
   }
   return new WebSocketAdapter(url, sessionId);
 }
