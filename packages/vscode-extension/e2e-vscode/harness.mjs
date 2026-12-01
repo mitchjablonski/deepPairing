@@ -32,8 +32,36 @@ const OUT = must("OUT");
 const req = createRequire(path.join(must("HARNESS_DEPS"), "noop.js"));
 const { _electron } = req("playwright-core");
 const { downloadAndUnzipVSCode } = req("@vscode/test-electron");
+// Harness-only daemon preload: one JSON line per HTTP request with method, path,
+// client class (node = extension host / CLI, chromium = webview) and a 12-char
+// SHA-256 prefix of the Authorization header (never the header itself).
+const REQ_LOGGER = path.join(OUT, "req-logger.cjs");
+const REQ_LOGGER_SRC = `
+const http = require("node:http"), fs = require("node:fs"), crypto = require("node:crypto");
+const file = process.env.DP728_REQLOG;
+const orig = http.Server.prototype.emit;
+http.Server.prototype.emit = function (ev, req, ...rest) {
+  if (ev === "request" && file) {
+    try {
+      const ua = String(req.headers["user-agent"] || "");
+      const a = req.headers.authorization;
+      fs.appendFileSync(file, JSON.stringify({ t: Date.now(), m: req.method, p: String(req.url || "").split("?")[0],
+        ua: /Chrome|Electron/.test(ua) ? "chromium" : /node|undici/i.test(ua) || ua === "" ? "node" : "other",
+        o: String(req.headers.origin || "").startsWith("vscode-webview://") ? "webview" : req.headers.origin ? "otherOrigin" : "none",
+        h: a ? crypto.createHash("sha256").update(String(a)).digest("hex").slice(0, 12) : null }) + "\\n");
+    } catch {}
+  }
+  return orig.call(this, ev, req, ...rest);
+};`;
+async function readReqLog(daemon) {
+  try { return (await fs.readFile(daemon.reqLog, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+}
+const hashPrefix = (token) => crypto.createHash("sha256").update(`Bearer ${token}`).digest("hex").slice(0, 12);
+async function filesAuth401(daemon) {
+  try { return ((await fs.readFile(path.join(daemon.project, ".deeppairing/daemon.log"), "utf8")).match(/\[files-auth\] 401/g) ?? []).length; } catch { return null; }
+}
 const consoleStats = { cspApiRefusals: [], http401: [] };
-const CHECKS = new Set((env.CHECKS || "render,hideshow,crosssession,portmove,auth,authmulti,authdev,authuntrusted,multiroot").split(","));
+const CHECKS = new Set((env.CHECKS || "render,hideshow,crosssession,portmove,auth,quiet,rejected,repair,authmulti,authdev,authuntrusted,multiroot").split(","));
 const OBSERVE_MS = Number(env.OBSERVE_MS || 130_000);
 const PORT_BASE = Number(env.PORT_BASE || 24000);
 const PORT_SPAN = 64;
@@ -62,10 +90,12 @@ class Daemon {
     await fs.mkdir(this.project, { recursive: true });
     await fs.mkdir(this.home, { recursive: true });
     const outLog = fssync.openSync(path.join(OUT, `daemon-${this.name}-${Date.now()}.out`), "a");
-    this.proc = spawn(process.execPath, [entry], {
+    this.reqLog = path.join(OUT, `reqlog-${this.name}.jsonl`);
+    this.proc = spawn(process.execPath, ["--require", REQ_LOGGER, entry], {
       cwd: this.project, stdio: ["ignore", outLog, outLog],
       env: { ...env, HOME: this.home, USERPROFILE: this.home, DEEPPAIRING_PROJECT_ROOT: this.project,
-        DEEPPAIRING_NO_OPEN: "1", BROWSER: "none", DEEPPAIRING_PORT_BASE: String(base), DEEPPAIRING_PORT_SPAN: String(PORT_SPAN) },
+        DEEPPAIRING_NO_OPEN: "1", BROWSER: "none", DEEPPAIRING_PORT_BASE: String(base), DEEPPAIRING_PORT_SPAN: String(PORT_SPAN),
+        DP728_REQLOG: this.reqLog },
     });
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
@@ -417,6 +447,7 @@ async function daemonLog401(daemon) {
 // ------------------------------------------------------------------ main ---
 async function main() {
   await fs.mkdir(OUT, { recursive: true });
+  await fs.writeFile(REQ_LOGGER, REQ_LOGGER_SRC);
   codeExe = await downloadAndUnzipVSCode({ version: env.VSCODE_VERSION || "stable", cachePath: must("VSCODE_CACHE") });
   results.vscodeExe = codeExe;
   try {
@@ -453,6 +484,19 @@ async function main() {
       const docAfter = await findDocFrame(win, 5000);
       const live = docAfter ? await docState(docAfter) : null;
       await shot(win, "02-render-live");
+      const fontDoc = await findDocFrame(win, 5000);
+      const font = fontDoc ? await fontDoc.evaluate(async () => {
+        const code = document.createElement("code"); code.textContent = "font probe 0123"; code.className = "font-mono";
+        document.body.appendChild(code);
+        let loaded = null; try { loaded = (await document.fonts.load('12px "JetBrains Mono Variable"')).length; } catch (e) { loaded = String(e); }
+        await document.fonts.ready;
+        const family = getComputedStyle(code).fontFamily;
+        const faces = [...document.fonts].filter((f) => /JetBrains/i.test(f.family)).map((f) => f.status);
+        const check = document.fonts.check('12px "JetBrains Mono Variable"');
+        code.remove();
+        return { computedFamily: family, loadedFaces: loaded, faceStatuses: faces, check };
+      }).catch((e) => ({ error: String(e) })) : null;
+      results.font = font;
       record("snapshot-first-open", r1.ok, { artifacts: r1.value?.doc?.artifacts, renderedOnOpen: r1.value?.m?.rendered,
         text: r1.value?.doc?.text?.slice(0, 200) });
       record("render", r2.ok, {
@@ -610,6 +654,21 @@ async function main() {
       record("auth-token-exposure", exp1.docFound && exp1.authElementPresent === false && !exp1.inDocDom && !exp1.inWindowGlobals
         && !exp1.inStorage && !exp1.inBridgeMessages && !exp1.inAnyFrameDom && !urlLeak, { ...exp1, inNetworkUrls: urlLeak });
 
+      // #766 (b) heartbeat quietness: with a good binding, the extension must
+      // not re-send its token probe (GET /api/files, no Origin) on heartbeats.
+      if (CHECKS.has("quiet")) {
+        const before = (await readReqLog(C)).filter((r) => r.p === "/api/files" && r.o === "none");
+        const t0 = Date.now(); const mt0 = (await fs.stat(path.join(C.project, ".deeppairing/daemon.json"))).mtimeMs;
+        await sleep(Number(env.QUIET_MS || 65_000));
+        const mt1 = (await fs.stat(path.join(C.project, ".deeppairing/daemon.json"))).mtimeMs;
+        const during = (await readReqLog(C)).filter((r) => r.t >= t0 && r.o === "none" && r.p.startsWith("/api/") && !r.p.startsWith("/api/internal/"));
+        const probes = during.filter((r) => r.p === "/api/files");
+        record("heartbeat-quiet", probes.length === 0 && mt1 !== mt0, {
+          tokenProbesBeforeWindow: before.length, tokenProbesBeforeWithAuth: before.filter((r) => r.h).length,
+          heartbeatRewroteDaemonJson: mt1 !== mt0, extensionApiRequestsInWindow: during.map((r) => `${r.m} ${r.p} auth=${!!r.h}`),
+          tokenProbesInWindow: probes.length });
+      }
+
       // 2. same-port restart: new pid + token, view must rebind and write again.
       const old = { port: C.port, pid: C.proc?.pid, token: C.token };
       await C.stop();
@@ -641,6 +700,77 @@ async function main() {
         clickedApprove: approved2, storedStatus: status2, writes: publicRows(writes2),
         newTokenExposure: exp2, oldTokenStillAnywhere: Object.entries(oldTokenSeen).filter(([k, v]) => k.startsWith("in") && v === true).map(([k]) => k) });
 
+      // #766 (a) credential-rejected: daemon.json names the right daemon but a
+      // wrong token (daemon NOT restarted). One acceptance probe, then read-only.
+      if (CHECKS.has("rejected")) {
+        const djPath = path.join(C.project, ".deeppairing/daemon.json");
+        const real = C.token; const wrong = crypto.randomBytes(32).toString("hex");
+        const log401Before = await filesAuth401(C);
+        const t0 = Date.now(); const n = net.length;
+        await stampDoc(win, "pre-reject");
+        const dj = JSON.parse(await fs.readFile(djPath, "utf8"));
+        const tmp = `${djPath}.dp728tmp`;
+        await fs.writeFile(tmp, JSON.stringify({ ...dj, authToken: wrong }, null, 2), { mode: 0o600 });
+        await fs.rename(tmp, djPath);
+        const ban = await waitFor(() => bannerState(win), (v) => v?.reason === "credential-rejected", 30_000, 500);
+        await shot(win, "28-credential-rejected");
+        const rlog1 = (await readReqLog(C)).filter((r) => r.t >= t0);
+        const wrongReqs = rlog1.filter((r) => r.h === hashPrefix(wrong));
+        const log401AtBanner = await filesAuth401(C);
+        // Observe ~2 heartbeats: does the daemon rewrite its real token, and what follows?
+        await sleep(Number(env.REJECT_OBSERVE_MS || 65_000));
+        const djAfter = JSON.parse(await fs.readFile(djPath, "utf8"));
+        const restored = djAfter.authToken === real;
+        const rlog2 = (await readReqLog(C)).filter((r) => r.t >= t0);
+        const wrongReqs2 = rlog2.filter((r) => r.h === hashPrefix(wrong));
+        const banAfter = await bannerState(win);
+        const log401After = await filesAuth401(C);
+        const webviewAuthWrong = net.slice(n).filter((r) => r.hasAuth && r.authHash === bearerHash(wrong)).length;
+        await shot(win, "29-after-reject-observe");
+        record("credential-rejected", ban.ok && wrongReqs.length === 1 && wrongReqs[0].p === "/api/files" && wrongReqs[0].o === "none"
+          && webviewAuthWrong === 0 && wrongReqs2.length === 1, {
+          banner: ban.value, wrongTokenRequestsAtBanner: wrongReqs.map((r) => `${r.m} ${r.p} origin=${r.o}`),
+          wrongTokenRequestsAfterObserve: wrongReqs2.length, webviewRequestsWithWrongToken: webviewAuthWrong,
+          filesAuth401: { before: log401Before, atBanner: log401AtBanner, afterObserve: log401After },
+          heartbeatRestoredRealToken: restored, bannerAfterObserve: banAfter,
+          extensionRequestsDuring: rlog2.filter((r) => r.o === "none" && !r.p.startsWith("/api/internal/")).map((r) => `${r.m} ${r.p} tok=${r.h === hashPrefix(real) ? "real" : r.h === hashPrefix(wrong) ? "wrong" : r.h ? "other" : "none"}`) });
+        if (!restored) { // put the real token back so later checks start from a good binding
+          await fs.writeFile(tmp, JSON.stringify({ ...djAfter, authToken: real }, null, 2), { mode: 0o600 }); await fs.rename(tmp, djPath);
+        }
+        await waitFor(() => bannerState(win), (v) => v === null, 30_000, 1000);
+      }
+
+      // #766 (e) repair dialog save: POST /api/prompts with Authorization.
+      if (CHECKS.has("repair")) {
+        const optsFile = path.join(OUT, "options-repair.json");
+        await fs.writeFile(optsFile, JSON.stringify({ title: "Repair probe", context: "Pick a store for the repair probe",
+          options: [{ id: "a", title: "Alpha store", description: "A", pros: [], cons: [], effort: "low", risk: "low" },
+                    { id: "b", title: "Beta store", description: "B", pros: [], cons: [], effort: "low", risk: "low" }] }));
+        const pres = JSON.parse(await runCli(C, ["present", "options", "--session-id", S, "--request-id", crypto.randomUUID(), "--file", optsFile]));
+        const resolve = await fetch(`http://127.0.0.1:${C.port}/api/internal/sessions/${S}/decisions/${pres.decisionId}/resolve`, {
+          method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${C.token}` }, body: JSON.stringify({ optionId: "a", reasoning: "repair probe" }) });
+        const n = net.length;
+        const opened = await waitFor(async () => {
+          const doc = await findDocFrame(win, 5000); if (!doc) return null;
+          await ensureArtifactOpen(doc, pres.artifactId);
+          const btn = doc.getByRole("button", { name: /Re-pair/ }).first();
+          if (!(await btn.count())) return null;
+          await btn.click({ timeout: 5000 }); return true;
+        }, (v) => v === true, 30_000, 1500);
+        let saved = false;
+        if (opened.ok) {
+          const doc = await findDocFrame(win, 5000);
+          const save = doc.getByRole("button", { name: /Save to \.deeppairing\/prompts/ }).first();
+          await save.click({ timeout: 10_000 }).then(() => { saved = true; }).catch(() => {});
+          await sleep(2500);
+        }
+        await shot(win, "30-repair-saved");
+        const prompts = net.slice(n).filter((r) => r.path === "/api/prompts");
+        let files = []; try { files = await fs.readdir(path.join(C.project, ".deeppairing/prompts")); } catch {}
+        record("repair-save", prompts.some((r) => r.method === "POST" && r.hasAuth && r.status >= 200 && r.status < 300), {
+          resolveStatus: resolve.status, rePairOpened: opened.ok, saveClicked: saved, promptRequests: publicRows(prompts), promptFilesWritten: files.length });
+      }
+
       // 3. daemon.json removed (daemon left running): banner, no Authorization.
       const art3 = await presentPage(C, S, "auth-page-3");
       await waitRendered(win, art3, 45_000);
@@ -655,6 +785,8 @@ async function main() {
       const after = net.slice(n2);
       const status3 = await pageStatus(C, S, art3);
       let recreated = false; try { await fs.access(path.join(C.project, ".deeppairing/daemon.json")); recreated = true; } catch {}
+      const ackAfterRemoval = after.filter((r) => r.path?.includes("/companion-presence/") && r.path.endsWith("/hydrated")).length;
+      record("readonly-no-ack-removed", ackAfterRemoval === 0, { hydratedAckRequestsAfterRemoval: ackAfterRemoval, banner: ban.value?.reason });
       record("auth-daemon-json-removed", ban.ok && after.filter((r) => r.hasAuth).length === 0 && status3 !== "approved", {
         banner: ban.value, authRequestsAfterRemoval: after.filter((r) => r.hasAuth).length,
         requestsAfterRemoval: publicRows(after).map((r) => `${r.method} ${r.path} ${r.status} auth=${r.hasAuth}`),
@@ -766,6 +898,8 @@ async function main() {
       const restricted = await win.evaluate(() => document.body.innerText.includes("Restricted Mode"));
       await shot(win, "25-authuntrusted");
       const authReq = net.filter((r) => r.hasAuth).length;
+      const ackUntrusted = net.filter((r) => r.path?.includes("/companion-presence/") && r.path.endsWith("/hydrated")).length;
+      record("readonly-no-ack-untrusted", ackUntrusted === 0, { hydratedAckRequests: ackUntrusted, banner: ban.value?.reason });
       record("auth-untrusted-fail-closed", authReq === 0 && (!doc || (ban.value?.reason === "untrusted" && !exp.inDocDom)), {
         restrictedModeShown: restricted, companionDocumentLoaded: !!doc, banner: ban.value, tokenExposure: exp, authRequests: authReq,
         daemonInfoFromWebview: net.filter((r) => r.path === "/api/daemon-info").length });
@@ -845,6 +979,11 @@ async function main() {
     for (const d of daemons) await d.stop();
     results.console = { cspApiRefusalCount: consoleStats.cspApiRefusals.length, cspApiRefusals: consoleStats.cspApiRefusals.slice(0, 20),
       http401Count: consoleStats.http401.length, http401: consoleStats.http401.slice(0, 20) };
+    if (results.font) {
+      const fontOk = !results.font.error && /JetBrains Mono/.test(results.font.computedFamily ?? "") && results.font.check === true
+        && (results.font.faceStatuses ?? []).includes("loaded") && !consoleStats.http401.some((x) => /\.woff2/.test(x));
+      record("fonts", fontOk, { ...results.font, woff2_401s: consoleStats.http401.filter((x) => /\.woff2/.test(x)).length });
+    }
     record("no-csp-api-refusals", consoleStats.cspApiRefusals.length === 0, { count: consoleStats.cspApiRefusals.length });
     results.finishedUtc = new Date().toISOString();
     await saveResults();
