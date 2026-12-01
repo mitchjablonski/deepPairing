@@ -33,7 +33,7 @@ const req = createRequire(path.join(must("HARNESS_DEPS"), "noop.js"));
 const { _electron } = req("playwright-core");
 const { downloadAndUnzipVSCode } = req("@vscode/test-electron");
 const consoleStats = { cspApiRefusals: [], http401: [] };
-const CHECKS = new Set((env.CHECKS || "render,hideshow,crosssession,portmove,auth,authdev,authuntrusted,multiroot").split(","));
+const CHECKS = new Set((env.CHECKS || "render,hideshow,crosssession,portmove,auth,authmulti,authdev,authuntrusted,multiroot").split(","));
 const OBSERVE_MS = Number(env.OBSERVE_MS || 130_000);
 const PORT_BASE = Number(env.PORT_BASE || 24000);
 const PORT_SPAN = 64;
@@ -172,7 +172,9 @@ function recordNetwork(win) {
       const h = await r.allHeaders(); const resp = await r.response();
       const u = new URL(r.url());
       rows.push({ t: Date.now(), method: r.method(), origin: u.origin, path: u.pathname, status: resp?.status() ?? null,
-        hasAuth: Object.keys(h).some((k) => k.toLowerCase() === "authorization"), url: r.url() });
+        hasAuth: Object.keys(h).some((k) => k.toLowerCase() === "authorization"), url: r.url(),
+        // In-memory only (stripped by publicRows): a digest to tell WHICH token rode the request.
+        authHash: h.authorization ? sha(h.authorization) : null });
     } catch (e) { rows.push({ error: String(e), url: r.url().slice(0, 120) }); }
   });
   win.on("requestfailed", async (r) => {
@@ -184,7 +186,9 @@ function recordNetwork(win) {
   return rows;
 }
 /** Network rows safe to write out: URLs carry no token, but strip query strings anyway. */
-const publicRows = (rows) => rows.map(({ url, ...r }) => r);
+const publicRows = (rows) => rows.map(({ url, authHash, ...r }) => r);
+const sha = (v) => crypto.createHash("sha256").update(v).digest("hex");
+const bearerHash = (token) => sha(`Bearer ${token}`);
 
 async function palette(win, command) {
   await win.keyboard.press("F1");
@@ -427,7 +431,8 @@ async function main() {
   const A = new Daemon("A", path.join(work, "projA"), home);
   const B = new Daemon("B", path.join(work, "projB"), home);
   const C = new Daemon("C", path.join(work, "projC"), home);
-  const daemons = [A, B, C];
+  const D = new Daemon("D", path.join(work, "projD"), home);
+  const daemons = [A, B, C, D];
   let session = null;
   const closeApp = async () => { if (session) { try { await session.app.close(); } catch {} session = null; } };
   try {
@@ -610,6 +615,7 @@ async function main() {
       await C.stop();
       await sleep(1500);
       await C.start();
+      const restartIdx = net.length; // the new daemon.json is written before start() returns
       const samePort = C.port === old.port, newToken = C.token !== old.token;
       const rebuilt = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
         (v) => v && v.stamp !== "auth-1", 45_000, 1000);
@@ -623,8 +629,14 @@ async function main() {
       const exp2 = await tokenExposure(win, C.token);
       const oldTokenSeen = (await tokenExposure(win, old.token));
       await shot(win, "22-auth-after-same-port-restart");
+      const postRestart = net.slice(restartIdx).filter((r) => r.hasAuth);
+      const oldTokenRequestsAfterRestart = postRestart.filter((r) => r.authHash === bearerHash(old.token)).length;
+      const newTokenRequestsAfterRestart = postRestart.filter((r) => r.authHash === bearerHash(C.token)).length;
+      const otherTokenRequestsAfterRestart = postRestart.length - oldTokenRequestsAfterRestart - newTokenRequestsAfterRestart;
       record("auth-same-port-restart", samePort && newToken && rebuilt.ok && approved2 && status2 === "approved"
-        && writes2.some((r) => r.hasAuth && r.status >= 200 && r.status < 300), {
+        && writes2.some((r) => r.hasAuth && r.status >= 200 && r.status < 300 && r.authHash === bearerHash(C.token))
+        && oldTokenRequestsAfterRestart === 0 && otherTokenRequestsAfterRestart === 0, {
+        oldTokenRequestsAfterRestart, newTokenRequestsAfterRestart, otherTokenRequestsAfterRestart,
         samePort, newPid: C.proc?.pid !== old.pid, newToken, documentRebuilt: rebuilt.ok, artifactShown: shown2.ok,
         clickedApprove: approved2, storedStatus: status2, writes: publicRows(writes2),
         newTokenExposure: exp2, oldTokenStillAnywhere: Object.entries(oldTokenSeen).filter(([k, v]) => k.startsWith("in") && v === true).map(([k]) => k) });
@@ -654,6 +666,62 @@ async function main() {
       // Restore daemon.json for the following contexts (restart writes it again).
       if (!recreated) { await C.stop(); await sleep(1000); await C.start(); }
       await saveResults();
+    }
+
+    // #764 (a) multi-root: remove the folder that supplied the bound daemon by
+    // editing the .code-workspace file (no daemon.json event). The credential
+    // must be withdrawn and the view rebound to the remaining folder's daemon.
+    if (CHECKS.has("authmulti")) {
+      if (!C.proc) await C.start();
+      await D.start(PORT_BASE + 3000);
+      const sess = {};
+      for (const d of [C, D]) {
+        const o = JSON.parse(await runCli(d, ["open"])); sess[d.name] = o.sessionId;
+        sess[`${d.name}art`] = await presentPage(d, o.sessionId, `multi-auth-${d.name}`);
+      }
+      const wsFile = path.join(work, "auth-multi.code-workspace");
+      await fs.writeFile(wsFile, JSON.stringify({ folders: [{ path: C.project }, { path: D.project }] }, null, 2));
+      session = await launch(wsFile, "authmulti");
+      const { win, net } = session;
+      await openCompanion(win);
+      const first = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; }, (v) => v && v.meta, 45_000, 1000);
+      const bound = [C, D].find((d) => first.value?.meta === `http://localhost:${d.port}`);
+      const other = bound === C ? D : C;
+      log("authmulti bound", bound?.name, { C: C.port, D: D.port });
+      const boundWrite = bound ? await approveInView(win, sess[`${bound.name}art`]) : false;
+      await sleep(2500);
+      const boundStatus = bound ? await pageStatus(bound, sess[bound.name], sess[`${bound.name}art`]) : null;
+      const boundAuthOk = bound ? net.some((r) => r.authHash === bearerHash(bound.token) && r.method === "POST" && r.status === 200) : false;
+      await shot(win, "26-authmulti-bound");
+      await stampDoc(win, "authmulti-1");
+      const mt = async (d) => (await fs.stat(path.join(d.project, ".deeppairing/daemon.json"))).mtimeMs;
+      const mtBefore = bound ? await mt(bound) : null;
+      const cut = net.length;
+      await fs.writeFile(wsFile, JSON.stringify({ folders: [{ path: other.project }] }, null, 2));
+      const rebound = await waitFor(async () => { const d = await findDocFrame(win, 5000); return d ? docState(d) : null; },
+        (v) => v && v.stamp !== "authmulti-1" && v.meta === `http://localhost:${other.port}`, 45_000, 1000);
+      const banner = await bannerState(win);
+      const otherShown = await waitRendered(win, sess[`${other.name}art`], 30_000);
+      const otherWrite = await approveInView(win, sess[`${other.name}art`]);
+      await sleep(2500);
+      const otherStatus = await pageStatus(other, sess[other.name], sess[`${other.name}art`]);
+      const after = net.slice(cut).filter((r) => r.hasAuth);
+      const removedTokenAfter = bound ? after.filter((r) => r.authHash === bearerHash(bound.token)).length : null;
+      const removedOriginAuth = bound ? after.filter((r) => r.origin === `http://localhost:${bound.port}`).length : null;
+      const otherTokenAfter = after.filter((r) => r.authHash === bearerHash(other.token)).length;
+      const mtAfter = bound ? await mt(bound) : null;
+      const exp = await tokenExposure(win, bound?.token ?? "\u0000none");
+      await shot(win, "27-authmulti-after-folder-removed");
+      record("auth-multiroot-folder-removed", !!bound && boundWrite && boundStatus === "approved" && boundAuthOk && rebound.ok
+        && removedTokenAfter === 0 && removedOriginAuth === 0 && otherWrite && otherStatus === "approved" && otherTokenAfter > 0, {
+        bound: bound?.name, ports: { C: C.port, D: D.port }, writeBeforeRemoval: { clicked: boundWrite, storedStatus: boundStatus, authWithBoundToken: boundAuthOk },
+        removalMethod: "rewrote the .code-workspace file without the bound folder",
+        boundDaemonJsonUntouchedSinceRemoval: mtBefore === mtAfter ? "unchanged" : "rewritten (heartbeat) - see note",
+        documentRebuilt: rebound.ok, nowFollowing: rebound.value?.meta, bannerAfter: banner, otherArtifactShown: otherShown.ok,
+        writeAfterRemoval: { clicked: otherWrite, storedStatus: otherStatus }, removedFolderTokenRequestsAfter: removedTokenAfter,
+        authRequestsToRemovedOriginAfter: removedOriginAuth, otherTokenRequestsAfter: otherTokenAfter,
+        removedTokenExposureAfter: Object.entries(exp).filter(([k, v]) => k.startsWith("in") && v === true).map(([k]) => k) });
+      await closeApp();
     }
 
     // 4a. DEEPPAIRING_DEV=true: the dev document must carry no credential.
