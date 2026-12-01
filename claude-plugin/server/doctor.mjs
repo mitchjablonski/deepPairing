@@ -12,12 +12,12 @@ import path13 from "node:path";
 import readline from "node:readline";
 
 // src/daemon/lifecycle.ts
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/daemon/token.ts
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 import os from "node:os";
 import path3 from "node:path";
 
@@ -198,12 +198,47 @@ function resolveProjectRoot(opts = {}) {
   return canonical(path2.resolve(cwd()), "cwd");
 }
 
+// src/store/atomic-write.ts
+import fs3 from "node:fs";
+import { randomBytes } from "node:crypto";
+function writeJsonAtomic(filePath, value, indent = 2, opts) {
+  writeStringAtomic(filePath, JSON.stringify(value, null, indent), opts);
+}
+function writeStringAtomic(filePath, data, opts) {
+  const tmp = filePath + ".tmp." + process.pid + "." + Date.now() + "." + randomBytes(4).toString("hex");
+  try {
+    if (opts?.mode !== void 0) {
+      const O_NOFOLLOW = fs3.constants.O_NOFOLLOW ?? 0;
+      const fd = fs3.openSync(
+        tmp,
+        fs3.constants.O_WRONLY | fs3.constants.O_CREAT | fs3.constants.O_EXCL | O_NOFOLLOW,
+        opts.mode
+      );
+      try {
+        fs3.fchmodSync(fd, opts.mode);
+        fs3.writeFileSync(fd, data);
+      } finally {
+        fs3.closeSync(fd);
+      }
+    } else {
+      fs3.writeFileSync(tmp, data);
+    }
+    fs3.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      fs3.unlinkSync(tmp);
+    } catch {
+    }
+    throw err;
+  }
+}
+
 // src/daemon/token.ts
 function runtimeBaseDir() {
   const xdg = process.env.XDG_RUNTIME_DIR?.trim();
   if (xdg && path3.isAbsolute(xdg)) {
     try {
-      if (fs3.statSync(xdg).isDirectory()) return path3.join(xdg, "deeppairing");
+      if (fs4.statSync(xdg).isDirectory()) return path3.join(xdg, "deeppairing");
     } catch {
     }
   }
@@ -215,8 +250,8 @@ function tokenSidecarPath(projectRoot) {
 function readTokenSidecar(projectRoot) {
   try {
     const file2 = tokenSidecarPath(projectRoot);
-    if (!fs3.existsSync(file2)) return null;
-    return JSON.parse(fs3.readFileSync(file2, "utf-8"));
+    if (!fs4.existsSync(file2)) return null;
+    return JSON.parse(fs4.readFileSync(file2, "utf-8"));
   } catch {
     return null;
   }
@@ -241,7 +276,7 @@ function compareServerVersions(a, b) {
 }
 
 // src/cli-invocation.ts
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 var __thisFile = fileURLToPath(import.meta.url);
@@ -256,12 +291,12 @@ function resolveCompiledCliPath() {
     // dist/ → dist/cli/init.js
     path4.join(__thisDir, "..", "cli", "init.js")
   ];
-  return candidates.find((p) => fs4.existsSync(p)) ?? null;
+  return candidates.find((p) => fs5.existsSync(p)) ?? null;
 }
 function cliInvocation(subcommand = "") {
   if (subcommand === "doctor" || subcommand.startsWith("doctor ")) {
     const doctorEntry = path4.join(__thisDir, "doctor.mjs");
-    if (fs4.existsSync(doctorEntry)) {
+    if (fs5.existsSync(doctorEntry)) {
       return `node "${doctorEntry}"${subcommand.slice("doctor".length)}`;
     }
   }
@@ -16764,8 +16799,8 @@ function daemonInfoPath(projectRoot) {
 function readDaemonInfo(projectRoot) {
   const infoPath = daemonInfoPath(projectRoot);
   try {
-    if (!fs5.existsSync(infoPath)) return null;
-    const info = JSON.parse(fs5.readFileSync(infoPath, "utf-8"));
+    if (!fs6.existsSync(infoPath)) return null;
+    const info = JSON.parse(fs6.readFileSync(infoPath, "utf-8"));
     if (!info.authToken) {
       const sidecar = readTokenSidecar(projectRoot);
       if (sidecar?.authToken && (sidecar.pid === void 0 || sidecar.pid === info.pid)) {
@@ -16871,41 +16906,6 @@ import fs8 from "node:fs";
 import { createHash } from "node:crypto";
 import os3 from "node:os";
 import path7 from "node:path";
-
-// src/store/atomic-write.ts
-import fs6 from "node:fs";
-import { randomBytes } from "node:crypto";
-function writeJsonAtomic(filePath, value, indent = 2, opts) {
-  writeStringAtomic(filePath, JSON.stringify(value, null, indent), opts);
-}
-function writeStringAtomic(filePath, data, opts) {
-  const tmp = filePath + ".tmp." + process.pid + "." + Date.now() + "." + randomBytes(4).toString("hex");
-  try {
-    if (opts?.mode !== void 0) {
-      const O_NOFOLLOW = fs6.constants.O_NOFOLLOW ?? 0;
-      const fd = fs6.openSync(
-        tmp,
-        fs6.constants.O_WRONLY | fs6.constants.O_CREAT | fs6.constants.O_EXCL | O_NOFOLLOW,
-        opts.mode
-      );
-      try {
-        fs6.fchmodSync(fd, opts.mode);
-        fs6.writeFileSync(fd, data);
-      } finally {
-        fs6.closeSync(fd);
-      }
-    } else {
-      fs6.writeFileSync(tmp, data);
-    }
-    fs6.renameSync(tmp, filePath);
-  } catch (err) {
-    try {
-      fs6.unlinkSync(tmp);
-    } catch {
-    }
-    throw err;
-  }
-}
 
 // src/store/file-lock.ts
 import fs7 from "node:fs";
