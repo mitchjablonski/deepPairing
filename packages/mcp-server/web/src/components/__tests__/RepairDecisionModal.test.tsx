@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RepairDecisionModal } from "../RepairDecisionModal";
+import { useConnectionStore } from "../../stores/connection";
 
 const baseProps = {
   sessionId: "session_abc",
@@ -80,6 +81,26 @@ describe("RepairDecisionModal", () => {
     });
     // Success indicator shows the relative path
     expect(await screen.findByText(/.deeppairing\/prompts\/test.md/)).toBeInTheDocument();
+  });
+
+  it("#765 — Save carries X-Project-Hash (like every write), so the VS Code view can authenticate it", async () => {
+    useConnectionStore.setState({ projectHash: "1a2b3c4d", sessionId: "session_abc" });
+    // The app exposes the store to api.ts this way (see MessageInput tests).
+    (window as any).__dpConnectionStore = { getState: () => useConnectionStore.getState() };
+    try {
+      render(<RepairDecisionModal {...baseProps} />);
+      await userEvent.click(screen.getByRole("button", { name: /save to/i }));
+      await waitFor(() => {
+        const call = (fetch as any).mock.calls.find((c: any) => c[0].includes("/api/prompts"));
+        expect(call).toBeDefined();
+        const headers = new Headers(call[1].headers);
+        expect(headers.get("X-Project-Hash")).toBe("1a2b3c4d");
+        expect(headers.get("Content-Type")).toBe("application/json");
+      });
+    } finally {
+      useConnectionStore.setState({ projectHash: null, sessionId: null });
+      delete (window as any).__dpConnectionStore;
+    }
   });
 
   it("Escape on the dialog invokes onClose", () => {

@@ -23,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { projectHashOf } from "../project-root.js";
+import { writeStringAtomic } from "../store/atomic-write.js";
 
 /**
  * Does this directory's filesystem actually honor POSIX mode bits? We
@@ -139,19 +140,29 @@ export function writeTokenSidecar(
     return { path: file, mode: 0o777, honored: false, refused: true };
   }
 
-  const O_NOFOLLOW = (fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
-  let fd: number;
+  // #765 — written atomically (sibling temp at 0600 with O_EXCL|O_NOFOLLOW,
+  // then rename), like daemon.json's writeJsonAtomic. The old truncate-then-
+  // write let a concurrent reader (the VS Code extension's binding check) see
+  // an empty or partial file and withdraw a valid credential.
+  // S1 still holds: a pre-placed symlink (or another user's file) at the
+  // sidecar path is refused rather than replaced, exactly as before; rename
+  // itself never follows a link.
   try {
-    fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | O_NOFOLLOW, 0o600);
-  } catch {
-    // Pre-existing symlink (ELOOP) or a race — refuse rather than follow it.
-    return { path: file, mode: 0o777, honored: false, refused: true };
+    const fst = fs.lstatSync(file);
+    // #766 review — anything but a regular file we own is refused (and the
+    // daemon carries on without sidecar auth, as before): a symlink, another
+    // user's file, or a directory, which `rename` would otherwise fail on
+    // with EISDIR and turn into a fatal startup error.
+    if (!fst.isFile() || (uid !== undefined && fst.uid !== uid)) {
+      return { path: file, mode: fst.mode & 0o777, honored: false, refused: true };
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      return { path: file, mode: 0o777, honored: false, refused: true };
+    }
   }
-  try {
-    fs.writeFileSync(fd, JSON.stringify({ ...payload, projectRoot }, null, 2));
-  } finally {
-    fs.closeSync(fd);
-  }
+  // A genuine write failure (full disk) throws to writeDaemonInfo, as before.
+  writeStringAtomic(file, JSON.stringify({ ...payload, projectRoot }, null, 2), { mode: 0o600 });
   try {
     fs.chmodSync(file, 0o600);
   } catch {}

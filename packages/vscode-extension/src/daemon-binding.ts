@@ -43,6 +43,7 @@ export type WritesUnavailableReason =
   | "dev" // development document
   | "no-daemon" // no daemon.json for the followed daemon
   | "no-credential" // the daemon's token could not be read
+  | "credential-rejected" // the verified daemon answered 401 to the token
   | "unverified"; // the daemon at the port is not the one daemon.json names
 
 export interface DaemonDiscovery {
@@ -112,6 +113,16 @@ export interface BindingDeps {
    *  status and parsed body (body null when not JSON), or to null (or
    *  rejects) when there was no response at all: timeout, refused. */
   fetchDaemonInfo(port: number): Promise<{ status: number; body: unknown } | null>;
+  /** #765 — one authenticated, side-effect-free request with the candidate
+   *  token to the verified daemon (`GET /api/files` with no `path`: the
+   *  bearer gate answers 401 before the handler, which then answers 400 for
+   *  the missing path, reading nothing). Resolves to the answered status, or
+   *  null (or rejects) on no response at all. */
+  probeToken(port: number, token: string, projectHash: string): Promise<{ status: number } | null>;
+  /** #766 review — does the refresh that asked still own the provider's
+   *  current selection (generation, chosen daemon.json)? Checked right
+   *  before the authenticated request is dispatched. Absent: always true. */
+  isCurrent?(): boolean;
 }
 
 /** Same derivation as the daemon (project-root.ts `projectHashOf`). */
@@ -199,7 +210,7 @@ function sameIdentity(a: BindingIdentity, b: BindingIdentity): boolean {
     a.projectRoot === b.projectRoot && a.tokenFingerprint === b.tokenFingerprint;
 }
 
-function boundIdentity(b: VerifiedBinding): BindingIdentity {
+export function boundIdentity(b: VerifiedBinding): BindingIdentity {
   return { pid: b.pid, port: b.port, startedAt: b.startedAt, projectRoot: b.projectRoot, tokenFingerprint: tokenFingerprint(b.token) };
 }
 
@@ -221,11 +232,24 @@ export function bindingStillCurrent(
   return token !== null && sameIdentity(identityOf(chosen, token), boundIdentity(current.binding));
 }
 
+function identityVerified(answer: { status: number; body: unknown }, chosen: DaemonDiscovery, projectHash: string): boolean {
+  if (answer.status < 200 || answer.status >= 300 || !answer.body || typeof answer.body !== "object") return false;
+  const i = answer.body as Record<string, unknown>;
+  return i.pid === chosen.pid && i.startedAt === chosen.startedAt &&
+    i.projectRoot === chosen.projectRoot && i.projectHash === projectHash;
+}
+
 /** Select and verify the binding for the followed daemon. */
 export async function resolveBinding(
   chosen: DaemonDiscovery | null,
   ctx: BindingContext,
   deps: BindingDeps,
+  /** #766 review — the identity of the binding the document already holds,
+   *  if any. When the discovery and token still match it exactly, the token
+   *  was already accepted by this very daemon process (its token never
+   *  changes), so the authenticated probe is skipped: a 30 s heartbeat no
+   *  longer re-sends the bearer or logs a 401 each time. */
+  accepted?: BindingIdentity,
 ): Promise<BindingResult> {
   const gate = contextGate(ctx);
   if (gate) return { kind: "unavailable", reason: gate };
@@ -241,9 +265,30 @@ export async function resolveBinding(
     answer = null;
   }
 
-  // #764 review — after the probe, success or not, re-read daemon.json AND
-  // the token: a restart, rotation or removal during the request must not
-  // publish (or retain) the token captured before it.
+  // #765 — the identity answered and verified: check that this daemon
+  // accepts the token before reporting "bound" (a wrong token used to leave
+  // the view claiming it could write while every write 401ed).
+  const identityOk = answer !== null && identityVerified(answer, chosen, projectHash);
+  let tokenAnswer: { status: number } | null = null;
+  if (identityOk && accepted && sameIdentity(accepted, identityOf(chosen, token))) {
+    tokenAnswer = { status: 400 }; // already accepted by this daemon process
+  } else if (identityOk) {
+    // #766 review — the identity request was awaited: before the bearer goes
+    // out, make sure this refresh still owns the selection and daemon.json
+    // still names this daemon with this token. Otherwise send nothing.
+    if (deps.isCurrent && !deps.isCurrent()) return { kind: "unavailable", reason: "unverified" };
+    const pre = deps.readDiscovery(chosen.file);
+    if (!pre || !sameDaemon(pre, chosen) || tokenFor(pre, deps) !== token) return { kind: "unavailable", reason: "unverified" };
+    try {
+      tokenAnswer = await deps.probeToken(chosen.port, token, projectHash);
+    } catch {
+      tokenAnswer = null;
+    }
+  }
+
+  // #764 review — after the probes, success or not, re-read daemon.json AND
+  // the token: a restart, rotation or removal during the requests must not
+  // publish (or retain) the token captured before them.
   const again = deps.readDiscovery(chosen.file);
   const againToken = again ? tokenFor(again, deps) : null;
   if (!again || !sameDaemon(again, chosen) || againToken !== token) return { kind: "unavailable", reason: "unverified" };
@@ -252,14 +297,12 @@ export async function resolveBinding(
   if (!answer) return { kind: "unavailable", reason: "unverified", probeFailed: identityOf(chosen, token) };
   // An answer that doesn't verify (non-OK, not JSON, another daemon or
   // project) withdraws.
-  const i = (answer.status >= 200 && answer.status < 300 && answer.body && typeof answer.body === "object"
-    ? answer.body : {}) as Record<string, unknown>;
-  if (
-    i.pid !== chosen.pid ||
-    i.startedAt !== chosen.startedAt ||
-    i.projectRoot !== chosen.projectRoot ||
-    i.projectHash !== projectHash
-  ) return { kind: "unavailable", reason: "unverified" };
+  if (!identityOk) return { kind: "unavailable", reason: "unverified" };
+  // The token probe got no response: the same silence rule.
+  if (!tokenAnswer) return { kind: "unavailable", reason: "unverified", probeFailed: identityOf(chosen, token) };
+  if (tokenAnswer.status === 401) return { kind: "unavailable", reason: "credential-rejected" };
+  // Accepted: past the bearer gate, the handler refuses the missing path.
+  if (tokenAnswer.status !== 400) return { kind: "unavailable", reason: "unverified" };
 
   return {
     kind: "bound",

@@ -46517,18 +46517,17 @@ function writeTokenSidecar(projectRoot2, payload) {
   } catch {
     return { path: file2, mode: 511, honored: false, refused: true };
   }
-  const O_NOFOLLOW2 = fs30.constants.O_NOFOLLOW ?? 0;
-  let fd;
   try {
-    fd = fs30.openSync(file2, fs30.constants.O_WRONLY | fs30.constants.O_CREAT | fs30.constants.O_TRUNC | O_NOFOLLOW2, 384);
-  } catch {
-    return { path: file2, mode: 511, honored: false, refused: true };
+    const fst = fs30.lstatSync(file2);
+    if (!fst.isFile() || uid !== void 0 && fst.uid !== uid) {
+      return { path: file2, mode: fst.mode & 511, honored: false, refused: true };
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      return { path: file2, mode: 511, honored: false, refused: true };
+    }
   }
-  try {
-    fs30.writeFileSync(fd, JSON.stringify({ ...payload, projectRoot: projectRoot2 }, null, 2));
-  } finally {
-    fs30.closeSync(fd);
-  }
+  writeStringAtomic(file2, JSON.stringify({ ...payload, projectRoot: projectRoot2 }, null, 2), { mode: 384 });
   try {
     fs30.chmodSync(file2, 384);
   } catch {

@@ -7,7 +7,7 @@ import { DAEMON_ORIGIN_META, daemonOrigin, validDaemonPort, webviewHeadTags } fr
 import { DaemonBridge, bridgeSessionId } from "./daemon-bridge";
 import { chooseDaemonPort } from "./daemon-choice";
 import {
-  bindingForDocument, bindingKey, bindingStillCurrent, isNoResponseError, keepBinding, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
+  bindingForDocument, bindingKey, boundIdentity, bindingStillCurrent, isNoResponseError, keepBinding, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
   type BindingContext, type BindingDeps, type BindingResult, type DaemonDiscovery, type TokenSidecar,
 } from "./daemon-binding";
 
@@ -112,8 +112,9 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  private bindingDeps(): BindingDeps {
+  private bindingDeps(isCurrent?: () => boolean): BindingDeps {
     return {
+      isCurrent,
       readDiscovery: (file) => readDiscoveryFile(file),
       readSidecars: (projectRoot) => readSidecarFiles(projectRoot),
       fetchDaemonInfo: async (port) => {
@@ -133,9 +134,41 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
           if (isNoResponseError(err)) return null;
           return { status: 0, body: null };
         }
+        // #766 review — status comes from the headers. A non-2xx answer is
+        // a completed rejection: never wait on (or time out reading) its body,
+        // which would otherwise pass for silence and keep the binding.
+        if (res.status < 200 || res.status >= 300) {
+          discardBody(res);
+          return { status: res.status, body: null };
+        }
         let body: unknown = null;
-        try { body = await res.json(); } catch { body = null; }
+        try {
+          body = await res.json();
+        } catch (err) {
+          // #765 — headers arrived but the body didn't within the timeout:
+          // that is silence too (an unchanged binding is kept), not an
+          // answered failure. A body that isn't JSON still withdraws.
+          if (isNoResponseError(err)) return null;
+          body = null;
+        }
         return { status: res.status, body };
+      },
+      probeToken: async (port, token, projectHash) => {
+        let res: Response;
+        try {
+          res = await fetch(`http://localhost:${port}/api/files`, {
+            headers: { Authorization: `Bearer ${token}`, "X-Project-Hash": projectHash },
+            // Never follow a redirect with the credential.
+            redirect: "manual",
+            signal: AbortSignal.timeout(1500),
+          });
+        } catch (err) {
+          if (isNoResponseError(err)) return null;
+          return { status: 0 };
+        }
+        // Decided from the headers alone; the body is never awaited.
+        discardBody(res);
+        return { status: res.status };
       },
     };
   }
@@ -150,14 +183,15 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
   private async refreshBinding(webview: vscode.Webview, render: boolean): Promise<void> {
     const generation = ++this.bindingGeneration;
     const chosen = this.chosen;
-    const deps = this.bindingDeps();
+    const deps = this.bindingDeps(() => generation === this.bindingGeneration && chosen === this.chosen);
     // #764 review — a KNOWN change (restart, rotated/missing token, file
     // gone) withdraws the credential now, not after the probe below.
     if (!bindingStillCurrent(this.binding, chosen, deps)) {
       this.binding = { kind: "unavailable", reason: "unverified" };
       if (render) webview.html = this.getHtml(webview);
     }
-    const result = await resolveBinding(chosen, this.bindingContext(), deps);
+    const accepted = this.binding.kind === "bound" ? boundIdentity(this.binding.binding) : undefined;
+    const result = await resolveBinding(chosen, this.bindingContext(), deps, accepted);
     if (generation !== this.bindingGeneration || chosen !== this.chosen) return;
     // A heartbeat whose probe got no response must not reload the document twice.
     if (keepBinding(this.binding, result)) return;
@@ -382,4 +416,12 @@ function readSidecarFiles(projectRoot: string): TokenSidecar[] {
     } catch { /* next candidate */ }
   }
   return out;
+}
+
+/** #766 review — drop a response body without awaiting it (a stalled body
+ *  must not delay or reclassify an answer already decided by its status). */
+function discardBody(res: Response): void {
+  try {
+    void res.body?.cancel().catch(() => {});
+  } catch { /* already consumed or locked */ }
 }

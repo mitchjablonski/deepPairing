@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { apiGet } from "../../lib/api";
+import { apiBase, apiGet } from "../../lib/api";
 import { useArtifactStore } from "../../stores/artifact";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { useOverlayPresence } from "../../stores/overlay";
@@ -63,8 +63,10 @@ export function FileViewer({
     // window.__deepPairingToken into the served index.html; attach it the same
     // way RepairDecisionModal does for /api/prompts.
     const token = (window as any).__deepPairingToken as string | undefined;
+    // #765 — absolute, like every other read: a relative URL resolves
+    // against the VS Code webview's own origin, not the daemon.
     apiGet(
-      `/api/files?path=${encodeURIComponent(filePath)}`,
+      `${apiBase()}/api/files?path=${encodeURIComponent(filePath)}`,
       token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
     )
       .then((res) => {

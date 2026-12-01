@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as path from "node:path";
 import {
-  bindingForDocument, bindingKey, bindingStillCurrent, contextGate, keepBinding, escapeJsonForHtml, parseDiscovery, projectHashOf, resolveBinding, sidecarCandidates,
+  boundIdentity, bindingForDocument, bindingKey, bindingStillCurrent, contextGate, keepBinding, escapeJsonForHtml, parseDiscovery, projectHashOf, resolveBinding, sidecarCandidates,
   webviewAuthTag, type BindingDeps, type DaemonDiscovery,
 } from "../src/daemon-binding";
 import { projectHashOf as daemonProjectHashOf } from "../../mcp-server/src/project-root";
@@ -16,6 +16,7 @@ function deps(over: Partial<BindingDeps> = {}): BindingDeps {
     readDiscovery: () => d,
     readSidecars: () => [],
     fetchDaemonInfo: async () => ({ status: 200, body: okInfo }),
+    probeToken: async () => ({ status: 400 }),
     ...over,
   };
 }
@@ -150,5 +151,61 @@ describe("#762 daemon-binding", () => {
     expect(bindingForDocument(bound, null)).toEqual({ kind: "unavailable", reason: "unverified" });
     const none = { kind: "unavailable", reason: "remote" } as const;
     expect(bindingForDocument(none, 29200)).toBe(none);
+  });
+
+  it("#765 token acceptance: 401 is credential-rejected, silence keeps the rule, anything but 400 withdraws", async () => {
+    expect(await resolveBinding(d, LOCAL, deps({ probeToken: async () => ({ status: 401 }) })))
+      .toEqual({ kind: "unavailable", reason: "credential-rejected" });
+    for (const probeToken of [async () => null, async () => { throw new Error("timeout"); }]) {
+      expect(await resolveBinding(d, LOCAL, deps({ probeToken })))
+        .toMatchObject({ kind: "unavailable", reason: "unverified", probeFailed: { pid: 7 } });
+    }
+    for (const status of [200, 403, 500, 302, 0]) {
+      expect(await resolveBinding(d, LOCAL, deps({ probeToken: async () => ({ status }) })), String(status))
+        .toEqual({ kind: "unavailable", reason: "unverified" });
+    }
+    expect((await resolveBinding(d, LOCAL, deps())).kind).toBe("bound");
+  });
+
+  it("#765 the token probe runs only against a verified identity, with the candidate token and hash", async () => {
+    const calls: unknown[][] = [];
+    const probeToken = async (...args: unknown[]) => { calls.push(args); return { status: 400 }; };
+    await resolveBinding(d, LOCAL, deps({ probeToken, fetchDaemonInfo: async () => ({ status: 200, body: { ...okInfo, pid: 8 } }) }));
+    await resolveBinding(d, LOCAL, deps({ probeToken, fetchDaemonInfo: async () => null }));
+    expect(calls).toEqual([]);
+    await resolveBinding(d, LOCAL, deps({ probeToken }));
+    expect(calls).toEqual([[29200, TOKEN, projectHashOf("/w")]]);
+  });
+
+  it("#765 the fresh read runs after the token probe: a rotation during it withdraws", async () => {
+    let rotated = false;
+    const probeToken = async () => { rotated = true; return { status: 400 }; };
+    const readDiscovery = () => (rotated ? { ...d, authToken: "e".repeat(64) } : d);
+    expect(await resolveBinding(d, LOCAL, deps({ probeToken, readDiscovery }))).toEqual({ kind: "unavailable", reason: "unverified" });
+  });
+
+  it("#766 review: an already-accepted identity skips the token probe; any change probes again", async () => {
+    let probes = 0;
+    const probeToken = async () => { probes++; return { status: 400 }; };
+    const bound = await resolveBinding(d, LOCAL, deps({ probeToken }));
+    expect(probes).toBe(1);
+    if (bound.kind !== "bound") throw new Error("expected bound");
+    const accepted = boundIdentity(bound.binding);
+    expect((await resolveBinding(d, LOCAL, deps({ probeToken }), accepted)).kind).toBe("bound");
+    expect(probes).toBe(1);
+    const restarted = { ...d, pid: 8 };
+    await resolveBinding(restarted, LOCAL, deps({ probeToken, readDiscovery: () => restarted, fetchDaemonInfo: async () => ({ status: 200, body: { ...okInfo, pid: 8 } }) }), accepted);
+    expect(probes).toBe(2);
+  });
+
+  it("#766 review: no token is sent when the refresh lost its selection or daemon.json changed during the identity request", async () => {
+    const sent: unknown[] = [];
+    const probeToken = async (...a: unknown[]) => { sent.push(a); return { status: 400 }; };
+    expect(await resolveBinding(d, LOCAL, deps({ probeToken, isCurrent: () => false }))).toEqual({ kind: "unavailable", reason: "unverified" });
+    let reads = 0;
+    // First re-read (pre-dispatch) already sees the rotation.
+    const readDiscovery = () => (++reads >= 1 ? { ...d, authToken: "e".repeat(64) } : d);
+    expect(await resolveBinding(d, LOCAL, deps({ probeToken, readDiscovery }))).toEqual({ kind: "unavailable", reason: "unverified" });
+    expect(sent).toEqual([]);
   });
 });

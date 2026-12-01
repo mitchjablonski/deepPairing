@@ -3,7 +3,8 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const apiGet = vi.hoisted(() => vi.fn());
-vi.mock("../../../lib/api", () => ({ apiGet }));
+// #765 — the daemon origin, which in the VS Code webview differs from the page's.
+vi.mock("../../../lib/api", () => ({ apiGet, apiBase: () => "http://localhost:29400" }));
 
 import { FileViewer } from "../FileViewer";
 import { useArtifactStore } from "../../../stores/artifact";
@@ -14,6 +15,15 @@ const okResponse = (content: string) => ({ ok: true, json: async () => ({ conten
 beforeEach(() => {
   useArtifactStore.getState().reset();
   apiGet.mockReset();
+});
+
+describe("#765 FileViewer reads from the daemon origin", () => {
+  it("requests an absolute daemon URL, not a page-relative one", async () => {
+    apiGet.mockResolvedValue(okResponse("x"));
+    render(<FileViewer filePath="src/a b.ts" artifactId="art_1" onClose={() => {}} />);
+    await waitFor(() => expect(apiGet).toHaveBeenCalled());
+    expect(apiGet.mock.calls[0]![0]).toBe("http://localhost:29400/api/files?path=src%2Fa%20b.ts");
+  });
 });
 
 describe("FileViewer — a11y line selection is keyboard-operable", () => {

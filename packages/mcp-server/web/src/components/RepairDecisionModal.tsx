@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { errorMessage } from "@deeppairing/shared";
 import { buildRepairPrompt } from "../lib/repairPrompt";
-import { apiBase } from "../lib/api";
+import { apiBase, sessionHeaders } from "../lib/api";
 import { useModal } from "../hooks/useModal";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { useUnsavedText } from "../lib/unsavedText";
@@ -80,16 +80,12 @@ export function RepairDecisionModal({
     setSaving(true);
     setError(null);
     try {
-      // III5 — /api/prompts now requires the daemon's bearer token. The
-      // daemon injects it as `window.__deepPairingToken` into the served
-      // HTML, so it's available to every component without a bootstrap
-      // round-trip. If it's missing (older daemon, dev-mode standalone
-      // server), we still attempt the call without the header — the
-      // route's auth check is a no-op when the daemon didn't pass a
-      // token, so the dev/older paths keep working.
-      const token = (window as any).__deepPairingToken as string | undefined;
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
+      // III5 — /api/prompts requires the daemon's bearer token, and (II2)
+      // every non-bootstrap route requires X-Project-Hash. #765 — use the
+      // same sessionHeaders() every other write uses: it carries the hash
+      // and, on the daemon-served page, the injected token. In the VS Code
+      // webview the hash is what lets webviewAuth attach the credential.
+      const headers = sessionHeaders();
       const res = await fetch(`${apiBase()}/api/prompts`, {
         method: "POST",
         headers,
