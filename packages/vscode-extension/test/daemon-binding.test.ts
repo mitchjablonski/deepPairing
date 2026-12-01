@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import * as path from "node:path";
+import {
+  bindingForDocument, bindingKey, bindingStillCurrent, contextGate, keepBinding, escapeJsonForHtml, parseDiscovery, projectHashOf, resolveBinding, sidecarCandidates,
+  webviewAuthTag, type BindingDeps, type DaemonDiscovery,
+} from "../src/daemon-binding";
+import { projectHashOf as daemonProjectHashOf } from "../../mcp-server/src/project-root";
+
+const TOKEN = "f".repeat(64);
+const LOCAL = { remoteName: undefined, webUi: false, trusted: true, dev: false };
+const d: DaemonDiscovery = { file: "/w/.deeppairing/daemon.json", pid: 7, port: 29200, startedAt: "s", projectRoot: "/w", authToken: TOKEN, mtimeMs: 0 };
+const okInfo = { pid: 7, startedAt: "s", projectRoot: "/w", projectHash: projectHashOf("/w") };
+
+function deps(over: Partial<BindingDeps> = {}): BindingDeps {
+  return {
+    readDiscovery: () => d,
+    readSidecars: () => [],
+    fetchDaemonInfo: async () => ({ status: 200, body: okInfo }),
+    ...over,
+  };
+}
+
+describe("#762 daemon-binding", () => {
+  it("derives the project hash exactly as the daemon does", () => {
+    for (const root of ["/w", "/home/u/proj", "C:\\\\Users\\\\x"]) expect(projectHashOf(root)).toBe(daemonProjectHashOf(root));
+  });
+
+  it("looks for the sidecar where the daemon writes it", () => {
+    expect(sidecarCandidates("/w", "/run/user/1", "/tmp")).toEqual([
+      path.join("/run/user/1", "deeppairing", `${projectHashOf("/w")}.json`),
+      path.join("/tmp", "deeppairing", `${projectHashOf("/w")}.json`),
+    ]);
+    expect(sidecarCandidates("/w", "relative", "/tmp")).toEqual([path.join("/tmp", "deeppairing", `${projectHashOf("/w")}.json`)]);
+  });
+
+  it("requires every identity field in daemon.json", () => {
+    expect(parseDiscovery({ pid: 7, port: 29200, startedAt: "s", projectRoot: "/w", authToken: TOKEN }, "f", 1)).toMatchObject({ authToken: TOKEN });
+    expect(parseDiscovery({ pid: 7, port: 29200, startedAt: "s", projectRoot: "/w", authToken: "short" }, "f", 1)?.authToken).toBeUndefined();
+    for (const bad of [{ port: 29200, startedAt: "s", projectRoot: "/w" }, { pid: 7, startedAt: "s", projectRoot: "/w" },
+      { pid: 7, port: 29200, projectRoot: "/w" }, { pid: 7, port: 29200, startedAt: "s" }, null]) {
+      expect(parseDiscovery(bad, "f", 1)).toBeNull();
+    }
+  });
+
+  it("gates remote, web, untrusted and dev contexts before anything else", async () => {
+    expect(contextGate(LOCAL)).toBeNull();
+    expect(contextGate({ ...LOCAL, remoteName: "wsl" })).toBe("remote");
+    expect(contextGate({ ...LOCAL, webUi: true })).toBe("remote");
+    expect(contextGate({ ...LOCAL, trusted: false })).toBe("untrusted");
+    expect(contextGate({ ...LOCAL, dev: true })).toBe("dev");
+    let asked = false;
+    const r = await resolveBinding(d, { ...LOCAL, remoteName: "ssh-remote" }, deps({ fetchDaemonInfo: async () => { asked = true; return { status: 200, body: okInfo }; } }));
+    expect(r).toEqual({ kind: "unavailable", reason: "remote" });
+    expect(asked).toBe(false);
+  });
+
+  it("binds only when the destination reports the same daemon and project", async () => {
+    expect(await resolveBinding(d, LOCAL, deps())).toMatchObject({ kind: "bound", binding: { origin: "http://localhost:29200", token: TOKEN, projectHash: projectHashOf("/w") } });
+    for (const wrong of [{ pid: 8 }, { startedAt: "s2" }, { projectRoot: "/other" }, { projectHash: "00000000" }]) {
+      expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo: async () => ({ status: 200, body: { ...okInfo, ...wrong } }) })), JSON.stringify(wrong))
+        .toEqual({ kind: "unavailable", reason: "unverified" });
+    }
+    expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo: async () => { throw new Error("down"); } })))
+      .toMatchObject({ kind: "unavailable", reason: "unverified", probeFailed: { pid: 7, port: 29200 } });
+    expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo: async () => null })))
+      .toMatchObject({ kind: "unavailable", reason: "unverified", probeFailed: { pid: 7 } });
+    // An ANSWERED non-OK response is a verification failure, not "no response".
+    expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo: async () => ({ status: 503, body: okInfo }) })))
+      .toEqual({ kind: "unavailable", reason: "unverified" });
+    expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo: async () => ({ status: 200, body: null }) })))
+      .toEqual({ kind: "unavailable", reason: "unverified" });
+  });
+
+  it("a restart while verifying (daemon.json re-read names another daemon) fails closed", async () => {
+    expect(await resolveBinding(d, LOCAL, deps({ readDiscovery: () => ({ ...d, pid: 9 }) }))).toEqual({ kind: "unavailable", reason: "unverified" });
+    expect(await resolveBinding(d, LOCAL, deps({ readDiscovery: () => null }))).toEqual({ kind: "unavailable", reason: "unverified" });
+  });
+
+  it("takes a sidecar token only when it names the same pid, port and project", async () => {
+    const noToken = { ...d, authToken: undefined };
+    const sidecar = { authToken: TOKEN, pid: 7, port: 29200, projectRoot: "/w" };
+    expect((await resolveBinding(noToken, LOCAL, deps({ readSidecars: () => [sidecar] }))).kind).toBe("bound");
+    // A stale first candidate (XDG) must not hide the live second one (tmp).
+    expect((await resolveBinding(noToken, LOCAL, deps({ readSidecars: () => [{ ...sidecar, pid: 99, authToken: "9".repeat(64) }, sidecar] })))).toMatchObject({ kind: "bound", binding: { token: TOKEN } });
+    for (const wrong of [{ pid: 8 }, { port: 1 }, { projectRoot: "/other" }, { authToken: "x" }]) {
+      expect(await resolveBinding(noToken, LOCAL, deps({ readSidecars: () => [{ ...sidecar, ...wrong }] })), JSON.stringify(wrong))
+        .toEqual({ kind: "unavailable", reason: "no-credential" });
+    }
+    expect(await resolveBinding(null, LOCAL, deps())).toEqual({ kind: "unavailable", reason: "no-daemon" });
+  });
+
+  it("the key changes on rotation or restart and never contains the token", async () => {
+    const r = await resolveBinding(d, LOCAL, deps());
+    const rotated = { ...d, authToken: "e".repeat(64) };
+    const r2 = await resolveBinding(rotated, LOCAL, deps({ readDiscovery: () => rotated }));
+    expect(bindingKey(r)).not.toBe(bindingKey(r2));
+    expect(bindingKey(r)).toBe(bindingKey(await resolveBinding(d, LOCAL, deps())));
+    expect(bindingKey(r)).not.toContain(TOKEN);
+  });
+
+  it("the tag is escaped, non-executable JSON; only a bound result carries a token", async () => {
+    expect(escapeJsonForHtml({ x: "</script><!--&\u2028" })).toBe('{"x":"\\u003c/script\\u003e\\u003c!--\\u0026\\u2028"}');
+    const bound = webviewAuthTag(await resolveBinding(d, LOCAL, deps()));
+    expect(bound).toMatch(/^<script type="application\/json" id="deeppairing-webview-auth">\{.*\}<\/script>$/);
+    expect(bound).toContain(TOKEN);
+    expect(webviewAuthTag({ kind: "unavailable", reason: "remote" })).toBe(
+      '<script type="application/json" id="deeppairing-webview-auth">{"writes":"unavailable","reason":"remote"}</script>');
+  });
+
+  it("post-probe re-read: a token rotated or removed during the probe never publishes or keeps the old one", async () => {
+    const rotated = { ...d, authToken: "e".repeat(64) };
+    for (const fetchDaemonInfo of [async () => ({ status: 200, body: okInfo }), async () => null]) {
+      expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo, readDiscovery: () => rotated })))
+        .toEqual({ kind: "unavailable", reason: "unverified" });
+      expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo, readDiscovery: () => ({ ...d, authToken: undefined }) })))
+        .toEqual({ kind: "unavailable", reason: "unverified" });
+      expect(await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo, readDiscovery: () => null })))
+        .toEqual({ kind: "unavailable", reason: "unverified" });
+    }
+  });
+
+  it("keepBinding: only a no-response result for exactly the bound identity and token keeps a binding", async () => {
+    const bound = await resolveBinding(d, LOCAL, deps());
+    const noResponse = await resolveBinding(d, LOCAL, deps({ fetchDaemonInfo: async () => null }));
+    expect(keepBinding(bound, noResponse)).toBe(true);
+    for (const changed of [{ pid: 8 }, { startedAt: "s2" }, { port: 1 }, { projectRoot: "/x" }, { authToken: "e".repeat(64) }]) {
+      const other = { ...d, ...changed };
+      const r = await resolveBinding(other, LOCAL, deps({ fetchDaemonInfo: async () => null, readDiscovery: () => other }));
+      expect(keepBinding(bound, r), JSON.stringify(changed)).toBe(false);
+    }
+    expect(keepBinding(bound, { kind: "unavailable", reason: "unverified" })).toBe(false);
+    expect(keepBinding({ kind: "unavailable", reason: "no-daemon" }, noResponse)).toBe(false);
+  });
+
+  it("bindingStillCurrent: a known change of identity or token is visible before any probe", async () => {
+    const bound = await resolveBinding(d, LOCAL, deps());
+    const none = { readSidecars: () => [] };
+    expect(bindingStillCurrent(bound, d, none)).toBe(true);
+    for (const changed of [{ pid: 8 }, { startedAt: "s2" }, { port: 1 }, { projectRoot: "/x" }, { authToken: "e".repeat(64) }, { authToken: undefined }]) {
+      expect(bindingStillCurrent(bound, { ...d, ...changed }, none), JSON.stringify(changed)).toBe(false);
+    }
+    expect(bindingStillCurrent(bound, null, none)).toBe(false);
+    expect(bindingStillCurrent({ kind: "unavailable", reason: "no-daemon" }, null, none)).toBe(true);
+  });
+
+  it("bindingForDocument: a credential only rides a document naming its own port", async () => {
+    const bound = await resolveBinding(d, LOCAL, deps());
+    expect(bindingForDocument(bound, 29200)).toBe(bound);
+    expect(bindingForDocument(bound, 29201)).toEqual({ kind: "unavailable", reason: "unverified" });
+    expect(bindingForDocument(bound, null)).toEqual({ kind: "unavailable", reason: "unverified" });
+    const none = { kind: "unavailable", reason: "remote" } as const;
+    expect(bindingForDocument(none, 29200)).toBe(none);
+  });
+});

@@ -6,6 +6,12 @@
  * access is guarded so module load doesn't throw.
  */
 import { vscodeWebviewDaemonHost } from "./daemonOrigin";
+import { initWebviewAuth } from "./webviewAuth";
+
+// #762 — in the VS Code webview, read the extension's write binding once and
+// install the destination-aware bearer attach (see webviewAuth.ts). A no-op
+// on the daemon-served companion. Runs at module load, before any request.
+initWebviewAuth();
 
 // MP1 (multi-project spike) — the host:port the SPA currently talks to.
 // Defaults to the page's own origin (the daemon that served the HTML), but the
