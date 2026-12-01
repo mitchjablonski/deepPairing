@@ -7,7 +7,7 @@ import { DAEMON_ORIGIN_META, daemonOrigin, validDaemonPort, webviewHeadTags } fr
 import { DaemonBridge, bridgeSessionId } from "./daemon-bridge";
 import { chooseDaemonPort } from "./daemon-choice";
 import {
-  bindingForDocument, bindingKey, bindingStillCurrent, keepBinding, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
+  bindingForDocument, bindingKey, bindingStillCurrent, isNoResponseError, keepBinding, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
   type BindingContext, type BindingDeps, type BindingResult, type DaemonDiscovery, type TokenSidecar,
 } from "./daemon-binding";
 
@@ -117,12 +117,22 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
       readDiscovery: (file) => readDiscoveryFile(file),
       readSidecars: (projectRoot) => readSidecarFiles(projectRoot),
       fetchDaemonInfo: async (port) => {
-        const res = await fetch(`http://localhost:${port}/api/daemon-info`, {
-          redirect: "error",
-          signal: AbortSignal.timeout(1500),
-        });
-        // An answered response, OK or not, is returned as such: only a
-        // transport failure (rejection) counts as "no response".
+        let res: Response;
+        try {
+          // `manual`: the daemon never redirects /api/daemon-info, so a 3xx
+          // is an answer from something else and must withdraw — with
+          // `error` it would reject and pass for "no response".
+          res = await fetch(`http://localhost:${port}/api/daemon-info`, {
+            redirect: "manual",
+            signal: AbortSignal.timeout(1500),
+          });
+        } catch (err) {
+          // Only a timeout or a refused connection is "no response" (which
+          // may keep an unchanged binding). Any other failure is treated as
+          // an unverified answer, which withdraws.
+          if (isNoResponseError(err)) return null;
+          return { status: 0, body: null };
+        }
         let body: unknown = null;
         try { body = await res.json(); } catch { body = null; }
         return { status: res.status, body };

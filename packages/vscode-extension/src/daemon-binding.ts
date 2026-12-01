@@ -284,6 +284,17 @@ export function keepBinding(current: BindingResult, next: BindingResult): boolea
   return sameIdentity(next.probeFailed, boundIdentity(current.binding));
 }
 
+/** A probe failure that means nothing answered: the timeout fired, or the
+ *  connection was refused. Anything else (redirect, TLS, protocol error, an
+ *  unclassified rejection) is not proof of silence. */
+export function isNoResponseError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = (err as { name?: unknown }).name;
+  if (name === "TimeoutError" || name === "AbortError") return true;
+  const code = ((err as { cause?: { code?: unknown } }).cause)?.code;
+  return code === "ECONNREFUSED";
+}
+
 /** The binding a document naming `port` may carry: a bound result only for
  *  that exact port, never another daemon's. */
 export function bindingForDocument(binding: BindingResult, port: number | null): BindingResult {

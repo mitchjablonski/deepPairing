@@ -29,6 +29,10 @@ let live: Map<number, Daemon | Promise<Daemon | null>>;
 const TIMEOUT = { port: 0, pid: 0, startedAt: "", projectRoot: "" } as Daemon;
 /** A daemon-info probe that is answered, but with a 503. */
 const NON_OK = { port: 0, pid: -1, startedAt: "", projectRoot: "" } as Daemon;
+/** Something else on the port answers with a redirect. */
+const REDIRECT = { port: 0, pid: -2, startedAt: "", projectRoot: "" } as Daemon;
+/** A rejection that is not a timeout or refusal (e.g. a protocol error). */
+const OTHER_FAILURE = { port: 0, pid: -3, startedAt: "", projectRoot: "" } as Daemon;
 const fetched: string[] = [];
 
 function writeDaemonJson(folder: string, d: Daemon, opts: { withToken?: boolean } = {}): void {
@@ -73,13 +77,19 @@ beforeEach(() => {
   vi.stubEnv("XDG_RUNTIME_DIR", path.join(tmp, "xdg"));
   vi.stubEnv("TMPDIR", path.join(tmp, "tmpdir"));
   vi.stubEnv("DEEPPAIRING_DEV", "");
-  vi.stubGlobal("fetch", async (url: string) => {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     fetched.push(url);
     const port = Number(new URL(url).port);
     const d = await live.get(port);
-    if (!d) throw new TypeError("connection refused");
+    // Node's fetch: a refused connection rejects with cause.code ECONNREFUSED.
+    if (!d) throw new TypeError("fetch failed", { cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }) });
     if (d === TIMEOUT) throw new DOMException("timed out", "TimeoutError");
     if (d === NON_OK) return new Response("busy", { status: 503 });
+    if (d === REDIRECT) {
+      if (init?.redirect !== "manual") throw new TypeError("fetch failed");
+      return new Response(null, { status: 302, headers: { location: "http://example.test/" } });
+    }
+    if (d === OTHER_FAILURE) throw new TypeError("fetch failed");
     return new Response(JSON.stringify(info(d)));
   });
 });
@@ -420,6 +430,28 @@ describe("#762 provider write binding", () => {
       await flush();
       expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
       expect(tokensIn(v.webview.html)).toEqual([]);
+    });
+
+    it.each([["a redirect", REDIRECT], ["an unclassified fetch failure", OTHER_FAILURE]] as const)(
+      "#764 review P3: %s on a heartbeat is not 'no response' and withdraws", async (_label, outcome) => {
+        const { a, dA, v } = await boundA();
+        live.set(29101, outcome);
+        writeDaemonJson(a, dA);
+        fakeVscode.fireWatchers("change");
+        await flush();
+        expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+        expect(tokensIn(v.webview.html)).toEqual([]);
+      });
+
+    it("#764 review P3: a refused connection on a heartbeat keeps the unchanged binding", async () => {
+      const { a, dA, v } = await boundA();
+      const docs = v.htmls.length;
+      live.delete(29101);
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+      expect(v.htmls.length).toBe(docs);
     });
 
     it("P2-3: removing the folder that supplied the daemon revokes its credential with no daemon-file event", async () => {
