@@ -12,7 +12,21 @@ import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  experimental: {
+    // #767 — dynamic imports/preloads must follow their emitting module in
+    // both the daemon and VS Code's relocated webview resource directory.
+    // Keep HTML/CSS root-based: the daemon also serves SPA fallback URLs;
+    // the extension already relocates HTML and CSS when packaging its copy.
+    renderBuiltUrl(_filename, { hostType }) {
+      if (hostType === "js") return { relative: true };
+    },
+  },
   build: {
+    // #767 — small font subsets otherwise become data: URLs, which the
+    // webview's font-src intentionally does not allow. Emit real files.
+    assetsInlineLimit(filePath) {
+      if (/\.(?:woff2?|ttf|otf|eot)$/i.test(filePath)) return false;
+    },
     outDir: "../dist/web",
     emptyOutDir: true,
     rolldownOptions: {

@@ -177,6 +177,88 @@ describe("#762 daemon-binding", () => {
     expect(calls).toEqual([[29200, TOKEN, projectHashOf("/w")]]);
   });
 
+  it("#767 a replacement on the same port during the token probe is unverified, not credential-rejected", async () => {
+    const calls: string[] = [];
+    let replacement = false;
+    const result = await resolveBinding(d, LOCAL, deps({
+      fetchDaemonInfo: async () => {
+        calls.push("identity");
+        return { status: 200, body: replacement ? { ...okInfo, pid: 8, startedAt: "replacement" } : okInfo };
+      },
+      probeToken: async () => { calls.push("token"); replacement = true; return { status: 401 }; },
+    }));
+    expect(result).toEqual({ kind: "unavailable", reason: "unverified" });
+    expect(calls).toEqual(["identity", "token", "identity"]);
+  });
+
+  it("#767 a genuine rejection by the same verified daemon rechecks identity once without resending the token", async () => {
+    const calls: string[] = [];
+    expect(await resolveBinding(d, LOCAL, deps({
+      fetchDaemonInfo: async () => { calls.push("identity"); return { status: 200, body: okInfo }; },
+      probeToken: async () => { calls.push("token"); return { status: 401 }; },
+    }))).toEqual({ kind: "unavailable", reason: "credential-rejected" });
+    expect(calls).toEqual(["identity", "token", "identity"]);
+  });
+
+  it.each(["silence", "error", "non-OK", "invalid-body"])("#767 an unverifiable rejection peer (%s) stays unverified", async (failure) => {
+    let identities = 0;
+    let tokens = 0;
+    expect(await resolveBinding(d, LOCAL, deps({
+      fetchDaemonInfo: async () => {
+        if (++identities === 1) return { status: 200, body: okInfo };
+        if (failure === "error") throw new Error("connection refused");
+        if (failure === "silence") return null;
+        return failure === "non-OK" ? { status: 503, body: okInfo } : { status: 200, body: null };
+      },
+      probeToken: async () => { tokens++; return { status: 401 }; },
+    }))).toEqual({ kind: "unavailable", reason: "unverified" });
+    expect(identities).toBe(2);
+    expect(tokens).toBe(1);
+  });
+
+  it.each(["selection", "token", "removal"])("#767 revalidates current selection and fresh discovery after the awaited rejection identity recheck (%s)", async (change) => {
+    let completeRecheck!: (answer: { status: number; body: unknown }) => void;
+    let recheckStarted!: () => void;
+    const started = new Promise<void>((resolve) => { recheckStarted = resolve; });
+    const recheck = new Promise<{ status: number; body: unknown }>((resolve) => { completeRecheck = resolve; });
+    let reads = 0;
+    let current = true;
+    let discovery: DaemonDiscovery | null = d;
+    let identities = 0;
+    const resolving = resolveBinding(d, LOCAL, deps({
+      readDiscovery: () => { reads++; return discovery; },
+      isCurrent: () => current,
+      fetchDaemonInfo: async () => {
+        if (++identities === 1) return { status: 200, body: okInfo };
+        recheckStarted();
+        return recheck;
+      },
+      probeToken: async () => ({ status: 401 }),
+    }));
+    await started;
+    const before = reads;
+    if (change === "selection") current = false;
+    else discovery = change === "removal" ? null : { ...d, authToken: "e".repeat(64) };
+    completeRecheck({ status: 200, body: okInfo });
+    expect(await resolving).toEqual({ kind: "unavailable", reason: "unverified" });
+    if (change !== "selection") expect(reads).toBeGreaterThan(before);
+  });
+
+  it("#767 stable success and accepted heartbeats do not add identity requests or token probes", async () => {
+    let identities = 0;
+    let tokens = 0;
+    const stableDeps = deps({
+      fetchDaemonInfo: async () => { identities++; return { status: 200, body: okInfo }; },
+      probeToken: async () => { tokens++; return { status: 400 }; },
+    });
+    const bound = await resolveBinding(d, LOCAL, stableDeps);
+    expect(bound.kind).toBe("bound");
+    expect([identities, tokens]).toEqual([1, 1]);
+    if (bound.kind !== "bound") throw new Error("expected bound");
+    expect((await resolveBinding(d, LOCAL, stableDeps, boundIdentity(bound.binding))).kind).toBe("bound");
+    expect([identities, tokens]).toEqual([2, 1]);
+  });
+
   it("#765 the fresh read runs after the token probe: a rotation during it withdraws", async () => {
     let rotated = false;
     const probeToken = async () => { rotated = true; return { status: 400 }; };

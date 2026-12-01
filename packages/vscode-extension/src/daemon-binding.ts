@@ -286,6 +286,22 @@ export async function resolveBinding(
     }
   }
 
+  // #767 — the port may have changed owners after the identity response.
+  // A 401 alone cannot distinguish a rejected credential from a replacement
+  // daemon. Recheck identity without resending the bearer, only on rejection.
+  if (tokenAnswer?.status === 401) {
+    if (deps.isCurrent && !deps.isCurrent()) return { kind: "unavailable", reason: "unverified" };
+    let rejectionPeer: { status: number; body: unknown } | null;
+    try {
+      rejectionPeer = await deps.fetchDaemonInfo(chosen.port);
+    } catch {
+      rejectionPeer = null;
+    }
+    if (!rejectionPeer || !identityVerified(rejectionPeer, chosen, projectHash) ||
+      (deps.isCurrent && !deps.isCurrent())) return { kind: "unavailable", reason: "unverified" };
+    // The fresh discovery/token read below must happen after this recheck too.
+  }
+
   // #764 review — after the probes, success or not, re-read daemon.json AND
   // the token: a restart, rotation or removal during the requests must not
   // publish (or retain) the token captured before them.
