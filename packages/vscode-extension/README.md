@@ -22,7 +22,9 @@ live VS Code smoke test.
   `startedAt`, project root and hash, plus the token. The token comes from that
   file, or from the per-user token sidecar when the sidecar names the same
   daemon. The binding counts only if `http://localhost:<port>/api/daemon-info`
-  reports that same daemon. The token reaches only the production document,
+  reports that same daemon and that daemon accepts the token: one
+  authenticated, read-nothing `GET /api/files` (#765). A rejected token makes
+  the view read-only and says so. The token reaches only the production document,
   as non-executable JSON in `<head>`. The companion reads it once and keeps it
   in memory. It attaches the token only to requests for that exact origin that
   carry the bound project hash, and it never follows a redirect with it.

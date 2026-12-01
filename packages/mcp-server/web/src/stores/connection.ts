@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { createAdapter, type ConnectionAdapter } from "../lib/connection-adapter";
 import { apiGet, sessionHeaders, apiBase } from "../lib/api";
 import { vscodeWebviewDaemonHost } from "../lib/daemonOrigin";
+import { webviewWriteState } from "../lib/webviewAuth";
 import { selectDefaultSession } from "../lib/selectDefaultSession";
 import { useHookStatusStore } from "./hookStatus";
 import { isDraftAwaitingReview } from "../lib/pending";
@@ -590,7 +591,10 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
               // #712 — acknowledge only the exact snapshot we actually applied.
               // Old daemons omit this nonce; replay/refused/stale frames never
               // reach here. HTTP keeps the WebSocket receive-only.
+              // #765 — a read-only VS Code view (no credential: remote,
+              // untrusted, no daemon...) would only collect a 401; skip it.
               if (typeof data.companionPresenceNonce === "string" &&
+                  webviewWriteState().kind !== "unavailable" &&
                   isCurrent(messageConnection, messageSession) && get().connected &&
                   get().sessionId === connectedSid) {
                 void fetch(`${apiBase()}/api/companion-presence/${encodeURIComponent(connectedSid)}/hydrated`, {

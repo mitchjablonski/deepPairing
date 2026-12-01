@@ -96,6 +96,30 @@ describe("token sidecar IO", () => {
     expect(back?.projectRoot).toBe(projectRoot);
   });
 
+  (process.platform === "win32" ? it.skip : it)(
+    "#765 — a rewrite replaces the sidecar atomically: a reader never sees a truncated or partial file",
+    () => {
+      writeTokenSidecar(projectRoot, { authToken: "token-one", pid: 1, port: 3847 });
+      const file = tokenSidecarPath(projectRoot);
+      const before = fs.statSync(file).ino;
+      // A reader that opened the file before the rewrite keeps the complete
+      // old content: the new file arrives by rename, never by truncating the
+      // inode a concurrent reader is on.
+      const fd = fs.openSync(file, "r");
+      try {
+        writeTokenSidecar(projectRoot, { authToken: "token-two", pid: 2, port: 3847 });
+        expect(JSON.parse(fs.readFileSync(fd, "utf-8")).authToken).toBe("token-one");
+      } finally {
+        fs.closeSync(fd);
+      }
+      expect(fs.statSync(file).ino).not.toBe(before);
+      expect(readTokenSidecar(projectRoot)?.authToken).toBe("token-two");
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      // No temp file is left beside it.
+      expect(fs.readdirSync(path.dirname(file)).filter((f) => f.includes(".tmp."))).toEqual([]);
+    },
+  );
+
   it("returns null when no sidecar exists", () => {
     expect(readTokenSidecar("/some/other/never-written")).toBeNull();
   });

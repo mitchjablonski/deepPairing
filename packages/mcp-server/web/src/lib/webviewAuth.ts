@@ -38,7 +38,7 @@ export type WebviewWriteState =
   /** The webview is read-only; `reason` says why. */
   | { kind: "unavailable"; reason: string };
 
-const KNOWN_REASONS = new Set(["remote", "untrusted", "dev", "no-daemon", "no-credential", "unverified"]);
+const KNOWN_REASONS = new Set(["remote", "untrusted", "dev", "no-daemon", "no-credential", "credential-rejected", "unverified"]);
 
 function isVSCodeWebview(): boolean {
   return typeof window !== "undefined" &&

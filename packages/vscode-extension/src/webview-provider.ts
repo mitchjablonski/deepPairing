@@ -134,8 +134,32 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
           return { status: 0, body: null };
         }
         let body: unknown = null;
-        try { body = await res.json(); } catch { body = null; }
+        try {
+          body = await res.json();
+        } catch (err) {
+          // #765 — headers arrived but the body didn't within the timeout:
+          // that is silence too (an unchanged binding is kept), not an
+          // answered failure. A body that isn't JSON still withdraws.
+          if (isNoResponseError(err)) return null;
+          body = null;
+        }
         return { status: res.status, body };
+      },
+      probeToken: async (port, token, projectHash) => {
+        let res: Response;
+        try {
+          res = await fetch(`http://localhost:${port}/api/files`, {
+            headers: { Authorization: `Bearer ${token}`, "X-Project-Hash": projectHash },
+            // Never follow a redirect with the credential.
+            redirect: "manual",
+            signal: AbortSignal.timeout(1500),
+          });
+        } catch (err) {
+          if (isNoResponseError(err)) return null;
+          return { status: 0 };
+        }
+        try { await res.body?.cancel(); } catch { /* nothing to drain */ }
+        return { status: res.status };
       },
     };
   }

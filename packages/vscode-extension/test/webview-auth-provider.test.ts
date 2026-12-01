@@ -27,6 +27,8 @@ let extDir: string;
 let live: Map<number, Daemon | Promise<Daemon | null>>;
 /** A daemon-info probe that times out (no answer at all). */
 const TIMEOUT = { port: 0, pid: 0, startedAt: "", projectRoot: "" } as Daemon;
+/** #765 — daemon-info headers arrive, the body read times out. */
+const BODY_TIMEOUT = { port: 0, pid: -9, startedAt: "", projectRoot: "" } as Daemon;
 /** A daemon-info probe that is answered, but with a 503. */
 const NON_OK = { port: 0, pid: -1, startedAt: "", projectRoot: "" } as Daemon;
 /** Something else on the port answers with a redirect. */
@@ -34,6 +36,10 @@ const REDIRECT = { port: 0, pid: -2, startedAt: "", projectRoot: "" } as Daemon;
 /** A rejection that is not a timeout or refusal (e.g. a protocol error). */
 const OTHER_FAILURE = { port: 0, pid: -3, startedAt: "", projectRoot: "" } as Daemon;
 const fetched: string[] = [];
+/** Every probe's init, to pin how the extension calls the daemon. */
+const inits: Array<{ url: string; init?: RequestInit }> = [];
+/** #765 — per-port override for the token probe (GET /api/files). */
+let tokenProbe: Map<number, "timeout" | number>;
 
 function writeDaemonJson(folder: string, d: Daemon, opts: { withToken?: boolean } = {}): void {
   fs.mkdirSync(path.join(folder, ".deeppairing"), { recursive: true });
@@ -74,11 +80,14 @@ beforeEach(() => {
   fs.writeFileSync(path.join(extDir, "web-dist", "index.html"), "<!doctype html><html><head><title>x</title></head><body><div id=\"root\"></div></body></html>");
   live = new Map();
   fetched.length = 0;
+  inits.length = 0;
+  tokenProbe = new Map();
   vi.stubEnv("XDG_RUNTIME_DIR", path.join(tmp, "xdg"));
   vi.stubEnv("TMPDIR", path.join(tmp, "tmpdir"));
   vi.stubEnv("DEEPPAIRING_DEV", "");
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     fetched.push(url);
+    inits.push({ url, init });
     const port = Number(new URL(url).port);
     const d = await live.get(port);
     // Node's fetch: a refused connection rejects with cause.code ECONNREFUSED.
@@ -90,6 +99,19 @@ beforeEach(() => {
       return new Response(null, { status: 302, headers: { location: "http://example.test/" } });
     }
     if (d === OTHER_FAILURE) throw new TypeError("fetch failed");
+    if (new URL(url).pathname === "/api/files") {
+      // The daemon's bearer gate: 401 for a wrong token, else the handler's
+      // 400 for the missing `path`.
+      const override = tokenProbe.get(port);
+      if (override === "timeout") throw new DOMException("timed out", "TimeoutError");
+      if (typeof override === "number") return new Response("{}", { status: override });
+      const auth = new Headers(init?.headers).get("Authorization");
+      return new Response("{}", { status: auth === `Bearer ${d.token}` ? 400 : 401 });
+    }
+    if (d === BODY_TIMEOUT) {
+      // Headers arrived; the body read times out.
+      return { status: 200, ok: true, json: () => Promise.reject(new DOMException("timed out", "TimeoutError")) } as unknown as Response;
+    }
     return new Response(JSON.stringify(info(d)));
   });
 });
@@ -130,7 +152,7 @@ describe("#762 provider write binding", () => {
     expect(v.webview.html.split(TOKEN_A)).toHaveLength(2);
     const csp = /Content-Security-Policy" content="([^"]+)"/.exec(v.webview.html)?.[1] ?? "";
     expect(csp).not.toContain(TOKEN_A);
-    expect(fetched).toEqual(["http://localhost:29101/api/daemon-info"]);
+    expect(fetched).toEqual(["http://localhost:29101/api/daemon-info", "http://localhost:29101/api/files"]);
     expect(JSON.stringify(v.webview.posted)).not.toContain(TOKEN_A);
   });
 
@@ -388,7 +410,9 @@ describe("#762 provider write binding", () => {
       fakeVscode.fireWatchers("change");
       await flush();
       expect(tokensIn(v.webview.html)).toEqual([]);
-      probe.settle(dA);
+      // #765 — the daemon must actually hold the new token (it answers the
+      // token probe); a daemon still holding the old one would reject it.
+      probe.settle({ ...dA, token: TOKEN_A2 });
       await flush();
       expect(tokensIn(v.webview.html)).toEqual([TOKEN_A2]);
     });
@@ -480,6 +504,85 @@ describe("#762 provider write binding", () => {
       await flush();
       expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "no-daemon" });
       expect(fakeVscode.liveWatcherCount()).toBe(0);
+    });
+  });
+
+  describe("#765 follow-ups", () => {
+    async function boundA() {
+      const a = folder("a");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      writeDaemonJson(a, dA);
+      live.set(29101, dA);
+      fakeVscode.setFolders([a]);
+      const v = await open();
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+      return { a, dA, v };
+    }
+
+    it("item 1: a token the verified daemon rejects (401) is never handed over", async () => {
+      const a = folder("a");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      writeDaemonJson(a, dA);
+      // The daemon on the port is the right one, but holds a different token.
+      live.set(29101, { ...dA, token: TOKEN_B });
+      fakeVscode.setFolders([a]);
+      const v = await open();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "credential-rejected" });
+      expect(tokensIn(v.htmls.join(""))).toEqual([]);
+      // The probe carried the candidate token and the project hash, nothing else.
+      const probe = inits.find((p) => p.url.endsWith("/api/files"))!;
+      expect(probe.url).toBe("http://localhost:29101/api/files");
+      const h = new Headers(probe.init?.headers);
+      expect(h.get("Authorization")).toBe(`Bearer ${TOKEN_A}`);
+      expect(h.get("X-Project-Hash")).toBe(projectHashOf(a));
+    });
+
+    it("item 1: a token probe with no response follows the silence rule; any other answer withdraws", async () => {
+      const { a, dA, v } = await boundA();
+      tokenProbe.set(29101, "timeout");
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      expect(v.htmls).toHaveLength(1); // kept, no reload
+      tokenProbe.set(29101, 500);
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+    });
+
+    it("item 1: a token that stops being accepted (heartbeat) withdraws with credential-rejected", async () => {
+      const { a, dA, v } = await boundA();
+      tokenProbe.set(29101, 401);
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "credential-rejected" });
+      expect(tokensIn(v.webview.html)).toEqual([]);
+    });
+
+    it("item 4: daemon-info headers in time but a timed-out body is silence: the binding is kept", async () => {
+      const { a, dA, v } = await boundA();
+      live.set(29101, BODY_TIMEOUT);
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      live.set(29101, dA);
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      expect(v.htmls).toHaveLength(1);
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+    });
+
+    it("item 8: every probe asks for redirect: manual (and carries a timeout)", async () => {
+      await boundA();
+      expect(inits.length).toBeGreaterThanOrEqual(2);
+      for (const p of inits) {
+        expect(p.init?.redirect, p.url).toBe("manual");
+        expect(p.init?.signal, p.url).toBeInstanceOf(AbortSignal);
+      }
+      expect(inits.map((p) => new URL(p.url).pathname).sort()).toEqual(["/api/daemon-info", "/api/files"]);
     });
   });
 });

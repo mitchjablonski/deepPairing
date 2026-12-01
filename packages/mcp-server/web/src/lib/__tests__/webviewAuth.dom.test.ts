@@ -165,10 +165,10 @@ describe("#762 destination-aware attach", () => {
 describe("#762 writes from the store carry the expected session and project", () => {
   const snapshot = (sessionId: string) => ({ sessionId, artifacts: [], comments: [], requests: [], decisions: [] });
 
-  async function boot(calls: Recorded[]) {
+  async function boot(calls: Recorded[], payload: unknown = { origin: ORIGIN, projectHash: HASH, token: TOKEN }) {
     vi.stubGlobal("fetch", recorder(calls));
     vi.stubGlobal("Notification", undefined);
-    setup({ origin: ORIGIN, projectHash: HASH, token: TOKEN });
+    setup(payload);
     vi.resetModules();
     const api = await import("../api");
     const { useConnectionStore } = await import("../../stores/connection");
@@ -195,6 +195,20 @@ describe("#762 writes from the store carry the expected session and project", ()
     expect(write.headers.get("X-Session-Id")).toBe("session_A");
     expect(write.headers.get("X-Project-Hash")).toBe(HASH);
     expect(write.redirect).toBe("manual");
+  });
+
+  it("#765 — a read-only view skips the hydrated ACK (it could only 401)", async () => {
+    for (const reason of ["untrusted", "no-daemon", "credential-rejected"]) {
+      const calls: Recorded[] = [];
+      document.querySelectorAll(`meta[name="${META}"]`).forEach((n) => n.remove());
+      adapter = new FakeAdapter();
+      const { useConnectionStore } = await boot(calls, { writes: "unavailable", reason });
+      useConnectionStore.getState().connect("session_A");
+      adapter.emit({ type: "connected", projectRoot: "/p", projectHash: HASH, state: snapshot("session_A"), companionPresenceNonce: "n1" });
+      await vi.waitFor(() => expect(useConnectionStore.getState().hydrated).toBe(true));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(calls.filter((c) => c.url.includes("/api/companion-presence/")), reason).toEqual([]);
+    }
   });
 
   it("a daemon reporting another project gets no credential", async () => {
@@ -229,6 +243,20 @@ describe("#762 read-only banner", () => {
     ({ WebviewWritesBanner } = await import("../../components/WebviewWritesBanner"));
     render(createElement(WebviewWritesBanner));
     expect(screen.queryByTestId("webview-writes-banner")).toBeNull();
+    cleanup();
+  });
+});
+
+describe("#765 credential-rejected banner", () => {
+  it("has its own copy", async () => {
+    const { render, screen, cleanup } = await import("@testing-library/react");
+    const { createElement } = await import("react");
+    setup({ writes: "unavailable", reason: "credential-rejected" });
+    const m = await freshAuth();
+    expect(m.initWebviewAuth()).toEqual({ kind: "unavailable", reason: "credential-rejected" });
+    const { WebviewWritesBanner } = await import("../../components/WebviewWritesBanner");
+    render(createElement(WebviewWritesBanner));
+    expect(screen.getByTestId("webview-writes-banner").textContent).toMatch(/rejected this workspace's credential/);
     cleanup();
   });
 });
