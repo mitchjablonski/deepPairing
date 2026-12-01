@@ -68,11 +68,21 @@ export interface VerifiedBinding {
 
 export type BindingResult =
   | { kind: "bound"; binding: VerifiedBinding }
-  /** `probeFailed`: daemon.json and the token checked out, but
-   *  /api/daemon-info gave no answer (timeout, refused). It is not evidence
-   *  of another daemon, so the provider keeps an existing binding for the
-   *  same identity instead of reloading the document (see keepBinding). */
-  | { kind: "unavailable"; reason: WritesUnavailableReason; probeFailed?: true };
+  /** `probeFailed`: /api/daemon-info gave NO response (timeout, refused),
+   *  and a fresh read AFTER the probe confirmed daemon.json and the token
+   *  still name `identity`. Not evidence of another daemon, so the provider
+   *  keeps an existing binding for that exact identity (see keepBinding). An
+   *  answered response that fails verification never sets this. */
+  | { kind: "unavailable"; reason: WritesUnavailableReason; probeFailed?: BindingIdentity };
+
+/** A daemon identity plus a token fingerprint (never the token). */
+export interface BindingIdentity {
+  pid: number;
+  port: number;
+  startedAt: string;
+  projectRoot: string;
+  tokenFingerprint: string;
+}
 
 export interface BindingContext {
   /** `vscode.env.remoteName` (undefined for a local window). */
@@ -98,8 +108,10 @@ export interface BindingDeps {
   /** Every candidate token sidecar for a project root, in preference order,
    *  each already checked to be a regular file this user owns. */
   readSidecars(projectRoot: string): TokenSidecar[];
-  /** GET http://localhost:<port>/api/daemon-info, parsed (null on failure). */
-  fetchDaemonInfo(port: number): Promise<unknown>;
+  /** GET http://localhost:<port>/api/daemon-info. Resolves to the answered
+   *  status and parsed body (body null when not JSON), or to null (or
+   *  rejects) when there was no response at all: timeout, refused. */
+  fetchDaemonInfo(port: number): Promise<{ status: number; body: unknown } | null>;
 }
 
 /** Same derivation as the daemon (project-root.ts `projectHashOf`). */
@@ -174,6 +186,41 @@ export function tokenFor(d: DaemonDiscovery, deps: Pick<BindingDeps, "readSideca
   return null;
 }
 
+export function tokenFingerprint(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
+}
+
+function identityOf(d: DaemonDiscovery, token: string): BindingIdentity {
+  return { pid: d.pid, port: d.port, startedAt: d.startedAt, projectRoot: d.projectRoot, tokenFingerprint: tokenFingerprint(token) };
+}
+
+function sameIdentity(a: BindingIdentity, b: BindingIdentity): boolean {
+  return a.pid === b.pid && a.port === b.port && a.startedAt === b.startedAt &&
+    a.projectRoot === b.projectRoot && a.tokenFingerprint === b.tokenFingerprint;
+}
+
+function boundIdentity(b: VerifiedBinding): BindingIdentity {
+  return { pid: b.pid, port: b.port, startedAt: b.startedAt, projectRoot: b.projectRoot, tokenFingerprint: tokenFingerprint(b.token) };
+}
+
+/**
+ * #764 review — may the current document keep its credential while a
+ * refresh for `chosen` is in flight? Only if `chosen` (just discovered)
+ * still names the bound daemon with the same token. A known change (new
+ * pid/startedAt/root/port, a different or missing token, the file gone)
+ * must withdraw BEFORE awaiting any probe. True when nothing is bound.
+ */
+export function bindingStillCurrent(
+  current: BindingResult,
+  chosen: DaemonDiscovery | null,
+  deps: Pick<BindingDeps, "readSidecars">,
+): boolean {
+  if (current.kind !== "bound") return true;
+  if (!chosen) return false;
+  const token = tokenFor(chosen, deps);
+  return token !== null && sameIdentity(identityOf(chosen, token), boundIdentity(current.binding));
+}
+
 /** Select and verify the binding for the followed daemon. */
 export async function resolveBinding(
   chosen: DaemonDiscovery | null,
@@ -187,24 +234,32 @@ export async function resolveBinding(
   if (!token) return { kind: "unavailable", reason: "no-credential" };
   const projectHash = projectHashOf(chosen.projectRoot);
 
-  let info: unknown;
+  let answer: { status: number; body: unknown } | null;
   try {
-    info = await deps.fetchDaemonInfo(chosen.port);
+    answer = await deps.fetchDaemonInfo(chosen.port);
   } catch {
-    info = null;
+    answer = null;
   }
-  if (!info || typeof info !== "object") return { kind: "unavailable", reason: "unverified", probeFailed: true };
-  const i = (info && typeof info === "object" ? info : {}) as Record<string, unknown>;
+
+  // #764 review — after the probe, success or not, re-read daemon.json AND
+  // the token: a restart, rotation or removal during the request must not
+  // publish (or retain) the token captured before it.
+  const again = deps.readDiscovery(chosen.file);
+  const againToken = again ? tokenFor(again, deps) : null;
+  if (!again || !sameDaemon(again, chosen) || againToken !== token) return { kind: "unavailable", reason: "unverified" };
+
+  // No response at all: not evidence either way (see keepBinding).
+  if (!answer) return { kind: "unavailable", reason: "unverified", probeFailed: identityOf(chosen, token) };
+  // An answer that doesn't verify (non-OK, not JSON, another daemon or
+  // project) withdraws.
+  const i = (answer.status >= 200 && answer.status < 300 && answer.body && typeof answer.body === "object"
+    ? answer.body : {}) as Record<string, unknown>;
   if (
     i.pid !== chosen.pid ||
     i.startedAt !== chosen.startedAt ||
     i.projectRoot !== chosen.projectRoot ||
     i.projectHash !== projectHash
   ) return { kind: "unavailable", reason: "unverified" };
-
-  // The file may have been rewritten by a restart while we were asking.
-  const again = deps.readDiscovery(chosen.file);
-  if (!again || !sameDaemon(again, chosen)) return { kind: "unavailable", reason: "unverified" };
 
   return {
     kind: "bound",
@@ -218,21 +273,15 @@ export async function resolveBinding(
 
 /**
  * #762 review — should an existing binding survive this result? Only when the
- * new result is a failed probe (no answer, not a contradicting one) AND the
- * daemon.json being followed still names exactly the bound daemon with the
- * same token. A restart, a removed file or a mismatching answer withdraws.
- * Without this, one slow heartbeat probe reloaded the document twice.
+ * probe got NO response and the fresh post-probe read (carried in
+ * `probeFailed`) names exactly the bound daemon and token. A restart, a
+ * rotated or removed token, a removed file, or an answered response that
+ * fails verification withdraws. Without this, one slow heartbeat probe
+ * reloaded the document twice.
  */
-export function keepBinding(
-  current: BindingResult,
-  next: BindingResult,
-  chosen: DaemonDiscovery | null,
-  deps: Pick<BindingDeps, "readSidecars">,
-): boolean {
-  if (current.kind !== "bound" || next.kind !== "unavailable" || !next.probeFailed || !chosen) return false;
-  const b = current.binding;
-  return chosen.pid === b.pid && chosen.port === b.port && chosen.startedAt === b.startedAt &&
-    chosen.projectRoot === b.projectRoot && tokenFor(chosen, deps) === b.token;
+export function keepBinding(current: BindingResult, next: BindingResult): boolean {
+  if (current.kind !== "bound" || next.kind !== "unavailable" || !next.probeFailed) return false;
+  return sameIdentity(next.probeFailed, boundIdentity(current.binding));
 }
 
 /** The binding a document naming `port` may carry: a bound result only for
@@ -247,8 +296,7 @@ export function bindingForDocument(binding: BindingResult, port: number | null):
 export function bindingKey(r: BindingResult): string {
   if (r.kind === "unavailable") return `unavailable:${r.reason}`;
   const b = r.binding;
-  const fp = crypto.createHash("sha256").update(b.token).digest("hex").slice(0, 16);
-  return `bound:${b.origin}:${b.pid}:${b.startedAt}:${b.projectHash}:${fp}`;
+  return `bound:${b.origin}:${b.pid}:${b.startedAt}:${b.projectHash}:${tokenFingerprint(b.token)}`;
 }
 
 /** JSON safe inside an HTML <script> element (no `</script>`, no comment or

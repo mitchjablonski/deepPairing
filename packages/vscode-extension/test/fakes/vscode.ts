@@ -35,6 +35,7 @@ const state = {
   uiKind: UIKind.Desktop,
   watchers: [] as FakeWatcher[],
   trustListeners: [] as Listener[],
+  folderListeners: [] as Listener[],
   notifications: [] as string[],
 };
 
@@ -45,11 +46,18 @@ export function resetFakeVscode(): void {
   state.uiKind = UIKind.Desktop;
   state.watchers = [];
   state.trustListeners = [];
+  state.folderListeners = [];
   state.notifications = [];
 }
 
 export function setFolders(paths: string[]): void {
   state.folders = paths.map((p, index) => ({ uri: Uri.file(p), name: path.basename(p), index }));
+}
+/** Replace the workspace folders and fire onDidChangeWorkspaceFolders, as
+ *  adding or removing a folder in a multi-root window does. */
+export function changeFolders(paths: string[]): void {
+  setFolders(paths);
+  for (const l of state.folderListeners) l();
 }
 export function setTrusted(v: boolean): void { state.trusted = v; }
 export function setRemoteName(v: string | undefined): void { state.remoteName = v; }
@@ -60,6 +68,9 @@ export function grantTrust(): void {
 }
 /** Fire every live watcher's change (or delete) listeners, as a heartbeat,
  *  restart or removal would. */
+export function liveWatcherCount(): number {
+  return state.watchers.filter((w) => !w.disposed).length;
+}
 export function fireWatchers(kind: "change" | "del" | "create" = "change"): void {
   for (const w of state.watchers) if (!w.disposed) for (const l of w[kind]) l();
 }
@@ -72,6 +83,10 @@ export const workspace = {
   onDidGrantWorkspaceTrust(l: Listener) {
     state.trustListeners.push(l);
     return disposable(() => { state.trustListeners = state.trustListeners.filter((x) => x !== l); });
+  },
+  onDidChangeWorkspaceFolders(l: Listener) {
+    state.folderListeners.push(l);
+    return disposable(() => { state.folderListeners = state.folderListeners.filter((x) => x !== l); });
   },
   createFileSystemWatcher(pattern: RelativePattern) {
     const w: FakeWatcher = { pattern, create: [], change: [], del: [], disposed: false };

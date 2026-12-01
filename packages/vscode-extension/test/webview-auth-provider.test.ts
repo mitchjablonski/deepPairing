@@ -27,6 +27,8 @@ let extDir: string;
 let live: Map<number, Daemon | Promise<Daemon | null>>;
 /** A daemon-info probe that times out (no answer at all). */
 const TIMEOUT = { port: 0, pid: 0, startedAt: "", projectRoot: "" } as Daemon;
+/** A daemon-info probe that is answered, but with a 503. */
+const NON_OK = { port: 0, pid: -1, startedAt: "", projectRoot: "" } as Daemon;
 const fetched: string[] = [];
 
 function writeDaemonJson(folder: string, d: Daemon, opts: { withToken?: boolean } = {}): void {
@@ -77,6 +79,7 @@ beforeEach(() => {
     const d = await live.get(port);
     if (!d) throw new TypeError("connection refused");
     if (d === TIMEOUT) throw new DOMException("timed out", "TimeoutError");
+    if (d === NON_OK) return new Response("busy", { status: 503 });
     return new Response(JSON.stringify(info(d)));
   });
 });
@@ -332,5 +335,119 @@ describe("#762 provider write binding", () => {
     const v = await open();
     expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
     expect(tokensIn(v.webview.html)).toEqual([TOKEN_A]);
+  });
+
+  describe("#764 cross-review lifecycle", () => {
+    async function boundA() {
+      const a = folder("a");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      writeDaemonJson(a, dA);
+      live.set(29101, dA);
+      fakeVscode.setFolders([a]);
+      const v = await open();
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+      return { a, dA, v };
+    }
+    function pending() {
+      let settle!: (d: Daemon | null) => void;
+      const p = new Promise<Daemon | null>((r) => { settle = r; });
+      return { p, settle };
+    }
+
+    it("P2-1: a known same-port change withdraws before the replacement probe answers", async () => {
+      const { a, v } = await boundA();
+      const probe = pending();
+      live.set(29101, probe.p);
+      const d2: Daemon = { port: 29101, pid: 202, startedAt: "t2", projectRoot: a, token: TOKEN_A2 };
+      writeDaemonJson(a, d2);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      // The probe is still pending; the old credential is already gone.
+      expect(tokensIn(v.webview.html)).toEqual([]);
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+      probe.settle(d2);
+      await flush();
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_A2);
+    });
+
+    it("P2-1: a token rotated in daemon.json (same pid) withdraws before the probe answers", async () => {
+      const { a, dA, v } = await boundA();
+      const probe = pending();
+      live.set(29101, probe.p);
+      writeDaemonJson(a, { ...dA, token: TOKEN_A2 });
+      fakeVscode.fireWatchers("change");
+      await flush();
+      expect(tokensIn(v.webview.html)).toEqual([]);
+      probe.settle(dA);
+      await flush();
+      expect(tokensIn(v.webview.html)).toEqual([TOKEN_A2]);
+    });
+
+    for (const outcome of ["success", "no response"] as const) {
+      it(`P2-2: rotation during a pending ${outcome} probe never keeps or publishes the old token`, async () => {
+        const { a, dA, v } = await boundA();
+        const probe = pending();
+        live.set(29101, probe.p);
+        writeDaemonJson(a, dA); // heartbeat: same identity, probe starts
+        fakeVscode.fireWatchers("change");
+        await flush();
+        expect(tokensIn(v.webview.html)).toEqual([TOKEN_A]);
+        writeDaemonJson(a, { ...dA, token: TOKEN_A2 }); // rotated mid-probe, no event yet
+        probe.settle(outcome === "success" ? dA : TIMEOUT);
+        await flush();
+        expect(tokensIn(v.webview.html)).toEqual([]);
+      });
+
+      it(`P2-2: removal during a pending ${outcome} probe withdraws`, async () => {
+        const { a, dA, v } = await boundA();
+        const probe = pending();
+        live.set(29101, probe.p);
+        writeDaemonJson(a, dA);
+        fakeVscode.fireWatchers("change");
+        await flush();
+        fs.rmSync(path.join(a, ".deeppairing", "daemon.json")); // no event yet
+        probe.settle(outcome === "success" ? dA : TIMEOUT);
+        await flush();
+        expect(tokensIn(v.webview.html)).toEqual([]);
+      });
+    }
+
+    it("P2-2: an answered non-OK probe on a heartbeat withdraws (only no response keeps)", async () => {
+      const { a, dA, v } = await boundA();
+      live.set(29101, NON_OK);
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+      expect(tokensIn(v.webview.html)).toEqual([]);
+    });
+
+    it("P2-3: removing the folder that supplied the daemon revokes its credential with no daemon-file event", async () => {
+      const a = folder("a");
+      const b = folder("b");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      const dB: Daemon = { port: 29102, pid: 102, startedAt: "t1", projectRoot: b, token: TOKEN_B };
+      writeDaemonJson(b, dB);
+      writeDaemonJson(a, dA);
+      live.set(29101, dA);
+      live.set(29102, dB);
+      fakeVscode.setFolders([a, b]);
+      const v = await open();
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+      expect(fakeVscode.liveWatcherCount()).toBe(2);
+
+      fakeVscode.changeFolders([b]); // A's daemon.json still exists on disk
+      await flush();
+      expect(tokensIn(v.webview.html)).not.toContain(TOKEN_A);
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_B);
+      expect(metaOrigin(v.webview.html)).toBe("http://localhost:29102");
+      expect(fakeVscode.liveWatcherCount()).toBe(1);
+      expectNoCrossBinding(v.htmls, { [TOKEN_A]: 29101, [TOKEN_B]: 29102 });
+
+      fakeVscode.changeFolders([]);
+      await flush();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "no-daemon" });
+      expect(fakeVscode.liveWatcherCount()).toBe(0);
+    });
   });
 });

@@ -7,7 +7,7 @@ import { DAEMON_ORIGIN_META, daemonOrigin, validDaemonPort, webviewHeadTags } fr
 import { DaemonBridge, bridgeSessionId } from "./daemon-bridge";
 import { chooseDaemonPort } from "./daemon-choice";
 import {
-  bindingForDocument, bindingKey, keepBinding, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
+  bindingForDocument, bindingKey, bindingStillCurrent, keepBinding, parseDiscovery, resolveBinding, sidecarCandidates, webviewAuthTag,
   type BindingContext, type BindingDeps, type BindingResult, type DaemonDiscovery, type TokenSidecar,
 } from "./daemon-binding";
 
@@ -78,6 +78,10 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
+    this.disposables.push(vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      this.onWorkspaceFoldersChanged(webviewView.webview);
+    }));
+
     // #762 — trust granted later: re-evaluate the write binding.
     this.disposables.push(vscode.workspace.onDidGrantWorkspaceTrust(() => {
       void this.refreshBinding(webviewView.webview, true);
@@ -117,7 +121,11 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
           redirect: "error",
           signal: AbortSignal.timeout(1500),
         });
-        return res.ok ? res.json() : null;
+        // An answered response, OK or not, is returned as such: only a
+        // transport failure (rejection) counts as "no response".
+        let body: unknown = null;
+        try { body = await res.json(); } catch { body = null; }
+        return { status: res.status, body };
       },
     };
   }
@@ -133,10 +141,16 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
     const generation = ++this.bindingGeneration;
     const chosen = this.chosen;
     const deps = this.bindingDeps();
+    // #764 review — a KNOWN change (restart, rotated/missing token, file
+    // gone) withdraws the credential now, not after the probe below.
+    if (!bindingStillCurrent(this.binding, chosen, deps)) {
+      this.binding = { kind: "unavailable", reason: "unverified" };
+      if (render) webview.html = this.getHtml(webview);
+    }
     const result = await resolveBinding(chosen, this.bindingContext(), deps);
     if (generation !== this.bindingGeneration || chosen !== this.chosen) return;
-    // A heartbeat whose probe timed out must not reload the document twice.
-    if (keepBinding(this.binding, result, chosen, deps)) return;
+    // A heartbeat whose probe got no response must not reload the document twice.
+    if (keepBinding(this.binding, result)) return;
     const changed = bindingKey(result) !== bindingKey(this.binding);
     this.binding = result;
     if (changed && render) webview.html = this.getHtml(webview);
@@ -199,30 +213,42 @@ export class DeepPairingViewProvider implements vscode.WebviewViewProvider {
     for (const folder of workspaceFolders) {
       const pattern = new vscode.RelativePattern(folder, ".deeppairing/daemon.json");
       const watcher = vscode.workspace.createFileSystemWatcher(pattern);
-      const onChange = () => {
-        const previousOrigin = daemonOrigin(this.discoveredPort);
-        this.discoverPort();
-        if (daemonOrigin(this.discoveredPort) !== previousOrigin) {
-          // Daemon moved (or appeared). The webview's CSP frame-src, port
-          // mapping and daemon-origin meta name the old port, so rebuild the
-          // document; its fresh "dp:ready" reconnects on the new port.
-          // #762 — the old binding is withdrawn at once; the new daemon's is
-          // verified below and the document rebuilt again if it binds.
-          this.bridge.disconnect();
-          this.bindingGeneration++;
-          this.binding = { kind: "unavailable", reason: "unverified" };
-          this.applyOptions(webview);
-          webview.html = this.getHtml(webview);
-        }
-        // #762 — same port: a restart (new pid/startedAt/token), removal, or
-        // just a heartbeat. Only a changed binding rebuilds the document.
-        void this.refreshBinding(webview, true);
-      };
+      const onChange = () => this.onDaemonFilesChanged(webview);
       watcher.onDidCreate(onChange);
       watcher.onDidChange(onChange);
       watcher.onDidDelete(onChange);
       this.daemonWatchers.push(watcher);
     }
+  }
+
+  /** #764 review — folders added or removed: watch the new set and
+   *  re-discover through the same path as a daemon.json event, so removing
+   *  the folder that supplied the followed daemon revokes its credential. */
+  private onWorkspaceFoldersChanged(webview: vscode.Webview): void {
+    for (const w of this.daemonWatchers) w.dispose();
+    this.daemonWatchers = [];
+    this.watchDaemonFiles(webview);
+    this.onDaemonFilesChanged(webview);
+  }
+
+  private onDaemonFilesChanged(webview: vscode.Webview): void {
+    const previousOrigin = daemonOrigin(this.discoveredPort);
+    this.discoverPort();
+    if (daemonOrigin(this.discoveredPort) !== previousOrigin) {
+      // Daemon moved (or appeared). The webview's CSP frame-src, port
+      // mapping and daemon-origin meta name the old port, so rebuild the
+      // document; its fresh "dp:ready" reconnects on the new port.
+      // #762 — the old binding is withdrawn at once; the new daemon's is
+      // verified below and the document rebuilt again if it binds.
+      this.bridge.disconnect();
+      this.bindingGeneration++;
+      this.binding = { kind: "unavailable", reason: "unverified" };
+      this.applyOptions(webview);
+      webview.html = this.getHtml(webview);
+    }
+    // #762 — same port: a restart (new pid/startedAt/token), removal, or
+    // just a heartbeat. Only a changed binding rebuilds the document.
+    void this.refreshBinding(webview, true);
   }
 
   // HH5 — fetch the daemon's projectHash so the WS upgrade carries the GG2
