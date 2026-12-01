@@ -111,6 +111,24 @@ describe("HTTP Routes", () => {
       expect((await res.json()).content).toBe("hi there\n");
     });
 
+    // #765/#766 — the VS Code extension's token-acceptance probe sends
+    // `GET /api/files` with NO `path` and reads only the status: 401 means the
+    // token was rejected, 400 (the missing-path error) means it was accepted.
+    // That depends on the bearer gate running BEFORE the path check. Keep this
+    // order, or the extension would treat a wrong token as accepted.
+    it("token-acceptance probe contract: no path ⇒ 401 for a missing or wrong token, 400 for the right one", async () => {
+      const authed = withHash(createHttpRoutes(store, tmpDir, () => {}, undefined, "tok-files"), tmpDir);
+      for (const host of ["localhost:3847", "127.0.0.1:3847"]) {
+        const missing = await authed.request("/api/files", { headers: { host } });
+        expect(missing.status, host).toBe(401);
+        const wrong = await authed.request("/api/files", { headers: { host, Authorization: "Bearer not-the-token" } });
+        expect(wrong.status, host).toBe(401);
+        expect((await wrong.json()).code).toBe("daemon_auth_required");
+        const right = await authed.request("/api/files", { headers: { host, Authorization: "Bearer tok-files" } });
+        expect(right.status, host).toBe(400);
+      }
+    });
+
     it("S2 — a file over the size cap is rejected with 413, not buffered into memory", async () => {
       // 6 MiB > the 5 MiB ceiling
       fs.writeFileSync(path.join(tmpDir, "huge.txt"), Buffer.alloc(6 * 1024 * 1024, "x"));

@@ -4,7 +4,7 @@
  * exercised against a real temp dir (no mocks) with XDG_RUNTIME_DIR pointed
  * at it so the runtime location is hermetic.
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -119,6 +119,37 @@ describe("token sidecar IO", () => {
       expect(fs.readdirSync(path.dirname(file)).filter((f) => f.includes(".tmp."))).toEqual([]);
     },
   );
+
+  (process.platform === "win32" ? it.skip : it)(
+    "#766 review — a directory at the sidecar path is refused, not a fatal throw",
+    () => {
+      const sidecar = tokenSidecarPath(projectRoot);
+      fs.mkdirSync(sidecar, { recursive: true });
+      let res: ReturnType<typeof writeTokenSidecar> | undefined;
+      expect(() => { res = writeTokenSidecar(projectRoot, { authToken: "secret-dir", pid: 1, port: 3847 }); }).not.toThrow();
+      expect(res?.refused).toBe(true);
+      expect(res?.honored).toBe(false);
+      expect(fs.statSync(sidecar).isDirectory()).toBe(true);
+    },
+  );
+
+  it("#766 review — an lstat failure other than ENOENT at the sidecar path is refused", () => {
+    const sidecar = tokenSidecarPath(projectRoot);
+    const real = fs.lstatSync;
+    // A narrow fault injection: the sidecar path's lstat fails with EACCES
+    // (every other path, including the directory check, is the real call).
+    const spy = vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (String(p) === sidecar) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      return (real as (...a: unknown[]) => fs.Stats)(p, ...rest);
+    }) as typeof fs.lstatSync);
+    try {
+      const res = writeTokenSidecar(projectRoot, { authToken: "secret-eacces", pid: 1, port: 3847 });
+      expect(res.refused).toBe(true);
+      expect(fs.existsSync(sidecar)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   it("returns null when no sidecar exists", () => {
     expect(readTokenSidecar("/some/other/never-written")).toBeNull();

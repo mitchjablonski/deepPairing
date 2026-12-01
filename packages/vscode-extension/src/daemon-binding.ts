@@ -119,6 +119,10 @@ export interface BindingDeps {
    *  the missing path, reading nothing). Resolves to the answered status, or
    *  null (or rejects) on no response at all. */
   probeToken(port: number, token: string, projectHash: string): Promise<{ status: number } | null>;
+  /** #766 review — does the refresh that asked still own the provider's
+   *  current selection (generation, chosen daemon.json)? Checked right
+   *  before the authenticated request is dispatched. Absent: always true. */
+  isCurrent?(): boolean;
 }
 
 /** Same derivation as the daemon (project-root.ts `projectHashOf`). */
@@ -206,7 +210,7 @@ function sameIdentity(a: BindingIdentity, b: BindingIdentity): boolean {
     a.projectRoot === b.projectRoot && a.tokenFingerprint === b.tokenFingerprint;
 }
 
-function boundIdentity(b: VerifiedBinding): BindingIdentity {
+export function boundIdentity(b: VerifiedBinding): BindingIdentity {
   return { pid: b.pid, port: b.port, startedAt: b.startedAt, projectRoot: b.projectRoot, tokenFingerprint: tokenFingerprint(b.token) };
 }
 
@@ -240,6 +244,12 @@ export async function resolveBinding(
   chosen: DaemonDiscovery | null,
   ctx: BindingContext,
   deps: BindingDeps,
+  /** #766 review — the identity of the binding the document already holds,
+   *  if any. When the discovery and token still match it exactly, the token
+   *  was already accepted by this very daemon process (its token never
+   *  changes), so the authenticated probe is skipped: a 30 s heartbeat no
+   *  longer re-sends the bearer or logs a 401 each time. */
+  accepted?: BindingIdentity,
 ): Promise<BindingResult> {
   const gate = contextGate(ctx);
   if (gate) return { kind: "unavailable", reason: gate };
@@ -260,7 +270,15 @@ export async function resolveBinding(
   // the view claiming it could write while every write 401ed).
   const identityOk = answer !== null && identityVerified(answer, chosen, projectHash);
   let tokenAnswer: { status: number } | null = null;
-  if (identityOk) {
+  if (identityOk && accepted && sameIdentity(accepted, identityOf(chosen, token))) {
+    tokenAnswer = { status: 400 }; // already accepted by this daemon process
+  } else if (identityOk) {
+    // #766 review — the identity request was awaited: before the bearer goes
+    // out, make sure this refresh still owns the selection and daemon.json
+    // still names this daemon with this token. Otherwise send nothing.
+    if (deps.isCurrent && !deps.isCurrent()) return { kind: "unavailable", reason: "unverified" };
+    const pre = deps.readDiscovery(chosen.file);
+    if (!pre || !sameDaemon(pre, chosen) || tokenFor(pre, deps) !== token) return { kind: "unavailable", reason: "unverified" };
     try {
       tokenAnswer = await deps.probeToken(chosen.port, token, projectHash);
     } catch {

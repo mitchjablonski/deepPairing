@@ -149,7 +149,11 @@ export function writeTokenSidecar(
   // itself never follows a link.
   try {
     const fst = fs.lstatSync(file);
-    if (fst.isSymbolicLink() || (uid !== undefined && fst.uid !== uid)) {
+    // #766 review — anything but a regular file we own is refused (and the
+    // daemon carries on without sidecar auth, as before): a symlink, another
+    // user's file, or a directory, which `rename` would otherwise fail on
+    // with EISDIR and turn into a fatal startup error.
+    if (!fst.isFile() || (uid !== undefined && fst.uid !== uid)) {
       return { path: file, mode: fst.mode & 0o777, honored: false, refused: true };
     }
   } catch (err) {

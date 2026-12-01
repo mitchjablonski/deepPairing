@@ -27,6 +27,8 @@ let extDir: string;
 let live: Map<number, Daemon | Promise<Daemon | null>>;
 /** A daemon-info probe that times out (no answer at all). */
 const TIMEOUT = { port: 0, pid: 0, startedAt: "", projectRoot: "" } as Daemon;
+/** #766 review — daemon-info answers 503 and its body stalls. */
+const NON_OK_STALLED = { port: 0, pid: -8, startedAt: "", projectRoot: "" } as Daemon;
 /** #765 — daemon-info headers arrive, the body read times out. */
 const BODY_TIMEOUT = { port: 0, pid: -9, startedAt: "", projectRoot: "" } as Daemon;
 /** A daemon-info probe that is answered, but with a 503. */
@@ -39,7 +41,7 @@ const fetched: string[] = [];
 /** Every probe's init, to pin how the extension calls the daemon. */
 const inits: Array<{ url: string; init?: RequestInit }> = [];
 /** #765 — per-port override for the token probe (GET /api/files). */
-let tokenProbe: Map<number, "timeout" | number>;
+let tokenProbe: Map<number, "timeout" | "typeerror" | "stalled-401" | number>;
 
 function writeDaemonJson(folder: string, d: Daemon, opts: { withToken?: boolean } = {}): void {
   fs.mkdirSync(path.join(folder, ".deeppairing"), { recursive: true });
@@ -104,9 +106,16 @@ beforeEach(() => {
       // 400 for the missing `path`.
       const override = tokenProbe.get(port);
       if (override === "timeout") throw new DOMException("timed out", "TimeoutError");
+      if (override === "typeerror") throw new TypeError("fetch failed");
+      // Headers answered 401; the body never arrives (cancel never settles).
+      if (override === "stalled-401") return { status: 401, ok: false, body: { cancel: () => new Promise(() => {}) } } as unknown as Response;
       if (typeof override === "number") return new Response("{}", { status: override });
       const auth = new Headers(init?.headers).get("Authorization");
       return new Response("{}", { status: auth === `Bearer ${d.token}` ? 400 : 401 });
+    }
+    if (d === NON_OK_STALLED) {
+      // #766 review — non-OK headers, then the body read times out.
+      return { status: 503, ok: false, body: { cancel: () => Promise.resolve() }, json: () => Promise.reject(new DOMException("timed out", "TimeoutError")) } as unknown as Response;
     }
     if (d === BODY_TIMEOUT) {
       // Headers arrived; the body read times out.
@@ -537,28 +546,120 @@ describe("#762 provider write binding", () => {
       expect(h.get("X-Project-Hash")).toBe(projectHashOf(a));
     });
 
-    it("item 1: a token probe with no response follows the silence rule; any other answer withdraws", async () => {
-      const { a, dA, v } = await boundA();
+    /** The provider's current binding (to tell silence from an answered
+     *  failure where the rendered document is the same "unverified"). */
+    const bindingOf = (v: { provider: unknown }) => (v.provider as { binding: Record<string, unknown> }).binding;
+    const authorizedProbes = (token: string) =>
+      inits.filter((p) => p.url.endsWith("/api/files") && new Headers(p.init?.headers).get("Authorization") === `Bearer ${token}`);
+
+    it("item 1: token-probe silence is a probe failure; a 500 or a non-timeout rejection is an answered failure", async () => {
+      const a = folder("a");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      writeDaemonJson(a, dA);
+      live.set(29101, dA);
+      fakeVscode.setFolders([a]);
       tokenProbe.set(29101, "timeout");
+      let v = await open();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+      expect(bindingOf(v).probeFailed).toBeDefined();
+      // Then the daemon answers: bound.
+      tokenProbe.delete(29101);
       writeDaemonJson(a, dA);
       fakeVscode.fireWatchers("change");
       await flush();
-      expect(v.htmls).toHaveLength(1); // kept, no reload
-      tokenProbe.set(29101, 500);
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_A);
+
+      for (const override of [500, "typeerror"] as const) {
+        tokenProbe.set(29101, override);
+        v = await open();
+        expect(auth(v.webview.html), String(override)).toEqual({ writes: "unavailable", reason: "unverified" });
+        expect(bindingOf(v).probeFailed, String(override)).toBeUndefined();
+      }
+    });
+
+    it("review P3-3: an unchanged bound binding is not re-probed with the token on heartbeats", async () => {
+      const { a, dA } = await boundA();
+      expect(authorizedProbes(TOKEN_A)).toHaveLength(1);
+      for (let i = 0; i < 3; i++) {
+        writeDaemonJson(a, dA);
+        fakeVscode.fireWatchers("change");
+        await flush();
+      }
+      expect(authorizedProbes(TOKEN_A)).toHaveLength(1);
+      expect(inits.filter((p) => p.url.endsWith("/api/daemon-info")).length).toBe(4);
+    });
+
+    it("review P2-1: a token probe answered 401 is decided from headers; a stalled body is never awaited", async () => {
+      const a = folder("a");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      writeDaemonJson(a, dA);
+      live.set(29101, dA);
+      fakeVscode.setFolders([a]);
+      tokenProbe.set(29101, "stalled-401");
+      const v = await open();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "credential-rejected" });
+    });
+
+    it("review P2-1: non-OK daemon-info headers with a stalled body withdraw (not silence)", async () => {
+      const { a, dA, v } = await boundA();
+      live.set(29101, NON_OK_STALLED);
       writeDaemonJson(a, dA);
       fakeVscode.fireWatchers("change");
       await flush();
       expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+      expect(tokensIn(v.webview.html)).toEqual([]);
     });
 
-    it("item 1: a token that stops being accepted (heartbeat) withdraws with credential-rejected", async () => {
-      const { a, dA, v } = await boundA();
-      tokenProbe.set(29101, 401);
+    function deferred() {
+      let settle!: (d: Daemon | null) => void;
+      const p = new Promise<Daemon | null>((r) => { settle = r; });
+      return { p, settle };
+    }
+
+    it("review P2-2 (a): a token rotated during the identity request is never sent", async () => {
+      const a = folder("a");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      writeDaemonJson(a, dA);
+      fakeVscode.setFolders([a]);
+      const v = await open(); // daemon not answering yet: no binding
+      expect(tokensIn(v.webview.html)).toEqual([]);
+
+      const identity = deferred();
+      live.set(29101, identity.p);
       writeDaemonJson(a, dA);
       fakeVscode.fireWatchers("change");
       await flush();
-      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "credential-rejected" });
-      expect(tokensIn(v.webview.html)).toEqual([]);
+      writeDaemonJson(a, { ...dA, token: TOKEN_A2 }); // rotated, no event yet
+      identity.settle({ ...dA, token: TOKEN_A2 });
+      await flush();
+      expect(authorizedProbes(TOKEN_A)).toEqual([]);
+      expect(tokensIn(v.webview.html)).not.toContain(TOKEN_A);
+    });
+
+    it("review P2-2 (b): the supplying folder removed during the identity request: no authenticated request", async () => {
+      const a = folder("a");
+      const b = folder("b");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      const dB: Daemon = { port: 29102, pid: 102, startedAt: "t1", projectRoot: b, token: TOKEN_B };
+      writeDaemonJson(b, dB);
+      writeDaemonJson(a, dA); // A is freshest: followed
+      live.set(29102, dB);
+      fakeVscode.setFolders([a, b]);
+      const v = await open(); // A not answering yet
+      expect(metaOrigin(v.webview.html)).toBe("http://localhost:29101");
+
+      const identity = deferred();
+      live.set(29101, identity.p);
+      writeDaemonJson(a, dA);
+      fakeVscode.fireWatchers("change");
+      await flush();
+      fakeVscode.changeFolders([b]); // A's daemon.json still exists on disk
+      await flush();
+      identity.settle(dA);
+      await flush();
+      expect(authorizedProbes(TOKEN_A)).toEqual([]);
+      expect(auth(v.webview.html)?.token).toBe(TOKEN_B);
+      expectNoCrossBinding(v.htmls, { [TOKEN_A]: 29101, [TOKEN_B]: 29102 });
     });
 
     it("item 4: daemon-info headers in time but a timed-out body is silence: the binding is kept", async () => {
