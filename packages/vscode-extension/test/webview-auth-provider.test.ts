@@ -544,6 +544,35 @@ describe("#762 provider write binding", () => {
       const h = new Headers(probe.init?.headers);
       expect(h.get("Authorization")).toBe(`Bearer ${TOKEN_A}`);
       expect(h.get("X-Project-Hash")).toBe(projectHashOf(a));
+      expect(inits.filter((p) => p.url.endsWith("/api/files"))).toHaveLength(1);
+      const identities = inits.filter((p) => p.url.endsWith("/api/daemon-info"));
+      expect(identities).toHaveLength(2);
+      for (const request of identities) expect(new Headers(request.init?.headers).has("Authorization")).toBe(false);
+    });
+
+    it("#767 a same-port replacement between identity and token probes reports unverified", async () => {
+      const a = folder("a");
+      const dA: Daemon = { port: 29101, pid: 101, startedAt: "t1", projectRoot: a, token: TOKEN_A };
+      const dB: Daemon = { ...dA, pid: 202, startedAt: "t2", token: TOKEN_B };
+      writeDaemonJson(a, dA);
+      fakeVscode.setFolders([a]);
+      const requests: Array<{ url: string; init?: RequestInit }> = [];
+      let replaced = false;
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        requests.push({ url, init });
+        if (url.endsWith("/api/files")) {
+          replaced = true;
+          return new Response("{}", { status: 401 });
+        }
+        return new Response(JSON.stringify(info(replaced ? dB : dA)));
+      });
+      const v = await open();
+      expect(auth(v.webview.html)).toEqual({ writes: "unavailable", reason: "unverified" });
+      expect(tokensIn(v.htmls.join(""))).toEqual([]);
+      expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+        "/api/daemon-info", "/api/files", "/api/daemon-info",
+      ]);
+      expect(new Headers(requests[2]!.init?.headers).has("Authorization")).toBe(false);
     });
 
     /** The provider's current binding (to tell silence from an answered
