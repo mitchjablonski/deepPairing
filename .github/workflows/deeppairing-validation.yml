@@ -101,13 +101,19 @@ jobs:
           const exit = Number(process.env.HARNESS_EXIT);
           const preload = result.checks?.["native-modulepreload"];
           const font = result.checks?.["native-fonts-csp"];
+          const probe = preload?.emittedHelperProbe;
           const assets = { observerInstalled: preload?.observerInstalled === true,
+            helperAttempted: probe?.attempted, helperImported: probe?.imported,
+            helperExport: probe?.helperExport, absentBefore: probe?.absentBefore,
+            naturalPreloads: preload?.naturalAppPreloads?.links, naturalDynamicPreloads: preload?.naturalAppPreloads?.dynamic,
+            observedDynamicPreloads: preload?.observedDynamicCount,
             successfulDynamicPreloads: preload?.successfulDynamicPreloads?.length,
             assetFailures: preload?.assetFailures?.length, loadedFaces: font?.loadedFaces,
             fontCspViolations: font?.fontCspViolations,
             successfulFontRequests: font?.fontRequests?.filter(({ resource, status }) => resource && status >= 200 && status < 300).length };
+          const restart = result.nativeRestartDiagnostics;
           const proof = { product: process.env.PRODUCT_SHA, harness: process.env.HARNESS_SHA, vscode: result.vscode?.version,
-            vscodeCommit: result.vscode?.commit, node: process.version, exit, failed, checks, assets };
+            vscodeCommit: result.vscode?.commit, node: process.version, exit, failed, checks, assets, restart };
           fs.writeFileSync(path.join(out, "native-proof.json"), JSON.stringify(proof, null, 2));
           console.log(JSON.stringify(proof, null, 2));
           if (exit || result.error || result.vscode?.version !== process.env.VSCODE_VERSION ||

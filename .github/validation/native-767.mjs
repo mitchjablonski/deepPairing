@@ -83,6 +83,43 @@ function trackAssets767(win) {
 async function checkAssets767(win, renderOk, font) {
   const tracked = assetWindows767.get(win);
   const doc = await findDocFrame(win, 5000);
+  // Natural lazy imports can need no new preload links: their shared
+  // dependencies already have static index.html modulepreloads. Exercise the
+  // untouched generated helper with an unused real emitted lazy module too.
+  const assets = await fs.readdir(path.join(REPO, "packages/vscode-extension/web-dist/assets"));
+  const helperFiles = assets.filter((name) => /^preload-helper-[A-Za-z0-9_-]+\.js$/.test(name));
+  const targetFiles = assets.filter((name) => /^ResearchArtifact-[A-Za-z0-9_-]+\.js$/.test(name));
+  let helperProbe = { attempted: false, imported: false };
+  const natural = doc ? await doc.evaluate(() => {
+    const s = window.__dp767assets;
+    return s ? { links: s.links.length, dynamic: s.links.filter((link) => link.dynamic).length } : null;
+  }) : null;
+  if (doc && helperFiles.length === 1 && targetFiles.length === 1) {
+    helperProbe = await doc.evaluate(async ({ helperFile, targetFile }) => {
+      const entry = [...document.querySelectorAll('script[type="module"][src]')]
+        .find((script) => /\/assets\/index-[A-Za-z0-9_-]+\.js$/.test(new URL(script.src).pathname));
+      if (!entry) return { attempted: false, imported: false, missingEntry: true };
+      const importer = entry.src;
+      const target = new URL("./" + targetFile, importer).href;
+      const absentBefore = ![...document.querySelectorAll('link[rel="modulepreload"]')].some((link) => link.href === target);
+      if (!absentBefore) return { attempted: false, imported: false, absentBefore };
+      try {
+        const helper = await import(new URL("./" + helperFile, importer).href);
+        if (typeof helper.t !== "function") return { attempted: true, imported: false, helperExport: false, absentBefore };
+        const module = await helper.t(() => import(target), ["./" + targetFile], importer);
+        return { attempted: true, imported: typeof module.ResearchArtifact === "function", helperExport: true, absentBefore };
+      } catch (error) {
+        return { attempted: true, imported: false, absentBefore, errorName: error instanceof Error ? error.name : "unknown" };
+      }
+    }, { helperFile: helperFiles[0], targetFile: targetFiles[0] });
+    // Await the actual target resource's network completion, not only the
+    // module promise (Playwright requestfinished can arrive just afterward).
+    await waitFor(async () => {
+      if (tracked) await Promise.all([...tracked.pending]);
+      return (tracked?.requests ?? []).some((request) => request.resource && request.path === "/assets/" + targetFiles[0] &&
+        typeof request.status === "number" && request.status >= 200 && request.status < 300);
+    }, (ok) => ok, 10_000, 100);
+  }
   const observed = doc ? await doc.evaluate(() => {
     const s = window.__dp767assets;
     return s ? { installed: s.installed, links: s.links, fontCspViolations: s.fontCspViolations } : null;
@@ -94,10 +131,15 @@ async function checkAssets767(win, renderOk, font) {
     request.resource && request.protocol === link.protocol && request.path === link.path &&
     typeof request.status === "number" && request.status >= 200 && request.status < 300));
   const failures = requests.filter((request) => request.wrongRoot ||
-    (request.resource && (typeof request.status !== "number" || request.status >= 400)));
-  record("native-modulepreload", !!tracked && observed?.installed === true && renderOk && positive.length > 0 &&
+    (request.resource && (typeof request.status !== "number" || request.status >= 300)));
+  const probePositive = positive.some((link) => link.path === "/assets/" + targetFiles[0]);
+  record("native-modulepreload", !!tracked && observed?.installed === true && renderOk && helperProbe.imported && probePositive &&
     !links.some((link) => link.wrongRoot) && failures.length === 0,
     { observerInstalled: observed?.installed === true, renderedMermaid: renderOk,
+      naturalAppPreloads: natural, emittedHelperProbe: helperProbe,
+      observedPreloadCount: links.length, observedDynamicCount: links.filter((link) => link.dynamic).length,
+      observedResourceCount: links.filter((link) => link.resource).length,
+      emittedHelperCandidates: helperFiles.length, emittedTargetCandidates: targetFiles.length,
       successfulDynamicPreloads: positive, assetFailures: failures, assetRequests: requests });
   const fontCspViolations = (observed?.fontCspViolations ?? 0) + (tracked?.fontCspConsole ?? 0);
   record("native-fonts-csp", !!tracked && observed?.installed === true && renderOk &&
@@ -117,4 +159,19 @@ const windowAnchor = '  const win = await app.firstWindow({ timeout: 90_000 });'
 add(windowAnchor, windowAnchor + '\n  trackAssets767(win);\n  await win.context().addInitScript(' + installAssetObserver.toString() + ');');
 const fontAnchor = '      results.font = font;';
 add(fontAnchor, fontAnchor + '\n      await checkAssets767(win, r1.ok && r2.ok, font);');
+const restartAnchor = '      record("auth-same-port-restart",';
+add(restartAnchor, String.raw`
+      results.nativeRestartDiagnostics = {
+        samePort, newPid: C.proc?.pid !== old.pid, newToken,
+        documentRebuilt: rebuilt.ok, artifactShown: shown2.ok, clickedApprove: approved2,
+        storedApproved: status2 === "approved",
+        authenticatedWrites: writes2.filter((request) => request.hasAuth).length,
+        authenticatedWriteStatuses: writes2.filter((request) => request.hasAuth).map((request) =>
+          typeof request.status === "number" ? request.status : "failed"),
+        successfulNewTokenWrite: writes2.some((request) => request.hasAuth && request.status >= 200 &&
+          request.status < 300 && request.authHash === bearerHash(C.token)),
+        oldTokenRequestsAfterRestart, newTokenRequestsAfterRestart, otherTokenRequestsAfterRestart,
+        boundary: "after-daemon-start-returned",
+      };
+` + restartAnchor);
 await fs.writeFile(output, source);
