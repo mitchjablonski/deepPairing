@@ -25,7 +25,9 @@ test("landing capture: revised HTML page, anchored human question and agent repl
   const home = path.join(root, "home");
   const project = path.join(root, "harbor-onboarding");
   await Promise.all([home, project].map((directory) => fs.mkdir(directory)));
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "dark" });
+  // Just above the product's wide-rail breakpoint after collapsing its sidebar.
+  // Extra viewport height gives native controls room; the final clip removes it.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: 2, colorScheme: "dark" });
   // The synthetic page has no external dependencies; refuse external requests
   // from the actual companion as well, including font/image/telemetry traffic.
   await context.route("**/*", async (route) => {
@@ -85,7 +87,7 @@ test("landing capture: revised HTML page, anchored human question and agent repl
     await page.goto(opened.companionUrl!);
     await page.locator(`button[data-artifact-item="${second.artifactId}"]`).click();
     // Use the product's own layout control so the page and review thread fit
-    // beside each other at 1440px, rather than changing CSS for the capture.
+    // beside each other, rather than changing CSS for the capture.
     await page.getByTitle("Collapse sidebar", { exact: true }).click();
     const pane = page.locator(`[data-dp-pane][data-artifact-id="${second.artifactId}"]:not([inert])`);
     await expect(pane.getByTestId("page-revise-reason")).toContainText(reason);
@@ -113,6 +115,12 @@ test("landing capture: revised HTML page, anchored human question and agent repl
     await expect(composer.getByText(answer, { exact: true })).toBeVisible();
     await expect(composer.getByText(question, { exact: true }).and(page.locator(":not(textarea)"))).toBeVisible();
     await expect(changes).toContainText("Changes since v1: on");
+    const bootstrap = page.getByRole("button", { name: "Dismiss bootstrap message", exact: true });
+    if (await bootstrap.isVisible()) await bootstrap.click();
+    // Dismiss the actual saved/answered notifications with their UI controls.
+    const notifications = page.getByRole("button", { name: "Dismiss", exact: true });
+    for (let count = 0; count < 8 && await notifications.count(); count++) await notifications.first().click();
+    await expect(notifications).toHaveCount(0);
     // Clicking the lower heading and focusing the reply composer can scroll
     // this normal product pane past its revision header. Return to its top:
     // the wide review rail keeps the thread alongside the page there.
@@ -121,8 +129,30 @@ test("landing capture: revised HTML page, anchored human question and agent repl
     await expect(composer.getByText(answer, { exact: true })).toBeInViewport();
     await page.evaluate(async () => { await document.fonts.ready; });
     await page.mouse.move(4, 4);
+    // Crop only empty surrounding space, using real layout bounds. Keep the
+    // entire revision card, authored content, human question and agent answer.
+    const keyContent = [pane.getByTestId("page-version-changes"), frame.locator("main"),
+      composer.getByText(question, { exact: true }).and(page.locator(":not(textarea)")),
+      composer.getByText("Agent", { exact: true }), composer.getByText(answer, { exact: true })];
+    const boxes = await Promise.all(keyContent.map(async (locator) => {
+      const box = await locator.boundingBox();
+      expect(box, "each claimed capture element has real layout bounds").not.toBeNull();
+      return box!;
+    }));
+    const viewport = page.viewportSize()!;
+    const left = Math.max(0, Math.floor(Math.min(...boxes.map((box) => box.x)) - 8));
+    const top = Math.max(0, Math.floor(Math.min(...boxes.map((box) => box.y)) - 8));
+    const right = Math.min(viewport.width, Math.ceil(Math.max(...boxes.map((box) => box.x + box.width)) + 8));
+    const bottom = Math.min(viewport.height, Math.ceil(Math.max(...boxes.map((box) => box.y + box.height)) + 12));
+    const clip = { x: left, y: top, width: right - left, height: bottom - top };
+    for (const box of boxes) {
+      expect(box.x).toBeGreaterThanOrEqual(clip.x);
+      expect(box.y).toBeGreaterThanOrEqual(clip.y);
+      expect(box.x + box.width).toBeLessThanOrEqual(clip.x + clip.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(clip.y + clip.height);
+    }
     await fs.mkdir(path.dirname(capturePath), { recursive: true });
-    await page.screenshot({ path: capturePath, fullPage: false, animations: "disabled" });
+    await page.screenshot({ path: capturePath, clip, animations: "disabled" });
   } finally {
     await context.close();
     const info = readDaemonInfo(project);
