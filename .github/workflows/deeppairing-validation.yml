@@ -1,0 +1,172 @@
+name: DeepPairing native and landing validation
+
+on:
+  push:
+    branches:
+      - codex/767-769-validation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deepPairing-767-769-validation
+  cancel-in-progress: true
+
+env:
+  PRODUCT_SHA: 390693ebed61145d500e2ea81f439004b621e544
+
+jobs:
+  native-vscode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      HARNESS_SHA: 18d819addc8b776b4f929b038fc637a6f7e53bb4
+      VSCODE_VERSION: 1.148.0
+      CHECKS: render,hideshow,crosssession,auth,quiet,rejected,repair,authuntrusted
+      PORT_BASE: 24000
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: validation
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.HARNESS_SHA }}
+          path: harness
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Qualify and build pinned product
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+          test "$(git -C harness rev-parse HEAD)" = "$HARNESS_SHA"
+          test "$(node --version)" = v22.13.0
+          test "$(pnpm --version)" = 10.33.0
+          test "$(node -p 'require("./package.json").packageManager')" = pnpm@10.33.0
+          source /etc/os-release
+          test "$VERSION_ID" = 24.04
+          echo "$PRETTY_NAME $(uname -m) | node $(node --version) | pnpm $(pnpm --version)"
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Prepare isolated Electron harness
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y xvfb xauth libnss3 libnspr4 libatk-bridge2.0-0t64 libsecret-1-0 libxss1 libasound2t64 libgbm1
+          root="$RUNNER_TEMP/dp-native-767"
+          mkdir -p "$root"/{home,tmp,cache,config,deps,out}
+          printf '%s\n' '{"private":true}' > "$root/deps/package.json"
+          npm --prefix "$root/deps" install --no-audit --no-fund --ignore-scripts --save-exact playwright-core@1.56.1 @vscode/test-electron@2.5.2
+          node validation/.github/validation/native-767.mjs \
+            harness/packages/vscode-extension/e2e-vscode/harness.mjs "$root/native.mjs"
+          {
+            echo "NATIVE_ROOT=$root"
+            echo "DP_REPO=$GITHUB_WORKSPACE"
+            echo "HARNESS_DEPS=$root/deps"
+            echo "VSCODE_CACHE=$root/vscode-cache"
+            echo "OUT=$root/out"
+          } >> "$GITHUB_ENV"
+      - name: Run and require native positive controls
+        shell: bash
+        run: |
+          export HOME="$NATIVE_ROOT/home" TMPDIR="$NATIVE_ROOT/tmp"
+          export XDG_CACHE_HOME="$NATIVE_ROOT/cache" XDG_CONFIG_HOME="$NATIVE_ROOT/config"
+          set +e
+          timeout 1200 xvfb-run -a -s "-screen 0 1600x1000x24" node "$NATIVE_ROOT/native.mjs" > "$OUT/console.log" 2>&1
+          rc=$?
+          set -e
+          awk '/CHECK [a-z0-9-]+: (PASS|FAIL)$/' "$OUT/console.log"
+          export HARNESS_EXIT="$rc"
+          node --input-type=module - <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+          const out = process.env.OUT;
+          const file = path.join(out, "results.json");
+          const result = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+          const checks = Object.fromEntries(Object.entries(result.checks ?? {}).map(([key, value]) => [key, value.pass === true]));
+          const required = ["snapshot-first-open", "render", "hideshow-snapshot", "hideshow-reconnect", "crosssession-toast", "crosssession-isolation",
+            "auth-write", "auth-token-exposure", "heartbeat-quiet", "auth-same-port-restart", "credential-rejected", "repair-save",
+            "readonly-no-ack-removed", "auth-daemon-json-removed", "readonly-no-ack-untrusted", "auth-untrusted-fail-closed", "fonts",
+            "native-fonts-csp", "native-modulepreload", "no-csp-api-refusals"];
+          const failed = required.filter((name) => checks[name] !== true);
+          const exit = Number(process.env.HARNESS_EXIT);
+          const preload = result.checks?.["native-modulepreload"];
+          const font = result.checks?.["native-fonts-csp"];
+          const assets = { observerInstalled: preload?.observerInstalled === true,
+            successfulDynamicPreloads: preload?.successfulDynamicPreloads?.length,
+            assetFailures: preload?.assetFailures?.length, loadedFaces: font?.loadedFaces,
+            fontCspViolations: font?.fontCspViolations,
+            successfulFontRequests: font?.fontRequests?.filter(({ resource, status }) => resource && status >= 200 && status < 300).length };
+          const proof = { product: process.env.PRODUCT_SHA, harness: process.env.HARNESS_SHA, vscode: result.vscode?.version,
+            vscodeCommit: result.vscode?.commit, node: process.version, exit, failed, checks, assets };
+          fs.writeFileSync(path.join(out, "native-proof.json"), JSON.stringify(proof, null, 2));
+          console.log(JSON.stringify(proof, null, 2));
+          if (exit || result.error || result.vscode?.version !== process.env.VSCODE_VERSION ||
+              failed.length || Object.values(checks).some((pass) => !pass)) process.exitCode = 1;
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-vscode-767-proof
+          path: ${{ runner.temp }}/dp-native-767/out/native-proof.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  landing-capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: validation
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Qualify and build pinned product
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+          test "$(node --version)" = v22.13.0
+          test "$(pnpm --version)" = 10.33.0
+          test "$(node -p 'require("./package.json").packageManager')" = pnpm@10.33.0
+          source /etc/os-release
+          test "$VERSION_ID" = 24.04
+          echo "$PRETTY_NAME $(uname -m) | node $(node --version) | pnpm $(pnpm --version)"
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm --filter @deeppairing/mcp-server exec playwright install --with-deps chromium
+      - name: Capture the synthetic HTML review in Chromium
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/dp-landing-769"
+          mkdir -p "$root"/{home,tmp,cache,config,out}
+          cp validation/packages/mcp-server/e2e/capture-landing-page.e2e.ts packages/mcp-server/e2e/
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          export HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" XDG_CONFIG_HOME="$root/config"
+          export LANDING_CAPTURE_PNG="$root/out/html-review.png"
+          pnpm --filter @deeppairing/mcp-server test:e2e capture-landing-page.e2e.ts
+          test -s "$LANDING_CAPTURE_PNG"
+          { echo "Product $PRODUCT_SHA"; echo "Fixture $(git -C validation rev-parse HEAD)"; sha256sum "$LANDING_CAPTURE_PNG"; } > "$root/out/provenance.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: landing-page-769-capture
+          path: |
+            ${{ runner.temp }}/dp-landing-769/out/html-review.png
+            ${{ runner.temp }}/dp-landing-769/out/provenance.txt
+          if-no-files-found: error
+          retention-days: 14
