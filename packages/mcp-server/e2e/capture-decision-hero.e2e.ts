@@ -36,7 +36,7 @@ test("landing decision hero: choose how to roll out autosave", async ({ browser 
     // Same artifact + DecisionRecord API seam as review-loop.e2e.ts; the
     // recommendation is a proposal, while both native choices remain enabled.
     await daemon.post(session, "artifacts", { id: artifactId, type: "decision", title,
-      content: { context: contextSentence, decisionId, stakes: "medium", options } });
+      content: { title, context: contextSentence, decisionId, stakes: "medium", options } });
     await daemon.post(session, "decisions", { decisionId, artifactId, context: contextSentence, stakes: "medium", options });
     context = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 2, colorScheme: "dark" });
     await context.route("**/*", async (route) => {
