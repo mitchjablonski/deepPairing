@@ -1,6 +1,6 @@
 # deepPairing
 
-deepPairing puts the consequential choices a coding agent makes in front of a human before the agent implements them. The agent presents what it found, the options it weighed and its plan in a local review UI called the Companion. Review the page, comment on a passage, choose an option, or approve or reject a proposal. The workflow asks the agent to read your feedback before it builds.
+deepPairing puts the consequential choices a coding agent makes in front of a human before the agent implements them. The agent presents what it found, the options it weighed and its plan in a local review UI called the Companion. Review the evidence, comment inline, choose an option, or approve or reject a proposal. The workflow asks the agent to read your feedback before it builds.
 
 No account and no telemetry. Review data stays on your machine until you export a page or post a PR review yourself.
 
@@ -32,18 +32,22 @@ node "$clone/packages/mcp-server/dist/cli/init.js" setup-agent --agent codex
 
 Requirements for each path are in the sections below and in [INSTALL.md](INSTALL.md).
 
-![Synthetic HTML review in the deepPairing browser Companion showing an anchored question, the agent's reply, and changes since the previous revision.](docs/assets/html-review.png)
+![A structured finding in the deepPairing Companion with inline code evidence and review controls.](docs/assets/review-surface.png)
 
-*The screenshot uses synthetic content and a source build of main. The standalone CLI commands for replying and revising are available on main.*
-
-## How the HTML review loop works
+## How a review works
 
 1. **The agent opens a session.** The Companion opens in your browser, where you review.
-2. **The agent presents its work.** That can be a page of findings, a plan, or a set of 2 to 4 options with pros, cons, effort and risk. Findings carry file and line evidence.
+2. **The agent presents its work.** That can be findings with file and line evidence, a plan, or a set of 2 to 4 options with pros, cons, effort and risk.
 3. **You review in the Companion.** Comment on a line or passage, ask why, pick an option, approve, or reject with a reason.
 4. **The agent reads your feedback.** The agent keeps working while you review. Feedback that arrives late stays queued in the session.
-5. **The agent answers and revises.** The agent can reply under your comment and present a revision with page changes highlighted. With the standalone CLI, this step uses the source build from main.
+5. **The agent answers and revises.** The agent can reply under your comment and present a revision.
 6. **The run ends with a debrief** of what changed and what still needs your eyes.
+
+### HTML page review
+
+The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as a visual plan or prototype. The document preview runs in an isolated frame. The Companion handles comments and review controls around it.
+
+See the anchored question, agent reply, and revision highlight in the [synthetic HTML review example](docs/assets/html-review.png). The example uses a source build of main. Standalone CLI reply and revision commands are available on main.
 
 ## Good fit
 
