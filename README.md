@@ -1,6 +1,10 @@
 # deepPairing
 
-deepPairing puts the consequential choices a coding agent makes in front of a human before the agent implements them. The agent presents what it found, the options it weighed and its plan in a local review UI called the Companion. Review the evidence, comment inline, choose an option, or approve or reject a proposal. The workflow asks the agent to read your feedback before it builds.
+deepPairing puts the consequential choices a coding agent makes in front of a human before the agent implements them. The agent presents what it found, the options it weighed and its plan in a local review UI called the Companion. Review the evidence, comment inline, choose an option, or approve or reject a proposal.
+
+![A pending autosave rollout decision in the deepPairing Companion. Both options show their trade-offs and a Select button. Pilot first is marked Recommended.](docs/assets/decision-review.png)
+
+*Synthetic decision captured in the Companion from a source build of main.*
 
 No account and no telemetry. Review data stays on your machine until you export a page or post a PR review yourself.
 
@@ -32,14 +36,12 @@ node "$clone/packages/mcp-server/dist/cli/init.js" setup-agent --agent codex
 
 Requirements for each path are in the sections below and in [INSTALL.md](INSTALL.md).
 
-![A structured finding in the deepPairing Companion with inline code evidence and review controls.](docs/assets/review-surface.png)
-
 ## How a review works
 
 1. **The agent opens a session.** The Companion opens in your browser, where you review.
-2. **The agent presents its work.** That can be findings with file and line evidence, a plan, or a set of 2 to 4 options with pros, cons, effort and risk.
+2. **The agent presents its work.** That can be findings with file and line evidence, a plan, or a set of 2 to 4 options with pros, cons, effort and risk. The agent can mark its recommended option.
 3. **You review in the Companion.** Comment on a line or passage, ask why, pick an option, approve, or reject with a reason.
-4. **The agent reads your feedback.** The agent keeps working while you review. Feedback that arrives late stays queued in the session.
+4. **The agent reads your feedback.** The pairing protocol tells the agent to read your choice before acting on it. Comments can arrive during other work and stay available for the next feedback check.
 5. **The agent answers and revises.** The agent can reply under your comment and present a revision.
 6. **The run ends with a debrief** of what changed and what still needs your eyes.
 
@@ -107,7 +109,7 @@ It adds a short marked block telling the agent to run `deeppairing guide` at the
 
 ## Sample demo
 
-The demo plays a scripted sample on synthetic content, including a re-proposal in new words that the check refuses. No AI agent or model runs, and it needs only Node.
+The demo plays a scripted sample on synthetic content, including a reworded proposal that the check refuses because it shares key terms with a rejected approach. No AI agent or model runs, and it needs only Node.
 
 ```bash
 # From a download of this repo (git clone or a ZIP)
