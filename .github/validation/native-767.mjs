@@ -90,6 +90,7 @@ async function checkAssets767(win, renderOk, font) {
   const helperFiles = assets.filter((name) => /^preload-helper-[A-Za-z0-9_-]+\.js$/.test(name));
   const targetFiles = assets.filter((name) => /^ResearchArtifact-[A-Za-z0-9_-]+\.js$/.test(name));
   let helperProbe = { attempted: false, imported: false };
+  const requestCheckpoint = tracked?.requests.length ?? 0;
   const natural = doc ? await doc.evaluate(() => {
     const s = window.__dp767assets;
     return s ? { links: s.links.length, dynamic: s.links.filter((link) => link.dynamic).length } : null;
@@ -102,12 +103,22 @@ async function checkAssets767(win, renderOk, font) {
       const importer = entry.src;
       const target = new URL("./" + targetFile, importer).href;
       const absentBefore = ![...document.querySelectorAll('link[rel="modulepreload"]')].some((link) => link.href === target);
-      if (!absentBefore) return { attempted: false, imported: false, absentBefore };
+      const resourceAbsentBefore = performance.getEntriesByName(target, "resource").length === 0;
+      if (!absentBefore || !resourceAbsentBefore) return { attempted: false, imported: false, absentBefore, resourceAbsentBefore };
       try {
         const helper = await import(new URL("./" + helperFile, importer).href);
         if (typeof helper.t !== "function") return { attempted: true, imported: false, helperExport: false, absentBefore };
         const module = await helper.t(() => import(target), ["./" + targetFile], importer);
-        return { attempted: true, imported: typeof module.ResearchArtifact === "function", helperExport: true, absentBefore };
+        const matchingLinkCount = [...document.querySelectorAll('link[rel="modulepreload"]')].filter((link) => link.href === target).length;
+        const targetUrl = new URL(target);
+        const targetNativeResource = /(?:^|\.)vscode-cdn\.net$/.test(targetUrl.hostname) ||
+          /^(?:vscode-resource|vscode-webview-resource):$/.test(targetUrl.protocol);
+        const wrongRootLinkCount = [...document.querySelectorAll('link[rel="modulepreload"]')].filter((link) => {
+          const u = new URL(link.href);
+          return u.protocol === "vscode-webview:" && u.pathname.startsWith("/assets/");
+        }).length;
+        return { attempted: true, imported: typeof module.ResearchArtifact === "function", helperExport: true,
+          absentBefore, resourceAbsentBefore, matchingLinkCount, targetNativeResource, wrongRootLinkCount };
       } catch (error) {
         return { attempted: true, imported: false, absentBefore, errorName: error instanceof Error ? error.name : "unknown" };
       }
@@ -116,7 +127,7 @@ async function checkAssets767(win, renderOk, font) {
     // module promise (Playwright requestfinished can arrive just afterward).
     await waitFor(async () => {
       if (tracked) await Promise.all([...tracked.pending]);
-      return (tracked?.requests ?? []).some((request) => request.resource && request.path === "/assets/" + targetFiles[0] &&
+      return (tracked?.requests ?? []).slice(requestCheckpoint).some((request) => request.resource && request.path === "/assets/" + targetFiles[0] &&
         typeof request.status === "number" && request.status >= 200 && request.status < 300);
     }, (ok) => ok, 10_000, 100);
   }
@@ -132,11 +143,22 @@ async function checkAssets767(win, renderOk, font) {
     typeof request.status === "number" && request.status >= 200 && request.status < 300));
   const failures = requests.filter((request) => request.wrongRoot ||
     (request.resource && (typeof request.status !== "number" || request.status >= 300)));
-  const probePositive = positive.some((link) => link.path === "/assets/" + targetFiles[0]);
+  const freshTargetRequests = requests.slice(requestCheckpoint).filter((request) =>
+    request.resource && request.path === "/assets/" + targetFiles[0]);
+  const freshTargetSuccess = freshTargetRequests.some((request) =>
+    typeof request.status === "number" && request.status >= 200 && request.status < 300);
+  // Direct post-call DOM evidence survives VS Code's document rewrite even
+  // when a startup MutationObserver no longer receives DOM mutations.
+  const probePositive = helperProbe.absentBefore === true && helperProbe.resourceAbsentBefore === true &&
+    helperProbe.matchingLinkCount === 1 && helperProbe.targetNativeResource === true && freshTargetSuccess;
   record("native-modulepreload", !!tracked && observed?.installed === true && renderOk && helperProbe.imported && probePositive &&
-    !links.some((link) => link.wrongRoot) && failures.length === 0,
+    helperProbe.wrongRootLinkCount === 0 && !links.some((link) => link.wrongRoot) && failures.length === 0,
     { observerInstalled: observed?.installed === true, renderedMermaid: renderOk,
       naturalAppPreloads: natural, emittedHelperProbe: helperProbe,
+      directTargetLinkCount: helperProbe.matchingLinkCount ?? null,
+      targetResourceAbsentBefore: helperProbe.resourceAbsentBefore === true,
+      freshTargetRequestCount: freshTargetRequests.length, freshTargetRequestSuccess: freshTargetSuccess,
+      freshTargetRequestStatuses: freshTargetRequests.map((request) => request.status),
       observedPreloadCount: links.length, observedDynamicCount: links.filter((link) => link.dynamic).length,
       observedResourceCount: links.filter((link) => link.resource).length,
       emittedHelperCandidates: helperFiles.length, emittedTargetCandidates: targetFiles.length,
