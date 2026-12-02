@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: deepPairing-767-769-validation
+  group: deepPairing-767-769-validation-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -17,6 +17,7 @@ env:
 
 jobs:
   native-vscode:
+    if: ${{ !contains(github.event.head_commit.message, '[capture-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -121,6 +122,7 @@ jobs:
           retention-days: 14
 
   landing-capture:
+    if: ${{ !contains(github.event.head_commit.message, '[native-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:

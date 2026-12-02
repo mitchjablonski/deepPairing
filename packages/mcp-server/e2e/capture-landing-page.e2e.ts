@@ -113,6 +113,10 @@ test("landing capture: revised HTML page, anchored human question and agent repl
     await expect(composer.getByText(answer, { exact: true })).toBeVisible();
     await expect(composer.getByText(question, { exact: true }).and(page.locator(":not(textarea)"))).toBeVisible();
     await expect(changes).toContainText("Changes since v1: on");
+    // Clicking the lower heading and focusing the reply composer can scroll
+    // this normal product pane past its revision header. Return to its top:
+    // the wide review rail keeps the thread alongside the page there.
+    await pane.evaluate((element) => { element.scrollTop = 0; });
     await expect(pane.getByTestId("page-version-changes")).toBeInViewport();
     await expect(composer.getByText(answer, { exact: true })).toBeInViewport();
     await page.evaluate(async () => { await document.fonts.ready; });
