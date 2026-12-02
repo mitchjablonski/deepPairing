@@ -15,7 +15,7 @@ const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8").
 describe("#470 docs match the behaviour", () => {
   it("README: Allow once keeps the stance; Retire deletes it; no 'one click' Retire left", () => {
     const readme = read("README.md");
-    expect(readme).toContain("Choose **Allow this proposal once** to let that exact proposal through and keep the stance; **Retire this stance** deletes it.");
+    expect(readme).toContain("Choose **Allow this proposal once** to let that exact proposal through and keep the stance. **Retire this stance** deletes it after confirmation.");
     expect(readme).not.toContain('One click on "Retire this stance"');
     expect(readme).not.toMatch(/one-click override/);
   });
@@ -39,16 +39,18 @@ describe("#470 docs match the behaviour", () => {
   it("README: the honest limits stay in the README", () => {
     const readme = read("README.md");
     for (const limit of [
-      "Matching is on words, not meaning.",
-      "you're asked, not refused.",
-      "if it breaks, it lets the edit through",
-      "`bypassPermissions` skips it",
-      "not a security boundary",
-      "Not a security boundary.",
-      "Editors other than Claude Code.",
+      "The check uses local word matching.",
+      "Claude Code's default hook asks before a matching `Write`, `Edit` or `MultiEdit`.",
+      "If the hook breaks, it lets the edit through.",
+      "`bypassPermissions` skips the prompt and `dontAsk` refuses the call.",
+      "`DEEPPAIRING_PREFLIGHT_MODE=strict-stop` denies a matching edit.",
+      "These cooperative checks provide no security boundary.",
+      "Standalone agents get stance checks when they present.",
+      "The stance check leaves `Bash` and notebook edits unchecked.",
+      "A separate narrow Bash hook asks before a stance allowance command.",
       "writes to migrations, CI config, infrastructure and secret files (`.env`)",
       "SECURITY.md#hooks-what-the-plugin-runs-on-your-machine",
-      "**Poor fit:**",
+      "**Poor fit.**",
       "docs/features.md#your-taste-compounds",
     ]) expect(readme, limit).toContain(limit);
   });
