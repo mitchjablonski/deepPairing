@@ -181,8 +181,90 @@ const windowAnchor = '  const win = await app.firstWindow({ timeout: 90_000 });'
 add(windowAnchor, windowAnchor + '\n  trackAssets767(win);\n  await win.context().addInitScript(' + installAssetObserver.toString() + ');');
 const fontAnchor = '      results.font = font;';
 add(fontAnchor, fontAnchor + '\n      await checkAssets767(win, r1.ok && r2.ok, font);');
+const networkStart = source.indexOf('function recordNetwork(win) {');
+const networkEnd = source.indexOf('/** Network rows safe to write out:', networkStart);
+if (networkStart < 0 || networkEnd < 0) throw new Error("Pinned recorder boundaries missing");
+add(source.slice(networkStart, networkEnd), String.raw`
+function recordNetwork(win) {
+  const rows = [];
+  const keep = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(u);
+  const requests = new Map();
+  let sequence = 0;
+  function begin(request) {
+    if (!keep(request.url())) return null;
+    if (requests.has(request)) return requests.get(request);
+    const u = new URL(request.url());
+    const row = { requestSequence: ++sequence, t: Date.now(), method: request.method(),
+      origin: u.origin, path: u.pathname, url: request.url(), status: "pending", hasAuth: null, authHash: null };
+    const state = { row, tasks: [] };
+    requests.set(request, state);
+    // Start while the request is live: failed requests must not lose their
+    // credential classification merely because their terminal event is late.
+    state.tasks.push((async () => {
+      let timer;
+      try {
+        const headers = await Promise.race([request.allHeaders(), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("header capture timeout")), 3000);
+        })]);
+        const authorization = Object.entries(headers).find(([key]) => key.toLowerCase() === "authorization");
+        row.hasAuth = !!authorization;
+        row.authHash = authorization ? sha(authorization[1]) : null;
+      } catch { row.authCaptureFailed = true; }
+      finally { clearTimeout(timer); }
+    })());
+    return state;
+  }
+  win.on("request", begin);
+  win.on("requestfinished", (request) => {
+    const state = begin(request);
+    if (!state) return;
+    state.tasks.push((async () => {
+      await state.tasks[0];
+      try { state.row.status = (await request.response())?.status() ?? "unknown"; }
+      catch { state.row.status = "unknown"; }
+      rows.push(state.row);
+    })());
+  });
+  win.on("requestfailed", (request) => {
+    const state = begin(request);
+    if (!state) return;
+    state.row.status = "failed";
+    state.tasks.push(state.tasks[0].then(() => { rows.push(state.row); }));
+  });
+  rows.requestBoundary = () => sequence;
+  rows.captureSince = async (boundary) => {
+    // Freeze the observed request set by initiation order; await its async
+    // header/response captures. Still-running requests stay in the snapshot.
+    const observed = [...requests.values()].filter(({ row }) => row.requestSequence > boundary);
+    await Promise.all(observed.flatMap(({ tasks }) => tasks));
+    return observed.map(({ row }) => ({ ...row }));
+  };
+  return rows;
+}
+`);
+add('      const restartIdx = net.length; // the new daemon.json is written before start() returns',
+  '      const restartBoundary = net.requestBoundary(); // request initiation, not completion order');
+add('      const postRestart = net.slice(restartIdx).filter((r) => r.hasAuth);', String.raw`
+      const restartObserved = await net.captureSince(restartBoundary);
+      const postRestart = restartObserved.filter((request) => request.hasAuth === true);
+      const unclassifiableRequestsAfterRestart = restartObserved.filter((request) =>
+        request.hasAuth === null || (request.hasAuth === true && !request.authHash)).length;
+`);
+add('        && oldTokenRequestsAfterRestart === 0 && otherTokenRequestsAfterRestart === 0, {',
+  '        && oldTokenRequestsAfterRestart === 0 && otherTokenRequestsAfterRestart === 0 && unclassifiableRequestsAfterRestart === 0, {');
 const restartAnchor = '      record("auth-same-port-restart",';
 add(restartAnchor, String.raw`
+      const restartClassCounts = new Map();
+      for (const request of restartObserved) {
+        const credential = request.hasAuth === null || (request.hasAuth && !request.authHash) ? "unclassifiable" :
+          !request.hasAuth ? "none" : request.authHash === bearerHash(old.token) ? "old" :
+            request.authHash === bearerHash(C.token) ? "new" : "other";
+        const status = typeof request.status === "number" ? request.status :
+          request.status === "pending" ? "pending" : "failed";
+        const key = credential + ":" + status;
+        const previous = restartClassCounts.get(key);
+        restartClassCounts.set(key, { credential, status, count: (previous?.count ?? 0) + 1 });
+      }
       results.nativeRestartDiagnostics = {
         samePort, newPid: C.proc?.pid !== old.pid, newToken,
         documentRebuilt: rebuilt.ok, artifactShown: shown2.ok, clickedApprove: approved2,
@@ -193,7 +275,9 @@ add(restartAnchor, String.raw`
         successfulNewTokenWrite: writes2.some((request) => request.hasAuth && request.status >= 200 &&
           request.status < 300 && request.authHash === bearerHash(C.token)),
         oldTokenRequestsAfterRestart, newTokenRequestsAfterRestart, otherTokenRequestsAfterRestart,
-        boundary: "after-daemon-start-returned",
+        unclassifiableRequestsAfterRestart,
+        requestClasses: [...restartClassCounts.values()],
+        boundary: "request-initiation-after-daemon-start-returned",
       };
 ` + restartAnchor);
 await fs.writeFile(output, source);
