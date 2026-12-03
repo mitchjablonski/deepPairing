@@ -1,5 +1,63 @@
 # Remote SSH connection qualification packet (#767)
 
+## Attempt 4: standard Microsoft Debian installation
+
+Exact baseline: `656f9896` (attempt 3). Hosted run
+[47024119143](https://github.com/mitchjablonski/deepPairing/actions/runs/47024119143)
+reported `sandbox-unavailable` at `electron-start`, with Xorg and native
+libraries positively verified. Preserve that result as a failed archive-based
+launch; it does not qualify Remote SSH activation.
+
+This offset uses Microsoft's documented standard .deb installation on the
+disposable Ubuntu-24.04 VM, with a job-owned staged download and no new apt
+repository. The official package identity/provenance supplied by the coordinator:
+
+- Microsoft index:
+  https://packages.microsoft.com/repos/code/dists/stable/main/binary-amd64/Packages.gz
+- Package: `code`; Version: `1.148.0-1795526052`; Architecture: `amd64`.
+- SHA-256:
+  `da33c10565e17b83f93508a365222f31bba116ab5c9e7bef7f562783943fd513`.
+- Exact file:
+  https://packages.microsoft.com/repos/code/pool/main/c/code/code_1.148.0-1795526052_amd64.deb
+
+install-code.sh downloads over HTTPS, checks that pinned hash and Debian
+identity before invoking sudo apt-get on the local file. It declines the
+package's repository/signing-key enrollment and unrelated Copilot CLI enrollment
+through its normal debconf options. It snapshots apt sources before/after and
+requires unchanged contents. It refuses to replace an existing VS Code install
+or package-managed VS Code source files. No repository or signing key is added.
+
+verify-package.mjs rechecks exact installed dpkg identity and package ownership,
+compares installed code/chrome-sandbox/app manifest bytes against the verified
+package payload, and requires root-owned non-writable-by-group/other files.
+The sandbox helper must already have installer-managed mode 4755; this packet
+never chmods/chowns/replaces it. The actual installed manifest must report
+1.148.0. The launcher uses exactly `/usr/share/code/code`, as the non-root
+runner user; @vscode/test-electron/archive downloading is removed.
+Public package provenance/helper checks are booleans only and required for a pass.
+All previous SSH/workspace/remote-probe, diagnostic and sanitized-output gates
+remain; product activation/auth remain explicitly unqualified.
+
+Official guidance:
+- https://code.visualstudio.com/docs/setup/linux documents installing the
+  official Debian package using apt. The installer offers repository enrollment.
+- https://raw.githubusercontent.com/microsoft/vscode/1.148.0/resources/linux/debian/postinst.template
+  checks code/add-microsoft-repo=false before writing sources/signing key.
+- https://code.visualstudio.com/docs/setup/portable explains archive/portable
+  sandbox helper requirements. Its manual helper permission commands are NOT
+  used here; only the standard Debian installer manages installed files.
+
+Pitfalls/limits: checksum provenance is the coordinator-verified official
+Microsoft HTTPS package index, not a claim of a separately signed .deb.
+No package download/install/launch was run during preparation. Download can
+fail if Microsoft removes the exact revision; there is no latest fallback.
+Package installation has its normal system integration on this disposable VM;
+there is no custom AppArmor profile, sysctl, helper chmod, no-sandbox switch,
+or account/global policy edit. Standard installation may still fail to launch
+under runner policy; retain sandbox-unavailable and stop if so. Hash/manifest/
+ownership/permissions failures stop at package-install without repair.
+240-second package install/download bound and existing outer watchdog apply.
+
 ## Attempt 3: missing-verdict offset
 
 This directory starts from exact attempt-2 commit

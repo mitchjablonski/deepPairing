@@ -18,7 +18,7 @@ cleanup() {
   if [[ "$rc" != 0 ]]; then
     if [[ -f "$root/failure-stage" ]]; then
       candidate="$(cat "$root/failure-stage")"
-      case "$candidate" in install-preflight|host-prerequisites|target-bootstrap|ssh-readiness|xorg-preflight|xorg-startup|electron-dependencies|electron-start|electron-window|electron-workbench|remote-extension-discovery|proof-validation) stage="$candidate";; esac
+      case "$candidate" in install-preflight|host-prerequisites|package-install|target-bootstrap|ssh-readiness|xorg-preflight|xorg-startup|electron-dependencies|electron-start|electron-window|electron-workbench|remote-extension-discovery|proof-validation) stage="$candidate";; esac
     fi
     if [[ -f "$root/failure-proof.json" ]]; then
       cat "$root/failure-proof.json"
@@ -51,13 +51,15 @@ stage="host-prerequisites"
 # plus x11-utils so the owned X display can be checked before Electron.
 timeout 90 sudo apt-get update -qq >"$root/provision.log" 2>&1
 timeout 150 sudo apt-get install --no-install-recommends -y xvfb xauth x11-utils libnss3 libnspr4 libatk-bridge2.0-0t64 libsecret-1-0 libxss1 libasound2t64 libgbm1 >>"$root/provision.log" 2>&1
+stage="package-install"
+timeout --signal=TERM --kill-after=10s 240s bash "$packet/install-code.sh" "$root" >"$root/package-private.log" 2>&1
 stage="install-preflight"
 # No command here prints keys, connection logs, raw errors or request metadata.
 ssh-keygen -q -t ed25519 -N '' -f "$root/keys/client"
 ssh-keygen -q -t ed25519 -N '' -f "$root/target-keys/host_ed25519"
 cp "$root/keys/client.pub" "$root/target-keys/client.pub"
 printf '%s\n' '{"private":true}' > "$root/deps/package.json"
-npm --prefix "$root/deps" install --no-audit --no-fund --ignore-scripts --save-exact @vscode/test-electron@2.5.2 playwright-core@1.56.1 >"$root/dependency.log" 2>&1
+npm --prefix "$root/deps" install --no-audit --no-fund --ignore-scripts --save-exact playwright-core@1.56.1 >"$root/dependency.log" 2>&1
 stage="target-bootstrap"
 timeout 240 docker build --quiet -t "$image" "$packet" >"$root/build.log" 2>&1
 container="$(docker create --cpus 2 --memory 3g --pids-limit 512 --publish 127.0.0.1::22 --mount "type=bind,src=$root/target-keys,dst=/run/keys,readonly" "$image")"

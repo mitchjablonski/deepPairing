@@ -4,11 +4,12 @@ const [root, code] = process.argv.slice(2);
 const exit = Number(code);
 if (!root || !Number.isInteger(exit) || exit < 0 || exit > 255) process.exit(1);
 const processResult = "exit-status-" + exit;
-const stages = new Set(["install-preflight", "host-prerequisites", "target-bootstrap", "ssh-readiness",
+const stages = new Set(["install-preflight", "host-prerequisites", "package-install", "target-bootstrap", "ssh-readiness",
   "xorg-preflight", "xorg-startup", "electron-dependencies", "electron-start",
   "electron-window", "electron-workbench", "remote-extension-discovery", "proof-validation"]);
 const metrics = ["xorgReady", "nativeLibrariesResolved", "electronAppCreated",
-  "electronWindowCreated", "workbenchReady", "electronExitedBeforeReady"];
+  "electronWindowCreated", "workbenchReady", "electronExitedBeforeReady",
+  "packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified"];
 const file = name => path.join(root, name);
 function json(name) { try { return JSON.parse(fs.readFileSync(file(name), "utf8")); } catch { return null; } }
 const failure = json("failure-proof.json");
@@ -24,6 +25,10 @@ if (verdict) {
   const saved = json("milestones.json");
   const status = Object.fromEntries(metrics.map(key => [key, saved?.[key] === true]));
   status.xorgReady = fs.existsSync(file("xorg-ready"));
+  const packageProof = json("package-proof.json");
+  for (const key of ["packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified"]) {
+    status[key] = packageProof?.[key] === true;
+  }
   // Private diagnostic tail only. Never write the text, matched substring,
   // URLs, filenames, headers, command lines, or arbitrary exception messages.
   let log = "";

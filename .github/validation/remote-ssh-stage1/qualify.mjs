@@ -7,7 +7,6 @@ const remoteVersion = process.env.REMOTE_SSH_VERSION;
 if (!root || remoteVersion !== "0.128.0") process.exit(1);
 fs.writeFileSync(path.join(root, "failure-stage"), "install-preflight");
 const require = createRequire(path.join(root, "deps", "package.json"));
-const {downloadAndUnzipVSCode} = require("@vscode/test-electron");
 const {_electron} = require("playwright-core");
 const vscodeVersion = "1.148.0";
 const userData = path.join(root, "user-data");
@@ -18,6 +17,8 @@ let stopping = false;
 let stage = "install-preflight";
 const status = {
   xorgReady: fs.existsSync(path.join(root, "xorg-ready")),
+  packageOriginVerified: false, packageIdentityVerified: false,
+  packagedSandboxVerified: false,
   nativeLibrariesResolved: false, electronAppCreated: false,
   electronWindowCreated: false, workbenchReady: false, electronExitedBeforeReady: false
 };
@@ -51,7 +52,14 @@ process.once("SIGINT", () => { void stop().finally(() => process.exit(130)); });
 try {
   markStage("install-preflight");
   if (process.geteuid?.() === 0) throw new Error("root-user-refused");
-  const executable = await downloadAndUnzipVSCode({version: vscodeVersion, cachePath: path.join(root, "vscode-cache")});
+  const provenance = JSON.parse(fs.readFileSync(path.join(root, "package-proof.json"), "utf8"));
+  if (provenance.version !== "1.148.0-1795526052" ||
+    provenance.packageOriginVerified !== true || provenance.packageIdentityVerified !== true ||
+    provenance.packagedSandboxVerified !== true) throw new Error("package-verification");
+  status.packageOriginVerified = true;
+  status.packageIdentityVerified = true;
+  status.packagedSandboxVerified = true;
+  const executable = "/usr/share/code/code";
   const codeRoot = path.dirname(executable);
   const product = JSON.parse(fs.readFileSync(path.join(codeRoot, "resources/app/package.json"), "utf8"));
   if (product.version !== vscodeVersion) throw new Error("version");

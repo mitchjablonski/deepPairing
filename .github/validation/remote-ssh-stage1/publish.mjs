@@ -1,6 +1,6 @@
 import fs from "node:fs";
 const failure = {stage1Passed: false, deepPairingQualified: false, authQualified: false};
-const stages = new Set(["install-preflight", "host-prerequisites", "target-bootstrap", "ssh-readiness",
+const stages = new Set(["install-preflight", "host-prerequisites", "package-install", "target-bootstrap", "ssh-readiness",
   "xorg-preflight", "xorg-startup", "electron-dependencies", "electron-start",
   "electron-window", "electron-workbench", "remote-extension-discovery", "proof-validation"]);
 const reasons = new Set(["operation-failed", "missing-xorg-tool", "xorg-startup-failed",
@@ -15,7 +15,8 @@ let processResult = "not-started-or-unrecorded";
 let verdictMissing = false;
 let nativeExitObserved = false;
 const metrics = ["xorgReady", "nativeLibrariesResolved", "electronAppCreated",
-  "electronWindowCreated", "workbenchReady", "electronExitedBeforeReady"];
+  "electronWindowCreated", "workbenchReady", "electronExitedBeforeReady",
+  "packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified"];
 let diagnostics = Object.fromEntries(metrics.map(key => [key, false]));
 let failureReason = "operation-failed";
 const status = Number(process.argv[3]);
@@ -38,6 +39,7 @@ try {
     raw.remoteSshVersion !== "0.128.0" ||
     processResult !== "exit-status-0" || verdictMissing ||
     !metrics.slice(0, 5).every(key => raw[key] === true) ||
+    !metrics.slice(6).every(key => raw[key] === true) ||
     raw.electronExitedBeforeReady !== false) { failureStage = "proof-validation"; failureReason = "invalid-proof"; throw new Error(); }
   const sanitized = Object.fromEntries(keys.map(key => [key, true]));
   console.log(JSON.stringify({...sanitized, ...diagnostics,
