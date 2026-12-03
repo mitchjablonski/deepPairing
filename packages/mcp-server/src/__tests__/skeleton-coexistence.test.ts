@@ -20,7 +20,7 @@ describe("skeleton-skills coexistence advisory", () => {
     const note = skeletonCoexistenceNote(root);
     expect(note).toContain("existing fill remains applicable");
     expect(note).toContain("skeleton-skills reshape");
-    expect(note).toContain("inside its own active fences");
+    expect(note).toContain("honor both sets of edit constraints and follow each approval workflow");
     expect(note).not.toContain("UNTRUSTED");
     expect(fs.readFileSync(stateFile(), "utf8")).toBe(before);
   });
