@@ -163,23 +163,23 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
           pnpm --filter @deeppairing/mcp-server exec playwright install --with-deps chromium
-      - name: Capture a native Companion decision in Chromium
+      - name: Capture the HTML rollout plan in Chromium
         shell: bash
         run: |
-          root="$RUNNER_TEMP/dp-decision-770"
+          root="$RUNNER_TEMP/dp-html-rollout-770"
           mkdir -p "$root"/{home,tmp,cache,config,out}
-          cp validation/packages/mcp-server/e2e/capture-decision-hero.e2e.ts packages/mcp-server/e2e/
+          cp validation/packages/mcp-server/e2e/capture-landing-page.e2e.ts packages/mcp-server/e2e/
           export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
           export HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" XDG_CONFIG_HOME="$root/config"
-          export LANDING_CAPTURE_PNG="$root/out/decision-review.png"
-          pnpm --filter @deeppairing/mcp-server test:e2e capture-decision-hero.e2e.ts
+          export LANDING_CAPTURE_PNG="$root/out/html-review.png"
+          pnpm --filter @deeppairing/mcp-server test:e2e capture-landing-page.e2e.ts
           test -s "$LANDING_CAPTURE_PNG"
           { echo "Product $PRODUCT_SHA"; echo "Fixture $(git -C validation rev-parse HEAD)"; sha256sum "$LANDING_CAPTURE_PNG"; } > "$root/out/provenance.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: landing-decision-770-capture
+          name: landing-html-rollout-770-capture
           path: |
-            ${{ runner.temp }}/dp-decision-770/out/decision-review.png
-            ${{ runner.temp }}/dp-decision-770/out/provenance.txt
+            ${{ runner.temp }}/dp-html-rollout-770/out/html-review.png
+            ${{ runner.temp }}/dp-html-rollout-770/out/provenance.txt
           if-no-files-found: error
           retention-days: 14

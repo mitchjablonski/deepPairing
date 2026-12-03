@@ -23,7 +23,7 @@ test("landing capture: revised HTML page, anchored human question and agent repl
 
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "dp-landing-capture-")));
   const home = path.join(root, "home");
-  const project = path.join(root, "harbor-onboarding");
+  const project = path.join(root, "autosave-rollout");
   await Promise.all([home, project].map((directory) => fs.mkdir(directory)));
   // Just above the product's wide-rail breakpoint after collapsing its sidebar.
   // Extra viewport height gives native controls room; the final clip removes it.
@@ -48,19 +48,18 @@ test("landing capture: revised HTML page, anchored human question and agent repl
   })).stdout) as Record<string, string>;
 
   const html = (revised: boolean) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
-    *{box-sizing:border-box}body{margin:0;padding:30px;background:#10212b;color:#e5f1f4;font:15px/1.5 system-ui,sans-serif}
-    main{max-width:760px;margin:auto}.eyebrow{color:#7dd8c3;font-size:11px;letter-spacing:.16em;text-transform:uppercase}
-    h1{font-size:32px;line-height:1.15;margin:10px 0 12px;letter-spacing:-.035em}p{color:#a9c0cb;margin:8px 0 20px}
-    .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:22px 0}.step{border:1px solid #35505b;border-radius:12px;padding:14px}
-    .number{color:#7dd8c3;font-size:11px}.step strong{display:block;font-size:14px;margin-top:6px}h2{font-size:19px;margin:20px 0 6px}
-    .recovery{border-left:3px solid #7dd8c3;padding-left:16px}.recovery p{font-size:14px;max-width:610px;margin-bottom:4px}
-    </style></head><body><main><div class="eyebrow">Harbor · Product preview</div><h1>A calmer first day for your team.</h1>
-    <p>Invite your teammates, connect a workspace, and start with one small win.</p>
-    <div class="steps"><div class="step"><span class="number">01 / INVITE</span><strong>Bring your team</strong></div>
-    <div class="step"><span class="number">02 / CONNECT</span><strong>Choose a workspace</strong></div>
-    <div class="step"><span class="number">03 / BEGIN</span><strong>Make your first plan</strong></div></div>
-    <section class="recovery"><h2 id="recovery">Recovery stays in your control</h2>
-    <p>${revised ? "Pause setup at any step. Your completed steps stay saved, and you can resume when you are ready." : "If setup stops, return later to continue."}</p>
+    :root{color-scheme:light}*{box-sizing:border-box}
+    body{margin:0;background:#f5f3ee;color:#202231;font:17px/1.42 system-ui,sans-serif}
+    main{max-width:680px;margin:auto;padding:26px 28px 30px}
+    h1{font-size:clamp(27px,5vw,37px);line-height:1.05;letter-spacing:-.045em;margin:0 0 12px}
+    p{margin:0;color:#45495a}h2{font-size:20px;line-height:1.14;letter-spacing:-.025em;margin:0 0 6px}
+    .pilot{margin:21px 0 17px;padding:16px 18px;border-left:4px solid #53469d;background:#eae6f8;border-radius:5px 10px 10px 5px}
+    .pilot h2{color:#39267f}.recovery{padding-top:14px;border-top:1px solid #c4c0ce}
+    </style></head><body><main><h1>Autosave rollout plan</h1>
+    <p>Release in stages. Prove drafts recover after an interruption before expanding.</p>
+    <section class="pilot"><h2>Pilot first</h2><p>Enable autosave for five workspaces.</p></section>
+    <section class="recovery"><h2 id="recovery">Recovery check</h2>
+    <p>${revised ? "Restart the editor during a save. Expand only after every pilot draft recovers." : "Check draft recovery during the pilot."}</p>
     </section></main></body></html>`;
   try {
     if (process.platform !== "win32") {
@@ -76,12 +75,12 @@ test("landing capture: revised HTML page, anchored human question and agent repl
     }
     const opened = await cli("open");
     const sessionId = opened.sessionId!;
-    const file = path.join(project, "onboarding.html");
+    const file = path.join(project, "autosave-rollout.html");
     await fs.writeFile(file, html(false));
     const first = await cli("present", "page", "--session-id", sessionId, "--request-id", randomUUID(),
-      "--file", file, "--title", "Harbor onboarding");
+      "--file", file, "--title", "Autosave rollout plan");
     await fs.writeFile(file, html(true));
-    const reason = "Keep completed steps when setup pauses; explain how to resume.";
+    const reason = "Make the expansion check explicit.";
     const second = await cli("revise-page", "--session-id", sessionId, "--artifact-id", first.artifactId!,
       "--request-id", randomUUID(), "--file", file, "--reason", reason);
     await page.goto(opened.companionUrl!);
@@ -95,12 +94,12 @@ test("landing capture: revised HTML page, anchored human question and agent repl
     await expect(changes).toContainText("Changes since v1");
     if (await changes.getAttribute("aria-pressed") !== "true") await changes.click();
     const frame = pane.getByTestId("page-artifact").frameLocator("iframe");
-    const heading = frame.getByRole("heading", { name: "Recovery stays in your control", exact: true });
+    const heading = frame.getByRole("heading", { name: "Recovery check", exact: true });
     await heading.click();
     const composer = pane.getByTestId("page-anchor-composer");
     await expect(composer).toHaveAttribute("data-placement", "rail");
-    const question = "Will teammates lose their progress if they pause setup?";
-    const answer = "No. Completed steps stay saved. Teammates can resume from the same step without starting over.";
+    const question = "What would stop the rollout?";
+    const answer = "Any lost draft during a restart pauses expansion.";
     await composer.getByLabel("Comment on the selected spot").fill(question);
     await composer.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(composer.getByText(question, { exact: true }).and(page.locator(":not(textarea)"))).toBeVisible();
