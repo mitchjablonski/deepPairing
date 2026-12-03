@@ -1,10 +1,10 @@
 /**
  * #342 — THE PostToolUse checkpoint hook.
  *
- * V2 — fires after every Write/Edit/MultiEdit and nags the agent into calling
- * present_code_change BEFORE the next edit. The threshold is 1 (deliberately
- * strict): the protocol says "before each Write/Edit", so the FIRST Write
- * without a preceding code_change is already a violation.
+ * Fires after every Write/Edit/MultiEdit. An edit no review covers gets ONE
+ * reminder per file (#784) to include it in the next present_changeset (or a
+ * present_code_change for a standalone single-file fix); a covering receipt
+ * clears it. The per-edit "present BEFORE every edit" rule is retired (#771).
  *
  * #335 — coverage is a one-shot, file-scoped AND session-scoped RECEIPT rather
  * than a global "something was presented in the last minute" timestamp, so
@@ -81,14 +81,22 @@ export function isTrivialFile(filePath: string): boolean {
   return false;
 }
 
+// #784 — the current protocol batches: progress during a feature, one
+// present_changeset at its boundary, present_code_change only for a standalone
+// single-file fix. The reminder says that, and fires ONCE per file until a
+// review covers it (a receipt claim clears the reminder), not on every edit.
 const NAG =
-  "deepPairing: {TOOL} on {FILE} with no present_code_change for it. Present EVERY " +
-  "code change BEFORE the Write/Edit — including small follow-on edits, new files " +
-  "(tests, configs), and each file of a multi-file change, not just the 'main' one. " +
-  "A write straight to disk never reaches the human's review surface; they can't see " +
-  "or comment on it. If you skipped this for prior edits this session, backfill them " +
-  "now with present_code_change. (Per-Edit Checkpoint rule. Lockfiles and generated " +
-  "paths are auto-skipped.)\n";
+  "deepPairing: {TOOL} on {FILE} isn't in a review yet. Include it in the next " +
+  "present_changeset at the feature boundary (or present_code_change if this is a " +
+  "standalone single-file fix) so your pair can see and comment on it. You'll get " +
+  "this once per file until a review covers it. (Lockfiles and generated paths " +
+  "are auto-skipped.)\n";
+
+/** #784 — the once-per-file reminder marker, beside the receipts. */
+function reminderPath(dpDir: string, sessionId: string, absolutePath: string): string {
+  const key = crypto.createHash("sha256").update(absolutePath).digest("hex");
+  return path.join(dpDir, "sessions", sessionId, "code-checkpoints", "reminded", key);
+}
 
 type CheckpointEvent = {
   cwd?: unknown;
@@ -194,13 +202,15 @@ export function runCheckpointHook(stdin: string, now: number = Date.now()): neve
     }
 
     let covered = false;
-    if (filePath !== "(unknown)" && filePath.trim()) {
+    const knownFile = filePath !== "(unknown)" && !!filePath.trim();
+    // #532 — the receipt key is canonical: an edit inside a git linked
+    // worktree keys on the same repo-relative path in the main checkout,
+    // exactly as file-store writes it (the root is the main checkout).
+    const canonical = knownFile ? canonicalizeWorktreePath(path.resolve(projectRoot, filePath)).path : "";
+    if (knownFile) {
       for (const sessionId of resolvedCandidateIds) {
         try {
-          // #532 — the receipt key is canonical: an edit inside a git linked
-          // worktree keys on the same repo-relative path in the main checkout,
-          // exactly as file-store writes it (the root is the main checkout).
-          covered = claimReceipt(dpDir, sessionId, canonicalizeWorktreePath(path.resolve(projectRoot, filePath)).path, now);
+          covered = claimReceipt(dpDir, sessionId, canonical, now);
         } catch {
           /* missing/corrupt receipt: try the next known lineage candidate */
         }
@@ -208,11 +218,27 @@ export function runCheckpointHook(stdin: string, now: number = Date.now()): neve
       }
     }
 
-    if (!covered) {
-      process.stderr.write(NAG.replace("{TOOL}", tool).replace("{FILE}", filePath));
-      exit(0, "nag: " + tool + " on " + filePath);
+    const reminderSession = resolvedCandidateIds[0];
+    const reminder = knownFile && reminderSession ? reminderPath(dpDir, reminderSession, canonical) : "";
+    if (covered) {
+      // A review covered this file: the next unreviewed edit reminds again.
+      if (reminder) {
+        try { fs.unlinkSync(reminder); } catch { /* none pending */ }
+      }
+      exit(0, "pass: fresh checkpoint covers " + filePath);
     }
-    exit(0, "pass: fresh checkpoint covers " + filePath);
+    if (reminder) {
+      try {
+        // One reminder per file until a review covers it (wx = create-only).
+        fs.mkdirSync(path.dirname(reminder), { recursive: true });
+        fs.writeFileSync(reminder, new Date(now).toISOString(), { flag: "wx" });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "EEXIST") exit(0, "quiet: already reminded about " + filePath);
+        /* marker write failed: fall through and remind (fail loud, not silent) */
+      }
+    }
+    process.stderr.write(NAG.replace("{TOOL}", tool).replace("{FILE}", filePath));
+    exit(0, "nag: " + tool + " on " + filePath);
   } catch (err) {
     // Never block the agent on a hook bug. Exit 0 on any unexpected error.
     exit(0, "error: " + hookErrorMessage(err));

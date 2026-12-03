@@ -579,7 +579,23 @@ describe("Checkpoint hook script — executable behavior (V2)", () => {
     writeMarker(new Date(Date.now() - 5 * 60 * 1000).toISOString(), "src/y.ts");
     const r = runHookWith({ tool_name: "MultiEdit", tool_input: { file_path: "src/y.ts" } });
     expect(r.exitCode).toBe(0); // non-blocking; nag goes to stderr
-    expect(r.stdout).toMatch(/Per-Edit Checkpoint/i);
+    expect(r.stdout).toMatch(/isn't in a review yet/i);
+    expect(r.stdout).toMatch(/present_changeset at the feature boundary/);
+    expect(r.stdout).not.toMatch(/Per-Edit Checkpoint|BEFORE the Write/);
+  });
+
+  it("#784 — reminds once per file until a review covers it, then again after", () => {
+    fs.mkdirSync(path.join(tmpDir, ".deeppairing", "sessions"), { recursive: true });
+    const edit = (file: string) => runHookWith({ tool_name: "Edit", tool_input: { file_path: file } });
+    expect(edit("src/a.ts").stdout).toContain("isn't in a review yet");
+    // A second unreviewed edit to the same file is quiet; another file still reminds.
+    expect(edit("src/a.ts").stdout).not.toContain("isn't in a review yet");
+    expect(edit("src/b.ts").stdout).toContain("src/b.ts");
+    // A review receipt covers the next edit and clears the reminder…
+    writeMarker(new Date().toISOString(), "src/a.ts");
+    expect(edit("src/a.ts").stdout).not.toContain("isn't in a review yet");
+    // …so the next unreviewed edit to that file reminds again.
+    expect(edit("src/a.ts").stdout).toContain("isn't in a review yet");
   });
 
   it("PP1 — nags when the sessions dir exists but there's no marker yet", () => {
