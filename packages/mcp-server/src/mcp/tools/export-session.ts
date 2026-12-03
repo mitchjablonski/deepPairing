@@ -8,6 +8,7 @@ import {
   secretWarningFor,
   writeSessionHtml,
 } from "../../export/html-export.js";
+import { skeletonDriftForExport } from "../../export/skeleton-export-drift.js";
 import { resolveProjectRoot } from "../../project-root.js";
 import { SERVER_VERSION } from "../../version.js";
 import type { ToolContext, ToolResult } from "./types.js";
@@ -101,7 +102,22 @@ export async function handleExportSession(ctx: ToolContext, args: Record<string,
     };
   }
 
-  const markdown = formatSessionMarkdown(state, format);
+  // #686 P3a — the PR body reports exterior drift for approved skeleton plans.
+  // Computed here (it reads the files) so the formatter stays pure; any fault
+  // reads as "not checked" in the export, never as a tool error.
+  let skeletonDrift: ReturnType<typeof skeletonDriftForExport> | undefined;
+  if (format === "pr-description") {
+    try {
+      const roots = resolveProjectRoot();
+      skeletonDrift = skeletonDriftForExport(Array.isArray(state.artifacts) ? state.artifacts : [], {
+        projectRoot: roots.projectRoot,
+        workspaceRoot: roots.worktree?.workspaceRoot ?? roots.projectRoot,
+      });
+    } catch {
+      skeletonDrift = undefined;
+    }
+  }
+  const markdown = formatSessionMarkdown(state, format, { skeletonDrift });
   return {
     content: [{ type: "text", text: markdown }],
   };

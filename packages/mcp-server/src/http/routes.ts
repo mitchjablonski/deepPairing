@@ -21,6 +21,7 @@ import {
   assignArtifactToFeature,
 } from "../store/feature-overrides.js";
 import { formatSessionMarkdown } from "../export/format-markdown.js";
+import { skeletonDriftForExport } from "../export/skeleton-export-drift.js";
 // Q5 MERGE SEAM — the shareable-page export (see /api/export.html below).
 import {
   assembleSessionHtml,
@@ -1729,7 +1730,12 @@ export function createHttpRoutes(
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const format = (c.req.query("format") ?? "full") as "full" | "pr-description" | "pr-comments" | "adr" | "replay" | "learnings";
     const state = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
-    const markdown = formatSessionMarkdown(state, format);
+    // #686 P3a — exterior drift for approved skeleton plans in the PR body.
+    // Without a projectRoot (test fixtures) it reads as "not checked".
+    const skeletonDrift = format === "pr-description" && projectRoot
+      ? skeletonDriftForExport(state.artifacts, { projectRoot, workspaceRoot: projectRoot })
+      : undefined;
+    const markdown = formatSessionMarkdown(state, format, { skeletonDrift });
     return c.text(markdown, 200, { "Content-Type": "text/markdown; charset=utf-8" });
   });
 

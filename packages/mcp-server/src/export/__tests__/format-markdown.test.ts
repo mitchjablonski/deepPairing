@@ -649,3 +649,119 @@ describe("formatSessionMarkdown", () => {
     });
   });
 });
+
+// #686 P3a — a skeleton plan exports as a reviewable PR body: approved version,
+// step table, diagram, drift result. Ordinary plans keep the bullet list.
+describe("pr-description — skeleton plans", () => {
+  const SNAPSHOT_CODE = "export function a() {\n  // SKEL[1] fill\n  SECRET_SNAPSHOT_BODY();\n  // /SKEL[1]\n}";
+  function skeletonPlan(status = "approved", version = 3): Artifact {
+    const a = makeArtifact("plan", "Smoothing skeleton", {
+      steps: [
+        { description: "Drop | duplicate points", reasoning: "r", skelId: "1", status: "done", files: ["src/a.ts"] },
+        { description: "Wire the canvas\nto the smoother", reasoning: "r", skelId: "2", status: "skipped", statusNote: "covered | elsewhere", files: [{ filePath: "src/b.ts" }] },
+        { description: "Prose step", reasoning: "r" },
+      ],
+      visuals: [
+        { id: "fm", kind: "file_map", files: [{ path: "src/a.ts", change: "modify" }] },
+        { id: "skelcode:src/a.ts", kind: "annotated_code", filePath: "src/a.ts", code: SNAPSHOT_CODE, skeleton: { fences: [] } },
+        { id: "arch", kind: "diagram", source: "graph TD; A-->B" },
+        { id: "arch2", kind: "diagram", source: "graph TD; C-->D" },
+      ],
+    }, status);
+    return { ...a, id: "plan_skel", version };
+  }
+  const none = { changed: [], deleted: [], notChecked: [] };
+  const pr = (plan: Artifact, skeletonDrift?: Record<string, any>) =>
+    formatSessionMarkdown(makeState({ artifacts: [plan] }), "pr-description", { skeletonDrift });
+
+  it("names the approved version and renders the step table with escaped cells", () => {
+    const md = pr(skeletonPlan(), { plan_skel: none });
+    expect(md).toContain("### Changes (Smoothing skeleton, skeleton v3, approved)\n");
+    expect(md).toContain("| Step | Fence | Status | Files |\n| --- | --- | --- | --- |");
+    expect(md).toContain("| Drop \\| duplicate points | 1 | done | src/a.ts |");
+    expect(md).toContain("| Wire the canvas<br>to the smoother | 2 | skipped — covered \\| elsewhere | src/b.ts |");
+    expect(md).toContain("| Prose step | — | pending | — |");
+    // Not the bullet form.
+    expect(md).not.toContain("- Drop | duplicate points");
+  });
+
+  it("includes the first diagram as a mermaid block and never the skelcode snapshot", () => {
+    const md = pr(skeletonPlan(), { plan_skel: none });
+    expect(md).toContain("```mermaid\ngraph TD; A-->B\n```");
+    expect(md).not.toContain("C-->D");
+    expect(md).not.toContain("SECRET_SNAPSHOT_BODY");
+    expect(md).not.toContain("SKEL[1]");
+  });
+
+  it("omits the diagram block when the plan has none", () => {
+    const plan = skeletonPlan();
+    (plan.content as any).visuals = (plan.content as any).visuals.filter((v: any) => v.kind !== "diagram");
+    expect(pr(plan, { plan_skel: none })).not.toContain("```mermaid");
+  });
+
+  it("drift: none", () => {
+    expect(pr(skeletonPlan(), { plan_skel: none })).toContain("Exterior drift since approval: none");
+  });
+
+  it("drift: changed, deleted and renamed files are listed by path, without contents", () => {
+    const md = pr(skeletonPlan(), {
+      plan_skel: {
+        changed: [{ file: "src/a.ts", lines: [3, 4], more: 0 }],
+        deleted: ["src/b.ts", "src/old.ts"],
+        renamed: [{ from: "src/old.ts", to: "src/new.ts" }],
+        notChecked: [{ file: "src/big.ts", reason: "too large" }],
+      },
+    });
+    expect(md).toContain(
+      "Exterior drift since approval: src/a.ts lines 3, 4; src/b.ts (deleted); src/old.ts (deleted; its fences are now in src/new.ts — renamed?). Not checked: src/big.ts (too large)",
+    );
+  });
+
+  it("drift: only not-checked files read as not checked, not as none", () => {
+    const md = pr(skeletonPlan(), { plan_skel: { ...none, notChecked: [{ file: "src/a.ts", reason: "unreadable" }] } });
+    expect(md).toContain("Exterior drift since approval: not checked: src/a.ts (unreadable)");
+    expect(md).not.toContain("approval: none");
+  });
+
+  it("drift: an unchecked entry or a missing one reads as not checked", () => {
+    expect(pr(skeletonPlan(), { plan_skel: { unchecked: "drift check failed" } }))
+      .toContain("Exterior drift since approval: not checked: drift check failed");
+    expect(pr(skeletonPlan())).toContain("Exterior drift since approval: not checked: drift was not computed for this export");
+  });
+
+  it("an unapproved skeleton plan keeps the not-approved marker and is not drift-checked", () => {
+    const md = pr(skeletonPlan("draft", 1), { plan_skel: none });
+    expect(md).toContain("### Changes (Smoothing skeleton, skeleton v1) _(not approved — still a draft)_\n");
+    expect(md).not.toContain(", approved)");
+    expect(md).toContain("Exterior drift since approval: not checked: the plan is not approved");
+  });
+
+  it("a mermaid source holding a backtick fence gets a longer fence", () => {
+    const plan = skeletonPlan();
+    (plan.content as any).visuals = [{ id: "d", kind: "diagram", source: "graph TD; A[```x```]-->B" }];
+    expect(pr(plan, { plan_skel: none })).toContain("````mermaid\ngraph TD; A[```x```]-->B\n````");
+  });
+
+  it("a non-skeleton plan's output is byte-identical to the bullet form, drift option or not", () => {
+    const state = makeState({
+      artifacts: [makeArtifact("plan", "Auth Refactor", {
+        steps: [
+          { description: "Create service", files: ["/src/auth.ts"], reasoning: "Clean" },
+          { description: "Wire | routes", reasoning: "r" },
+        ],
+        visuals: [{ id: "arch", kind: "diagram", source: "graph TD; A-->B" }],
+      })],
+    });
+    const expected =
+      "## Summary\n\n### Changes (Auth Refactor)\n\n- Create service (/src/auth.ts)\n- Wire | routes\n\n\n---\n*Generated by [deepPairing](https://github.com/deeppairing)*";
+    expect(formatSessionMarkdown(state, "pr-description")).toBe(expected);
+    expect(formatSessionMarkdown(state, "pr-description", { skeletonDrift: { art_plan_1: { unchecked: "x" } } })).toBe(expected);
+  });
+
+  it("other formats ignore the drift option", () => {
+    const state = makeState({ artifacts: [skeletonPlan()] });
+    for (const format of ["full", "adr", "learnings"] as const) {
+      expect(formatSessionMarkdown(state, format, { skeletonDrift: { plan_skel: none } })).toBe(formatSessionMarkdown(state, format));
+    }
+  });
+});

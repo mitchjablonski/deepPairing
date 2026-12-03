@@ -159,3 +159,39 @@ describe("exterior drift — finalize notes", () => {
     expect(cs.text).toContain("Exterior drift since approval: a.ts line 7.");
   });
 });
+
+// #686 P3a — export_session pr-description reads the same drift off disk.
+describe("exterior drift — export_session pr-description", () => {
+  const prBody = async () => (await callTool("export_session", { format: "pr-description" })).text;
+
+  it("an untouched approved skeleton exports a step table and 'none'", async () => {
+    await presentPlan();
+    const md = await prBody();
+    expect(md).toContain("### Changes (Smoothing skeleton, skeleton v1, approved)");
+    expect(md).toContain("| dedupe | 1 | pending | a.ts |");
+    expect(md).toContain("Exterior drift since approval: none");
+    // The skeleton snapshot is never dumped into the PR body.
+    expect(md).not.toContain("SKEL_TODO");
+  });
+
+  it("an exterior edit after approval is named by file and line, without content", async () => {
+    await presentPlan();
+    write(`${SRC}export const extraSecretish = 1;\n`);
+    const md = await prBody();
+    expect(md).toContain("Exterior drift since approval: a.ts line 6");
+    expect(md).not.toContain("extraSecretish");
+  });
+
+  it("a deleted file is listed as deleted", async () => {
+    await presentPlan();
+    fs.rmSync(path.join(root, "a.ts"));
+    expect(await prBody()).toContain("Exterior drift since approval: a.ts (deleted)");
+  });
+
+  it("an unapproved skeleton plan is not drift-checked", async () => {
+    await presentPlan(false);
+    const md = await prBody();
+    expect(md).toContain("_(not approved");
+    expect(md).toContain("Exterior drift since approval: not checked: the plan is not approved");
+  });
+});
