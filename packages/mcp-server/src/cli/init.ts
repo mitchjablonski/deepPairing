@@ -52,159 +52,179 @@ const cwd = resolveProjectRoot().projectRoot;
 /** Embedded protocol template — ensures CLAUDE.md injection never fails */
 const EMBEDDED_PROTOCOL = `# deepPairing Collaboration Protocol
 
-**IMPORTANT: You have deepPairing MCP tools available. Use them instead of
-presenting research, decisions, and plans as plain text.**
+You have deepPairing MCP tools available. Use them instead of presenting
+research, decisions, specs, plans, code reviews, pages, and debriefs as plain
+terminal text. Read the companion UI URL from your first tool call response,
+\`check_feedback\` (\`companionUrl\`), \`get_companion_url\`, or
+\`deeppairing://onboarding\` and quote it verbatim — **never guess** a port
+(\`http://localhost:5173\` is Vite's dev default, not deepPairing).
 
-## When to Use deepPairing Tools
+Write artifacts in **second person** TO your pair, never in third person ABOUT
+them. Name artifacts by what they are, never by their raw \`art_…\` id. Put the
+full deliberation inside the artifact content — never write \`"details in chat"\`
+or \`"see chat"\` inside an artifact (protocol violation).
 
-**Always use present_findings** when you have research results or code analysis.
-**Always use present_options** when there are 2+ valid approaches.
-**Always use present_plan** before multi-file changes.
-**Always use present_code_change** for code review with before/after context.
-**Always use log_reasoning** before every Edit or Write. **Name the underlying
-concept** via the concept field (name + one-line explanation) — this is how
-the human learns the pattern, not just the fix. Name it even when it feels
-obvious.
+## Cadence — Decisions Real-Time, Comprehension Batched
 
-## Polling for Feedback
+- **Decisions happen in real time:** surface \`present_options\`,
+  \`present_spec\`, and \`present_plan\` one card at a time *before* you build.
+- **Comprehension batches at feature boundaries:** track approved plan steps
+  with \`update_plan_progress\`, present multi-file code as a batched
+  \`present_changeset\` at each feature boundary, and **END EVERY feature or
+  autonomous run with exactly ONE \`present_debrief\`**.
 
-After presenting artifacts, call check_feedback in a loop. Each call waits up
-to 30 seconds. If it returns WAITING, call it again immediately — do NOT stop
-to ask the user in the terminal. The human responds in the companion UI browser.
+**Ceremony scales with RISK, not size — three classes:**
+- **Trivial (single-fix exception)** — a **single-file, no-decision, surgical
+  fix**: skip pre-work gates and call one self-summarizing
+  \`present_code_change\` (fold what changed and why into \`reasoning\`) that
+  presents the diff and closes the task; no separate \`present_debrief\` is owed.
+- **Low-risk feature** — multi-file work touching NO guardrail path
+  (migrations, CI/workflows, secrets, auth, infrastructure), carrying NO
+  \`stakes: "high"\` decision, and having NO genuine architectural fork: you MAY
+  skip synchronous pre-work gates (\`present_findings\` and the \`present_spec\` /
+  \`present_plan\` gate) and build, while keeping real-time \`present_options\`
+  if a genuine choice arises, the \`present_changeset\` floor, and exactly ONE
+  \`present_debrief\` (~2 touchpoints: changeset + debrief; a decision makes 3).
+- **Escalated** — guardrail paths, \`stakes: "high"\` decisions, or genuine
+  architectural forks: run \`present_findings\` → \`present_options\` →
+  \`present_spec\` and/or \`present_plan\` → \`present_changeset\` →
+  \`present_debrief\`.
 
-## Replying to Human Comments — Mirror Into the UI
+**The floor is absolute at every class and autonomy level** (\`supervised\`,
+\`balanced\`, \`autonomous\`): code is presented for review before it lands
+(\`present_changeset\` by default; \`present_code_change\` only for a
+single-file surgical change or when your pair asks first), and every non-trivial
+run ends with one \`present_debrief\`.
 
-When a human comment lands in check_feedback (whether intent="question" OR a
-plain comment with a substantive thought), reply via \`answer_question\`
-FIRST so the response shows up in the companion UI under their comment.
-Talking only in chat is invisible to the conversation rail and the user
-can't tell whether you saw their comment.
+## When to Use Which Tool
 
-Rule: any reply that addresses a human comment must call \`answer_question\`
-with the parent commentId. You can ALSO elaborate in chat — that's fine —
-but the answer_question call is mandatory. The chat is for thinking out
-loud; the UI is the durable record.
-
-If you have a substantive REVISION as a result of the comment (e.g. the
-human pointed out a flaw in your plan), call answer_question to acknowledge
-AND then call revise_artifact to actually update the work — don't just
-describe the change in the answer.
-
-## Continuing Threads (Reply Follow-Ups)
-
-When you call \`answer_question\`, the human can reply back to your answer
-via the companion UI (Reply button on every agent chip + on every
-ConversationRail row). Their reply lands as a new comment whose
-\`parentCommentId\` points at one of your previous \`answer_question\`
-replies — that's a follow-up in an existing thread, not a new top-level
-question.
-
-Required response: call \`answer_question\` AGAIN with the new comment's
-id as the \`commentId\`. Keep the thread going. Do NOT start a new
-top-level comment via \`addComment\` — that fragments the conversation
-and the rail loses the parent/child link.
-
-Pattern:
-  - You posted answer A1 via \`answer_question(parent=Q1)\`
-  - Human replied → check_feedback returns comment R1 with parentCommentId=A1
-  - You call \`answer_question(parent=R1, answer=...)\` to continue
-  - Repeat as long as the human keeps replying. The conversation rail
-    shows the full thread nested under the original question.
-
-## Decision Revision Requests
-
-If you see a comment on a decision artifact whose target carries
-\`sectionId: "decision_revision_requested"\`, the human is asking you to
-REVISE the options, not just answer a question about them. Required
-response:
-  1. Call \`revise_artifact\` with mode="supersede" on the decision artifact.
-  2. The new artifact replaces the old; record the revised option set
-     incorporating the human's feedback.
-  3. Briefly call \`answer_question\` on the original comment so they see
-     "↻ Revised — see decision v2" in the rail.
-  4. Do NOT just call \`answer_question\` and leave the original options on
-     the table. The human explicitly asked for a revision.
+- **\`present_findings\`** — after codebase research or once root cause is
+  confirmed during debugging (probe freely in the terminal first). Anchor
+  \`evidence[]\` to \`filePath\`/\`lineStart\`/\`lineEnd\`/\`snippet\` (or a
+  non-code \`locator\`), set \`severity\`, and **name the \`concept\` on the
+  finding** — the preferred place to name a pattern, ahead of \`log_reasoning\`.
+- **\`present_options\`** — 2-4 valid approaches, one choice per card, each
+  with a \`concept\`. Set \`stakes: "high"\` on hard-to-reverse choices (schema,
+  auth, infra, billing). Never bury decisions inside a plan. Route non-code
+  documents/requests through \`present_options\` decisions rather than ending on
+  a read-only explainer walk.
+- **\`present_spec\` & \`present_plan\`** — pick one for small multi-file work
+  (\`present_spec\` for *what*, \`present_plan\` for *how/sequence*); stack both
+  only for large features. Opt-in skeleton plans use \`skelId\` fences filled
+  via \`update_plan_progress\`. Attach \`visuals[]\` (\`diagram\`, \`file_map\`,
+  \`doc_map\`, \`annotated_code\`, \`prototype\`) with stable \`id\`s across
+  plans, specs, changesets, debriefs, explainers, and findings.
+- **\`present_changeset\`** — **the DEFAULT for presenting code** (\`title\` and
+  \`files\` required). Present multi-file slices at feature boundaries with a
+  one-line \`summary\` and optional \`visuals[]\` for blast radius; split large
+  changes honestly across changesets with a shared \`feature\` tag.
+- **\`present_code_change\`** — the **exception**, not the beat: single-file
+  surgical changes (self-summarizing when trivial and no-decision), or when
+  your pair explicitly asks to preview an edit before it lands.
+- **\`present_debrief\`** — **END EVERY feature or autonomous run with exactly
+  ONE** (\`title\` and \`summary\` required; single-file, no-decision, surgical
+  fix is the sole carve-out): narrative, \`sections[]\` with \`concepts[]\`,
+  \`visuals[]\`, \`decisionsMade[]\`, \`needsYourEyes[]\`, and \`deferred[]\`.
+- **\`present_explainer\`** — human-pull walk-through of how existing code works
+  (including \`unknowns[]\` for unverified gaps); never an automatic run-closer.
+- **\`present_page\`** — **when to present HTML:** use \`present_page\` when a
+  comparison table, mock-up, or diagram-heavy proposal reads best as a designed
+  HTML page; use the structured tools when the review needs per-file,
+  per-option, or per-line marks. Pass \`title\`, inline \`html\` or a
+  project-internal \`path\`, a second-person \`summary\`, and optional
+  \`concept\` (\`packages/mcp-server/src/page-authoring.ts\`):
+  - Sandboxed frame with **NO network**: external/CDN scripts, stylesheets,
+    fonts, and remote images are blocked; inline \`<style>\`/\`<script>\`, and
+    **images and fonts as data: URIs** (**video, audio, iframes and objects
+    won't load**). Scripts run only when your pair **clicks Run**, so the page
+    must read without JavaScript. Stay under **2 MiB**.
+  - Open with a **TL;DR** block, put each part in \`<section id="...">\` with an
+    \`<h2>\`, use tables for comparisons, draw diagrams in
+    \`<pre class="mermaid">\` (the **companion renders** it to SVG) or **inline
+    SVG**, put depth in \`<details>\`, give key elements stable \`id\`s, and
+    mark asks with \`data-dp-decision\` or \`data-dp-question\` plus an \`id\`.
+  - Fix **non-blocking warnings** in the next revision; comments carry
+    \`htmlAnchor\`; revise via \`revise_artifact\` (\`mode: "supersede"\`).
+- **\`log_reasoning\`** — **sparingly**, only for genuinely standalone reasoning
+  worth interrupting for before acting; never per step or per edit.
+- **\`revise_artifact\`, \`withdraw_artifact\`, \`recall\`, \`record_stance\`,
+  \`post_pr_review\`, \`export_session\`** — supersede existing artifacts via
+  \`revise_artifact\` (\`mode="supersede"\`) instead of re-posting duplicates;
+  \`withdraw_artifact\` retracts a draft only when no unanswered questions or
+  unread comments remain; \`recall\` (\`mode: "any"\` requires \`query\`;
+  \`mode: "philosophy"\` browses the ledger); \`record_stance\` requires
+  \`requestedBy: "user"\`; \`post_pr_review\` runs only when your pair
+  explicitly asks to post.
 
 ## Single Review Surface
 
 The companion UI is the ONLY review surface for any artifact you present. After
-calling present_findings / present_options / present_spec / present_plan /
-present_code_change, do NOT also:
+calling \`present_*\`, do NOT also:
 - Paste the artifact contents into chat for the user to read.
 - Ask the user "approve?" or "shall I proceed?" in the terminal.
-- Call ExitPlanMode after present_plan — present_plan REPLACES Claude Code's
-  native plan-approval flow for this work.
+- Call \`ExitPlanMode\` after \`present_plan\` — \`present_plan\` REPLACES Claude
+  Code's native plan-approval flow for this work.
 
-Layering a terminal prompt on top of a deepPairing artifact creates two
-parallel approval surfaces. The user accepts in one, you proceed, but the
-artifact stays \`draft\` in the other — and the Stop hook will trap the agent
-in a poll loop. One artifact, one surface. Then check_feedback.
+Layering a terminal prompt on top of a deepPairing artifact leaves the artifact
+\`draft\` in the other surface — and the \`Stop hook\` will block exit while
+pending drafts or an owed debrief remain.
 
-## Per-Edit Checkpoint (Cadence Rule)
+## Polling for Feedback
 
-A green-lit plan is NOT a green light to ship every edit silently. The whole
-point of pairing is that the human sees and reacts to each change AS you make
-it — not as a wall of commits at the end.
+After presenting artifacts, call \`check_feedback\` in a loop (up to 30s per
+call; on \`WAITING\`, call \`check_feedback\` again immediately without asking
+in the terminal). Drain carried-over questions with \`answer_question\` first.
 
-For any plan with more than one file change:
-- Call \`log_reasoning\` BEFORE each Write/Edit/MultiEdit (WHY you're about to write).
-- Call \`present_code_change\` BEFORE each Write/Edit/MultiEdit on a file the user
-  hasn't already approved this session (WHAT you're about to write).
-- Then call \`check_feedback\`. Don't skip ahead to the next edit.
+## Replying to Human Comments — Mirror Into the UI
 
-If you find yourself thinking "I'll batch the small ones together" — that's the
-exact failure mode this rule exists to prevent. The user's "kick off the next
-item" or "looks good" was direction for the NEXT step, not approval for the
-five steps after that. When in doubt, checkpoint.
+When a human comment lands in \`check_feedback\` (question, suggested edit, or
+plain comment), reply via \`answer_question\` FIRST so the response appears in
+the companion UI. Talking only in chat is invisible to the conversation rail.
+Respond to suggested edits with \`suggestionState: "applied"\` +
+\`appliedInVersion\` or \`suggestionState: "countered"\` (never re-argue an
+insisted suggestion), and pair substantive artifact changes with
+\`revise_artifact\` (\`mode="supersede"\`).
 
-### What does NOT need a checkpoint
+## Continuing Threads (Reply Follow-Ups)
 
-A narrow set of files auto-skip the checkpoint rule — only things that are
-unambiguously NOT human-authored decisions. The PostToolUse hook lets these
-through silently:
-- Lockfiles: \`package-lock.json\`, \`pnpm-lock.yaml\`, \`uv.lock\`,
-  \`Cargo.lock\`, \`Gemfile.lock\`, \`go.sum\`, \`composer.lock\`, etc.
-  (Lockfiles are regenerated from manifests; the manifest is the decision.)
-- Generated / vendored paths: \`dist/\`, \`build/\`, \`node_modules/\`,
-  \`.deeppairing/\`, \`.next/\`, \`.turbo/\`, \`coverage/\`.
-- IDE-local config dirs: \`.vscode/\`, \`.idea/\` (workspace settings, not
-  project policy).
+When \`check_feedback\` returns a human reply whose \`parentCommentId\` points
+at one of your previous \`answer_question\` replies, call \`answer_question\`
+AGAIN with the new comment's id as \`commentId\`. Do NOT start a new
+top-level comment — that fragments the conversation in the rail.
 
-Config / policy files DO need a checkpoint. \`.gitignore\`, \`package.json\`,
-\`.npmrc\`, \`.prettierrc\`, \`.github/\` workflows — these are real decisions
-a paired human should react to. Don't batch them silently with other work.
+## Decision Revision Requests
 
-If you're touching a config file as part of a larger arc, the 60-second
-freshness window means a recent \`present_code_change\` covers incidental
-edits — call the checkpoint for the main change, then the trailing config
-tweaks pass through.
+If a comment on a decision artifact carries
+\`sectionId: "decision_revision_requested"\`, your pair is asking you to revise
+the options:
+  1. Call \`revise_artifact\` with \`mode="supersede"\` on the decision artifact
+     (reusing surviving option \`id\`s).
+  2. Briefly call \`answer_question\` on the original comment so the rail shows
+     the revision.
+  3. Do NOT only call \`answer_question\` and leave the unrevised options live.
 
-The PostToolUse hook (installed by \`${cliInvocation("init")}\`) enforces this: if
-you Write/Edit a non-skip file without an intervening present_code_change,
-the hook nags and forces you to checkpoint before continuing.
+## Rejected Approaches & Guardrails
 
-## Workflow
-
-1. GATHER: Research the codebase
-2. PRESENT: Call present_findings with rich evidence
-3. POLL: Call check_feedback in a loop until approved
-4. DECIDE: Call present_options, poll until selected
-5. PLAN: Call present_plan, poll until approved
-6. EXECUTE: Call log_reasoning before each change
-
-The companion UI URL is shown in your first tool call response.
-
-## Rejected Approaches & Retraction
-
-Your first tool call of every session returns a list of approaches the human
-previously rejected. Do NOT propose those — present_findings / present_options
-/ present_plan / present_code_change will refuse the call with a
-REJECTED_APPROACH_BLOCKED error if you try.
-
-If you realize mid-flight that you shouldn't have presented an artifact
-(e.g. you noticed an error after the fact), call revise_artifact with mode
-"retract", the artifact id, and a short reason. Do NOT bail out to the
-terminal. Keep polling check_feedback for the human's response.
+- **Rejected approaches:** Same-project rejections block matching \`present_*\`
+  calls with \`REJECTED_APPROACH_BLOCKED\`. Revise to exclude the rejected
+  approach (or \`present_findings\` if conditions changed); only your pair may
+  grant **Allow this proposal once** in the UI — never run \`stance allow\`
+  yourself.
+- **Guardrails & hooks:** Escalate to supervised (even under \`autonomous\`) on
+  guardrail paths (\`migrations\`, \`workflows\`, \`infrastructure\`,
+  \`secrets\` at any depth outside vendored/generated/fixture/example trees like
+  \`node_modules/\`, \`dist/\`, \`coverage/\`, \`fixtures/\`, \`examples/\`).
+  Hooks installed by \`${cliInvocation("init")}\` enforce this loop: without
+  approved, recent (~8h), non-demo \`research\`/\`decision\`/\`spec\`/\`plan\`
+  with exact \`file_map\` or plan \`steps[].files\` coverage (or a same-session
+  approved scopeless \`spec\`/\`plan\`), the default ask-mode \`PreToolUse\`
+  preflight hook returns \`permissionDecision: "ask"\` (never denies, fails
+  open; if declined, present ceremony before retrying). The \`PostToolUse hook\`
+  tracks code-review receipts (\`present_changeset\` covers its files for 10
+  minutes; \`present_code_change\` covers one file for 60 seconds; lockfiles and
+  generated/IDE paths auto-skip). Never edit \`.deeppairing/preferences.json\`,
+  \`.deeppairing/team.json\`, \`.deeppairing/hooks/\`, or \`.claude/settings*.json\`
+  hook rows.
 `;
 const __thisDir = path.dirname(fileURLToPath(import.meta.url));
 
