@@ -1,5 +1,43 @@
 # Remote SSH connection qualification packet (#767)
 
+## Attempt 2 and preserved first-run evidence
+
+Baseline packet is exactly commit `8b668e8617bdb1eabc20871c3f0e8f1626ea6bb2`.
+Hosted run [47022433602](https://github.com/mitchjablonski/deepPairing/actions/runs/47022433602)
+failed rapidly with allowlisted `electron-start` after target creation and the
+independent verified SSH readiness check. No remote proof was produced.
+The coarse stage covered xvfb-run startup, Electron launch, first window and
+workbench readiness; it cannot identify which of those failed. Do not reinterpret
+that run as a remote activation, product auth, or sandbox diagnosis.
+The original temp packet and run are unchanged; this new directory is attempt 2.
+
+Small changes from that baseline:
+- Provision the same hosted native prerequisites as the successful
+  `codex/767-769-validation` native job: xvfb, xauth, libnss3, libnspr4,
+  libatk-bridge2.0-0t64, libsecret-1-0, libxss1, libasound2t64, libgbm1.
+  Add only x11-utils for an explicit xdpyinfo control. apt update/install
+  have 90/150-second bounds; output remains private. These are packages on
+  the disposable hosted runner, not workstation installs or global policy edits.
+- Check Xvfb/xauth/xvfb-run/xdpyinfo presence, then require a 10-second
+  xdpyinfo check inside the invocation's owned xvfb-run display before Node.
+- Check the exact downloaded Electron executable with bounded ldd and reject
+  unresolved native libraries; never publish its output.
+- Separate Electron app creation, first window and workbench readiness.
+  Publish those fixed booleans on success/failure; classify private launch
+  error text only into fixed allowlisted reason codes.
+- Add --disable-gpu, matching the successful native harness's software graphics
+  choice. Keep Chromium's sandbox enabled. Refuse EUID 0 so Playwright cannot
+  silently add --no-sandbox via its root-user behavior.
+
+Primary hypothesis is missing Xvfb/xauth or Linux Electron dependencies,
+because the successful native job provisioned them explicitly while attempt 1
+did not. It remains a hypothesis: no raw first-run diagnostic was available.
+Other possibilities include sandbox initialization, a browser process exiting,
+or a window/workbench startup failure. Attempt 2 distinguishes those stages
+and reasons where observable. If sandbox initialization is actually refused,
+report it and consider an officially supported runner label after review;
+do not add --no-sandbox, change AppArmor/sysctl, or weaken global configuration.
+
 Review-only, unexecuted stage 1. No DeepPairing code is loaded; this does not
 qualify product activation, write auth, Mermaid, webview assets, or reconnect.
 Only a minimal `extensionKind: workspace` probe runs in the actual remote host.
@@ -63,14 +101,31 @@ validates and reserializes only whitelisted booleans and pinned version strings.
 Failure prints false qualification flags plus one allowlisted failure-stage
 code; the capture is deleted on exit. Codes are `install-preflight`
 (runner/dependency prerequisites or exact VS Code/extension installation),
+`host-prerequisites` (bounded hosted OS packages),
 `target-bootstrap` (container build/create/start), `ssh-readiness`
-(verified SSH transport), `electron-start` (Xvfb/Electron/workbench startup),
+(verified SSH transport), `xorg-preflight` (required display tools),
+`xorg-startup` (owned display and xdpyinfo control),
+`electron-dependencies` (bounded ldd check),
+`electron-start` (Electron app launch), `electron-window` (first window),
+`electron-workbench` (workbench selector),
 `remote-extension-discovery` (no remote probe arrived),
 `proof-validation` (probe/result did not meet the strict criteria), or
 `runner-timeout` (outer watchdog, where no more precise stage was recovered).
 These are execution stages, not diagnoses: remote-extension-discovery may
 also mean Remote SSH server setup, prompts, or connection failed after the
 independent SSH transport readiness check. No raw failure details are exposed.
+The additional failureReason is selected from a fixed allowlist:
+operation-failed, missing-xorg-tool, xorg-startup-failed,
+missing-native-library, native-dependency-check-failed, display-unavailable,
+sandbox-unavailable, electron-launch-timeout, electron-launch-failed,
+electron-exited, window-not-ready, workbench-not-ready, remote-probe-missing,
+invalid-proof, root-user-refused. A reason identifies a recognized private
+condition or failed milestone; absence of a recognized condition is not
+converted into a specific diagnosis.
+Fixed diagnostic booleans are xorgReady, nativeLibrariesResolved,
+electronAppCreated, electronWindowCreated, workbenchReady, and
+electronExitedBeforeReady. False can mean not reached; only true is positive
+evidence. The publisher validates all positive milestones before a pass.
 Container and owned image are removed before temp deletion, with 8-second
 limits per Docker cleanup and a 3-second limit on owned-directory deletion.
 Timeout TERM triggers

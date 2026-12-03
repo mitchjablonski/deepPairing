@@ -11,15 +11,20 @@ root="$(mktemp -d "${RUNNER_TEMP:?}/dp767-stage1.XXXXXXXX")"
 container=""
 image="dp767-stage1-$(basename "$root" | tr '[:upper:]' '[:lower:]')"
 stage="install-preflight"
+reason="operation-failed"
 cleanup() {
   rc=$?
   trap - EXIT TERM INT
   if [[ "$rc" != 0 ]]; then
     if [[ -f "$root/failure-stage" ]]; then
       candidate="$(cat "$root/failure-stage")"
-      case "$candidate" in install-preflight|target-bootstrap|ssh-readiness|electron-start|remote-extension-discovery|proof-validation) stage="$candidate";; esac
+      case "$candidate" in install-preflight|host-prerequisites|target-bootstrap|ssh-readiness|xorg-preflight|xorg-startup|electron-dependencies|electron-start|electron-window|electron-workbench|remote-extension-discovery|proof-validation) stage="$candidate";; esac
     fi
-    printf '{"stage1Passed":false,"failureStage":"%s","deepPairingQualified":false,"authQualified":false}\n' "$stage"
+    if [[ -f "$root/failure-proof.json" ]]; then
+      cat "$root/failure-proof.json"
+    else
+      printf '{"stage1Passed":false,"failureStage":"%s","failureReason":"%s","deepPairingQualified":false,"authQualified":false}\n' "$stage" "$reason"
+    fi
   fi
   if [[ -n "$container" ]]; then timeout 8 docker rm -f "$container" >/dev/null 2>&1 || true; fi
   timeout 8 docker image rm "$image" >/dev/null 2>&1 || true
@@ -30,9 +35,18 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
+reason="root-user-refused"
+test "$(id -u)" != 0
+reason="operation-failed"
 mkdir -p "$root"/{home,tmp,cache,config,deps,keys,target-keys,user-data,extensions}
 export HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" XDG_CONFIG_HOME="$root/config"
 export npm_config_cache="$root/cache/npm" DOCKER_CONFIG="$root/config/docker"
+stage="host-prerequisites"
+# Same disposable hosted-runner provisioning as the successful native job,
+# plus x11-utils so the owned X display can be checked before Electron.
+timeout 90 sudo apt-get update -qq >"$root/provision.log" 2>&1
+timeout 150 sudo apt-get install --no-install-recommends -y xvfb xauth x11-utils libnss3 libnspr4 libatk-bridge2.0-0t64 libsecret-1-0 libxss1 libasound2t64 libgbm1 >>"$root/provision.log" 2>&1
+stage="install-preflight"
 # No command here prints keys, connection logs, raw errors or request metadata.
 ssh-keygen -q -t ed25519 -N '' -f "$root/keys/client"
 ssh-keygen -q -t ed25519 -N '' -f "$root/target-keys/host_ed25519"
@@ -70,11 +84,16 @@ for attempt in {1..20}; do
   sleep 1
 done
 test "$ready" = true
-stage="electron-start"
+stage="xorg-preflight"
+reason="missing-xorg-tool"
+for tool in Xvfb xauth xvfb-run xdpyinfo; do command -v "$tool" >/dev/null; done
+reason="xorg-startup-failed"
+stage="xorg-startup"
+printf '%s' "$stage" > "$root/failure-stage"
 export STAGE1_ROOT="$root" STAGE1_PACKET="$packet"
 # Drop inherited account tokens/environment from the Electron orchestration.
 set +e
-timeout --signal=TERM --kill-after=10s 540s env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" STAGE1_ROOT="$root" REMOTE_SSH_VERSION="$REMOTE_SSH_VERSION" xvfb-run -a -s '-screen 0 1280x800x24' node "$packet/qualify.mjs" >"$root/qualification.log" 2>&1
+timeout --signal=TERM --kill-after=10s 540s env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" STAGE1_ROOT="$root" STAGE1_PACKET="$packet" REMOTE_SSH_VERSION="$REMOTE_SSH_VERSION" xvfb-run -a -s '-screen 0 1280x800x24' bash "$packet/with-display.sh" >"$root/qualification.log" 2>&1
 rc=$?
 set -e
 if [[ "$rc" != 0 ]]; then exit "$rc"; fi

@@ -15,7 +15,31 @@ const extensions = path.join(root, "extensions");
 const sshConfig = path.join(root, "ssh_config");
 let app;
 let stopping = false;
-const markStage = stage => fs.writeFileSync(path.join(root, "failure-stage"), stage);
+let stage = "install-preflight";
+const status = {
+  xorgReady: fs.existsSync(path.join(root, "xorg-ready")),
+  nativeLibrariesResolved: false, electronAppCreated: false,
+  electronWindowCreated: false, workbenchReady: false, electronExitedBeforeReady: false
+};
+const markStage = value => {
+  stage = value;
+  fs.writeFileSync(path.join(root, "failure-stage"), value);
+};
+function classify(error) {
+  // Inspect private launch diagnostics only to choose fixed public codes.
+  const detail = error instanceof Error ? error.message : "";
+  if (/error while loading shared libraries|cannot open shared object|missing native library/i.test(detail)) return "missing-native-library";
+  if (/no usable sandbox|suid sandbox|sandbox.*not.*configured|running as root.*no-sandbox|operation not permitted.*sandbox|failed to move to new namespace|failed to unshare|namespace.*operation not permitted/i.test(detail)) return "sandbox-unavailable";
+  if (/missing X server|cannot open display|failed to open.*display|DISPLAY.*not set/i.test(detail)) return "display-unavailable";
+  if (detail === "root-user-refused") return "root-user-refused";
+  if (stage === "electron-window") return status.electronExitedBeforeReady ? "electron-exited" : "window-not-ready";
+  if (stage === "electron-workbench") return status.electronExitedBeforeReady ? "electron-exited" : "workbench-not-ready";
+  if (stage === "electron-start") return /timeout|timed out/i.test(detail) ? "electron-launch-timeout" : "electron-launch-failed";
+  if (stage === "electron-dependencies") return "native-dependency-check-failed";
+  if (stage === "remote-extension-discovery") return "remote-probe-missing";
+  if (stage === "proof-validation") return "invalid-proof";
+  return "operation-failed";
+}
 async function stop() {
   if (stopping) return;
   stopping = true;
@@ -25,10 +49,16 @@ process.once("SIGTERM", () => { void stop().finally(() => process.exit(143)); })
 process.once("SIGINT", () => { void stop().finally(() => process.exit(130)); });
 try {
   markStage("install-preflight");
+  if (process.geteuid?.() === 0) throw new Error("root-user-refused");
   const executable = await downloadAndUnzipVSCode({version: vscodeVersion, cachePath: path.join(root, "vscode-cache")});
   const codeRoot = path.dirname(executable);
   const product = JSON.parse(fs.readFileSync(path.join(codeRoot, "resources/app/package.json"), "utf8"));
   if (product.version !== vscodeVersion) throw new Error("version");
+  markStage("electron-dependencies");
+  const libraries = execFileSync("ldd", [executable], {timeout: 10000, encoding: "utf8", maxBuffer: 65536, stdio: ["ignore", "pipe", "pipe"]});
+  if (/not found/.test(libraries)) throw new Error("missing native library");
+  status.nativeLibrariesResolved = true;
+  markStage("install-preflight");
   const cli = path.join(codeRoot, "bin/code");
   execFileSync(cli, [
     "--user-data-dir", userData, "--extensions-dir", extensions,
@@ -65,13 +95,21 @@ try {
       "--user-data-dir=" + userData, "--extensions-dir=" + extensions,
       "--folder-uri", "vscode-remote://ssh-remote+dp-smoke/home/smoke/workspace",
       "--skip-welcome", "--skip-release-notes", "--disable-telemetry",
-      "--disable-updates", "--new-window"
+      "--disable-updates", "--disable-gpu", "--new-window"
     ],
     env: {...process.env, VSCODE_SKIP_PRELAUNCH: "1"},
     timeout: 90000
   });
+  status.electronAppCreated = true;
+  app.process().once("exit", () => {
+    if (!status.workbenchReady) status.electronExitedBeforeReady = true;
+  });
+  markStage("electron-window");
   const win = await app.firstWindow({timeout: 90000});
+  status.electronWindowCreated = true;
+  markStage("electron-workbench");
   await win.waitForSelector(".monaco-workbench", {timeout: 90000});
+  status.workbenchReady = true;
   markStage("remote-extension-discovery");
   const deadline = Date.now() + 180000;
   let proof;
@@ -92,6 +130,7 @@ try {
     proof.vscodeVersion === vscodeVersion &&
     proof.deepPairingQualified === false && proof.authQualified === false;
   const published = {
+    ...status,
     stage1Passed: passed, stage1ProbeOnly: true,
     remoteNameIsSsh: proof?.remoteNameIsSsh === true,
     remoteWorkspace: proof?.remoteWorkspace === true,
@@ -101,8 +140,13 @@ try {
     deepPairingQualified: false, authQualified: false
   };
   fs.writeFileSync(path.join(root, "public-proof.json"), JSON.stringify(published));
-  if (!passed) process.exitCode = 1;
-} catch {
+  if (!passed) throw new Error("proof");
+} catch (error) {
+  fs.writeFileSync(path.join(root, "failure-proof.json"), JSON.stringify({
+    stage1Passed: false, stage1ProbeOnly: true,
+    failureStage: stage, failureReason: classify(error), ...status,
+    deepPairingQualified: false, authQualified: false
+  }));
   process.exitCode = 1;
 } finally {
   await stop();
