@@ -188,9 +188,9 @@ insisted suggestion), and pair substantive artifact changes with
 ## Continuing Threads (Reply Follow-Ups)
 
 When \`check_feedback\` returns a human reply whose \`parentCommentId\` points
-at one of your previous \`answer_question\` replies, call \`answer_question\`
-AGAIN with the new comment's id as \`commentId\`. Do NOT start a new
-top-level comment — that fragments the conversation in the rail.
+at a prior answer, call \`answer_question\` AGAIN with the new comment's id as
+\`commentId\`. Do NOT start a new top-level comment — that fragments the
+conversation in the rail.
 
 ## Decision Revision Requests
 

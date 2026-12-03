@@ -153,7 +153,7 @@ function assertCurrentProtocolInvariants(label: string, claudeMd: string): void 
   expect(flat, `${label}: Escalated class`).toMatch(/Escalated/);
   expect(flat, `${label}: floor stays absolute`).toMatch(/floor is absolute at every class/i);
   expect(flat, `${label}: present_changeset is default for code`).toMatch(
-    /`present_changeset` — \*\*the DEFAULT for presenting code/,
+    /\*\*`present_changeset`\*\* — \*\*the DEFAULT for presenting code/,
   );
   expect(flat, `${label}: update_plan_progress tracks plan execution`).toContain("update_plan_progress");
   expect(flat, `${label}: closes with one present_debrief`).toMatch(
@@ -165,17 +165,17 @@ function assertCurrentProtocolInvariants(label: string, claudeMd: string): void 
     /single-file, no-decision, surgical fix/,
   );
   expect(flat, `${label}: present_code_change is the exception`).toMatch(
-    /`present_code_change` — the \*\*exception\*\*, not the beat/,
+    /\*\*`present_code_change`\*\* — the \*\*exception\*\*, not the beat/,
   );
   expect(flat, `${label}: self-summarizing single-fix close`).toMatch(/self-summarizing `present_code_change`/);
 
   // Reasoning demoted to sparingly; concept-naming routed to findings/options/debrief
-  expect(flat, `${label}: log_reasoning sparingly`).toMatch(/`log_reasoning` — \*\*sparingly[.*]/);
+  expect(flat, `${label}: log_reasoning sparingly`).toMatch(/\*\*`log_reasoning`\*\* — \*\*sparingly/);
   expect(flat, `${label}: finding.concept preferred`).toMatch(/preferred place to name a pattern, ahead of `log_reasoning`/);
 
   // When & how to present HTML (`present_page` + page-authoring constraints)
   expect(flat, `${label}: teaches present_page vs structured tools`).toMatch(
-    /`present_page` — \*\*when to present HTML:/,
+    /\*\*`present_page`\*\* — \*\*when to present HTML:/,
   );
   for (const constraint of PAGE_CONSTRAINTS) {
     if (typeof constraint === "string") {
