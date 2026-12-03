@@ -131,6 +131,19 @@ describe("file/session checkpoint receipts (explicit clock premise)", () => {
       expect(fs.existsSync(marker(file))).toBe(false);
     }
   });
+  it("#784 — review after editing resets the once-per-file reminder, even past receipt expiry", () => {
+    fixtureEpoch = undefined; // Native clock: the receipt is aged by hand below.
+    hook().toContain("isn't in a review yet");
+    hook().toBe(""); // Same file, still unreviewed: reminded once already.
+    present(); // Review after the edit: the presentation boundary clears the reminder.
+    const p = marker();
+    const m = JSON.parse(fs.readFileSync(p, "utf8"));
+    m.at = new Date(Date.now() - 20 * 60_000).toISOString();
+    m.expiresAt = new Date(Date.now() - 19 * 60_000).toISOString();
+    fs.writeFileSync(p, JSON.stringify(m)); // Expired, never claimed.
+    hook().toContain("isn't in a review yet"); // New unreviewed work reminds again.
+    hook().toBe("");
+  });
   it("matches relative presentation to absolute edit and consumes the receipt once", () => {
     present();
     hook(path.join(root, "src/a.ts")).toBe("");
