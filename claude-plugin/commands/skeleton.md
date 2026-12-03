@@ -1,5 +1,5 @@
 ---
-description: Plan a feature as a code skeleton (stubs fenced with SKEL markers plus an architecture diagram), get the shape approved once, then fill each fence with edits gated to it
+description: Plan a feature as a DeepPairing code skeleton (SKEL-fenced stubs plus an architecture diagram), approve its shape, then fill each fence with edits gated to it. Existing skeleton-skills fill requirements still apply.
 argument-hint: [what to build]
 ---
 
