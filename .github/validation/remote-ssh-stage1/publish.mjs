@@ -19,7 +19,8 @@ let verdictMissing = false;
 let nativeExitObserved = false;
 const metrics = ["xorgReady", "nativeLibrariesResolved", "electronAppCreated",
   "electronWindowCreated", "workbenchReady", "electronExitedBeforeReady",
-  "packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified"];
+  "packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified",
+  "remoteAttachProbeActivated", "remoteNameIsSshObserved", "remoteServerInstalled", "remoteWorkbenchAttached"];
 let diagnostics = Object.fromEntries(metrics.map(key => [key, false]));
 let failureReason = "operation-failed";
 const status = Number(process.argv[3]);

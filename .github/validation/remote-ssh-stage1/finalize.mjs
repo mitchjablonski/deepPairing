@@ -10,7 +10,8 @@ const stages = new Set(["install-preflight", "host-prerequisites", "package-inst
   "electron-window", "electron-workbench", "remote-extension-discovery", "proof-validation"]);
 const metrics = ["xorgReady", "nativeLibrariesResolved", "electronAppCreated",
   "electronWindowCreated", "workbenchReady", "electronExitedBeforeReady",
-  "packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified"];
+  "packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified",
+  "remoteAttachProbeActivated", "remoteNameIsSshObserved", "remoteServerInstalled", "remoteWorkbenchAttached"];
 const file = name => path.join(root, name);
 function json(name) { try { return JSON.parse(fs.readFileSync(file(name), "utf8")); } catch { return null; } }
 const failure = json("failure-proof.json");

@@ -354,3 +354,16 @@ Hosted run 47027748447 passed CLI verification and hit the same mode check on
 the root-owned application manifest. The same root-group rule now applies to
 that data file. The package, desktop binary, sandbox helper, and world-write
 checks remain strict.
+
+## Attempt 8 result
+
+Hosted run 47028211542 proved the installed package, sandbox, X display,
+Electron window and workbench. It did not produce the remote extension proof.
+
+The next run sets the known Linux platform through the documented
+`remote.SSH.remotePlatform` setting. An isolated UI extension checks the
+actual remote authority and performs a directory stat over the remote
+workspace filesystem. A separate check witnesses the commit-matched server
+installation. The existing remote workspace extension proof is still required.
+See [Remote SSH setup](https://code.visualstudio.com/docs/remote/ssh) and
+[remote extension testing](https://code.visualstudio.com/api/advanced-topics/remote-extensions).

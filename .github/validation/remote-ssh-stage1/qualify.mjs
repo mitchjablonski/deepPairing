@@ -21,6 +21,8 @@ const status = {
   packageOriginVerified: false, packageIdentityVerified: false,
   packagedSandboxVerified: false,
   nativeLibrariesResolved: false, electronAppCreated: false,
+  remoteAttachProbeActivated: false, remoteNameIsSshObserved: false,
+  remoteServerInstalled: false, remoteWorkbenchAttached: false,
   electronWindowCreated: false, workbenchReady: false, electronExitedBeforeReady: false
 };
 const markStage = value => {
@@ -62,6 +64,8 @@ try {
   status.packagedSandboxVerified = true;
   const executable = "/usr/share/code/code";
   const codeRoot = path.dirname(executable);
+  const productInfo = JSON.parse(fs.readFileSync(path.join(codeRoot, "resources/app/product.json"), "utf8"));
+  if (!/^[a-f0-9]{40}$/.test(productInfo.commit)) throw new Error("product commit");
   const product = JSON.parse(fs.readFileSync(path.join(codeRoot, "resources/app/package.json"), "utf8"));
   if (product.version !== vscodeVersion) throw new Error("version");
   markStage("electron-dependencies");
@@ -94,6 +98,7 @@ try {
     "git.enabled": false,
     "security.workspace.trust.enabled": false,
     "remote.SSH.configFile": sshConfig,
+    "remote.SSH.remotePlatform": {"dp-smoke": "linux"},
     "remote.SSH.localServerDownload": "always",
     "remote.SSH.useLocalServer": false,
     "remote.SSH.showLoginTerminal": false
@@ -103,6 +108,7 @@ try {
     executablePath: executable,
     args: [
       "--user-data-dir=" + userData, "--extensions-dir=" + extensions,
+      "--extensionDevelopmentPath=" + path.join(process.env.STAGE1_PACKET, "attach-probe"),
       "--folder-uri", "vscode-remote://ssh-remote+dp-smoke/home/smoke/workspace",
       "--skip-welcome", "--skip-release-notes", "--disable-telemetry",
       "--disable-updates", "--disable-gpu", "--new-window"
@@ -122,19 +128,41 @@ try {
   status.workbenchReady = true;
   markStage("remote-extension-discovery");
   const deadline = Date.now() + 180000;
+  let nextServerCheck = 0;
   let proof;
   while (Date.now() < deadline) {
+    try {
+      const attach = JSON.parse(fs.readFileSync(path.join(root, "remote-attach.json"), "utf8"));
+      status.remoteAttachProbeActivated ||= attach.attachProbeActivated === true;
+      status.remoteNameIsSshObserved ||= attach.remoteNameIsSsh === true;
+      status.remoteWorkbenchAttached ||= attach.remoteWorkbenchAttached === true;
+    } catch {}
+    if (!status.remoteServerInstalled && Date.now() >= nextServerCheck) {
+      nextServerCheck = Date.now() + 10000;
+      try {
+        // Fixed owned HOME; only the verified desktop commit supplies a path component.
+        const bases = ["/home/smoke/.vscode-server/bin/" + productInfo.commit,
+          "/home/smoke/.vscode-server/cli/servers/Stable-" + productInfo.commit + "/server"];
+        const command = bases.map(base => "(test -x " + base + "/bin/code-server && test -f " + base + "/product.json)").join(" || ");
+        execFileSync("ssh", ["-F", sshConfig, "dp-smoke", command], {timeout: 7000, stdio: "pipe"});
+        status.remoteServerInstalled = true;
+      } catch {}
+    }
+    markStage("remote-extension-discovery");
     try {
       const raw = execFileSync("ssh", ["-F", sshConfig, "dp-smoke", "cat", "/home/smoke/stage1-proof.json"], {
         timeout: 7000, encoding: "utf8", maxBuffer: 4096, stdio: ["ignore", "pipe", "pipe"]
       });
       proof = JSON.parse(raw);
-      break;
+      if (status.remoteAttachProbeActivated && status.remoteNameIsSshObserved &&
+        status.remoteServerInstalled && status.remoteWorkbenchAttached) break;
     } catch {}
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   if (proof) markStage("proof-validation");
   const passed = proof?.stage1ProbeOnly === true &&
+    status.remoteAttachProbeActivated && status.remoteNameIsSshObserved &&
+    status.remoteServerInstalled && status.remoteWorkbenchAttached &&
     proof.remoteNameIsSsh === true && proof.remoteWorkspace === true &&
     proof.desktopUi === true && proof.workspaceExtension === true &&
     proof.vscodeVersion === vscodeVersion &&
