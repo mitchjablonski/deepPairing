@@ -16,7 +16,7 @@ const DAEMON_ORIGIN = `http://${DAEMON_HOST}`;
 interface RecordedRequest {
   url: string;
   method: string;
-  headers: Record<string, string>;
+  headers: Headers;
 }
 
 function createFakeDaemonFetch() {
@@ -27,7 +27,7 @@ function createFakeDaemonFetch() {
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = init?.method ?? "GET";
-    const headers = Object.fromEntries(new Headers(init?.headers).entries());
+    const headers = new Headers(init?.headers);
     requests.push({ url, method, headers });
 
     // Like the VS Code webview, page-relative URLs miss the daemon origin.
@@ -109,7 +109,7 @@ describe("#765 FileViewer reads from the daemon origin", () => {
     render(<FileViewer filePath="src/a b.ts" artifactId="art_1" onClose={() => {}} />);
     await waitFor(() => expect(daemon.requests.length).toBeGreaterThan(0));
     expect(daemon.requests[0]!.url).toBe("http://localhost:29400/api/files?path=src%2Fa%20b.ts");
-    expect(daemon.requests[0]!.headers["authorization"]).toBe("Bearer tok_fileviewer");
+    expect(daemon.requests[0]!.headers.get("authorization")).toBe("Bearer tok_fileviewer");
     expect(await screen.findByRole("dialog", { name: /file viewer/i })).toBeInTheDocument();
   });
 });
