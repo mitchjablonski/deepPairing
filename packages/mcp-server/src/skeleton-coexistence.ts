@@ -19,7 +19,9 @@ export function skeletonCoexistenceNote(workspace?: string): string {
       workspace = root.worktree?.workspaceRoot ?? root.projectRoot;
     }
     const ancestors: string[] = [];
-    for (let dir = path.resolve(workspace); ; dir = path.dirname(dir)) {
+    // A workspace can be opened through a symlink or junction. Inspect its
+    // actual ancestors while keeping linked skeleton state out of scope.
+    for (let dir = fs.realpathSync.native(workspace); ; dir = path.dirname(dir)) {
       if (ancestors.length === MAX_ANCESTORS) return UNKNOWN;
       ancestors.push(dir);
       if (path.dirname(dir) === dir) break;

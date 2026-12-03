@@ -38,6 +38,21 @@ describe("skeleton-skills coexistence advisory", () => {
     expect(skeletonCoexistenceNote(root)).toBe("");
   });
 
+  it("finds the actual ancestor fill through a linked workspace parent", () => {
+    const parent = path.join(root, "parent");
+    const workspace = path.join(parent, "workspace");
+    const alias = path.join(root, "alias");
+    fs.mkdirSync(workspace, { recursive: true });
+    fs.symlinkSync(parent, alias, "junction");
+    const linkedWorkspace = path.join(alias, "workspace");
+
+    expect(skeletonCoexistenceNote(linkedWorkspace)).toBe("");
+    fs.mkdirSync(path.join(parent, ".skeleton"));
+    fs.writeFileSync(path.join(parent, ".skeleton", "state.json"), JSON.stringify({ phase: "fill", activeStep: null }));
+    expect(skeletonCoexistenceNote(linkedWorkspace)).toBe(skeletonCoexistenceNote(workspace));
+    expect(skeletonCoexistenceNote(linkedWorkspace)).toContain("existing fill remains applicable");
+  });
+
   it.each(["{broken", "[]", '{"phase":"unexpected"}', "x".repeat(65537)])("reports indeterminate malformed or oversized state without echoing it", (raw) => {
     writeState({ phase: "done" });
     fs.writeFileSync(stateFile(), raw);
