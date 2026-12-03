@@ -16,6 +16,7 @@ const DAEMON_ORIGIN = `http://${DAEMON_HOST}`;
 interface RecordedRequest {
   url: string;
   method: string;
+  headers: Record<string, string>;
 }
 
 function createFakeDaemonFetch() {
@@ -26,7 +27,8 @@ function createFakeDaemonFetch() {
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = init?.method ?? "GET";
-    requests.push({ url, method });
+    const headers = Object.fromEntries(new Headers(init?.headers).entries());
+    requests.push({ url, method, headers });
 
     // Like the VS Code webview, page-relative URLs miss the daemon origin.
     if (!url.startsWith(`${DAEMON_ORIGIN}/`)) {
@@ -96,15 +98,18 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   setCurrentHost("");
+  delete (window as unknown as { __deepPairingToken?: string }).__deepPairingToken;
   useToastStore.getState().dismissAll();
 });
 
 describe("#765 FileViewer reads from the daemon origin", () => {
-  it("requests an absolute daemon URL, not a page-relative one", async () => {
+  it("requests an absolute daemon URL, not a page-relative one, and forwards the bearer token", async () => {
+    (window as unknown as { __deepPairingToken?: string }).__deepPairingToken = "tok_fileviewer";
     daemon.setFile("src/a b.ts", "x");
     render(<FileViewer filePath="src/a b.ts" artifactId="art_1" onClose={() => {}} />);
     await waitFor(() => expect(daemon.requests.length).toBeGreaterThan(0));
     expect(daemon.requests[0]!.url).toBe("http://localhost:29400/api/files?path=src%2Fa%20b.ts");
+    expect(daemon.requests[0]!.headers["authorization"]).toBe("Bearer tok_fileviewer");
     expect(await screen.findByRole("dialog", { name: /file viewer/i })).toBeInTheDocument();
   });
 });
@@ -184,6 +189,7 @@ describe("FileViewer — U3 dismissability", () => {
 
     // pre-U4 `submitting` stayed true forever; now it re-enables + keeps the text
     await waitFor(() => expect(screen.getByRole("button", { name: "Comment" })).not.toBeDisabled());
+    expect(daemon.requests.some((r) => r.method === "POST" && r.url === "http://localhost:29400/api/comments")).toBe(true);
     expect((screen.getByPlaceholderText(/add your comment/i) as HTMLInputElement).value).toBe("why this?");
   });
 });
