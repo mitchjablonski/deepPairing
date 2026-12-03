@@ -1,204 +1,138 @@
 # deepPairing
 
-**Hand Claude Code the implementation without handing it the decisions that
-matter. It shows you the evidence, you make the call in a local review UI, and
-what you turn down is checked against what the agent proposes next in that
-repo.**
+deepPairing puts the consequential choices a coding agent makes in front of a human before the agent implements them. The agent presents what it found, the options it weighed and its plan in a local review UI called the Companion. Review the evidence, comment inline, choose an option, or approve or reject a proposal.
 
-**Who it's for:** engineers who let Claude Code write most of the code but want
-to own the architecture — the calls that are expensive to reverse.
+![An HTML autosave rollout plan in the Companion. The revised recovery check is highlighted beside the reviewer's question about when to pause expansion and the agent's reply.](docs/assets/html-review.png)
 
-**The problem:** an agent working alone quietly makes the load-bearing choices
-(a global singleton for config, a new queue, a schema change). You meet them in
-a 500-line diff, after the code is built on top of them. Or you reject an idea
-on Tuesday, and on Thursday a fresh session proposes it again.
+*Synthetic plan captured in the Companion from a source build of main.*
 
-**What you get instead:** before it builds, Claude Code shows you what it found
-(with file:line evidence), the options it weighed, and the plan. You comment,
-pick, or reject in the companion UI. When you reject an approach with a reason,
-this project's gate checks later proposals against it and refuses a match,
-quoting your reason back. The run ends with a debrief of what changed and what
-still needs your eyes.
-
-*No account · no telemetry · everything stays on your disk.*
-
-![The companion UI — a finding with structured evidence reviewed inline, the syntax-highlighted code at issue, and whose turn it is up top.](docs/assets/review-surface.png)
-
-**Poor fit:** one-line fixes and throwaway scripts (the review is heavier than
-the change). Fully unattended runs where nobody will look at the UI. Teams that
-need a hard policy engine: the gate is a local word matcher, not a security
-boundary. Editors other than Claude Code.
-
-## What the gate does, and what it doesn't
-
-- **`present_*` tools — refused.** Reject *"global mutable state for config"*,
-  and *"keep config in global mutable states"* is refused before the artifact
-  is recorded.
-- **Record one from the terminal.** `/deeppairing:reject <what> -- <why>`
-  (or `deeppairing stance add` from a source install) adds a stance to this
-  project only. The reason is required. It shows what it saved and what it
-  will and won't catch, and it only adds. To remove one, use **Retire this
-  stance** in the gate log once it has fired, or edit
-  `.deeppairing/preferences.json` yourself.
-- **Matching is on words, not meaning.** It uses stemmed words plus a small,
-  hand-audited synonym list. *"A module-level mutable settings object"* shares
-  too few words with that concept, so it gets through. False positives happen
-  too: *"remove global mutable state from config"* is refused, because it
-  contains every word of the concept. Choose **Allow this proposal once** to
-  let that exact proposal through and keep the stance; **Retire this stance**
-  deletes it.
-- **Direct `Edit`/`Write`/`MultiEdit` — you're asked, not refused.** A
-  `PreToolUse` hook pauses a matching edit with a permission prompt, and you
-  decide. It doesn't check `Bash` or notebook edits against your stances, and
-  if it breaks, it lets the edit through. The prompt depends on how Claude Code
-  is running: `bypassPermissions` skips it and `dontAsk` refuses instead.
-  If you opt into `DEEPPAIRING_PREFLIGHT_MODE=strict-stop`, a matching edit is
-  denied rather than asked about ([preflight modes](docs/preflight-modes.md)).
-- **The plugin's hooks ask about more than stances.** They also ask before
-  writes to migrations, CI config, infrastructure and secret files (`.env`) that
-  no approved, recent work covers, and before an agent edit to deepPairing's own
-  state files. `DEEPPAIRING_GUARDRAIL_BACKSTOP=off` turns off the first kind, not
-  the second. Claude Code's dialog can omit the reason; the companion shows why.
-  See [what the hooks do](SECURITY.md#hooks-what-the-plugin-runs-on-your-machine).
-- **Other projects — a nudge only.** It's off until you turn on cross-project
-  publishing, and it never blocks.
-- **Not a security boundary.** [SECURITY.md](SECURITY.md) has the threat model.
-
-The full rules and limits are in
-[Your taste compounds](docs/features.md#your-taste-compounds).
-
-## What you get
-
-- **Evidence and decisions.** Options arrive as cards with pros, cons, effort
-  and risk. Plans tick off as the work lands. You comment inline, even on a
-  region of a diagram.
-- **A record.** A project-wide view of what was chosen and why, plus session
-  replay.
-- **Sharing.** Export a session as one self-contained page. It carries
-  diffs by default and warns before it ships anything that looks like a secret.
-  To leave code out, untick **Include code in the page** in the companion's
-  export menu, or ask Claude for `includeCode: false` with `/deeppairing:share`.
-- **PR review.** `/deeppairing:review-pr <N>` brings a colleague's PR onto the
-  same surface. Your verdict stays local until you run `/deeppairing:post-pr`.
-
-Planning, memory, blocking and inline diff feedback each exist elsewhere
-already. What deepPairing adds is that your rejection comes back as a checked
-stance; see [how it compares](docs/faq.md#how-is-this-different-from-plan-mode).
-The [feature tour](docs/features.md) has the rest, with screenshots.
+No account and no telemetry. Review data stays on your machine until you share an exported page or post a PR review yourself.
 
 ## Get started
 
-Inside Claude Code:
+**Try the scripted sample demo.** It needs only Node. No AI agent or model runs.
 
 ```bash
+git clone https://github.com/mitchjablonski/deepPairing
+node deepPairing/claude-plugin/server/demo.mjs
+```
+
+**Install the Claude Code plugin.** Run these inside Claude Code.
+
+```text
 /plugin marketplace add https://github.com/mitchjablonski/deepPairing
 /plugin install deeppairing@deeppairing
 ```
 
-You need Claude Code and Node on your `PATH`: 22 or 24 recommended (what CI
-tests). 20.11+ still works but is deprecated, with removal planned no earlier
-than v0.2.0 (not before January 2027; see
-[INSTALL.md](INSTALL.md#nodejs-support-policy)). No pnpm, clone or build needed: the
-plugin ships a prebuilt server. There is no npm package. Other
-install paths are in [INSTALL.md](INSTALL.md).
+**Build the standalone CLI.** For Codex, Cursor, Copilot, OpenCode or another agent with a shell.
 
-## Your first review
+```bash
+git clone https://github.com/mitchjablonski/deepPairing
+cd deepPairing && pnpm install && pnpm build
+clone="$(pwd)"
+cd /path/to/your/project
+node "$clone/packages/mcp-server/dist/cli/init.js" setup-agent --agent codex
+```
 
-1. **Terminal: start Claude Code in your project.** On its first start, the
-   local daemon opens the companion in your browser, on a per-project port in
-   `3847-3974` (recorded in `.deeppairing/daemon.json`). If no tab opens, run
-   `/deeppairing:start` and Claude gives you the URL.
-2. **Terminal: ask for real work,** for example *"Analyze the auth module and
-   propose options."* Until Claude presents something, the companion shows
-   *Waiting for Claude*.
-3. **Companion: review.** Comment on a line, pick an option, ask "why", approve,
-   or reject with a reason. A rejection becomes a gate in this project.
-4. **Terminal: Claude picks up your feedback.** Claude doesn't block while you
-   review; it reads your feedback with `check_feedback`, and late feedback stays
-   queued in the session. If Claude hasn't responded, tell it to *"check
-   feedback"*.
+Requirements for each path are in the sections below and in [INSTALL.md](INSTALL.md).
+
+## How a review works
+
+1. **The agent opens a session.** Open its Companion link to review in your browser.
+2. **The agent presents its work.** That can be findings with file and line evidence, a plan, or a set of 2 to 4 options with pros, cons, effort and risk. The agent can mark its recommended option.
+3. **You review in the Companion.** Comment on a line or passage, ask why, pick an option, approve, or reject with a reason.
+4. **The agent reads your feedback.** The pairing protocol tells the agent to read your choice before acting on it. Comments can arrive during other work and stay available for the next feedback check.
+5. **The agent answers and revises.** The agent can reply under your comment and present a revision.
+6. **The run ends with a debrief** of what changed and what still needs your eyes.
+
+[See a structured decision with two selectable options.](docs/assets/decision-review.png)
+
+### HTML page review
+
+The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML and CSS in a sandboxed frame. The preview's Run control starts agent scripts inside the frame, where network access stays blocked. Comments, revision controls, and review decisions stay in the Companion around it.
+
+The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply and revision commands are available on main.
+
+## Good fit
+
+- Engineers who let a coding agent write most of the code and want to own the decisions that are expensive to reverse, such as a global config singleton, a new queue or a schema change.
+- Work where those decisions would otherwise surface in a long diff after code is already built on them.
+- Projects where an idea you turned down tends to come back in a later session.
+
+**Poor fit.** One-line fixes and throwaway scripts, where the review costs more than the change. Fully unattended runs where nobody will open the Companion. Teams that need a policy engine or security enforcement.
+
+## Rejected approaches
+
+When you reject an approach with a reason, deepPairing saves it as a stance for this project. Later presentations are checked against your stances with local word matching, and a match is refused with your reason quoted back. Choose **Allow this proposal once** to let that exact proposal through and keep the stance. **Retire this stance** deletes it after confirmation. To record a stance from the terminal, use `/deeppairing:reject <what> -- <why>` in Claude Code or run `stance add` with the [source CLI](#standalone-cli).
+
+The check uses local word matching. A rephrased proposal can get through and an unrelated one can be caught. Standalone agents get stance checks when they present. Claude Code's default hook asks before a matching `Write`, `Edit` or `MultiEdit`. If the hook breaks, it lets the edit through. `bypassPermissions` skips the prompt and `dontAsk` refuses the call. A `-p` run with nobody to answer also refuses the call. `DEEPPAIRING_PREFLIGHT_MODE=strict-stop` denies a matching edit. The stance check leaves `Bash` and notebook edits unchecked. A separate narrow Bash hook asks before a stance allowance command. These cooperative checks provide no security boundary.
+
+The plugin's hooks also ask before writes to migrations, CI config, infrastructure and secret files (`.env`) without approved recent coverage, and before agent edits to deepPairing's state files. `DEEPPAIRING_GUARDRAIL_BACKSTOP=off` switches off the guarded-file backstop while state-file protection stays active. The Companion shows the reason when Claude Code's dialog omits it. [Your taste compounds](docs/features.md#your-taste-compounds), [preflight modes](docs/preflight-modes.md), and [what the hooks do](SECURITY.md#hooks-what-the-plugin-runs-on-your-machine) cover the rules and limits. [SECURITY.md](SECURITY.md) covers the threat model.
+
+## What you get
+
+- **Inline review.** Plans tick off as the work lands. You can comment on a region of a diagram.
+- **A record.** A project-wide view of what was chosen and why, plus session replay.
+- **Sharing.** Export a session as one self-contained page. It carries diffs by default and warns before it includes anything that looks like a secret. To leave code out, untick **Include code in the page** in the Companion's export menu, or ask Claude for `includeCode: false` with `/deeppairing:share`. Exporting is something you choose to do.
+- **PR review.** `/deeppairing:review-pr <N>` brings a colleague's GitHub PR into the Companion. Your verdict stays local until you run `/deeppairing:post-pr`, which posts it to GitHub.
+- **Cross-project stances.** Off until you turn on cross-project publishing. Stances from other projects only nudge and never block. See the caveats in the [feature tour](docs/features.md).
+- **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview. In main, trusted local desktop workspaces can write from it. Remote workspaces are read-only. Real remote-window validation is tracked in [#767](https://github.com/mitchjablonski/deepPairing/issues/767).
+
+The [feature tour](docs/features.md) has screenshots, and the FAQ explains [how this compares to plan mode and similar tools](docs/faq.md#how-is-this-different-from-plan-mode).
+
+## Claude Code plugin
+
+You need Claude Code and Node on your `PATH`. Node 22 or 24 is recommended. Node 20.11+ still works and is deprecated, per the [Node.js support policy](INSTALL.md#nodejs-support-policy). The plugin ships a prebuilt server, so you need no clone, pnpm or build.
+
+1. **Start Claude Code in your project.** On its first start, the local daemon opens the Companion in your browser on a per-project port in `3847-3974`, recorded in `.deeppairing/daemon.json`. If no tab opens, run `/deeppairing:start` and Claude gives you the URL.
+2. **Ask for real work,** for example *"Analyze the auth module and propose options."* The Companion shows *Waiting for Claude* until Claude presents something.
+3. **Review in the Companion.**
+4. **Claude reads your feedback with `check_feedback`.** If Claude hasn't responded, tell it to *"check feedback"*.
 
 If something is stuck, see [docs/troubleshooting.md](docs/troubleshooting.md).
 
-## Standalone (any agent)
+## Standalone CLI
 
-Agents other than Claude Code (Codex, Cursor, Copilot, OpenCode, or anything
-with a shell) can drive the same review loop through the `deeppairing` CLI,
-with no MCP setup. The protocol lives in the CLI itself: `deeppairing guide`
-prints it, so the instructions always match the version you run.
+Other agents drive the same review loop through the `deeppairing` CLI with no MCP setup. `deeppairing guide` prints the protocol, so the instructions always match the version you run. Connecting and authenticating each agent stays with that agent and your setup of it.
 
-**Install.** Once the package is on npm, invoke the CLI with
-`npx -y -p @deeppairing/mcp-server deeppairing <command>`. Until then, build it
-from a clone (`pnpm install && pnpm build`) and use
-`node <clone>/packages/mcp-server/dist/cli/init.js <command>`. Below,
-`deeppairing` stands for whichever form you use.
+**Install.** There is no npm package. Build from a clone with pnpm 10.33.0 and Node 22.13+ within the 22 line or 24+. [INSTALL.md](INSTALL.md) lists the exact source floor. Run the CLI as `node <clone>/packages/mcp-server/dist/cli/init.js <command>`. Below, `deeppairing` stands for that form. `dist/standalone.js` is the MCP server entry.
 
-**Point your agent at the guide.** Run this in your project:
+**Point your agent at the guide.** Run this in your project.
 
 ```bash
-deeppairing setup-agent --agent codex      # or cursor, copilot, opencode; add --dry-run to preview
+deeppairing setup-agent --agent codex      # or cursor, copilot, opencode. Add --dry-run to preview.
 ```
 
-It adds a short marked block telling the agent to run `deeppairing guide` at the
-start of a task: `AGENTS.md` for Codex and OpenCode,
-`.cursor/rules/deeppairing.mdc` for Cursor, `.github/copilot-instructions.md`
-for Copilot. Reruns replace the block in place, an existing file is backed up
-first, and nothing outside the block changes. It writes at the root of the Git
-repository you run it in (the worktree root in a linked worktree) and prints the
-absolute path it wrote. From a source checkout the block contains an absolute
-path to your clone, so keep that file out of commits; switch to the npm form
-once the package is published. For agents that load skills,
-[`skills/deeppairing/SKILL.md`](skills/deeppairing/SKILL.md) does the same
-(`npx skills add mitchjablonski/deepPairing --skill deeppairing`).
+It adds a short marked block telling the agent to run `deeppairing guide` at the start of a task. The block goes in `AGENTS.md` for Codex and OpenCode, `.cursor/rules/deeppairing.mdc` for Cursor, and `.github/copilot-instructions.md` for Copilot. Reruns replace the block in place, an existing file is backed up first, and nothing outside the block changes. It writes at the root of the Git repository you run it in, or the worktree root in a linked worktree, and prints the absolute path it wrote. The block contains an absolute path to your clone, so keep that file out of commits.
 
-**The core loop**, as `deeppairing guide` teaches it:
+The optional [deepPairing skill](skills/deeppairing/SKILL.md) also points the agent to the guide. Until the CLI is published on npm, a skill installation needs a separate source build and the absolute path to its `dist/cli/init.js`. `setup-agent` records that path for you.
 
-1. `deeppairing open` prints a session ID and the companion URL. Open the URL;
-   you review there. A later process continues with `deeppairing resume <id>`.
-2. The agent presents a real decision with `deeppairing present options` (a
-   JSON file of 2 to 4 options) or a page with `deeppairing present page`
-   (HTML).
-3. You pick an option, or reject one with a reason, in the companion.
-4. The agent reads your answer with `deeppairing read-decision`, optionally
-   waiting with `--wait-ms`.
-5. If the agent later proposes an approach you rejected, the present command is
-   refused with `rejected_approach_blocked` and your reason, and the agent has
-   to change its approach.
+**The loop from the CLI.** `deeppairing open` prints a session ID and the Companion URL, and a later process continues with `deeppairing resume <id>`. The agent presents with `deeppairing present options`, which takes a JSON file of 2 to 4 options, or `deeppairing present page`, which takes a watched HTML path inside the project or an inline file. It reads your answers with `deeppairing read-decision` and `deeppairing read-page-feedback`. A presentation that matches a rejected approach is refused with `rejected_approach_blocked` and your reason. The source guide covers `revise-page`, `reply-comment` and `read-page-feedback --wait-ms`, which are in main and not in v0.1.81.
 
-**What standalone agents don't get:** the prompt before a guarded `Write` or
-`Edit` is a Claude Code `PreToolUse` hook, so it exists only in Claude Code.
-Standalone agents get your rejections enforced as refusals when they present,
-not when they edit files.
+**Edit prompts are Claude Code only.** The prompt before a matching `Write` or `Edit` comes from a Claude Code hook. Standalone agents get rejected approaches checked when they present.
 
 ## Try the sample demo (no build)
 
-The demo plays a **scripted sample**. No AI agent or model runs; a script plays
-the agent's part on synthetic content, including a re-proposal in new words
-that the gate refuses. It needs only Node, not Claude Code:
+The demo plays a scripted sample on synthetic content, including a reworded proposal that the check refuses because it shares key terms with a rejected approach. No AI agent or model runs, and it needs only Node.
 
 ```bash
-# From a download of this repo (git clone or a ZIP):
+# From a download of this repo (git clone or a ZIP)
 node claude-plugin/server/demo.mjs
 
-# Or from an installed plugin:
+# From an installed plugin
 find ~/.claude/plugins -name demo.mjs -path '*deeppairing*'
 node "<that path>"
 ```
 
-**Press Enter (or Ctrl+C) to end it.** It runs in a temporary sandbox that is
-deleted when it ends, and it doesn't touch your projects, their daemons or your
-cross-project ledger.
-[Sandbox details](INSTALL.md#the-sample-demo-sandbox).
+**Press Enter or Ctrl+C to end it.** It runs in a temporary sandbox that is deleted when it ends. It doesn't touch your projects, their daemons or your cross-project ledger. See [sandbox details](INSTALL.md#the-sample-demo-sandbox).
 
 ## More
 
-[FAQ](docs/faq.md) · [Architecture](docs/architecture.md) ·
-[Contributing](CONTRIBUTING.md)
+[FAQ](docs/faq.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
 ## Status
 
-Pre-1.0. Installable from this repo; not on npm or any public or community
-marketplace yet.
+Pre-1.0. The latest release is [v0.1.81](https://github.com/mitchjablonski/deepPairing/releases/tag/v0.1.81). Install from this repo. Live testing of the standalone agent setups is tracked in [#681](https://github.com/mitchjablonski/deepPairing/issues/681) and [#682](https://github.com/mitchjablonski/deepPairing/issues/682).
 
 ## License
 
