@@ -339,3 +339,11 @@ VMs and containers. This is a private job-owned disposable; nothing republishes
 VS Code Server or alters the Remote SSH extension. The Marketplace agreement
 body itself was not retrievable via the browser tool; review the installed
 extension's terms before the approved branch push if required by the operator.
+
+## Attempt 6 result
+
+Hosted run 47027077889 reached the installed CLI mode check after the packaged
+helper and desktop binary checks. The verifier now accepts write access by the
+root group on that root-owned CLI only if the job account is outside the root
+group. World-write rejection, package ownership, exact bytes, and the desktop
+binary and helper checks still apply.
