@@ -33888,7 +33888,7 @@ async function handleLogReasoning(ctx, args) {
 }
 
 // src/mcp/tools/export-session.ts
-import path11 from "node:path";
+import path14 from "node:path";
 
 // src/replay/timeline.ts
 function buildTimeline(state) {
@@ -35351,11 +35351,604 @@ ${scanFootnote}
 `;
 }
 
+// src/mcp/skeleton-drift.ts
+import { createHash as createHash4 } from "node:crypto";
+
+// src/skeleton-scope.ts
+import fs10 from "node:fs";
+import path10 from "node:path";
+var SKEL_TODO = "SKEL_TODO";
+var SKELETON_SCOPE_DIR = "skeleton-scopes";
+var SKELETON_SCOPE_MAX_AGE_MS = 8 * 60 * 60 * 1e3;
+function parseReshape(raw) {
+  if (!raw || typeof raw !== "object") return void 0;
+  const r = raw;
+  if (typeof r.fromId !== "string" || !r.fromId) return void 0;
+  const strs = (v2) => Array.isArray(v2) ? v2.filter((x) => typeof x === "string" && x.length > 0) : [];
+  return { fromId: r.fromId, files: strs(r.files), restoreApproved: r.restoreApproved === true, restoreSkelIds: strs(r.restoreSkelIds) };
+}
+var COMMENT = String.raw`(?:\/\/|#|--|;|\/\*|<!--|\{\/\*)`;
+var ID = String.raw`([A-Za-z0-9][\w.-]*)`;
+var OPEN_RE = new RegExp(String.raw`^\s*${COMMENT}\s*SKEL\[${ID}\]`);
+var CLOSE_RE = new RegExp(String.raw`^\s*${COMMENT}\s*\/SKEL\[${ID}\](?:\s*(?:\*\/\}?|-->))?\s*$`);
+function openMarker(line) {
+  const m = OPEN_RE.exec(line);
+  if (!m) return null;
+  let title = line.slice(m[0].length).trim();
+  if (title.endsWith("*/}")) title = title.slice(0, -3).trimEnd();
+  else if (title.endsWith("*/") || title.endsWith("-->")) title = title.slice(0, title.endsWith("-->") ? -3 : -2).trimEnd();
+  if (/[\r\n\u2028\u2029]/.test(title)) return null;
+  return [m[1], title];
+}
+function scanSkeletonText(text, file2) {
+  const lines = text.split("\n");
+  const fences = [];
+  let open = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNo = i + 1;
+    const close = CLOSE_RE.exec(line);
+    if (close) {
+      if (!open) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes nothing`);
+      if (open.id !== close[1]) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes SKEL[${open.id}] (opened line ${open.openLine})`);
+      const body = lines.slice(open.openLine, lineNo - 1).join("\n");
+      fences.push({ ...open, file: file2, closeLine: lineNo, status: body.includes(SKEL_TODO) ? "todo" : "filled" });
+      open = null;
+      continue;
+    }
+    const m = openMarker(line);
+    if (m) {
+      if (open) throw new Error(`${file2}:${lineNo}: SKEL[${m[0]}] opened inside SKEL[${open.id}] \u2014 fences don't nest`);
+      open = { id: m[0], title: m[1], openLine: lineNo };
+    }
+  }
+  if (open) throw new Error(`${file2}:${open.openLine}: SKEL[${open.id}] is never closed`);
+  return fences;
+}
+var SKIP_DIRS = /* @__PURE__ */ new Set([
+  "node_modules",
+  ".git",
+  ".skeleton",
+  ".claude",
+  ".deeppairing",
+  "dist",
+  "build",
+  "out",
+  ".next",
+  ".turbo",
+  "coverage",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "target"
+]);
+var PROSE_FILE = /\.(md|mdx|markdown|rst|txt)$/i;
+var BINARY_FILE = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|so|dylib|dll|exe|bin|o|a|wasm|woff2?|ttf|otf|eot|mp[34]|m4a|wav|ogg|flac|mov|avi|mkv|webm|sqlite|db|lock)$/i;
+function scanFile(root, abs, fences, errors) {
+  let text;
+  try {
+    if (fs10.statSync(abs).size > 1e6) return;
+    text = fs10.readFileSync(abs, "utf-8");
+  } catch {
+    return;
+  }
+  if (!text.includes("SKEL[")) return;
+  const rel = path10.relative(root, abs).split(path10.sep).join("/");
+  try {
+    fences.push(...scanSkeletonText(text, rel));
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+}
+function scanSkeletonFences(root, opts = {}) {
+  const fences = [];
+  const errors = [];
+  if (opts.files && opts.files.length > 0) {
+    for (const f of new Set(opts.files)) {
+      const abs = path10.resolve(root, f);
+      if (within(root, abs)) scanFile(root, abs, fences, errors);
+    }
+    return { fences, errors, truncated: false };
+  }
+  const maxFiles = opts.maxFiles ?? 2e4;
+  let seen = 0;
+  let truncated = false;
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = fs10.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (seen >= maxFiles) {
+        truncated = true;
+        return;
+      }
+      const abs = path10.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) walk(abs);
+        continue;
+      }
+      if (!e.isFile() || PROSE_FILE.test(e.name) || BINARY_FILE.test(e.name)) continue;
+      seen++;
+      scanFile(root, abs, fences, errors);
+    }
+  };
+  walk(root);
+  return { fences, errors, truncated };
+}
+function planDeclaredFiles(content) {
+  const out = [];
+  const take = (v2) => {
+    if (typeof v2 === "string" && v2) out.push(v2);
+    else if (v2 && typeof v2 === "object") {
+      const o = v2;
+      const p = typeof o.filePath === "string" ? o.filePath : typeof o.path === "string" ? o.path : "";
+      if (p) out.push(p);
+    }
+  };
+  for (const st of content.steps ?? []) if (Array.isArray(st.files)) st.files.forEach(take);
+  for (const v2 of content.visuals ?? []) if (v2.kind === "file_map" && Array.isArray(v2.files)) v2.files.forEach(take);
+  return [...new Set(out)];
+}
+function skeletonScopeDir(projectRoot2) {
+  return path10.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
+}
+function scopeFileName(artifactId) {
+  return /^[A-Za-z0-9_-]{1,80}$/.test(artifactId) ? `${artifactId}.json` : null;
+}
+function parseScope(raw, now) {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw;
+  const ids = Array.isArray(r.activeSkelIds) ? r.activeSkelIds.filter((x) => typeof x === "string" && x.length > 0) : [];
+  const reshape = parseReshape(r.reshape);
+  if (ids.length === 0 && !reshape || typeof r.artifactId !== "string") return null;
+  const at = Date.parse(String(r.updatedAt));
+  if (!Number.isFinite(at) || now - at > SKELETON_SCOPE_MAX_AGE_MS) return null;
+  return {
+    artifactId: r.artifactId,
+    activeSkelIds: ids,
+    updatedAt: String(r.updatedAt),
+    ...typeof r.planTitle === "string" ? { planTitle: r.planTitle } : {},
+    ...typeof r.sessionId === "string" && r.sessionId ? { sessionId: r.sessionId } : {},
+    ...typeof r.workspaceRoot === "string" && r.workspaceRoot ? { workspaceRoot: r.workspaceRoot } : {},
+    ...reshape ? { reshape } : {}
+  };
+}
+function readSkeletonScopes(projectRoot2, now = Date.now()) {
+  let names;
+  try {
+    names = fs10.readdirSync(skeletonScopeDir(projectRoot2)).filter((n) => n.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const n of names) {
+    try {
+      const scope = parseScope(JSON.parse(fs10.readFileSync(path10.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
+      if (scope) out.push(scope);
+    } catch {
+    }
+  }
+  return out;
+}
+function writeSkeletonScope(projectRoot2, scope) {
+  const name = scopeFileName(scope.artifactId);
+  if (!name) return;
+  const file2 = path10.join(skeletonScopeDir(projectRoot2), name);
+  try {
+    if (scope.activeSkelIds.length === 0 && !scope.reshape) {
+      fs10.rmSync(file2, { force: true });
+      return;
+    }
+    fs10.mkdirSync(path10.dirname(file2), { recursive: true });
+    const tmp = `${file2}.tmp.${process.pid}.${Date.now()}`;
+    fs10.writeFileSync(tmp, JSON.stringify(scope, null, 2));
+    fs10.renameSync(tmp, file2);
+  } catch {
+  }
+}
+function planOnDisk(projectRoot2, sessionId, artifactId) {
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) return null;
+  try {
+    const arr2 = JSON.parse(fs10.readFileSync(path10.join(projectRoot2, ".deeppairing", "sessions", sessionId, "artifacts.json"), "utf-8"));
+    if (!Array.isArray(arr2)) return null;
+    const plan = arr2.find((a) => !!a && typeof a === "object" && a.id === artifactId);
+    if (plan?.type !== "plan" || typeof plan.status !== "string") return null;
+    const steps = Array.isArray(plan.content?.steps) ? plan.content.steps : [];
+    const inProgressSkelIds = steps.filter((st) => st && typeof st.skelId === "string" && st.skelId && st.status === "in_progress").map((st) => st.skelId);
+    return { status: plan.status, inProgressSkelIds };
+  } catch {
+    return null;
+  }
+}
+function resolveSkeletonScopes(projectRoot2, scopes) {
+  const fenced = [];
+  const paused = [];
+  for (const s of scopes) {
+    if (!s.sessionId) continue;
+    const plan = planOnDisk(projectRoot2, s.sessionId, s.artifactId);
+    if (!plan) continue;
+    if (!s.reshape) {
+      if (plan.status === "approved" && s.activeSkelIds.length > 0) fenced.push(s);
+      continue;
+    }
+    if (plan.status === "draft" || plan.status === "revised") {
+      paused.push(s);
+    } else if (plan.status === "approved") {
+      const ids = [.../* @__PURE__ */ new Set([...s.activeSkelIds, ...plan.inProgressSkelIds])];
+      if (ids.length > 0) fenced.push({ ...s, activeSkelIds: ids });
+    } else if ((plan.status === "rejected" || plan.status === "retracted") && s.reshape.restoreApproved) {
+      const ids = restoredSkelIds(projectRoot2, s.sessionId, s.artifactId, s.reshape);
+      if (ids.length > 0) fenced.push({ ...s, activeSkelIds: ids });
+    }
+  }
+  return { fenced, paused };
+}
+var RESTORABLE = /* @__PURE__ */ new Set(["superseded", "approved"]);
+function restoredSkelIds(projectRoot2, sessionId, reshapeId, reshape) {
+  const arr2 = readSessionArtifacts(projectRoot2, sessionId);
+  if (!arr2) return [];
+  const idx = arr2.findIndex((a) => a.id === reshape.fromId);
+  if (idx === -1) return reshape.restoreSkelIds;
+  const v1 = arr2[idx];
+  if (v1.type !== "plan" || typeof v1.status !== "string" || !RESTORABLE.has(v1.status)) return [];
+  const mine = arr2.findIndex((a) => a.id === reshapeId);
+  if (arr2.some((a, i) => a.parentId === reshape.fromId && a.id !== reshapeId && i > mine)) return [];
+  return inProgressSkelIdsOf(v1.content);
+}
+function readSessionArtifacts(projectRoot2, sessionId) {
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) return null;
+  try {
+    const arr2 = JSON.parse(fs10.readFileSync(path10.join(projectRoot2, ".deeppairing", "sessions", sessionId, "artifacts.json"), "utf-8"));
+    return Array.isArray(arr2) ? arr2.filter((a) => !!a && typeof a === "object") : null;
+  } catch {
+    return null;
+  }
+}
+function inProgressSkelIdsOf(content) {
+  const steps = content?.steps;
+  if (!Array.isArray(steps)) return [];
+  return steps.filter((st) => !!st && typeof st.skelId === "string" && st.skelId.length > 0 && st.status === "in_progress").map((st) => st.skelId);
+}
+function refreshReshapeRestores(projectRoot2, plan, now = Date.now()) {
+  try {
+    const steps = (plan.content ?? {}).steps ?? [];
+    const skel = steps.filter((st) => !!st && typeof st.skelId === "string" && st.skelId.length > 0);
+    if (skel.length === 0) return;
+    const complete = skel.every((st) => st.status === "done" || st.status === "skipped");
+    const closed = plan.status === "retracted" || plan.status === "obsolete";
+    const ids = inProgressSkelIdsOf(plan.content);
+    for (const s of readSkeletonScopes(projectRoot2, now)) {
+      if (s.reshape?.fromId !== plan.id) continue;
+      const reshape = complete || closed ? { ...s.reshape, restoreApproved: false, restoreSkelIds: [] } : { ...s.reshape, restoreSkelIds: ids };
+      writeSkeletonScope(projectRoot2, { ...s, reshape, updatedAt: new Date(now).toISOString() });
+    }
+  } catch {
+  }
+}
+function clearReshapeRestores(projectRoot2, fromId, exceptId, now = Date.now()) {
+  try {
+    for (const s of readSkeletonScopes(projectRoot2, now)) {
+      if (s.reshape?.fromId !== fromId || s.artifactId === exceptId || !s.reshape.restoreApproved) continue;
+      writeSkeletonScope(projectRoot2, { ...s, reshape: { ...s.reshape, restoreApproved: false, restoreSkelIds: [] } });
+    }
+  } catch {
+  }
+}
+function readSkeletonScopeFile(projectRoot2, artifactId, now = Date.now()) {
+  const name = scopeFileName(artifactId);
+  if (!name) return null;
+  try {
+    return parseScope(JSON.parse(fs10.readFileSync(path10.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
+  } catch {
+    return null;
+  }
+}
+function within(dir, abs) {
+  const rel = path10.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path10.isAbsolute(rel);
+}
+function selectSkeletonScope(scopes, args) {
+  const mine = scopes.filter(
+    (s) => s.sessionId === args.sessionId && (!s.workspaceRoot || within(s.workspaceRoot, args.targetAbs))
+  );
+  if (mine.length === 0) return null;
+  const titles = [...new Set(mine.map((s) => s.planTitle).filter((t) => !!t))];
+  return {
+    artifactId: mine.map((s) => s.artifactId).join(","),
+    activeSkelIds: [...new Set(mine.flatMap((s) => s.activeSkelIds))],
+    updatedAt: mine.map((s) => s.updatedAt).sort().at(-1),
+    ...titles.length > 0 ? { planTitle: titles.join(", ") } : {}
+  };
+}
+
+// src/mcp/skeleton-drift.ts
+var SKELETON_VISUAL_PREFIX2 = "skelcode:";
+var isSkeletonApprovedVisualId2 = (id) => typeof id === "string" && id.startsWith(SKELETON_VISUAL_PREFIX2);
+var CLOSED_FOR_PROGRESS2 = /* @__PURE__ */ new Set(["superseded", "rejected", "retracted", "obsolete"]);
+function isLivePlanVersion2(art, artifacts) {
+  if (art.type !== "plan" || CLOSED_FOR_PROGRESS2.has(art.status)) return false;
+  return !artifacts.some((a) => !!a && typeof a === "object" && a.parentId === art.id);
+}
+var MAX_LINES_LISTED = 5;
+var MAX_APPROX_MORE = 20;
+var MAX_LCS_CELLS = 4e6;
+var normalizeSkeletonText = (text) => text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+var key = (line) => line.trimEnd();
+function exteriorWithGaps(lines, fences, keep) {
+  const out = [];
+  let n = 1;
+  for (const f of fences) {
+    for (; n < f.openLine; n++) out.push({ text: key(lines[n - 1]), line: n });
+    if (keep(f)) {
+      out.push({ text: key(lines[f.openLine - 1]), line: f.openLine });
+      out.push({ text: key(lines[f.closeLine - 1]), line: f.closeLine });
+    } else {
+      out.push(null);
+    }
+    n = f.closeLine + 1;
+  }
+  for (; n <= lines.length; n++) out.push({ text: key(lines[n - 1]), line: n });
+  return out;
+}
+function skeletonExteriorDigest(text, file2) {
+  const norm = normalizeSkeletonText(text);
+  const fences = scanSkeletonText(norm, file2);
+  const ext = exteriorWithGaps(norm.split("\n"), fences, () => true);
+  return {
+    sha256: createHash4("sha256").update(ext.map((l) => l.text).join("\n")).digest("hex"),
+    lines: ext.length,
+    fenceIds: [...new Set(fences.map((f) => f.id))]
+  };
+}
+function chunkMisfit(chunks, live) {
+  const matchesAt = (chunk, at) => {
+    let k = 0;
+    while (k < chunk.length && at + k < live.length && live[at + k].text === chunk[k].text) k++;
+    return k;
+  };
+  const lineAt = (i) => live[Math.min(Math.max(i, 0), live.length - 1)]?.line ?? 1;
+  const last = chunks.length - 1;
+  const top = chunks[0];
+  const topLen = matchesAt(top, 0);
+  if (topLen < top.length) return [lineAt(topLen)];
+  if (last === 0) return live.length > top.length ? [lineAt(top.length)] : [];
+  const bottom = chunks[last];
+  const bottomStart = live.length - bottom.length;
+  let pos = top.length;
+  if (bottomStart < pos) return [lineAt(live.length - 1)];
+  for (let k = bottom.length - 1; k >= 0; k--) {
+    if (live[bottomStart + k].text !== bottom[k].text) return [lineAt(bottomStart + k)];
+  }
+  for (let c = 1; c < last; c++) {
+    const chunk = chunks[c];
+    if (chunk.length === 0) continue;
+    let found = -1;
+    let best = { at: pos, len: -1 };
+    for (let at = pos; at + chunk.length <= bottomStart; at++) {
+      const len = matchesAt(chunk, at);
+      if (len === chunk.length) {
+        found = at;
+        break;
+      }
+      if (len > best.len) best = { at, len };
+    }
+    if (found < 0) return [lineAt(best.len > 0 ? best.at + best.len : pos)];
+    pos = found + chunk.length;
+  }
+  return [];
+}
+function changedLines(a, b) {
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre].text === b[pre].text) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf].text === b[b.length - 1 - suf].text) suf++;
+  const am = a.slice(pre, a.length - suf);
+  const bm = b.slice(pre, b.length - suf);
+  const exact = (lines) => ({ lines, approximate: false });
+  if (am.length === 0 && bm.length === 0) return exact([]);
+  const removalAt = (bi) => b[bi]?.line ?? b[b.length - 1]?.line ?? 1;
+  if (bm.length === 0) return exact([removalAt(pre)]);
+  if (am.length === 0) return exact(bm.map((l) => l.line));
+  const out = /* @__PURE__ */ new Set();
+  if (am.length * bm.length > MAX_LCS_CELLS) {
+    for (let i2 = 0; i2 < bm.length; i2++) if (am[i2]?.text !== bm[i2].text) out.add(bm[i2].line);
+    if (out.size === 0) out.add(removalAt(pre + bm.length));
+    return { lines: [...out].sort((x, y) => x - y), approximate: true };
+  }
+  const n = am.length;
+  const m = bm.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i2 = n - 1; i2 >= 0; i2--) {
+    for (let j2 = m - 1; j2 >= 0; j2--) {
+      dp[i2][j2] = am[i2].text === bm[j2].text ? dp[i2 + 1][j2 + 1] + 1 : Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  let runInserted = false;
+  let runRemoved = false;
+  const closeRun = () => {
+    if (runRemoved && !runInserted) out.add(removalAt(pre + j));
+    runInserted = runRemoved = false;
+  };
+  while (i < n || j < m) {
+    if (i < n && j < m && am[i].text === bm[j].text) {
+      closeRun();
+      i++;
+      j++;
+    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
+      out.add(bm[j].line);
+      runInserted = true;
+      j++;
+    } else {
+      runRemoved = true;
+      i++;
+    }
+  }
+  closeRun();
+  return exact([...out].sort((x, y) => x - y));
+}
+function compareCode(file2, code, liveText) {
+  const aNorm = normalizeSkeletonText(code);
+  const aLines = aNorm.split("\n");
+  let aFences;
+  try {
+    aFences = scanSkeletonText(aNorm, file2);
+  } catch {
+    return "unparsable-approved";
+  }
+  const bNorm = normalizeSkeletonText(liveText);
+  let bFences;
+  try {
+    bFences = scanSkeletonText(bNorm, file2);
+  } catch (err) {
+    const why = err instanceof Error ? err.message.replace(`${file2}:`, "line ") : String(err);
+    return { file: file2, lines: [], more: 0, note: `SKEL markers no longer parse (${why})` };
+  }
+  const bLines = bNorm.split("\n");
+  const liveIds = new Set(bFences.map((f) => f.id));
+  const stripped = aFences.filter((f) => !liveIds.has(f.id));
+  const liveExt = exteriorWithGaps(bLines, bFences, () => true);
+  if (stripped.length === 0) {
+    const approvedExt = exteriorWithGaps(aLines, aFences, () => true);
+    const { lines, approximate } = changedLines(approvedExt, liveExt);
+    if (lines.length === 0) return null;
+    const more = Math.max(0, lines.length - MAX_LINES_LISTED);
+    return { file: file2, lines: lines.slice(0, MAX_LINES_LISTED), more: approximate ? Math.min(more, MAX_APPROX_MORE) : more, ...approximate ? { approximate } : {} };
+  }
+  const withGaps = exteriorWithGaps(aLines, aFences, (f) => liveIds.has(f.id));
+  const chunks = [[]];
+  for (const l of withGaps) {
+    if (l === null) chunks.push([]);
+    else chunks[chunks.length - 1].push(l);
+  }
+  const misfit = chunkMisfit(chunks, liveExt);
+  if (misfit.length === 0) return null;
+  const which = stripped.length === aFences.length ? "markers stripped" : `markers of ${stripped.map((f) => `SKEL[${f.id}]`).join(", ")} stripped`;
+  return { file: file2, lines: misfit, more: 0, note: `${which}; the approved structure no longer matches near line ${misfit[0]}` };
+}
+function approvedSkeletonFiles(approvedVisuals) {
+  const out = [];
+  for (const v2 of approvedVisuals ?? []) {
+    if (!v2 || v2.kind !== "annotated_code" || !isSkeletonApprovedVisualId2(v2.id) || !v2.skeleton) continue;
+    const file2 = typeof v2.filePath === "string" && v2.filePath ? v2.filePath : v2.id.slice(SKELETON_VISUAL_PREFIX2.length);
+    const digest = v2.skeleton.exterior;
+    const fenceIds = digest?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
+    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
+    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
+    else out.push({ file: file2, code: v2.code, ...digest ? { digest } : {} });
+    for (const o of v2.skeleton.omitted ?? []) {
+      if (out.some((f) => f.file === o.path)) continue;
+      out.push(o.exterior ? { file: o.path, digest: o.exterior, ...o.exterior.fenceIds ? { fenceIds: o.exterior.fenceIds } : {}, codeless: "past the snapshot cap" } : { file: o.path, codeless: "past the snapshot cap and its digest budget" });
+    }
+  }
+  return out;
+}
+function skeletonExteriorDrift(approvedVisuals, live) {
+  const result = { changed: [], deleted: [], notChecked: [] };
+  for (const a of approvedSkeletonFiles(approvedVisuals)) {
+    const { file: file2 } = a;
+    if (a.code === void 0 && !a.digest) {
+      result.notChecked.push({ file: file2, reason: a.codeless ?? "no approved record" });
+      continue;
+    }
+    const now = live[file2];
+    if (!now) {
+      result.notChecked.push({ file: file2, reason: "not read" });
+      continue;
+    }
+    if ("missing" in now) {
+      result.deleted.push(file2);
+      continue;
+    }
+    if ("unchecked" in now) {
+      result.notChecked.push({ file: file2, reason: now.unchecked });
+      continue;
+    }
+    if (a.code !== void 0) {
+      const c = compareCode(file2, a.code, now.text);
+      if (c === "unparsable-approved") result.notChecked.push({ file: file2, reason: "the approved snapshot's markers don't parse" });
+      else if (c) result.changed.push(c);
+      continue;
+    }
+    let liveDigest = null;
+    try {
+      liveDigest = skeletonExteriorDigest(now.text, file2);
+    } catch {
+      result.changed.push({ file: file2, lines: [], more: 0, note: "SKEL markers no longer parse" });
+      continue;
+    }
+    const liveIds = new Set(liveDigest.fenceIds ?? []);
+    if (liveIds.size === 0) {
+      result.notChecked.push({ file: file2, reason: `markers stripped; ${a.codeless}, so only a digest was kept` });
+      continue;
+    }
+    if (a.fenceIds && a.fenceIds.length > 0 && (a.fenceIds.some((id) => !liveIds.has(id)) || liveIds.size !== new Set(a.fenceIds).size)) {
+      result.changed.push({ file: file2, lines: [], more: 0, note: `fence set differs from approval \u2014 ${a.codeless}, so no line numbers` });
+      continue;
+    }
+    if (liveDigest.sha256 !== a.digest.sha256) {
+      result.changed.push({ file: file2, lines: [], more: 0, note: `changed \u2014 ${a.codeless}, so no line numbers` });
+    }
+  }
+  return result;
+}
+function formatNotChecked(drift) {
+  if (drift.notChecked.length === 0) return "";
+  return `
+Exterior drift not checked for: ${drift.notChecked.map((n) => `${n.file} (${n.reason})`).join(", ")} \u2014 review these by hand.`;
+}
+function formatExteriorDrift(drift) {
+  if (drift.changed.length === 0 && drift.deleted.length === 0) return "";
+  const parts = exteriorDriftParts(drift);
+  const unchecked = drift.notChecked.length > 0 ? ` Not checked: ${drift.notChecked.map((n) => `${n.file} (${n.reason})`).join(", ")}.` : "";
+  return `
+\u26A0 Exterior drift since approval: ${parts.join("; ")}. Changes outside the SKEL fences are skeleton changes: propose them and revise_artifact the plan (reason "Skeleton change: \u2026"), or restore the approved structure.${unchecked}`;
+}
+function exteriorDriftParts(drift) {
+  const renamedTo = new Map((drift.renamed ?? []).map((r) => [r.from, r.to]));
+  const parts = [
+    ...drift.changed.map((c) => {
+      if (c.lines.length === 0) return `${c.file} (${c.note ?? "changed"})`;
+      if (c.note) return `${c.file} (${c.note})`;
+      const plural2 = c.lines.length + c.more === 1 ? "" : "s";
+      const more = c.more > 0 ? ` (+${c.more}${c.approximate && c.more >= MAX_APPROX_MORE ? "+" : ""} more)` : "";
+      return `${c.file} line${plural2} ${c.lines.join(", ")}${more}${c.approximate ? " (approximate: file too large for an exact diff)" : ""}`;
+    }),
+    ...drift.deleted.map((f) => renamedTo.has(f) ? `${f} (deleted; its fences are now in ${renamedTo.get(f)} \u2014 renamed?)` : `${f} (deleted)`)
+  ];
+  return parts;
+}
+function isSkeletonDriftBaseline(art, artifacts) {
+  if (!art || typeof art !== "object" || art.type !== "plan") return false;
+  artifacts = artifacts.filter((a) => !!a && typeof a === "object");
+  if (art.status === "approved") return isLivePlanVersion2(art, artifacts);
+  if (art.status !== "superseded") return false;
+  const history = (Array.isArray(art.statusHistory) ? art.statusHistory : []).map((h) => h && typeof h === "object" ? h.status : void 0);
+  const beforeSupersede = history.slice(0, history.lastIndexOf("superseded")).filter((s) => s !== "superseded").at(-1);
+  if (beforeSupersede !== "approved") return false;
+  const descendants = [];
+  const queue = [art.id];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    for (const a of artifacts) {
+      if (a.parentId === id && !descendants.includes(a)) {
+        descendants.push(a);
+        queue.push(a.id);
+      }
+    }
+  }
+  return descendants.length > 0 && descendants.every((d) => d.status === "rejected" || d.status === "retracted");
+}
+
 // src/export/format-markdown.ts
-function formatSessionMarkdown(state, format = "full") {
+function formatSessionMarkdown(state, format = "full", options = {}) {
   switch (format) {
     case "pr-description":
-      return formatPrDescription(state);
+      return formatPrDescription(state, options);
     case "adr":
       return formatAdr(state);
     case "replay":
@@ -35442,7 +36035,7 @@ function neutralizeVoice(text) {
   if (tail) result += transformProse(tail, atTextStart);
   return result;
 }
-function formatPrDescription(state) {
+function formatPrDescription(state, options = {}) {
   const sections = [];
   sections.push("## Summary\n");
   const debriefs = state.artifacts.filter((a) => a.type === "debrief" && isShippedArtifact(a));
@@ -35470,7 +36063,12 @@ function formatPrDescription(state) {
   }
   const plans = state.artifacts.filter((a) => a.type === "plan" && isShippedArtifact(a));
   for (const plan of plans) {
-    const steps = coercePlanContent(plan.content).steps;
+    const planContent = coercePlanContent(plan.content);
+    const steps = planContent.steps;
+    if (steps.length > 0 && steps.some((s) => s.skelId)) {
+      sections.push(...skeletonPlanPrSection(plan, planContent, options.skeletonDrift?.[plan.id]));
+      continue;
+    }
     if (steps.length > 0) {
       sections.push(`### Changes (${plan.title})${unapprovedMdMarker(plan)}
 `);
@@ -35495,6 +36093,49 @@ function formatPrDescription(state) {
   }
   sections.push("\n---\n*Generated by [deepPairing](https://github.com/deeppairing)*");
   return sections.join("\n");
+}
+function mdTableCell(text) {
+  return text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>").trim();
+}
+function fencedBlock(lang, body) {
+  const longest = Math.max(0, ...Array.from(body.matchAll(/`+/g), (m) => m[0].length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}${lang}
+${body.replace(/\n+$/, "")}
+${fence}`;
+}
+function skeletonDriftLine(plan, drift) {
+  const label = "Exterior drift since approval:";
+  if (plan.status !== "approved") return `${label} not checked: the plan is not approved`;
+  if (!drift) return `${label} not checked: drift was not computed for this export`;
+  if ("unchecked" in drift) return `${label} not checked: ${drift.unchecked}`;
+  const parts = exteriorDriftParts(drift);
+  const notChecked = drift.notChecked.map((n) => `${n.file} (${n.reason})`).join(", ");
+  if (parts.length === 0) return notChecked ? `${label} not checked: ${notChecked}` : `${label} none`;
+  return `${label} ${parts.join("; ")}${notChecked ? `. Not checked: ${notChecked}` : ""}`;
+}
+function skeletonPlanPrSection(plan, content, drift) {
+  const out = [];
+  const approved = plan.status === "approved" ? ", approved" : "";
+  out.push(`### Changes (${plan.title}, skeleton v${plan.version}${approved})${unapprovedMdMarker(plan)}
+`);
+  out.push("| Step | Fence | Status | Files |");
+  out.push("| --- | --- | --- | --- |");
+  for (const step of content.steps) {
+    const files = Array.isArray(step.files) ? step.files.map((f) => typeof f === "string" ? f : f?.filePath).filter(Boolean).join(", ") : "";
+    const status = `${step.status ?? "pending"}${step.statusNote ? ` \u2014 ${step.statusNote}` : ""}`;
+    const cells = [step.description, step.skelId ?? "", status, files].map((c) => mdTableCell(String(c)) || "\u2014");
+    out.push(`| ${cells.join(" | ")} |`);
+  }
+  out.push("");
+  const diagram = content.visuals?.find((v2) => v2.kind === "diagram" && typeof v2.source === "string" && v2.source.trim());
+  if (diagram?.source) {
+    out.push(fencedBlock("mermaid", diagram.source));
+    out.push("");
+  }
+  out.push(skeletonDriftLine(plan, drift));
+  out.push("");
+  return out;
 }
 function formatAdr(state) {
   const sections = [];
@@ -36234,8 +36875,8 @@ function formatLearnings(state) {
 
 // src/export/html-export.ts
 import crypto3 from "node:crypto";
-import fs10 from "node:fs";
-import path10 from "node:path";
+import fs11 from "node:fs";
+import path11 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
 async function gatherPreflightTraces(store, artifacts) {
   if (!store?.getPreflightTrace) return [];
@@ -36254,8 +36895,8 @@ async function gatherPreflightTraces(store, artifacts) {
 function readGuardrailFires(projectRoot2) {
   if (!projectRoot2) return [];
   try {
-    const p = path10.join(projectRoot2, ".deeppairing", "hooks-state.json");
-    const parsed = JSON.parse(fs10.readFileSync(p, "utf-8"));
+    const p = path11.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const parsed = JSON.parse(fs11.readFileSync(p, "utf-8"));
     const fires = Array.isArray(parsed?.fires) ? parsed.fires : [];
     const out = [];
     for (const raw of fires) {
@@ -36330,7 +36971,7 @@ async function assembleSessionHtml(state, options = {}) {
     ...renderOptions,
     secretLabels,
     secretCount,
-    projectName: renderOptions.projectName ?? (projectRoot2 ? path10.basename(projectRoot2) : void 0)
+    projectName: renderOptions.projectName ?? (projectRoot2 ? path11.basename(projectRoot2) : void 0)
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
@@ -36339,11 +36980,465 @@ function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()
   return `deeppairing-session-${day}-${token}.html`;
 }
 function writeSessionHtml(projectRoot2, sessionId, html, generatedAt) {
-  const dir = path10.join(projectRoot2, ".deeppairing", "exports");
-  fs10.mkdirSync(dir, { recursive: true });
-  const file2 = path10.join(dir, htmlExportFileName(sessionId, generatedAt));
-  fs10.writeFileSync(file2, html, "utf-8");
+  const dir = path11.join(projectRoot2, ".deeppairing", "exports");
+  fs11.mkdirSync(dir, { recursive: true });
+  const file2 = path11.join(dir, htmlExportFileName(sessionId, generatedAt));
+  fs11.writeFileSync(file2, html, "utf-8");
   return file2;
+}
+
+// src/mcp/skeleton-snapshot.ts
+import path13 from "node:path";
+
+// src/mcp/skeleton-read.ts
+import fs12 from "node:fs";
+import path12 from "node:path";
+var SKELETON_SNAPSHOT_LIMITS = {
+  maxFiles: 12,
+  maxFileBytes: 48 * 1024,
+  maxTotalBytes: 192 * 1024,
+  maxReadBytes: 1e6
+};
+var MAX_RENAME_FILE_BYTES = 256 * 1024;
+var MAX_RENAME_TOTAL_BYTES = 2 * 1024 * 1024;
+var MAX_RENAME_ENTRIES = 200;
+function within2(dir, abs) {
+  const rel = path12.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path12.isAbsolute(rel);
+}
+function normalizeSkeletonPath(root, raw) {
+  if (typeof raw !== "string" || !raw.trim() || raw.includes("\0")) return null;
+  const spelled = raw.trim().replace(/\\/g, "/");
+  const abs = path12.resolve(root, spelled);
+  if (!within2(root, abs) || abs === path12.resolve(root)) return null;
+  return path12.relative(root, abs).split(path12.sep).join("/");
+}
+function isDeniedSegment(segment) {
+  const s = segment.toLowerCase();
+  return s.startsWith(".env") || s === ".git" || s === ".ssh" || s === ".deeppairing" || s === ".npmrc" || s === ".netrc" || s === ".pypirc" || s.startsWith("id_rsa") || s.startsWith("id_ed25519") || s.startsWith("credentials") || s.endsWith(".pem") || s.endsWith(".key") || s.endsWith(".p12");
+}
+function isDeniedPath(rel) {
+  const segs = rel.split(/[\\/]+/).filter(Boolean);
+  if (segs.some(isDeniedSegment)) return true;
+  return ruleForRelPath(rel.toLowerCase())?.category === "secrets";
+}
+var O_NOFOLLOW = fs12.constants.O_NOFOLLOW ?? 0;
+var O_NONBLOCK = fs12.constants.O_NONBLOCK ?? 0;
+function readConfined(root, rel, limits) {
+  if (isDeniedPath(rel)) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
+  let realRoot;
+  let realAbs;
+  try {
+    realRoot = fs12.realpathSync(root);
+  } catch {
+    return { ok: false, reason: "the project root is unreadable" };
+  }
+  try {
+    realAbs = fs12.realpathSync(path12.resolve(root, rel));
+  } catch {
+    return { ok: false, reason: "not on disk" };
+  }
+  if (!within2(realRoot, realAbs)) return { ok: false, reason: "it resolves outside the project (symlink)" };
+  if (isDeniedPath(path12.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
+  let fd;
+  try {
+    fd = fs12.openSync(realAbs, fs12.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  }
+  try {
+    const st = fs12.fstatSync(fd);
+    if (!st.isFile()) return { ok: false, reason: "not a regular file" };
+    try {
+      const named = fs12.statSync(realAbs);
+      if (named.dev !== st.dev || named.ino !== st.ino) return { ok: false, reason: "it changed while being read" };
+    } catch {
+      return { ok: false, reason: "it changed while being read" };
+    }
+    if (st.size > limits.maxReadBytes) return { ok: false, reason: `too large to snapshot (${st.size} bytes)` };
+    const buf = Buffer.alloc(st.size);
+    let off = 0;
+    while (off < st.size) {
+      const n = fs12.readSync(fd, buf, off, st.size - off, off);
+      if (n <= 0) break;
+      off += n;
+    }
+    const data = buf.subarray(0, off);
+    if (data.subarray(0, 8192).includes(0)) return { ok: false, reason: "binary \u2014 not shown" };
+    return { ok: true, text: data.toString("utf-8") };
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  } finally {
+    try {
+      fs12.closeSync(fd);
+    } catch {
+    }
+  }
+}
+function checkSkeletonExteriorDrift(content, opts = {}) {
+  const empty = { changed: [], deleted: [], notChecked: [] };
+  try {
+    const visuals = (Array.isArray(content?.visuals) ? content.visuals : []).filter((v2) => v2 && typeof v2 === "object" && v2.kind === "annotated_code" && isSkeletonApprovedVisualId2(v2.id) && v2.skeleton);
+    if (visuals.length === 0) return empty;
+    const root = path12.resolve(opts.root ?? (() => {
+      const r = resolveProjectRoot();
+      return r.worktree?.workspaceRoot ?? r.projectRoot;
+    })());
+    const limits = opts.limits ?? SKELETON_SNAPSHOT_LIMITS;
+    const live = {};
+    const approved = approvedSkeletonFiles(visuals);
+    for (const a of approved) {
+      if (a.code === void 0 && !a.digest) continue;
+      const rel = normalizeSkeletonPath(root, a.file);
+      if (!rel) {
+        live[a.file] = { unchecked: "outside the project" };
+        continue;
+      }
+      const read = readConfined(root, rel, limits);
+      live[a.file] = read.ok ? { text: read.text } : read.reason === "not on disk" ? { missing: true } : { unchecked: read.reason };
+    }
+    const drift = skeletonExteriorDrift(visuals, live);
+    if (drift.deleted.length > 0) {
+      const known = new Set(approved.map((a) => a.file));
+      const renamed = [];
+      let budget = MAX_RENAME_TOTAL_BYTES;
+      for (const from of drift.deleted) {
+        const fences0 = visuals.find((v2) => (v2.filePath ?? v2.id.slice(SKELETON_VISUAL_PREFIX2.length)) === from)?.skeleton?.fences ?? [];
+        if (fences0.length === 0) continue;
+        const want = new Map(fences0.map((f) => [f.id, f.title]));
+        const dir = path12.posix.dirname(from);
+        let names;
+        try {
+          names = fs12.readdirSync(path12.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
+        } catch {
+          continue;
+        }
+        for (const name of names) {
+          if (budget <= 0) break;
+          const rel = dir === "." ? name : `${dir}/${name}`;
+          if (known.has(rel)) continue;
+          let size;
+          try {
+            const st = fs12.statSync(path12.resolve(root, rel));
+            if (!st.isFile()) continue;
+            size = st.size;
+          } catch {
+            continue;
+          }
+          if (size > MAX_RENAME_FILE_BYTES || size > budget) continue;
+          budget -= size;
+          const read = readConfined(root, rel, limits);
+          if (!read.ok || !read.text.includes("SKEL[")) continue;
+          let fences;
+          try {
+            fences = scanSkeletonText(read.text, rel);
+          } catch {
+            continue;
+          }
+          const ids = new Set(fences.map((f) => f.id));
+          const sameIds = ids.size === want.size && [...want.keys()].every((id) => ids.has(id));
+          const sameTitles = fences.every((f) => {
+            const t = want.get(f.id);
+            return t === void 0 || t === f.title;
+          });
+          if (sameIds && sameTitles) {
+            renamed.push({ from, to: rel });
+            break;
+          }
+        }
+      }
+      if (renamed.length > 0) drift.renamed = renamed;
+    }
+    return drift;
+  } catch {
+    return empty;
+  }
+}
+
+// src/mcp/skeleton-snapshot.ts
+var UNFENCED_VISUAL_ID = skeletonVisualId("unfenced");
+var MAX_OMITTED_DIGESTS = 64;
+var MAX_OMITTED_BYTES = 8 * 1024 * 1024;
+var MIN_USEFUL_BYTES = 512;
+function truncateToBytes(text, budget) {
+  const lines = text.split("\n");
+  const totalLines = lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+  if (Buffer.byteLength(text, "utf-8") <= budget) return null;
+  const kept = [];
+  let used = 0;
+  for (const line of lines) {
+    const cost = Buffer.byteLength(line, "utf-8") + 1;
+    if (used + cost > budget) break;
+    kept.push(line);
+    used += cost;
+  }
+  return { code: kept.join("\n"), shownLines: kept.length, totalLines };
+}
+function fenceViews(fences, shownLines) {
+  return fences.filter((f) => shownLines == null || f.openLine <= shownLines).map((f) => ({
+    id: f.id,
+    ...f.title ? { title: f.title } : {},
+    openLine: f.openLine,
+    closeLine: shownLines == null ? f.closeLine : Math.min(f.closeLine, shownLines),
+    status: f.status
+  }));
+}
+function buildSkeletonSnapshot(args) {
+  const limits = args.limits ?? SKELETON_SNAPSHOT_LIMITS;
+  const steps = Array.isArray(args.steps) ? args.steps : [];
+  const skelIds = [...new Set(steps.map((s) => s?.skelId).filter((id) => typeof id === "string" && id.length > 0))];
+  if (skelIds.length === 0) return { visuals: [], note: "" };
+  const root = path13.resolve(args.root);
+  const agentVisuals = Array.isArray(args.visuals) ? args.visuals : [];
+  const scan = scanSkeletonFences(root, {
+    files: planDeclaredFiles({
+      steps,
+      visuals: agentVisuals
+    })
+  });
+  const fenced = [];
+  for (const id of skelIds) {
+    for (const f of scan.fences) if (f.id === id && !fenced.includes(f.file)) fenced.push(f.file);
+  }
+  const unfenced = [];
+  const skipped = [];
+  for (const v2 of agentVisuals) {
+    const vis = v2;
+    if (vis?.kind !== "file_map" || !Array.isArray(vis.files)) continue;
+    for (const entry of vis.files) {
+      if (entry?.change !== "create" || typeof entry.path !== "string") continue;
+      const rel = normalizeSkeletonPath(root, entry.path);
+      if (!rel) {
+        skipped.push(`${entry.path} (outside the project)`);
+        continue;
+      }
+      if (!fenced.includes(rel) && !unfenced.includes(rel)) unfenced.push(rel);
+    }
+  }
+  const visuals = [];
+  const omitted = [];
+  const omittedDigests = [];
+  let omittedBytes = 0;
+  const digestOf = (text, rel) => {
+    if (!args.recordExterior) return void 0;
+    try {
+      return skeletonExteriorDigest(text, rel);
+    } catch {
+      return void 0;
+    }
+  };
+  const withheld = [];
+  let used = 0;
+  for (const rel of fenced) {
+    const remaining = limits.maxTotalBytes - used;
+    if (visuals.length >= limits.maxFiles || remaining < Math.min(MIN_USEFUL_BYTES, limits.maxTotalBytes)) {
+      omitted.push(rel);
+      if (args.recordExterior) {
+        let d;
+        if (omittedDigests.length < MAX_OMITTED_DIGESTS && omittedBytes < MAX_OMITTED_BYTES) {
+          const r = readConfined(root, rel, limits);
+          if (r.ok) {
+            omittedBytes += Buffer.byteLength(r.text, "utf-8");
+            d = digestOf(r.text, rel);
+          }
+        }
+        omittedDigests.push({ path: rel, ...d ? { exterior: d } : {} });
+      }
+      continue;
+    }
+    const read = readConfined(root, rel, limits);
+    if (!read.ok) {
+      skipped.push(`${rel} (${read.reason})`);
+      continue;
+    }
+    let fences;
+    try {
+      fences = scanSkeletonText(read.text, rel);
+    } catch (err) {
+      skipped.push(`${rel} (malformed SKEL markers: ${err instanceof Error ? err.message : String(err)})`);
+      continue;
+    }
+    if (!fences.some((f) => skelIds.includes(f.id))) {
+      skipped.push(`${rel} (no claimed fence)`);
+      continue;
+    }
+    const secrets = scanForSecrets(read.text);
+    if (secrets.length > 0) {
+      const what = secrets.map((m) => `${m.label}${m.line ? `, line ${m.line}` : ""}`).join("; ");
+      withheld.push(rel);
+      visuals.push({
+        id: skeletonVisualId(rel),
+        kind: "annotated_code",
+        title: rel,
+        filePath: rel,
+        caption: `Content withheld: possible secret detected (${what}).`,
+        // Fence status only (no titles: a marker line could hold the value),
+        // so the diagram and checklist still read progress from the code.
+        skeleton: {
+          fences: fences.map((f) => ({ id: f.id, openLine: f.openLine, closeLine: f.closeLine, status: f.status })),
+          withheld: `possible secret detected (${what})`,
+          takenAt: (/* @__PURE__ */ new Date()).toISOString(),
+          ...(() => {
+            const d = digestOf(read.text, rel);
+            return d ? { exterior: d } : {};
+          })()
+        }
+      });
+      continue;
+    }
+    const cut = truncateToBytes(read.text, Math.min(limits.maxFileBytes, remaining));
+    const code = cut ? cut.code : read.text.replace(/\n$/, "");
+    used += Buffer.byteLength(code, "utf-8");
+    const exterior = digestOf(read.text, rel);
+    const skeleton = {
+      fences: fenceViews(fences, cut ? cut.shownLines : null),
+      ...cut ? { truncated: { shownLines: cut.shownLines, totalLines: cut.totalLines } } : {},
+      takenAt: (/* @__PURE__ */ new Date()).toISOString(),
+      ...exterior ? { exterior } : {}
+    };
+    const n = skeleton.fences.length;
+    const captionParts = [
+      `${n} fence${n === 1 ? "" : "s"}.`,
+      "Read from disk when the plan was presented. Comment on any line.",
+      ...cut ? [`Truncated: lines 1\u2013${cut.shownLines} of ${cut.totalLines} shown (snapshot size cap).`] : []
+    ];
+    visuals.push({
+      id: skeletonVisualId(rel),
+      kind: "annotated_code",
+      title: rel,
+      filePath: rel,
+      lineStart: 1,
+      code,
+      caption: captionParts.join(" "),
+      skeleton
+    });
+  }
+  if (omitted.length > 0 && visuals.length > 0) {
+    const last = visuals[visuals.length - 1];
+    last.caption = `${last.caption ?? ""} Not shown (snapshot cap): ${omitted.join(", ")}.`.trim();
+    if (omittedDigests.length > 0 && last.skeleton) last.skeleton = { ...last.skeleton, omitted: omittedDigests };
+  }
+  if (unfenced.length > 0) {
+    visuals.push({
+      id: UNFENCED_VISUAL_ID,
+      kind: "file_map",
+      title: "Unfenced skeleton files (paths only)",
+      caption: "New files from the file map with no SKEL fence. Their content is not shown here.",
+      files: unfenced.map((p) => ({ path: p, change: "create", note: "no fence, content not shown" }))
+    });
+  }
+  const shown = visuals.filter((v2) => v2.kind === "annotated_code" && !v2.skeleton?.withheld).length;
+  const noteParts = [];
+  if (shown > 0) noteParts.push(`attached ${shown} fenced file${shown === 1 ? "" : "s"} to the plan card as reviewable code`);
+  if (unfenced.length > 0) noteParts.push(`listed ${unfenced.length} unfenced file${unfenced.length === 1 ? "" : "s"} by path only`);
+  if (withheld.length > 0) noteParts.push(`content withheld (possible secret detected): ${withheld.join(", ")}`);
+  if (omitted.length > 0) noteParts.push(`not shown (cap of ${limits.maxFiles} files / ${Math.round(limits.maxTotalBytes / 1024)} KiB): ${omitted.join(", ")}`);
+  if (skipped.length > 0) noteParts.push(`skipped: ${skipped.join("; ")}`);
+  if (visuals.some((v2) => v2.skeleton?.truncated)) noteParts.push("some files are truncated (marked on the card)");
+  return { visuals, note: noteParts.length > 0 ? `
+Skeleton code view: ${noteParts.join("; ")}.` : "", scan };
+}
+function attachSkeletonSnapshot(content, opts = {}) {
+  try {
+    const steps = content.steps;
+    const hasSkel = Array.isArray(steps) && steps.some((s) => typeof s?.skelId === "string" && s.skelId.length > 0);
+    const visuals = Array.isArray(content.visuals) ? content.visuals : void 0;
+    const hasReserved = !!visuals?.some((v2) => v2 && typeof v2 === "object" && (isSkeletonVisualId(v2.id) || "skeleton" in v2));
+    if (!hasSkel && !hasReserved) return { content, note: "" };
+    const kept = stripSkeletonVisuals(visuals) ?? [];
+    let snap = { visuals: [], note: "" };
+    if (hasSkel) {
+      const root = opts.root ?? (() => {
+        const r = resolveProjectRoot();
+        return r.worktree?.workspaceRoot ?? r.projectRoot;
+      })();
+      snap = buildSkeletonSnapshot({ steps, visuals: kept, root, recordExterior: true, ...opts.limits ? { limits: opts.limits } : {} });
+    }
+    const nextVisuals = [...kept, ...snap.visuals];
+    const next = { ...content };
+    if (nextVisuals.length > 0) next.visuals = nextVisuals;
+    else delete next.visuals;
+    return { content: next, note: snap.note, ...snap.scan ? { scan: snap.scan } : {} };
+  } catch {
+    return { content, note: "" };
+  }
+}
+function resnapshotSkeleton(content, opts = {}) {
+  try {
+    const c = content ?? {};
+    const steps = Array.isArray(c.steps) ? c.steps : [];
+    if (!steps.some((st) => typeof st?.skelId === "string" && st.skelId.length > 0)) return null;
+    const root = opts.root ?? (() => {
+      const r = resolveProjectRoot();
+      return r.worktree?.workspaceRoot ?? r.projectRoot;
+    })();
+    const all = (Array.isArray(c.visuals) ? c.visuals : []).filter((v2) => v2 && typeof v2 === "object");
+    const readAt = nextReadStamp();
+    const snap = buildSkeletonSnapshot({ steps, visuals: stripSkeletonVisuals(c.visuals) ?? [], root, ...opts.limits ? { limits: opts.limits } : {} });
+    const live = [];
+    for (const v2 of snap.visuals) {
+      if (v2.kind !== "annotated_code" || !v2.skeleton || !isSkeletonApprovedVisualId(v2.id)) continue;
+      const liveId = liveVisualIdFor(v2.id);
+      const prior = all.find((p) => p.id === liveId) ?? all.find((p) => p.id === v2.id);
+      const takenAt = prior?.skeleton?.takenAt && prior.code === v2.code && (prior.skeleton.withheld ?? "") === (v2.skeleton.withheld ?? "") ? prior.skeleton.takenAt : v2.skeleton.takenAt;
+      live.push({
+        ...v2,
+        id: liveId,
+        caption: (v2.caption ?? "").replace("Read from disk when the plan was presented.", "Live: re-read from disk on the latest progress update."),
+        skeleton: { ...v2.skeleton, ...takenAt ? { takenAt } : {}, readAt }
+      });
+    }
+    return { visuals: live, note: snap.note, readAt, ...snap.scan ? { scan: snap.scan } : {} };
+  } catch {
+    return null;
+  }
+}
+var lastStamp = 0;
+function nextReadStamp() {
+  const now = Date.now();
+  lastStamp = now > lastStamp ? now : lastStamp + 1e-3;
+  return lastStamp;
+}
+
+// src/export/skeleton-export-drift.ts
+function isSkeletonPlanContent(content) {
+  return coercePlanContent(content).steps.some((s) => typeof s.skelId === "string" && s.skelId.length > 0);
+}
+function skeletonDriftForExport(artifacts, roots) {
+  const out = {};
+  try {
+    for (const plan of artifacts) {
+      if (!plan || plan.type !== "plan" || plan.status !== "approved") continue;
+      try {
+        if (!isSkeletonPlanContent(plan.content)) continue;
+        if (!isLivePlanVersion(plan, artifacts)) {
+          out[plan.id] = { unchecked: "not the live plan version" };
+          continue;
+        }
+        const visuals = plan.content?.visuals;
+        const hasSnapshot = Array.isArray(visuals) && visuals.some(
+          (v2) => !!v2 && typeof v2 === "object" && v2.kind === "annotated_code" && isSkeletonApprovedVisualId(v2.id) && !!v2.skeleton
+        );
+        if (!hasSnapshot) {
+          out[plan.id] = { unchecked: "no approved skeleton snapshot" };
+          continue;
+        }
+        const scope = roots.projectRoot ? readSkeletonScopeFile(roots.projectRoot, plan.id) : null;
+        const root = scope?.workspaceRoot || (roots.workspaceKnown ? roots.workspaceRoot || roots.projectRoot : void 0);
+        if (!root) {
+          out[plan.id] = {
+            unchecked: roots.workspaceKnown ? "project root unknown" : "drift is checked from the agent's working tree (export_session), not from the companion UI"
+          };
+          continue;
+        }
+        out[plan.id] = checkSkeletonExteriorDrift(plan.content, { root });
+      } catch {
+        out[plan.id] = { unchecked: "drift check failed" };
+      }
+    }
+  } catch {
+  }
+  return out;
 }
 
 // src/version.ts
@@ -36399,7 +37494,7 @@ async function handleExportSession(ctx, args) {
       secretCount: secretCountOf(secretMatches)
     });
     const file2 = writeSessionHtml(projectRoot2, state.sessionId, html, generatedAt);
-    const relative = path11.relative(projectRoot2, file2) || path11.basename(file2);
+    const relative = path14.relative(projectRoot2, file2) || path14.basename(file2);
     const kb = Math.max(1, Math.round(Buffer.byteLength(html, "utf-8") / 1024));
     const narrativeNote = narrative ? "Your narrative leads the page." : "No narrative was supplied, so the page opens with an auto-generated summary \u2014 compose one and re-export for a page a stranger can actually follow (see /deeppairing:share).";
     const secretWarning = secretMatches.length ? secretWarningFor(state, { narrative }) : null;
@@ -36422,7 +37517,22 @@ Tell the human this before they send it.
       ]
     };
   }
-  const markdown = formatSessionMarkdown(state, format);
+  let skeletonDrift;
+  if (format === "pr-description") {
+    try {
+      const roots = resolveProjectRoot();
+      skeletonDrift = skeletonDriftForExport(Array.isArray(state.artifacts) ? state.artifacts : [], {
+        projectRoot: roots.projectRoot,
+        workspaceRoot: roots.worktree?.workspaceRoot ?? roots.projectRoot,
+        // This runs in the agent's own process: resolveProjectRoot names its
+        // real working tree (a linked worktree's own dir included).
+        workspaceKnown: true
+      });
+    } catch {
+      skeletonDrift = void 0;
+    }
+  }
+  const markdown = formatSessionMarkdown(state, format, { skeletonDrift });
   return {
     content: [{ type: "text", text: markdown }]
   };
@@ -39018,1010 +40128,6 @@ async function handleAnswerQuestion(ctx, args) {
     // "[Human feedback]: - <the question>", echoing the very thing we answered.
     content: [{ type: "text", text: `Answered ${commentId}. The human will see the reply under their question.${formatProseStyleWarnings("answer", answer)}${await ctx.helpers.getPassiveFeedback([commentId])}` }]
   };
-}
-
-// src/skeleton-scope.ts
-import fs11 from "node:fs";
-import path12 from "node:path";
-var SKEL_TODO = "SKEL_TODO";
-var SKELETON_SCOPE_DIR = "skeleton-scopes";
-var SKELETON_SCOPE_MAX_AGE_MS = 8 * 60 * 60 * 1e3;
-function parseReshape(raw) {
-  if (!raw || typeof raw !== "object") return void 0;
-  const r = raw;
-  if (typeof r.fromId !== "string" || !r.fromId) return void 0;
-  const strs = (v2) => Array.isArray(v2) ? v2.filter((x) => typeof x === "string" && x.length > 0) : [];
-  return { fromId: r.fromId, files: strs(r.files), restoreApproved: r.restoreApproved === true, restoreSkelIds: strs(r.restoreSkelIds) };
-}
-var COMMENT = String.raw`(?:\/\/|#|--|;|\/\*|<!--|\{\/\*)`;
-var ID = String.raw`([A-Za-z0-9][\w.-]*)`;
-var OPEN_RE = new RegExp(String.raw`^\s*${COMMENT}\s*SKEL\[${ID}\]`);
-var CLOSE_RE = new RegExp(String.raw`^\s*${COMMENT}\s*\/SKEL\[${ID}\](?:\s*(?:\*\/\}?|-->))?\s*$`);
-function openMarker(line) {
-  const m = OPEN_RE.exec(line);
-  if (!m) return null;
-  let title = line.slice(m[0].length).trim();
-  if (title.endsWith("*/}")) title = title.slice(0, -3).trimEnd();
-  else if (title.endsWith("*/") || title.endsWith("-->")) title = title.slice(0, title.endsWith("-->") ? -3 : -2).trimEnd();
-  if (/[\r\n\u2028\u2029]/.test(title)) return null;
-  return [m[1], title];
-}
-function scanSkeletonText(text, file2) {
-  const lines = text.split("\n");
-  const fences = [];
-  let open = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const lineNo = i + 1;
-    const close = CLOSE_RE.exec(line);
-    if (close) {
-      if (!open) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes nothing`);
-      if (open.id !== close[1]) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes SKEL[${open.id}] (opened line ${open.openLine})`);
-      const body = lines.slice(open.openLine, lineNo - 1).join("\n");
-      fences.push({ ...open, file: file2, closeLine: lineNo, status: body.includes(SKEL_TODO) ? "todo" : "filled" });
-      open = null;
-      continue;
-    }
-    const m = openMarker(line);
-    if (m) {
-      if (open) throw new Error(`${file2}:${lineNo}: SKEL[${m[0]}] opened inside SKEL[${open.id}] \u2014 fences don't nest`);
-      open = { id: m[0], title: m[1], openLine: lineNo };
-    }
-  }
-  if (open) throw new Error(`${file2}:${open.openLine}: SKEL[${open.id}] is never closed`);
-  return fences;
-}
-var SKIP_DIRS = /* @__PURE__ */ new Set([
-  "node_modules",
-  ".git",
-  ".skeleton",
-  ".claude",
-  ".deeppairing",
-  "dist",
-  "build",
-  "out",
-  ".next",
-  ".turbo",
-  "coverage",
-  "__pycache__",
-  ".venv",
-  "venv",
-  "target"
-]);
-var PROSE_FILE = /\.(md|mdx|markdown|rst|txt)$/i;
-var BINARY_FILE = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|so|dylib|dll|exe|bin|o|a|wasm|woff2?|ttf|otf|eot|mp[34]|m4a|wav|ogg|flac|mov|avi|mkv|webm|sqlite|db|lock)$/i;
-function scanFile(root, abs, fences, errors) {
-  let text;
-  try {
-    if (fs11.statSync(abs).size > 1e6) return;
-    text = fs11.readFileSync(abs, "utf-8");
-  } catch {
-    return;
-  }
-  if (!text.includes("SKEL[")) return;
-  const rel = path12.relative(root, abs).split(path12.sep).join("/");
-  try {
-    fences.push(...scanSkeletonText(text, rel));
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-}
-function scanSkeletonFences(root, opts = {}) {
-  const fences = [];
-  const errors = [];
-  if (opts.files && opts.files.length > 0) {
-    for (const f of new Set(opts.files)) {
-      const abs = path12.resolve(root, f);
-      if (within(root, abs)) scanFile(root, abs, fences, errors);
-    }
-    return { fences, errors, truncated: false };
-  }
-  const maxFiles = opts.maxFiles ?? 2e4;
-  let seen = 0;
-  let truncated = false;
-  const walk = (dir) => {
-    let entries;
-    try {
-      entries = fs11.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (seen >= maxFiles) {
-        truncated = true;
-        return;
-      }
-      const abs = path12.join(dir, e.name);
-      if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) walk(abs);
-        continue;
-      }
-      if (!e.isFile() || PROSE_FILE.test(e.name) || BINARY_FILE.test(e.name)) continue;
-      seen++;
-      scanFile(root, abs, fences, errors);
-    }
-  };
-  walk(root);
-  return { fences, errors, truncated };
-}
-function planDeclaredFiles(content) {
-  const out = [];
-  const take = (v2) => {
-    if (typeof v2 === "string" && v2) out.push(v2);
-    else if (v2 && typeof v2 === "object") {
-      const o = v2;
-      const p = typeof o.filePath === "string" ? o.filePath : typeof o.path === "string" ? o.path : "";
-      if (p) out.push(p);
-    }
-  };
-  for (const st of content.steps ?? []) if (Array.isArray(st.files)) st.files.forEach(take);
-  for (const v2 of content.visuals ?? []) if (v2.kind === "file_map" && Array.isArray(v2.files)) v2.files.forEach(take);
-  return [...new Set(out)];
-}
-function skeletonScopeDir(projectRoot2) {
-  return path12.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
-}
-function scopeFileName(artifactId) {
-  return /^[A-Za-z0-9_-]{1,80}$/.test(artifactId) ? `${artifactId}.json` : null;
-}
-function parseScope(raw, now) {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw;
-  const ids = Array.isArray(r.activeSkelIds) ? r.activeSkelIds.filter((x) => typeof x === "string" && x.length > 0) : [];
-  const reshape = parseReshape(r.reshape);
-  if (ids.length === 0 && !reshape || typeof r.artifactId !== "string") return null;
-  const at = Date.parse(String(r.updatedAt));
-  if (!Number.isFinite(at) || now - at > SKELETON_SCOPE_MAX_AGE_MS) return null;
-  return {
-    artifactId: r.artifactId,
-    activeSkelIds: ids,
-    updatedAt: String(r.updatedAt),
-    ...typeof r.planTitle === "string" ? { planTitle: r.planTitle } : {},
-    ...typeof r.sessionId === "string" && r.sessionId ? { sessionId: r.sessionId } : {},
-    ...typeof r.workspaceRoot === "string" && r.workspaceRoot ? { workspaceRoot: r.workspaceRoot } : {},
-    ...reshape ? { reshape } : {}
-  };
-}
-function readSkeletonScopes(projectRoot2, now = Date.now()) {
-  let names;
-  try {
-    names = fs11.readdirSync(skeletonScopeDir(projectRoot2)).filter((n) => n.endsWith(".json"));
-  } catch {
-    return [];
-  }
-  const out = [];
-  for (const n of names) {
-    try {
-      const scope = parseScope(JSON.parse(fs11.readFileSync(path12.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
-      if (scope) out.push(scope);
-    } catch {
-    }
-  }
-  return out;
-}
-function writeSkeletonScope(projectRoot2, scope) {
-  const name = scopeFileName(scope.artifactId);
-  if (!name) return;
-  const file2 = path12.join(skeletonScopeDir(projectRoot2), name);
-  try {
-    if (scope.activeSkelIds.length === 0 && !scope.reshape) {
-      fs11.rmSync(file2, { force: true });
-      return;
-    }
-    fs11.mkdirSync(path12.dirname(file2), { recursive: true });
-    const tmp = `${file2}.tmp.${process.pid}.${Date.now()}`;
-    fs11.writeFileSync(tmp, JSON.stringify(scope, null, 2));
-    fs11.renameSync(tmp, file2);
-  } catch {
-  }
-}
-function planOnDisk(projectRoot2, sessionId, artifactId) {
-  if (!/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) return null;
-  try {
-    const arr2 = JSON.parse(fs11.readFileSync(path12.join(projectRoot2, ".deeppairing", "sessions", sessionId, "artifacts.json"), "utf-8"));
-    if (!Array.isArray(arr2)) return null;
-    const plan = arr2.find((a) => !!a && typeof a === "object" && a.id === artifactId);
-    if (plan?.type !== "plan" || typeof plan.status !== "string") return null;
-    const steps = Array.isArray(plan.content?.steps) ? plan.content.steps : [];
-    const inProgressSkelIds = steps.filter((st) => st && typeof st.skelId === "string" && st.skelId && st.status === "in_progress").map((st) => st.skelId);
-    return { status: plan.status, inProgressSkelIds };
-  } catch {
-    return null;
-  }
-}
-function resolveSkeletonScopes(projectRoot2, scopes) {
-  const fenced = [];
-  const paused = [];
-  for (const s of scopes) {
-    if (!s.sessionId) continue;
-    const plan = planOnDisk(projectRoot2, s.sessionId, s.artifactId);
-    if (!plan) continue;
-    if (!s.reshape) {
-      if (plan.status === "approved" && s.activeSkelIds.length > 0) fenced.push(s);
-      continue;
-    }
-    if (plan.status === "draft" || plan.status === "revised") {
-      paused.push(s);
-    } else if (plan.status === "approved") {
-      const ids = [.../* @__PURE__ */ new Set([...s.activeSkelIds, ...plan.inProgressSkelIds])];
-      if (ids.length > 0) fenced.push({ ...s, activeSkelIds: ids });
-    } else if ((plan.status === "rejected" || plan.status === "retracted") && s.reshape.restoreApproved) {
-      const ids = restoredSkelIds(projectRoot2, s.sessionId, s.artifactId, s.reshape);
-      if (ids.length > 0) fenced.push({ ...s, activeSkelIds: ids });
-    }
-  }
-  return { fenced, paused };
-}
-var RESTORABLE = /* @__PURE__ */ new Set(["superseded", "approved"]);
-function restoredSkelIds(projectRoot2, sessionId, reshapeId, reshape) {
-  const arr2 = readSessionArtifacts(projectRoot2, sessionId);
-  if (!arr2) return [];
-  const idx = arr2.findIndex((a) => a.id === reshape.fromId);
-  if (idx === -1) return reshape.restoreSkelIds;
-  const v1 = arr2[idx];
-  if (v1.type !== "plan" || typeof v1.status !== "string" || !RESTORABLE.has(v1.status)) return [];
-  const mine = arr2.findIndex((a) => a.id === reshapeId);
-  if (arr2.some((a, i) => a.parentId === reshape.fromId && a.id !== reshapeId && i > mine)) return [];
-  return inProgressSkelIdsOf(v1.content);
-}
-function readSessionArtifacts(projectRoot2, sessionId) {
-  if (!/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) return null;
-  try {
-    const arr2 = JSON.parse(fs11.readFileSync(path12.join(projectRoot2, ".deeppairing", "sessions", sessionId, "artifacts.json"), "utf-8"));
-    return Array.isArray(arr2) ? arr2.filter((a) => !!a && typeof a === "object") : null;
-  } catch {
-    return null;
-  }
-}
-function inProgressSkelIdsOf(content) {
-  const steps = content?.steps;
-  if (!Array.isArray(steps)) return [];
-  return steps.filter((st) => !!st && typeof st.skelId === "string" && st.skelId.length > 0 && st.status === "in_progress").map((st) => st.skelId);
-}
-function refreshReshapeRestores(projectRoot2, plan, now = Date.now()) {
-  try {
-    const steps = (plan.content ?? {}).steps ?? [];
-    const skel = steps.filter((st) => !!st && typeof st.skelId === "string" && st.skelId.length > 0);
-    if (skel.length === 0) return;
-    const complete = skel.every((st) => st.status === "done" || st.status === "skipped");
-    const closed = plan.status === "retracted" || plan.status === "obsolete";
-    const ids = inProgressSkelIdsOf(plan.content);
-    for (const s of readSkeletonScopes(projectRoot2, now)) {
-      if (s.reshape?.fromId !== plan.id) continue;
-      const reshape = complete || closed ? { ...s.reshape, restoreApproved: false, restoreSkelIds: [] } : { ...s.reshape, restoreSkelIds: ids };
-      writeSkeletonScope(projectRoot2, { ...s, reshape, updatedAt: new Date(now).toISOString() });
-    }
-  } catch {
-  }
-}
-function clearReshapeRestores(projectRoot2, fromId, exceptId, now = Date.now()) {
-  try {
-    for (const s of readSkeletonScopes(projectRoot2, now)) {
-      if (s.reshape?.fromId !== fromId || s.artifactId === exceptId || !s.reshape.restoreApproved) continue;
-      writeSkeletonScope(projectRoot2, { ...s, reshape: { ...s.reshape, restoreApproved: false, restoreSkelIds: [] } });
-    }
-  } catch {
-  }
-}
-function readSkeletonScopeFile(projectRoot2, artifactId, now = Date.now()) {
-  const name = scopeFileName(artifactId);
-  if (!name) return null;
-  try {
-    return parseScope(JSON.parse(fs11.readFileSync(path12.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
-  } catch {
-    return null;
-  }
-}
-function within(dir, abs) {
-  const rel = path12.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path12.isAbsolute(rel);
-}
-function selectSkeletonScope(scopes, args) {
-  const mine = scopes.filter(
-    (s) => s.sessionId === args.sessionId && (!s.workspaceRoot || within(s.workspaceRoot, args.targetAbs))
-  );
-  if (mine.length === 0) return null;
-  const titles = [...new Set(mine.map((s) => s.planTitle).filter((t) => !!t))];
-  return {
-    artifactId: mine.map((s) => s.artifactId).join(","),
-    activeSkelIds: [...new Set(mine.flatMap((s) => s.activeSkelIds))],
-    updatedAt: mine.map((s) => s.updatedAt).sort().at(-1),
-    ...titles.length > 0 ? { planTitle: titles.join(", ") } : {}
-  };
-}
-
-// src/mcp/skeleton-snapshot.ts
-import path14 from "node:path";
-
-// src/mcp/skeleton-drift.ts
-import { createHash as createHash4 } from "node:crypto";
-var SKELETON_VISUAL_PREFIX2 = "skelcode:";
-var isSkeletonApprovedVisualId2 = (id) => typeof id === "string" && id.startsWith(SKELETON_VISUAL_PREFIX2);
-var CLOSED_FOR_PROGRESS2 = /* @__PURE__ */ new Set(["superseded", "rejected", "retracted", "obsolete"]);
-function isLivePlanVersion2(art, artifacts) {
-  if (art.type !== "plan" || CLOSED_FOR_PROGRESS2.has(art.status)) return false;
-  return !artifacts.some((a) => !!a && typeof a === "object" && a.parentId === art.id);
-}
-var MAX_LINES_LISTED = 5;
-var MAX_APPROX_MORE = 20;
-var MAX_LCS_CELLS = 4e6;
-var normalizeSkeletonText = (text) => text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
-var key = (line) => line.trimEnd();
-function exteriorWithGaps(lines, fences, keep) {
-  const out = [];
-  let n = 1;
-  for (const f of fences) {
-    for (; n < f.openLine; n++) out.push({ text: key(lines[n - 1]), line: n });
-    if (keep(f)) {
-      out.push({ text: key(lines[f.openLine - 1]), line: f.openLine });
-      out.push({ text: key(lines[f.closeLine - 1]), line: f.closeLine });
-    } else {
-      out.push(null);
-    }
-    n = f.closeLine + 1;
-  }
-  for (; n <= lines.length; n++) out.push({ text: key(lines[n - 1]), line: n });
-  return out;
-}
-function skeletonExteriorDigest(text, file2) {
-  const norm = normalizeSkeletonText(text);
-  const fences = scanSkeletonText(norm, file2);
-  const ext = exteriorWithGaps(norm.split("\n"), fences, () => true);
-  return {
-    sha256: createHash4("sha256").update(ext.map((l) => l.text).join("\n")).digest("hex"),
-    lines: ext.length,
-    fenceIds: [...new Set(fences.map((f) => f.id))]
-  };
-}
-function chunkMisfit(chunks, live) {
-  const matchesAt = (chunk, at) => {
-    let k = 0;
-    while (k < chunk.length && at + k < live.length && live[at + k].text === chunk[k].text) k++;
-    return k;
-  };
-  const lineAt = (i) => live[Math.min(Math.max(i, 0), live.length - 1)]?.line ?? 1;
-  const last = chunks.length - 1;
-  const top = chunks[0];
-  const topLen = matchesAt(top, 0);
-  if (topLen < top.length) return [lineAt(topLen)];
-  if (last === 0) return live.length > top.length ? [lineAt(top.length)] : [];
-  const bottom = chunks[last];
-  const bottomStart = live.length - bottom.length;
-  let pos = top.length;
-  if (bottomStart < pos) return [lineAt(live.length - 1)];
-  for (let k = bottom.length - 1; k >= 0; k--) {
-    if (live[bottomStart + k].text !== bottom[k].text) return [lineAt(bottomStart + k)];
-  }
-  for (let c = 1; c < last; c++) {
-    const chunk = chunks[c];
-    if (chunk.length === 0) continue;
-    let found = -1;
-    let best = { at: pos, len: -1 };
-    for (let at = pos; at + chunk.length <= bottomStart; at++) {
-      const len = matchesAt(chunk, at);
-      if (len === chunk.length) {
-        found = at;
-        break;
-      }
-      if (len > best.len) best = { at, len };
-    }
-    if (found < 0) return [lineAt(best.len > 0 ? best.at + best.len : pos)];
-    pos = found + chunk.length;
-  }
-  return [];
-}
-function changedLines(a, b) {
-  let pre = 0;
-  while (pre < a.length && pre < b.length && a[pre].text === b[pre].text) pre++;
-  let suf = 0;
-  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf].text === b[b.length - 1 - suf].text) suf++;
-  const am = a.slice(pre, a.length - suf);
-  const bm = b.slice(pre, b.length - suf);
-  const exact = (lines) => ({ lines, approximate: false });
-  if (am.length === 0 && bm.length === 0) return exact([]);
-  const removalAt = (bi) => b[bi]?.line ?? b[b.length - 1]?.line ?? 1;
-  if (bm.length === 0) return exact([removalAt(pre)]);
-  if (am.length === 0) return exact(bm.map((l) => l.line));
-  const out = /* @__PURE__ */ new Set();
-  if (am.length * bm.length > MAX_LCS_CELLS) {
-    for (let i2 = 0; i2 < bm.length; i2++) if (am[i2]?.text !== bm[i2].text) out.add(bm[i2].line);
-    if (out.size === 0) out.add(removalAt(pre + bm.length));
-    return { lines: [...out].sort((x, y) => x - y), approximate: true };
-  }
-  const n = am.length;
-  const m = bm.length;
-  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i2 = n - 1; i2 >= 0; i2--) {
-    for (let j2 = m - 1; j2 >= 0; j2--) {
-      dp[i2][j2] = am[i2].text === bm[j2].text ? dp[i2 + 1][j2 + 1] + 1 : Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);
-    }
-  }
-  let i = 0;
-  let j = 0;
-  let runInserted = false;
-  let runRemoved = false;
-  const closeRun = () => {
-    if (runRemoved && !runInserted) out.add(removalAt(pre + j));
-    runInserted = runRemoved = false;
-  };
-  while (i < n || j < m) {
-    if (i < n && j < m && am[i].text === bm[j].text) {
-      closeRun();
-      i++;
-      j++;
-    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
-      out.add(bm[j].line);
-      runInserted = true;
-      j++;
-    } else {
-      runRemoved = true;
-      i++;
-    }
-  }
-  closeRun();
-  return exact([...out].sort((x, y) => x - y));
-}
-function compareCode(file2, code, liveText) {
-  const aNorm = normalizeSkeletonText(code);
-  const aLines = aNorm.split("\n");
-  let aFences;
-  try {
-    aFences = scanSkeletonText(aNorm, file2);
-  } catch {
-    return "unparsable-approved";
-  }
-  const bNorm = normalizeSkeletonText(liveText);
-  let bFences;
-  try {
-    bFences = scanSkeletonText(bNorm, file2);
-  } catch (err) {
-    const why = err instanceof Error ? err.message.replace(`${file2}:`, "line ") : String(err);
-    return { file: file2, lines: [], more: 0, note: `SKEL markers no longer parse (${why})` };
-  }
-  const bLines = bNorm.split("\n");
-  const liveIds = new Set(bFences.map((f) => f.id));
-  const stripped = aFences.filter((f) => !liveIds.has(f.id));
-  const liveExt = exteriorWithGaps(bLines, bFences, () => true);
-  if (stripped.length === 0) {
-    const approvedExt = exteriorWithGaps(aLines, aFences, () => true);
-    const { lines, approximate } = changedLines(approvedExt, liveExt);
-    if (lines.length === 0) return null;
-    const more = Math.max(0, lines.length - MAX_LINES_LISTED);
-    return { file: file2, lines: lines.slice(0, MAX_LINES_LISTED), more: approximate ? Math.min(more, MAX_APPROX_MORE) : more, ...approximate ? { approximate } : {} };
-  }
-  const withGaps = exteriorWithGaps(aLines, aFences, (f) => liveIds.has(f.id));
-  const chunks = [[]];
-  for (const l of withGaps) {
-    if (l === null) chunks.push([]);
-    else chunks[chunks.length - 1].push(l);
-  }
-  const misfit = chunkMisfit(chunks, liveExt);
-  if (misfit.length === 0) return null;
-  const which = stripped.length === aFences.length ? "markers stripped" : `markers of ${stripped.map((f) => `SKEL[${f.id}]`).join(", ")} stripped`;
-  return { file: file2, lines: misfit, more: 0, note: `${which}; the approved structure no longer matches near line ${misfit[0]}` };
-}
-function approvedSkeletonFiles(approvedVisuals) {
-  const out = [];
-  for (const v2 of approvedVisuals ?? []) {
-    if (!v2 || v2.kind !== "annotated_code" || !isSkeletonApprovedVisualId2(v2.id) || !v2.skeleton) continue;
-    const file2 = typeof v2.filePath === "string" && v2.filePath ? v2.filePath : v2.id.slice(SKELETON_VISUAL_PREFIX2.length);
-    const digest = v2.skeleton.exterior;
-    const fenceIds = digest?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
-    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
-    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
-    else out.push({ file: file2, code: v2.code, ...digest ? { digest } : {} });
-    for (const o of v2.skeleton.omitted ?? []) {
-      if (out.some((f) => f.file === o.path)) continue;
-      out.push(o.exterior ? { file: o.path, digest: o.exterior, ...o.exterior.fenceIds ? { fenceIds: o.exterior.fenceIds } : {}, codeless: "past the snapshot cap" } : { file: o.path, codeless: "past the snapshot cap and its digest budget" });
-    }
-  }
-  return out;
-}
-function skeletonExteriorDrift(approvedVisuals, live) {
-  const result = { changed: [], deleted: [], notChecked: [] };
-  for (const a of approvedSkeletonFiles(approvedVisuals)) {
-    const { file: file2 } = a;
-    if (a.code === void 0 && !a.digest) {
-      result.notChecked.push({ file: file2, reason: a.codeless ?? "no approved record" });
-      continue;
-    }
-    const now = live[file2];
-    if (!now) {
-      result.notChecked.push({ file: file2, reason: "not read" });
-      continue;
-    }
-    if ("missing" in now) {
-      result.deleted.push(file2);
-      continue;
-    }
-    if ("unchecked" in now) {
-      result.notChecked.push({ file: file2, reason: now.unchecked });
-      continue;
-    }
-    if (a.code !== void 0) {
-      const c = compareCode(file2, a.code, now.text);
-      if (c === "unparsable-approved") result.notChecked.push({ file: file2, reason: "the approved snapshot's markers don't parse" });
-      else if (c) result.changed.push(c);
-      continue;
-    }
-    let liveDigest = null;
-    try {
-      liveDigest = skeletonExteriorDigest(now.text, file2);
-    } catch {
-      result.changed.push({ file: file2, lines: [], more: 0, note: "SKEL markers no longer parse" });
-      continue;
-    }
-    const liveIds = new Set(liveDigest.fenceIds ?? []);
-    if (liveIds.size === 0) {
-      result.notChecked.push({ file: file2, reason: `markers stripped; ${a.codeless}, so only a digest was kept` });
-      continue;
-    }
-    if (a.fenceIds && a.fenceIds.length > 0 && (a.fenceIds.some((id) => !liveIds.has(id)) || liveIds.size !== new Set(a.fenceIds).size)) {
-      result.changed.push({ file: file2, lines: [], more: 0, note: `fence set differs from approval \u2014 ${a.codeless}, so no line numbers` });
-      continue;
-    }
-    if (liveDigest.sha256 !== a.digest.sha256) {
-      result.changed.push({ file: file2, lines: [], more: 0, note: `changed \u2014 ${a.codeless}, so no line numbers` });
-    }
-  }
-  return result;
-}
-function formatNotChecked(drift) {
-  if (drift.notChecked.length === 0) return "";
-  return `
-Exterior drift not checked for: ${drift.notChecked.map((n) => `${n.file} (${n.reason})`).join(", ")} \u2014 review these by hand.`;
-}
-function formatExteriorDrift(drift) {
-  if (drift.changed.length === 0 && drift.deleted.length === 0) return "";
-  const parts = exteriorDriftParts(drift);
-  const unchecked = drift.notChecked.length > 0 ? ` Not checked: ${drift.notChecked.map((n) => `${n.file} (${n.reason})`).join(", ")}.` : "";
-  return `
-\u26A0 Exterior drift since approval: ${parts.join("; ")}. Changes outside the SKEL fences are skeleton changes: propose them and revise_artifact the plan (reason "Skeleton change: \u2026"), or restore the approved structure.${unchecked}`;
-}
-function exteriorDriftParts(drift) {
-  const renamedTo = new Map((drift.renamed ?? []).map((r) => [r.from, r.to]));
-  const parts = [
-    ...drift.changed.map((c) => {
-      if (c.lines.length === 0) return `${c.file} (${c.note ?? "changed"})`;
-      if (c.note) return `${c.file} (${c.note})`;
-      const plural2 = c.lines.length + c.more === 1 ? "" : "s";
-      const more = c.more > 0 ? ` (+${c.more}${c.approximate && c.more >= MAX_APPROX_MORE ? "+" : ""} more)` : "";
-      return `${c.file} line${plural2} ${c.lines.join(", ")}${more}${c.approximate ? " (approximate: file too large for an exact diff)" : ""}`;
-    }),
-    ...drift.deleted.map((f) => renamedTo.has(f) ? `${f} (deleted; its fences are now in ${renamedTo.get(f)} \u2014 renamed?)` : `${f} (deleted)`)
-  ];
-  return parts;
-}
-function isSkeletonDriftBaseline(art, artifacts) {
-  if (!art || typeof art !== "object" || art.type !== "plan") return false;
-  artifacts = artifacts.filter((a) => !!a && typeof a === "object");
-  if (art.status === "approved") return isLivePlanVersion2(art, artifacts);
-  if (art.status !== "superseded") return false;
-  const history = (Array.isArray(art.statusHistory) ? art.statusHistory : []).map((h) => h && typeof h === "object" ? h.status : void 0);
-  const beforeSupersede = history.slice(0, history.lastIndexOf("superseded")).filter((s) => s !== "superseded").at(-1);
-  if (beforeSupersede !== "approved") return false;
-  const descendants = [];
-  const queue = [art.id];
-  while (queue.length > 0) {
-    const id = queue.shift();
-    for (const a of artifacts) {
-      if (a.parentId === id && !descendants.includes(a)) {
-        descendants.push(a);
-        queue.push(a.id);
-      }
-    }
-  }
-  return descendants.length > 0 && descendants.every((d) => d.status === "rejected" || d.status === "retracted");
-}
-
-// src/mcp/skeleton-read.ts
-import fs12 from "node:fs";
-import path13 from "node:path";
-var SKELETON_SNAPSHOT_LIMITS = {
-  maxFiles: 12,
-  maxFileBytes: 48 * 1024,
-  maxTotalBytes: 192 * 1024,
-  maxReadBytes: 1e6
-};
-var MAX_RENAME_FILE_BYTES = 256 * 1024;
-var MAX_RENAME_TOTAL_BYTES = 2 * 1024 * 1024;
-var MAX_RENAME_ENTRIES = 200;
-function within2(dir, abs) {
-  const rel = path13.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path13.isAbsolute(rel);
-}
-function normalizeSkeletonPath(root, raw) {
-  if (typeof raw !== "string" || !raw.trim() || raw.includes("\0")) return null;
-  const spelled = raw.trim().replace(/\\/g, "/");
-  const abs = path13.resolve(root, spelled);
-  if (!within2(root, abs) || abs === path13.resolve(root)) return null;
-  return path13.relative(root, abs).split(path13.sep).join("/");
-}
-function isDeniedSegment(segment) {
-  const s = segment.toLowerCase();
-  return s.startsWith(".env") || s === ".git" || s === ".ssh" || s === ".deeppairing" || s === ".npmrc" || s === ".netrc" || s === ".pypirc" || s.startsWith("id_rsa") || s.startsWith("id_ed25519") || s.startsWith("credentials") || s.endsWith(".pem") || s.endsWith(".key") || s.endsWith(".p12");
-}
-function isDeniedPath(rel) {
-  const segs = rel.split(/[\\/]+/).filter(Boolean);
-  if (segs.some(isDeniedSegment)) return true;
-  return ruleForRelPath(rel.toLowerCase())?.category === "secrets";
-}
-var O_NOFOLLOW = fs12.constants.O_NOFOLLOW ?? 0;
-var O_NONBLOCK = fs12.constants.O_NONBLOCK ?? 0;
-function readConfined(root, rel, limits) {
-  if (isDeniedPath(rel)) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
-  let realRoot;
-  let realAbs;
-  try {
-    realRoot = fs12.realpathSync(root);
-  } catch {
-    return { ok: false, reason: "the project root is unreadable" };
-  }
-  try {
-    realAbs = fs12.realpathSync(path13.resolve(root, rel));
-  } catch {
-    return { ok: false, reason: "not on disk" };
-  }
-  if (!within2(realRoot, realAbs)) return { ok: false, reason: "it resolves outside the project (symlink)" };
-  if (isDeniedPath(path13.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
-  let fd;
-  try {
-    fd = fs12.openSync(realAbs, fs12.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-  } catch {
-    return { ok: false, reason: "unreadable" };
-  }
-  try {
-    const st = fs12.fstatSync(fd);
-    if (!st.isFile()) return { ok: false, reason: "not a regular file" };
-    try {
-      const named = fs12.statSync(realAbs);
-      if (named.dev !== st.dev || named.ino !== st.ino) return { ok: false, reason: "it changed while being read" };
-    } catch {
-      return { ok: false, reason: "it changed while being read" };
-    }
-    if (st.size > limits.maxReadBytes) return { ok: false, reason: `too large to snapshot (${st.size} bytes)` };
-    const buf = Buffer.alloc(st.size);
-    let off = 0;
-    while (off < st.size) {
-      const n = fs12.readSync(fd, buf, off, st.size - off, off);
-      if (n <= 0) break;
-      off += n;
-    }
-    const data = buf.subarray(0, off);
-    if (data.subarray(0, 8192).includes(0)) return { ok: false, reason: "binary \u2014 not shown" };
-    return { ok: true, text: data.toString("utf-8") };
-  } catch {
-    return { ok: false, reason: "unreadable" };
-  } finally {
-    try {
-      fs12.closeSync(fd);
-    } catch {
-    }
-  }
-}
-function checkSkeletonExteriorDrift(content, opts = {}) {
-  const empty = { changed: [], deleted: [], notChecked: [] };
-  try {
-    const visuals = (Array.isArray(content?.visuals) ? content.visuals : []).filter((v2) => v2 && typeof v2 === "object" && v2.kind === "annotated_code" && isSkeletonApprovedVisualId2(v2.id) && v2.skeleton);
-    if (visuals.length === 0) return empty;
-    const root = path13.resolve(opts.root ?? (() => {
-      const r = resolveProjectRoot();
-      return r.worktree?.workspaceRoot ?? r.projectRoot;
-    })());
-    const limits = opts.limits ?? SKELETON_SNAPSHOT_LIMITS;
-    const live = {};
-    const approved = approvedSkeletonFiles(visuals);
-    for (const a of approved) {
-      if (a.code === void 0 && !a.digest) continue;
-      const rel = normalizeSkeletonPath(root, a.file);
-      if (!rel) {
-        live[a.file] = { unchecked: "outside the project" };
-        continue;
-      }
-      const read = readConfined(root, rel, limits);
-      live[a.file] = read.ok ? { text: read.text } : read.reason === "not on disk" ? { missing: true } : { unchecked: read.reason };
-    }
-    const drift = skeletonExteriorDrift(visuals, live);
-    if (drift.deleted.length > 0) {
-      const known = new Set(approved.map((a) => a.file));
-      const renamed = [];
-      let budget = MAX_RENAME_TOTAL_BYTES;
-      for (const from of drift.deleted) {
-        const fences0 = visuals.find((v2) => (v2.filePath ?? v2.id.slice(SKELETON_VISUAL_PREFIX2.length)) === from)?.skeleton?.fences ?? [];
-        if (fences0.length === 0) continue;
-        const want = new Map(fences0.map((f) => [f.id, f.title]));
-        const dir = path13.posix.dirname(from);
-        let names;
-        try {
-          names = fs12.readdirSync(path13.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
-        } catch {
-          continue;
-        }
-        for (const name of names) {
-          if (budget <= 0) break;
-          const rel = dir === "." ? name : `${dir}/${name}`;
-          if (known.has(rel)) continue;
-          let size;
-          try {
-            const st = fs12.statSync(path13.resolve(root, rel));
-            if (!st.isFile()) continue;
-            size = st.size;
-          } catch {
-            continue;
-          }
-          if (size > MAX_RENAME_FILE_BYTES || size > budget) continue;
-          budget -= size;
-          const read = readConfined(root, rel, limits);
-          if (!read.ok || !read.text.includes("SKEL[")) continue;
-          let fences;
-          try {
-            fences = scanSkeletonText(read.text, rel);
-          } catch {
-            continue;
-          }
-          const ids = new Set(fences.map((f) => f.id));
-          const sameIds = ids.size === want.size && [...want.keys()].every((id) => ids.has(id));
-          const sameTitles = fences.every((f) => {
-            const t = want.get(f.id);
-            return t === void 0 || t === f.title;
-          });
-          if (sameIds && sameTitles) {
-            renamed.push({ from, to: rel });
-            break;
-          }
-        }
-      }
-      if (renamed.length > 0) drift.renamed = renamed;
-    }
-    return drift;
-  } catch {
-    return empty;
-  }
-}
-
-// src/mcp/skeleton-snapshot.ts
-var UNFENCED_VISUAL_ID = skeletonVisualId("unfenced");
-var MAX_OMITTED_DIGESTS = 64;
-var MAX_OMITTED_BYTES = 8 * 1024 * 1024;
-var MIN_USEFUL_BYTES = 512;
-function truncateToBytes(text, budget) {
-  const lines = text.split("\n");
-  const totalLines = lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
-  if (Buffer.byteLength(text, "utf-8") <= budget) return null;
-  const kept = [];
-  let used = 0;
-  for (const line of lines) {
-    const cost = Buffer.byteLength(line, "utf-8") + 1;
-    if (used + cost > budget) break;
-    kept.push(line);
-    used += cost;
-  }
-  return { code: kept.join("\n"), shownLines: kept.length, totalLines };
-}
-function fenceViews(fences, shownLines) {
-  return fences.filter((f) => shownLines == null || f.openLine <= shownLines).map((f) => ({
-    id: f.id,
-    ...f.title ? { title: f.title } : {},
-    openLine: f.openLine,
-    closeLine: shownLines == null ? f.closeLine : Math.min(f.closeLine, shownLines),
-    status: f.status
-  }));
-}
-function buildSkeletonSnapshot(args) {
-  const limits = args.limits ?? SKELETON_SNAPSHOT_LIMITS;
-  const steps = Array.isArray(args.steps) ? args.steps : [];
-  const skelIds = [...new Set(steps.map((s) => s?.skelId).filter((id) => typeof id === "string" && id.length > 0))];
-  if (skelIds.length === 0) return { visuals: [], note: "" };
-  const root = path14.resolve(args.root);
-  const agentVisuals = Array.isArray(args.visuals) ? args.visuals : [];
-  const scan = scanSkeletonFences(root, {
-    files: planDeclaredFiles({
-      steps,
-      visuals: agentVisuals
-    })
-  });
-  const fenced = [];
-  for (const id of skelIds) {
-    for (const f of scan.fences) if (f.id === id && !fenced.includes(f.file)) fenced.push(f.file);
-  }
-  const unfenced = [];
-  const skipped = [];
-  for (const v2 of agentVisuals) {
-    const vis = v2;
-    if (vis?.kind !== "file_map" || !Array.isArray(vis.files)) continue;
-    for (const entry of vis.files) {
-      if (entry?.change !== "create" || typeof entry.path !== "string") continue;
-      const rel = normalizeSkeletonPath(root, entry.path);
-      if (!rel) {
-        skipped.push(`${entry.path} (outside the project)`);
-        continue;
-      }
-      if (!fenced.includes(rel) && !unfenced.includes(rel)) unfenced.push(rel);
-    }
-  }
-  const visuals = [];
-  const omitted = [];
-  const omittedDigests = [];
-  let omittedBytes = 0;
-  const digestOf = (text, rel) => {
-    if (!args.recordExterior) return void 0;
-    try {
-      return skeletonExteriorDigest(text, rel);
-    } catch {
-      return void 0;
-    }
-  };
-  const withheld = [];
-  let used = 0;
-  for (const rel of fenced) {
-    const remaining = limits.maxTotalBytes - used;
-    if (visuals.length >= limits.maxFiles || remaining < Math.min(MIN_USEFUL_BYTES, limits.maxTotalBytes)) {
-      omitted.push(rel);
-      if (args.recordExterior) {
-        let d;
-        if (omittedDigests.length < MAX_OMITTED_DIGESTS && omittedBytes < MAX_OMITTED_BYTES) {
-          const r = readConfined(root, rel, limits);
-          if (r.ok) {
-            omittedBytes += Buffer.byteLength(r.text, "utf-8");
-            d = digestOf(r.text, rel);
-          }
-        }
-        omittedDigests.push({ path: rel, ...d ? { exterior: d } : {} });
-      }
-      continue;
-    }
-    const read = readConfined(root, rel, limits);
-    if (!read.ok) {
-      skipped.push(`${rel} (${read.reason})`);
-      continue;
-    }
-    let fences;
-    try {
-      fences = scanSkeletonText(read.text, rel);
-    } catch (err) {
-      skipped.push(`${rel} (malformed SKEL markers: ${err instanceof Error ? err.message : String(err)})`);
-      continue;
-    }
-    if (!fences.some((f) => skelIds.includes(f.id))) {
-      skipped.push(`${rel} (no claimed fence)`);
-      continue;
-    }
-    const secrets = scanForSecrets(read.text);
-    if (secrets.length > 0) {
-      const what = secrets.map((m) => `${m.label}${m.line ? `, line ${m.line}` : ""}`).join("; ");
-      withheld.push(rel);
-      visuals.push({
-        id: skeletonVisualId(rel),
-        kind: "annotated_code",
-        title: rel,
-        filePath: rel,
-        caption: `Content withheld: possible secret detected (${what}).`,
-        // Fence status only (no titles: a marker line could hold the value),
-        // so the diagram and checklist still read progress from the code.
-        skeleton: {
-          fences: fences.map((f) => ({ id: f.id, openLine: f.openLine, closeLine: f.closeLine, status: f.status })),
-          withheld: `possible secret detected (${what})`,
-          takenAt: (/* @__PURE__ */ new Date()).toISOString(),
-          ...(() => {
-            const d = digestOf(read.text, rel);
-            return d ? { exterior: d } : {};
-          })()
-        }
-      });
-      continue;
-    }
-    const cut = truncateToBytes(read.text, Math.min(limits.maxFileBytes, remaining));
-    const code = cut ? cut.code : read.text.replace(/\n$/, "");
-    used += Buffer.byteLength(code, "utf-8");
-    const exterior = digestOf(read.text, rel);
-    const skeleton = {
-      fences: fenceViews(fences, cut ? cut.shownLines : null),
-      ...cut ? { truncated: { shownLines: cut.shownLines, totalLines: cut.totalLines } } : {},
-      takenAt: (/* @__PURE__ */ new Date()).toISOString(),
-      ...exterior ? { exterior } : {}
-    };
-    const n = skeleton.fences.length;
-    const captionParts = [
-      `${n} fence${n === 1 ? "" : "s"}.`,
-      "Read from disk when the plan was presented. Comment on any line.",
-      ...cut ? [`Truncated: lines 1\u2013${cut.shownLines} of ${cut.totalLines} shown (snapshot size cap).`] : []
-    ];
-    visuals.push({
-      id: skeletonVisualId(rel),
-      kind: "annotated_code",
-      title: rel,
-      filePath: rel,
-      lineStart: 1,
-      code,
-      caption: captionParts.join(" "),
-      skeleton
-    });
-  }
-  if (omitted.length > 0 && visuals.length > 0) {
-    const last = visuals[visuals.length - 1];
-    last.caption = `${last.caption ?? ""} Not shown (snapshot cap): ${omitted.join(", ")}.`.trim();
-    if (omittedDigests.length > 0 && last.skeleton) last.skeleton = { ...last.skeleton, omitted: omittedDigests };
-  }
-  if (unfenced.length > 0) {
-    visuals.push({
-      id: UNFENCED_VISUAL_ID,
-      kind: "file_map",
-      title: "Unfenced skeleton files (paths only)",
-      caption: "New files from the file map with no SKEL fence. Their content is not shown here.",
-      files: unfenced.map((p) => ({ path: p, change: "create", note: "no fence, content not shown" }))
-    });
-  }
-  const shown = visuals.filter((v2) => v2.kind === "annotated_code" && !v2.skeleton?.withheld).length;
-  const noteParts = [];
-  if (shown > 0) noteParts.push(`attached ${shown} fenced file${shown === 1 ? "" : "s"} to the plan card as reviewable code`);
-  if (unfenced.length > 0) noteParts.push(`listed ${unfenced.length} unfenced file${unfenced.length === 1 ? "" : "s"} by path only`);
-  if (withheld.length > 0) noteParts.push(`content withheld (possible secret detected): ${withheld.join(", ")}`);
-  if (omitted.length > 0) noteParts.push(`not shown (cap of ${limits.maxFiles} files / ${Math.round(limits.maxTotalBytes / 1024)} KiB): ${omitted.join(", ")}`);
-  if (skipped.length > 0) noteParts.push(`skipped: ${skipped.join("; ")}`);
-  if (visuals.some((v2) => v2.skeleton?.truncated)) noteParts.push("some files are truncated (marked on the card)");
-  return { visuals, note: noteParts.length > 0 ? `
-Skeleton code view: ${noteParts.join("; ")}.` : "", scan };
-}
-function attachSkeletonSnapshot(content, opts = {}) {
-  try {
-    const steps = content.steps;
-    const hasSkel = Array.isArray(steps) && steps.some((s) => typeof s?.skelId === "string" && s.skelId.length > 0);
-    const visuals = Array.isArray(content.visuals) ? content.visuals : void 0;
-    const hasReserved = !!visuals?.some((v2) => v2 && typeof v2 === "object" && (isSkeletonVisualId(v2.id) || "skeleton" in v2));
-    if (!hasSkel && !hasReserved) return { content, note: "" };
-    const kept = stripSkeletonVisuals(visuals) ?? [];
-    let snap = { visuals: [], note: "" };
-    if (hasSkel) {
-      const root = opts.root ?? (() => {
-        const r = resolveProjectRoot();
-        return r.worktree?.workspaceRoot ?? r.projectRoot;
-      })();
-      snap = buildSkeletonSnapshot({ steps, visuals: kept, root, recordExterior: true, ...opts.limits ? { limits: opts.limits } : {} });
-    }
-    const nextVisuals = [...kept, ...snap.visuals];
-    const next = { ...content };
-    if (nextVisuals.length > 0) next.visuals = nextVisuals;
-    else delete next.visuals;
-    return { content: next, note: snap.note, ...snap.scan ? { scan: snap.scan } : {} };
-  } catch {
-    return { content, note: "" };
-  }
-}
-function resnapshotSkeleton(content, opts = {}) {
-  try {
-    const c = content ?? {};
-    const steps = Array.isArray(c.steps) ? c.steps : [];
-    if (!steps.some((st) => typeof st?.skelId === "string" && st.skelId.length > 0)) return null;
-    const root = opts.root ?? (() => {
-      const r = resolveProjectRoot();
-      return r.worktree?.workspaceRoot ?? r.projectRoot;
-    })();
-    const all = (Array.isArray(c.visuals) ? c.visuals : []).filter((v2) => v2 && typeof v2 === "object");
-    const readAt = nextReadStamp();
-    const snap = buildSkeletonSnapshot({ steps, visuals: stripSkeletonVisuals(c.visuals) ?? [], root, ...opts.limits ? { limits: opts.limits } : {} });
-    const live = [];
-    for (const v2 of snap.visuals) {
-      if (v2.kind !== "annotated_code" || !v2.skeleton || !isSkeletonApprovedVisualId(v2.id)) continue;
-      const liveId = liveVisualIdFor(v2.id);
-      const prior = all.find((p) => p.id === liveId) ?? all.find((p) => p.id === v2.id);
-      const takenAt = prior?.skeleton?.takenAt && prior.code === v2.code && (prior.skeleton.withheld ?? "") === (v2.skeleton.withheld ?? "") ? prior.skeleton.takenAt : v2.skeleton.takenAt;
-      live.push({
-        ...v2,
-        id: liveId,
-        caption: (v2.caption ?? "").replace("Read from disk when the plan was presented.", "Live: re-read from disk on the latest progress update."),
-        skeleton: { ...v2.skeleton, ...takenAt ? { takenAt } : {}, readAt }
-      });
-    }
-    return { visuals: live, note: snap.note, readAt, ...snap.scan ? { scan: snap.scan } : {} };
-  } catch {
-    return null;
-  }
-}
-var lastStamp = 0;
-function nextReadStamp() {
-  const now = Date.now();
-  lastStamp = now > lastStamp ? now : lastStamp + 1e-3;
-  return lastStamp;
 }
 
 // src/mcp/skeleton-finalize.ts
