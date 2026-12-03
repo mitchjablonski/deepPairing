@@ -152,6 +152,51 @@ test("landing capture: revised HTML page, anchored human question and agent repl
     }
     await fs.mkdir(path.dirname(capturePath), { recursive: true });
     await page.screenshot({ path: capturePath, clip, animations: "disabled" });
+    const proofPath = process.env.EXPANDED_REVIEW_PROOF;
+    if (proofPath) {
+      if (!path.isAbsolute(proofPath) || path.extname(proofPath).toLowerCase() !== ".json") {
+        throw new Error("EXPANDED_REVIEW_PROOF must be an absolute JSON path.");
+      }
+      const proofViewport = { width: 1280, height: 800 };
+      await page.setViewportSize(proofViewport);
+      await pane.evaluate((element) => { element.scrollTop = 0; });
+      const area = pane.getByTestId("page-review-area");
+      const iframe = area.locator("iframe");
+      const originalFrame = await iframe.elementHandle();
+      const originalDoc = await iframe.getAttribute("data-dp-doc");
+      expect(originalDoc).toBeTruthy();
+      const next = pane.getByRole("button", { name: "Next highlight", exact: true });
+      const centerReceivesClick = () => next.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return !!hit && button.contains(hit);
+      });
+      await expect(pane.getByTestId("page-revise-reason")).toBeInViewport();
+      await expect(next).toBeEnabled();
+      const nextUnobstructedBefore = await centerReceivesClick();
+      expect(nextUnobstructedBefore).toBe(true);
+      await area.getByRole("button", { name: /^Expand$/ }).click();
+      await expect(area).toHaveAttribute("data-expanded", "true");
+      await expect(area).toBeInViewport();
+      const nextInsideExpanded = await area.getByRole("button", { name: "Next highlight" }).count() === 1;
+      const nextUnobstructedExpanded = await next.count() === 1 && await centerReceivesClick();
+      let nextOperableExpanded = false;
+      if (nextInsideExpanded && nextUnobstructedExpanded && await next.isEnabled()) {
+        await next.click();
+        await expect(pane.getByTestId("page-changes-count")).toContainText("(at 1)");
+        nextOperableExpanded = true;
+      }
+      await area.getByRole("button", { name: /^Collapse$/ }).click();
+      await expect(area).toHaveAttribute("data-expanded", "false");
+      const sameFrame = await iframe.evaluate((current, original) => current === original, originalFrame);
+      const sameDocument = await iframe.getAttribute("data-dp-doc") === originalDoc;
+      await expect(composer.getByText(question, { exact: true }).and(page.locator(":not(textarea)"))).toBeVisible();
+      await expect(composer.getByText(answer, { exact: true })).toBeVisible();
+      expect(sameFrame && sameDocument).toBe(true);
+      await fs.mkdir(path.dirname(proofPath), { recursive: true });
+      await fs.writeFile(proofPath, JSON.stringify({ viewport: proofViewport, nextUnobstructedBefore, nextInsideExpanded,
+        nextUnobstructedExpanded, nextOperableExpanded, sameFrame, sameDocument, threadPreserved: true }, null, 2));
+    }
   } finally {
     await context.close();
     const info = readDaemonInfo(project);

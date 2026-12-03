@@ -172,8 +172,10 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
           export HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" XDG_CONFIG_HOME="$root/config"
           export LANDING_CAPTURE_PNG="$root/out/html-review.png"
+          export EXPANDED_REVIEW_PROOF="$root/out/expanded-review-proof.json"
           pnpm --filter @deeppairing/mcp-server test:e2e capture-landing-page.e2e.ts
           test -s "$LANDING_CAPTURE_PNG"
+          test -s "$EXPANDED_REVIEW_PROOF"
           { echo "Product $PRODUCT_SHA"; echo "Fixture $(git -C validation rev-parse HEAD)"; sha256sum "$LANDING_CAPTURE_PNG"; } > "$root/out/provenance.txt"
       - uses: actions/upload-artifact@v4
         with:
@@ -181,5 +183,6 @@ jobs:
           path: |
             ${{ runner.temp }}/dp-html-rollout-770/out/html-review.png
             ${{ runner.temp }}/dp-html-rollout-770/out/provenance.txt
+            ${{ runner.temp }}/dp-html-rollout-770/out/expanded-review-proof.json
           if-no-files-found: error
           retention-days: 14
