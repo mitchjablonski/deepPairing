@@ -92,7 +92,7 @@ if (mode === "before") {
     ["sandbox-helper", "usr/share/code/chrome-sandbox"], ["app-manifest", "usr/share/code/resources/app/package.json"]
   ];
   // This verifier and the later desktop launcher use the same non-root job
-  // account. Root-group write on the root-owned CLI cannot grant that account
+  // account. Root-group write on the root-owned CLI or manifest cannot grant that account
   // write access when its real/effective/supplementary groups all exclude 0.
   // Missing POSIX credential APIs keep the original stricter mode predicate.
   const outsideRootGroup = ["getuid", "geteuid", "getgid", "getegid", "getgroups"]
@@ -108,7 +108,8 @@ if (mode === "before") {
     const info = memberRead(alias, "installed", () => fs.lstatSync(installed));
     if (!info.isFile() || info.isSymbolicLink()) memberFailure(alias, "regular-file-type", "installed", relative, info);
     if (info.uid !== 0 || info.gid !== 0) memberFailure(alias, "filesystem-owner", "installed", relative, info);
-    const forbiddenWriteBits = alias === "code-cli" && outsideRootGroup ? 0o002 : 0o022;
+    const isCliOrManifest = alias === "code-cli" || alias === "app-manifest";
+    const forbiddenWriteBits = isCliOrManifest && outsideRootGroup ? 0o002 : 0o022;
     if ((info.mode & forbiddenWriteBits) !== 0) memberFailure(alias, "filesystem-mode", "installed", relative, info);
     const installedHash = memberRead(alias, "installed", () => hash(installed));
     const originalHash = memberRead(alias, "archive-payload", () => hash(original));

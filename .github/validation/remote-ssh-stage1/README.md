@@ -347,3 +347,10 @@ helper and desktop binary checks. The verifier now accepts write access by the
 root group on that root-owned CLI only if the job account is outside the root
 group. World-write rejection, package ownership, exact bytes, and the desktop
 binary and helper checks still apply.
+
+## Attempt 7 result
+
+Hosted run 47027748447 passed CLI verification and hit the same mode check on
+the root-owned application manifest. The same root-group rule now applies to
+that data file. The package, desktop binary, sandbox helper, and world-write
+checks remain strict.
