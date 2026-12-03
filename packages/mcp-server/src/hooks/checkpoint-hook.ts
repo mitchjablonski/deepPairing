@@ -92,10 +92,10 @@ const NAG =
   "this once per file until a review covers it. (Lockfiles and generated paths " +
   "are auto-skipped.)\n";
 
-/** #784 — the once-per-file reminder marker, beside the receipts. */
+/** #784 — the once-per-file reminder marker (its own dir: the receipts dir stays receipt-only). */
 function reminderPath(dpDir: string, sessionId: string, absolutePath: string): string {
   const key = crypto.createHash("sha256").update(absolutePath).digest("hex");
-  return path.join(dpDir, "sessions", sessionId, "code-checkpoints", "reminded", key);
+  return path.join(dpDir, "sessions", sessionId, "checkpoint-reminders", key);
 }
 
 type CheckpointEvent = {

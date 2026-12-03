@@ -879,7 +879,7 @@ export class FileStore implements IStore {
       // hook's once-per-file reminder, so the next unreviewed edit reminds again
       // even after this receipt expires unclaimed (review-after-edit flow).
       try {
-        fs.unlinkSync(path.join(path.dirname(this.codeCheckpointPath(filePath)), "reminded",
+        fs.unlinkSync(path.join(this.basePath, "sessions", this.sessionId, "checkpoint-reminders",
           crypto.createHash("sha256").update(filePath).digest("hex")));
       } catch { /* no reminder pending */ }
     }
