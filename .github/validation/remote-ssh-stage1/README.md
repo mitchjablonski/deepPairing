@@ -1,5 +1,43 @@
 # Remote SSH connection qualification packet (#767)
 
+## Member-level DEB diagnostic offset (three-file delta)
+
+Exact baseline: `6be1a73a`. Hosted run
+[47026193898](https://github.com/mitchjablonski/deepPairing/actions/runs/47026193898)
+passed apt, pinned package identity/manifest/checksum and unchanged apt sources.
+It failed package-installed-payload-mismatch after the separate helper permission
+check. Therefore that run already passed the installer-owned helper's regular
+file/root ownership/4755 predicate; later unrecorded helper milestones do not
+undo that evidence.
+
+Only verify-package.mjs, package-status.mjs and this README differ from baseline.
+Copy those three files into the existing reviewed packet for the offset.
+No workflows, installation behavior, integrity predicates or policy are changed.
+
+The formerly combined predicate is now split into identical sequential checks:
+regular-file type, filesystem owner, filesystem mode, and payload bytes.
+Each failure records only a hardcoded member alias: code-executable, code-cli,
+sandbox-helper or app-manifest. packageMemberCheck distinguishes
+regular-file-type, filesystem-owner, filesystem-mode, byte-mismatch,
+read-failure, or package-owner. packageMemberSide identifies installed,
+archive-payload, both, or package-database. A failed stat/read/database operation
+is caught and classified as read-failure without serializing the exception.
+
+On a predicate failure only, a bounded 20-second/16-MiB private dpkg-deb contents
+inspection compares the exact checksum-verified archive metadata for that member.
+The primary alias/check is persisted before this optional inspection, so an
+unavailable or timed-out listing cannot hide the primary explanation.
+Only booleans are published: archive metadata available, archive regular file,
+archive root-owned, and whether its type/mode/owner match the installed member.
+No archive entry, name, owner, mode, hash, size or log text is published.
+False with metadata unavailable means unobserved, not a proven mismatch.
+
+Successful verification clears member diagnostics. Existing sanitization carries
+the allowlisted additions through both package-only and later GUI results.
+No check has been relaxed; shipped metadata is diagnostic evidence only.
+This offset is unexecuted. It aims to produce one deterministic failed predicate
+and member before any proposed correction.
+
 ## Attempt 5: DEB-only diagnostic offset
 
 Exact baseline: `14902e57`. Hosted run

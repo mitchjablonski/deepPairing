@@ -14,12 +14,28 @@ export const packageMetrics = ["packageAdmissionPassed", "packageDownloadComplet
   "packageChecksumVerified", "packageManifestVerified", "packagePayloadExtracted",
   "packageAptCompleted", "packageSourcesUnchanged", "packageIdentityVerified",
   "packagePayloadVerified", "packagedSandboxVerified", "packageOriginVerified"];
+const members = new Set(["none", "code-executable", "code-cli", "sandbox-helper", "app-manifest"]);
+const memberChecks = new Set(["none", "regular-file-type", "filesystem-owner", "filesystem-mode", "byte-mismatch", "read-failure", "package-owner"]);
+const memberSides = new Set(["none", "installed", "archive-payload", "both", "package-database"]);
+const archiveMetrics = ["packageArchiveMetadataAvailable", "packageArchiveRegularFile",
+  "packageArchiveRootOwned", "packageArchiveSameType", "packageArchiveSameMode", "packageArchiveSameOwner"];
 export function sanitizePackageStatus(raw) {
   return {
     packageSubstage: packageStages.has(raw?.packageSubstage) ? raw.packageSubstage : "not-started",
     packageReason: packageReasons.has(raw?.packageReason) ? raw.packageReason : raw == null ? "none" : "package-operation-failed",
+    packageMember: members.has(raw?.packageMember) ? raw.packageMember : "none",
+    packageMemberCheck: memberChecks.has(raw?.packageMemberCheck) ? raw.packageMemberCheck : "none",
+    packageMemberSide: memberSides.has(raw?.packageMemberSide) ? raw.packageMemberSide : "none",
+    ...Object.fromEntries(archiveMetrics.map(key => [key, raw?.[key] === true])),
     ...Object.fromEntries(packageMetrics.map(key => [key, raw?.[key] === true]))
   };
+}
+export function markPackageMember(root, member, check, side, archive = {}) {
+  if (!members.has(member) || !memberChecks.has(check) || !memberSides.has(side)) throw new Error("invalid member marker");
+  fs.writeFileSync(path.join(root, "package-diagnostics.json"), JSON.stringify({
+    ...readPackageStatus(root), packageMember: member, packageMemberCheck: check, packageMemberSide: side,
+    ...Object.fromEntries(archiveMetrics.map(key => [key, archive[key] === true]))
+  }));
 }
 export function readPackageStatus(root) {
   try { return sanitizePackageStatus(JSON.parse(fs.readFileSync(path.join(root, "package-diagnostics.json"), "utf8"))); }
