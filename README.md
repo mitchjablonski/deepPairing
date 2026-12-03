@@ -2,9 +2,9 @@
 
 deepPairing puts the consequential choices a coding agent makes in front of a human before the agent implements them. The agent presents what it found, the options it weighed and its plan in a local review UI called the Companion. Review the evidence, comment inline, choose an option, or approve or reject a proposal.
 
-![A pending autosave rollout decision in the deepPairing Companion. Both options show their trade-offs and a Select button. Pilot first is marked Recommended.](docs/assets/decision-review.png)
+![An HTML autosave rollout plan in the Companion. The revised recovery check is highlighted beside the reviewer's question about when to pause expansion and the agent's reply.](docs/assets/html-review.png)
 
-*Synthetic decision captured in the Companion from a source build of main.*
+*Synthetic plan captured in the Companion from a source build of main.*
 
 No account and no telemetry. Review data stays on your machine until you export a page or post a PR review yourself.
 
@@ -45,11 +45,13 @@ Requirements for each path are in the sections below and in [INSTALL.md](INSTALL
 5. **The agent answers and revises.** The agent can reply under your comment and present a revision.
 6. **The run ends with a debrief** of what changed and what still needs your eyes.
 
+[See a structured decision with two selectable options.](docs/assets/decision-review.png)
+
 ### HTML page review
 
-The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as a visual plan or prototype. The document preview runs in an isolated frame. The Companion handles comments and review controls around it.
+The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML and CSS in a sandboxed frame with network access blocked. Agent scripts run when you choose **Run** and stay inside the frame. Comments, revision controls, and review decisions stay in the Companion around it.
 
-See the anchored question, agent reply, and revision highlight in the [synthetic HTML review example](docs/assets/html-review.png). The example uses a source build of main. Standalone CLI reply and revision commands are available on main.
+The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply and revision commands are available on main.
 
 ## Good fit
 
