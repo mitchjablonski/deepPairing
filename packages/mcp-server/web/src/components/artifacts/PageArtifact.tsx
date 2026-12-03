@@ -1352,6 +1352,33 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           )}
         </div>
       )}
+      {/* #714 gap 13 — the review area (toolbar, issues, asks, outline, frame,
+          review column) can expand to fill the window. Same DOM nodes either
+          way: the iframe never remounts (its Run state and scroll survive). */}
+      <div
+        className={expanded ? "fixed inset-0 z-40 overflow-y-auto overflow-x-hidden bg-surface-primary p-2 sm:p-3 space-y-3" : "space-y-3"}
+        role={expanded ? "region" : undefined}
+        aria-label={expanded ? `${artifact.title || "Page"} — expanded review` : undefined}
+        data-testid="page-review-area"
+        data-expanded={expanded ? "true" : "false"}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || e.defaultPrevented) return;
+          // #727 — Escape leaves pick mode first.
+          if (pick) {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelPick();
+            return;
+          }
+          if (!expanded) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setExpanded(false);
+        }}
+      >
+      {/* #774 — revision context (reason, comparison, highlight navigation) and
+          the watched-save refusal live INSIDE the review area, so Expand keeps
+          them in view. Rendered once; same nodes in both layouts. */}
       {(reviseReason || fileWatch.recorded || baseEntry) && (
         <div
           className="px-3 py-2 rounded-lg border border-accent-violet/30 bg-accent-violet/5 space-y-1.5"
@@ -1473,30 +1500,6 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             : <> could not be recorded: {fileWatch.refused.message}. You are still looking at v{artifact.version}.</>}
         </div>
       )}
-      {/* #714 gap 13 — the review area (toolbar, issues, asks, outline, frame,
-          review column) can expand to fill the window. Same DOM nodes either
-          way: the iframe never remounts (its Run state and scroll survive). */}
-      <div
-        className={expanded ? "fixed inset-0 z-40 overflow-y-auto overflow-x-hidden bg-surface-primary p-2 sm:p-3 space-y-3" : "space-y-3"}
-        role={expanded ? "region" : undefined}
-        aria-label={expanded ? `${artifact.title || "Page"} — expanded review` : undefined}
-        data-testid="page-review-area"
-        data-expanded={expanded ? "true" : "false"}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || e.defaultPrevented) return;
-          // #727 — Escape leaves pick mode first.
-          if (pick) {
-            e.preventDefault();
-            e.stopPropagation();
-            cancelPick();
-            return;
-          }
-          if (!expanded) return;
-          e.preventDefault();
-          e.stopPropagation();
-          setExpanded(false);
-        }}
-      >
       <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-view-bar">
         <button
           type="button"

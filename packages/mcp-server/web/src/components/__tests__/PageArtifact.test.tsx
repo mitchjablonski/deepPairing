@@ -595,6 +595,23 @@ describe("PageArtifact — file watch (#680 slice 3)", () => {
     expect(note).toHaveTextContent(/too expensive/);
     expect(note).toHaveTextContent(/still looking at v1/);
   });
+
+  it("#774: a refused save stays visible inside the expanded region", async () => {
+    const refused: Artifact = {
+      ...pageArtifact,
+      id: "art_page_refused_exp",
+      fileWatch: {
+        refused: { at: new Date().toISOString(), sourcePath: "docs/cache.html", cause: "gate", message: "rejected approach", digest: "d" },
+      },
+    };
+    useArtifactStore.getState().addArtifact(refused);
+    render(<PageArtifact artifact={refused} />);
+    await userEvent.click(screen.getByTestId("page-expand-toggle"));
+    const area = screen.getByTestId("page-review-area");
+    expect(area).toHaveAttribute("data-expanded", "true");
+    expect(screen.getAllByTestId("page-file-refused")).toHaveLength(1);
+    expect(within(area).getByTestId("page-file-refused")).toHaveTextContent(/still looking at v1/);
+  });
 });
 
 // --- #680 slice 4: "Rule this out" on the selected spot -------------------------
@@ -840,6 +857,34 @@ describe("PageArtifact — what changed since the previous version (#714 gap 2)"
     // Honest counting: highlights, split into detected changes and author hints.
     expect(screen.getByTestId("page-changes-count")).toHaveTextContent("5 highlights");
     expect(screen.getByTestId("page-changes-breakdown")).toHaveTextContent("(4 changes · 1 author hint)");
+  });
+
+  it("#774: Expand keeps the reason, comparison and highlight navigation inside the expanded region", async () => {
+    render(<PageArtifact artifact={v2} />);
+    await screen.findByTestId("page-changes-count");
+    const before = frame();
+    const win = fakeFrameWindow();
+    fromFrame(win, { dp: "ready" });
+    fromFrame(win, { dp: "changes-status", found: [true, true, true, true, true] });
+    await userEvent.click(screen.getByTestId("page-expand-toggle"));
+    const area = screen.getByTestId("page-review-area");
+    expect(area).toHaveAttribute("data-expanded", "true");
+    // Rendered once, and inside the fixed region.
+    expect(screen.getAllByTestId("page-version-changes")).toHaveLength(1);
+    expect(within(area).getByTestId("page-revise-reason")).toHaveTextContent("Why v2:");
+    expect(within(area).getByTestId("page-changes-toggle")).toBeInTheDocument();
+    const next = within(area).getByRole("button", { name: "Next highlight" });
+    await userEvent.click(next);
+    expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-change", index: 0 }, "*");
+    next.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-change", index: 1 }, "*");
+    // Collapse: same frame, same comparison state.
+    await userEvent.keyboard("{Escape}");
+    expect(area).toHaveAttribute("data-expanded", "false");
+    expect(frame()).toBe(before);
+    expect(screen.getByTestId("page-changes-toggle")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByTestId("page-version-changes")).toHaveLength(1);
   });
 
   it("v1: no toggle, no changes panel", () => {
