@@ -499,7 +499,7 @@ describe("PageArtifact — pointing toggle and shortcut (#714)", () => {
     const hint = screen.getByTestId("page-pointing-hint");
     expect(hint.id).not.toBe("");
     expect(toggle).toHaveAttribute("aria-describedby", hint.id);
-    expect(hint).toHaveTextContent(/links and controls still work/i);
+    expect(hint).toHaveTextContent(/in-page links, summaries, radio\/checkbox tabs, and form fields still work/i);
     expect(hint).toHaveTextContent(/Alt\/Option-click to comment/i);
   });
 
@@ -2211,11 +2211,11 @@ describe("PageArtifact — keyboard, touch, polish and resolve (#714 gaps 9+13)"
     const win = fakeFrameWindow();
     const toggle = screen.getByTestId("page-kbd-toggle");
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(toggle).toHaveAccessibleName(/Keyboard commenting: off/);
+    expect(toggle).toHaveAccessibleName("Keyboard commenting: off");
     expect(toggle).toHaveAttribute("aria-keyshortcuts", "C");
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-pressed", "true");
-    expect(toggle).toHaveAccessibleName(/Keyboard commenting: on/);
+    expect(toggle).toHaveAccessibleName("Keyboard commenting: on");
     expect(lastMode(win)).toMatchObject({ annotate: true, kbd: true });
     expect(live()).toMatch(/Keyboard commenting on/);
     // Pointing off also ends comment mode.

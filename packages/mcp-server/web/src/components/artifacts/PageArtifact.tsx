@@ -1556,11 +1556,11 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             data-testid="page-kbd-toggle"
           >
             {kbdOn ? "Keyboard commenting: on" : "Keyboard commenting: off"}
-            <kbd className="ml-1 font-mono text-[9px] text-text-muted">C</kbd>
+            <kbd aria-hidden="true" className="ml-1 font-mono text-[9px] text-text-muted">C</kbd>
           </button>
           <span id={hintId} data-testid="page-pointing-hint">
             {annotate
-              ? "Click or select text to comment. Links and controls still work. Use Alt/Option-click to comment on one."
+              ? "Click a spot or select text to comment. In-page links, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one."
               : "Pointing is off: clicks go to the page. Turn it on to comment on a spot."}
             {kbdOn && " Keyboard commenting: arrow keys or Tab move between blocks, Enter comments, Escape leaves."}
             {running && ` Scripts are running: to switch pointing, use this toggle or press ${pointingShortcutLabel()} outside the page.`}
