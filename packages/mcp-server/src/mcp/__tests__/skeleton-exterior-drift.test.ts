@@ -10,6 +10,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FileStore } from "../../store/file-store.js";
 import { setupServerTest, makeCallTool } from "./server-test-harness.js";
+import { skeletonDriftForExport } from "../../export/skeleton-export-drift.js";
+import { writeSkeletonScope } from "../../skeleton-scope.js";
 
 const ctx = setupServerTest();
 const callTool = makeCallTool(ctx);
@@ -193,5 +195,39 @@ describe("exterior drift — export_session pr-description", () => {
     const md = await prBody();
     expect(md).toContain("_(not approved");
     expect(md).toContain("Exterior drift since approval: not checked: the plan is not approved");
+  });
+});
+
+// #686 P3a review — the daemon route (GET /api/export) serves every worktree
+// from the main checkout, so it never guesses the tree: only a scope file that
+// names the plan's working tree yields a real drift result.
+describe("exterior drift — route-style export (workspace not known)", () => {
+  let mainCheckout: string;
+  beforeEach(() => {
+    // The main checkout holds no a.ts: a wrong guess would read as "deleted".
+    mainCheckout = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dp-skeldrift-main-")));
+  });
+  afterEach(() => fs.rmSync(mainCheckout, { recursive: true, force: true }));
+
+  it("no scope file: not checked, never a diff against the main checkout", async () => {
+    const id = await presentPlan();
+    const drift = skeletonDriftForExport(store.getArtifacts(), { projectRoot: mainCheckout, workspaceKnown: false });
+    expect(drift[id]).toEqual({ unchecked: expect.stringContaining("export_session") });
+  });
+
+  it("a scope file naming the working tree gives a real result", async () => {
+    const id = await presentPlan();
+    writeSkeletonScope(mainCheckout, { artifactId: id, activeSkelIds: ["1"], updatedAt: new Date().toISOString(), workspaceRoot: root });
+    expect(skeletonDriftForExport(store.getArtifacts(), { projectRoot: mainCheckout, workspaceKnown: false })[id])
+      .toEqual({ changed: [], deleted: [], notChecked: [] });
+    write(`${SRC}export const extra = 1;\n`);
+    const drift = skeletonDriftForExport(store.getArtifacts(), { projectRoot: mainCheckout, workspaceKnown: false })[id];
+    expect(drift && "changed" in drift ? drift.changed.map((c) => c.file) : drift).toEqual(["a.ts"]);
+  });
+
+  it("export_session (workspace known) still checks its own tree without a scope file", async () => {
+    await presentPlan();
+    const md = (await callTool("export_session", { format: "pr-description" })).text;
+    expect(md).toContain("Exterior drift since approval: none");
   });
 });

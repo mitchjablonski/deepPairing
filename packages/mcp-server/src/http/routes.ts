@@ -1731,9 +1731,12 @@ export function createHttpRoutes(
     const format = (c.req.query("format") ?? "full") as "full" | "pr-description" | "pr-comments" | "adr" | "replay" | "learnings";
     const state = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
     // #686 P3a — exterior drift for approved skeleton plans in the PR body.
-    // Without a projectRoot (test fixtures) it reads as "not checked".
+    // The daemon serves every worktree of the project from the main checkout,
+    // so it doesn't know which tree a plan was filled in: it reports drift only
+    // when the plan's scope file names that tree (workspaceKnown: false), and
+    // "not checked" otherwise. Without a projectRoot (test fixtures) likewise.
     const skeletonDrift = format === "pr-description" && projectRoot
-      ? skeletonDriftForExport(state.artifacts, { projectRoot, workspaceRoot: projectRoot })
+      ? skeletonDriftForExport(state.artifacts, { projectRoot, workspaceKnown: false })
       : undefined;
     const markdown = formatSessionMarkdown(state, format, { skeletonDrift });
     return c.text(markdown, 200, { "Content-Type": "text/markdown; charset=utf-8" });

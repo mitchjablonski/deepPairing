@@ -112,6 +112,9 @@ export async function handleExportSession(ctx: ToolContext, args: Record<string,
       skeletonDrift = skeletonDriftForExport(Array.isArray(state.artifacts) ? state.artifacts : [], {
         projectRoot: roots.projectRoot,
         workspaceRoot: roots.worktree?.workspaceRoot ?? roots.projectRoot,
+        // This runs in the agent's own process: resolveProjectRoot names its
+        // real working tree (a linked worktree's own dir included).
+        workspaceKnown: true,
       });
     } catch {
       skeletonDrift = undefined;

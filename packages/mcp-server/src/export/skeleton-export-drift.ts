@@ -25,11 +25,16 @@ export function isSkeletonPlanContent(content: unknown): boolean {
  * map if the artifact list itself is unusable.
  *
  * `projectRoot` locates the plan's scope file (which records the worktree the
- * plan is filled in); `workspaceRoot` is the fallback tree to read from.
+ * plan is filled in). The scope file is deleted between steps and after the
+ * last one — exactly when a PR body is exported — so the caller's own tree is
+ * the fallback, but ONLY when the caller knows it is the agent's real working
+ * tree (`workspaceKnown`). The daemon serves every worktree of a project from
+ * the main checkout, so it must not guess: diffing a worktree's plan against
+ * the main checkout would report false drift, which is worse than "not checked".
  */
 export function skeletonDriftForExport(
   artifacts: readonly Artifact[],
-  roots: { projectRoot?: string; workspaceRoot?: string },
+  roots: { projectRoot?: string; workspaceRoot?: string; workspaceKnown: boolean },
 ): Record<string, SkeletonExportDrift> {
   const out: Record<string, SkeletonExportDrift> = {};
   try {
@@ -51,9 +56,13 @@ export function skeletonDriftForExport(
           continue;
         }
         const scope = roots.projectRoot ? readSkeletonScopeFile(roots.projectRoot, plan.id) : null;
-        const root = scope?.workspaceRoot || roots.workspaceRoot || roots.projectRoot;
+        const root = scope?.workspaceRoot || (roots.workspaceKnown ? roots.workspaceRoot || roots.projectRoot : undefined);
         if (!root) {
-          out[plan.id] = { unchecked: "project root unknown" };
+          out[plan.id] = {
+            unchecked: roots.workspaceKnown
+              ? "project root unknown"
+              : "drift is checked from the agent's working tree (export_session), not from the companion UI",
+          };
           continue;
         }
         out[plan.id] = checkSkeletonExteriorDrift(plan.content, { root });
