@@ -127,10 +127,14 @@ const RENDER_ISSUES_REPORT_MAX_WAIT_MS = 5000;
 const PAGE_ANNOTATION: FrameAnnotation = { script: ANNOTATOR_SCRIPT, scriptFor: annotatorScript, sanitize: sanitizePageHtml, prepare: PAGE_MERMAID_PREPARE };
 const NO_MARKS: ChangeLocator[] = [];
 
-/** #714 — the pointing toggle's shortcut, as shown on this platform. */
-function pointingShortcutLabel(): string {
+/** Use the same platform modifier for pointing and comment submission hints. */
+function usesCommandModifier(): boolean {
   const platform = typeof navigator !== "undefined" ? navigator.platform || "" : "";
-  return /Mac|iPhone|iPad|iPod/.test(platform) ? "⌘I" : "Ctrl+I";
+  return /Mac|iPhone|iPad|iPod/.test(platform);
+}
+
+function pointingShortcutLabel(): string {
+  return usesCommandModifier() ? "⌘I" : "Ctrl+I";
 }
 
 /** #714 gap 9 — a single-key page-review shortcut (C, ], [) is honoured in
@@ -146,7 +150,7 @@ export function pageKeyTargetOk(e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "
 
 /** #714 gap 13 — what the live region says for a keyboard-cursor move. */
 export function kbdCursorAnnouncement(c: PageKbdCursor): string {
-  if (c.index < 0 || c.total === 0) return "Comment mode: this page has no blocks to comment on. Press Escape to leave.";
+  if (c.index < 0 || c.total === 0) return "Keyboard commenting: this page has no blocks to comment on. Press Escape to leave.";
   const text = c.text.trim();
   const pins = c.pins.length
     ? ` Has ${c.pins.length === 1 ? "comment" : "comments"} ${c.pins.map((p) => p + 1).join(", ")}.`
@@ -558,7 +562,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         if (!kbdOnRef.current) return;
         kbdOnRef.current = false;
         setKbd(false);
-        announce("Comment mode off.");
+        announce("Keyboard commenting off.");
         return;
       }
       // The keyboard cursor moved: announced in the live region. Display-only,
@@ -835,8 +839,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     }
     announce(
       next
-        ? "Comment mode on. Arrow keys or Tab move between blocks, Enter comments, Escape leaves."
-        : "Comment mode off.",
+        ? "Keyboard commenting on. Arrow keys or Tab move between blocks, Enter comments, Escape leaves."
+        : "Keyboard commenting off.",
     );
   }, [readOnly, running, kbd, annotate, announce]);
   useEffect(() => {
@@ -969,7 +973,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       setAnnotate(true);
       setHighlightId(commentId);
       announce(
-        `Re-anchoring comment ${n}. Click or select its new spot in the page, use comment mode, or pick a section in the outline. Escape cancels.`,
+        `Re-anchoring comment ${n}. Click or select its new spot in the page, use keyboard commenting, or pick a section in the outline. Escape cancels.`,
       );
     },
     [canMove, offlineReason, announce],
@@ -1281,7 +1285,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           target={{ htmlAnchor: draft }}
           roomy
           focusOnOpen={explicitOpen}
-          placeholder="Comment on this spot… (⌘⏎ to send, Esc to return to the page)"
+          placeholder={`Comment on this spot… (${usesCommandModifier() ? "Command" : "Ctrl"}+Enter to send, Esc to return to the page)`}
           textareaLabel="Comment on the selected spot"
           secondarySubmitLabel="Ask"
           secondarySubmitTitle="Post as a question about this spot — the agent owes you an answer"
@@ -1352,6 +1356,33 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           )}
         </div>
       )}
+      {/* #714 gap 13 — the review area (toolbar, issues, asks, outline, frame,
+          review column) can expand to fill the window. Same DOM nodes either
+          way: the iframe never remounts (its Run state and scroll survive). */}
+      <div
+        className={expanded ? "fixed inset-0 z-40 overflow-y-auto overflow-x-hidden bg-surface-primary p-2 sm:p-3 space-y-3" : "space-y-3"}
+        role={expanded ? "region" : undefined}
+        aria-label={expanded ? `${artifact.title || "Page"} — expanded review` : undefined}
+        data-testid="page-review-area"
+        data-expanded={expanded ? "true" : "false"}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || e.defaultPrevented) return;
+          // #727 — Escape leaves pick mode first.
+          if (pick) {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelPick();
+            return;
+          }
+          if (!expanded) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setExpanded(false);
+        }}
+      >
+      {/* #774 — revision context (reason, comparison, highlight navigation) and
+          the watched-save refusal live INSIDE the review area, so Expand keeps
+          them in view. Rendered once; same nodes in both layouts. */}
       {(reviseReason || fileWatch.recorded || baseEntry) && (
         <div
           className="px-3 py-2 rounded-lg border border-accent-violet/30 bg-accent-violet/5 space-y-1.5"
@@ -1473,30 +1504,6 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             : <> could not be recorded: {fileWatch.refused.message}. You are still looking at v{artifact.version}.</>}
         </div>
       )}
-      {/* #714 gap 13 — the review area (toolbar, issues, asks, outline, frame,
-          review column) can expand to fill the window. Same DOM nodes either
-          way: the iframe never remounts (its Run state and scroll survive). */}
-      <div
-        className={expanded ? "fixed inset-0 z-40 overflow-y-auto overflow-x-hidden bg-surface-primary p-2 sm:p-3 space-y-3" : "space-y-3"}
-        role={expanded ? "region" : undefined}
-        aria-label={expanded ? `${artifact.title || "Page"} — expanded review` : undefined}
-        data-testid="page-review-area"
-        data-expanded={expanded ? "true" : "false"}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || e.defaultPrevented) return;
-          // #727 — Escape leaves pick mode first.
-          if (pick) {
-            e.preventDefault();
-            e.stopPropagation();
-            cancelPick();
-            return;
-          }
-          if (!expanded) return;
-          e.preventDefault();
-          e.stopPropagation();
-          setExpanded(false);
-        }}
-      >
       <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-view-bar">
         <button
           type="button"
@@ -1542,20 +1549,20 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             aria-keyshortcuts="C"
             title={
               running
-                ? "Comment mode isn't available once the page's scripts run. Click or select text to comment."
+                ? "Keyboard commenting isn't available once the page's scripts run. Click or select text to comment."
                 : "Comment without a mouse: arrow keys or Tab move between blocks in the page, Enter comments on one, Escape leaves (C)"
             }
             className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed"
             data-testid="page-kbd-toggle"
           >
-            {kbdOn ? "Comment mode: on" : "Comment mode: off"}
-            <kbd className="ml-1 font-mono text-[9px] text-text-muted">C</kbd>
+            {kbdOn ? "Keyboard commenting: on" : "Keyboard commenting: off"}
+            <kbd aria-hidden="true" className="ml-1 font-mono text-[9px] text-text-muted">C</kbd>
           </button>
           <span id={hintId} data-testid="page-pointing-hint">
             {annotate
-              ? "Click anything on the page, or select text, to comment on that spot. In-page links, summaries, radio/checkbox tabs and form fields still work — Alt/Option-click to comment on one."
+              ? "Click a spot or select text to comment. In-page links, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one."
               : "Pointing is off: clicks go to the page. Turn it on to comment on a spot."}
-            {kbdOn && " Comment mode: arrow keys or Tab move between blocks, Enter comments, Escape leaves."}
+            {kbdOn && " Keyboard commenting: arrow keys or Tab move between blocks, Enter comments, Escape leaves."}
             {running && ` Scripts are running: to switch pointing, use this toggle or press ${pointingShortcutLabel()} outside the page.`}
           </span>
         </div>

@@ -15,6 +15,7 @@ import type { Artifact, Comment } from "@deeppairing/shared";
 import { PAGE_RULE_OUT_MESSAGES } from "@deeppairing/shared";
 import { pageArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
 import { PageArtifact } from "../artifacts/PageArtifact";
+import { AnchorContext } from "../artifacts/PageReviewQueue";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useLedgerStore } from "../../stores/ledger";
@@ -46,6 +47,40 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const frame = () => document.querySelector("iframe");
+
+describe("HTML anchor context", () => {
+  it.each(["Selected text", ""])("shows an exact section locator only once (quote: %s)", (quote) => {
+    render(<AnchorContext anchor={{ kind: "element", locator: "#options", quote, section: { heading: "Options", id: "options" } }} />);
+    expect(screen.getByTestId("page-anchor-context").textContent?.match(/#options/g)).toHaveLength(1);
+    expect(screen.getByTestId("page-anchor-section")).toHaveTextContent("Options");
+  });
+
+  it("preserves a distinct nested-element locator and its section ID", () => {
+    render(<AnchorContext anchor={{ kind: "element", locator: "#options > p:nth-of-type(2)", quote: "Nested text", section: { heading: "Options", id: "options" } }} />);
+    expect(screen.getByTestId("page-anchor-section")).toHaveTextContent("#options");
+    expect(screen.getByText("#options > p:nth-of-type(2)")).toBeInTheDocument();
+  });
+});
+
+describe("HTML commenting shortcut hints", () => {
+  it.each([
+    ["Win32", "Ctrl+I", "Ctrl+Enter"],
+    ["MacIntel", "⌘I", "Command+Enter"],
+  ])("uses consistent modifiers on %s", (platform, pointing, send) => {
+    const platformSpy = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    try {
+      render(<PageArtifact artifact={pageArtifact} />);
+      expect(screen.getByRole("button", { name: /pointing: on/i })).toHaveTextContent(pointing);
+      const win = fakeFrameWindow();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(screen.getByLabelText("Comment on the selected spot")).toHaveAttribute(
+        "placeholder", `Comment on this spot… (${send} to send, Esc to return to the page)`,
+      );
+    } finally {
+      platformSpy.mockRestore();
+    }
+  });
+});
 
 describe("PageArtifact", () => {
   it("mounts the page in a sandboxed iframe at an opaque origin, before Run", () => {
@@ -270,7 +305,7 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
     expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
   });
 
-  it("submitting stores the comment with its htmlAnchor (and the page version)", async () => {
+  it.each(["Send", "Ctrl+Enter", "Command+Enter"])("%s stores the comment with its htmlAnchor (and the page version)", async (submit) => {
     const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       return {
@@ -295,7 +330,11 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
     fromFrame(win, { dp: "anchor", anchor: cellAnchor });
     const composer = screen.getByTestId("page-anchor-composer");
     await userEvent.type(within(composer).getByLabelText("Comment on the selected spot"), "60s is too stale");
-    await userEvent.click(within(composer).getByRole("button", { name: "Send" }));
+    if (submit === "Send") {
+      await userEvent.click(within(composer).getByRole("button", { name: "Send" }));
+    } else {
+      await userEvent.keyboard(submit === "Ctrl+Enter" ? "{Control>}{Enter}{/Control}" : "{Meta>}{Enter}{/Meta}");
+    }
 
     const post = fetchMock.mock.calls.find(([u, init]: any[]) => String(u).includes("/api/comments") && init?.method === "POST") as any;
     expect(post).toBeDefined();
@@ -460,7 +499,8 @@ describe("PageArtifact — pointing toggle and shortcut (#714)", () => {
     const hint = screen.getByTestId("page-pointing-hint");
     expect(hint.id).not.toBe("");
     expect(toggle).toHaveAttribute("aria-describedby", hint.id);
-    expect(hint).toHaveTextContent(/radio\/checkbox tabs/);
+    expect(hint).toHaveTextContent(/in-page links, summaries, radio\/checkbox tabs, and form fields still work/i);
+    expect(hint).toHaveTextContent(/Alt\/Option-click to comment/i);
   });
 
   it("REVIEW: after Run a focused frame's toggle-pointing is ignored (agent script shares the frame); button and shortcut still work", async () => {
@@ -594,6 +634,23 @@ describe("PageArtifact — file watch (#680 slice 3)", () => {
     expect(note).toHaveTextContent(/was not recorded/);
     expect(note).toHaveTextContent(/too expensive/);
     expect(note).toHaveTextContent(/still looking at v1/);
+  });
+
+  it("#774: a refused save stays visible inside the expanded region", async () => {
+    const refused: Artifact = {
+      ...pageArtifact,
+      id: "art_page_refused_exp",
+      fileWatch: {
+        refused: { at: new Date().toISOString(), sourcePath: "docs/cache.html", cause: "gate", message: "rejected approach", digest: "d" },
+      },
+    };
+    useArtifactStore.getState().addArtifact(refused);
+    render(<PageArtifact artifact={refused} />);
+    await userEvent.click(screen.getByTestId("page-expand-toggle"));
+    const area = screen.getByTestId("page-review-area");
+    expect(area).toHaveAttribute("data-expanded", "true");
+    expect(screen.getAllByTestId("page-file-refused")).toHaveLength(1);
+    expect(within(area).getByTestId("page-file-refused")).toHaveTextContent(/still looking at v1/);
   });
 });
 
@@ -840,6 +897,34 @@ describe("PageArtifact — what changed since the previous version (#714 gap 2)"
     // Honest counting: highlights, split into detected changes and author hints.
     expect(screen.getByTestId("page-changes-count")).toHaveTextContent("5 highlights");
     expect(screen.getByTestId("page-changes-breakdown")).toHaveTextContent("(4 changes · 1 author hint)");
+  });
+
+  it("#774: Expand keeps the reason, comparison and highlight navigation inside the expanded region", async () => {
+    render(<PageArtifact artifact={v2} />);
+    await screen.findByTestId("page-changes-count");
+    const before = frame();
+    const win = fakeFrameWindow();
+    fromFrame(win, { dp: "ready" });
+    fromFrame(win, { dp: "changes-status", found: [true, true, true, true, true] });
+    await userEvent.click(screen.getByTestId("page-expand-toggle"));
+    const area = screen.getByTestId("page-review-area");
+    expect(area).toHaveAttribute("data-expanded", "true");
+    // Rendered once, and inside the fixed region.
+    expect(screen.getAllByTestId("page-version-changes")).toHaveLength(1);
+    expect(within(area).getByTestId("page-revise-reason")).toHaveTextContent("Why v2:");
+    expect(within(area).getByTestId("page-changes-toggle")).toBeInTheDocument();
+    const next = within(area).getByRole("button", { name: "Next highlight" });
+    await userEvent.click(next);
+    expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-change", index: 0 }, "*");
+    next.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-change", index: 1 }, "*");
+    // Collapse: same frame, same comparison state.
+    await userEvent.keyboard("{Escape}");
+    expect(area).toHaveAttribute("data-expanded", "false");
+    expect(frame()).toBe(before);
+    expect(screen.getByTestId("page-changes-toggle")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByTestId("page-version-changes")).toHaveLength(1);
   });
 
   it("v1: no toggle, no changes panel", () => {
@@ -2126,10 +2211,13 @@ describe("PageArtifact — keyboard, touch, polish and resolve (#714 gaps 9+13)"
     const win = fakeFrameWindow();
     const toggle = screen.getByTestId("page-kbd-toggle");
     expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toHaveAccessibleName("Keyboard commenting: off");
+    expect(toggle).toHaveAttribute("aria-keyshortcuts", "C");
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveAccessibleName("Keyboard commenting: on");
     expect(lastMode(win)).toMatchObject({ annotate: true, kbd: true });
-    expect(live()).toMatch(/Comment mode on/);
+    expect(live()).toMatch(/Keyboard commenting on/);
     // Pointing off also ends comment mode.
     await userEvent.click(screen.getByRole("button", { name: /pointing: on/i }));
     expect(lastMode(win)).toMatchObject({ annotate: false, kbd: false });
@@ -2169,7 +2257,7 @@ describe("PageArtifact — keyboard, touch, polish and resolve (#714 gaps 9+13)"
     expect(screen.getByTestId("page-kbd-toggle")).toHaveAttribute("aria-pressed", "true");
     fromFrame(win, { dp: "kbd-off" });
     expect(screen.getByTestId("page-kbd-toggle")).toHaveAttribute("aria-pressed", "false");
-    expect(live()).toBe("Comment mode off.");
+    expect(live()).toBe("Keyboard commenting off.");
     await userEvent.click(screen.getByRole("button", { name: /run page scripts/i }));
     win = fakeFrameWindow();
     fromFrame(win, { dp: "key", key: "toggle-kbd" });
@@ -2194,7 +2282,7 @@ describe("PageArtifact — keyboard, touch, polish and resolve (#714 gaps 9+13)"
     const toggle = screen.getByTestId("page-shortcuts-toggle");
     await userEvent.click(toggle);
     const pop = screen.getByRole("dialog", { name: /page review keyboard shortcuts/i });
-    expect(within(pop).getByText(/comment on the block/i)).toBeInTheDocument();
+    expect(within(pop).getByText(/comment on the focused block/i)).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("page-shortcuts-popover")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(toggle);

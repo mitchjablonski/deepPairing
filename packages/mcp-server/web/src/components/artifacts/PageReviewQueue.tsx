@@ -30,6 +30,10 @@ export function AnchorContext({ anchor }: { anchor: HtmlAnchor }) {
   // #714 gap 10 — which part of the page the spot is in.
   const heading = typeof anchor.section?.heading === "string" ? anchor.section.heading.trim() : "";
   const sectionId = typeof anchor.section?.id === "string" ? anchor.section.id : "";
+  // Only an exact section selector repeats the location; nested selectors
+  // still identify a distinct spot within that section.
+  const locatorIsSection = !!sectionId && anchor.locator === `#${sectionId}`;
+  const showSectionId = !!sectionId && (!!quote || !locatorIsSection);
   return (
     <div className="space-y-0.5 text-2xs text-text-muted" data-testid="page-anchor-context">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -47,16 +51,16 @@ export function AnchorContext({ anchor }: { anchor: HtmlAnchor }) {
           {anchor.table.col && <>Column <span className="text-text-secondary">{anchor.table.col}</span></>}
         </div>
       )}
-      {(heading || sectionId) && (
+      {(heading || showSectionId) && (
         <div className="break-words" data-testid="page-anchor-section">
           In {heading && <span className="text-text-secondary">{heading}</span>}
-          {heading && sectionId && " "}
-          {sectionId && <code className="font-mono">#{sectionId}</code>}
+          {heading && showSectionId && " "}
+          {showSectionId && <code className="font-mono">#{sectionId}</code>}
         </div>
       )}
       {anchor.nodeId && <div>Node <code className="font-mono">{anchor.nodeId}</code></div>}
       {anchor.href && <div className="break-all">Link to <code className="font-mono">{anchor.href}</code></div>}
-      {quote && <div className="break-all">at <code className="font-mono">{anchor.locator}</code></div>}
+      {quote && !locatorIsSection && <div className="break-all">at <code className="font-mono">{anchor.locator}</code></div>}
     </div>
   );
 }
