@@ -23,6 +23,7 @@ const status = {
 };
 const markStage = value => {
   stage = value;
+  fs.writeFileSync(path.join(root, "milestones.json"), JSON.stringify(status));
   fs.writeFileSync(path.join(root, "failure-stage"), value);
 };
 function classify(error) {

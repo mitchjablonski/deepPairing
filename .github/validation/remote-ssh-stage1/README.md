@@ -1,5 +1,39 @@
 # Remote SSH connection qualification packet (#767)
 
+## Attempt 3: missing-verdict offset
+
+This directory starts from exact attempt-2 commit
+`becd732f54738ac59654aebea3946836376e1f76`.
+Hosted run [47023348148](https://github.com/mitchjablonski/deepPairing/actions/runs/47023348148)
+reported phase `electron-start` with the stale shell fallback reason
+`xorg-startup-failed` and default false metrics. The phase was written after
+the X wrapper, ldd and extension installation; it is not evidence that Xorg
+failed. Missing failure-proof means the orchestrator produced no final
+verdict, rather than the regular JavaScript catch path diagnosing Xorg.
+The original run, baseline commit and attempt-2 packet remain unchanged.
+
+Small offset:
+- Persist fixed milestone booleans at each phase transition, so an abrupt
+  orchestrator exit does not erase already-observed readiness.
+- Enable `DEBUG=pw:browser` only inside the isolated orchestration. The log
+  stays private and is deleted with the job directory. No logging is uploaded.
+- A small finalize.mjs reads the latest allowlisted phase, Xorg-ready marker,
+  saved booleans and at most 256 KiB of the private log tail when no verdict
+  exists. It selects only fixed sandbox/library/native-exit/watchdog/absent
+  verdict categories, never text, paths, URLs or matching substrings.
+- Publish orchestratorProcessResult from a finite allowlist
+  `exit-status-0` through `exit-status-255`, plus verdict-missing and observed
+  native-browser-exit booleans. These are the shell's exact status categories,
+  not a claim that status 137 proves OOM or any other particular cause.
+- The shell's last-resort fallback also honors the Xorg-ready marker and
+  cannot call a later missing verdict an Xorg startup failure.
+
+No recovery is attempted from ambiguous evidence. Sandbox restrictions remain
+unchanged; no --no-sandbox, AppArmor, sysctl or account/global configuration
+change is included. If the next fixed reason identifies sandbox refusal,
+review supported runner options with actual evidence before changing anything.
+DeepPairing activation/auth remain unqualified. This packet is unexecuted.
+
 ## Attempt 2 and preserved first-run evidence
 
 Baseline packet is exactly commit `8b668e8617bdb1eabc20871c3f0e8f1626ea6bb2`.

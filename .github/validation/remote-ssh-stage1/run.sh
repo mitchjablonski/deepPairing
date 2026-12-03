@@ -23,7 +23,12 @@ cleanup() {
     if [[ -f "$root/failure-proof.json" ]]; then
       cat "$root/failure-proof.json"
     else
-      printf '{"stage1Passed":false,"failureStage":"%s","failureReason":"%s","deepPairingQualified":false,"authQualified":false}\n' "$stage" "$reason"
+      xorgReady=false
+      if [[ -f "$root/xorg-ready" ]]; then
+        xorgReady=true
+        reason="orchestrator-verdict-missing"
+      fi
+      printf '{"stage1Passed":false,"failureStage":"%s","failureReason":"%s","xorgReady":%s,"deepPairingQualified":false,"authQualified":false}\n' "$stage" "$reason" "$xorgReady"
     fi
   fi
   if [[ -n "$container" ]]; then timeout 8 docker rm -f "$container" >/dev/null 2>&1 || true; fi
@@ -93,9 +98,11 @@ printf '%s' "$stage" > "$root/failure-stage"
 export STAGE1_ROOT="$root" STAGE1_PACKET="$packet"
 # Drop inherited account tokens/environment from the Electron orchestration.
 set +e
-timeout --signal=TERM --kill-after=10s 540s env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" STAGE1_ROOT="$root" STAGE1_PACKET="$packet" REMOTE_SSH_VERSION="$REMOTE_SSH_VERSION" xvfb-run -a -s '-screen 0 1280x800x24' bash "$packet/with-display.sh" >"$root/qualification.log" 2>&1
+timeout --signal=TERM --kill-after=10s 540s env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" STAGE1_ROOT="$root" STAGE1_PACKET="$packet" REMOTE_SSH_VERSION="$REMOTE_SSH_VERSION" DEBUG=pw:browser xvfb-run -a -s '-screen 0 1280x800x24' bash "$packet/with-display.sh" >"$root/qualification.log" 2>&1
 rc=$?
 set -e
+node "$packet/finalize.mjs" "$root" "$rc"
 if [[ "$rc" != 0 ]]; then exit "$rc"; fi
+test ! -f "$root/failure-proof.json"
 # qualify.mjs writes a whitelist-only result; no other files are published.
 cat "$root/public-proof.json"
