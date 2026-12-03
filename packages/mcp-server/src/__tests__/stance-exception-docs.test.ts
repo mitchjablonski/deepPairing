@@ -40,17 +40,20 @@ describe("#470 docs match the behaviour", () => {
     const readme = read("README.md");
     for (const limit of [
       "The check uses local word matching.",
+      "A rephrased proposal can get through and an unrelated one can be caught.",
       "Claude Code's default hook asks before a matching `Write`, `Edit` or `MultiEdit`.",
       "If the hook breaks, it lets the edit through.",
       "`bypassPermissions` skips the prompt and `dontAsk` refuses the call.",
       "`DEEPPAIRING_PREFLIGHT_MODE=strict-stop` denies a matching edit.",
       "These cooperative checks provide no security boundary.",
       "Standalone agents get stance checks when they present.",
+      "**Edit prompts are Claude Code only.**",
       "The stance check leaves `Bash` and notebook edits unchecked.",
       "A separate narrow Bash hook asks before a stance allowance command.",
       "writes to migrations, CI config, infrastructure and secret files (`.env`)",
       "SECURITY.md#hooks-what-the-plugin-runs-on-your-machine",
       "**Poor fit.**",
+      "Teams that need a policy engine or security enforcement.",
       "docs/features.md#your-taste-compounds",
     ]) expect(readme, limit).toContain(limit);
   });

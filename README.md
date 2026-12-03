@@ -6,7 +6,7 @@ deepPairing puts the consequential choices a coding agent makes in front of a hu
 
 *Synthetic plan captured in the Companion from a source build of main.*
 
-No account and no telemetry. Review data stays on your machine until you export a page or post a PR review yourself.
+No account and no telemetry. Review data stays on your machine until you share an exported page or post a PR review yourself.
 
 ## Get started
 
@@ -19,7 +19,7 @@ node deepPairing/claude-plugin/server/demo.mjs
 
 **Install the Claude Code plugin.** Run these inside Claude Code.
 
-```bash
+```text
 /plugin marketplace add https://github.com/mitchjablonski/deepPairing
 /plugin install deeppairing@deeppairing
 ```
@@ -49,7 +49,7 @@ Requirements for each path are in the sections below and in [INSTALL.md](INSTALL
 
 ### HTML page review
 
-The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML and CSS in a sandboxed frame with network access blocked. Agent scripts run when you choose **Run** and stay inside the frame. Comments, revision controls, and review decisions stay in the Companion around it.
+The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML and CSS in a sandboxed frame. Choose **Run** to start agent scripts inside the frame, where network access stays blocked. Comments, revision controls, and review decisions stay in the Companion around it.
 
 The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply and revision commands are available on main.
 
