@@ -4,6 +4,7 @@ import type { Comment } from "@deeppairing/shared";
 import { ArtifactSchema, CommentSchema, effectivePageAnchor } from "@deeppairing/shared";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { withFileLock } from "../store/file-lock.js";
+import { withSessionFlushLock } from "../store/session-records.js";
 import type { FileStore } from "../store/file-store.js";
 import type { ToolResult, BroadcastFn } from "../mcp/tools/types.js";
 import { formatProseStyleWarnings } from "../mcp/tool-helpers.js";
@@ -33,7 +34,8 @@ const replyId = (root: string, sessionId: string, operationId: string) => `cmt_$
 const save = (file: string, receipt: Receipt) => writeJsonAtomic(file, receipt, 2, { mode: 0o600 });
 
 function verify(root: string, sessionId: string, operationId: string, receipt: Receipt,
-  record: (file: string, key: string, id: string) => Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  record: (file: string, key: string, id: string) => Record<string, unknown> | undefined,
+  commentPosition: (id: string) => number | undefined): Record<string, unknown> | undefined {
   const reply = record("comments.json", "id", replyId(root, sessionId, operationId));
   if (!reply) {
     if (receipt.committed) throw new Error("Standalone reply is missing its durable answer.");
@@ -56,9 +58,14 @@ function verify(root: string, sessionId: string, operationId: string, receipt: R
     operationDigest(historicalAnchor) !== receipt.anchorDigest) throw new Error("Standalone reply's effective page proof changed.");
   const linked = typeof parent.answeredByCommentId === "string"
     ? record("comments.json", "id", parent.answeredByCommentId) : undefined;
+  // FileStore appends replies under the flush lock in the same atomic write
+  // that changes the parent link. Merges preserve existing disk positions.
+  // Wall-clock timestamps are display data and may move backwards.
+  const replyIndex = commentPosition(String(reply.id));
+  const linkedIndex = commentPosition(String(linked?.id));
   if (!linked || !CommentSchema.safeParse(linked).success || linked.author !== "agent" || linked.sessionId !== sessionId ||
     linked.parentCommentId !== parent.id || operationDigest(linked.target) !== operationDigest(parent.target) ||
-    typeof linked.createdAt !== "string" || typeof reply.createdAt !== "string" || linked.createdAt < reply.createdAt) {
+    replyIndex === undefined || linkedIndex === undefined || linkedIndex < replyIndex) {
     throw new Error("Standalone reply is missing its atomic answered link or a valid newer answer.");
   }
   // The atomic comments write committed reply + link + exact delivery together.
@@ -82,7 +89,7 @@ export function replayEndedStandaloneReply(root: string, sessionId: string, oper
   if (receipt.fingerprint !== operationDigest(input)) return standaloneOperationConflict("reply input");
   if (!receipt.committed) return null;
   const snapshot = readSnapshot();
-  const reply = verify(root, sessionId, operationId, receipt, snapshot.record);
+  const reply = verify(root, sessionId, operationId, receipt, snapshot.record, snapshot.commentPosition);
   const page = snapshot.artifact(receipt.artifactId);
   if (page?.type !== "page" || page.sessionId !== sessionId || !reply) throw new Error("Standalone reply page is missing.");
   return result(sessionId, operationId, receipt, reply, true);
@@ -105,8 +112,19 @@ export function replyStandaloneComment(root: string, store: FileStore, operation
     if (raw !== undefined) {
       const receipt = receiptSchema.parse(raw);
       if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("reply input");
-      const reply = verify(root, sessionId, operationId, receipt,
-        (name, key, id) => readSessionRecord(directory(root, sessionId), name, key, id));
+      const reply = withSessionFlushLock(path.join(directory(root, sessionId), ".flush.lock"), () => {
+        const comments = z.array(z.record(z.string(), z.unknown())).parse(
+          readRegularJsonFile(path.join(directory(root, sessionId), "comments.json")) ?? []);
+        const byId = new Map<string, { record: Record<string, unknown>; position: number }>();
+        for (const [position, comment] of comments.entries()) {
+          const id = z.string().min(1).parse(comment.id);
+          if (byId.has(id)) throw new Error("Standalone review history has conflicting records.");
+          byId.set(id, { record: comment, position });
+        }
+        return verify(root, sessionId, operationId, receipt, (name, key, id) => name === "comments.json"
+          ? byId.get(id)?.record
+          : readSessionRecord(directory(root, sessionId), name, key, id), (id) => byId.get(id)?.position);
+      });
       if (reply) {
         if (!receipt.committed) {
           save(file, { ...receipt, committed: true });
@@ -139,7 +157,7 @@ export function planStandaloneReplyRecovery(root: string, store: FileStore, oper
   snapshot: StandaloneCloseoutSnapshot): (() => void) | undefined {
   const file = receiptPath(root, store.getSessionId(), operationId);
   const receipt = receiptSchema.parse(readRegularJsonFile(file));
-  const reply = verify(root, store.getSessionId(), operationId, receipt, snapshot.record);
+  const reply = verify(root, store.getSessionId(), operationId, receipt, snapshot.record, snapshot.commentPosition);
   const page = snapshot.artifact(receipt.artifactId);
   if (page?.type !== "page" || page.sessionId !== store.getSessionId()) throw new Error("Standalone reply page is missing.");
   if (reply && !receipt.committed) return () => save(file, { ...receipt, committed: true });

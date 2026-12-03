@@ -42226,7 +42226,7 @@ var directory = (root, sessionId) => path29.join(root, ".deeppairing", "sessions
 var receiptPath = (root, sessionId, operationId) => path29.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
 var replyId = (root, sessionId, operationId) => `cmt_${standaloneOperationKey(root, sessionId, "reply_comment", operationId)}`;
 var save = (file2, receipt) => writeJsonAtomic(file2, receipt, 2, { mode: 384 });
-function verify(root, sessionId, operationId, receipt, record3) {
+function verify(root, sessionId, operationId, receipt, record3, commentPosition) {
   const reply = record3("comments.json", "id", replyId(root, sessionId, operationId));
   if (!reply) {
     if (receipt.committed) throw new Error("Standalone reply is missing its durable answer.");
@@ -42242,7 +42242,9 @@ function verify(root, sessionId, operationId, receipt, record3) {
   const historicalAnchor = effectivePageAnchor({ ...parsedParent.data, reanchors: history.slice(0, receipt.reanchorCount) });
   if (history.length < receipt.reanchorCount || historicalAnchor.artifactId !== receipt.artifactId || operationDigest(historicalAnchor) !== receipt.anchorDigest) throw new Error("Standalone reply's effective page proof changed.");
   const linked = typeof parent.answeredByCommentId === "string" ? record3("comments.json", "id", parent.answeredByCommentId) : void 0;
-  if (!linked || !CommentSchema.safeParse(linked).success || linked.author !== "agent" || linked.sessionId !== sessionId || linked.parentCommentId !== parent.id || operationDigest(linked.target) !== operationDigest(parent.target) || typeof linked.createdAt !== "string" || typeof reply.createdAt !== "string" || linked.createdAt < reply.createdAt) {
+  const replyIndex = commentPosition(String(reply.id));
+  const linkedIndex = commentPosition(String(linked?.id));
+  if (!linked || !CommentSchema.safeParse(linked).success || linked.author !== "agent" || linked.sessionId !== sessionId || linked.parentCommentId !== parent.id || operationDigest(linked.target) !== operationDigest(parent.target) || replyIndex === void 0 || linkedIndex === void 0 || linkedIndex < replyIndex) {
     throw new Error("Standalone reply is missing its atomic answered link or a valid newer answer.");
   }
   return reply;
@@ -42269,7 +42271,7 @@ function replayEndedStandaloneReply(root, sessionId, operationId, input, readSna
   if (receipt.fingerprint !== operationDigest(input)) return standaloneOperationConflict("reply input");
   if (!receipt.committed) return null;
   const snapshot = readSnapshot();
-  const reply = verify(root, sessionId, operationId, receipt, snapshot.record);
+  const reply = verify(root, sessionId, operationId, receipt, snapshot.record, snapshot.commentPosition);
   const page = snapshot.artifact(receipt.artifactId);
   if (page?.type !== "page" || page.sessionId !== sessionId || !reply) throw new Error("Standalone reply page is missing.");
   return result(sessionId, operationId, receipt, reply, true);
@@ -42295,13 +42297,18 @@ function replyStandaloneComment(root, store, operationId, input, broadcast) {
     if (raw2 !== void 0) {
       const receipt = receiptSchema4.parse(raw2);
       if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("reply input");
-      const reply = verify(
-        root,
-        sessionId,
-        operationId,
-        receipt,
-        (name, key2, id) => readSessionRecord(directory(root, sessionId), name, key2, id)
-      );
+      const reply = withSessionFlushLock(path29.join(directory(root, sessionId), ".flush.lock"), () => {
+        const comments = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(
+          readRegularJsonFile(path29.join(directory(root, sessionId), "comments.json")) ?? []
+        );
+        const byId = /* @__PURE__ */ new Map();
+        for (const [position, comment] of comments.entries()) {
+          const id = external_exports.string().min(1).parse(comment.id);
+          if (byId.has(id)) throw new Error("Standalone review history has conflicting records.");
+          byId.set(id, { record: comment, position });
+        }
+        return verify(root, sessionId, operationId, receipt, (name, key2, id) => name === "comments.json" ? byId.get(id)?.record : readSessionRecord(directory(root, sessionId), name, key2, id), (id) => byId.get(id)?.position);
+      });
       if (reply) {
         if (!receipt.committed) {
           save(file2, { ...receipt, committed: true });
@@ -42339,7 +42346,7 @@ function replyStandaloneComment(root, store, operationId, input, broadcast) {
 function planStandaloneReplyRecovery(root, store, operationId, snapshot) {
   const file2 = receiptPath(root, store.getSessionId(), operationId);
   const receipt = receiptSchema4.parse(readRegularJsonFile(file2));
-  const reply = verify(root, store.getSessionId(), operationId, receipt, snapshot.record);
+  const reply = verify(root, store.getSessionId(), operationId, receipt, snapshot.record, snapshot.commentPosition);
   const page = snapshot.artifact(receipt.artifactId);
   if (page?.type !== "page" || page.sessionId !== store.getSessionId()) throw new Error("Standalone reply page is missing.");
   if (reply && !receipt.committed) return () => save(file2, { ...receipt, committed: true });
@@ -42361,7 +42368,7 @@ var StandaloneCloseoutError = class extends Error {
   }
   code;
 };
-function readCollection(dir, file2, schema, key2) {
+function readCollection(dir, file2, schema, key2, positions) {
   const raw2 = readRegularJsonFile(path30.join(dir, file2));
   if (raw2 === void 0) return /* @__PURE__ */ new Map();
   if (!Array.isArray(raw2)) throw new Error("Standalone review has a malformed durable collection.");
@@ -42370,13 +42377,15 @@ function readCollection(dir, file2, schema, key2) {
     if (!schema.safeParse(row).success) throw new Error("Standalone review has a malformed durable record.");
     const id = key2(row);
     if (!id || rows.has(id)) throw new Error("Standalone review history contains duplicate or missing durable record identities.");
+    positions?.set(id, rows.size);
     rows.set(id, row);
   }
   return rows;
 }
 function closeoutSnapshot(dir, sessionId, store) {
   const artifacts = readCollection(dir, "artifacts.json", ArtifactSchema, (row) => row.id);
-  const comments = readCollection(dir, "comments.json", CommentSchema, (row) => row.id);
+  const commentPositions = /* @__PURE__ */ new Map();
+  const comments = readCollection(dir, "comments.json", CommentSchema, (row) => row.id, commentPositions);
   const decisions = readCollection(dir, "decisions.json", DecisionRequestSchema.extend({
     artifactId: external_exports.string(),
     createdAt: external_exports.string().datetime(),
@@ -42440,6 +42449,7 @@ function closeoutSnapshot(dir, sessionId, store) {
       return children[0] ? artifacts.get(children[0]) : void 0;
     },
     artifact: (id) => visibleArtifacts.get(id),
+    commentPosition: (id) => commentPositions.get(id),
     comment: (id) => visibleComments.get(id),
     hasOtherChild: (parentId, childId) => (visibleParents.get(parentId) ?? []).some((id) => id !== childId),
     trace: (id) => traces[id],

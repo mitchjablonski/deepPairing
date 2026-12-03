@@ -54,6 +54,90 @@ function fixture() {
 }
 
 describe("standalone reply-comment route contract", () => {
+  it.each([false, true])("replays both committed replies across a clock rollback live and after End (cold=%s)", async (cold) => {
+    const f = fixture();
+    try {
+      let daemon = f.start();
+      const base = await f.seed(daemon);
+      const older = { ...base, operationId: randomUUID() };
+      const newer = { ...base, operationId: randomUUID(), answer: "A separately committed later explanation." };
+      const commit = async (input: typeof older, at: string) => {
+        const clock = vi.spyOn(Date.prototype, "toISOString").mockReturnValue(at);
+        try {
+          const response = await f.post(daemon, "reply-comment", input);
+          expect(response.status).toBe(200);
+          const body = await response.json();
+          expect(body.isError).not.toBe(true);
+          return body.structuredContent;
+        } finally { clock.mockRestore(); }
+      };
+      const first = await commit(older, "2030-01-02T00:00:00.000Z");
+      const second = await commit(newer, "2030-01-01T00:00:00.000Z");
+      expect(first.replyCommentId).not.toBe(second.replyCommentId);
+      const before = f.comments();
+      expect(before.filter((row) => row.parentCommentId === base.commentId)).toMatchObject([
+        { id: first.replyCommentId, createdAt: "2030-01-02T00:00:00.000Z" },
+        { id: second.replyCommentId, createdAt: "2030-01-01T00:00:00.000Z" },
+      ]);
+      const replayBoth = async () => {
+        for (const [input, identity] of [[older, first], [newer, second]] as const) {
+          const response = await f.post(daemon, "reply-comment", input);
+          expect(response.status).toBe(200);
+          expect((await response.json()).structuredContent).toEqual({ ...identity, replayed: true });
+        }
+        expect(f.comments()).toEqual(before);
+        expect(f.comments().find((row) => row.id === base.commentId)?.answeredByCommentId).toBe(second.replyCommentId);
+      };
+      await replayBoth();
+      const conflict = await (await f.post(daemon, "reply-comment", { ...older, answer: "Changed retry." })).json();
+      expect(conflict).toMatchObject({ isError: true, structuredContent: { code: "standalone_operation_conflict" } });
+      await daemon.standaloneCloseout.end(f.sessionId);
+      if (cold) {
+        for (const store of daemon.sessions.values()) store.dispose();
+        daemon.dispose();
+        daemon = f.start();
+      }
+      const ended = f.files();
+      await replayBoth();
+      expect(f.files()).toEqual(ended);
+    } finally { f.dispose(); }
+  });
+
+  it.each(["live", "end", "ended"] as const)("refuses an older answered link despite its later wall-clock timestamp (%s)", async (phase) => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      const base = await f.seed(daemon);
+      const older = { ...base, operationId: randomUUID() };
+      const newer = { ...base, operationId: randomUUID(), answer: "The second durable answer." };
+      const clock = vi.spyOn(Date.prototype, "toISOString").mockReturnValue("2030-01-02T00:00:00.000Z");
+      let first;
+      try {
+        const response = await f.post(daemon, "reply-comment", older);
+        expect(response.status).toBe(200);
+        first = await response.json();
+        expect(first.isError).not.toBe(true);
+        clock.mockReturnValue("2030-01-01T00:00:00.000Z");
+        const later = await f.post(daemon, "reply-comment", newer);
+        expect(later.status).toBe(200);
+        expect((await later.json()).isError).not.toBe(true);
+      } finally { clock.mockRestore(); }
+      if (phase === "ended") await daemon.standaloneCloseout.end(f.sessionId);
+      const rows = f.comments().map((row) => row.id === base.commentId
+        ? { ...row, answeredByCommentId: first.structuredContent.replyCommentId } : row);
+      fs.writeFileSync(path.join(f.root, ".deeppairing", "sessions", f.sessionId, "comments.json"), JSON.stringify(rows, null, 2));
+      const before = f.files();
+      if (phase === "end") {
+        await expect(daemon.standaloneCloseout.end(f.sessionId)).rejects.toThrow(/atomic answered link/);
+      } else {
+        const rejected = await f.post(daemon, "reply-comment", newer);
+        expect(rejected.status).toBe(phase === "ended" ? 409 : 500);
+        if (phase === "ended") expect(await rejected.json()).toMatchObject({ code: "session_review_conflict" });
+      }
+      expect(f.files()).toEqual(before);
+    } finally { f.dispose(); }
+  });
+
   it("refuses suggestions through the dedicated error without adding a reply or changing the parent", async () => {
     const f = fixture();
     try {
@@ -102,7 +186,12 @@ describe("standalone reply-comment route contract", () => {
       });
       try { expect((await f.post(daemon, "reply-comment", input)).status).toBe(500); }
       finally { failure.mockRestore(); }
-      const later = await (await f.post(daemon, "reply-comment", { ...input, operationId: randomUUID(), answer: "A later explanation." })).json();
+      const clock = vi.spyOn(Date.prototype, "toISOString").mockReturnValue("2020-01-01T00:00:00.000Z");
+      let later;
+      try {
+        later = await (await f.post(daemon, "reply-comment", { ...input, operationId: randomUUID(), answer: "A later explanation." })).json();
+        expect(later.isError).not.toBe(true);
+      } finally { clock.mockRestore(); }
       const store = daemon.sessions.get(f.sessionId)!;
       store.markCommentHumanResolved(input.commentId);
       store.markCommentHumanResolved(input.commentId, null);
