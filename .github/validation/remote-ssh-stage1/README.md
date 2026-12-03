@@ -1,5 +1,40 @@
 # Remote SSH connection qualification packet (#767)
 
+## Attempt 5: DEB-only diagnostic offset
+
+Exact baseline: `14902e57`. Hosted run
+[47025281309](https://github.com/mitchjablonski/deepPairing/actions/runs/47025281309)
+failed at package-install/operation-failed before Electron. The coordinator
+verified public HEAD returns 200 and 293756210 bytes for the pinned URL;
+that does not prove which hosted download/install/verification operation failed.
+Earlier run evidence and the original attempt-4 packet remain unchanged.
+
+This offset adds diagnostics only. It does not relax pre-admission, change
+package installation, repair permissions, or change any sandbox policy.
+No deterministic behavioral fix is proven by the available source/evidence.
+
+package-status.mjs owns a fixed allowlist of DEB substages and reasons.
+install-code.sh marks each operation before it runs and persists positive
+milestones immediately after completion. Substages are pre-admission,
+download, checksum-manifest, payload, apt, post-install-verify and complete.
+The shell failure path emits these independently of any GUI/Node orchestrator
+verdict. Later GUI success/failure retains the same sanitized package state.
+
+Reasons distinguish existing Code or VS Code repository files, root/architecture
+pre-admission, download, checksum, Debian manifest, payload extraction, source
+snapshot, installer options, apt failure, changed apt sources, installed dpkg
+identity, installed payload bytes/ownership, package-managed sandbox-helper
+permissions, and installed product version. Exceptions at a filesystem/process
+operation retain the fixed code for that operation; raw errors remain private.
+The labels identify the failed check, not a speculative underlying cause.
+
+Positive booleans persist admission, download, checksum, manifest, payload
+extraction, apt completion, unchanged apt sources, installed identity, installed
+payload, helper verification and official checksum origin. They can establish
+how far package qualification got even when Electron never starts.
+All existing package/SSH/non-root/sandbox/remote-proof gates remain required.
+No local execution, package download/install or hosted run was performed.
+
 ## Attempt 4: standard Microsoft Debian installation
 
 Exact baseline: `656f9896` (attempt 3). Hosted run

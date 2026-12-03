@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import {readPackageStatus} from "./package-status.mjs";
 const [root, code] = process.argv.slice(2);
 const exit = Number(code);
 if (!root || !Number.isInteger(exit) || exit < 0 || exit > 255) process.exit(1);
@@ -17,7 +18,7 @@ const success = exit === 0 ? json("public-proof.json") : null;
 const verdict = failure || success;
 if (verdict) {
   fs.writeFileSync(file(failure ? "failure-proof.json" : "public-proof.json"), JSON.stringify({
-    ...verdict, orchestratorProcessResult: processResult, orchestratorVerdictMissing: false
+    ...verdict, ...readPackageStatus(root), orchestratorProcessResult: processResult, orchestratorVerdictMissing: false
   }));
 } else {
   let stage = "xorg-startup";
@@ -51,6 +52,7 @@ if (verdict) {
   else if (!status.xorgReady && stage === "xorg-startup") reason = "xorg-startup-failed";
   fs.writeFileSync(file("failure-proof.json"), JSON.stringify({
     stage1Passed: false, failureStage: stage, failureReason: reason, ...status,
+    ...readPackageStatus(root),
     nativeBrowserExitObserved: nativeExit,
     orchestratorProcessResult: processResult, orchestratorVerdictMissing: true,
     deepPairingQualified: false, authQualified: false

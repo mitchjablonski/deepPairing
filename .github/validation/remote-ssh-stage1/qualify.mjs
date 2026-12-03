@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {createRequire} from "node:module";
 import {execFileSync} from "node:child_process";
+import {readPackageStatus} from "./package-status.mjs";
 const root = process.env.STAGE1_ROOT;
 const remoteVersion = process.env.REMOTE_SSH_VERSION;
 if (!root || remoteVersion !== "0.128.0") process.exit(1);
@@ -139,6 +140,7 @@ try {
     proof.vscodeVersion === vscodeVersion &&
     proof.deepPairingQualified === false && proof.authQualified === false;
   const published = {
+    ...readPackageStatus(root),
     ...status,
     stage1Passed: passed, stage1ProbeOnly: true,
     remoteNameIsSsh: proof?.remoteNameIsSsh === true,
@@ -154,6 +156,7 @@ try {
   fs.writeFileSync(path.join(root, "failure-proof.json"), JSON.stringify({
     stage1Passed: false, stage1ProbeOnly: true,
     failureStage: stage, failureReason: classify(error), ...status,
+    ...readPackageStatus(root),
     deepPairingQualified: false, authQualified: false
   }));
   process.exitCode = 1;

@@ -16,6 +16,9 @@ cleanup() {
   rc=$?
   trap - EXIT TERM INT
   if [[ "$rc" != 0 ]]; then
+    if [[ "$stage" = package-install && -f "$root/package-diagnostics.json" && ! -f "$root/failure-proof.json" ]]; then
+      node "$packet/package-status.mjs" "$root" failure > "$root/failure-proof.json" || true
+    fi
     if [[ -f "$root/failure-stage" ]]; then
       candidate="$(cat "$root/failure-stage")"
       case "$candidate" in install-preflight|host-prerequisites|package-install|target-bootstrap|ssh-readiness|xorg-preflight|xorg-startup|electron-dependencies|electron-start|electron-window|electron-workbench|remote-extension-discovery|proof-validation) stage="$candidate";; esac
