@@ -8,7 +8,7 @@ deepPairing puts the consequential choices a coding agent makes in front of a hu
 
 No account and no telemetry. Review data stays on your machine until you export a page or post a PR review yourself.
 
-## Quickstart
+## Get started
 
 **Try the scripted sample demo.** It needs only Node. No AI agent or model runs.
 
@@ -69,7 +69,7 @@ The check uses local word matching. A rephrased proposal can get through and an 
 
 The plugin's hooks also ask before writes to migrations, CI config, infrastructure and secret files (`.env`) without approved recent coverage, and before agent edits to deepPairing's state files. `DEEPPAIRING_GUARDRAIL_BACKSTOP=off` switches off the guarded-file backstop while state-file protection stays active. The Companion shows the reason when Claude Code's dialog omits it. [Your taste compounds](docs/features.md#your-taste-compounds), [preflight modes](docs/preflight-modes.md), and [what the hooks do](SECURITY.md#hooks-what-the-plugin-runs-on-your-machine) cover the rules and limits. [SECURITY.md](SECURITY.md) covers the threat model.
 
-## What else you get
+## What you get
 
 - **Inline review.** Plans tick off as the work lands. You can comment on a region of a diagram.
 - **A record.** A project-wide view of what was chosen and why, plus session replay.
@@ -109,7 +109,7 @@ It adds a short marked block telling the agent to run `deeppairing guide` at the
 
 **Edit prompts are Claude Code only.** The prompt before a matching `Write` or `Edit` comes from a Claude Code hook. Standalone agents get rejected approaches checked when they present.
 
-## Sample demo
+## Try the sample demo (no build)
 
 The demo plays a scripted sample on synthetic content, including a reworded proposal that the check refuses because it shares key terms with a rejected approach. No AI agent or model runs, and it needs only Node.
 
