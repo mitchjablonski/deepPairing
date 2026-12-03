@@ -499,7 +499,8 @@ describe("PageArtifact — pointing toggle and shortcut (#714)", () => {
     const hint = screen.getByTestId("page-pointing-hint");
     expect(hint.id).not.toBe("");
     expect(toggle).toHaveAttribute("aria-describedby", hint.id);
-    expect(hint).toHaveTextContent(/radio\/checkbox tabs/);
+    expect(hint).toHaveTextContent(/links and controls still work/i);
+    expect(hint).toHaveTextContent(/Alt\/Option-click to comment/i);
   });
 
   it("REVIEW: after Run a focused frame's toggle-pointing is ignored (agent script shares the frame); button and shortcut still work", async () => {
@@ -2281,7 +2282,7 @@ describe("PageArtifact — keyboard, touch, polish and resolve (#714 gaps 9+13)"
     const toggle = screen.getByTestId("page-shortcuts-toggle");
     await userEvent.click(toggle);
     const pop = screen.getByRole("dialog", { name: /page review keyboard shortcuts/i });
-    expect(within(pop).getByText(/comment on the block/i)).toBeInTheDocument();
+    expect(within(pop).getByText(/comment on the focused block/i)).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("page-shortcuts-popover")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(toggle);
