@@ -35865,7 +35865,7 @@ function formatPrDescription(state, options = {}) {
   return sections.join("\n");
 }
 function mdTableCell(text) {
-  return text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>").trim();
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>").trim();
 }
 function fencedBlock(lang, body) {
   const longest = Math.max(0, ...Array.from(body.matchAll(/`+/g), (m) => m[0].length));
