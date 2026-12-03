@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PRODUCT_SHA: 390693ebed61145d500e2ea81f439004b621e544
+  PRODUCT_SHA: f820998eff03db630951c7e053e38d59a626a045
 
 jobs:
   native-vscode:
@@ -176,6 +176,7 @@ jobs:
           pnpm --filter @deeppairing/mcp-server test:e2e capture-landing-page.e2e.ts
           test -s "$LANDING_CAPTURE_PNG"
           test -s "$EXPANDED_REVIEW_PROOF"
+          jq -e '.nextUnobstructedBefore and .nextInsideExpanded and .nextUnobstructedExpanded and .nextOperableExpanded and .sameFrame and .sameDocument and .threadPreserved' "$EXPANDED_REVIEW_PROOF"
           { echo "Product $PRODUCT_SHA"; echo "Fixture $(git -C validation rev-parse HEAD)"; sha256sum "$LANDING_CAPTURE_PNG"; } > "$root/out/provenance.txt"
       - uses: actions/upload-artifact@v4
         with:
