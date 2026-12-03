@@ -1,0 +1,16 @@
+Port 22
+HostKey /run/keys/host_ed25519
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+PermitRootLogin no
+AllowUsers smoke
+AuthorizedKeysFile .ssh/authorized_keys
+StrictModes yes
+UsePAM no
+AllowTcpForwarding local
+GatewayPorts no
+X11Forwarding no
+AllowAgentForwarding no
+PermitTunnel no
+LogLevel ERROR
