@@ -14,3 +14,4 @@ X11Forwarding no
 AllowAgentForwarding no
 PermitTunnel no
 LogLevel ERROR
+Subsystem sftp internal-sftp

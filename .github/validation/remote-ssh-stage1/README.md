@@ -367,3 +367,11 @@ workspace filesystem. A separate check witnesses the commit-matched server
 installation. The existing remote workspace extension proof is still required.
 See [Remote SSH setup](https://code.visualstudio.com/docs/remote/ssh) and
 [remote extension testing](https://code.visualstudio.com/api/advanced-topics/remote-extensions).
+
+## File transfer prerequisite
+
+Remote SSH requests a client download and transfer for the VS Code Server.
+[OpenSSH 9 uses SFTP for scp](https://www.openssh.org/txt/release-9.0), and
+[sshd has no default subsystem](https://man.openbsd.org/sshd_config#Subsystem).
+The disposable SSH fixture now configures the internal SFTP subsystem and
+requires one authenticated round trip of synthetic bytes before desktop launch.

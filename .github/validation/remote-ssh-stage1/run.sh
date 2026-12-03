@@ -94,6 +94,9 @@ for attempt in {1..20}; do
   sleep 1
 done
 test "$ready" = true
+# Verify authenticated SFTP upload/download before VS Code's client transfer.
+# The same strict host-key/identity config is used; no legacy SCP fallback.
+timeout --signal=TERM --kill-after=5s 30s bash "$packet/transfer-preflight.sh" "$root" >"$root/transfer-private.log" 2>&1
 stage="xorg-preflight"
 reason="missing-xorg-tool"
 for tool in Xvfb xauth xvfb-run xdpyinfo; do command -v "$tool" >/dev/null; done
