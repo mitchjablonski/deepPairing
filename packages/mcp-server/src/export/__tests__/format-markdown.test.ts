@@ -685,6 +685,16 @@ describe("pr-description — skeleton plans", () => {
     expect(md).not.toContain("- Drop | duplicate points");
   });
 
+  it("keeps tag-shaped text literal in table cells (Cache<T>, a && b)", () => {
+    const base = skeletonPlan();
+    const plan = { ...base, content: { ...(base.content as any), steps: [
+      { description: "Implement Cache<T>\nthen use it", reasoning: "r", skelId: "1", status: "done", statusNote: "a && b > c", files: ["src/<gen>.ts"] },
+    ] } } as Artifact;
+    const md = pr(plan, { plan_skel: none });
+    expect(md).toContain("| Implement Cache&lt;T&gt;<br>then use it | 1 | done — a &amp;&amp; b &gt; c | src/&lt;gen&gt;.ts |");
+    expect(md).not.toContain("Cache<T>");
+  });
+
   it("includes the first diagram as a mermaid block and never the skelcode snapshot", () => {
     const md = pr(skeletonPlan(), { plan_skel: none });
     expect(md).toContain("```mermaid\ngraph TD; A-->B\n```");

@@ -317,9 +317,14 @@ function formatPrDescription(state: SessionState, options: SessionMarkdownOption
 // outside the fences changed since approval. Never the skelcode: snapshots —
 // the code itself is in the diff.
 
-/** One Markdown table cell: pipes escaped, newlines folded to <br>. */
+/** One Markdown table cell: literal text first (`&`, `<`, `>` as entities, so
+ *  `Cache<T>` isn't eaten as an HTML tag), then pipes escaped, and only then
+ *  the deliberate `<br>` for newlines. */
 function mdTableCell(text: string): string {
-  return text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>").trim();
+  return text
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/\\/g, "\\\\").replace(/\|/g, "\\|")
+    .replace(/\r\n|\r|\n/g, "<br>").trim();
 }
 
 /** A fenced block whose fence outlasts any backtick run in `body`. */
