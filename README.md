@@ -38,7 +38,7 @@ Requirements for each path are in the sections below and in [INSTALL.md](INSTALL
 
 ## How a review works
 
-1. **The agent opens a session.** The Companion opens in your browser, where you review.
+1. **The agent opens a session.** Open its Companion link to review in your browser.
 2. **The agent presents its work.** That can be findings with file and line evidence, a plan, or a set of 2 to 4 options with pros, cons, effort and risk. The agent can mark its recommended option.
 3. **You review in the Companion.** Comment on a line or passage, ask why, pick an option, approve, or reject with a reason.
 4. **The agent reads your feedback.** The pairing protocol tells the agent to read your choice before acting on it. Comments can arrive during other work and stay available for the next feedback check.
@@ -49,7 +49,7 @@ Requirements for each path are in the sections below and in [INSTALL.md](INSTALL
 
 ### HTML page review
 
-The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML and CSS in a sandboxed frame. Choose **Run** to start agent scripts inside the frame, where network access stays blocked. Comments, revision controls, and review decisions stay in the Companion around it.
+The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML and CSS in a sandboxed frame. The preview's Run control starts agent scripts inside the frame, where network access stays blocked. Comments, revision controls, and review decisions stay in the Companion around it.
 
 The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply and revision commands are available on main.
 
@@ -63,7 +63,7 @@ The screenshot shows an anchored question, the agent's reply, and the changed pa
 
 ## Rejected approaches
 
-When you reject an approach with a reason, deepPairing saves it as a stance for this project. Later presentations are checked against your stances with local word matching, and a match is refused with your reason quoted back. Choose **Allow this proposal once** to let that exact proposal through and keep the stance. **Retire this stance** deletes it after confirmation. To record a stance from the terminal, use `/deeppairing:reject <what> -- <why>` in Claude Code or `deeppairing stance add` from a source build.
+When you reject an approach with a reason, deepPairing saves it as a stance for this project. Later presentations are checked against your stances with local word matching, and a match is refused with your reason quoted back. Choose **Allow this proposal once** to let that exact proposal through and keep the stance. **Retire this stance** deletes it after confirmation. To record a stance from the terminal, use `/deeppairing:reject <what> -- <why>` in Claude Code or run `stance add` with the [source CLI](#standalone-cli).
 
 The check uses local word matching. A rephrased proposal can get through and an unrelated one can be caught. Standalone agents get stance checks when they present. Claude Code's default hook asks before a matching `Write`, `Edit` or `MultiEdit`. If the hook breaks, it lets the edit through. `bypassPermissions` skips the prompt and `dontAsk` refuses the call. A `-p` run with nobody to answer also refuses the call. `DEEPPAIRING_PREFLIGHT_MODE=strict-stop` denies a matching edit. The stance check leaves `Bash` and notebook edits unchecked. A separate narrow Bash hook asks before a stance allowance command. These cooperative checks provide no security boundary.
 
@@ -103,7 +103,9 @@ Other agents drive the same review loop through the `deeppairing` CLI with no MC
 deeppairing setup-agent --agent codex      # or cursor, copilot, opencode. Add --dry-run to preview.
 ```
 
-It adds a short marked block telling the agent to run `deeppairing guide` at the start of a task. The block goes in `AGENTS.md` for Codex and OpenCode, `.cursor/rules/deeppairing.mdc` for Cursor, and `.github/copilot-instructions.md` for Copilot. Reruns replace the block in place, an existing file is backed up first, and nothing outside the block changes. It writes at the root of the Git repository you run it in, or the worktree root in a linked worktree, and prints the absolute path it wrote. The block contains an absolute path to your clone, so keep that file out of commits. For agents that load skills, [`skills/deeppairing/SKILL.md`](skills/deeppairing/SKILL.md) does the same (`npx skills add mitchjablonski/deepPairing --skill deeppairing`).
+It adds a short marked block telling the agent to run `deeppairing guide` at the start of a task. The block goes in `AGENTS.md` for Codex and OpenCode, `.cursor/rules/deeppairing.mdc` for Cursor, and `.github/copilot-instructions.md` for Copilot. Reruns replace the block in place, an existing file is backed up first, and nothing outside the block changes. It writes at the root of the Git repository you run it in, or the worktree root in a linked worktree, and prints the absolute path it wrote. The block contains an absolute path to your clone, so keep that file out of commits.
+
+The optional [deepPairing skill](skills/deeppairing/SKILL.md) also points the agent to the guide. Until the CLI is published on npm, a skill installation needs a separate source build and the absolute path to its `dist/cli/init.js`. `setup-agent` records that path for you.
 
 **The loop from the CLI.** `deeppairing open` prints a session ID and the Companion URL, and a later process continues with `deeppairing resume <id>`. The agent presents with `deeppairing present options`, which takes a JSON file of 2 to 4 options, or `deeppairing present page`, which takes a watched HTML path inside the project or an inline file. It reads your answers with `deeppairing read-decision` and `deeppairing read-page-feedback`. A presentation that matches a rejected approach is refused with `rejected_approach_blocked` and your reason. The source guide covers `revise-page`, `reply-comment` and `read-page-feedback --wait-ms`, which are in main and not in v0.1.81.
 
