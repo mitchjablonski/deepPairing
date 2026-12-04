@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {category, scanPrivateLogs} from './picker-diagnostics.mjs';
 import {sanitizeProductProof, sanitizeBannerDiagnostics, productFailureReasons} from '../remote-ssh-stage1/product-proof.mjs';
 import {installContainerProduct, requestProductReload, requestProductActivation, readProductHost} from './install-container-product.mjs';
+import {sanitizeObservationDiagnostics, getProductObservation} from '../remote-ssh-stage1/product-exercise.mjs';
 const root = process.env.STAGE1_ROOT;
 const packet = process.env.STAGE1_PACKET;
 if (!root || !packet) process.exit(1);
@@ -31,10 +32,11 @@ const productStatus = {productInstalled: false, productWindowReloaded: false, pr
 let productProof = sanitizeProductProof(null);
 let bannerDiagnostics = sanitizeBannerDiagnostics(null);
 let productFailureReason = 'operation-failed';
+let observationDiagnostics = sanitizeObservationDiagnostics(null);
 const save = () => {
   fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify({...proof, ...authorityProof,
     containerProductRequested: productMode, connectionChecksPassed, ...productStatus,
-    productProof, bannerDiagnostics, productFailureReason}), {mode: 0o600});
+    productProof, bannerDiagnostics, productFailureReason, observationDiagnostics}), {mode: 0o600});
   fs.writeFileSync(path.join(root, 'picker-diagnostics.json'), JSON.stringify(diagnostics), {mode: 0o600});
 };
 const stage = value => { save(); fs.writeFileSync(path.join(root, 'failure-stage'), value); };
@@ -452,6 +454,7 @@ try {
     if (!productStatus.productActivated) throw new Error('extension-activation');
     stage('product-readonly');
     productProof = sanitizeProductProof(await productExercise.exerciseProduct({win: productWindow, containerId: container, root, controller: productController}));
+    observationDiagnostics = getProductObservation(productController);
     if (!Object.values(productProof).every(value => value === true)) throw new Error('product-exercise-failed');
     save();
   }
@@ -459,6 +462,7 @@ try {
   if (productFailureReasons.has(error?.message)) productFailureReason = error.message;
   if (error?.productProof) productProof = sanitizeProductProof(error.productProof);
   bannerDiagnostics = sanitizeBannerDiagnostics(error?.bannerDiagnostics);
+  observationDiagnostics = sanitizeObservationDiagnostics(error?.observationDiagnostics);
   scanPrivateLogs(path.join(userData, 'logs'), diagnostics);
   process.exitCode = 1;
 }

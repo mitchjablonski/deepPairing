@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {diagnosticKeys, failureCategories} from './picker-diagnostics.mjs';
 import {sanitizeProductProof, sanitizeBannerDiagnostics, productStages, productFailureReasons} from '../remote-ssh-stage1/product-proof.mjs';
+import {sanitizeObservationDiagnostics} from '../remote-ssh-stage1/product-exercise.mjs';
 const [root, rc, shellStage] = process.argv.slice(2);
 export const keys = ['packageOriginVerified', 'packageIdentityVerified', 'packagedSandboxVerified',
   'xorgReady', 'nativeLibrariesResolved', 'nonRootDesktop', 'extensionPinVerified',
@@ -34,12 +35,13 @@ const productStatus = Object.fromEntries(['productInstalled', 'productWindowRelo
   'productFreshWorkspaceWitness', 'productTargetWorkbenchSelected'].map(k => [k, proof[k] === true]));
 const productProof = sanitizeProductProof(proof.productProof);
 const bannerDiagnostics = sanitizeBannerDiagnostics(proof.bannerDiagnostics);
+const observationDiagnostics = sanitizeObservationDiagnostics(proof.observationDiagnostics);
 const productPassed = productRequested && proof.containerProductRequested === true && connectionPassed && rc === '0' &&
   Object.values(productStatus).every(Boolean) && Object.values(productProof).every(Boolean);
 const passed = rc === '0' && connectionPassed && (!productRequested || productPassed);
 const failureReason = passed ? 'none' : productFailureReasons.has(proof.productFailureReason) ? proof.productFailureReason : 'operation-failed';
 console.log(JSON.stringify({...checks, uiRemoteAuthority, workspaceRemoteAuthority, pickerDiagnostics, devContainersAttachQualified: connectionPassed,
-  containerProductRequested: productRequested, ...productStatus, productProof, bannerDiagnostics, failureReason,
+  containerProductRequested: productRequested, ...productStatus, productProof, bannerDiagnostics, observationDiagnostics, failureReason,
   deepPairingQualified: productPassed, authQualified: productPassed,
   ...(productRequested ? {productCommit: 'b2a1709b0777911df8b5d54116ed31b9a5e34830'} : {}), vscodeVersion: '1.148.0',
   devContainersVersion: '0.486.0', failureStage: passed ? 'none' : stages.includes(stage) ? stage : 'desktop'}));
