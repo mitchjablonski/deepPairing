@@ -94,11 +94,12 @@ opaque "module not found" errors.
   then stop (default), one named step, or `all` in order. Skeleton changes still come back to you.
 
   Approving a skeleton plan in the companion is refused in two cases. If the
-  plan changed after your tab rendered it (a progress update, a live skeleton
-  re-read or a rename), the approve is refused and the tab shows the current
+  plan changed after your tab rendered it (for example a progress update or a
+  live skeleton re-read), the approve is refused and the tab shows the current
   version, so you approve what you actually read. If line or step comments you
-  left on the plan have no reply from Claude and you haven't resolved them, the
-  approve is refused with the count; "Approve anyway" approves it regardless.
+  left on the plan have no reply from Claude (or you replied again after
+  Claude's answer) and you haven't resolved them, the approve is refused with
+  the count; "Approve anyway" approves it regardless.
   The confidence auto-approve never takes that second step for you. Other
   artifact types and plans without skeleton steps are not affected.
 
