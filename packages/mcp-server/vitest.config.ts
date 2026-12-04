@@ -29,6 +29,8 @@ const SPAWN_SUITES = [
   // Playwright subprocess diagnostics have bounded child caps but need this
   // lane's 60s per-test backstop; their individual 20s caps remain unchanged.
   "src/__tests__/e2e-diagnostics.test.ts",
+  // #771 — spawns 4 real CLI subprocesses against disposable project directories.
+  "src/cli/__tests__/init-protocol.test.ts",
 ];
 
 // Port isolation: computes a per-run + per-worker DEEPPAIRING_PORT_BASE so
