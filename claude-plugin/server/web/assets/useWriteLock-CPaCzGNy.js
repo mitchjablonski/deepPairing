@@ -1,0 +1,1 @@
+import{S as e}from"./artifact-O_fuM09t.js";import{M as t}from"./index-BncLRtR_.js";function n(n){let r=t(n,e(e=>e.active));return r===`closed`||r===`frozen`}export{n as t};

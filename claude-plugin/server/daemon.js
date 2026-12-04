@@ -46012,7 +46012,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       r.store.renameArtifact(artifactId, title);
       const updatedAt = r.store.getArtifacts().find((a) => a.id === artifactId)?.updatedAt;
       broadcast(r.store.getSessionId(), { type: "artifact_renamed", artifactId, title, ...updatedAt ? { updatedAt } : {} });
-      return c.json({ status: "renamed" });
+      return c.json({ status: "renamed", ...updatedAt ? { updatedAt } : {} });
     });
   });
   app.post("/api/internal/sessions/:sessionId/artifacts/:artifactId/retract-reason", async (c) => {
