@@ -5,9 +5,11 @@ export const keys = ['packageOriginVerified', 'packageIdentityVerified', 'packag
   'xorgReady', 'nativeLibrariesResolved', 'nonRootDesktop', 'extensionPinVerified',
   'electronWindowCreated', 'workbenchReady', 'uiRemoteNameIsContainer', 'uiWorkspaceMarkerVerified',
   'desktopUiExtension', 'workspaceRemoteNameIsContainer', 'workspaceMarkerVerified',
-  'workspaceExtension', 'nonRootWorkspaceHost', 'desktopUi', 'workspaceVersionMatched', 'serverCommitMatched'];
+  'workspaceExtension', 'nonRootWorkspaceHost', 'desktopUi', 'workspaceVersionMatched', 'serverCommitMatched',
+  'attachCommandClicked', 'containerTargetRowSeen', 'containerTargetClicked', 'containerRemoteWindowSeen'];
 const stages = ['prerequisites', 'package-install', 'dependencies', 'container-bootstrap', 'desktop',
-  'extension-install', 'electron-start', 'attach-command', 'container-select', 'workspace-open', 'proof-validation'];
+  'extension-install', 'electron-start', 'attach-command', 'container-list', 'container-choice',
+  'container-attached', 'workspace-open', 'proof-validation'];
 let proof = {};
 try { proof = JSON.parse(fs.readFileSync(path.join(root, 'proof.json'), 'utf8')); } catch {}
 let stage = shellStage;

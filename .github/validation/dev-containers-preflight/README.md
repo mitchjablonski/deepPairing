@@ -52,3 +52,19 @@ packages are qualification fixtures rather than reproducible release inputs.
 Static checks: Node syntax checks for both .mjs files and both probe .cjs files;
 Git whitespace check. No installation, Docker build, desktop launch, or runtime
 qualification was performed while preparing this packet.
+
+## Attempt 2: explicit picker transition
+
+Attempt 1 at `c01d5cc`, hosted run `47252891771`, passed the packaged Code,
+sandbox, X display, extension pin, Electron and workbench controls. It stopped
+at container-select before any remote/window/workspace proof. That result does
+not identify whether command execution, list readiness or attachment failed.
+
+The command helper now clicks its sole exact visible command row. The container
+picker waits for the complete unique generated name without filling an input
+that could still belong to the previous command palette. No default selection
+or undocumented remote authority is used. Fixed failure stages container-list,
+container-choice and container-attached distinguish target discovery, click and
+real remote UI-probe observation. Four allowlisted booleans persist those
+milestones immediately; all remain required for success. No labels, names,
+authorities, logs, screenshots or arbitrary exception text are published.

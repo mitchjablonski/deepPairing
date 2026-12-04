@@ -14,7 +14,9 @@ const userData = path.join(root, 'user-data');
 const container = fs.readFileSync(path.join(root, 'container-id'), 'utf8');
 const name = fs.readFileSync(path.join(root, 'container-name'), 'utf8');
 if (!/^[a-f0-9]{64}$/.test(container) || !/^dp767-container-[a-z0-9.-]+$/.test(name)) process.exit(1);
-const proof = {xorgReady: fs.existsSync(path.join(root, 'xorg-ready'))};
+const proof = {xorgReady: fs.existsSync(path.join(root, 'xorg-ready')),
+  attachCommandClicked: false, containerTargetRowSeen: false,
+  containerTargetClicked: false, containerRemoteWindowSeen: false};
 const save = () => fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify(proof), {mode: 0o600});
 const stage = value => { save(); fs.writeFileSync(path.join(root, 'failure-stage'), value); };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -31,8 +33,12 @@ async function command(win, title) {
   await input.waitFor({state: 'visible', timeout: 10000});
   await input.fill('>' + title);
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\.\\\.\\\.$/, '(?:\\.\\.\\.|…)');
-  await win.getByText(new RegExp('^' + escaped + '$')).first().waitFor({state: 'visible', timeout: 10000});
-  await win.keyboard.press('Enter');
+  const label = win.getByText(new RegExp('^' + escaped + '$'));
+  const row = win.locator('.quick-input-list .monaco-list-row:visible').filter({has: label});
+  await row.first().waitFor({state: 'visible', timeout: 10000});
+  if (await row.count() !== 1) throw new Error();
+  // Click the witnessed command itself; Enter can execute a stale selection.
+  await row.click({timeout: 10000});
 }
 function ui() { try { return JSON.parse(fs.readFileSync(path.join(root, 'ui-proof.json'), 'utf8')); } catch { return {}; } }
 try {
@@ -84,18 +90,24 @@ try {
   proof.workbenchReady = true;
   stage('attach-command');
   await command(win, 'Dev Containers: Attach to Running Container...');
-  stage('container-select');
-  // Select only the exact unique job name; never accept a default target.
-  const input = win.locator('.quick-input-widget input').first();
-  await input.waitFor({state: 'visible', timeout: 15000});
-  await input.fill(name);
-  const row = win.locator('.quick-input-list .monaco-list-row').filter({hasText: name});
-  await row.first().waitFor({state: 'visible', timeout: 15000});
+  proof.attachCommandClicked = true;
+  stage('container-list');
+  // Do not fill the old command input while the asynchronous picker changes.
+  // Require the complete generated name as a token, not a prefix/default row.
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const target = new RegExp('(?:^|[^a-zA-Z0-9_.-])' + escapedName + '(?:$|[^a-zA-Z0-9_.-])');
+  const row = win.locator('.quick-input-list .monaco-list-row:visible').filter({hasText: target});
+  await row.first().waitFor({state: 'visible', timeout: 45000});
   if (await row.count() !== 1) throw new Error();
+  proof.containerTargetRowSeen = true;
+  stage('container-choice');
   await row.click({timeout: 10000});
+  proof.containerTargetClicked = true;
+  stage('container-attached');
   const attachDeadline = Date.now() + 150000;
   while (Date.now() < attachDeadline && !fs.existsSync(path.join(root, 'ui-attached'))) await sleep(500);
   if (!fs.existsSync(path.join(root, 'ui-attached'))) throw new Error();
+  proof.containerRemoteWindowSeen = true;
   stage('workspace-open');
   const windows = app.windows();
   win = windows[windows.length - 1];
@@ -133,6 +145,6 @@ try {
     await sleep(1000);
   }
   save();
-  if (Object.keys(proof).length !== 19 || !Object.values(proof).every(value => value === true)) throw new Error();
+  if (Object.keys(proof).length !== 23 || !Object.values(proof).every(value => value === true)) throw new Error();
 } catch { process.exitCode = 1; }
 finally { save(); await stop(); }
