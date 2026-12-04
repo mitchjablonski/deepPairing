@@ -12,7 +12,8 @@ export const keys = ['packageOriginVerified', 'packageIdentityVerified', 'packag
   'remoteAuthoritiesMatch'];
 const stages = ['prerequisites', 'package-install', 'dependencies', 'ui-probe-package', 'container-bootstrap', 'desktop',
   'extension-install', 'ui-probe-install', 'electron-start', 'docker-electron-readiness', 'attach-command', 'container-list', 'container-choice',
-  'container-attached', 'workspace-open', 'proof-validation', 'product-stage', ...productStages];
+  'container-attached', 'workspace-open', 'proof-validation', 'product-stage', 'product-reload-request', 'product-reload-ack',
+  'product-fresh-host', 'product-fresh-witnesses', 'product-target-workbench', ...productStages];
 let proof = {};
 try { proof = JSON.parse(fs.readFileSync(path.join(root, 'proof.json'), 'utf8')); } catch {}
 let stage = shellStage;
@@ -28,7 +29,9 @@ const workspaceRemoteAuthority = allowedAuthorities.includes(proof.workspaceRemo
 const productRequested = process.env.CONTAINER_PRODUCT === '1';
 const connectionProof = keys.every(k => checks[k]) && uiRemoteAuthority !== 'unobserved' && uiRemoteAuthority === workspaceRemoteAuthority;
 const connectionPassed = connectionProof && (rc === '0' || productRequested && proof.connectionChecksPassed === true);
-const productStatus = Object.fromEntries(['productInstalled', 'productWindowReloaded', 'productActivated'].map(k => [k, proof[k] === true]));
+const productStatus = Object.fromEntries(['productInstalled', 'productWindowReloaded', 'productActivated',
+  'productReloadAcknowledged', 'productFreshHostRegistered', 'productFreshUiWitness',
+  'productFreshWorkspaceWitness', 'productTargetWorkbenchSelected'].map(k => [k, proof[k] === true]));
 const productProof = sanitizeProductProof(proof.productProof);
 const bannerDiagnostics = sanitizeBannerDiagnostics(proof.bannerDiagnostics);
 const productPassed = productRequested && proof.containerProductRequested === true && connectionPassed && rc === '0' &&

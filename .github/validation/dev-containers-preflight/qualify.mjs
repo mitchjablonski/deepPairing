@@ -25,7 +25,9 @@ const allowedAuthorities = ['dev-container', 'attached-container'];
 const authorityProof = {uiRemoteAuthority: 'unobserved', workspaceRemoteAuthority: 'unobserved'};
 const productMode = process.env.CONTAINER_PRODUCT === '1';
 let connectionChecksPassed = false;
-const productStatus = {productInstalled: false, productWindowReloaded: false, productActivated: false};
+const productStatus = {productInstalled: false, productWindowReloaded: false, productActivated: false,
+  productReloadAcknowledged: false, productFreshHostRegistered: false,
+  productFreshUiWitness: false, productFreshWorkspaceWitness: false, productTargetWorkbenchSelected: false};
 let productProof = sanitizeProductProof(null);
 let bannerDiagnostics = sanitizeBannerDiagnostics(null);
 let productFailureReason = 'operation-failed';
@@ -357,18 +359,32 @@ try {
     stage('product-install');
     installContainerProduct(container, product.commit);
     productStatus.productInstalled = true;
-    stage('product-activate');
+    stage('product-reload-request');
     requestProductReload(container);
+    stage('product-reload-ack');
     const reloadDeadline = Date.now() + 60000;
     let reactivated = false;
     while (Date.now() < reloadDeadline) {
       try {
+        if (!productStatus.productReloadAcknowledged) {
+          const ack = readProductHost(container, 'reload-product-ack.json');
+          if (ack.requestConsumed === true) {
+            productStatus.productReloadAcknowledged = true;
+            stage('product-fresh-host');
+          }
+        }
         const host = readProductHost(container, 'product-host-ready.json');
-        if (host.productRegistered === true && host.workspaceProbeReactivated === true) { reactivated = true; break; }
+        if (productStatus.productReloadAcknowledged && host.productRegistered === true && host.workspaceProbeReactivated === true) {
+          productStatus.productFreshHostRegistered = true;
+          reactivated = true;
+          save();
+          break;
+        }
       } catch {}
       await sleep(500);
     }
     if (!reactivated) throw new Error('extension-activation');
+    stage('product-fresh-witnesses');
     // Discard earlier witnesses only after the new workspace host activated;
     // require both current UI/filesystem witnesses following the actual reload.
     fs.rmSync(path.join(root, 'ui-proof.json'), {force: true});
@@ -378,7 +394,13 @@ try {
     while (Date.now() < freshDeadline) {
       try {
         const local = ui();
+        productStatus.productFreshUiWitness ||= local.remoteNameIsContainer === true && local.remoteWorkspaceMarkerVerified === true &&
+          local.desktopUiExtension === true && allowedAuthorities.includes(local.remoteAuthority);
+        save();
         const remote = JSON.parse(docker(['cat', '/home/smoke/container-proof.json']));
+        productStatus.productFreshWorkspaceWitness ||= remote.remoteNameIsContainer === true && remote.workspaceMarkerVerified === true &&
+          remote.workspaceExtension === true && remote.nonRootWorkspaceHost === true && allowedAuthorities.includes(remote.remoteAuthority);
+        save();
         fresh = local.remoteNameIsContainer === true && local.remoteWorkspaceMarkerVerified === true && local.desktopUiExtension === true &&
           remote.remoteNameIsContainer === true && remote.workspaceMarkerVerified === true && remote.workspaceExtension === true &&
           remote.nonRootWorkspaceHost === true && allowedAuthorities.includes(local.remoteAuthority) && local.remoteAuthority === remote.remoteAuthority;
@@ -390,6 +412,7 @@ try {
     const owned = JSON.parse(execFileSync('docker', ['inspect', container], {timeout: 7000, encoding: 'utf8', maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe']}));
     if (owned.length !== 1 || owned[0].Id !== container || owned[0].Name !== '/' + name ||
       owned[0].Config?.Labels?.['dp767.owner'] !== name || owned[0].State?.Running !== true) throw new Error('extension-activation');
+    stage('product-target-workbench');
     let productWindow;
     const windowDeadline = Date.now() + 30000;
     while (Date.now() < windowDeadline) {
@@ -409,7 +432,9 @@ try {
       await sleep(500);
     }
     if (!productWindow) throw new Error('extension-activation');
+    productStatus.productTargetWorkbenchSelected = true;
     productStatus.productWindowReloaded = true;
+    stage('product-activate');
     productExercise = await import('./product-exercise.mjs');
     productController = await productExercise.prepareProduct({win: productWindow, containerId: container, root});
     requestProductActivation(container);

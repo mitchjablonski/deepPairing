@@ -37,6 +37,6 @@ export function requestProductActivation(containerId) {
   run(containerId, ['sh', '-c', 'umask 077 && test ! -e /home/smoke/stage2/activate-product && printf %s dp767-activate-product-v1 > /home/smoke/stage2/activate-product']);
 }
 export function readProductHost(containerId, member) {
-  if (!['product-host-ready.json', 'product-activated.json'].includes(member)) throw new Error('extension-activation');
+  if (!['reload-product-ack.json', 'product-host-ready.json', 'product-activated.json'].includes(member)) throw new Error('extension-activation');
   return JSON.parse(run(containerId, ['cat', '/home/smoke/stage2/' + member], 5000));
 }

@@ -34,7 +34,9 @@ exports.activate = context => {
       if (marker && authority !== 'unobserved' && self?.extensionKind === vscode.ExtensionKind.Workspace && process.geteuid() !== 0) {
         const reload = productBase + 'reload-product';
         const reloadAck = productBase + 'reload-product-ack.json';
-        if (fs.existsSync(reload) && !fs.existsSync(reloadAck) && productExtension()) {
+        // The official CLI already verified installation. The old host may not
+        // discover a newly installed extension until this reload completes.
+        if (fs.existsSync(reload) && !fs.existsSync(reloadAck)) {
           const info = fs.lstatSync(reload);
           if (!info.isFile() || info.uid !== process.geteuid() || fs.readFileSync(reload, 'utf8') !== 'dp767-reload-product-v1') return;
           fs.unlinkSync(reload);
