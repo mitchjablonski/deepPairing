@@ -1,0 +1,50 @@
+name: Remote SSH product qualification
+on:
+  push:
+    branches: [codex/767-remote-ssh-product]
+permissions:
+  contents: read
+env:
+  PRODUCT_SHA: b2a1709b0777911df8b5d54116ed31b9a5e34830
+jobs:
+  product-read-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          path: product
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Build, package, and exercise the isolated product
+        timeout-minutes: 30
+        shell: bash
+        env:
+          REMOTE_SSH_VERSION: 0.128.0
+        run: |
+          root="$(mktemp -d "$RUNNER_TEMP/dp767-product.XXXXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir -p "$root"/{home,tmp,cache,files}
+          packet="$GITHUB_WORKSPACE/.github/validation/remote-ssh-stage1"
+          if ! timeout --signal=TERM --kill-after=15s 420s env HOME="$root/home" TMPDIR="$root/tmp" \
+            XDG_CACHE_HOME="$root/cache" npm_config_cache="$root/cache/npm" \
+            bash "$packet/package-product.sh" "$GITHUB_WORKSPACE/product" "$root/files" "$PRODUCT_SHA" \
+            >"$root/packaging.log" 2>&1; then
+            phase="$(cat "$root/tmp/package-phase" 2>/dev/null || true)"
+            case "$phase" in checkout|dependencies|build|bundle|vsix|contents|stage) ;; *) phase=unknown;; esac
+            printf '{"deepPairingQualified":false,"authQualified":false,"failureStage":"product-package","phase":"%s"}\n' "$phase"
+            exit 1
+          fi
+          rc=0
+          timeout --signal=TERM --kill-after=20s 1250s env STAGE2_FILES="$root/files" \
+            bash "$packet/run.sh" >"$root/public.json" 2>"$root/run-private.log" || rc=$?
+          node "$packet/publish.mjs" "$root/public.json" "$rc"

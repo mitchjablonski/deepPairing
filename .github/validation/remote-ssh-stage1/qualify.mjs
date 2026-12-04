@@ -3,6 +3,9 @@ import path from "node:path";
 import {createRequire} from "node:module";
 import {execFileSync} from "node:child_process";
 import {readPackageStatus} from "./package-status.mjs";
+import {copyProduct, installProduct, requestActivation, waitForProduct} from "./install-product.mjs";
+import {prepareProduct, exerciseProduct, stopProduct} from "./product-exercise.mjs";
+import {productFailureReasons, sanitizeProductProof} from "./product-proof.mjs";
 const root = process.env.STAGE1_ROOT;
 const remoteVersion = process.env.REMOTE_SSH_VERSION;
 if (!root || remoteVersion !== "0.128.0") process.exit(1);
@@ -14,8 +17,10 @@ const userData = path.join(root, "user-data");
 const extensions = path.join(root, "extensions");
 const sshConfig = path.join(root, "ssh_config");
 let app;
+let controller;
 let stopping = false;
 let stage = "install-preflight";
+let stage1Passed = false;
 const status = {
   xorgReady: fs.existsSync(path.join(root, "xorg-ready")),
   packageOriginVerified: false, packageIdentityVerified: false,
@@ -23,7 +28,8 @@ const status = {
   nativeLibrariesResolved: false, electronAppCreated: false,
   remoteAttachProbeActivated: false, remoteNameIsSshObserved: false,
   remoteServerInstalled: false, remoteWorkbenchAttached: false,
-  electronWindowCreated: false, workbenchReady: false, electronExitedBeforeReady: false
+  electronWindowCreated: false, workbenchReady: false, electronExitedBeforeReady: false,
+  productInstalled: false, productActivated: false,
 };
 const markStage = value => {
   stage = value;
@@ -33,6 +39,7 @@ const markStage = value => {
 function classify(error) {
   // Inspect private launch diagnostics only to choose fixed public codes.
   const detail = error instanceof Error ? error.message : "";
+  if (productFailureReasons.has(detail)) return detail;
   if (/error while loading shared libraries|cannot open shared object|missing native library/i.test(detail)) return "missing-native-library";
   if (/no usable sandbox|suid sandbox|sandbox.*not.*configured|running as root.*no-sandbox|operation not permitted.*sandbox|failed to move to new namespace|failed to unshare|namespace.*operation not permitted/i.test(detail)) return "sandbox-unavailable";
   if (/missing X server|cannot open display|failed to open.*display|DISPLAY.*not set/i.test(detail)) return "display-unavailable";
@@ -48,6 +55,7 @@ function classify(error) {
 async function stop() {
   if (stopping) return;
   stopping = true;
+  try { if (controller) await stopProduct(controller); } catch {}
   try { await app?.close(); } catch {}
 }
 process.once("SIGTERM", () => { void stop().finally(() => process.exit(143)); });
@@ -104,7 +112,7 @@ try {
     "remote.SSH.showLoginTerminal": false
   }));
   markStage("electron-start");
-  app = await _electron.launch({
+  const launchOptions = {
     executablePath: executable,
     args: [
       "--user-data-dir=" + userData, "--extensions-dir=" + extensions,
@@ -115,7 +123,8 @@ try {
     ],
     env: {...process.env, VSCODE_SKIP_PRELAUNCH: "1"},
     timeout: 90000
-  });
+  };
+  app = await _electron.launch(launchOptions);
   status.electronAppCreated = true;
   app.process().once("exit", () => {
     if (!status.workbenchReady) status.electronExitedBeforeReady = true;
@@ -160,29 +169,47 @@ try {
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   if (proof) markStage("proof-validation");
-  const passed = proof?.stage1ProbeOnly === true &&
+  stage1Passed = proof?.stage1ProbeOnly === true &&
     status.remoteAttachProbeActivated && status.remoteNameIsSshObserved &&
     status.remoteServerInstalled && status.remoteWorkbenchAttached &&
     proof.remoteNameIsSsh === true && proof.remoteWorkspace === true &&
     proof.desktopUi === true && proof.workspaceExtension === true &&
     proof.vscodeVersion === vscodeVersion &&
     proof.deepPairingQualified === false && proof.authQualified === false;
+  if (!stage1Passed) throw new Error("proof");
+
+  markStage("product-install");
+  try { copyProduct(sshConfig); } catch { throw new Error("product-copy-failed"); }
+  installProduct(sshConfig, productInfo.commit);
+  status.productInstalled = true;
+
+  markStage("product-activate");
+  await app.close();
+  app = await _electron.launch(launchOptions);
+  const productWindow = await app.firstWindow({timeout: 60000});
+  await productWindow.waitForSelector(".monaco-workbench", {timeout: 45000});
+  controller = await prepareProduct({win: productWindow, sshConfig, root});
+  requestActivation(sshConfig);
+  await waitForProduct(sshConfig);
+  status.productActivated = true;
+
+  markStage("product-readonly");
+  const productProof = sanitizeProductProof(await exerciseProduct({win: productWindow, sshConfig, root, controller}));
   const published = {
     ...readPackageStatus(root),
     ...status,
-    stage1Passed: passed, stage1ProbeOnly: true,
+    stage1Passed,
     remoteNameIsSsh: proof?.remoteNameIsSsh === true,
     remoteWorkspace: proof?.remoteWorkspace === true,
     desktopUi: proof?.desktopUi === true,
     workspaceExtension: proof?.workspaceExtension === true,
     vscodeVersion, remoteSshVersion: remoteVersion, nodeVersion: process.version,
-    deepPairingQualified: false, authQualified: false
+    productProof,
   };
   fs.writeFileSync(path.join(root, "public-proof.json"), JSON.stringify(published));
-  if (!passed) throw new Error("proof");
 } catch (error) {
   fs.writeFileSync(path.join(root, "failure-proof.json"), JSON.stringify({
-    stage1Passed: false, stage1ProbeOnly: true,
+    stage1Passed,
     failureStage: stage, failureReason: classify(error), ...status,
     ...readPackageStatus(root),
     deepPairingQualified: false, authQualified: false

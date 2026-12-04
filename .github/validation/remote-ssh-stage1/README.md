@@ -375,3 +375,23 @@ Remote SSH requests a client download and transfer for the VS Code Server.
 [sshd has no default subsystem](https://man.openbsd.org/sshd_config#Subsystem).
 The disposable SSH fixture now configures the internal SFTP subsystem and
 requires one authenticated round trip of synthetic bytes before desktop launch.
+
+## Product qualification branch
+
+The connection-only run and trigger remain at immutable fixture commit
+`8c39a38f` on `codex/767-remote-ssh-stage1`. This branch runs only the separate
+product qualification workflow. The product checkout is pinned to
+`b2a1709b0777911df8b5d54116ed31b9a5e34830` and built on hosted Ubuntu with the
+repository's pnpm pin. The runner verifies the daemon bundle against the product
+tree, stages the extension under fixture publisher `dp-validation`, and
+matches the packaged product code, web assets, and `ws` runtime files to the
+build. The VSIX is installed only on the disposable SSH target.
+
+Require the existing SSH and sandbox positive controls, activation in the remote
+workspace extension host, the visible remote read-only notice, an initial page
+and a distinct live page, and continuous HTTP and WebSocket header presence
+observation with distinct controller traffic. The runner publishes fixed proof
+fields and failure stages. Detailed logs and test credentials stay job-owned.
+Exposure checks inspect current DOM, direct string globals and storage, and the
+captured bootstrap, message and request history. Header values are inspected
+privately for the fixture credential across all captured browser origins.

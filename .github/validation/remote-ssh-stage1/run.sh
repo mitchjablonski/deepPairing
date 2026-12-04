@@ -21,7 +21,7 @@ cleanup() {
     fi
     if [[ -f "$root/failure-stage" ]]; then
       candidate="$(cat "$root/failure-stage")"
-      case "$candidate" in install-preflight|host-prerequisites|package-install|target-bootstrap|ssh-readiness|xorg-preflight|xorg-startup|electron-dependencies|electron-start|electron-window|electron-workbench|remote-extension-discovery|proof-validation) stage="$candidate";; esac
+      case "$candidate" in install-preflight|host-prerequisites|package-install|target-bootstrap|ssh-readiness|xorg-preflight|xorg-startup|electron-dependencies|electron-start|electron-window|electron-workbench|remote-extension-discovery|proof-validation|product-install|product-activate|product-readonly) stage="$candidate";; esac
     fi
     if [[ -f "$root/failure-proof.json" ]]; then
       cat "$root/failure-proof.json"
@@ -65,7 +65,9 @@ printf '%s\n' '{"private":true}' > "$root/deps/package.json"
 npm --prefix "$root/deps" install --no-audit --no-fund --ignore-scripts --save-exact playwright-core@1.56.1 >"$root/dependency.log" 2>&1
 stage="target-bootstrap"
 timeout 240 docker build --quiet -t "$image" "$packet" >"$root/build.log" 2>&1
-container="$(docker create --cpus 2 --memory 3g --pids-limit 512 --publish 127.0.0.1::22 --mount "type=bind,src=$root/target-keys,dst=/run/keys,readonly" "$image")"
+container="$(docker create --cpus 2 --memory 3g --pids-limit 512 --publish 127.0.0.1::22 \
+  --mount "type=bind,src=$root/target-keys,dst=/run/keys,readonly" \
+  --mount "type=bind,src=${STAGE2_FILES:?},dst=/run/stage2,readonly" "$image")"
 docker start "$container" >/dev/null
 stage="ssh-readiness"
 port="$(docker port "$container" 22/tcp)"
@@ -106,7 +108,7 @@ printf '%s' "$stage" > "$root/failure-stage"
 export STAGE1_ROOT="$root" STAGE1_PACKET="$packet"
 # Drop inherited account tokens/environment from the Electron orchestration.
 set +e
-timeout --signal=TERM --kill-after=10s 540s env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" STAGE1_ROOT="$root" STAGE1_PACKET="$packet" REMOTE_SSH_VERSION="$REMOTE_SSH_VERSION" DEBUG=pw:browser xvfb-run -a -s '-screen 0 1280x800x24' bash "$packet/with-display.sh" >"$root/qualification.log" 2>&1
+timeout --signal=TERM --kill-after=10s 720s env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" STAGE1_ROOT="$root" STAGE1_PACKET="$packet" REMOTE_SSH_VERSION="$REMOTE_SSH_VERSION" DEBUG=pw:browser xvfb-run -a -s '-screen 0 1280x800x24' bash "$packet/with-display.sh" >"$root/qualification.log" 2>&1
 rc=$?
 set -e
 node "$packet/finalize.mjs" "$root" "$rc"

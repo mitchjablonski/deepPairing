@@ -1,17 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import {readPackageStatus} from "./package-status.mjs";
+import {productStages} from "./product-proof.mjs";
 const [root, code] = process.argv.slice(2);
 const exit = Number(code);
 if (!root || !Number.isInteger(exit) || exit < 0 || exit > 255) process.exit(1);
 const processResult = "exit-status-" + exit;
 const stages = new Set(["install-preflight", "host-prerequisites", "package-install", "target-bootstrap", "ssh-readiness",
   "xorg-preflight", "xorg-startup", "electron-dependencies", "electron-start",
-  "electron-window", "electron-workbench", "remote-extension-discovery", "proof-validation"]);
+  "electron-window", "electron-workbench", "remote-extension-discovery", "proof-validation", ...productStages]);
 const metrics = ["xorgReady", "nativeLibrariesResolved", "electronAppCreated",
   "electronWindowCreated", "workbenchReady", "electronExitedBeforeReady",
   "packageOriginVerified", "packageIdentityVerified", "packagedSandboxVerified",
-  "remoteAttachProbeActivated", "remoteNameIsSshObserved", "remoteServerInstalled", "remoteWorkbenchAttached"];
+  "remoteAttachProbeActivated", "remoteNameIsSshObserved", "remoteServerInstalled", "remoteWorkbenchAttached",
+  "productInstalled", "productActivated"];
 const file = name => path.join(root, name);
 function json(name) { try { return JSON.parse(fs.readFileSync(file(name), "utf8")); } catch { return null; } }
 const failure = json("failure-proof.json");
