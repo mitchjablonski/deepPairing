@@ -61,7 +61,7 @@ describe("deeppairing guide (#681)", () => {
     expect(guide).not.toMatch(/until\s+you\s+address\s+them/);
     for (const field of [
       "intent", "parentCommentId", "htmlAnchor", "ruleOut", "successor.id", "omittedComments",
-      "verdict", '"revised"', '"rejected"', "reason", "reasonTruncated", "notes", "omittedNotes",
+      "verdict", '"revised"', '"rejected"', "reason", "reasonTruncated", "messageTruncated", "notes", "omittedNotes",
     ]) {
       expect(guide).toContain(field);
     }

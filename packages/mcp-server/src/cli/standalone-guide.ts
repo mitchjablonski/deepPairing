@@ -211,7 +211,8 @@ ${renderPageAuthoringGuide()}
   If a watched save (--path) was refused by the rejection gate or could not be
   read while this version is still open, fileWatchRefused reports it once:
     - cause: "gate" | "unreadable", sourcePath, at, message, summary
-      (plus concept on gate refusals). Change the file or ask your pair;
+      (plus concept on gate refusals, and messageTruncated: true if a very
+      long message was clipped). Change the file or ask your pair;
       a clean save still supersedes into successor.id.
   A read returns at most ${PAGE_FEEDBACK_MAX_COMMENTS} items and ${PAGE_FEEDBACK_MAX_KIB} KiB of JSON. The verdict and fileWatchRefused claim space
   first. omittedComments counts anchored comments that didn't fit, and

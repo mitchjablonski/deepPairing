@@ -327,6 +327,52 @@ describe("#773 — standalone read-page-feedback reports refused watched saves",
     }
   });
 
+  it("caps oversized fileWatchRefused.message (and summary) within MAX_RESPONSE_BYTES with messageTruncated: true and lets subsequent reads see comments", async () => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      store.createArtifact({
+        id: "art_oversized_refusal",
+        type: "page",
+        title: "Hosting",
+        content: { title: "Hosting", html: "<p>Base</p>", sourcePath: "docs/page.html" },
+      });
+      store.addComment({ id: "cmt_after_refusal", artifactId: "art_oversized_refusal", author: "human", content: "Can still read comments after refusal" });
+      const oversized = '🙂"\\'.repeat(18_000);
+      store.setPageFileWatch("art_oversized_refusal", "refused", {
+        at: new Date().toISOString(),
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        message: oversized,
+        concept: "Deploy: Railway",
+        digest: "oversized-refusal-digest",
+      });
+
+      const first = await f.readFeedback(daemon, "art_oversized_refusal");
+      expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+      expect(first.fileWatchRefused).toMatchObject({
+        cause: "gate",
+        concept: "Deploy: Railway",
+        messageTruncated: true,
+      });
+      const refused = first.fileWatchRefused as { message: string; summary: string };
+      expect(refused.message.length).toBeGreaterThan(0);
+      expect(refused.message.length).toBeLessThan(oversized.length);
+      expect(oversized.startsWith(refused.message)).toBe(true);
+      expect(Buffer.from(refused.message, "utf8").toString("utf8")).toBe(refused.message);
+      expect(refused.summary).toContain(refused.message);
+
+      // Once consumed, subsequent reads are unblocked and deliver the pending comment.
+      const second = await f.readFeedback(daemon, "art_oversized_refusal");
+      expect(second.fileWatchRefused).toBeUndefined();
+      expect(second.notes).toMatchObject([{ id: "cmt_after_refusal", content: "Can still read comments after refusal" }]);
+    } finally {
+      f.dispose();
+    }
+  });
+
   it("reports undelivered refusals read-only with ended wording after standalone closeout (warm & cold identical)", async () => {
     const f = fixture();
     try {
