@@ -44936,6 +44936,7 @@ function formatRefusedWatchLine(a, r, ended = false) {
 // src/daemon/page-feedback.ts
 var MAX_COMMENTS = 50;
 var MAX_RESPONSE_BYTES = 64 * 1024;
+var MAX_REFUSED_SUMMARY_TITLE_CHARS = 200;
 function pageMetadata({ id, version: version2, status }) {
   return { id, version: version2, status };
 }
@@ -44985,36 +44986,87 @@ function hasPageFeedback(store, artifactId) {
 function bytes(value) {
   return Buffer.byteLength(JSON.stringify(value));
 }
+function wholeEnd(text, end) {
+  return end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1]) && /[\uDC00-\uDFFF]/.test(text[end] ?? "") ? end - 1 : end;
+}
 function fitVerdictReason(result2, verdict, reason) {
   verdict.reason = reason;
   if (bytes(result2) <= MAX_RESPONSE_BYTES) return;
   verdict.reasonTruncated = true;
-  const wholeEnd = (end) => end > 0 && /[\uD800-\uDBFF]/.test(reason[end - 1]) && /[\uDC00-\uDFFF]/.test(reason[end] ?? "") ? end - 1 : end;
   let low = 0;
   let high = Math.min(reason.length, MAX_RESPONSE_BYTES);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    verdict.reason = reason.slice(0, wholeEnd(mid));
+    verdict.reason = reason.slice(0, wholeEnd(reason, mid));
     if (bytes(result2) <= MAX_RESPONSE_BYTES) low = mid;
     else high = mid - 1;
   }
-  verdict.reason = reason.slice(0, wholeEnd(low));
+  verdict.reason = reason.slice(0, wholeEnd(reason, low));
   if (bytes(result2) > MAX_RESPONSE_BYTES) delete verdict.reason;
+}
+function clipSurrogateSafe(text, maxUnits) {
+  if (text.length <= maxUnits) return text;
+  if (maxUnits <= 0) return "";
+  return `${text.slice(0, wholeEnd(text, Math.max(0, maxUnits - 1)))}\u2026`;
+}
+function fitSummaryFallback(result2, refusedOut, rawSummary) {
+  let low = 0;
+  let high = Math.min(rawSummary.length, MAX_RESPONSE_BYTES);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    refusedOut.summary = rawSummary.slice(0, wholeEnd(rawSummary, mid));
+    if (bytes(result2) <= MAX_RESPONSE_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  refusedOut.summary = rawSummary.slice(0, wholeEnd(rawSummary, low));
+}
+function fitRefusedNotice(result2, refusedOut, page, refused2, ended) {
+  refusedOut.message = refused2.message;
+  refusedOut.summary = formatRefusedWatchLine(page, refused2, ended);
+  if (bytes(result2) <= MAX_RESPONSE_BYTES) return;
+  const summaryPage = page.title.length > MAX_REFUSED_SUMMARY_TITLE_CHARS ? { ...page, title: clipSurrogateSafe(page.title, MAX_REFUSED_SUMMARY_TITLE_CHARS) } : page;
+  refusedOut.summary = formatRefusedWatchLine(summaryPage, refused2, ended);
+  if (bytes(result2) <= MAX_RESPONSE_BYTES) return;
+  refusedOut.messageTruncated = true;
+  const emptySummary = formatRefusedWatchLine(summaryPage, { ...refused2, message: "" }, ended);
+  refusedOut.message = "";
+  refusedOut.summary = emptySummary;
+  if (bytes(result2) > MAX_RESPONSE_BYTES) {
+    if (refused2.message.length === 0) delete refusedOut.messageTruncated;
+    fitSummaryFallback(result2, refusedOut, emptySummary);
+    if (bytes(result2) > MAX_RESPONSE_BYTES) delete refusedOut.messageTruncated;
+    return;
+  }
+  let low = 0;
+  let high = Math.min(refused2.message.length, MAX_RESPONSE_BYTES);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const prefix2 = refused2.message.slice(0, wholeEnd(refused2.message, mid));
+    refusedOut.message = prefix2;
+    refusedOut.summary = formatRefusedWatchLine(summaryPage, { ...refused2, message: prefix2 }, ended);
+    if (bytes(result2) <= MAX_RESPONSE_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  const prefix = refused2.message.slice(0, wholeEnd(refused2.message, low));
+  refusedOut.message = prefix;
+  refusedOut.summary = formatRefusedWatchLine(summaryPage, { ...refused2, message: prefix }, ended);
+  if (bytes(result2) > MAX_RESPONSE_BYTES) delete refusedOut.messageTruncated;
 }
 function readPageFeedbackWithNotices(store, artifactId, wait, opts) {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
   const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
   if (!page) return { result: void 0 };
+  const ended = opts?.ended === true;
   const successor = findPageSuccessor(page, artifacts);
   const undelivered = undeliveredRefusedWatch(page, successor);
   const fileWatchRefused = undelivered?.refused ? {
     at: undelivered.refused.at,
     sourcePath: undelivered.refused.sourcePath,
     cause: undelivered.refused.cause,
-    message: undelivered.refused.message,
+    message: "",
     ...undelivered.refused.concept ? { concept: undelivered.refused.concept } : {},
-    summary: formatRefusedWatchLine(page, undelivered.refused, opts?.ended === true)
+    summary: ""
   } : void 0;
   const event = latestPageVerdict(page);
   const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
@@ -45038,6 +45090,9 @@ function readPageFeedbackWithNotices(store, artifactId, wait, opts) {
     ...wait
   };
   if (bytes(result2) > MAX_RESPONSE_BYTES) return { result: "metadata_too_large" };
+  if (fileWatchRefused && undelivered?.refused) {
+    fitRefusedNotice(result2, fileWatchRefused, page, undelivered.refused, ended);
+  }
   if (verdict && reasonComment) {
     verdict.commentId = reasonComment.id;
     if (bytes(result2) > MAX_RESPONSE_BYTES) delete verdict.commentId;
