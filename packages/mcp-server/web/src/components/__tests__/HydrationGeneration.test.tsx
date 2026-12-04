@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import App from "../../App";
-import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
+import { setAdapterFactoryForTests, type ConnectionAdapter, type ConnectionRefusal } from "../../lib/connection-adapter";
 
-class FakeAdapter {
+class FakeAdapter implements ConnectionAdapter {
   connectHandler: (() => void) | null = null;
   disconnectHandler: (() => void) | null = null;
   messageHandler: ((message: unknown) => void) | null = null;
-  fatalHandler: (() => void) | null = null;
-  refusalHandler: ((info: { code: string; sessionId: string }) => void) | null = null;
+  fatalHandler: ((info: { liveProjectRoot?: string; liveHash: string }) => void) | null = null;
+  refusalHandler: ((info: ConnectionRefusal) => void) | null = null;
   switched: string[] = [];
   onConnect(h: () => void) { this.connectHandler = h; }
   onDisconnect(h: () => void) { this.disconnectHandler = h; }
   onMessage(h: (message: unknown) => void) { this.messageHandler = h; }
-  onFatalMismatch(h: () => void) { this.fatalHandler = h; }
-  onConnectionRefused(h: (info: { code: string; sessionId: string }) => void) { this.refusalHandler = h; }
+  onFatalMismatch(h: (info: { liveProjectRoot?: string; liveHash: string }) => void) { this.fatalHandler = h; }
+  onConnectionRefused(h: (info: ConnectionRefusal) => void) { this.refusalHandler = h; }
   connect() { this.connectHandler?.(); }
   disconnect() { this.disconnectHandler?.(); }
   switchSession(id: string) { this.switched.push(id); }
@@ -166,7 +166,7 @@ describe("applied hydration evidence belongs to a retained frame, not just a reu
       old.connect();
       old.emit(snapshot("B"));
       old.disconnect();
-      old.fatalHandler?.();
+      old.fatalHandler?.({ liveHash: "other" });
       old.refusalHandler?.({ code: "session_review_conflict", sessionId: "B" });
     });
     expect(useConnectionStore.getState()).toMatchObject({ connected: true, sessionId: "B", hydrated: false, staleDaemon: false, snapshotUnavailable: false, sessionConflict: false });

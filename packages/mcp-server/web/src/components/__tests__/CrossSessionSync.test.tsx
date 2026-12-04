@@ -10,7 +10,7 @@ import { useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
 import { useConnectionGraceStore } from "../../lib/connectionGrace";
 import { useSiblingSyncStore } from "../../lib/siblingSync";
-import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
+import { setAdapterFactoryForTests, type ConnectionAdapter } from "../../lib/connection-adapter";
 
 /**
  * #464 review (CI flake, root cause) — App's bootstrap used to open a REAL
@@ -20,7 +20,7 @@ import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
  * not transport: a quiet fake adapter that never connects or drops keeps the
  * connection state exactly what each test sets.
  */
-const noopAdapter = {
+const noopAdapter: ConnectionAdapter & { switchSession(): void } = {
   connect() {}, disconnect() {}, onMessage() {}, onConnect() {}, onDisconnect() {},
   refreshUrl() {}, onFatalMismatch() {}, onConnectionRefused() {}, retryAfterRefusal() {}, switchSession() {},
 };

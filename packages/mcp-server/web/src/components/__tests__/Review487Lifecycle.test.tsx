@@ -14,7 +14,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
  *     A→B→A with a replaced draft must not clear, close or announce.
  */
 const adapters: FakeAdapter[] = [];
-class FakeAdapter {
+class FakeAdapter implements ConnectionAdapter {
   messageHandler: ((d: any) => void) | null = null;
   connectHandler: (() => void) | null = null;
   disconnectHandler: (() => void) | null = null;
@@ -33,7 +33,7 @@ class FakeAdapter {
 }
 
 import App from "../../App";
-import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
+import { setAdapterFactoryForTests, type ConnectionAdapter } from "../../lib/connection-adapter";
 import { RequestComposerBanner, OPEN_REQUEST_COMPOSER_EVENT } from "../RequestComposerBanner";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore, artifactStoreGeneration } from "../../stores/artifact";
