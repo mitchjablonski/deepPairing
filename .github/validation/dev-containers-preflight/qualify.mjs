@@ -417,13 +417,15 @@ try {
     const windowDeadline = Date.now() + 30000;
     while (Date.now() < windowDeadline) {
       const candidates = [];
-      for (const window of app.windows().filter(page => !page.isClosed()).slice(0, 8)) {
+      const windows = app.windows().filter(page => !page.isClosed());
+      if (windows.length > 8) throw new Error('extension-activation');
+      for (const window of windows) {
         try {
-          const indicator = await window.locator('[id="status.host"]').innerText({timeout: 1000});
-          // VS Code can label this indicator with the image/user rather than
-          // container ID. The fresh exact-target two-host proof above binds it;
-          // require the explicit container status and a unique workspace page.
-          if ((await window.title()).includes('workspace') && /\b(?:Dev Container|Attached Container)\s*:/i.test(indicator) &&
+          // This fixture item is shown by the real Desktop UI extension only
+          // after allowed remote context, exact remote URI and actual marker
+          // validation. Product content never creates or receives this witness.
+          const witness = window.locator('.part.statusbar').getByText('DP767 verified container product workspace', {exact: true});
+          if (await witness.count() === 1 && await witness.isVisible() &&
             await window.locator('.monaco-workbench').isVisible()) candidates.push(window);
         } catch {}
       }
