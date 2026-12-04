@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PAGE_HTML_MAX_BYTES, readFileWatch } from "@deeppairing/shared";
+import { PAGE_FILE_WATCH_LIMITS, PAGE_HTML_MAX_BYTES, readFileWatch } from "@deeppairing/shared";
 import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 import { projectHashOf } from "../../project-root.js";
 import { createStandaloneSessionId } from "../../standalone-session-id.js";
@@ -340,12 +340,16 @@ describe("#773 — standalone read-page-feedback reports refused watched saves",
         content: { title: "Hosting", html: "<p>Base</p>", sourcePath: "docs/page.html" },
       });
       store.addComment({ id: "cmt_after_refusal", artifactId: "art_oversized_refusal", author: "human", content: "Can still read comments after refusal" });
-      const oversized = '🙂"\\'.repeat(18_000);
+      // PageFileWatchRefusedSchema caps message at PAGE_FILE_WATCH_LIMITS.message (2000 chars);
+      // pair a schema-valid 2000-char escaped/emoji message with a tight envelope so
+      // message + summary still exceeds MAX_RESPONSE_BYTES and triggers messageTruncated.
+      const longMessage = '🙂"\\'.repeat(PAGE_FILE_WATCH_LIMITS.message / 4);
+      const longSourcePath = `docs/${"p".repeat(30_000)}.html`;
       store.setPageFileWatch("art_oversized_refusal", "refused", {
         at: new Date().toISOString(),
-        sourcePath: "docs/page.html",
+        sourcePath: longSourcePath,
         cause: "gate",
-        message: oversized,
+        message: longMessage,
         concept: "Deploy: Railway",
         digest: "oversized-refusal-digest",
       });
@@ -359,8 +363,8 @@ describe("#773 — standalone read-page-feedback reports refused watched saves",
       });
       const refused = first.fileWatchRefused as { message: string; summary: string };
       expect(refused.message.length).toBeGreaterThan(0);
-      expect(refused.message.length).toBeLessThan(oversized.length);
-      expect(oversized.startsWith(refused.message)).toBe(true);
+      expect(refused.message.length).toBeLessThan(longMessage.length);
+      expect(longMessage.startsWith(refused.message)).toBe(true);
       expect(Buffer.from(refused.message, "utf8").toString("utf8")).toBe(refused.message);
       expect(refused.summary).toContain(refused.message);
 
