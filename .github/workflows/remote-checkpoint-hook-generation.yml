@@ -1,0 +1,41 @@
+name: Generate the checkpoint hook for review
+on:
+  push:
+    branches: [codex/785-hook-wording-generation]
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Generate the exact reviewed hook in an isolated environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d1873efb643a2e76a9b7cc661c48710ddef71c06
+          test "$(node --version)" = v22.13.0
+          test "$(pnpm --version)" = 10.33.0
+          test "$(node -p 'require("./package.json").packageManager')" = pnpm@10.33.0
+          root="$(mktemp -d "$RUNNER_TEMP/dp785-hooks.XXXXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir -p "$root"/{home,tmp,cache,store}
+          env HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" \
+            pnpm install --frozen-lockfile --store-dir "$root/store"
+          env HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" \
+            pnpm --filter @deeppairing/mcp-server gen:hooks
+          test "$(git diff --name-only HEAD)" = packages/mcp-server/src/cli/hook-scripts.generated.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-checkpoint-hook-${{ github.sha }}
+          path: packages/mcp-server/src/cli/hook-scripts.generated.ts
+          if-no-files-found: error
+          retention-days: 7
