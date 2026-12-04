@@ -34058,7 +34058,6 @@ function scanContentForSecrets(content, maxDepth = DEFAULT_SCAN_DEPTH) {
 // src/export/format-html.ts
 var MAX_SNIPPET_LINES = 40;
 var MAX_CODE_LINES = 120;
-var MAX_DIFF_LINES_PER_FILE = 400;
 var DIFF_COLLAPSE_THRESHOLD = 24;
 var REPO_URL = "https://github.com/mitchjablonski/deepPairing";
 var BLOCK_MARK = '<span class="gate-mark"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M4.2 8h7.6"/></svg></span>';
@@ -34389,7 +34388,6 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const charCap = activeBudget ? Math.min(activeBudget.remaining, HARD_BODY_CAP) : Infinity;
   const rows = [];
   let emitted = 0;
-  let dropped = 0;
   let chars = 0;
   let sizeTruncated = false;
   outer: for (const hunk of hunks) {
@@ -34397,10 +34395,6 @@ function diffBlock(file2, includeCode, projectRoot2) {
       rows.push(`<div class="dl dl--hunk">${escText(clipLine(hunk.header))}</div>`);
     }
     for (const line of hunk?.lines ?? []) {
-      if (emitted >= MAX_DIFF_LINES_PER_FILE) {
-        dropped++;
-        continue;
-      }
       const kind = line?.kind === "add" ? "add" : line?.kind === "del" ? "del" : "ctx";
       const sign = kind === "add" ? "+" : kind === "del" ? "-" : " ";
       const num2 = kind === "del" ? line?.oldLine : line?.newLine;
@@ -34415,9 +34409,6 @@ function diffBlock(file2, includeCode, projectRoot2) {
       chars += row.length;
       emitted++;
     }
-  }
-  if (dropped > 0) {
-    rows.push(`<div class="dl dl--trunc">\u2026 truncated \u2014 ${plural(dropped, "more diff line")} not shown</div>`);
   }
   if (sizeTruncated) {
     rows.push(`<div class="dl dl--trunc">\u2026 truncated for size \u2014 the rest of this diff is in the session itself.</div>`);
