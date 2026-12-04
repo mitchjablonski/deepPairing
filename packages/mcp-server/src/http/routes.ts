@@ -1154,8 +1154,11 @@ export function createHttpRoutes(
     }
     return withReviewWrite(c, store, sid, async (sid) => {
       await store.renameArtifact(artifactId, title);
-      broadcast({ type: "artifact_renamed", artifactId, title }, sid);
-      return c.json({ status: "renamed", artifactId });
+      // #686 P2d — the rename bumps updatedAt, which a skeleton plan's approve
+      // binds to; tabs must learn it or their next approve reads as stale.
+      const updatedAt = (await store.getArtifacts()).find((a) => a.id === artifactId)?.updatedAt;
+      broadcast({ type: "artifact_renamed", artifactId, title, ...(updatedAt ? { updatedAt } : {}) }, sid);
+      return c.json({ status: "renamed", artifactId, ...(updatedAt ? { updatedAt } : {}) });
     });
   });
 
