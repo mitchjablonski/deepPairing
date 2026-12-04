@@ -161,7 +161,6 @@ export interface HtmlExportOptions {
 
 const MAX_SNIPPET_LINES = 40;
 const MAX_CODE_LINES = 120;
-const MAX_DIFF_LINES_PER_FILE = 400;
 const DIFF_COLLAPSE_THRESHOLD = 24;
 const REPO_URL = "https://github.com/mitchjablonski/deepPairing";
 
@@ -709,8 +708,8 @@ interface CodeBlockOptions {
 /**
  * R3 — the WHOLE-PAGE size bound.
  *
- * Every cap in this file was per-thing (40 snippet lines, 400 diff lines per
- * file) and none of them multiplied: 60 changesets × 40 files × 500 diff lines
+ * Every cap in this file was per-thing (40 snippet lines, then 400 diff lines
+ * per file) and none of them multiplied: 60 changesets × 40 files × 500 diff lines
  * produced a 210 MB single HTML file. That isn't a big page, it's an
  * unopenable one — and the daemon builds it in memory, in-process, before it
  * can find out how big it got.
@@ -850,8 +849,10 @@ function diffBlock(file: ChangesetFile, includeCode: boolean, projectRoot?: stri
   }
 
   // R3 — a diff is the single biggest thing this page renders, so it asks the
-  // page budget BEFORE building 400 rows it may not be able to keep, then
-  // charges what it actually emitted.
+  // page budget BEFORE building rows it may not be able to keep, then
+  // charges what it actually emitted. There is no per-file LINE cap: a fixed
+  // 400 cut a reviewed PR's long file mid-diff on a page nowhere near its size
+  // bound. The byte budgets below (per body and per page) are the real limit.
   if (!budgetHasRoom()) {
     return `<div class="file">${header}${SIZE_TRUNCATED_NOTE}</div>`;
   }
@@ -862,7 +863,6 @@ function diffBlock(file: ChangesetFile, includeCode: boolean, projectRoot?: stri
   const charCap = activeBudget ? Math.min(activeBudget.remaining, HARD_BODY_CAP) : Infinity;
   const rows: string[] = [];
   let emitted = 0;
-  let dropped = 0;
   let chars = 0;
   let sizeTruncated = false;
   outer: for (const hunk of hunks) {
@@ -870,7 +870,6 @@ function diffBlock(file: ChangesetFile, includeCode: boolean, projectRoot?: stri
       rows.push(`<div class="dl dl--hunk">${escText(clipLine(hunk.header))}</div>`);
     }
     for (const line of hunk?.lines ?? []) {
-      if (emitted >= MAX_DIFF_LINES_PER_FILE) { dropped++; continue; }
       const kind = line?.kind === "add" ? "add" : line?.kind === "del" ? "del" : "ctx";
       const sign = kind === "add" ? "+" : kind === "del" ? "-" : " ";
       const num = kind === "del" ? line?.oldLine : line?.newLine;
@@ -884,9 +883,6 @@ function diffBlock(file: ChangesetFile, includeCode: boolean, projectRoot?: stri
       chars += row.length;
       emitted++;
     }
-  }
-  if (dropped > 0) {
-    rows.push(`<div class="dl dl--trunc">… truncated — ${plural(dropped, "more diff line")} not shown</div>`);
   }
   if (sizeTruncated) {
     rows.push(`<div class="dl dl--trunc">… truncated for size — the rest of this diff is in the session itself.</div>`);
