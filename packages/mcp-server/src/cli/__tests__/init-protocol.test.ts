@@ -316,17 +316,24 @@ describe("full `deeppairing init` protocol alignment (#771)", () => {
 
     const stdout = runSourceInit(minimalProj, ["--minimal"]);
     expect(stdout).toContain("minimal mode");
+    expect(stdout).toContain("warns about pending reviews at session end");
+    expect(stdout).not.toContain("prevents stopping with pending reviews");
 
     const claudeMd = fs.readFileSync(path.join(minimalProj, "CLAUDE.md"), "utf-8");
     expect(claudeMd).toContain("<!-- deepPairing -->");
     expect(claudeMd).toContain("# deepPairing Collaboration Protocol (minimal)");
     expect(claudeMd).toContain("deeppairing://onboarding");
+    expect(claudeMd).toContain("https://github.com/mitchjablonski/deepPairing/blob/main/claude-plugin/skills/pairing-protocol/SKILL.md");
+    expect(claudeMd).not.toContain("to inject the full");
     expect(claudeMd).toMatch(/Wait for your pair's choice or approval via `check_feedback`/);
     expect(claudeMd).not.toContain("## Cadence — Decisions Real-Time, Comprehension Batched");
     expect(claudeMd).not.toContain("packages/mcp-server/src/cli/init.ts");
     for (const stale of [...STALE_MANDATES, /per-edit checkpoints/i]) {
       expect(claudeMd).not.toMatch(stale);
     }
+    // The existing marker also preserves this real minimal block on full-init reruns.
+    runSourceInit(minimalProj);
+    expect(fs.readFileSync(path.join(minimalProj, "CLAUDE.md"), "utf-8")).toBe(claudeMd);
   });
 
   it("preserves existing project-owned CLAUDE.md content and does not rewrite an already-marked file", () => {
