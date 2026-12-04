@@ -564,6 +564,16 @@ describe("formatSessionHtml — size sanity", () => {
     expect(shortIdx).toBeLessThan(detailsIdx);
   });
 
+  it("exports a long reviewed file's diff in full — no fixed 400-line cut", () => {
+    const state = richState();
+    const cs = state.artifacts.find((a) => a.id === "art_changeset")!;
+    (cs.content as any).files[1].hunks = [{ header: "@@ -1,1200 +1,1200 @@", lines: longHunkLines(1200) }];
+    const html = formatSessionHtml(state, OPTS);
+    expect(html).toMatch(/Show the diff \(1200 lines\)/);
+    expect(html).not.toMatch(/more diff lines? not shown/);
+    expect(html.toLowerCase()).not.toContain("truncated for size");
+  });
+
   it("truncates an over-long snippet with an explicit marker", () => {
     const state = richState();
     (state.artifacts[0]!.content as any).findings[0].evidence[0].snippet =

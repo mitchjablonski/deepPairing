@@ -176,16 +176,22 @@ describe("embedded CLAUDE.md protocol carries the same guidance (U0.5 + V3)", ()
     expect(initSrc).toMatch(/Stop hook/);
   });
 
-  // V3 — per-edit checkpoint cadence rule pinned in the embedded protocol.
-  it("init.ts EMBEDDED_PROTOCOL contains the Per-Edit Checkpoint section", async () => {
+  // #771 — EMBEDDED_PROTOCOL aligns with #190's batched changeset/debrief cadence
+  // (replacing the retired per-edit-checkpoint mandate while keeping the
+  // documented single-file surgical exception and PostToolUse receipt note).
+  it("init.ts EMBEDDED_PROTOCOL carries the batched changeset + debrief cadence and single-fix exception (#771)", async () => {
     const initSrc = fs.readFileSync(
       path.resolve(import.meta.dirname, "../../cli/init.ts"),
       "utf-8",
     );
-    expect(initSrc).toMatch(/## Per-Edit Checkpoint/);
+    expect(initSrc).toMatch(/## Cadence — Decisions Real-Time, Comprehension Batched/);
+    expect(initSrc).toMatch(/present_changeset/);
+    expect(initSrc).toMatch(/present_debrief/);
+    expect(initSrc).toMatch(/present_page/);
+    expect(initSrc).toMatch(/single-file, no-decision,?\s+surgical\s+fix/i);
+    expect(initSrc).toMatch(/\*\*sparingly\*\*/);
     expect(initSrc).toMatch(/PostToolUse hook/);
-    expect(initSrc).toMatch(/log_reasoning/);
-    expect(initSrc).toMatch(/present_code_change/);
+    expect(initSrc).not.toMatch(/## Per-Edit Checkpoint/);
   });
 
   // Fix A + B — comment-reply mirror + decision-revision sections.
