@@ -49,10 +49,12 @@ uncovered edits run at once for the same lineage, file, and presentations, only
 the hook that creates the record reminds. A presentation in any candidate
 session changes the fingerprint, and that includes the inherited parent's
 session. The next unreviewed edit then reminds, even when the receipt expired
-unclaimed. Claiming any receipt (valid, expired, or corrupt) also clears the
-lineage's reminder records for that file. An uncovered claim always reminds.
-That keeps the reset working when the store could not write a presentation
-stamp. Unrelated sessions are never read. If the reminder state cannot be read
+unclaimed. A receipt claim never touches reminder state; the exclusive create
+is the only reminder decision. If the store cannot write a presentation stamp,
+it removes any stale stamp and deletes that file's reminder records for every
+owner under `checkpoint-reminders/*/<path-sha256>/`. That direction is
+deliberate: deleting a reminder can only cause one extra reminder, never
+silence. Unrelated sessions are never read. If the reminder state cannot be read
 or written, the hook reminds.
 
 ## Supported hook host contract

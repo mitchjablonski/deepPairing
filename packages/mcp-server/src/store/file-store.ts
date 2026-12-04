@@ -47,7 +47,7 @@ import { PageRevisionFeedbackConflictError, provePageRevisionFeedback, type Page
 const isStanceAddedVia = (v: unknown): v is StanceAddedVia => v === "cli" || v === "mcp";
 const isStanceRequestedBy = (v: unknown): v is StanceRequestedBy => v === "user" || v === "unknown";
 import { canonicalizeWorktreePath } from "../git-worktree.js";
-import { checkpointReceiptPath, presentationStampPath } from "../hooks/checkpoint-stamps.js";
+import { checkpointFileKey, checkpointReceiptPath, presentationStampPath, reminderRoot } from "../hooks/checkpoint-stamps.js";
 
 export type { DecisionRecord, PlanReviewRecord };
 // Re-exported so existing `import { ProjectGuardrail } from "./file-store.js"`
@@ -894,9 +894,23 @@ export class FileStore implements IStore {
     } catch {
       // Fail loud: a stale stamp would let an old reminder keep the hook quiet
       // after this review. Removing it changes what the hook saw, so it reminds.
-      // With no old stamp to remove, the receipt is the signal: the hook resets
-      // this file's reminders when it claims the receipt, valid or expired.
       try { fs.unlinkSync(stampPath); } catch { /* absent or unwritable */ }
+      // With no old stamp to remove (a first write failing), what the hook saw
+      // is unchanged, so delete the file's reminder records for EVERY owner
+      // instead. Deliberately broad: the child that reminded may sit in another
+      // owner dir than this session, and deleting a reminder can only cause one
+      // extra reminder, never silence.
+      this.clearCheckpointReminders(filePath);
+    }
+  }
+
+  private clearCheckpointReminders(filePath: string): void {
+    const root = reminderRoot(this.basePath);
+    let owners: string[];
+    try { owners = fs.readdirSync(root); } catch { return; /* no reminders yet */ }
+    const key = checkpointFileKey(filePath);
+    for (const owner of owners) {
+      try { fs.rmSync(path.join(root, owner, key), { recursive: true, force: true }); } catch { /* best-effort */ }
     }
   }
 

@@ -25,9 +25,10 @@
  * hooks that saw the same set race on O_EXCL and only one reminds. A
  * presentation in any candidate session (the event's own or the inherited
  * parent's) changes a stamp, so the next unreviewed edit reminds again whether
- * or not the receipt was ever claimed. Claiming any receipt also resets the
- * lineage's reminders, which covers a presentation whose stamp the store could
- * not write. Unreadable or unwritable reminder state means remind.
+ * or not the receipt was ever claimed. A receipt claim never touches reminder
+ * state. If the store cannot write a stamp it deletes the file's reminders
+ * instead (`FileStore.writePresentationStamp`). Unreadable or unwritable
+ * reminder state means remind.
  *
  * Non-blocking throughout: every path exits 0. A stdout message + exit 2 showed
  * Claude only an empty-stderr "blocking error" with no reason.
@@ -305,7 +306,6 @@ export function runCheckpointHook(stdin: string, now: number = Date.now()): neve
     }
 
     let covered = false;
-    let claimed = false;
     // #532 — the receipt key is canonical: an edit inside a git linked
     // worktree keys on the same repo-relative path in the main checkout,
     // exactly as file-store writes it (the root is the main checkout).
@@ -314,9 +314,7 @@ export function runCheckpointHook(stdin: string, now: number = Date.now()): neve
     if (absolutePath) {
       for (const sessionId of resolvedCandidateIds) {
         try {
-          const outcome = claimReceipt(dpDir, sessionId, absolutePath, now);
-          claimed = true;
-          covered = outcome === "covered";
+          covered = claimReceipt(dpDir, sessionId, absolutePath, now) === "covered";
         } catch {
           /* no receipt here: try the next known lineage candidate */
         }
@@ -324,31 +322,22 @@ export function runCheckpointHook(stdin: string, now: number = Date.now()): neve
       }
     }
 
-    // #788 — the reminder belongs to this hook's own identity (the first
-    // candidate), but what it saw spans every candidate, so a presentation in
-    // the inherited parent session resets a reminder the child recorded.
-    const ownerId = resolvedCandidateIds[0];
-    const dir = absolutePath && ownerId ? reminderDir(dpDir, ownerId, absolutePath) : null;
-    let note = "";
-    // Claiming ANY receipt (valid, expired or corrupt) proves a presentation
-    // happened, independent of the presentation stamp, which the store may
-    // have failed to write. So a claim resets this lineage's reminders, and an
-    // uncovered claim always reminds.
-    if (claimed && dir) {
-      try {
-        clearReminders(dir);
-      } catch (err) {
-        note = " (reminder reset failed: " + hookErrorMessage(err) + ")";
-      }
-    }
-
     if (!covered) {
+      // #788 — the reminder belongs to this hook's own identity (the first
+      // candidate), but what it saw spans every candidate, so a presentation in
+      // the inherited parent session resets a reminder the child recorded. A
+      // receipt claim deliberately touches no reminder state: the presentation
+      // stamp is the only reset signal, and the exclusive create below is the
+      // only reminder decision, so concurrent hooks cannot erase each other's
+      // reminder or both emit one.
       // No candidate (malformed identity) or no file: nothing to key, remind.
       let quiet = false;
-      if (dir) {
+      let note = "";
+      const ownerId = resolvedCandidateIds[0];
+      if (absolutePath && ownerId) {
         try {
-          const seen = readPresentations(dpDir, resolvedCandidateIds, absolutePath!);
-          quiet = !claimReminder(dir, resolvedCandidateIds, seen, absolutePath!, now) && !claimed;
+          const seen = readPresentations(dpDir, resolvedCandidateIds, absolutePath);
+          quiet = !claimReminder(reminderDir(dpDir, ownerId, absolutePath), resolvedCandidateIds, seen, absolutePath, now);
         } catch (err) {
           quiet = false; // fail loud: state we cannot read or write never silences
           note = " (reminder state unavailable: " + hookErrorMessage(err) + ")";
@@ -358,7 +347,7 @@ export function runCheckpointHook(stdin: string, now: number = Date.now()): neve
       process.stderr.write(NAG.replace("{TOOL}", tool).replace("{FILE}", filePath));
       exit(0, "nag: " + tool + " on " + filePath + note);
     }
-    exit(0, "pass: fresh checkpoint covers " + filePath + note);
+    exit(0, "pass: fresh checkpoint covers " + filePath);
   } catch (err) {
     // Never block the agent on a hook bug. Exit 0 on any unexpected error.
     exit(0, "error: " + hookErrorMessage(err));

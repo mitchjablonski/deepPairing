@@ -496,21 +496,100 @@ describe("once-per-file checkpoint reminder (#788)", () => {
     expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts \(reminder state unavailable: /);
   });
 
-  it.each(["expires unclaimed", "is consumed"] as const)("a presentation whose stamp cannot be written still resets the reminder when its receipt %s", outcome => {
-    hook().toContain("present_changeset"); // reminder recorded with "never presented"
-    const sessionDir = path.join(root, ".deeppairing/sessions", deriveSessionId(root, "session-a").sessionId);
-    fs.mkdirSync(sessionDir, { recursive: true });
-    fs.writeFileSync(path.join(sessionDir, "code-presentations"), "not a directory");
-    present(); // receipt written, presentation stamp fails with no old stamp to remove
-    expect(fs.existsSync(marker())).toBe(true);
-    if (outcome === "expires unclaimed") {
+  // Sol's fault: a READABLE code-presentations dir whose first stamp write
+  // fails. Later reads still succeed (ENOENT = never presented), so recovery
+  // rests on the store deleting the file's reminders when the stamp fails.
+  const canDenyWrites = process.platform !== "win32" && process.getuid?.() !== 0;
+  function withReadOnlyPresentations(session: string, body: () => void) {
+    const dir = path.join(root, ".deeppairing/sessions", deriveSessionId(root, session).sessionId, "code-presentations");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.chmodSync(dir, 0o555);
+    try { body(); } finally { fs.chmodSync(dir, 0o755); }
+    expect(fs.readdirSync(dir)).toHaveLength(0); // the stamp really was not written
+  }
+  it.runIf(canDenyWrites).each(["expires unclaimed", "is consumed"] as const)(
+    "a presentation whose first stamp write fails still resets the reminder when its receipt %s", outcome => {
+      hook().toContain("present_changeset"); // reminder recorded with "never presented"
+      withReadOnlyPresentations("session-a", () => {
+        present(); // receipt written, stamp write fails with no old stamp to remove
+        expect(fs.existsSync(marker())).toBe(true);
+        if (outcome === "expires unclaimed") {
+          expire();
+        } else {
+          hook().toBe("");
+          expect(lastReason()).toMatch(/^pass:/);
+        }
+        hook().toContain("present_changeset");
+        expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts$/);
+        hook().toBe("");
+        expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+      });
+    });
+  it.runIf(canDenyWrites)("split lineage: a parent presentation whose stamp write fails resets the child's reminder", () => {
+    childHook().toContain("present_changeset");
+    withReadOnlyPresentations("session-a", () => {
+      present();
       expire();
-    } else {
-      hook().toBe("");
-      expect(lastReason()).toMatch(/^pass:/);
+      childHook().toContain("present_changeset");
+      childHook().toBe("");
+    });
+  });
+
+  /**
+   * Sol's interleaving: hook A has renamed (claimed) the receipt and is held
+   * there while hook B runs to completion, then A is released. A preload
+   * pauses A right after its claim rename; no production test hook exists.
+   * Returns A's stderr and B's recorded fire reason.
+   */
+  async function interleaved(): Promise<{ a: string; b: string }> {
+    const signal = path.join(root, `claimed-${nextId}-${Date.now()}`);
+    const release = signal + ".release";
+    const pause = path.join(root, `pause-${Date.now()}.mjs`);
+    fs.writeFileSync(pause, `import fs from 'node:fs';
+const rename = fs.renameSync;
+fs.renameSync = function (from, to, ...rest) {
+  const result = Reflect.apply(rename, this, [from, to, ...rest]);
+  if (/code-checkpoints[\\\\/][a-f0-9]{64}\\.json$/.test(String(from)) && String(to).includes('.claim.')) {
+    fs.writeFileSync(${JSON.stringify(signal)}, '');
+    const deadline = Date.now() + 4000;
+    while (!fs.existsSync(${JSON.stringify(release)}) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+  return result;
+};
+`);
+    const observation = beginHookSpawn("generated checkpoint", 8000, path.join(root, ".deeppairing/hooks-state.json"));
+    const receipt = prepareCheckpointReceiptObserver(observation.statePath, { epochMs: fixtureEpoch });
+    const child = spawn(process.execPath, ["--import", pathToFileURL(receipt.preloadPath).href, "--import", pathToFileURL(pause).href,
+      path.join(root, ".deeppairing/hooks/checkpoint.mjs")], { cwd: root, env: env(), stdio: ["pipe", "pipe", "pipe"], timeout: 8000 });
+    const observed = observeHookChild(child, observation);
+    child.stdin!.end(event("src/a.ts"));
+    for (let waited = 0; !fs.existsSync(signal); waited += 10) {
+      if (waited > 4000) throw new Error("hook A never claimed the receipt");
+      await new Promise(resolve => setTimeout(resolve, 10));
     }
-    hook().toContain("present_changeset");
-    expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts/);
+    hook(); // B runs to completion while A holds the claim
+    const b = lastReason();
+    fs.writeFileSync(release, "");
+    const a = await observed;
+    expect(a.status, a.diagnostic).toBe(0);
+    return { a: a.stderr, b };
+  }
+  it("interleaved claim: a valid receipt gives one covered edit and one reminder, then quiet", async () => {
+    present();
+    const { a, b } = await interleaved();
+    expect(a).toBe("");
+    expect(b).toBe("nag: Edit on src/a.ts");
+    hook().toBe("");
+    expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+  });
+  it("interleaved claim: an expired receipt gives exactly one reminder, then quiet", async () => {
+    present();
+    expire();
+    const { a, b } = await interleaved();
+    // B (no receipt left) creates the reminder record; A, released with an
+    // expired claim, takes the same exclusive decision and stays quiet.
+    expect(b).toBe("nag: Edit on src/a.ts");
+    expect(a).toBe("");
     hook().toBe("");
     expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
   });

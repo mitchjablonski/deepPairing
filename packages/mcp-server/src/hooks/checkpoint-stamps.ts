@@ -31,7 +31,12 @@ export function presentationStampPath(dpDir: string, sessionId: string, absolute
   return path.join(dpDir, "sessions", sessionId, "code-presentations", checkpointFileKey(absolutePath) + ".json");
 }
 
+/** The root of all hook-owned reminder records, one subdirectory per owner. */
+export function reminderRoot(dpDir: string): string {
+  return path.join(dpDir, "checkpoint-reminders");
+}
+
 /** The directory holding one owner's reminder records for one file. */
 export function reminderDir(dpDir: string, sessionId: string, absolutePath: string): string {
-  return path.join(dpDir, "checkpoint-reminders", sessionId, checkpointFileKey(absolutePath));
+  return path.join(reminderRoot(dpDir), sessionId, checkpointFileKey(absolutePath));
 }
