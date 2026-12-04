@@ -136,7 +136,8 @@ try {
   const initialWindow = win;
   let row;
   let trustWarningAttempted = false;
-  const trustWarning = 'Attaching to a container may execute arbitrary code. Only attach to a container if you trust its origin.';
+  const trustWarningTitle = 'Attaching to a container may execute arbitrary code.';
+  const trustWarningDetail = 'Only attach to a container if you trust its origin.';
   const listDeadline = Date.now() + 45000;
   while (Date.now() < listDeadline) {
     const windows = app.windows().filter(window => !window.isClosed());
@@ -147,7 +148,9 @@ try {
     for (const window of windows.slice(0, 8)) {
       try {
         const dialogs = window.locator('.monaco-dialog-box:visible');
-        const warning = dialogs.filter({has: window.getByText(trustWarning, {exact: true})});
+        const warning = dialogs
+          .filter({has: window.getByText(trustWarningTitle, {exact: true})})
+          .filter({has: window.getByText(trustWarningDetail, {exact: true})});
         if (await warning.count() === 1) {
           diagnostics.trustWarningSeen = true;
           save();
