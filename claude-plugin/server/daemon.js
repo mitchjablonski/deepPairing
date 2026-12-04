@@ -31699,6 +31699,7 @@ var FileStore = class _FileStore {
     if (next.recorded === void 0 && next.refused === void 0) delete art.fileWatch;
     else art.fileWatch = next;
     this.scheduleFlush();
+    if (key2 === "refused" && notice !== void 0 && !notice.delivered) this.notifyFeedbackWaiters();
   }
   /**
    * #680 slice 3 — check_feedback reported these artifacts' file-watch notices:
@@ -44830,6 +44831,15 @@ function applyTopLevelGuards(app, opts) {
   });
 }
 
+// src/mcp/tools/page-watch-feedback.ts
+function formatRefusedWatchLine(a, r, ended = false) {
+  const visible = ended ? `The saved page stayed at v${a.version}.` : `Your pair still sees v${a.version}.`;
+  if (r.cause === "gate") {
+    return `\u26D4 A save to ${r.sourcePath} was NOT recorded as a new version of ${a.id} "${a.title}": ${r.message}. ` + visible + (ended ? "" : " Change the page so it no longer proposes that approach (the next save is checked again), or ask your pair.");
+  }
+  return `\u26A0 A save to ${r.sourcePath} could not be recorded for ${a.id} "${a.title}": ${r.message}. ${visible}`;
+}
+
 // src/daemon/page-feedback.ts
 var MAX_COMMENTS = 50;
 var MAX_RESPONSE_BYTES = 64 * 1024;
@@ -44862,10 +44872,19 @@ function boundVerdictComment(store, artifactId, commentId) {
   const comment = matches.length === 1 ? matches[0] : void 0;
   if (comment?.verdictFeedback === true && comment.sessionId === store.getSessionId() && comment.target.artifactId === artifactId && comment.author === "human" && !comment.target.htmlAnchor && (comment.intent === void 0 || comment.intent === "comment") && !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) return comment;
 }
+function undeliveredRefusedWatch(page, successor) {
+  const refused2 = readFileWatch(page.fileWatch).refused;
+  if (!refused2 || refused2.delivered) return void 0;
+  const ref = { artifactId: page.id, refusedAt: refused2.at, refusedDigest: refused2.digest };
+  const reportable = !isClosedArtifactStatus(page.status) && !successor;
+  return { ref, ...reportable ? { refused: refused2 } : {} };
+}
 function hasPageFeedback(store, artifactId) {
   const sessionId = store.getSessionId();
-  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  const artifacts = store.getArtifacts();
+  const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
   if (!page) return false;
+  if (undeliveredRefusedWatch(page, findPageSuccessor(page, artifacts))?.refused !== void 0) return true;
   const entry = latestPageVerdict(page);
   if (entry && !("automatic" in entry && entry.automatic === true) && "reason" in entry && (entry.status === "approved" && entry.reason === "ui_approve_button" && "automatic" in entry && entry.automatic === false || entry.status === "revised" && entry.reason === "ui_revise_button" || entry.status === "rejected" && entry.reason === "ui_reject_button") && (!entry.feedbackCommentId || boundVerdictComment(store, artifactId, entry.feedbackCommentId))) return true;
   return store.getComments().some((comment) => isPendingPageComment(comment, sessionId, artifactId));
@@ -44889,12 +44908,21 @@ function fitVerdictReason(result2, verdict, reason) {
   verdict.reason = reason.slice(0, wholeEnd(low));
   if (bytes(result2) > MAX_RESPONSE_BYTES) delete verdict.reason;
 }
-function readPageFeedback(store, artifactId, wait) {
+function readPageFeedbackWithNotices(store, artifactId, wait, opts) {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
   const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
-  if (!page) return void 0;
+  if (!page) return { result: void 0 };
   const successor = findPageSuccessor(page, artifacts);
+  const undelivered = undeliveredRefusedWatch(page, successor);
+  const fileWatchRefused = undelivered?.refused ? {
+    at: undelivered.refused.at,
+    sourcePath: undelivered.refused.sourcePath,
+    cause: undelivered.refused.cause,
+    message: undelivered.refused.message,
+    ...undelivered.refused.concept ? { concept: undelivered.refused.concept } : {},
+    summary: formatRefusedWatchLine(page, undelivered.refused, opts?.ended === true)
+  } : void 0;
   const event = latestPageVerdict(page);
   const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
   const complete = !wait || !event?.feedbackCommentId || !!reasonComment;
@@ -44909,13 +44937,14 @@ function readPageFeedback(store, artifactId, wait) {
     artifact: pageMetadata(page),
     ...successor && { successor: pageMetadata(successor) },
     ...verdict && { verdict },
+    ...fileWatchRefused && { fileWatchRefused },
     notes: [],
     omittedNotes: pending.length - anchoredCount,
     comments: [],
     omittedComments: anchoredCount,
     ...wait
   };
-  if (bytes(result2) > MAX_RESPONSE_BYTES) return "metadata_too_large";
+  if (bytes(result2) > MAX_RESPONSE_BYTES) return { result: "metadata_too_large" };
   if (verdict && reasonComment) {
     verdict.commentId = reasonComment.id;
     if (bytes(result2) > MAX_RESPONSE_BYTES) delete verdict.commentId;
@@ -44942,7 +44971,10 @@ function readPageFeedback(store, artifactId, wait) {
   }
   result2.omittedNotes -= result2.notes.length;
   result2.omittedComments -= result2.comments.length;
-  return result2;
+  return { result: result2, ...undelivered?.ref ? { fileWatchRef: undelivered.ref } : {} };
+}
+function readPageFeedback(store, artifactId, wait, opts) {
+  return readPageFeedbackWithNotices(store, artifactId, wait, opts).result;
 }
 
 // src/daemon/page-feedback-wait.ts
@@ -45683,14 +45715,32 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         const ended = endedSnapshot2(c, sessionId);
         if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
         if ("response" in ended) return ended.response;
-        return render(readPageFeedback(ended.view, artifactId, waitMs === void 0 ? void 0 : { waitStatus: "session_ended", companionSeen }));
+        return render(readPageFeedback(ended.view, artifactId, waitMs === void 0 ? void 0 : { waitStatus: "session_ended", companionSeen }, { ended: true }));
+      };
+      const readLive = (store, wait) => {
+        const { result: result3, fileWatchRef } = readPageFeedbackWithNotices(store, artifactId, wait);
+        if (fileWatchRef) {
+          const release2 = standaloneCloseout?.admitWrite(sessionId);
+          if (standaloneCloseout && !release2) {
+            if (standaloneCloseout.state(sessionId).state === "ended") {
+              return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
+            }
+          } else {
+            try {
+              store.acknowledgeFileWatchNotices([fileWatchRef]);
+            } finally {
+              release2?.();
+            }
+          }
+        }
+        return render(result3);
       };
       if (standaloneCloseout?.state(sessionId).state === "ended") {
         return readEnded(pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
       }
       const lookup = requireWarmStandaloneStore2(c, expectedProjectRoot, sessionId, "read-page-feedback");
       if (!lookup.ok) return lookup.response;
-      if (waitMs === void 0) return render(readPageFeedback(lookup.store, artifactId));
+      if (waitMs === void 0) return readLive(lookup.store);
       const result2 = await waitForPageFeedback({
         store: lookup.store,
         artifactId,
@@ -45707,7 +45757,11 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       if (standaloneCloseout?.state(sessionId).state === "ended") {
         return readEnded(result2.result && result2.result !== "metadata_too_large" ? result2.result.companionSeen ?? false : false);
       }
-      return render(result2.result);
+      if (!result2.result || result2.result === "metadata_too_large") return render(result2.result);
+      return readLive(lookup.store, {
+        waitStatus: result2.result.waitStatus,
+        companionSeen: result2.result.companionSeen
+      });
     });
   }
   app.post("/api/internal/sessions/:sessionId/register", async (c) => {
