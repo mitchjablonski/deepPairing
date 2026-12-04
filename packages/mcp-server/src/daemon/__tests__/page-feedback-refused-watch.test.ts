@@ -305,8 +305,8 @@ describe("#773 — standalone read-page-feedback reports refused watched saves",
         title: "Hosting",
         content: { title: "Hosting", html: `<p>Base ${b64("x").slice(0, 4)}</p>`, sourcePath: "docs/page.html" },
       });
-      store.addComment({ id: "cmt_verdict", artifactId: "art_cap", author: "human", content: "r".repeat(MAX_RESPONSE_BYTES), verdictFeedback: true });
       store.updateArtifactStatus("art_cap", "revised", "ui_revise_button", { feedbackCommentId: "cmt_verdict" });
+      store.addComment({ id: "cmt_verdict", artifactId: "art_cap", author: "human", content: "r".repeat(MAX_RESPONSE_BYTES), verdictFeedback: true });
       store.addComment({ id: "cmt_note", artifactId: "art_cap", author: "human", content: "Extra note" });
       store.setPageFileWatch("art_cap", "refused", {
         at: new Date().toISOString(),
