@@ -27,3 +27,15 @@ jobs:
           pnpm typecheck
           pnpm exec vitest run --project web-dom ApproveRefusal686.test.tsx
           pnpm exec vitest run --project server routes.skeleton-approval-686.test.ts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Cold-build the plugin bundle for the handoff
+        run: |
+          pnpm build:clean
+          tar -czf "$RUNNER_TEMP/approval-handoff-bundle.tar.gz" -C claude-plugin server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: approval-handoff-bundle-${{ github.sha }}
+          path: ${{ runner.temp }}/approval-handoff-bundle.tar.gz
+          if-no-files-found: error
