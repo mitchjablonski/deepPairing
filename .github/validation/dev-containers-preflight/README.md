@@ -31,7 +31,8 @@ The real extension attaches through its documented command, selecting only that
 unique name. It opens `/home/smoke/workspace` using the remote folder dialog.
 The local UI probe reads a synthetic marker through workspace.fs; an independent
 container workspace extension reads it through Node fs. Both must report real
-`dev-container` context, desktop UI, and their required extension kinds. The
+`dev-container` or `attached-container` context with matching authorities,
+desktop UI, and their required extension kinds. The
 container must be non-root and report 1.148.0; the installed server product.json
 commit must match the packaged desktop's commit, with executable code-server.
 
@@ -90,3 +91,30 @@ sampling is likewise bounded and private. Unclassified means no recognized
 category, not proof of any cause. No diagnostic text, IDs, names or paths are
 published. privateLogScanComplete=false denotes missing, truncated or unreadable
 log evidence. No runtime validation was performed preparing this offset.
+
+## Attempt 4: documented fixture-origin acknowledgement
+
+Attempt 3 proved the owned Docker target from Electron and observed picker rows
+and a dialog, but no target row. Microsoft's documented attachment warning is
+"Attaching to a container may execute arbitrary code. Only attach to a container
+if you trust its origin." with a "Got It" button:
+https://code.visualstudio.com/assets/docs/devcontainers/containers/attach-containers-trust.png
+
+This offset acknowledges only the sole visible dialog containing that exact
+message and exact button, at most once and only after dockerOwnedTargetReady.
+Click and disappearance each have a five-second bound inside the existing list
+deadline. trustWarningSeen and trustWarningAcknowledged are fixed diagnostics.
+Unknown dialogs remain unhandled. All unique-target and remote-host proofs,
+workspace trust settings, sandbox controls and failure gates remain unchanged.
+No local runtime execution was performed preparing this offset.
+
+The two authority witnesses accept exactly `dev-container` and
+`attached-container`, and publish only that enum or `unobserved`. The additional
+required remoteAuthoritiesMatch gate requires both independent witnesses to
+report the same allowed value; publisher validation repeats the enum/equality
+check. Other remotes, including Kubernetes and Apple container types, fail.
+The official 0.486.0 manifest registers both supported container authorities;
+Microsoft's attachment issue shows the attached-container authority:
+https://github.com/microsoft/vscode-remote-release/issues/11979
+The exact manifest source is linked above. All owned-ID, remote URI, workspace
+marker and server-commit checks remain required.

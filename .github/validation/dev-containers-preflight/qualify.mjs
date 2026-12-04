@@ -19,8 +19,10 @@ const proof = {xorgReady: fs.existsSync(path.join(root, 'xorg-ready')),
   attachCommandClicked: false, containerTargetRowSeen: false,
   containerTargetClicked: false, containerRemoteWindowSeen: false};
 const diagnostics = {failureCategory: 'unclassified'};
+const allowedAuthorities = ['dev-container', 'attached-container'];
+const authorityProof = {uiRemoteAuthority: 'unobserved', workspaceRemoteAuthority: 'unobserved'};
 const save = () => {
-  fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify(proof), {mode: 0o600});
+  fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify({...proof, ...authorityProof}), {mode: 0o600});
   fs.writeFileSync(path.join(root, 'picker-diagnostics.json'), JSON.stringify(diagnostics), {mode: 0o600});
 };
 const stage = value => { save(); fs.writeFileSync(path.join(root, 'failure-stage'), value); };
@@ -133,6 +135,8 @@ try {
   const target = boundary(escapedName + '|' + container + '|' + readiness.short);
   const initialWindow = win;
   let row;
+  let trustWarningAttempted = false;
+  const trustWarning = 'Attaching to a container may execute arbitrary code. Only attach to a container if you trust its origin.';
   const listDeadline = Date.now() + 45000;
   while (Date.now() < listDeadline) {
     const windows = app.windows().filter(window => !window.isClosed());
@@ -142,6 +146,25 @@ try {
     let commandPaletteStillVisible = false;
     for (const window of windows.slice(0, 8)) {
       try {
+        const dialogs = window.locator('.monaco-dialog-box:visible');
+        const warning = dialogs.filter({has: window.getByText(trustWarning, {exact: true})});
+        if (await warning.count() === 1) {
+          diagnostics.trustWarningSeen = true;
+          save();
+          // Acknowledge only this documented warning, once, after the actual
+          // Electron environment proved the exact owned running fixture.
+          if (!trustWarningAttempted && proof.dockerOwnedTargetReady === true && await dialogs.count() === 1) {
+            const button = warning.getByRole('button', {name: 'Got It', exact: true});
+            if (await button.count() === 1) {
+              trustWarningAttempted = true;
+              await button.click({timeout: 5000});
+              await warning.waitFor({state: 'hidden', timeout: 5000});
+              diagnostics.trustWarningAcknowledged = true;
+              save();
+              continue;
+            }
+          }
+        }
         const picker = window.locator('.quick-input-widget:visible');
         const visible = await picker.count() > 0;
         diagnostics.pickerVisible ||= visible;
@@ -198,11 +221,15 @@ try {
   const deadline = Date.now() + 90000;
   while (Date.now() < deadline) {
     const local = ui();
+    authorityProof.uiRemoteAuthority = allowedAuthorities.includes(local.remoteAuthority) ? local.remoteAuthority : 'unobserved';
     proof.uiRemoteNameIsContainer = local.remoteNameIsContainer === true;
     proof.uiWorkspaceMarkerVerified = local.remoteWorkspaceMarkerVerified === true;
     proof.desktopUiExtension = local.desktopUiExtension === true;
     try {
       const remote = JSON.parse(docker(['cat', '/home/smoke/container-proof.json']));
+      authorityProof.workspaceRemoteAuthority = allowedAuthorities.includes(remote.remoteAuthority) ? remote.remoteAuthority : 'unobserved';
+      proof.remoteAuthoritiesMatch = authorityProof.uiRemoteAuthority !== 'unobserved' &&
+        authorityProof.uiRemoteAuthority === authorityProof.workspaceRemoteAuthority;
       proof.workspaceRemoteNameIsContainer = remote.remoteNameIsContainer === true;
       for (const k of ['workspaceMarkerVerified', 'workspaceExtension', 'nonRootWorkspaceHost', 'desktopUi']) proof[k] = remote[k] === true;
       proof.workspaceVersionMatched = remote.vscodeVersion === '1.148.0';
@@ -222,7 +249,7 @@ try {
     await sleep(1000);
   }
   save();
-  if (Object.keys(proof).length !== 24 || !Object.values(proof).every(value => value === true)) throw new Error();
+  if (Object.keys(proof).length !== 25 || !Object.values(proof).every(value => value === true)) throw new Error();
 } catch {
   scanPrivateLogs(path.join(userData, 'logs'), diagnostics);
   process.exitCode = 1;

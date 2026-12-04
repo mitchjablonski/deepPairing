@@ -10,7 +10,8 @@ exports.activate = context => {
     busy = true;
     try {
       const folders = vscode.workspace.workspaceFolders || [];
-      const remote = vscode.env.remoteName === 'dev-container';
+      const authority = ['dev-container', 'attached-container'].includes(vscode.env.remoteName) ? vscode.env.remoteName : 'unobserved';
+      const remote = authority !== 'unobserved';
       if (remote) fs.writeFileSync(path.join(root, 'ui-attached'), 'true', {mode: 0o600});
       let marker = false;
       if (remote && folders.length === 1 && folders[0].uri.scheme === 'vscode-remote' && folders[0].uri.path === '/home/smoke/workspace') {
@@ -24,6 +25,7 @@ exports.activate = context => {
       if (!marker) return;
       fs.writeFileSync(path.join(root, 'ui-proof.json'), JSON.stringify({
         remoteNameIsContainer: remote,
+        remoteAuthority: authority,
         remoteWorkspaceMarkerVerified: marker,
         desktopUiExtension: vscode.env.uiKind === vscode.UIKind.Desktop && vscode.extensions.getExtension('dp.container-ui-probe')?.extensionKind === vscode.ExtensionKind.UI
       }), {mode: 0o600});

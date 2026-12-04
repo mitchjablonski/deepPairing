@@ -7,8 +7,10 @@ exports.activate = context => {
       const self = vscode.extensions.getExtension('dp.container-workspace-probe');
       const workspace = folders.length === 1 && folders[0].uri.path === '/home/smoke/workspace';
       const marker = workspace && fs.readFileSync('/home/smoke/workspace/.dp767-marker', 'utf8') === 'dp767-owned-container-workspace-v1';
+      const authority = ['dev-container', 'attached-container'].includes(vscode.env.remoteName) ? vscode.env.remoteName : 'unobserved';
       fs.writeFileSync('/home/smoke/container-proof.json', JSON.stringify({
-        remoteNameIsContainer: vscode.env.remoteName === 'dev-container',
+        remoteNameIsContainer: authority !== 'unobserved',
+        remoteAuthority: authority,
         workspaceMarkerVerified: marker,
         workspaceExtension: self?.extensionKind === vscode.ExtensionKind.Workspace,
         nonRootWorkspaceHost: process.geteuid() !== 0,
