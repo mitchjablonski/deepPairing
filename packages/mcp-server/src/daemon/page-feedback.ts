@@ -7,6 +7,7 @@ import { findPageSuccessor } from "./page-successor.js";
 
 export const MAX_COMMENTS = 50;
 export const MAX_RESPONSE_BYTES = 64 * 1024;
+const MAX_REFUSED_SUMMARY_TITLE_CHARS = 200;
 
 function pageMetadata({ id, version, status }: Artifact) {
   return { id, version, status };
@@ -143,8 +144,26 @@ function fitVerdictReason(result: StandalonePageFeedbackRead, verdict: PageFeedb
   if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.reason;
 }
 
-/** Find the longest refused-message prefix (with summary) that fits after JSON escaping. */
-function fitRefusedMessage(
+function clipSurrogateSafe(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text;
+  if (maxUnits <= 0) return "";
+  return `${text.slice(0, wholeEnd(text, Math.max(0, maxUnits - 1)))}…`;
+}
+
+function fitSummaryFallback(result: StandalonePageFeedbackRead, refusedOut: PageFeedbackFileWatchRefused, rawSummary: string): void {
+  let low = 0;
+  let high = Math.min(rawSummary.length, MAX_RESPONSE_BYTES);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    refusedOut.summary = rawSummary.slice(0, wholeEnd(rawSummary, mid));
+    if (bytes(result) <= MAX_RESPONSE_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  refusedOut.summary = rawSummary.slice(0, wholeEnd(rawSummary, low));
+}
+
+/** Bound the serialized refusal message and summary (including long page titles) within MAX_RESPONSE_BYTES. */
+function fitRefusedNotice(
   result: StandalonePageFeedbackRead,
   refusedOut: PageFeedbackFileWatchRefused,
   page: Artifact,
@@ -154,20 +173,37 @@ function fitRefusedMessage(
   refusedOut.message = refused.message;
   refusedOut.summary = formatRefusedWatchLine(page, refused, ended);
   if (bytes(result) <= MAX_RESPONSE_BYTES) return;
+
+  const summaryPage = page.title.length > MAX_REFUSED_SUMMARY_TITLE_CHARS
+    ? { ...page, title: clipSurrogateSafe(page.title, MAX_REFUSED_SUMMARY_TITLE_CHARS) }
+    : page;
+  refusedOut.summary = formatRefusedWatchLine(summaryPage, refused, ended);
+  if (bytes(result) <= MAX_RESPONSE_BYTES) return;
+
   refusedOut.messageTruncated = true;
+  const emptySummary = formatRefusedWatchLine(summaryPage, { ...refused, message: "" }, ended);
+  refusedOut.message = "";
+  refusedOut.summary = emptySummary;
+  if (bytes(result) > MAX_RESPONSE_BYTES) {
+    if (refused.message.length === 0) delete refusedOut.messageTruncated;
+    fitSummaryFallback(result, refusedOut, emptySummary);
+    if (bytes(result) > MAX_RESPONSE_BYTES) delete refusedOut.messageTruncated;
+    return;
+  }
+
   let low = 0;
   let high = Math.min(refused.message.length, MAX_RESPONSE_BYTES);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     const prefix = refused.message.slice(0, wholeEnd(refused.message, mid));
     refusedOut.message = prefix;
-    refusedOut.summary = formatRefusedWatchLine(page, { ...refused, message: prefix }, ended);
+    refusedOut.summary = formatRefusedWatchLine(summaryPage, { ...refused, message: prefix }, ended);
     if (bytes(result) <= MAX_RESPONSE_BYTES) low = mid;
     else high = mid - 1;
   }
   const prefix = refused.message.slice(0, wholeEnd(refused.message, low));
   refusedOut.message = prefix;
-  refusedOut.summary = formatRefusedWatchLine(page, { ...refused, message: prefix }, ended);
+  refusedOut.summary = formatRefusedWatchLine(summaryPage, { ...refused, message: prefix }, ended);
   if (bytes(result) > MAX_RESPONSE_BYTES) delete refusedOut.messageTruncated;
 }
 
@@ -192,7 +228,7 @@ export function readPageFeedbackWithNotices(
         cause: undelivered.refused.cause,
         message: "",
         ...(undelivered.refused.concept ? { concept: undelivered.refused.concept } : {}),
-        summary: formatRefusedWatchLine(page, { ...undelivered.refused, message: "" }, ended),
+        summary: "",
       }
     : undefined;
   const event = latestPageVerdict(page);
@@ -225,7 +261,7 @@ export function readPageFeedbackWithNotices(
   // counts only shrink, so this accounting stays conservative for every result.
   if (bytes(result) > MAX_RESPONSE_BYTES) return { result: "metadata_too_large" };
   if (fileWatchRefused && undelivered?.refused) {
-    fitRefusedMessage(result, fileWatchRefused, page, undelivered.refused, ended);
+    fitRefusedNotice(result, fileWatchRefused, page, undelivered.refused, ended);
   }
   if (verdict && reasonComment) {
     verdict.commentId = reasonComment.id;

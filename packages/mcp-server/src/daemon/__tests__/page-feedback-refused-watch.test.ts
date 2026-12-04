@@ -377,6 +377,59 @@ describe("#773 — standalone read-page-feedback reports refused watched saves",
     }
   });
 
+  it("bounds fileWatchRefused.summary when a page has a long title so a valid stored refusal is returned and consumed once", async () => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      const longTitle = '🙂"\\'.repeat(20_000);
+      store.createArtifact({
+        id: "art_long_title",
+        type: "page",
+        title: longTitle,
+        content: { title: longTitle, html: "<p>Base</p>", sourcePath: "docs/page.html" },
+      });
+      store.addComment({
+        id: "cmt_long_title_note",
+        artifactId: "art_long_title",
+        author: "human",
+        content: "Note stays readable with long title",
+      });
+      store.setPageFileWatch("art_long_title", "refused", {
+        at: new Date().toISOString(),
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        message: "too expensive for our scale",
+        concept: "Deploy: Railway",
+        digest: "long-title-digest",
+      });
+
+      const first = await f.readFeedback(daemon, "art_long_title");
+      expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+      expect(first.fileWatchRefused).toMatchObject({
+        cause: "gate",
+        sourcePath: "docs/page.html",
+        concept: "Deploy: Railway",
+        message: "too expensive for our scale",
+      });
+      const refused = first.fileWatchRefused as { messageTruncated?: true; summary: string };
+      expect(refused.messageTruncated).toBeUndefined();
+      expect(Buffer.from(refused.summary, "utf8").toString("utf8")).toBe(refused.summary);
+      expect(refused.summary).toContain("docs/page.html");
+      expect(refused.summary).toContain("too expensive for our scale");
+      expect(refused.summary).toContain("Your pair still sees v1.");
+      expect(refused.summary).toContain("…");
+      expect(first.notes).toMatchObject([{ id: "cmt_long_title_note", content: "Note stays readable with long title" }]);
+      expect(readFileWatch(store.getArtifacts().find((a) => a.id === "art_long_title")!.fileWatch).refused?.delivered).toBe(true);
+
+      const second = await f.readFeedback(daemon, "art_long_title");
+      expect(second.fileWatchRefused).toBeUndefined();
+    } finally {
+      f.dispose();
+    }
+  });
+
   it("reports undelivered refusals read-only with ended wording after standalone closeout (warm & cold identical)", async () => {
     const f = fixture();
     try {
