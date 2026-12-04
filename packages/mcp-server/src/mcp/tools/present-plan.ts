@@ -6,6 +6,7 @@ import { persistPreflightTrace, formatPreflightTraceSummary, notifyResourcesList
 import { resolveProjectRoot } from "../../project-root.js";
 import { planDeclaredFiles, scanSkeletonFences } from "../../skeleton-scope.js";
 import { attachSkeletonSnapshot } from "../skeleton-snapshot.js";
+import { skeletonCoexistenceNote } from "../../skeleton-coexistence.js";
 import type { ToolContext, ToolResult } from "./types.js";
 
 /**
@@ -50,10 +51,15 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
   const { title, steps: planSteps, estimatedChanges, visuals } = validated.data;
   const pre = (await preflightArtifact(ctx, "present_plan", "plan", title, validated.data))!;
   if (!pre.ok) return pre.response;
+  const coexistenceNote = skeletonCoexistenceNote();
 
   // N2 (#226) — short-window de-dup for an identical, still-draft present_plan.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_plan", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+  if (dedup.duplicate) {
+    const response = buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+    if (coexistenceNote) response.content.push({ type: "text", text: coexistenceNote });
+    return response;
+  }
   // O3 (#231) — the LIVE bound port, matching buildDedupResponse. After a
   // TIME_WAIT idle-respawn the daemon may be on a new port; ctx.port is the
   // spawn-time value, so the human-facing review URL must use getLivePort.
@@ -67,7 +73,7 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
   const agentContent = { steps: planSteps, estimatedChanges, ...(visuals ? { visuals } : {}) };
   const skeleton = attachSkeletonSnapshot<Record<string, unknown>>(agentContent);
   const content = skeleton.content;
-  const skeletonNote = `${skeletonPlanNote(agentContent, skeleton.scan)}${skeleton.note}`;
+  const skeletonNote = `${skeletonPlanNote(agentContent, skeleton.scan)}${skeleton.note}${coexistenceNote}`;
   // #160 — plans were a scanner GAP: step descriptions/reasoning (and visuals
   // like a prototype's source) routinely quote config blocks, exactly where a
   // pasted key hides. #162 — the scan runs INSIDE createArtifact now (parity
@@ -111,6 +117,7 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
   // Try elicitation for quick approval.
   const elicitAction = await ctx.helpers.tryElicit(
     `Plan: "${args?.title}" (${args?.steps?.length ?? 0} steps)\n\n` +
+    (coexistenceNote ? `${coexistenceNote.trim()}\n\n` : "") +
     `Accept to approve this plan.\n` +
     `Decline to review steps in detail at http://localhost:${reviewPort}`,
   );

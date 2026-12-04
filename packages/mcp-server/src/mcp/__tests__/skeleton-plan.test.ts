@@ -7,9 +7,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileStore } from "../../store/file-store.js";
 import { setupServerTest, makeCallTool } from "./server-test-harness.js";
+import { handlePresentPlan } from "../tools/present-plan.js";
+import type { ToolContext } from "../tools/types.js";
 
 const ctx = setupServerTest();
 const callTool = makeCallTool(ctx);
@@ -46,6 +48,45 @@ const presentSkeleton = async (title: string, skelId: string) => {
 };
 
 describe("skeleton plans", () => {
+  it.each([false, true])("surfaces an existing skeleton-skills fill on initial and deduplicated plans (skeleton=%s)", async (skeleton) => {
+    fs.mkdirSync(path.join(root, ".skeleton"));
+    const file = path.join(root, ".skeleton", "state.json");
+    const state = JSON.stringify({ phase: "fill", activeStep: null, title: "UNTRUSTED_TITLE" });
+    fs.writeFileSync(file, state);
+    const args = { title: "Coexisting plan", steps: [{ description: "fill", reasoning: "r", files: ["a.ts"], ...(skeleton ? { skelId: "1" } : {}) }], estimatedChanges: 1 };
+    const first = await callTool("present_plan", args);
+    const replay = await callTool("present_plan", args);
+    for (const response of [first, replay]) {
+      expect(response.isError).toBeFalsy();
+      expect(response.text).toContain("existing fill remains applicable");
+      expect(response.text).toContain("skeleton-skills reshape");
+      expect(response.text).not.toContain("UNTRUSTED_TITLE");
+    }
+    expect(store.getArtifacts().filter((a) => a.type === "plan")).toHaveLength(1);
+    expect(fs.readFileSync(file, "utf8")).toBe(state);
+  });
+
+  it.each(["approve", "review"] as const)("shows the advisory before the quick approval choice and on its %s result", async (action) => {
+    fs.mkdirSync(path.join(root, ".skeleton"));
+    fs.writeFileSync(path.join(root, ".skeleton", "state.json"), JSON.stringify({ phase: "fill", activeStep: null }));
+    const tryElicit = vi.fn(async (_message: string) => action);
+    const context = {
+      store, server: {}, broadcast: () => {}, port: 4000, state: {},
+      helpers: {
+        tryElicit,
+        preflightRejectedApproaches: async () => ({ ok: true, trace: { decision: "admitted", consideredCount: 0, consideredConcepts: [], nearMisses: [] } }),
+        beginPresentIdempotency: async () => ({}),
+        getPassiveFeedback: async () => "",
+      },
+    } as unknown as ToolContext;
+    const response = await handlePresentPlan(context, { title: "Quick review", steps: [{ description: "fill", reasoning: "r" }], estimatedChanges: 1 });
+    const prompt = tryElicit.mock.calls[0]![0];
+    expect(prompt).toContain("existing fill remains applicable");
+    expect(prompt.indexOf("skeleton-skills reshape")).toBeLessThan(prompt.indexOf("Accept to approve"));
+    expect(response.content.map((block) => block.text).join("")).toContain("existing fill remains applicable");
+    expect(store.getArtifacts().find((a) => a.type === "plan")?.status).toBe(action === "approve" ? "approved" : "draft");
+  });
+
   it("persists skelId and reports the on-disk fence check", async () => {
     const res = await callTool("present_plan", {
       title: "Smoothing skeleton",

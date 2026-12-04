@@ -20,6 +20,8 @@ export const receiptDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
 export interface StandaloneCloseoutSnapshot {
   record(file: string, key: string, id: string): Record<string, unknown> | undefined;
+  /** Durable comments.json insertion position, shared by reply replay and End. */
+  commentPosition(id: string): number | undefined;
   artifact(id: string): Artifact | undefined;
   comment(id: string): Comment | undefined;
   hasOtherChild(parentId: string, childId: string): boolean;

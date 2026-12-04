@@ -38,7 +38,8 @@ type Entry = {
   drained?: () => void;
 };
 
-function readCollection<T>(dir: string, file: string, schema: z.ZodType<T>, key: (row: T) => string): Map<string, T> {
+function readCollection<T>(dir: string, file: string, schema: z.ZodType<T>, key: (row: T) => string,
+  positions?: Map<string, number>): Map<string, T> {
   const raw = readRegularJsonFile(path.join(dir, file));
   if (raw === undefined) return new Map();
   if (!Array.isArray(raw)) throw new Error("Standalone review has a malformed durable collection.");
@@ -48,6 +49,7 @@ function readCollection<T>(dir: string, file: string, schema: z.ZodType<T>, key:
     const id = key(row as T);
     if (!id || rows.has(id)) throw new Error("Standalone review history contains duplicate or missing durable record identities.");
     // Keep the original representation for receipt digests.
+    positions?.set(id, rows.size);
     rows.set(id, row as T);
   }
   return rows;
@@ -55,7 +57,8 @@ function readCollection<T>(dir: string, file: string, schema: z.ZodType<T>, key:
 
 function closeoutSnapshot(dir: string, sessionId: string, store?: FileStore): StandaloneReplaySnapshot {
   const artifacts = readCollection(dir, "artifacts.json", ArtifactSchema, (row) => row.id);
-  const comments = readCollection(dir, "comments.json", CommentSchema, (row) => row.id);
+  const commentPositions = new Map<string, number>();
+  const comments = readCollection(dir, "comments.json", CommentSchema, (row) => row.id, commentPositions);
   const decisions = readCollection(dir, "decisions.json", DecisionRequestSchema.extend({
     artifactId: z.string(), createdAt: z.string().datetime(), resolvedAt: z.string().datetime().optional(),
     acknowledged: z.boolean().optional(), response: DecisionResponseSchema.optional(),
@@ -109,6 +112,7 @@ function closeoutSnapshot(dir: string, sessionId: string, store?: FileStore): St
       return children[0] ? artifacts.get(children[0]) : undefined;
     },
     artifact: (id) => visibleArtifacts.get(id),
+    commentPosition: (id) => commentPositions.get(id),
     comment: (id) => visibleComments.get(id),
     hasOtherChild: (parentId, childId) => (visibleParents.get(parentId) ?? []).some((id) => id !== childId),
     trace: (id) => traces[id],

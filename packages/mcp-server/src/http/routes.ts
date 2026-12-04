@@ -21,6 +21,7 @@ import {
   assignArtifactToFeature,
 } from "../store/feature-overrides.js";
 import { formatSessionMarkdown } from "../export/format-markdown.js";
+import { skeletonDriftForExport } from "../export/skeleton-export-drift.js";
 // Q5 MERGE SEAM — the shareable-page export (see /api/export.html below).
 import {
   assembleSessionHtml,
@@ -1729,7 +1730,15 @@ export function createHttpRoutes(
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const format = (c.req.query("format") ?? "full") as "full" | "pr-description" | "pr-comments" | "adr" | "replay" | "learnings";
     const state = await store.getFullState(standaloneCloseout?.readOptions(store.getSessionId()));
-    const markdown = formatSessionMarkdown(state, format);
+    // #686 P3a — exterior drift for approved skeleton plans in the PR body.
+    // The daemon serves every worktree of the project from the main checkout,
+    // so it doesn't know which tree a plan was filled in: it reports drift only
+    // when the plan's scope file names that tree (workspaceKnown: false), and
+    // "not checked" otherwise. Without a projectRoot (test fixtures) likewise.
+    const skeletonDrift = format === "pr-description" && projectRoot
+      ? skeletonDriftForExport(state.artifacts, { projectRoot, workspaceKnown: false })
+      : undefined;
+    const markdown = formatSessionMarkdown(state, format, { skeletonDrift });
     return c.text(markdown, 200, { "Content-Type": "text/markdown; charset=utf-8" });
   });
 
