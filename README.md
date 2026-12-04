@@ -49,9 +49,9 @@ Requirements for each path are in the sections below and in [INSTALL.md](INSTALL
 
 ### HTML page review
 
-The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML and CSS in a sandboxed frame. The preview's Run control starts agent scripts inside the frame, where network access stays blocked. Comments, revision controls, and review decisions stay in the Companion around it.
+The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML, CSS, and Mermaid diagrams in a sandboxed frame with network access blocked; the preview's Run control starts agent scripts inside the frame while network access stays blocked. Around the frame, the Companion adds a section **Outline**, a **Wants from you** prompt strip, block-level **what-changed** diffs across revisions, a filterable **Review queue** (with **Re-anchor** when edits orphan a comment), keyboard and touch shortcuts, and **End review** closeout for standalone sessions.
 
-The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply and revision commands are available on main.
+The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply, revision, and `--wait-ms` feedback commands are on `main`.
 
 ## Good fit
 
@@ -72,11 +72,13 @@ The plugin's hooks also ask before writes to migrations, CI config, infrastructu
 ## What you get
 
 - **Inline review.** Plans tick off as the work lands. You can comment on a region of a diagram.
+- **Skeleton plans.** `/deeppairing:skeleton` plans work as `SKEL`-fenced stubs plus a Mermaid architecture diagram, `/deeppairing:skeleton-fill` gates edits to each approved fence, and `pr-description` exports include the step table, diagram, and exterior-drift check.
+- **Quiet delegation.** `/deeppairing:delegate` briefs you only when there is a real fork or escalated risk, and summarizes what landed with one closing debrief.
 - **A record.** A project-wide view of what was chosen and why, plus session replay.
-- **Sharing.** Export a session as one self-contained page. It carries diffs by default and warns before it includes anything that looks like a secret. To leave code out, untick **Include code in the page** in the Companion's export menu, or ask Claude for `includeCode: false` with `/deeppairing:share`. Exporting is something you choose to do.
+- **Sharing.** Export a session as a self-contained HTML page (`default-src 'none'` CSP, host-path scrubbing, diffs by default within page caps, and possible-secret warnings before shipping) from the Companion menu, `/deeppairing:share`, or `deeppairing export html`. To leave code out, untick **Include code in the page**, pass `includeCode: false` to `/deeppairing:share`, or pass `--redact-code`. Exporting is something you choose to do.
 - **PR review.** `/deeppairing:review-pr <N>` brings a colleague's GitHub PR into the Companion. Your verdict stays local until you run `/deeppairing:post-pr`, which posts it to GitHub.
 - **Cross-project stances.** Off until you turn on cross-project publishing. Stances from other projects only nudge and never block. See the caveats in the [feature tour](docs/features.md).
-- **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview. In main, trusted local desktop workspaces can write from it. Remote workspaces are read-only. Real remote-window validation is tracked in [#767](https://github.com/mitchjablonski/deepPairing/issues/767).
+- **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview with Mermaid diagram rendering for HTML pages/plans; in `main`, trusted local desktop workspaces can write from it while remote workspaces are read-only. Real remote-window validation is tracked in [#767](https://github.com/mitchjablonski/deepPairing/issues/767).
 
 The [feature tour](docs/features.md) has screenshots, and the FAQ explains [how this compares to plan mode and similar tools](docs/faq.md#how-is-this-different-from-plan-mode).
 
@@ -89,13 +91,13 @@ You need Claude Code and Node on your `PATH`. Node 22 or 24 is recommended. Node
 3. **Review in the Companion.**
 4. **Claude reads your feedback with `check_feedback`.** If Claude hasn't responded, tell it to *"check feedback"*.
 
-If something is stuck, see [docs/troubleshooting.md](docs/troubleshooting.md).
+If something is stuck, run `/deeppairing:doctor` (or `deeppairing doctor`) — it checks daemon, hook, ledger, clock, and standalone end-marker health — and see [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Standalone CLI
 
 Other agents drive the same review loop through the `deeppairing` CLI with no MCP setup. `deeppairing guide` prints the protocol, so the instructions always match the version you run. Connecting and authenticating each agent stays with that agent and your setup of it.
 
-**Install.** There is no npm package. Build from a clone with pnpm 10.33.0 and Node 22.13+ within the 22 line or 24+. [INSTALL.md](INSTALL.md) lists the exact source floor. Run the CLI as `node <clone>/packages/mcp-server/dist/cli/init.js <command>`. Below, `deeppairing` stands for that form. `dist/standalone.js` is the MCP server entry.
+**Install.** There is no npm package. Build from a clone with pnpm 10.33.0 and Node 22.13+ within the 22 line, 24+, or the deprecated 20.x line from 20.19.0. [INSTALL.md](INSTALL.md) lists the exact source floor. Run the CLI as `node <clone>/packages/mcp-server/dist/cli/init.js <command>`. Below, `deeppairing` stands for that form. `dist/standalone.js` is the MCP server entry.
 
 **Point your agent at the guide.** Run this in your project.
 
@@ -107,7 +109,7 @@ It adds a short marked block telling the agent to run `deeppairing guide` at the
 
 The optional [deepPairing skill](skills/deeppairing/SKILL.md) also points the agent to the guide. Until the CLI is published on npm, a skill installation needs a separate source build and the absolute path to its `dist/cli/init.js`. `setup-agent` records that path for you.
 
-**The loop from the CLI.** `deeppairing open` prints a session ID and the Companion URL, and a later process continues with `deeppairing resume <id>`. The agent presents with `deeppairing present options`, which takes a JSON file of 2 to 4 options, or `deeppairing present page`, which takes a watched HTML path inside the project or an inline file. It reads your answers with `deeppairing read-decision` and `deeppairing read-page-feedback`. A presentation that matches a rejected approach is refused with `rejected_approach_blocked` and your reason. The source guide covers `revise-page`, `reply-comment` and `read-page-feedback --wait-ms`, which are in main and not in v0.1.81.
+**The loop from the CLI.** `deeppairing open` prints a session ID and the Companion URL, and a later process continues with `deeppairing resume <id>`. The agent presents with `deeppairing present options`, which takes a JSON file of 2 to 4 options, or `deeppairing present page`, which takes a watched HTML path inside the project or an inline file. It reads your answers with `deeppairing read-decision` and `deeppairing read-page-feedback`, and finishes when you click **End review** in the Companion. A presentation that matches a rejected approach is refused with `rejected_approach_blocked` and your reason. `revise-page`, `reply-comment`, `read-page-feedback --wait-ms`, and `doctor` end-marker diagnostics are in `main` and not in v0.1.81.
 
 **Edit prompts are Claude Code only.** The prompt before a matching `Write` or `Edit` comes from a Claude Code hook. Standalone agents get rejected approaches checked when they present.
 

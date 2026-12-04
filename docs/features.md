@@ -92,9 +92,10 @@ separate orchestrator) and serves the UI on a deterministic per-project port in
   plans, and code diffs render with evidence (file\:line, snippets, the
   reasoning) and inline commenting — so you engage with the *thinking*, not just
   a final patch.
-- **Concept-naming as a teaching lever.** Every `log_reasoning` surfaces the
-  pattern at play, so you pick up the vocabulary and the agent's reasoning is
-  legible — learning flows both directions.
+- **Concept-naming as a teaching lever.** Findings, options cards, and
+  debriefs (`concept`) surface the pattern at play (and `log_reasoning` remains
+  available when useful), so you pick up the vocabulary and the agent's
+  reasoning is legible — learning flows both directions.
 - **It writes *to* you.** Second person, like a pair ("which of these fits how
   we handle auth?"), not a third-person audit log narrating what "the user"
   asked.
