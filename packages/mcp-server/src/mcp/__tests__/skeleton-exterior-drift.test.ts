@@ -10,6 +10,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FileStore } from "../../store/file-store.js";
 import { setupServerTest, makeCallTool } from "./server-test-harness.js";
+import { skeletonDriftForExport } from "../../export/skeleton-export-drift.js";
+import { writeSkeletonScope } from "../../skeleton-scope.js";
 
 const ctx = setupServerTest();
 const callTool = makeCallTool(ctx);
@@ -157,5 +159,75 @@ describe("exterior drift — finalize notes", () => {
     const cs = await changeset();
     expect(cs.text).toContain("Skeleton markers remain");
     expect(cs.text).toContain("Exterior drift since approval: a.ts line 7.");
+  });
+});
+
+// #686 P3a — export_session pr-description reads the same drift off disk.
+describe("exterior drift — export_session pr-description", () => {
+  const prBody = async () => (await callTool("export_session", { format: "pr-description" })).text;
+
+  it("an untouched approved skeleton exports a step table and 'none'", async () => {
+    await presentPlan();
+    const md = await prBody();
+    expect(md).toContain("### Changes (Smoothing skeleton, skeleton v1, approved)");
+    expect(md).toContain("| dedupe | 1 | pending | a.ts |");
+    expect(md).toContain("Exterior drift since approval: none");
+    // The skeleton snapshot is never dumped into the PR body.
+    expect(md).not.toContain("SKEL_TODO");
+  });
+
+  it("an exterior edit after approval is named by file and line, without content", async () => {
+    await presentPlan();
+    write(`${SRC}export const extraSecretish = 1;\n`);
+    const md = await prBody();
+    expect(md).toContain("Exterior drift since approval: a.ts line 6");
+    expect(md).not.toContain("extraSecretish");
+  });
+
+  it("a deleted file is listed as deleted", async () => {
+    await presentPlan();
+    fs.rmSync(path.join(root, "a.ts"));
+    expect(await prBody()).toContain("Exterior drift since approval: a.ts (deleted)");
+  });
+
+  it("an unapproved skeleton plan is not drift-checked", async () => {
+    await presentPlan(false);
+    const md = await prBody();
+    expect(md).toContain("_(not approved");
+    expect(md).toContain("Exterior drift since approval: not checked: the plan is not approved");
+  });
+});
+
+// #686 P3a review — the daemon route (GET /api/export) serves every worktree
+// from the main checkout, so it never guesses the tree: only a scope file that
+// names the plan's working tree yields a real drift result.
+describe("exterior drift — route-style export (workspace not known)", () => {
+  let mainCheckout: string;
+  beforeEach(() => {
+    // The main checkout holds no a.ts: a wrong guess would read as "deleted".
+    mainCheckout = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dp-skeldrift-main-")));
+  });
+  afterEach(() => fs.rmSync(mainCheckout, { recursive: true, force: true }));
+
+  it("no scope file: not checked, never a diff against the main checkout", async () => {
+    const id = await presentPlan();
+    const drift = skeletonDriftForExport(store.getArtifacts(), { projectRoot: mainCheckout, workspaceKnown: false });
+    expect(drift[id]).toEqual({ unchecked: expect.stringContaining("export_session") });
+  });
+
+  it("a scope file naming the working tree gives a real result", async () => {
+    const id = await presentPlan();
+    writeSkeletonScope(mainCheckout, { artifactId: id, activeSkelIds: ["1"], updatedAt: new Date().toISOString(), workspaceRoot: root });
+    expect(skeletonDriftForExport(store.getArtifacts(), { projectRoot: mainCheckout, workspaceKnown: false })[id])
+      .toEqual({ changed: [], deleted: [], notChecked: [] });
+    write(`${SRC}export const extra = 1;\n`);
+    const drift = skeletonDriftForExport(store.getArtifacts(), { projectRoot: mainCheckout, workspaceKnown: false })[id];
+    expect(drift && "changed" in drift ? drift.changed.map((c) => c.file) : drift).toEqual(["a.ts"]);
+  });
+
+  it("export_session (workspace known) still checks its own tree without a scope file", async () => {
+    await presentPlan();
+    const md = (await callTool("export_session", { format: "pr-description" })).text;
+    expect(md).toContain("Exterior drift since approval: none");
   });
 });
