@@ -68,3 +68,25 @@ container-choice and container-attached distinguish target discovery, click and
 real remote UI-probe observation. Four allowlisted booleans persist those
 milestones immediately; all remain required for success. No labels, names,
 authorities, logs, screenshots or arbitrary exception text are published.
+
+## Attempt 3: owned Docker readiness and picker diagnostics
+
+Attempt 2 at `06226b42`, hosted run `47253482756`, clicked the command but did
+not witness its target row; it failed at container-list. This offset retains the
+45-second list bound. Before the command, Docker inspect and complete-ID listing
+run in the sanitized Electron main process. They must prove the exact running
+ID, name and owner label, and that its 12-character ID prefix is unambiguous.
+The picker searches non-closed isolated application windows for a unique row
+containing the complete name, complete ID or that verified short ID as a whole
+token. Multiple matching rows fail; there is no default/authority fallback.
+The existing independent proof is still read with docker exec on the exact ID.
+
+The additional required gate is dockerOwnedTargetReady. Fixed pickerDiagnostics
+booleans record visible picker/rows, whether the command palette remains open,
+new/multiple windows, visible dialogs/notifications, name/ID matches and ambiguous
+targets. On failure a bounded private scan of owned VS Code logs selects only
+fixed Docker CLI/permission/daemon or extension activation categories. UI message
+sampling is likewise bounded and private. Unclassified means no recognized
+category, not proof of any cause. No diagnostic text, IDs, names or paths are
+published. privateLogScanComplete=false denotes missing, truncated or unreadable
+log evidence. No runtime validation was performed preparing this offset.

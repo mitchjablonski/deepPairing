@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
+import {category, scanPrivateLogs} from './picker-diagnostics.mjs';
 const root = process.env.STAGE1_ROOT;
 const packet = process.env.STAGE1_PACKET;
 if (!root || !packet) process.exit(1);
@@ -17,7 +18,11 @@ if (!/^[a-f0-9]{64}$/.test(container) || !/^dp767-container-[a-z0-9.-]+$/.test(n
 const proof = {xorgReady: fs.existsSync(path.join(root, 'xorg-ready')),
   attachCommandClicked: false, containerTargetRowSeen: false,
   containerTargetClicked: false, containerRemoteWindowSeen: false};
-const save = () => fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify(proof), {mode: 0o600});
+const diagnostics = {failureCategory: 'unclassified'};
+const save = () => {
+  fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify(proof), {mode: 0o600});
+  fs.writeFileSync(path.join(root, 'picker-diagnostics.json'), JSON.stringify(diagnostics), {mode: 0o600});
+};
 const stage = value => { save(); fs.writeFileSync(path.join(root, 'failure-stage'), value); };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const docker = args => execFileSync('docker', ['exec', '--user', 'smoke', container, ...args],
@@ -88,6 +93,33 @@ try {
   proof.electronWindowCreated = true;
   await win.waitForSelector('.monaco-workbench', {timeout: 60000});
   proof.workbenchReady = true;
+  stage('docker-electron-readiness');
+  // Run Docker in the actual Electron main process, whose environment was
+  // sanitized at launch. Return only fixed diagnostics and the private short ID.
+  const readiness = await app.evaluate(async (_electron, expected) => {
+    try {
+      const {execFileSync} = process.getBuiltinModule?.('node:child_process') ?? require('node:child_process');
+      const options = {timeout: 7000, maxBuffer: 65536, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']};
+      const entries = JSON.parse(execFileSync('docker', ['inspect', expected.id], options));
+      const owned = entries.length === 1 && entries[0].Id === expected.id && entries[0].Name === '/' + expected.name &&
+        entries[0].State?.Running === true && entries[0].Config?.Labels?.['dp767.owner'] === expected.name;
+      const ids = execFileSync('docker', ['container', 'ls', '-aq', '--no-trunc'], options).trim().split(/\s+/).filter(Boolean);
+      const short = expected.id.slice(0, 12);
+      const unique = ids.every(id => /^[a-f0-9]{64}$/.test(id)) && ids.filter(id => id.startsWith(short)).length === 1;
+      return {ready: owned && unique, short: owned && unique ? short : '', failureCategory: 'owned-container-mismatch'};
+    } catch (error) {
+      const text = String(error?.message || '') + String(error?.stderr || '');
+      const failureCategory = /ENOENT/.test(text) ? 'docker-cli-unavailable' : /permission denied/i.test(text)
+        ? 'docker-permission-denied' : /cannot connect|is the docker daemon running|error during connect/i.test(text)
+          ? 'docker-daemon-unavailable' : 'unclassified';
+      return {ready: false, short: '', failureCategory};
+    }
+  }, {id: container, name});
+  proof.dockerOwnedTargetReady = readiness.ready === true;
+  if (!proof.dockerOwnedTargetReady || !/^[a-f0-9]{12}$/.test(readiness.short)) {
+    diagnostics.failureCategory = readiness.failureCategory;
+    throw new Error();
+  }
   stage('attach-command');
   await command(win, 'Dev Containers: Attach to Running Container...');
   proof.attachCommandClicked = true;
@@ -95,10 +127,55 @@ try {
   // Do not fill the old command input while the asynchronous picker changes.
   // Require the complete generated name as a token, not a prefix/default row.
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const target = new RegExp('(?:^|[^a-zA-Z0-9_.-])' + escapedName + '(?:$|[^a-zA-Z0-9_.-])');
-  const row = win.locator('.quick-input-list .monaco-list-row:visible').filter({hasText: target});
-  await row.first().waitFor({state: 'visible', timeout: 45000});
-  if (await row.count() !== 1) throw new Error();
+  const boundary = value => new RegExp('(?:^|[^a-zA-Z0-9_.-])(?:' + value + ')(?:$|[^a-zA-Z0-9_.-])');
+  const nameTarget = boundary(escapedName);
+  const idTarget = boundary(container + '|' + readiness.short);
+  const target = boundary(escapedName + '|' + container + '|' + readiness.short);
+  const initialWindow = win;
+  let row;
+  const listDeadline = Date.now() + 45000;
+  while (Date.now() < listDeadline) {
+    const windows = app.windows().filter(window => !window.isClosed());
+    if (windows.length > 8) throw new Error();
+    diagnostics.multipleWindowsSeen ||= windows.length > 1;
+    const candidates = [];
+    let commandPaletteStillVisible = false;
+    for (const window of windows.slice(0, 8)) {
+      try {
+        const picker = window.locator('.quick-input-widget:visible');
+        const visible = await picker.count() > 0;
+        diagnostics.pickerVisible ||= visible;
+        if (visible) {
+          const value = await picker.locator('input').first().inputValue({timeout: 1000});
+          commandPaletteStillVisible ||= value.startsWith('>');
+          diagnostics.pickerRowsSeen ||= await picker.locator('.monaco-list-row:visible').count() > 0;
+          const rows = picker.locator('.monaco-list-row:visible');
+          diagnostics.targetNameSeen ||= await rows.filter({hasText: nameTarget}).count() > 0;
+          diagnostics.targetIdSeen ||= await rows.filter({hasText: idTarget}).count() > 0;
+          const matching = rows.filter({hasText: target});
+          for (let index = 0, count = await matching.count(); index < count; index++) candidates.push({window, row: matching.nth(index)});
+        }
+        diagnostics.dialogSeen ||= await window.locator('.monaco-dialog-box:visible').count() > 0;
+        diagnostics.notificationSeen ||= await window.locator('.notifications-list-container:visible').count() > 0;
+        const messages = await window.locator('.monaco-dialog-box:visible, .notifications-list-container:visible')
+          .evaluateAll(elements => elements.slice(0, 8).map(element => (element.textContent || '').slice(0, 8192)).join('\n'));
+        const found = category(messages);
+        if (found !== 'unclassified') diagnostics.failureCategory = found;
+      } catch { /* A closing/reloading window is observed again next poll. */ }
+    }
+    diagnostics.commandPaletteStillVisible = commandPaletteStillVisible;
+    if (candidates.length > 1) { diagnostics.targetAmbiguous = true; throw new Error(); }
+    if (candidates.length === 1) {
+      row = candidates[0].row;
+      win = candidates[0].window;
+      diagnostics.changedWindowSeen ||= win !== initialWindow;
+      break;
+    }
+    diagnostics.changedWindowSeen ||= windows.some(window => window !== initialWindow);
+    save();
+    await sleep(500);
+  }
+  if (!row) throw new Error();
   proof.containerTargetRowSeen = true;
   stage('container-choice');
   await row.click({timeout: 10000});
@@ -145,6 +222,9 @@ try {
     await sleep(1000);
   }
   save();
-  if (Object.keys(proof).length !== 23 || !Object.values(proof).every(value => value === true)) throw new Error();
-} catch { process.exitCode = 1; }
+  if (Object.keys(proof).length !== 24 || !Object.values(proof).every(value => value === true)) throw new Error();
+} catch {
+  scanPrivateLogs(path.join(userData, 'logs'), diagnostics);
+  process.exitCode = 1;
+}
 finally { save(); await stop(); }
