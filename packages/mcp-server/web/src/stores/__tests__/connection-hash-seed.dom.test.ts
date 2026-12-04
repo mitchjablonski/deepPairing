@@ -18,27 +18,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
  * pipeline (cumulative import ~5min across 58 happy-dom files), pushed a single
  * re-import past 5s. The project-wide fix is the raised web-dom `testTimeout`
  * (vitest.config.ts) — the latency is transient contention, not a hang, so the
- * same re-import completes well inside the higher budget. Here we ALSO shrink
- * this spec's own re-import cost by mocking the heavy WS-adapter subgraph, and
+ * same re-import completes well inside the higher budget. We also
  * scrub `window.__dpProjectHash` on BOTH sides of every test so no ordering —
  * within this file or a leaked global from a prior file — can seed a stale hash
  * into the factory.
  */
-
-// Cut the real adapter (→ lib/api, WS wiring) out of the re-imported graph: the
-// store reads window.__dpProjectHash synchronously in its factory; the adapter
-// is lazily used only by connect(), which these tests never call.
-vi.mock("../../lib/connection-adapter", () => ({
-  createAdapter: () => ({
-    connect() {},
-    disconnect() {},
-    onMessage() {},
-    onConnect() {},
-    onDisconnect() {},
-    onFatalMismatch() {},
-    refreshUrl() {},
-  }),
-}));
 
 describe("II2.2 — connection store seeds projectHash from window.__dpProjectHash", () => {
   beforeEach(() => {

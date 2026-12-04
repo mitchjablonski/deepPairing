@@ -28,4 +28,8 @@ __dpBeforeEach(() => {
 // #417 review — the draft in-flight marker is module state; a send a test left
 // unsettled must not keep the next test's composer disabled.
 import { __resetDraftSendingForTests } from "../hooks/useDraft";
-afterEach(() => __resetDraftSendingForTests());
+import { setAdapterFactoryForTests } from "../lib/connection-adapter";
+afterEach(() => {
+  __resetDraftSendingForTests();
+  setAdapterFactoryForTests(null);
+});

@@ -1,32 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import App from "../../App";
+import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
 
-const { FakeAdapter, adapters } = vi.hoisted(() => {
-  class FakeAdapter {
-    connectHandler: (() => void) | null = null;
-    disconnectHandler: (() => void) | null = null;
-    messageHandler: ((message: unknown) => void) | null = null;
-    fatalHandler: (() => void) | null = null;
-    refusalHandler: ((info: { code: string; sessionId: string }) => void) | null = null;
-    switched: string[] = [];
-    onConnect(h: () => void) { this.connectHandler = h; }
-    onDisconnect(h: () => void) { this.disconnectHandler = h; }
-    onMessage(h: (message: unknown) => void) { this.messageHandler = h; }
-    onFatalMismatch(h: () => void) { this.fatalHandler = h; }
-    onConnectionRefused(h: (info: { code: string; sessionId: string }) => void) { this.refusalHandler = h; }
-    connect() { this.connectHandler?.(); }
-    disconnect() { this.disconnectHandler?.(); }
-    switchSession(id: string) { this.switched.push(id); }
-    emit(message: unknown) { this.messageHandler?.(message); }
-  }
-  return { FakeAdapter, adapters: [] as FakeAdapter[] };
-});
-vi.mock("../../lib/connection-adapter", () => ({ createAdapter: () => {
-  const adapter = new FakeAdapter();
-  adapters.push(adapter);
-  return adapter;
-} }));
+class FakeAdapter {
+  connectHandler: (() => void) | null = null;
+  disconnectHandler: (() => void) | null = null;
+  messageHandler: ((message: unknown) => void) | null = null;
+  fatalHandler: (() => void) | null = null;
+  refusalHandler: ((info: { code: string; sessionId: string }) => void) | null = null;
+  switched: string[] = [];
+  onConnect(h: () => void) { this.connectHandler = h; }
+  onDisconnect(h: () => void) { this.disconnectHandler = h; }
+  onMessage(h: (message: unknown) => void) { this.messageHandler = h; }
+  onFatalMismatch(h: () => void) { this.fatalHandler = h; }
+  onConnectionRefused(h: (info: { code: string; sessionId: string }) => void) { this.refusalHandler = h; }
+  connect() { this.connectHandler?.(); }
+  disconnect() { this.disconnectHandler?.(); }
+  switchSession(id: string) { this.switched.push(id); }
+  emit(message: unknown) { this.messageHandler?.(message); }
+}
+const adapters: FakeAdapter[] = [];
 import { useConnectionStore, selectHydratedForBinding } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
 import { useToastStore } from "../../stores/toast";
@@ -53,6 +47,11 @@ async function appliedA() {
   vi.useFakeTimers();
 }
 beforeEach(() => {
+  setAdapterFactoryForTests(() => {
+    const adapter = new FakeAdapter();
+    adapters.push(adapter);
+    return adapter;
+  });
   useConnectionStore.getState().disconnect();
   adapters.length = 0;
   useConnectionStore.setState({ connected: false, hydrated: false, hydratedBinding: null, sessionId: null, projectRoot: null, activeSessions: [], staleDaemon: false, snapshotUnavailable: false, sessionConflict: false });
@@ -63,6 +62,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   useConnectionStore.getState().disconnect();
+  setAdapterFactoryForTests(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

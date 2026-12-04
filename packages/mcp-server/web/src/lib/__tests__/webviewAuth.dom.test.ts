@@ -26,7 +26,7 @@ class FakeAdapter implements ConnectionAdapter {
   emit(d: any) { this.message?.(d); }
 }
 let adapter = new FakeAdapter();
-vi.mock("../connection-adapter", () => ({ createAdapter: () => adapter }));
+let resetAdapterFactory: (() => void) | null = null;
 
 type Recorded = { url: string; headers: Headers; redirect?: RequestRedirect };
 function recorder(calls: Recorded[]) {
@@ -60,6 +60,8 @@ async function freshAuth() {
 }
 
 afterEach(() => {
+  resetAdapterFactory?.();
+  resetAdapterFactory = null;
   delete (window as unknown as { acquireVsCodeApi?: unknown }).acquireVsCodeApi;
   document.querySelectorAll(`meta[name="${META}"], #${WEBVIEW_AUTH_ELEMENT_ID}`).forEach((n) => n.remove());
   vi.unstubAllGlobals();
@@ -170,6 +172,9 @@ describe("#762 writes from the store carry the expected session and project", ()
     vi.stubGlobal("Notification", undefined);
     setup(payload);
     vi.resetModules();
+    const { setAdapterFactoryForTests } = await import("../connection-adapter");
+    setAdapterFactoryForTests(() => adapter);
+    resetAdapterFactory = () => setAdapterFactoryForTests(null);
     const api = await import("../api");
     const { useConnectionStore } = await import("../../stores/connection");
     return { api, useConnectionStore };

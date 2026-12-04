@@ -15,7 +15,14 @@
  * reaches the caller, and the tab can still get back in.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { WebSocketAdapter, type ConnectionRefusal } from "../connection-adapter";
+import {
+  VSCodeAdapter,
+  WebSocketAdapter,
+  createAdapter,
+  setAdapterFactoryForTests,
+  type ConnectionAdapter,
+  type ConnectionRefusal,
+} from "../connection-adapter";
 
 const REFUSAL = {
   type: "connection_refused",
@@ -314,4 +321,40 @@ describe("WebSocketAdapter — refused reconnects", () => {
       expect(FakeWebSocket.instances).toHaveLength(3);
     },
   );
+});
+
+describe("#781 — createAdapter default factory and test seam", () => {
+  afterEach(() => {
+    setAdapterFactoryForTests(null);
+    delete (window as { acquireVsCodeApi?: unknown }).acquireVsCodeApi;
+  });
+
+  it("uses the default WebSocketAdapter / VSCodeAdapter factory when no override is set", () => {
+    delete (window as { acquireVsCodeApi?: unknown }).acquireVsCodeApi;
+    expect(createAdapter("ws://127.0.0.1:9/ws", "s1")).toBeInstanceOf(WebSocketAdapter);
+
+    (window as { acquireVsCodeApi?: unknown }).acquireVsCodeApi = () => ({ postMessage: () => {} });
+    expect(createAdapter(undefined, "s1")).toBeInstanceOf(VSCodeAdapter);
+  });
+
+  it("routes createAdapter through setAdapterFactoryForTests and restores default when cleared", () => {
+    const calls: Array<[string | undefined, string | undefined]> = [];
+    const fake: ConnectionAdapter = {
+      connect() {},
+      disconnect() {},
+      onMessage() {},
+      onConnect() {},
+      onDisconnect() {},
+    };
+    setAdapterFactoryForTests((url, sessionId) => {
+      calls.push([url, sessionId]);
+      return fake;
+    });
+
+    expect(createAdapter("ws://example.test/ws", "s2")).toBe(fake);
+    expect(calls).toEqual([["ws://example.test/ws", "s2"]]);
+
+    setAdapterFactoryForTests(null);
+    expect(createAdapter("ws://127.0.0.1:9/ws", "s2")).toBeInstanceOf(WebSocketAdapter);
+  });
 });

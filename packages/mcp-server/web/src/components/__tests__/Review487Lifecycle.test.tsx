@@ -13,32 +13,27 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
  *  3. RequestComposer completion fence: an old POST that succeeds after
  *     A→B→A with a replaced draft must not clear, close or announce.
  */
-const { FakeAdapter, adapters } = vi.hoisted(() => {
-  const adapters: any[] = [];
-  class FakeAdapter {
-    messageHandler: ((d: any) => void) | null = null;
-    connectHandler: (() => void) | null = null;
-    disconnectHandler: (() => void) | null = null;
-    switched: string[] = [];
-    connect() { this.connectHandler?.(); }
-    disconnect() { this.disconnectHandler?.(); }
-    onMessage(h: (d: any) => void) { this.messageHandler = h; }
-    onConnect(h: () => void) { this.connectHandler = h; }
-    onDisconnect(h: () => void) { this.disconnectHandler = h; }
-    refreshUrl() {}
-    onFatalMismatch() {}
-    onConnectionRefused() {}
-    retryAfterRefusal() {}
-    switchSession(sid: string) { this.switched.push(sid); }
-    emit(d: any) { this.messageHandler?.(d); }
-  }
-  return { FakeAdapter, adapters };
-});
-vi.mock("../../lib/connection-adapter", () => ({
-  createAdapter: () => { const a = new FakeAdapter(); adapters.push(a); return a; },
-}));
+const adapters: FakeAdapter[] = [];
+class FakeAdapter {
+  messageHandler: ((d: any) => void) | null = null;
+  connectHandler: (() => void) | null = null;
+  disconnectHandler: (() => void) | null = null;
+  switched: string[] = [];
+  connect() { this.connectHandler?.(); }
+  disconnect() { this.disconnectHandler?.(); }
+  onMessage(h: (d: any) => void) { this.messageHandler = h; }
+  onConnect(h: () => void) { this.connectHandler = h; }
+  onDisconnect(h: () => void) { this.disconnectHandler = h; }
+  refreshUrl() {}
+  onFatalMismatch() {}
+  onConnectionRefused() {}
+  retryAfterRefusal() {}
+  switchSession(sid: string) { this.switched.push(sid); }
+  emit(d: any) { this.messageHandler?.(d); }
+}
 
 import App from "../../App";
+import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
 import { RequestComposerBanner, OPEN_REQUEST_COMPOSER_EVENT } from "../RequestComposerBanner";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore, artifactStoreGeneration } from "../../stores/artifact";
@@ -49,7 +44,7 @@ import { TurnIndicator } from "../TurnIndicator";
 
 const snapshot = (sessionId: string) => ({ type: "connected", state: { sessionId, artifacts: [], comments: [], requests: [], decisions: [] } });
 const tick = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0)); });
-const adapter = () => adapters[adapters.length - 1];
+const adapter = () => adapters[adapters.length - 1]!;
 
 function Driver() {
   useConnectionGraceDriver();
@@ -58,6 +53,7 @@ function Driver() {
 
 beforeEach(() => {
   adapters.length = 0;
+  setAdapterFactoryForTests(() => { const a = new FakeAdapter(); adapters.push(a); return a; });
   useConnectionStore.getState().disconnect();
   useConnectionStore.setState({ connected: false, hydrated: false, hydratedBinding: null, sessionId: null, activeSessions: [], disconnectedSince: null } as any);
   useConnectionGraceStore.setState({ everConnected: false, graceOver: false, hydrationStalled: false });
@@ -69,6 +65,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   useConnectionStore.getState().disconnect();
+  setAdapterFactoryForTests(null);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

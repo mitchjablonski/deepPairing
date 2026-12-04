@@ -10,7 +10,7 @@ import { useConnectionStore } from "../connection";
 import { useReplayStore, replayRehydrateSettled } from "../replay";
 import { computePending } from "../../lib/pending";
 import { sessionVisits, SESSION_VISITS_KEY } from "../../lib/session-visits";
-import type { ConnectionAdapter } from "../../lib/connection-adapter";
+import { setAdapterFactoryForTests, type ConnectionAdapter } from "../../lib/connection-adapter";
 
 // Exercise the actual connected snapshot pipeline, with real DOM localStorage.
 class HydrationAdapter implements ConnectionAdapter {
@@ -26,7 +26,6 @@ class HydrationAdapter implements ConnectionAdapter {
   emit(data: any) { this.message?.(data); }
 }
 const adapter = new HydrationAdapter();
-vi.mock("../../lib/connection-adapter", () => ({ createAdapter: () => adapter }));
 
 /**
  * L1 (#218) — selectDefaultOnHydration: the one-shot fallback that fills a
@@ -135,6 +134,7 @@ describe("selectDefaultOnHydration (L1 #218)", () => {
 
 describe("#430 — canonical selection through real connected hydration", () => {
   beforeEach(() => {
+    setAdapterFactoryForTests(() => adapter);
     useConnectionStore.getState().disconnect();
     useConnectionStore.setState({ sessionId: null, projectRoot: null, activeSessions: [] });
     adapter.switched = [];
@@ -151,6 +151,7 @@ describe("#430 — canonical selection through real connected hydration", () => 
   afterEach(() => {
     useReplayStore.getState().completeExit();
     useConnectionStore.getState().disconnect();
+    setAdapterFactoryForTests(null);
     useReplayStore.setState({ active: false, exiting: false, cursor: "" });
     vi.unstubAllGlobals();
   });
