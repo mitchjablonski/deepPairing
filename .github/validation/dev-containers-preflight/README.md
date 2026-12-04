@@ -1,0 +1,54 @@
+# Dev Containers attach preflight (#767)
+
+Unexecuted hosted qualification packet, based on Remote SSH proof packet
+`0ae6ea22b27ab573f98d7047d19eff769ce48b97`. No product/daemon activation,
+auth qualification, or Dev Container creation/rebuild claim is made.
+
+Invoke `bash .github/validation/dev-containers-preflight/run.sh` on a disposable
+Ubuntu 24.04 x86-64 hosted runner, non-root, Node 22.13.0, accessible Docker,
+and RUNNER_TEMP. Capture the complete invocation stdout/stderr privately in the
+workflow, publish only its sanitized JSON verdict, and retain its exit status.
+Allow 1500 seconds overall including cleanup; no raw log/artifact upload.
+
+The official packaged Code 1.148.0 installation, package identity, payload,
+installer-managed sandbox, X display, and native-library controls reuse
+`../remote-ssh-stage1/` unchanged. No sandbox bypass or policy changes.
+
+Dev Containers is pinned to stable `ms-vscode-remote.remote-containers@0.486.0`.
+The coordinator verified official Marketplace extensionquery metadata and the
+exact Microsoft VSIX manifest: VS Code engine `^1.101.0`, including 1.148.0.
+The runner requires exact installed identity, version, engine, and no prerelease
+metadata. There is no latest or caller-supplied version fallback.
+
+Official sources:
+- https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers
+- https://ms-vscode-remote.gallery.vsassets.io/_apis/public/gallery/publisher/ms-vscode-remote/extension/remote-containers/0.486.0/assetbyname/Microsoft.VisualStudio.Services.VsixManifest
+- https://code.visualstudio.com/docs/devcontainers/attach-container
+
+The runner starts one uniquely named/labeled, limited (2 CPU, 3 GiB, 512 PID)
+Ubuntu container, non-root smoke, with no exposed ports or host mounts.
+The real extension attaches through its documented command, selecting only that
+unique name. It opens `/home/smoke/workspace` using the remote folder dialog.
+The local UI probe reads a synthetic marker through workspace.fs; an independent
+container workspace extension reads it through Node fs. Both must report real
+`dev-container` context, desktop UI, and their required extension kinds. The
+container must be non-root and report 1.148.0; the installed server product.json
+commit must match the packaged desktop's commit, with executable code-server.
+
+Owned HOME/TMP/cache/config/user-data/extensions and inherited environment
+removal avoid workstation/account state. No credentials enter the target.
+The runner refuses existing running containers and a generic vscode volume;
+an unexpected generic vscode volume after attach also fails. It never deletes
+generic/shared volumes. Container/image cleanup references only its own create
+result/name. Any unexpected generic resource is left for disposable VM teardown.
+
+Known runtime uncertainty: exact command title, quick-pick/folder-dialog behavior,
+new/reloaded Electron window selection, remote probe preseed discovery and
+extension-created resources remain untested with this pinned combination.
+Unexpected prompts are not auto-accepted. Failure preserves only fixed stage
+and boolean outputs. False can mean not reached. The floating Ubuntu base/apt
+packages are qualification fixtures rather than reproducible release inputs.
+
+Static checks: Node syntax checks for both .mjs files and both probe .cjs files;
+Git whitespace check. No installation, Docker build, desktop launch, or runtime
+qualification was performed while preparing this packet.

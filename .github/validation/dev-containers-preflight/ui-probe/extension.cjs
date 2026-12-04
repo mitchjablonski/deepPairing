@@ -1,0 +1,33 @@
+const vscode = require('vscode');
+const fs = require('node:fs');
+const path = require('node:path');
+exports.activate = context => {
+  const root = process.env.STAGE1_ROOT;
+  if (!root) return;
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const folders = vscode.workspace.workspaceFolders || [];
+      const remote = vscode.env.remoteName === 'dev-container';
+      if (remote) fs.writeFileSync(path.join(root, 'ui-attached'), 'true', {mode: 0o600});
+      let marker = false;
+      if (remote && folders.length === 1 && folders[0].uri.scheme === 'vscode-remote' && folders[0].uri.path === '/home/smoke/workspace') {
+        const bytes = await Promise.race([
+          vscode.workspace.fs.readFile(vscode.Uri.joinPath(folders[0].uri, '.dp767-marker')),
+          new Promise((_, reject) => setTimeout(() => reject(new Error()), 3000))
+        ]);
+        marker = Buffer.from(bytes).toString('utf8') === 'dp767-owned-container-workspace-v1';
+      }
+      // An old empty/local window must not overwrite the workspace witness.
+      if (!marker) return;
+      fs.writeFileSync(path.join(root, 'ui-proof.json'), JSON.stringify({
+        remoteNameIsContainer: remote,
+        remoteWorkspaceMarkerVerified: marker,
+        desktopUiExtension: vscode.env.uiKind === vscode.UIKind.Desktop && vscode.extensions.getExtension('dp.container-ui-probe')?.extensionKind === vscode.ExtensionKind.UI
+      }), {mode: 0o600});
+    } catch {} finally { busy = false; }
+  }, 500);
+  context.subscriptions.push({dispose: () => clearInterval(timer)});
+};

@@ -1,0 +1,42 @@
+name: Dev Containers connection preflight
+
+on:
+  push:
+    branches: [codex/767-dev-containers-preflight]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-containers-preflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-dev-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 29
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Verify real VS Code attachment and workspace extension host
+        timeout-minutes: 27
+        shell: bash
+        run: |
+          umask 077
+          logs="$(mktemp -d "$RUNNER_TEMP/dp767-container-result.XXXXXXXX")"
+          trap 'rm -rf -- "$logs"' EXIT
+          result=0
+          timeout --signal=TERM --kill-after=20s 1500s \
+            bash .github/validation/dev-containers-preflight/run.sh \
+            >"$logs/verdict.json" 2>"$logs/private.log" || result=$?
+          if [[ ! -s "$logs/verdict.json" ]]; then
+            printf '{"devContainersAttachQualified":false,"failureStage":"no-verdict"}\n'
+            if [[ "$result" = 0 ]]; then result=1; fi
+          else
+            cat "$logs/verdict.json"
+          fi
+          exit "$result"

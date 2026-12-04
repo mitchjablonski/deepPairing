@@ -1,0 +1,138 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {execFileSync} from 'node:child_process';
+const root = process.env.STAGE1_ROOT;
+const packet = process.env.STAGE1_PACKET;
+if (!root || !packet) process.exit(1);
+const require = createRequire(path.join(root, 'deps/package.json'));
+const {_electron} = require('playwright-core');
+const pin = JSON.parse(fs.readFileSync(path.join(packet, 'pin.json'), 'utf8'));
+const executable = '/usr/share/code/code';
+const extensions = path.join(root, 'extensions');
+const userData = path.join(root, 'user-data');
+const container = fs.readFileSync(path.join(root, 'container-id'), 'utf8');
+const name = fs.readFileSync(path.join(root, 'container-name'), 'utf8');
+if (!/^[a-f0-9]{64}$/.test(container) || !/^dp767-container-[a-z0-9.-]+$/.test(name)) process.exit(1);
+const proof = {xorgReady: fs.existsSync(path.join(root, 'xorg-ready'))};
+const save = () => fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify(proof), {mode: 0o600});
+const stage = value => { save(); fs.writeFileSync(path.join(root, 'failure-stage'), value); };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const docker = args => execFileSync('docker', ['exec', '--user', 'smoke', container, ...args],
+  {timeout: 7000, encoding: 'utf8', maxBuffer: 8192, stdio: ['ignore', 'pipe', 'pipe']});
+let app;
+let stopping = false;
+async function stop() { if (!stopping) { stopping = true; try { await app?.close(); } catch {} } }
+process.once('SIGTERM', () => { void stop().finally(() => process.exit(143)); });
+process.once('SIGINT', () => { void stop().finally(() => process.exit(130)); });
+async function command(win, title) {
+  await win.keyboard.press('F1');
+  const input = win.locator('.quick-input-widget input').first();
+  await input.waitFor({state: 'visible', timeout: 10000});
+  await input.fill('>' + title);
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\.\\\.\\\.$/, '(?:\\.\\.\\.|…)');
+  await win.getByText(new RegExp('^' + escaped + '$')).first().waitFor({state: 'visible', timeout: 10000});
+  await win.keyboard.press('Enter');
+}
+function ui() { try { return JSON.parse(fs.readFileSync(path.join(root, 'ui-proof.json'), 'utf8')); } catch { return {}; } }
+try {
+  proof.nonRootDesktop = process.geteuid() !== 0;
+  if (!proof.nonRootDesktop) throw new Error();
+  const provenance = JSON.parse(fs.readFileSync(path.join(root, 'package-proof.json'), 'utf8'));
+  for (const k of ['packageOriginVerified', 'packageIdentityVerified', 'packagedSandboxVerified']) {
+    proof[k] = provenance[k] === true;
+    if (!proof[k]) throw new Error();
+  }
+  const libraries = execFileSync('ldd', [executable], {timeout: 10000, encoding: 'utf8', stdio: 'pipe'});
+  if (/not found/.test(libraries)) throw new Error();
+  proof.nativeLibrariesResolved = true;
+  const product = JSON.parse(fs.readFileSync('/usr/share/code/resources/app/product.json', 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync('/usr/share/code/resources/app/package.json', 'utf8'));
+  if (manifest.version !== '1.148.0' || !/^[a-f0-9]{40}$/.test(product.commit)) throw new Error();
+  stage('extension-install');
+  if (pin.id !== 'ms-vscode-remote.remote-containers' || pin.version !== '0.486.0' ||
+    pin.engine !== '^1.101.0' || !pin.stableVerified || !pin.engineVerified) throw new Error();
+  execFileSync('/usr/share/code/bin/code', ['--user-data-dir', userData, '--extensions-dir', extensions,
+    '--install-extension', pin.id + '@' + pin.version, '--force'], {timeout: 120000, stdio: 'pipe'});
+  const installed = fs.readdirSync(extensions).flatMap(entry => {
+    try { return [JSON.parse(fs.readFileSync(path.join(extensions, entry, 'package.json'), 'utf8'))]; } catch { return []; }
+  }).filter(p => p.publisher === 'ms-vscode-remote' && p.name === 'remote-containers');
+  if (installed.length !== 1 || installed[0].version !== pin.version ||
+    installed[0].engines?.vscode !== pin.engine || installed[0].__metadata?.isPreReleaseVersion === true) throw new Error();
+  proof.extensionPinVerified = true;
+  // Install the UI witness in this isolated profile so extension-created windows
+  // also discover it; extensionDevelopmentPath is not inherited by new windows.
+  fs.cpSync(path.join(packet, 'ui-probe'), path.join(extensions, 'dp.container-ui-probe-0.0.1'), {recursive: true, errorOnExist: true, force: false});
+  fs.mkdirSync(path.join(userData, 'User'), {recursive: true});
+  fs.writeFileSync(path.join(userData, 'User/settings.json'), JSON.stringify({
+    'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'extensions.autoUpdate': false,
+    'extensions.autoCheckUpdates': false, 'workbench.enableExperiments': false,
+    'workbench.startupEditor': 'none', 'workbench.tips.enabled': false,
+    'window.restoreWindows': 'none', 'git.enabled': false,
+    'security.workspace.trust.enabled': false, 'window.dialogStyle': 'custom',
+    'files.simpleDialog.enable': true,
+    'dev.containers.copyGitConfig': false, 'dev.containers.gitCredentialHelperConfigLocation': 'none'
+  }));
+  stage('electron-start');
+  app = await _electron.launch({executablePath: executable, args: [
+    '--user-data-dir=' + userData, '--extensions-dir=' + extensions,
+    '--skip-welcome', '--skip-release-notes', '--disable-telemetry', '--disable-updates', '--disable-gpu', '--new-window'
+  ], env: {...process.env, VSCODE_SKIP_PRELAUNCH: '1'}, timeout: 60000});
+  let win = await app.firstWindow({timeout: 60000});
+  proof.electronWindowCreated = true;
+  await win.waitForSelector('.monaco-workbench', {timeout: 60000});
+  proof.workbenchReady = true;
+  stage('attach-command');
+  await command(win, 'Dev Containers: Attach to Running Container...');
+  stage('container-select');
+  // Select only the exact unique job name; never accept a default target.
+  const input = win.locator('.quick-input-widget input').first();
+  await input.waitFor({state: 'visible', timeout: 15000});
+  await input.fill(name);
+  const row = win.locator('.quick-input-list .monaco-list-row').filter({hasText: name});
+  await row.first().waitFor({state: 'visible', timeout: 15000});
+  if (await row.count() !== 1) throw new Error();
+  await row.click({timeout: 10000});
+  const attachDeadline = Date.now() + 150000;
+  while (Date.now() < attachDeadline && !fs.existsSync(path.join(root, 'ui-attached'))) await sleep(500);
+  if (!fs.existsSync(path.join(root, 'ui-attached'))) throw new Error();
+  stage('workspace-open');
+  const windows = app.windows();
+  win = windows[windows.length - 1];
+  await win.waitForSelector('.monaco-workbench', {timeout: 30000});
+  await command(win, 'File: Open Folder...');
+  const folderInput = win.locator('.quick-input-widget input').first();
+  await folderInput.waitFor({state: 'visible', timeout: 15000});
+  await folderInput.fill('/home/smoke/workspace/');
+  await win.keyboard.press('Enter');
+  stage('proof-validation');
+  const deadline = Date.now() + 90000;
+  while (Date.now() < deadline) {
+    const local = ui();
+    proof.uiRemoteNameIsContainer = local.remoteNameIsContainer === true;
+    proof.uiWorkspaceMarkerVerified = local.remoteWorkspaceMarkerVerified === true;
+    proof.desktopUiExtension = local.desktopUiExtension === true;
+    try {
+      const remote = JSON.parse(docker(['cat', '/home/smoke/container-proof.json']));
+      proof.workspaceRemoteNameIsContainer = remote.remoteNameIsContainer === true;
+      for (const k of ['workspaceMarkerVerified', 'workspaceExtension', 'nonRootWorkspaceHost', 'desktopUi']) proof[k] = remote[k] === true;
+      proof.workspaceVersionMatched = remote.vscodeVersion === '1.148.0';
+      const bases = ['/home/smoke/.vscode-server/bin/' + product.commit,
+        '/home/smoke/.vscode-server/cli/servers/Stable-' + product.commit + '/server'];
+      proof.serverCommitMatched = false;
+      for (const base of bases) {
+        try {
+          const serverCommit = docker([base + '/node', '-p', `require('${base}/product.json').commit`]).trim();
+          docker(['test', '-x', base + '/bin/code-server']);
+          if (serverCommit === product.commit) { proof.serverCommitMatched = true; break; }
+        } catch {}
+      }
+      save();
+      if (Object.values(proof).every(value => value === true)) break;
+    } catch {}
+    await sleep(1000);
+  }
+  save();
+  if (Object.keys(proof).length !== 19 || !Object.values(proof).every(value => value === true)) throw new Error();
+} catch { process.exitCode = 1; }
+finally { save(); await stop(); }
