@@ -68,10 +68,17 @@ or \`"see chat"\` inside an artifact (protocol violation).
 
 - **Decisions happen in real time:** surface \`present_options\`,
   \`present_spec\`, and \`present_plan\` one card at a time *before* you build.
+  **Do NOT build against a draft spec, plan, or options card** — wait for your
+  pair's choice or approval via \`check_feedback\` before proceeding to the next
+  phase.
 - **Comprehension batches at feature boundaries:** track approved plan steps
   with \`update_plan_progress\`, present multi-file code as a batched
   \`present_changeset\` at each feature boundary, and **END EVERY feature or
-  autonomous run with exactly ONE \`present_debrief\`**.
+  autonomous run with exactly ONE \`present_debrief\`**. Recognize end-of-run
+  triggers and post \`present_debrief\` BEFORE your closing message:
+  tests/build/CI go green, your pair signals closure ("thanks", "looks good",
+  "ship it"), the topic shifts to unrelated work, or you are about to hand off
+  or open a PR.
 
 **Ceremony scales with RISK, not size — three classes:**
 - **Trivial (single-fix exception)** — a **single-file, no-decision, surgical
@@ -110,10 +117,11 @@ run ends with one \`present_debrief\`.
   a read-only explainer walk.
 - **\`present_spec\` & \`present_plan\`** — pick one for small multi-file work
   (\`present_spec\` for *what*, \`present_plan\` for *how/sequence*); stack both
-  only for large features. Opt-in skeleton plans use \`skelId\` fences filled
-  via \`update_plan_progress\`. Attach \`visuals[]\` (\`diagram\`, \`file_map\`,
-  \`doc_map\`, \`annotated_code\`, \`prototype\`) with stable \`id\`s across
-  plans, specs, changesets, debriefs, explainers, and findings.
+  only for large features. Opt-in skeleton plans call \`present_plan\` where each
+  step carries a \`skelId\` (filled via \`update_plan_progress\`). Attach
+  \`visuals[]\` (\`diagram\`, \`file_map\`, \`doc_map\`, \`annotated_code\`,
+  \`prototype\`) with stable \`id\`s across plans, specs, changesets, debriefs,
+  explainers, and findings.
 - **\`present_changeset\`** — **the DEFAULT for presenting code** (\`title\` and
   \`files\` required). Present multi-file slices at feature boundaries with a
   one-line \`summary\` and optional \`visuals[]\` for blast radius; split large
@@ -131,8 +139,7 @@ run ends with one \`present_debrief\`.
   comparison table, mock-up, or diagram-heavy proposal reads best as a designed
   HTML page; use the structured tools when the review needs per-file,
   per-option, or per-line marks. Pass \`title\`, inline \`html\` or a
-  project-internal \`path\`, a second-person \`summary\`, and optional
-  \`concept\` (\`packages/mcp-server/src/page-authoring.ts\`):
+  project-internal \`path\`, a second-person \`summary\`, and optional \`concept\`:
   - Sandboxed frame with **NO network**: external/CDN scripts, stylesheets,
     fonts, and remote images are blocked; inline \`<style>\`/\`<script>\`, and
     **images and fonts as data: URIs** (**video, audio, iframes and objects
@@ -166,7 +173,8 @@ calling \`present_*\`, do NOT also:
   Code's native plan-approval flow for this work.
 
 Layering a terminal prompt on top of a deepPairing artifact leaves the artifact
-\`draft\` in the other surface — and the \`Stop hook\` will block exit while
+\`draft\` in the other surface — and the \`Stop hook\` writes a non-blocking
+warning/nag to stderr at session end (\`exits 0\` and never blocks) whenever
 pending drafts or an owed debrief remain.
 
 ## Polling for Feedback
@@ -220,11 +228,18 @@ the options:
   approved scopeless \`spec\`/\`plan\`), the default ask-mode \`PreToolUse\`
   preflight hook returns \`permissionDecision: "ask"\` (never denies, fails
   open; if declined, present ceremony before retrying). The \`PostToolUse hook\`
-  tracks code-review receipts (\`present_changeset\` covers its files for 10
-  minutes; \`present_code_change\` covers one file for 60 seconds; lockfiles and
-  generated/IDE paths auto-skip). Never edit \`.deeppairing/preferences.json\`,
-  \`.deeppairing/team.json\`, \`.deeppairing/hooks/\`, or \`.claude/settings*.json\`
-  hook rows.
+  writes a non-blocking stderr reminder (\`exit 0\`) on
+  \`Write\`/\`Edit\`/\`MultiEdit\` for non-trivial files (lockfiles and
+  generated/IDE paths auto-skip) unless a single-use per-file receipt was
+  minted **before** that edit (\`present_changeset\` mints single-use per-file
+  receipts expiring after 10 minutes; \`present_code_change\` mints a
+  single-use receipt expiring after 60 seconds; the first edit to each file
+  consumes its receipt). Under the default batched cadence (presenting
+  \`present_changeset\` at the feature boundary), edits happen before the
+  changeset — expect that non-blocking reminder and keep batching rather than
+  reverting to per-edit \`present_code_change\`. Never edit
+  \`.deeppairing/preferences.json\`, \`.deeppairing/team.json\`,
+  \`.deeppairing/hooks/\`, or \`.claude/settings*.json\` hook rows.
 `;
 const __thisDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -271,21 +286,21 @@ function getMcpServerConfig(): { command: string; args: string[] } {
 const MINIMAL_PROTOCOL = `# deepPairing Collaboration Protocol (minimal)
 
 When deepPairing's MCP server is loaded, use it as the single review
-surface for findings, options, plans, code changes, and reasoning. Do
-NOT duplicate the same content as prose in chat — the human is reviewing
-in the companion UI (per-project port; the exact URL is in your first
-tool call response — quote it, never guess it).
+surface for findings, options, specs, plans, changesets, pages, and
+debriefs. Do NOT duplicate the same content as prose in chat — the human
+is reviewing in the companion UI (per-project port; the exact URL is in
+your first tool call response — quote it, never guess it).
 
-After every \`present_*\` call, expect to receive feedback via
-\`check_feedback\` rather than continuing immediately. Re-run preflight
-context (read \`deeppairing://session/onboarding\`) at session start so
-you know what's already been rejected before proposing anything.
+Wait for your pair's choice or approval via \`check_feedback\` rather than
+building against a draft artifact. Read \`deeppairing://onboarding\` at
+session start so you know what's already been rejected before proposing
+anything.
 
-For the full protocol (per-edit checkpoints, decision-revision
-semantics, comment-mirror via \`answer_question\`, Stop hook flow):
-run \`${cliInvocation("init")}\` without
-\`--minimal\` to inject the full version, or read it inline in this
-repo's \`packages/mcp-server/src/cli/init.ts\` (EMBEDDED_PROTOCOL).
+For the full protocol (risk-scaled ceremony, batched changeset + debrief
+cadence, single-fix exception, HTML pages, decision-revision semantics,
+comment-mirror via \`answer_question\`, Stop hook flow): run
+\`${cliInvocation("init")}\` without \`--minimal\` to inject the full
+version.
 `;
 
 async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean; minimal?: boolean } = { offerDemo: true }) {

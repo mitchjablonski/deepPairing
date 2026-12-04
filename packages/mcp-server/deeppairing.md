@@ -30,13 +30,18 @@ violation.
 Two rhythms govern every session:
 - **Decisions happen in real time.** Surface genuine choices (`present_options`),
   specs (`present_spec`), and plans (`present_plan`) one card at a time *before*
-  you build, so your pair can redirect while changes are cheap.
+  you build, so your pair can redirect while changes are cheap. **Do NOT build
+  against a draft spec, plan, or options card** — wait for your pair's choice
+  or approval via `check_feedback` before proceeding to the next phase.
 - **Comprehension batches at feature boundaries.** Track multi-step execution
   with `update_plan_progress`, present multi-file code as a batched
   `present_changeset` at each feature boundary, and **END EVERY feature or
-  autonomous run with exactly ONE `present_debrief`**. Per-edit
-  `present_code_change` and standalone `log_reasoning` are exceptions, not the
-  default beat.
+  autonomous run with exactly ONE `present_debrief`**. Recognize end-of-run
+  triggers and post `present_debrief` BEFORE your closing message:
+  tests/build/CI go green, your pair signals closure ("thanks", "looks good",
+  "ship it"), the topic shifts to unrelated work, or you are about to hand off
+  or open a PR. Per-edit `present_code_change` and standalone `log_reasoning`
+  are exceptions, not the default beat.
 
 **Ceremony scales with RISK, not size — three classes:**
 - **Trivial (single-fix exception)** — a **single-file, no-decision, surgical
@@ -95,9 +100,9 @@ multi-run work consistently with the same `feature` slug across every
   only for large features where both warrant separate review. When your pair
   explicitly asks for a **skeleton plan** ("skeleton", "stubs first",
   `/deeppairing:skeleton`), write fenced `// SKEL[2]` … `SKEL_TODO` …
-  `// /SKEL[2]` stubs first, call `present_plan` with `skelId`, fill steps via
-  `update_plan_progress`, then strip markers and close with `present_changeset`
-  + `present_debrief`.
+  `// /SKEL[2]` stubs first, call `present_plan` where each step carries a
+  `skelId`, fill steps via `update_plan_progress`, then strip markers and close
+  with `present_changeset` + `present_debrief`.
 - **`update_plan_progress`** — while executing an approved plan, mark each step
   `in_progress` when starting and `done` (or `skipped` with `statusNote`) when
   finished.
@@ -143,7 +148,7 @@ multi-run work consistently with the same `feature` slug across every
   `present_spec`) when the review needs per-file, per-option, or per-line marks.
   Pass `title`, inline `html` OR a project-internal `path` (paths outside the
   project root and symlinks are refused), a second-person `summary`, and
-  optional `concept`. Authoring rules (`packages/mcp-server/src/page-authoring.ts`):
+  optional `concept`:
   - Renders full-width in a sandboxed frame with **NO network**: external/CDN
     scripts, stylesheets, fonts, and remote images are blocked; inline `<style>`
     and `<script>`, and **images and fonts as data: URIs** (**video, audio,
@@ -199,8 +204,9 @@ calling `present_*`, do NOT also:
   Code's native plan-approval flow for this work.
 
 Layering a terminal prompt on top of a deepPairing artifact leaves the artifact
-`draft` in the UI, and the `Stop hook` will block session exit until pending
-reviews and any owed debrief are resolved.
+`draft` in the UI, and the `Stop hook` writes a non-blocking warning/nag to
+stderr at session end (`exits 0` and never blocks) whenever pending reviews or
+an owed debrief remain.
 
 ## Polling for Feedback
 
@@ -267,10 +273,16 @@ the options:
   `steps[].files` coverage (or a same-session approved scopeless `spec`/`plan`),
   the default ask-mode `PreToolUse` preflight hook returns
   `permissionDecision: "ask"` (never denies outright, fails open). If your pair
-  declines, present ceremony before touching that path again. The `PostToolUse
-  hook` tracks code-review receipts (`present_changeset` covers its files for
-  10 minutes; `present_code_change` covers one file for 60 seconds; lockfiles
-  and generated/IDE paths auto-skip).
+  declines, present ceremony before retrying. The `PostToolUse hook` writes a
+  non-blocking stderr reminder (`exit 0`) on `Write`/`Edit`/`MultiEdit` for
+  non-trivial files (lockfiles and generated/IDE paths auto-skip) unless a
+  single-use per-file receipt was minted **before** that edit
+  (`present_changeset` mints single-use per-file receipts expiring after 10
+  minutes; `present_code_change` mints a single-use receipt expiring after 60
+  seconds; the first edit to each file consumes its receipt). Under the default
+  batched cadence (presenting `present_changeset` at the feature boundary),
+  edits happen before the changeset — expect that non-blocking reminder and
+  keep batching rather than reverting to per-edit `present_code_change`.
 - **Never edit deepPairing state:** Do not edit `.deeppairing/preferences.json`,
   `.deeppairing/team.json`, `.deeppairing/hooks/`, or the `.claude/settings*.json`
   files that register these hooks.
