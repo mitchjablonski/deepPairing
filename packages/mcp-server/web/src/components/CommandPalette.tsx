@@ -7,6 +7,8 @@ import { ArtifactIcon } from "./icons/ArtifactIcons";
 import { fuzzyScore } from "../lib/fuzzy";
 import { computeAttention } from "../lib/attention";
 import { useOfflineReason } from "../hooks/useOfflineReason";
+import { useToastStore } from "../stores/toast";
+import { approveRefusalOf, type ApproveRefusal } from "./artifacts/ApproveRefusalNote";
 
 /** Recursively collect string VALUES from artifact content (keys excluded). */
 function collectStrings(v: unknown, out: string[] = []): string {
@@ -144,14 +146,32 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       // (and resolveDecision never runs). They must be resolved individually via
       // the decision card. Await sequentially so a flaky daemon surfaces one
       // error toast, not N parallel ones, and a mid-batch failure stops cleanly.
+      // #792 — a skeleton plan's refusal (open line comments / stale review) is
+      // per item, not a failure: the plan stays a draft, the batch goes on, and
+      // one specific toast names the refusals (the palette has no in-place note).
       action: async () => {
         if (offline) return;
+        const refused: ApproveRefusal["kind"][] = [];
         for (const a of approvableDrafts) {
           try {
-            await updateArtifactStatus(a.id, "approved");
-          } catch {
+            await updateArtifactStatus(a.id, "approved", undefined, undefined, undefined, { inlineRefusal: true });
+          } catch (err) {
+            const refusal = approveRefusalOf(err);
+            if (refusal) { refused.push(refusal.kind); continue; }
             break; // store already toasted; don't fire a cascade of failures
           }
+        }
+        if (refused.length > 0) {
+          const reasons = [
+            ...(refused.includes("open_line_comments") ? ["open line comments"] : []),
+            ...(refused.includes("stale_review") ? ["stale review"] : []),
+          ].join(" / ");
+          const n = refused.length;
+          useToastStore.getState().push({
+            kind: "info",
+            title: `${n} approval${n === 1 ? "" : "s"} refused: ${reasons}`,
+            body: `Open the plan${n === 1 ? "" : "s"} to resolve.`,
+          });
         }
         onClose();
       },
