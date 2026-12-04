@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {diagnosticKeys, failureCategories} from './picker-diagnostics.mjs';
+import {sanitizeProductProof, sanitizeBannerDiagnostics, productStages, productFailureReasons} from '../remote-ssh-stage1/product-proof.mjs';
 const [root, rc, shellStage] = process.argv.slice(2);
 export const keys = ['packageOriginVerified', 'packageIdentityVerified', 'packagedSandboxVerified',
   'xorgReady', 'nativeLibrariesResolved', 'nonRootDesktop', 'extensionPinVerified',
@@ -11,7 +12,7 @@ export const keys = ['packageOriginVerified', 'packageIdentityVerified', 'packag
   'remoteAuthoritiesMatch'];
 const stages = ['prerequisites', 'package-install', 'dependencies', 'ui-probe-package', 'container-bootstrap', 'desktop',
   'extension-install', 'ui-probe-install', 'electron-start', 'docker-electron-readiness', 'attach-command', 'container-list', 'container-choice',
-  'container-attached', 'workspace-open', 'proof-validation'];
+  'container-attached', 'workspace-open', 'proof-validation', 'product-stage', ...productStages];
 let proof = {};
 try { proof = JSON.parse(fs.readFileSync(path.join(root, 'proof.json'), 'utf8')); } catch {}
 let stage = shellStage;
@@ -24,8 +25,19 @@ const pickerDiagnostics = {...Object.fromEntries(diagnosticKeys.map(k => [k, dia
 const allowedAuthorities = ['dev-container', 'attached-container'];
 const uiRemoteAuthority = allowedAuthorities.includes(proof.uiRemoteAuthority) ? proof.uiRemoteAuthority : 'unobserved';
 const workspaceRemoteAuthority = allowedAuthorities.includes(proof.workspaceRemoteAuthority) ? proof.workspaceRemoteAuthority : 'unobserved';
-const passed = rc === '0' && keys.every(k => checks[k]) && uiRemoteAuthority !== 'unobserved' && uiRemoteAuthority === workspaceRemoteAuthority;
-console.log(JSON.stringify({...checks, uiRemoteAuthority, workspaceRemoteAuthority, pickerDiagnostics, devContainersAttachQualified: passed,
-  deepPairingQualified: false, authQualified: false, vscodeVersion: '1.148.0',
+const productRequested = process.env.CONTAINER_PRODUCT === '1';
+const connectionProof = keys.every(k => checks[k]) && uiRemoteAuthority !== 'unobserved' && uiRemoteAuthority === workspaceRemoteAuthority;
+const connectionPassed = connectionProof && (rc === '0' || productRequested && proof.connectionChecksPassed === true);
+const productStatus = Object.fromEntries(['productInstalled', 'productWindowReloaded', 'productActivated'].map(k => [k, proof[k] === true]));
+const productProof = sanitizeProductProof(proof.productProof);
+const bannerDiagnostics = sanitizeBannerDiagnostics(proof.bannerDiagnostics);
+const productPassed = productRequested && proof.containerProductRequested === true && connectionPassed && rc === '0' &&
+  Object.values(productStatus).every(Boolean) && Object.values(productProof).every(Boolean);
+const passed = rc === '0' && connectionPassed && (!productRequested || productPassed);
+const failureReason = passed ? 'none' : productFailureReasons.has(proof.productFailureReason) ? proof.productFailureReason : 'operation-failed';
+console.log(JSON.stringify({...checks, uiRemoteAuthority, workspaceRemoteAuthority, pickerDiagnostics, devContainersAttachQualified: connectionPassed,
+  containerProductRequested: productRequested, ...productStatus, productProof, bannerDiagnostics, failureReason,
+  deepPairingQualified: productPassed, authQualified: productPassed,
+  ...(productRequested ? {productCommit: 'b2a1709b0777911df8b5d54116ed31b9a5e34830'} : {}), vscodeVersion: '1.148.0',
   devContainersVersion: '0.486.0', failureStage: passed ? 'none' : stages.includes(stage) ? stage : 'desktop'}));
 if (!passed) process.exitCode = 1;

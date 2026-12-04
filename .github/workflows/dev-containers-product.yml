@@ -1,0 +1,63 @@
+name: Dev Containers DeepPairing product qualification
+
+on:
+  push:
+    branches: [codex/767-dev-containers-product]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-containers-product-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PRODUCT_SHA: b2a1709b0777911df8b5d54116ed31b9a5e34830
+
+jobs:
+  container-product-read-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 49
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          path: product
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Package the pinned product, then exercise the real container window
+        timeout-minutes: 47
+        shell: bash
+        run: |
+          umask 077
+          root="$(mktemp -d "$RUNNER_TEMP/dp767-container-product.XXXXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir -p "$root"/{home,tmp,cache,files}
+          validation="$GITHUB_WORKSPACE/.github/validation"
+          if ! timeout --signal=TERM --kill-after=15s 420s env HOME="$root/home" TMPDIR="$root/tmp" \
+            XDG_CACHE_HOME="$root/cache" npm_config_cache="$root/cache/npm" \
+            bash "$validation/remote-ssh-stage1/package-product.sh" "$GITHUB_WORKSPACE/product" "$root/files" "$PRODUCT_SHA" \
+            >"$root/packaging-private.log" 2>&1; then
+            phase="$(cat "$root/tmp/package-phase" 2>/dev/null || true)"
+            case "$phase" in checkout|dependencies|build|bundle|vsix|contents|stage) ;; *) phase=unknown;; esac
+            printf '{"deepPairingQualified":false,"authQualified":false,"failureStage":"product-package","phase":"%s"}\n' "$phase"
+            exit 1
+          fi
+          result=0
+          timeout --signal=TERM --kill-after=20s 2200s env STAGE2_FILES="$root/files" \
+            bash "$validation/dev-containers-preflight/run.sh" >"$root/verdict.json" 2>"$root/runner-private.log" || result=$?
+          if [[ -s "$root/verdict.json" ]]; then
+            cat "$root/verdict.json"
+          else
+            printf '{"deepPairingQualified":false,"authQualified":false,"failureStage":"no-verdict"}\n'
+            if [[ "$result" = 0 ]]; then result=1; fi
+          fi
+          exit "$result"

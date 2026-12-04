@@ -3,6 +3,8 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import {category, scanPrivateLogs} from './picker-diagnostics.mjs';
+import {sanitizeProductProof, sanitizeBannerDiagnostics, productFailureReasons} from '../remote-ssh-stage1/product-proof.mjs';
+import {installContainerProduct, requestProductReload, requestProductActivation, readProductHost} from './install-container-product.mjs';
 const root = process.env.STAGE1_ROOT;
 const packet = process.env.STAGE1_PACKET;
 if (!root || !packet) process.exit(1);
@@ -21,8 +23,16 @@ const proof = {xorgReady: fs.existsSync(path.join(root, 'xorg-ready')),
 const diagnostics = {failureCategory: 'unclassified'};
 const allowedAuthorities = ['dev-container', 'attached-container'];
 const authorityProof = {uiRemoteAuthority: 'unobserved', workspaceRemoteAuthority: 'unobserved'};
+const productMode = process.env.CONTAINER_PRODUCT === '1';
+let connectionChecksPassed = false;
+const productStatus = {productInstalled: false, productWindowReloaded: false, productActivated: false};
+let productProof = sanitizeProductProof(null);
+let bannerDiagnostics = sanitizeBannerDiagnostics(null);
+let productFailureReason = 'operation-failed';
 const save = () => {
-  fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify({...proof, ...authorityProof}), {mode: 0o600});
+  fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify({...proof, ...authorityProof,
+    containerProductRequested: productMode, connectionChecksPassed, ...productStatus,
+    productProof, bannerDiagnostics, productFailureReason}), {mode: 0o600});
   fs.writeFileSync(path.join(root, 'picker-diagnostics.json'), JSON.stringify(diagnostics), {mode: 0o600});
 };
 const stage = value => { save(); fs.writeFileSync(path.join(root, 'failure-stage'), value); };
@@ -30,8 +40,16 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const docker = args => execFileSync('docker', ['exec', '--user', 'smoke', container, ...args],
   {timeout: 7000, encoding: 'utf8', maxBuffer: 8192, stdio: ['ignore', 'pipe', 'pipe']});
 let app;
+let productExercise;
+let productController;
 let stopping = false;
-async function stop() { if (!stopping) { stopping = true; try { await app?.close(); } catch {} } }
+async function stop() {
+  if (!stopping) {
+    stopping = true;
+    try { if (productController) await productExercise.stopProduct(productController); } catch {}
+    try { await app?.close(); } catch {}
+  }
+}
 process.once('SIGTERM', () => { void stop().finally(() => process.exit(143)); });
 process.once('SIGINT', () => { void stop().finally(() => process.exit(130)); });
 async function command(win, title) {
@@ -333,7 +351,87 @@ try {
   }
   save();
   if (Object.keys(proof).length !== 25 || !Object.values(proof).every(value => value === true)) throw new Error();
-} catch {
+  connectionChecksPassed = true;
+  save();
+  if (productMode) {
+    stage('product-install');
+    installContainerProduct(container, product.commit);
+    productStatus.productInstalled = true;
+    stage('product-activate');
+    requestProductReload(container);
+    const reloadDeadline = Date.now() + 60000;
+    let reactivated = false;
+    while (Date.now() < reloadDeadline) {
+      try {
+        const host = readProductHost(container, 'product-host-ready.json');
+        if (host.productRegistered === true && host.workspaceProbeReactivated === true) { reactivated = true; break; }
+      } catch {}
+      await sleep(500);
+    }
+    if (!reactivated) throw new Error('extension-activation');
+    // Discard earlier witnesses only after the new workspace host activated;
+    // require both current UI/filesystem witnesses following the actual reload.
+    fs.rmSync(path.join(root, 'ui-proof.json'), {force: true});
+    docker(['rm', '-f', '/home/smoke/container-proof.json']);
+    const freshDeadline = Date.now() + 30000;
+    let fresh = false;
+    while (Date.now() < freshDeadline) {
+      try {
+        const local = ui();
+        const remote = JSON.parse(docker(['cat', '/home/smoke/container-proof.json']));
+        fresh = local.remoteNameIsContainer === true && local.remoteWorkspaceMarkerVerified === true && local.desktopUiExtension === true &&
+          remote.remoteNameIsContainer === true && remote.workspaceMarkerVerified === true && remote.workspaceExtension === true &&
+          remote.nonRootWorkspaceHost === true && allowedAuthorities.includes(local.remoteAuthority) && local.remoteAuthority === remote.remoteAuthority;
+        if (fresh) break;
+      } catch {}
+      await sleep(500);
+    }
+    if (!fresh) throw new Error('extension-activation');
+    const owned = JSON.parse(execFileSync('docker', ['inspect', container], {timeout: 7000, encoding: 'utf8', maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe']}));
+    if (owned.length !== 1 || owned[0].Id !== container || owned[0].Name !== '/' + name ||
+      owned[0].Config?.Labels?.['dp767.owner'] !== name || owned[0].State?.Running !== true) throw new Error('extension-activation');
+    let productWindow;
+    const windowDeadline = Date.now() + 30000;
+    while (Date.now() < windowDeadline) {
+      const candidates = [];
+      for (const window of app.windows().filter(page => !page.isClosed()).slice(0, 8)) {
+        try {
+          const indicator = await window.locator('[id="status.host"]').innerText({timeout: 1000});
+          // VS Code can label this indicator with the image/user rather than
+          // container ID. The fresh exact-target two-host proof above binds it;
+          // require the explicit container status and a unique workspace page.
+          if ((await window.title()).includes('workspace') && /\b(?:Dev Container|Attached Container)\s*:/i.test(indicator) &&
+            await window.locator('.monaco-workbench').isVisible()) candidates.push(window);
+        } catch {}
+      }
+      if (candidates.length > 1) throw new Error('extension-activation');
+      if (candidates.length === 1) { productWindow = candidates[0]; break; }
+      await sleep(500);
+    }
+    if (!productWindow) throw new Error('extension-activation');
+    productStatus.productWindowReloaded = true;
+    productExercise = await import('./product-exercise.mjs');
+    productController = await productExercise.prepareProduct({win: productWindow, containerId: container, root});
+    requestProductActivation(container);
+    const activationDeadline = Date.now() + 60000;
+    while (Date.now() < activationDeadline) {
+      try {
+        const activation = readProductHost(container, 'product-activated.json');
+        if (activation.remoteExtension === true && activation.productActive === true && activation.productOpened === true &&
+          activation.remoteAuthority === authorityProof.workspaceRemoteAuthority) { productStatus.productActivated = true; break; }
+      } catch {}
+      await sleep(500);
+    }
+    if (!productStatus.productActivated) throw new Error('extension-activation');
+    stage('product-readonly');
+    productProof = sanitizeProductProof(await productExercise.exerciseProduct({win: productWindow, containerId: container, root, controller: productController}));
+    if (!Object.values(productProof).every(value => value === true)) throw new Error('product-exercise-failed');
+    save();
+  }
+} catch (error) {
+  if (productFailureReasons.has(error?.message)) productFailureReason = error.message;
+  if (error?.productProof) productProof = sanitizeProductProof(error.productProof);
+  bannerDiagnostics = sanitizeBannerDiagnostics(error?.bannerDiagnostics);
   scanPrivateLogs(path.join(userData, 'logs'), diagnostics);
   process.exitCode = 1;
 }

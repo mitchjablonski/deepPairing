@@ -12,6 +12,8 @@ name="dp767-container-$(basename "$root" | tr '[:upper:]' '[:lower:]')"
 image="$name"
 container=""
 imageBuilt=false
+containerProduct=0
+if [[ -n "${STAGE2_FILES:-}" ]]; then containerProduct=1; fi
 stage=prerequisites
 cleanup() {
   rc=$?
@@ -31,7 +33,7 @@ cleanup() {
     rc=1
   fi
   # No volume prune, name-based generic volume deletion or unrelated cleanup.
-  node "$packet/publish.mjs" "$root" "$rc" "$stage" || rc=1
+  CONTAINER_PRODUCT="$containerProduct" node "$packet/publish.mjs" "$root" "$rc" "$stage" || rc=1
   case "$root" in "$RUNNER_TEMP"/dp767-container.*) timeout 5 rm -rf -- "$root";; esac
   exit "$rc"
 }
@@ -63,11 +65,26 @@ container="$(timeout 15 docker create --name "$name" --label "dp767.owner=$name"
 [[ "$container" =~ ^[a-f0-9]{64}$ ]]
 timeout 15 docker start "$container" >/dev/null
 timeout 10 docker exec --user smoke "$container" test -f /home/smoke/workspace/.dp767-marker
+if [[ "$containerProduct" = 1 ]]; then
+  stage=product-stage
+  test -d "$STAGE2_FILES"
+  timeout 10 docker exec --user root "$container" mkdir -m 700 /home/smoke/stage2
+  timeout 45 docker cp "$STAGE2_FILES/." "$container:/home/smoke/stage2/"
+  timeout 10 docker exec --user root "$container" chown -R smoke:smoke /home/smoke/stage2
+  timeout 15 docker exec --user smoke "$container" sh -c '
+    cd /home/smoke/stage2 &&
+    test "$(cat product-sha)" = b2a1709b0777911df8b5d54116ed31b9a5e34830 &&
+    sha256sum --check --status checksums &&
+    test "$(./node --version)" = v22.13.0
+  '
+fi
 printf '%s' "$container" >"$root/container-id"
 printf '%s' "$name" >"$root/container-name"
 stage=desktop
 # All inherited token/account environment is removed before desktop launch.
-timeout --signal=TERM --kill-after=15s 540s env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" DOCKER_CONFIG="$DOCKER_CONFIG" STAGE1_ROOT="$root" STAGE1_PACKET="$packet" xvfb-run -a -s '-screen 0 1280x800x24' bash "$shared/with-display.sh" >"$root/desktop-private.log" 2>&1
+desktopTimeout=540s
+if [[ "$containerProduct" = 1 ]]; then desktopTimeout=900s; fi
+timeout --signal=TERM --kill-after=15s "$desktopTimeout" env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" DOCKER_CONFIG="$DOCKER_CONFIG" STAGE1_ROOT="$root" STAGE1_PACKET="$packet" CONTAINER_PRODUCT="$containerProduct" xvfb-run -a -s '-screen 0 1280x800x24' bash "$shared/with-display.sh" >"$root/desktop-private.log" 2>&1
 # Unexpected generic resources fail qualification, and are left to VM disposal.
 vscodeVolumes="$(timeout 10 docker volume ls -q --filter name='^vscode$')"
 test -z "$vscodeVolumes"

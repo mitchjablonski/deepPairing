@@ -24,9 +24,12 @@ export const PRODUCT_PROOF_KEYS = Object.freeze([
 ]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function fail(code) { throw new Error(code); }
-async function remote(sshConfig, action) {
+async function remote({sshConfig, containerId}, action) {
   if (!["prepare", "seed-live", "proof", "exposure-digest", "stop"].includes(action)) fail("controller-proof-failed");
-  const {stdout} = await execute("ssh", ["-F", sshConfig, "dp-smoke", NODE, SCRIPT, action],
+  const invocation = containerId === undefined
+    ? {program: "ssh", args: ["-F", sshConfig, "dp-smoke"]}
+    : {program: "docker", args: ["exec", "--user", "smoke", containerId]};
+  const {stdout} = await execute(invocation.program, [...invocation.args, NODE, SCRIPT, action],
     {timeout: action === "prepare" ? 60000 : 15000, maxBuffer: 1024 * 1024, encoding: "utf8"});
   return JSON.parse(stdout);
 }
@@ -100,11 +103,14 @@ function installRequests(win, state) {
   win.on("request", handler);
   state.detach = () => win.off("request", handler);
 }
-export async function prepareProduct({win, sshConfig, root}) {
+export async function prepareProduct({win, sshConfig, containerId, root}) {
+  const validTransport = containerId === undefined
+    ? typeof sshConfig === "string" && path.isAbsolute(sshConfig)
+    : sshConfig === undefined && typeof containerId === "string" && /^[a-f0-9]{64}$/.test(containerId);
+  if (!win || typeof root !== "string" || !path.isAbsolute(root) || !validTransport) fail("product-prepare-failed");
   const handle = Object.freeze({kind: "stage2-product-controller"});
-  const state = {win, sshConfig, root, handle};
+  const state = {win, sshConfig, containerId, root, handle};
   try {
-    if (!win || !path.isAbsolute(root) || !path.isAbsolute(sshConfig)) fail("product-prepare-failed");
     // Require the caller to prepare before openCompanion/activation request.
     for (const frame of win.frames()) {
       if (await frame.locator('[data-testid="webview-writes-banner"]').count().catch(() => 0)) fail("product-prepare-failed");
@@ -112,12 +118,12 @@ export async function prepareProduct({win, sshConfig, root}) {
     await win.context().addInitScript(observeDocument);
     installRequests(win, state);
     PRIVATE.set(handle, state);
-    const prepared = await remote(sshConfig, "prepare");
+    const prepared = await remote(state, "prepare");
     if (prepared.prepared !== true || prepared.controlsPassed !== true) fail("product-prepare-failed");
     return handle;
   } catch {
     state.detach?.();
-    try { await remote(sshConfig, "stop"); } catch {}
+    try { await remote(state, "stop"); } catch {}
     fail("product-prepare-failed");
   }
 }
@@ -203,22 +209,22 @@ function tokenScan(texts, digest, length) {
   }
   return {complete: true, found: false};
 }
-export async function exerciseProduct({win, sshConfig, root, controller}) {
+export async function exerciseProduct({win, sshConfig, containerId, root, controller}) {
   const state = PRIVATE.get(controller);
   const progress = Object.fromEntries(PRODUCT_PROOF_KEYS.map(key => [key, false]));
   const bannerDiagnostics = {reason: "not-observed", visible: false, bootstrapObserved: false};
   try {
-    if (!state || state.win !== win || state.sshConfig !== sshConfig || state.root !== root) fail("product-exercise-failed");
+    if (!state || state.win !== win || state.sshConfig !== sshConfig || state.containerId !== containerId || state.root !== root) fail("product-exercise-failed");
     const doc = await productFrame(win, bannerDiagnostics);
     progress.productReadOnlyBannerVisible = true;
     progress.productRemoteReason = true;
     await selectAndRender(win, doc, SNAPSHOT, "snapshot-not-rendered");
     progress.productSnapshotRendered = true;
-    const seeded = await remote(sshConfig, "seed-live");
+    const seeded = await remote(state, "seed-live");
     if (seeded.seeded !== true) fail("controller-proof-failed");
     await selectAndRender(win, doc, LIVE, "live-not-rendered");
     progress.productLiveRendered = true;
-    const secret = await remote(sshConfig, "exposure-digest");
+    const secret = await remote(state, "exposure-digest");
     if (!/^[a-f0-9]{64}$/.test(secret.digest) || !Number.isInteger(secret.length) ||
       secret.length < 32 || secret.length > 256) fail("controller-proof-failed");
     // A distinct synthetic marker validates detection. Never insert the real token.
@@ -282,7 +288,7 @@ export async function exerciseProduct({win, sshConfig, root, controller}) {
     if (Object.values(scans).some(scan => scan.found)) fail("token-exposure");
     // Read last, after browser/header/exposure checks: capture late remote
     // extension-host HTTP/WS traffic rather than reporting an earlier snapshot.
-    const target = await remote(sshConfig, "proof");
+    const target = await remote(state, "proof");
     progress.httpAndWsObserverControlsPassed = target.controllerControlsPassed === true;
     progress.productWebSocketObserved = target.productWebSocketObserved === true;
     progress.liveControllerSeedAttributed = target.liveSeedAttributed === true;
@@ -302,6 +308,6 @@ export async function stopProduct(controller) {
   const state = PRIVATE.get(controller);
   if (!state) return;
   state.detach?.();
-  try { await remote(state.sshConfig, "stop"); } catch { fail("controller-proof-failed"); }
+  try { await remote(state, "stop"); } catch { fail("controller-proof-failed"); }
   finally { PRIVATE.delete(controller); }
 }
