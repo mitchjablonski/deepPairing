@@ -278,8 +278,12 @@ describe("full `deeppairing init` protocol alignment (#771)", () => {
     expect(fs.existsSync(path.join(fallbackPkgDir, "deeppairing.md"))).toBe(false);
     expect(fs.existsSync(path.join(fallbackPkgDir, "dist", "deeppairing.md"))).toBe(false);
 
-    runSourceInit(packagedProj);
+    const packagedOut = runSourceInit(packagedProj);
     runFallbackInit(fallbackProj);
+
+    expect(packagedOut).toContain("Added Stop hook to .claude/settings.local.json (warns at session end about pending reviews)");
+    expect(packagedOut).toContain("Claude Code hooks set up (warns at session end about pending reviews)");
+    expect(packagedOut).not.toMatch(/prevents stopping with pending reviews/i);
 
     const packagedClaudeMd = fs.readFileSync(path.join(packagedProj, "CLAUDE.md"), "utf-8");
     const fallbackClaudeMd = fs.readFileSync(path.join(fallbackProj, "CLAUDE.md"), "utf-8");
@@ -321,10 +325,17 @@ describe("full `deeppairing init` protocol alignment (#771)", () => {
     expect(claudeMd).toContain("<!-- deepPairing -->");
     expect(claudeMd).toContain("# deepPairing Collaboration Protocol (minimal)");
     expect(claudeMd).toContain("deeppairing://onboarding");
+    expect(claudeMd).toMatch(/always-available `deeppairing:\/\/onboarding` MCP resource/);
     expect(claudeMd).toMatch(/Wait for your pair's choice or approval via `check_feedback`/);
+    expect(claudeMd).toMatch(/delete the\s+deepPairing block from `CLAUDE\.md`/);
+    expect(claudeMd).toMatch(/and re-run[\s\S]*without `--minimal`/);
     expect(claudeMd).not.toContain("## Cadence — Decisions Real-Time, Comprehension Batched");
     expect(claudeMd).not.toContain("packages/mcp-server/src/cli/init.ts");
-    for (const stale of [...STALE_MANDATES, /per-edit checkpoints/i]) {
+    for (const stale of [
+      ...STALE_MANDATES,
+      /per-edit checkpoints/i,
+      /\b(?:re-?)?run\b[\s\S]*?\bto inject\b/i,
+    ]) {
       expect(claudeMd).not.toMatch(stale);
     }
   });

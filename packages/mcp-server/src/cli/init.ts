@@ -298,9 +298,10 @@ anything.
 
 For the full protocol (risk-scaled ceremony, batched changeset + debrief
 cadence, single-fix exception, HTML pages, decision-revision semantics,
-comment-mirror via \`answer_question\`, Stop hook flow): run
-\`${cliInvocation("init")}\` without \`--minimal\` to inject the full
-version.
+comment-mirror via \`answer_question\`, Stop hook flow): read the
+always-available \`deeppairing://onboarding\` MCP resource, or delete the
+deepPairing block from \`CLAUDE.md\` (\`<!-- deepPairing -->\` through the end
+of the block) and re-run \`${cliInvocation("init")}\` without \`--minimal\`.
 `;
 
 async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean; minimal?: boolean } = { offerDemo: true }) {
@@ -458,7 +459,7 @@ async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean
   if (!hookResult.ok) {
     console.log(`  ${yellow("!")} ${hookResult.message}`);
   } else if (hookResult.changed) {
-    console.log(`  ${green("✓")} ${hookResult.message} (prevents stopping with pending reviews)`);
+    console.log(`  ${green("✓")} ${hookResult.message} (warns at session end about pending reviews)`);
   } else {
     console.log(`  ${dim("✓")} ${hookResult.message}`);
   }
@@ -541,7 +542,7 @@ async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean
   - .mcp.json configured (Claude Code will start the deepPairing server)
   - CLAUDE.md updated (Claude will follow the collaboration protocol)
   - .deeppairing/ created (session data stored here)
-  - Claude Code hooks set up (prevents stopping with pending reviews)
+  - Claude Code hooks set up (warns at session end about pending reviews)
 
   ${dim("Next steps:")}
   1. Restart Claude Code to activate deepPairing
