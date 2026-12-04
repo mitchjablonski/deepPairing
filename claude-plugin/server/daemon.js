@@ -21475,7 +21475,19 @@ var StatusUpdateBodySchema = external_exports.object({
    * level still permits it and refuses (409 auto_approve_not_permitted) if not.
    * Absent = an explicit human action, never gated.
    */
-  reason: external_exports.enum(["auto_confidence"]).optional()
+  reason: external_exports.enum(["auto_confidence"]).optional(),
+  /**
+   * #686 P2d — on approve, the `updatedAt` of the artifact exactly as the tab
+   * rendered it. For a skeleton plan the server refuses (409 stale_review) when
+   * it no longer matches the stored artifact. Absent (older clients) = no check.
+   */
+  reviewedRevision: external_exports.string().max(64).optional(),
+  /**
+   * #686 P2d — on approve, the human confirmed approving a skeleton plan that
+   * still has unanswered line/step comments (the second step after a 409
+   * open_line_comments). Ignored on an auto_confidence approval.
+   */
+  acknowledgeOpenComments: external_exports.boolean().optional()
 });
 var DecisionCloseOutBodySchema = external_exports.object({
   projectRoot: external_exports.string().max(4096).optional(),
@@ -26672,6 +26684,13 @@ var ERROR_CODES = {
   parent_superseded: "parent_superseded",
   /** A review verdict raced a change to the artifact content being reviewed. */
   session_review_conflict: "session_review_conflict",
+  /** #686 P2d — a skeleton plan approve carried a reviewed revision that no
+   *  longer matches the stored plan: it changed after the tab rendered it. 409. */
+  stale_review: "stale_review",
+  /** #686 P2d — a skeleton plan approve refused because human line/step
+   *  comments on it are still open (no agent reply, not resolved). 409 with
+   *  `openCount`; resend with `acknowledgeOpenComments: true` to approve anyway. */
+  open_line_comments: "open_line_comments",
   suggestion_reply_unsupported: "suggestion_reply_unsupported",
   session_closing: "session_closing",
   session_ended: "session_ended",
@@ -38899,6 +38918,20 @@ function preflightArtifact(ctx, toolName, type, title, content, opts = {}) {
   }) : null;
 }
 
+// src/http/skeleton-approval-guard.ts
+function isLineOrStepTarget(target) {
+  return target.lineNumber != null || target.lineStart != null || target.stepIndex != null || !!target.skeletonAnchor;
+}
+function openLineComments(planId, comments, artifacts) {
+  const resolution = effectiveHumanResolution(comments, artifacts);
+  const agentReplied = new Set(
+    comments.filter((c) => c.author === "agent" && c.parentCommentId).map((c) => c.parentCommentId)
+  );
+  return comments.filter(
+    (c) => c.target.artifactId === planId && c.author === "human" && !c.parentCommentId && !c.verdictFeedback && !c.followUp && !c.ruleOut && isLineOrStepTarget(c.target) && !c.answeredByCommentId && !agentReplied.has(c.id) && !(c.suggestion && c.suggestion.state !== "pending") && !resolution(c)
+  );
+}
+
 // src/http/review-routes.ts
 function createReviewRoutes({
   getStore,
@@ -39208,7 +39241,7 @@ function createReviewRoutes({
       log2(`[status] REJECTED \u2014 body schema invalid for ${artifactId} (header.sid=${sid ?? "(none)"}, store.sid=${storeSid}): ${parsed.error.issues[0]?.message}`);
       return c.json(formatZodIssues(parsed.error), 400);
     }
-    const { status, feedback, concept: humanConcept, reason: autoReason } = parsed.data;
+    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
     const artsBefore = await store.getArtifacts();
     const target = artsBefore.find((a) => a.id === artifactId);
     const reason = status === "approved" ? "ui_approve_button" : status === "revised" ? "ui_revise_button" : status === "obsolete" ? "ui_dismiss_obsolete" : "ui_reject_button";
@@ -39271,6 +39304,36 @@ function createReviewRoutes({
           },
           409
         );
+      }
+      if (status === "approved" && target.type === "plan" && target.status !== "approved" && isSkeletonPlanContent(target.content)) {
+        const artifactsNow = await store.getArtifacts();
+        const live = artifactsNow.find((a) => a.id === artifactId) ?? target;
+        if (reviewedRevision !== void 0 && reviewedRevision !== live.updatedAt) {
+          log2(`[status] REFUSED stale skeleton plan approve on ${artifactId}: reviewed=${reviewedRevision} current=${live.updatedAt}`);
+          broadcast({ type: "artifact_content_updated", artifact: live }, sid2);
+          return c.json({
+            error: ERROR_CODES.stale_review,
+            code: ERROR_CODES.stale_review,
+            currentStatus: live.status,
+            currentRevision: live.updatedAt,
+            artifact: live,
+            message: "This plan changed after you opened it. Review the current version before approving."
+          }, 409);
+        }
+        const acknowledged = acknowledgeOpenComments === true && autoReason !== "auto_confidence";
+        if (!acknowledged) {
+          const open = openLineComments(artifactId, await store.getCommentsForArtifact(artifactId), artifactsNow);
+          if (open.length > 0) {
+            log2(`[status] REFUSED skeleton plan approve on ${artifactId}: ${open.length} open line comment(s)`);
+            return c.json({
+              error: ERROR_CODES.open_line_comments,
+              code: ERROR_CODES.open_line_comments,
+              openCount: open.length,
+              openCommentIds: open.map((cm) => cm.id),
+              message: `You have ${open.length} line comment${open.length === 1 ? "" : "s"} on this plan that ${open.length === 1 ? "hasn't" : "haven't"} been answered or resolved. Wait for a reply, resolve them, or approve anyway.`
+            }, 409);
+          }
+        }
       }
       let rejection = null;
       if (status === "rejected") {
