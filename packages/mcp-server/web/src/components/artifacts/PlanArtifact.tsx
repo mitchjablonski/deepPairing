@@ -185,6 +185,8 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
 
   const toggleStep = (index: number) => {
     if (artifact.status !== "draft") return;
+    // #686 P2d — a refusal was for the previous step selection.
+    setDeltaRefusal(null);
     setCheckedSteps((prev) => {
       const next = [...prev];
       next[index] = !next[index];
@@ -222,11 +224,10 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
 
     setApprovingDeltas(true);
     try {
-      if (acknowledgeOpenComments) {
-        await updateArtifactStatus(artifact.id, "approved", feedbackMsg, undefined, undefined, { acknowledgeOpenComments: true });
-      } else {
-        await updateArtifactStatus(artifact.id, "approved", feedbackMsg);
-      }
+      await updateArtifactStatus(artifact.id, "approved", feedbackMsg, undefined, undefined, {
+        inlineRefusal: true,
+        ...(acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
+      });
     } catch (err) {
       setDeltaRefusal(approveRefusalOf(err));
       // store already toasted; keep the panel usable

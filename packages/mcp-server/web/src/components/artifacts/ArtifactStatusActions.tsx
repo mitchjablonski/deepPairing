@@ -246,7 +246,10 @@ export function ArtifactStatusActions({
   const [approveRefusal, setApproveRefusal] = useState<ApproveRefusal | null>(null);
   const noteApproveRefusal = (err: unknown) => {
     const refusal = approveRefusalOf(err);
-    if (refusal) setApproveRefusal(refusal);
+    if (!refusal) return;
+    setApproveRefusal(refusal);
+    // A refused countdown commit must not sit at 0: disarm (and pause) it.
+    dispatch({ type: "cancelCountdown" });
   };
   // #543 — Reject / Request changes stay ENABLED on an untouched draft (a
   // disabled-and-faint button hid the verb). Clicking one with no reason
@@ -476,6 +479,9 @@ export function ArtifactStatusActions({
   // exactly the footgun hideApprove exists to prevent.
   useEffect(() => {
     if (hideApprove && countdown !== null) dispatch({ type: "cancelCountdown" });
+    // #686 P2d — the same for an open approve prompt: "Approve anyway" would
+    // approve the plan as-is and discard the human's step deselections.
+    if (hideApprove) { setApproveRefusal(null); setApproveConfirm(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- E6 reducer: the cancel keys on the hideApprove transition; the countdown !== null read is a guard, not an input
   }, [hideApprove]);
 
@@ -500,7 +506,7 @@ export function ArtifactStatusActions({
           // caught here. One calm info toast (not an error): the human changed
           // the level, so the draft quietly staying a draft deserves a line,
           // but nothing went wrong. The store already rolled back.
-          updateArtifactStatus(artifact.id, "approved", undefined, undefined, "auto_confidence").catch((err) => {
+          updateArtifactStatus(artifact.id, "approved", undefined, undefined, "auto_confidence", { inlineRefusal: true }).catch((err) => {
             noteApproveRefusal(err);
             if ((err as { code?: string } | null)?.code === "auto_approve_not_permitted") {
               useToastStore.getState().push({
@@ -511,7 +517,7 @@ export function ArtifactStatusActions({
             }
           });
         } else {
-          updateArtifactStatus(artifact.id, "approved").catch(noteApproveRefusal);
+          updateArtifactStatus(artifact.id, "approved", undefined, undefined, undefined, { inlineRefusal: true }).catch(noteApproveRefusal);
         }
       }
       return;
@@ -692,6 +698,9 @@ export function ArtifactStatusActions({
   ) => {
     if (offline) return; // #465 — keyboard/⌘⏎ paths too, not only the buttons
     if (!presentRef.current) return; // #623 — never act on a pane that is leaving
+    // #686 P2d — the parent owns approval while it hides Approve (Plan's
+    // "Approve with modifications"); no path here may approve the plan as-is.
+    if (action === "approved" && hideApprove) return;
     // H1 (#202) — gate a FINALIZING approve behind the inline confirm when the
     // human's own suggestions are still open. Reject/Request-changes are never
     // gated (they don't abandon a proposal). "Approve anyway" passes the bypass.
@@ -702,6 +711,7 @@ export function ArtifactStatusActions({
     setApproveConfirm(false);
     setApproveRefusal(null);
     dispatch({ type: "submitStart" });
+    let commentPosted = false;
     try {
       const trimmedComment = comment.trim();
       // The page status route owns this reason and binds its comment to the
@@ -710,6 +720,7 @@ export function ArtifactStatusActions({
       if (trimmedComment && !statusOwnsReason) {
         const sessionAtComment = useConnectionStore.getState().sessionId;
         await submitComment(artifact.id, trimmedComment);
+        commentPosted = true;
         // #407 review — the tab SWITCHED sessions while the comment was in the
         // air (it still went to this artifact's session). The status half must
         // not follow: it would post this artifact's id under the NEW binding.
@@ -731,8 +742,11 @@ export function ArtifactStatusActions({
       // #193 E2 — a debrief reject (suppressRejectConcept) records NO stance, so
       // never send a concept; the server refuses it too, but don't even offer it.
       const concept = action === "rejected" && !suppressRejectConcept ? rejectConcept.trim() || undefined : undefined;
-      if (action === "approved" && opts?.acknowledgeOpenComments) {
-        await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, { acknowledgeOpenComments: true });
+      if (action === "approved") {
+        await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, {
+          inlineRefusal: true,
+          ...(opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
+        });
       } else {
         await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
       }
@@ -753,7 +767,15 @@ export function ArtifactStatusActions({
       dispatch({ type: "actionSucceeded" }); // only on success — a failed action keeps the text to retry
       retireRespondDraft(); // Sol (#672) — the note went with the action
     } catch (err) {
-      if (action === "approved") noteApproveRefusal(err);
+      if (action === "approved" && approveRefusalOf(err)) {
+        noteApproveRefusal(err);
+        // #686 P2d — the note already went out as a comment; a retry ("Approve
+        // anyway") must not post it again.
+        if (commentPosted) {
+          dispatch({ type: "typed", comment: "" });
+          retireRespondDraft();
+        }
+      }
       // The store mutations re-throw AFTER toasting a user-facing error. Swallow
       // here so the click handler doesn't reject — but the `finally` MUST run so
       // the panel re-enables; otherwise a single failed Approve/Reject disables
@@ -927,7 +949,7 @@ export function ArtifactStatusActions({
           commit; naming the open states so the human knows what approving
           abandons. "Approve anyway" is their explicit call (bypasses the gate);
           "Keep reviewing" dismisses. */}
-      {approveRefusal && (
+      {approveRefusal && !hideApprove && (
         <ApproveRefusalNote
           refusal={approveRefusal}
           disabled={submitting || !!offline}
@@ -935,7 +957,7 @@ export function ArtifactStatusActions({
           onApproveAnyway={() => handleAction("approved", { bypassSuggestionGate: true, acknowledgeOpenComments: true })}
         />
       )}
-      {approveConfirm && openSug.total > 0 && (
+      {approveConfirm && openSug.total > 0 && !hideApprove && (
         <div
           data-testid="approve-open-suggestions-confirm"
           className="space-y-1.5 p-2.5 rounded border border-accent-amber/40 bg-accent-amber-dim/15"

@@ -2,11 +2,12 @@
 // open line comments offer a separate "Approve anyway" second step that
 // resends with the acknowledgement; a stale view swaps in the current plan.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Artifact } from "@deeppairing/shared";
 import { ArtifactStatusActions } from "../ArtifactStatusActions";
 import { useArtifactStore } from "../../../stores/artifact";
 import { useConnectionStore } from "../../../stores/connection";
+import { useToastStore } from "../../../stores/toast";
 
 function plan(overrides: Partial<Artifact> = {}): Artifact {
   return {
@@ -39,6 +40,7 @@ const statusBodies = () =>
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
+  useToastStore.setState({ toasts: [] });
   useConnectionStore.setState({ autonomyLevel: "supervised", sessionId: "s1" });
 });
 afterEach(() => {
@@ -94,5 +96,55 @@ describe("#686 P2d — skeleton plan approve refusals", () => {
     expect(stored).toMatchObject({ status: "draft", updatedAt: current.updatedAt, title: "Add a read-through cache" });
     expect(screen.getByTestId("approve-refusal-stale")).toHaveTextContent(/This plan changed after you opened it/);
     expect(screen.queryByRole("button", { name: /Approve anyway/ })).toBeNull();
+  });
+
+  it("no error toast for the refusals the footer shows in place", async () => {
+    const a = plan();
+    useArtifactStore.setState({ artifacts: [a] });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(refusal({ code: "open_line_comments", openCount: 1 })));
+    render(<ArtifactStatusActions artifact={a} />);
+    await act(async () => { screen.getByRole("button", { name: "Approve" }).click(); });
+    expect(screen.getByTestId("approve-refusal-open-comments")).toBeInTheDocument();
+    expect(useToastStore.getState().toasts).toEqual([]);
+  });
+
+  it("Approve anyway is withdrawn, and never sent, once the parent hides Approve (unchecked plan steps)", async () => {
+    const a = plan();
+    useArtifactStore.setState({ artifacts: [a] });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(refusal({ code: "open_line_comments", openCount: 1 })));
+    const { rerender } = render(<ArtifactStatusActions artifact={a} />);
+    await act(async () => { screen.getByRole("button", { name: "Approve" }).click(); });
+    expect(screen.getByRole("button", { name: /Approve anyway/ })).toBeInTheDocument();
+
+    rerender(<ArtifactStatusActions artifact={a} hideApprove />);
+    expect(screen.queryByTestId("approve-refusal-open-comments")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Approve anyway/ })).toBeNull();
+    // Showing Approve again doesn't resurrect the stale prompt either.
+    rerender(<ArtifactStatusActions artifact={a} />);
+    expect(screen.queryByRole("button", { name: /Approve anyway/ })).toBeNull();
+    expect(statusBodies()).toHaveLength(1);
+  });
+
+  it("a note already posted with a refused approve isn't posted again by Approve anyway", async () => {
+    const a = plan();
+    useArtifactStore.setState({ artifacts: [a] });
+    let statusPosts = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/api/comments")) return { ok: true, status: 200, json: async () => ({}) };
+      statusPosts += 1;
+      return statusPosts === 1 ? refusal({ code: "open_line_comments", openCount: 1 }) : ok();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ArtifactStatusActions artifact={a} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Ship it once the retry path is covered" } });
+    await act(async () => { screen.getByRole("button", { name: "Approve with note" }).click(); });
+    const commentPosts = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/comments"));
+    expect(commentPosts()).toHaveLength(1);
+
+    await act(async () => { screen.getByRole("button", { name: /Approve anyway/ }).click(); });
+    expect(commentPosts()).toHaveLength(1);
+    expect(statusBodies()).toHaveLength(2);
+    expect(statusBodies()[1]).toMatchObject({ status: "approved", acknowledgeOpenComments: true });
+    expect(statusBodies()[1]!.feedback).toBeUndefined();
   });
 });

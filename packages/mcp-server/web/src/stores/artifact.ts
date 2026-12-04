@@ -370,6 +370,8 @@ async function optimisticArtifactPatch<K extends keyof Artifact>(
   value: Artifact[K],
   request: () => Promise<unknown>,
   errorLabel: string,
+  // #686 P2d — refusal codes the caller shows in place; no error toast for them.
+  inlineCodes: readonly string[] = [],
 ): Promise<void> {
   const sessionAtCall = tabSessionAtCall();
   const prior = new Map(
@@ -411,7 +413,8 @@ async function optimisticArtifactPatch<K extends keyof Artifact>(
     }
     // #521 — a refused AUTO approval is not an error: the caller (the countdown
     // tick) says so calmly itself, so no second error toast here.
-    const autoRefused = err instanceof ApiError && err.code === "auto_approve_not_permitted";
+    const autoRefused = err instanceof ApiError &&
+      (err.code === "auto_approve_not_permitted" || (err.code !== null && inlineCodes.includes(err.code)));
     if (!autoRefused && !switchedAwayFrom(sessionAtCall)) await toastApiError(errorLabel, err);
     throw err;
   }
@@ -472,7 +475,7 @@ export interface ArtifactState {
   /** D10 — replace an artifact wholesale (content patches, e.g. plan progress). No-op if unknown. */
   replaceArtifact: (artifact: Artifact) => void;
   /** #424 review — the `artifact_renamed` broadcast: authoritative title. */
-  applyArtifactRename: (id: string, title: string) => void;
+  applyArtifactRename: (id: string, title: string, updatedAt?: string) => void;
   addComment: (comment: Comment) => void;
   /** Upsert an existing comment by id (e.g. from a comment_updated WS event). */
   updateComment: (comment: Comment) => void;
@@ -565,7 +568,9 @@ export interface ArtifactState {
     reason?: "auto_confidence",
     // #686 P2d — the human confirmed approving a skeleton plan with open line
     // comments (the second step after a 409 open_line_comments).
-    opts?: { acknowledgeOpenComments?: boolean },
+    // `inlineRefusal`: the caller shows stale_review / open_line_comments in
+    // place (ApproveRefusalNote), so the store doesn't also toast them.
+    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean },
   ) => Promise<void>;
 
   resolveDecision: (
@@ -907,10 +912,16 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       return { artifacts, selectedArtifactId, unreadIds };
     }),
 
-  applyArtifactRename: (id, title) =>
+  applyArtifactRename: (id, title, updatedAt) =>
     set((state) => {
       supersedeRollbacks(`art:${id}:title`); // authoritative
-      return { artifacts: state.artifacts.map((a) => (a.id === id ? { ...a, title } : a)) };
+      // #686 P2d — the rename bumped the server's updatedAt (a skeleton plan's
+      // approve binding token); carry it so this tab's next approve isn't stale.
+      return {
+        artifacts: state.artifacts.map((a) =>
+          a.id === id ? { ...a, title, ...(typeof updatedAt === "string" && updatedAt ? { updatedAt } : {}) } : a,
+        ),
+      };
     }),
 
   replaceArtifact: (artifact) =>
@@ -1350,6 +1361,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
             body: JSON.stringify(reason ? { status, feedback, concept, reason, ...binding } : { status, feedback, concept, ...binding }),
           }),
         status === "approved" ? "Approve" : status === "rejected" ? "Reject" : "Revise",
+        opts?.inlineRefusal ? ["stale_review", "open_line_comments"] : [],
       );
     } catch (err) {
       // #686 P2d — the plan changed under this tab: show the current version
@@ -1444,18 +1456,27 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       const owner = get().owningSession(artifactId);
       if (isForeignSession(owner)) await guardForeignOwner("Renaming", owner);
     }
+    let renamedAt: unknown;
     await optimisticArtifactPatch(
       (a) => a.id === artifactId,
       "title",
       title,
-      () =>
-        safeFetch(`${apiBase()}/api/artifacts/${artifactId}/rename`, {
+      async () => {
+        const res = await safeFetch(`${apiBase()}/api/artifacts/${artifactId}/rename`, {
           method: "POST",
           headers: sessionHeaders(get().owningSession(artifactId)),
           body: JSON.stringify({ title }),
-        }),
+        });
+        // #686 P2d — the daemon returns the renamed artifact's updatedAt.
+        try { renamedAt = ((await res.json()) as { updatedAt?: unknown } | null)?.updatedAt; } catch { /* older daemon */ }
+      },
       "Rename artifact",
     );
+    if (typeof renamedAt === "string" && renamedAt) {
+      set((state) => ({
+        artifacts: state.artifacts.map((a) => (a.id === artifactId ? { ...a, updatedAt: renamedAt as string } : a)),
+      }));
+    }
   },
 
   setChangesetFileReview: async (artifactId, filePath, state, reason) => {

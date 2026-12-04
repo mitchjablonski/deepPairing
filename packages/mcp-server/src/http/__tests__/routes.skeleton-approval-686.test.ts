@@ -97,6 +97,38 @@ describe("#686 P2d — skeleton plan approve binds to the reviewed version", () 
     expect(artifact("plan_a").status).toBe("approved");
   });
 
+  it("stale_review wins over acknowledgeOpenComments", async () => {
+    createPlan("plan_both");
+    lineComment("cmt_both", "plan_both");
+    const res = await post("plan_both", { status: "approved", reviewedRevision: "2000-01-01T00:00:00.000Z", acknowledgeOpenComments: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "stale_review" });
+    expect(artifact("plan_both").status).toBe("draft");
+  });
+
+  it("an already-approved plan's re-assert isn't gated", async () => {
+    createPlan("plan_again");
+    expect((await post("plan_again", { status: "approved" })).status).toBe(200);
+    lineComment("cmt_again", "plan_again");
+    const res = await post("plan_again", { status: "approved", reviewedRevision: "2000-01-01T00:00:00.000Z" });
+    expect(res.status).toBe(200);
+    expect(artifact("plan_again").status).toBe("approved");
+  });
+
+  it("a title-only rename carries the new token to tabs (broadcast and response)", async () => {
+    createPlan("plan_rn");
+    await tick();
+    broadcasts.length = 0;
+    const res = await app.request("/api/artifacts/plan_rn/rename", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Add a read-through cache" }),
+    });
+    expect(res.status).toBe(200);
+    const token = artifact("plan_rn").updatedAt;
+    expect(await res.json()).toMatchObject({ status: "renamed", updatedAt: token });
+    expect(broadcasts.find((b) => b.type === "artifact_renamed")).toMatchObject({ updatedAt: token });
+    expect((await post("plan_rn", { status: "approved", reviewedRevision: token })).status).toBe(200);
+  });
+
   it("never gates reject or request-changes on a stale token", async () => {
     createPlan("plan_r");
     lineComment("cmt_r", "plan_r");
@@ -143,6 +175,41 @@ describe("#686 P2d — open line comments block a skeleton plan approve", () => 
     const res = await post("plan_done", { status: "approved" });
     expect(res.status).toBe(200);
     expect(artifact("plan_done").status).toBe("approved");
+  });
+
+  it("a human follow-up after the agent's reply reopens the comment", async () => {
+    createPlan("plan_followup");
+    lineComment("cmt_root", "plan_followup");
+    store.addComment({
+      id: "cmt_agent", artifactId: "plan_followup", author: "agent", content: "It keeps the cache per request.",
+      parentCommentId: "cmt_root", target: { stepIndex: 0, lineStart: 3, lineEnd: 3 },
+    });
+    await tick();
+    store.addComment({
+      id: "cmt_human_again", artifactId: "plan_followup", author: "human", content: "That doesn't cover the retry path.",
+      parentCommentId: "cmt_agent", target: { stepIndex: 0, lineStart: 3, lineEnd: 3 },
+    });
+    const res = await post("plan_followup", { status: "approved" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "open_line_comments", openCount: 1, openCommentIds: ["cmt_root"] });
+  });
+
+  it("a suggestion blocks until the agent responds (countered / applied), and again once the human insists", async () => {
+    createPlan("plan_sug");
+    const suggestion = (state: "pending" | "applied" | "countered" | "insisted", line: number) => ({
+      originalText: "a", replacementText: "b", lineStart: line, lineEnd: line, state,
+    });
+    const add = (state: "pending" | "applied" | "countered" | "insisted", line: number) => store.addComment({
+      id: `cmt_sug_${state}`, artifactId: "plan_sug", author: "human", content: `Use b (${state})`, intent: "suggestion",
+      target: { stepIndex: 0, lineStart: line, lineEnd: line }, suggestion: suggestion(state, line),
+    });
+    add("countered", 3);
+    add("applied", 4);
+    add("insisted", 5);
+    add("pending", 6);
+    const res = await post("plan_sug", { status: "approved" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ openCount: 2, openCommentIds: ["cmt_sug_insisted", "cmt_sug_pending"] });
   });
 
   it("a whole-plan comment (no line or step) doesn't block", async () => {
