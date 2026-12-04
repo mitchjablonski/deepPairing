@@ -110,11 +110,13 @@ opaque "module not found" errors.
 **Hooks** (declared in `hooks/hooks.json`, active the moment the plugin loads)
 
 - **PreToolUse preflight** (matcher `Write|Edit|MultiEdit|NotebookEdit`) — runs
-  `node "${CLAUDE_PLUGIN_ROOT}/server/preflight.mjs"`. On `Write`/`Edit`/`MultiEdit`, checks
-  rejected approaches (`permissionDecision: "ask"`), the guarded-file backstop
-  for migrations/CI/infra/secrets, and approved skeleton-plan fences. On all
-  matched edits including `NotebookEdit`, asks before writes to deepPairing's own
-  state and hook files.
+  `node "${CLAUDE_PLUGIN_ROOT}/server/preflight.mjs"`. On `Write`/`Edit`/`MultiEdit`,
+  it runs the same rejected-approach matcher against the agent's **actual edit**,
+  so a rejected approach is stopped (`permissionDecision: "ask"`) before the edit
+  lands even when the agent skips the `present_*` protocol, alongside the
+  guarded-file backstop (migrations/CI/infra/secrets) and approved skeleton-plan
+  fences. On all matched edits including `NotebookEdit`, asks before writes to
+  deepPairing's own state and hook files.
 - **PreToolUse Bash allowance prompt** (matcher `Bash`) — runs
   `sh "${CLAUDE_PLUGIN_ROOT}/hooks/stance-allow-ask.sh"` to prompt before an
   agent's shell command grants a stance allowance.
