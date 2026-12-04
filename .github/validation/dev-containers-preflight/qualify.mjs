@@ -285,14 +285,21 @@ try {
   if (!fs.existsSync(path.join(root, 'ui-attached'))) throw new Error();
   proof.containerRemoteWindowSeen = true;
   stage('workspace-open');
-  const windows = app.windows();
-  win = windows[windows.length - 1];
-  await win.waitForSelector('.monaco-workbench', {timeout: 30000});
-  await command(win, 'File: Open Folder...');
-  const folderInput = win.locator('.quick-input-widget input').first();
-  await folderInput.waitFor({state: 'visible', timeout: 15000});
-  await folderInput.fill('/home/smoke/workspace/');
-  await win.keyboard.press('Enter');
+  // Request the documented command from the already-proven real workspace
+  // extension host; preserve its own URI scheme/authority instead of typing
+  // a path into an asynchronous desktop folder picker.
+  docker(['sh', '-c', 'umask 077 && test ! -e /home/smoke/open-workspace-ack.json && test ! -e /home/smoke/open-workspace-request && printf %s dp767-open-workspace-v1 > /home/smoke/open-workspace-request']);
+  diagnostics.workspaceOpenRequested = true;
+  const openDeadline = Date.now() + 20000;
+  while (Date.now() < openDeadline) {
+    try {
+      const ack = JSON.parse(docker(['cat', '/home/smoke/open-workspace-ack.json']));
+      if (ack.requestConsumed === true) { diagnostics.workspaceOpenAcknowledged = true; break; }
+    } catch {}
+    await sleep(500);
+  }
+  save();
+  if (!diagnostics.workspaceOpenAcknowledged) throw new Error();
   stage('proof-validation');
   const deadline = Date.now() + 90000;
   while (Date.now() < deadline) {

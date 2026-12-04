@@ -28,7 +28,8 @@ Official sources:
 The runner starts one uniquely named/labeled, limited (2 CPU, 3 GiB, 512 PID)
 Ubuntu container, non-root smoke, with no exposed ports or host mounts.
 The real extension attaches through its documented command, selecting only that
-unique name. It opens `/home/smoke/workspace` using the remote folder dialog.
+unique name or verified ID. The real workspace probe opens `/home/smoke/workspace`
+through the documented vscode.openFolder command and a one-time owned request.
 The local UI probe reads a synthetic marker through workspace.fs; an independent
 container workspace extension reads it through Node fs. Both must report real
 `dev-container` or `attached-container` context with matching authorities,
@@ -163,3 +164,31 @@ of phase limits. All remote target, trust-warning, authority, sandbox and proof
 gates remain unchanged. Packaging/install diagnostics remain private and only
 the existing registration booleans and fixed package/install stages are emitted.
 No installation, packaging or runtime qualification was performed locally.
+
+## Attempt 8: open the exact folder from the real workspace host
+
+Attempt 7 passed official UI VSIX registration, attachment and Desktop UI probe
+activation, and witnessed attached-container workspace host and commit-matched
+server. Both workspace marker checks remained false. This offset changes only
+the folder-opening operation, replacing typed folder-picker navigation with the
+documented vscode.openFolder command in the actual container workspace probe.
+
+The orchestrator writes one fixed request in the exact owned container. The
+workspace extension checks remote kind, workspace extension kind, non-root UID,
+regular owned request and its fixed content. It retains context.extensionUri's
+scheme/authority and changes only its path to /home/smoke/workspace (clearing
+query/fragment). It synchronously removes the request and writes an exclusive
+acknowledgement before dispatch with forceReuseWindow, preventing repeat after
+the documented extension-host restart. Acknowledgement records consumption,
+not successful opening. Both independent real workspace markers and matching
+allowed authorities remain mandatory after the request.
+
+Official command/options and pinned outgoing URI transformation sources:
+- https://code.visualstudio.com/api/references/commands#commands
+- https://raw.githubusercontent.com/microsoft/vscode/1.148.0/src/vs/workbench/api/node/extensionHostProcess.ts
+- https://raw.githubusercontent.com/microsoft/vscode/1.148.0/src/vs/workbench/services/extensions/common/rpcProtocol.ts
+
+No fabricated authority, folder picker fallback, setting or sandbox change is
+introduced. The request acknowledgement has a 20-second bound; existing remote
+proof validation retains its 90-second bound. No local runtime/tests/build,
+staging or push was performed preparing this offset.

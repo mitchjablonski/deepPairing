@@ -6,7 +6,8 @@ export const diagnosticKeys = ['pickerVisible', 'pickerRowsSeen', 'commandPalett
   'trustWarningSeen', 'trustWarningAcknowledged', 'uiProbeRegistrationChecked', 'uiProbeRegistered',
   'uiProbeModuleLoaded', 'uiProbeActivated', 'uiProbeDesktopKindVerified',
   'serverInstalledBeforeUiAttached', 'serverProcessStartedBeforeUiAttached', 'workspaceProbeActivatedBeforeUiAttached',
-  'targetPickerStillVisibleAfterClick', 'targetPickerSelectedAfterClick'];
+  'targetPickerStillVisibleAfterClick', 'targetPickerSelectedAfterClick',
+  'workspaceOpenRequested', 'workspaceOpenAcknowledged'];
 export const failureCategories = ['unclassified', 'owned-container-mismatch', 'docker-cli-unavailable', 'docker-permission-denied',
   'docker-daemon-unavailable', 'extension-activation-failed'];
 export function category(text) {
