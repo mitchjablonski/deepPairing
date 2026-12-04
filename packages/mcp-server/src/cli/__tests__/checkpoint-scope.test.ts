@@ -496,6 +496,50 @@ describe("once-per-file checkpoint reminder (#788)", () => {
     expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts \(reminder state unavailable: /);
   });
 
+  it.each(["expires unclaimed", "is consumed"] as const)("a presentation whose stamp cannot be written still resets the reminder when its receipt %s", outcome => {
+    hook().toContain("present_changeset"); // reminder recorded with "never presented"
+    const sessionDir = path.join(root, ".deeppairing/sessions", deriveSessionId(root, "session-a").sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(path.join(sessionDir, "code-presentations"), "not a directory");
+    present(); // receipt written, presentation stamp fails with no old stamp to remove
+    expect(fs.existsSync(marker())).toBe(true);
+    if (outcome === "expires unclaimed") {
+      expire();
+    } else {
+      hook().toBe("");
+      expect(lastReason()).toMatch(/^pass:/);
+    }
+    hook().toContain("present_changeset");
+    expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts/);
+    hook().toBe("");
+    expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+  });
+
+  it("concurrent uncovered edits with no receipt remind exactly once", async () => {
+    const run = async () => {
+      const observation = beginHookSpawn("generated checkpoint", 5000, path.join(root, ".deeppairing/hooks-state.json"));
+      const receipt = prepareCheckpointReceiptObserver(observation.statePath, { epochMs: fixtureEpoch });
+      const child = spawn(process.execPath, ["--import", pathToFileURL(receipt.preloadPath).href, path.join(root, ".deeppairing/hooks/checkpoint.mjs")], {
+        cwd: root, env: env(), stdio: ["pipe", "pipe", "pipe"], timeout: 5000,
+      });
+      const observed = observeHookChild(child, observation);
+      child.stdin!.end(event("src/a.ts"));
+      const result = await observed;
+      expect(result.error, result.diagnostic).toBeUndefined();
+      expect(result.status, result.diagnostic).toBe(0);
+      return result;
+    };
+    expect(fs.existsSync(marker())).toBe(false); // no receipt race can mask this
+    const results = await Promise.all(Array.from({ length: 6 }, run));
+    const diagnostic = results.map(result => result.diagnostic).join("\n");
+    expect(results.filter(result => result.stderr.includes("present_changeset")), diagnostic).toHaveLength(1);
+    expect(results.filter(result => result.stderr === ""), diagnostic).toHaveLength(5);
+    const state = JSON.parse(fs.readFileSync(path.join(root, ".deeppairing/hooks-state.json"), "utf8"));
+    const reasons: string[] = state.fires.slice(-6).map((fire: { reason: string }) => fire.reason);
+    expect(reasons.filter(reason => reason.startsWith("nag: ")), diagnostic).toHaveLength(1);
+    expect(reasons.filter(reason => reason === "quiet: already reminded about src/a.ts"), diagnostic).toHaveLength(5);
+  });
+
   it("reminds every time when a presentation stamp is unreadable", () => {
     present();
     expire();

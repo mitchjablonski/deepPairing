@@ -894,6 +894,8 @@ export class FileStore implements IStore {
     } catch {
       // Fail loud: a stale stamp would let an old reminder keep the hook quiet
       // after this review. Removing it changes what the hook saw, so it reminds.
+      // With no old stamp to remove, the receipt is the signal: the hook resets
+      // this file's reminders when it claims the receipt, valid or expired.
       try { fs.unlinkSync(stampPath); } catch { /* absent or unwritable */ }
     }
   }

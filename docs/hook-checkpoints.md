@@ -42,13 +42,18 @@ presentation also writes
 `.deeppairing/sessions/<session-id>/code-presentations/<path-sha256>.json`
 (artifact ID and timestamp). Unlike the receipt, this stamp is never consumed.
 The hook stores its reminders outside the sessions tree, at
-`.deeppairing/checkpoint-reminders/<first-candidate-id>/<path-sha256>.json`.
-Each reminder records the presentation stamp it saw for every lineage
-candidate. A later edit stays quiet only while all of those stamps are
-unchanged. A presentation in any candidate session therefore resets the
-reminder, including the inherited parent's session, and it does so even when
-the receipt expires unclaimed. Unrelated sessions are never read. If the
-reminder state cannot be read or written, the hook reminds.
+`.deeppairing/checkpoint-reminders/<first-candidate-id>/<path-sha256>/<fingerprint>.json`.
+The fingerprint covers every lineage candidate and its current presentation
+stamp. The hook creates the record exclusively (`O_EXCL`), so when several
+uncovered edits run at once for the same lineage, file, and presentations, only
+the hook that creates the record reminds. A presentation in any candidate
+session changes the fingerprint, and that includes the inherited parent's
+session. The next unreviewed edit then reminds, even when the receipt expired
+unclaimed. Claiming any receipt (valid, expired, or corrupt) also clears the
+lineage's reminder records for that file. An uncovered claim always reminds.
+That keeps the reset working when the store could not write a presentation
+stamp. Unrelated sessions are never read. If the reminder state cannot be read
+or written, the hook reminds.
 
 ## Supported hook host contract
 
