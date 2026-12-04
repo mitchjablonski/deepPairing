@@ -4361,9 +4361,9 @@ var serve = (options, listeningListener) => {
 };
 
 // src/daemon/index.ts
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 import fs33 from "node:fs";
-import path38 from "node:path";
+import path39 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance from the shell. Only allow this if you asked for it.";
@@ -5246,10 +5246,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path39) {
-  if (!path39)
+function getElementAtPath(obj2, path40) {
+  if (!path40)
     return obj2;
-  return path39.reduce((acc, key2) => acc?.[key2], obj2);
+  return path40.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -5658,11 +5658,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path39, issues) {
+function prefixIssues(path40, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path39);
+    iss.path.unshift(path40);
     return iss;
   });
 }
@@ -5809,16 +5809,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path39 = []) => {
+  const processError = (error52, path40 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path39, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path40, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
       } else {
-        const fullpath = [...path39, ...issue2.path];
+        const fullpath = [...path40, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -5845,17 +5845,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result2 = { errors: [] };
-  const processError = (error52, path39 = []) => {
+  const processError = (error52, path40 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path39, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path40, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path39, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
       } else {
-        const fullpath = [...path39, ...issue2.path];
+        const fullpath = [...path40, ...issue2.path];
         if (fullpath.length === 0) {
           result2.errors.push(mapper(issue2));
           continue;
@@ -5887,8 +5887,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path39 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path39) {
+  const path40 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path40) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18580,13 +18580,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path39 = ref.slice(1).split("/").filter(Boolean);
-  if (path39.length === 0) {
+  const path40 = ref.slice(1).split("/").filter(Boolean);
+  if (path40.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path39[0] === defsKey) {
-    const key2 = path39[1];
+  if (path40[0] === defsKey) {
+    const key2 = path40[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -23388,7 +23388,7 @@ function sanitizeSkeletonAnchor(target) {
 
 // src/cli/hook-scripts.generated.ts
 var STOP_HOOK_SCRIPT = '#!/usr/bin/env node\n// deepPairing Stop hook \u2014 installed by ensureStopHook (X7 / X9).\n// GENERATED \u2014 do not edit. Source: packages/mcp-server/src/cli/stop-hook-entry.ts\n// Regenerate: pnpm --filter @deeppairing/mcp-server gen:hooks\n// src/hooks/stop-hook.ts\nimport fs6 from "node:fs";\nimport path7 from "node:path";\n\n// src/debrief-gate.ts\nvar CODE_CLOSED_STATUSES = ["superseded", "retracted", "obsolete"];\nvar DEBRIEF_DEAD_STATUSES = ["superseded", "retracted", "obsolete", "rejected"];\nvar CEREMONY_TYPES = ["decision", "spec", "plan"];\nfunction isExternalReview(a) {\n  if (a?.type !== "changeset") return false;\n  const content = a?.content;\n  return !!content && typeof content === "object" && content.reviewIntent === "external";\n}\nfunction sessionOwesDebrief(artifacts, isRecent = () => true) {\n  const hasLiveDebrief = artifacts.some(\n    (a) => a?.type === "debrief" && !DEBRIEF_DEAD_STATUSES.includes(a?.status ?? "")\n  );\n  if (hasLiveDebrief) return false;\n  const recentCode = artifacts.filter(\n    (a) => (a?.type === "code_change" || a?.type === "changeset") && !isExternalReview(a) && !CODE_CLOSED_STATUSES.includes(a?.status ?? "") && isRecent(a)\n  );\n  if (recentCode.length === 0) return false;\n  const changesets = recentCode.filter((a) => a?.type === "changeset").length;\n  const codeChanges = recentCode.filter((a) => a?.type === "code_change").length;\n  const hasCeremony = artifacts.some((a) => CEREMONY_TYPES.includes(a?.type ?? "")) || artifacts.some((a) => a?.type === "debrief");\n  const trivial = changesets === 0 && codeChanges === 1 && !hasCeremony;\n  return !trivial;\n}\n\n// src/session-id.ts\nimport crypto from "node:crypto";\nimport path from "node:path";\nfunction deriveSessionId(projectRoot, claudeSessionIdRaw) {\n  const projectName = path.basename(projectRoot);\n  const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);\n  const projectHash = crypto.createHash("sha256").update(projectRoot).digest("hex").slice(0, 8);\n  const base = `session_${safeProjectName}_${projectHash}`;\n  const sanitized = (claudeSessionIdRaw ?? "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);\n  if (sanitized.length === 0) {\n    return { sessionId: base, mode: "fallback" };\n  }\n  return { sessionId: `${base}_${sanitized}`, mode: "split", claudeSessionId: sanitized };\n}\n\n// src/hooks/hook-state.ts\nimport fs2 from "node:fs";\nimport path3 from "node:path";\n\n// src/git-worktree.ts\nimport fs from "node:fs";\nimport path2 from "node:path";\nfunction samePath(a, b) {\n  try {\n    return fs.realpathSync.native(a) === fs.realpathSync.native(b);\n  } catch {\n    return path2.resolve(a) === path2.resolve(b);\n  }\n}\nfunction isGitDir(dir) {\n  try {\n    return fs.statSync(path2.join(dir, "HEAD")).isFile() && fs.statSync(path2.join(dir, "objects")).isDirectory() && fs.statSync(path2.join(dir, "refs")).isDirectory();\n  } catch {\n    return false;\n  }\n}\nfunction readGitdirPointer(top, dotGitFile) {\n  const raw = fs.readFileSync(dotGitFile, "utf8");\n  const m = /^gitdir:[ \\t]*(.+?)[ \\t]*$/m.exec(raw);\n  return m ? path2.resolve(top, m[1]) : null;\n}\nfunction inspectDotGitFile(top, dotGitFile) {\n  try {\n    const gitdir = readGitdirPointer(top, dotGitFile);\n    if (!gitdir) return { worktree: null, rejected: `${dotGitFile} has no "gitdir:" line` };\n    let common;\n    try {\n      common = fs.readFileSync(path2.join(gitdir, "commondir"), "utf8").trim();\n    } catch {\n      return { worktree: null };\n    }\n    if (!common) return { worktree: null, rejected: `${gitdir}/commondir is empty` };\n    const commonDir = path2.resolve(gitdir, common);\n    if (path2.basename(commonDir) !== ".git") return { worktree: null };\n    if (!isGitDir(commonDir)) return { worktree: null, rejected: `${commonDir} is not a git directory` };\n    try {\n      const config = fs.readFileSync(path2.join(commonDir, "config"), "utf8");\n      if (/^[ \\t]*bare[ \\t]*=[ \\t]*true[ \\t]*$/im.test(config)) return { worktree: null };\n    } catch {\n      return { worktree: null, rejected: `${commonDir} has no config` };\n    }\n    let back;\n    try {\n      back = fs.readFileSync(path2.join(gitdir, "gitdir"), "utf8").trim();\n    } catch {\n      return { worktree: null, rejected: `${gitdir} has no gitdir back-reference` };\n    }\n    if (!back || !samePath(path2.resolve(gitdir, back), dotGitFile)) {\n      return { worktree: null, rejected: `${gitdir}/gitdir does not point back at ${dotGitFile}` };\n    }\n    if (!samePath(path2.dirname(gitdir), path2.join(commonDir, "worktrees"))) {\n      return { worktree: null, rejected: `${gitdir} is not under ${commonDir}/worktrees` };\n    }\n    const mainTop = path2.dirname(commonDir);\n    const mainDotGit = path2.join(mainTop, ".git");\n    if (!fs.statSync(mainDotGit).isDirectory() || !samePath(mainDotGit, commonDir)) {\n      return { worktree: null, rejected: `${mainDotGit} is not the common dir ${commonDir}` };\n    }\n    if (samePath(mainTop, top)) return { worktree: null };\n    return { worktree: { worktreeTop: top, mainTop } };\n  } catch (err) {\n    return { worktree: null, rejected: `${dotGitFile} unreadable: ${err instanceof Error ? err.message : String(err)}` };\n  }\n}\nfunction inspect(p) {\n  try {\n    let cur = path2.resolve(p);\n    for (let i = 0; i < 256; i++) {\n      const dotGit = path2.join(cur, ".git");\n      let st;\n      try {\n        st = fs.statSync(dotGit);\n      } catch {\n        st = void 0;\n      }\n      if (st) return st.isFile() ? inspectDotGitFile(cur, dotGit) : { worktree: null };\n      const parent = path2.dirname(cur);\n      if (parent === cur) return { worktree: null };\n      cur = parent;\n    }\n    return { worktree: null };\n  } catch {\n    return { worktree: null };\n  }\n}\nfunction mapInto(abs, worktree) {\n  const rel = path2.relative(worktree.worktreeTop, abs);\n  return { path: rel ? path2.join(worktree.mainTop, rel) : worktree.mainTop, worktree };\n}\nfunction canonicalProjectDir(dir) {\n  const abs = path2.resolve(dir);\n  const found = inspect(abs);\n  if (!found.worktree) return found.rejected ? { projectRoot: abs, worktree: null, rejected: found.rejected } : { projectRoot: abs, worktree: null };\n  const mapped = mapInto(abs, found.worktree);\n  let projectRoot = mapped.path;\n  try {\n    if (!fs.statSync(projectRoot).isDirectory()) projectRoot = mapped.worktree.mainTop;\n  } catch {\n    projectRoot = mapped.worktree.mainTop;\n  }\n  return { projectRoot, worktree: mapped.worktree };\n}\nfunction resolveHookRoots(eventCwd, env = process.env, cwd = () => process.cwd()) {\n  const claude = env.CLAUDE_PROJECT_DIR;\n  const explicit = env.DEEPPAIRING_PROJECT_ROOT;\n  if (!claude && explicit) return { projectRoot: explicit, workspaceRoot: explicit, worktree: null };\n  const raw = claude || (typeof eventCwd === "string" && eventCwd ? eventCwd : "") || cwd();\n  try {\n    const { projectRoot, worktree, rejected } = canonicalProjectDir(raw);\n    if (worktree) return { projectRoot, workspaceRoot: raw, worktree };\n    return rejected ? { projectRoot: raw, workspaceRoot: raw, worktree: null, rejected } : { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  } catch {\n    return { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  }\n}\n\n// src/hooks/hook-state.ts\nvar FIRE_LOG_CAP = 50;\nvar LOCK_STALE_MS = 5e3;\nvar LOCK_SPIN_MS = 2;\nvar LOCK_MAX_WAIT_MS = 500;\nfunction errnoCode(err) {\n  if (typeof err === "object" && err !== null && "code" in err) {\n    const code = err.code;\n    if (typeof code === "string") return code;\n  }\n  return void 0;\n}\nfunction hookErrorMessage(err) {\n  if (typeof err === "object" && err !== null && "message" in err) {\n    const message = err.message;\n    if (typeof message === "string") return message;\n  }\n  return String(err);\n}\nfunction resolveHookProjectRoot(eventCwd) {\n  return resolveHookRoots(eventCwd).projectRoot;\n}\nfunction sleepSync(ms) {\n  try {\n    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);\n  } catch {\n  }\n}\nfunction acquireHookStateLock(statePath, _now = Date.now()) {\n  const lock = `${statePath}.lock`;\n  const deadline = process.hrtime.bigint() + BigInt(LOCK_MAX_WAIT_MS) * 1000000n;\n  let brokeStale = false;\n  for (; ; ) {\n    try {\n      fs2.closeSync(fs2.openSync(lock, fs2.constants.O_CREAT | fs2.constants.O_EXCL | fs2.constants.O_WRONLY));\n      return lock;\n    } catch (error) {\n      if (errnoCode(error) !== "EEXIST") return null;\n      try {\n        if (!brokeStale && Date.now() - fs2.statSync(lock).mtimeMs > LOCK_STALE_MS) {\n          brokeStale = true;\n          fs2.unlinkSync(lock);\n          continue;\n        }\n      } catch (staleErr) {\n        if (errnoCode(staleErr) !== "ENOENT") return null;\n      }\n      if (process.hrtime.bigint() >= deadline) return null;\n      sleepSync(LOCK_SPIN_MS);\n    }\n  }\n}\nfunction releaseHookStateLock(lock) {\n  if (!lock) return;\n  try {\n    fs2.unlinkSync(lock);\n  } catch {\n  }\n}\nfunction readHookState(statePath) {\n  let raw;\n  try {\n    raw = fs2.readFileSync(statePath, "utf-8");\n  } catch {\n    return { version: 1 };\n  }\n  try {\n    const parsed = JSON.parse(raw);\n    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;\n  } catch {\n  }\n  try {\n    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");\n    fs2.writeFileSync(`${statePath}.corrupt-${stamp}`, raw);\n  } catch {\n  }\n  return { version: 1 };\n}\nfunction writeHookStateAtomic(statePath, state) {\n  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 10)}`;\n  try {\n    fs2.writeFileSync(tmp, JSON.stringify(state));\n    fs2.renameSync(tmp, statePath);\n  } catch (err) {\n    try {\n      fs2.unlinkSync(tmp);\n    } catch {\n    }\n    throw err;\n  }\n}\nfunction appendHookFire(statePath, fire, mutate) {\n  mutateHookState(statePath, (state) => {\n    const fires = Array.isArray(state.fires) ? state.fires : [];\n    fires.push(fire);\n    state.fires = fires.slice(-FIRE_LOG_CAP);\n    mutate?.(state);\n  });\n}\nfunction mutateHookState(statePath, mutate, opts = {}) {\n  try {\n    if (opts.createDir === false) {\n      if (!fs2.statSync(path3.dirname(statePath)).isDirectory()) return false;\n    } else {\n      fs2.mkdirSync(path3.dirname(statePath), { recursive: true });\n    }\n    const lock = acquireHookStateLock(statePath);\n    if (opts.requireLock && !lock) return false;\n    try {\n      const state = readHookState(statePath);\n      state.version = 1;\n      if (mutate(state) === false) return false;\n      writeHookStateAtomic(statePath, state);\n      return true;\n    } finally {\n      releaseHookStateLock(lock);\n    }\n  } catch {\n    return false;\n  }\n}\nfunction hookStatePath(projectRoot) {\n  return path3.join(projectRoot, ".deeppairing", "hooks-state.json");\n}\n\n// src/mcp/skeleton-drift.ts\nimport { createHash } from "node:crypto";\n\n// src/skeleton-scope.ts\nimport fs3 from "node:fs";\nimport path4 from "node:path";\nvar SKEL_TODO = "SKEL_TODO";\nvar SKELETON_SCOPE_DIR = "skeleton-scopes";\nvar SKELETON_SCOPE_MAX_AGE_MS = 8 * 60 * 60 * 1e3;\nfunction parseReshape(raw) {\n  if (!raw || typeof raw !== "object") return void 0;\n  const r = raw;\n  if (typeof r.fromId !== "string" || !r.fromId) return void 0;\n  const strs = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.length > 0) : [];\n  return { fromId: r.fromId, files: strs(r.files), restoreApproved: r.restoreApproved === true, restoreSkelIds: strs(r.restoreSkelIds) };\n}\nvar COMMENT = String.raw`(?:\\/\\/|#|--|;|\\/\\*|<!--|\\{\\/\\*)`;\nvar ID = String.raw`([A-Za-z0-9][\\w.-]*)`;\nvar OPEN_RE = new RegExp(String.raw`^\\s*${COMMENT}\\s*SKEL\\[${ID}\\]`);\nvar CLOSE_RE = new RegExp(String.raw`^\\s*${COMMENT}\\s*\\/SKEL\\[${ID}\\](?:\\s*(?:\\*\\/\\}?|-->))?\\s*$`);\nfunction openMarker(line) {\n  const m = OPEN_RE.exec(line);\n  if (!m) return null;\n  let title = line.slice(m[0].length).trim();\n  if (title.endsWith("*/}")) title = title.slice(0, -3).trimEnd();\n  else if (title.endsWith("*/") || title.endsWith("-->")) title = title.slice(0, title.endsWith("-->") ? -3 : -2).trimEnd();\n  if (/[\\r\\n\\u2028\\u2029]/.test(title)) return null;\n  return [m[1], title];\n}\nfunction scanSkeletonText(text, file) {\n  const lines = text.split("\\n");\n  const fences = [];\n  let open = null;\n  for (let i = 0; i < lines.length; i++) {\n    const line = lines[i];\n    const lineNo = i + 1;\n    const close = CLOSE_RE.exec(line);\n    if (close) {\n      if (!open) throw new Error(`${file}:${lineNo}: /SKEL[${close[1]}] closes nothing`);\n      if (open.id !== close[1]) throw new Error(`${file}:${lineNo}: /SKEL[${close[1]}] closes SKEL[${open.id}] (opened line ${open.openLine})`);\n      const body = lines.slice(open.openLine, lineNo - 1).join("\\n");\n      fences.push({ ...open, file, closeLine: lineNo, status: body.includes(SKEL_TODO) ? "todo" : "filled" });\n      open = null;\n      continue;\n    }\n    const m = openMarker(line);\n    if (m) {\n      if (open) throw new Error(`${file}:${lineNo}: SKEL[${m[0]}] opened inside SKEL[${open.id}] \\u2014 fences don\'t nest`);\n      open = { id: m[0], title: m[1], openLine: lineNo };\n    }\n  }\n  if (open) throw new Error(`${file}:${open.openLine}: SKEL[${open.id}] is never closed`);\n  return fences;\n}\nfunction skeletonScopeDir(projectRoot) {\n  return path4.join(projectRoot, ".deeppairing", SKELETON_SCOPE_DIR);\n}\nfunction scopeFileName(artifactId) {\n  return /^[A-Za-z0-9_-]{1,80}$/.test(artifactId) ? `${artifactId}.json` : null;\n}\nfunction parseScope(raw, now) {\n  if (!raw || typeof raw !== "object") return null;\n  const r = raw;\n  const ids = Array.isArray(r.activeSkelIds) ? r.activeSkelIds.filter((x) => typeof x === "string" && x.length > 0) : [];\n  const reshape = parseReshape(r.reshape);\n  if (ids.length === 0 && !reshape || typeof r.artifactId !== "string") return null;\n  const at = Date.parse(String(r.updatedAt));\n  if (!Number.isFinite(at) || now - at > SKELETON_SCOPE_MAX_AGE_MS) return null;\n  return {\n    artifactId: r.artifactId,\n    activeSkelIds: ids,\n    updatedAt: String(r.updatedAt),\n    ...typeof r.planTitle === "string" ? { planTitle: r.planTitle } : {},\n    ...typeof r.sessionId === "string" && r.sessionId ? { sessionId: r.sessionId } : {},\n    ...typeof r.workspaceRoot === "string" && r.workspaceRoot ? { workspaceRoot: r.workspaceRoot } : {},\n    ...reshape ? { reshape } : {}\n  };\n}\nfunction readSkeletonScopeFile(projectRoot, artifactId, now = Date.now()) {\n  const name = scopeFileName(artifactId);\n  if (!name) return null;\n  try {\n    return parseScope(JSON.parse(fs3.readFileSync(path4.join(skeletonScopeDir(projectRoot), name), "utf-8")), now);\n  } catch {\n    return null;\n  }\n}\n\n// src/mcp/skeleton-drift.ts\nvar SKELETON_VISUAL_PREFIX = "skelcode:";\nvar isSkeletonApprovedVisualId = (id) => typeof id === "string" && id.startsWith(SKELETON_VISUAL_PREFIX);\nvar CLOSED_FOR_PROGRESS = /* @__PURE__ */ new Set(["superseded", "rejected", "retracted", "obsolete"]);\nfunction isLivePlanVersion(art, artifacts) {\n  if (art.type !== "plan" || CLOSED_FOR_PROGRESS.has(art.status)) return false;\n  return !artifacts.some((a) => !!a && typeof a === "object" && a.parentId === art.id);\n}\nvar MAX_LINES_LISTED = 5;\nvar MAX_APPROX_MORE = 20;\nvar MAX_LCS_CELLS = 4e6;\nvar normalizeSkeletonText = (text) => text.replace(/^\uFEFF/, "").replace(/\\r\\n?/g, "\\n").replace(/\\n$/, "");\nvar key = (line) => line.trimEnd();\nfunction exteriorWithGaps(lines, fences, keep) {\n  const out = [];\n  let n = 1;\n  for (const f of fences) {\n    for (; n < f.openLine; n++) out.push({ text: key(lines[n - 1]), line: n });\n    if (keep(f)) {\n      out.push({ text: key(lines[f.openLine - 1]), line: f.openLine });\n      out.push({ text: key(lines[f.closeLine - 1]), line: f.closeLine });\n    } else {\n      out.push(null);\n    }\n    n = f.closeLine + 1;\n  }\n  for (; n <= lines.length; n++) out.push({ text: key(lines[n - 1]), line: n });\n  return out;\n}\nfunction skeletonExteriorDigest(text, file) {\n  const norm = normalizeSkeletonText(text);\n  const fences = scanSkeletonText(norm, file);\n  const ext = exteriorWithGaps(norm.split("\\n"), fences, () => true);\n  return {\n    sha256: createHash("sha256").update(ext.map((l) => l.text).join("\\n")).digest("hex"),\n    lines: ext.length,\n    fenceIds: [...new Set(fences.map((f) => f.id))]\n  };\n}\nfunction chunkMisfit(chunks, live) {\n  const matchesAt = (chunk, at) => {\n    let k = 0;\n    while (k < chunk.length && at + k < live.length && live[at + k].text === chunk[k].text) k++;\n    return k;\n  };\n  const lineAt = (i) => live[Math.min(Math.max(i, 0), live.length - 1)]?.line ?? 1;\n  const last = chunks.length - 1;\n  const top = chunks[0];\n  const topLen = matchesAt(top, 0);\n  if (topLen < top.length) return [lineAt(topLen)];\n  if (last === 0) return live.length > top.length ? [lineAt(top.length)] : [];\n  const bottom = chunks[last];\n  const bottomStart = live.length - bottom.length;\n  let pos = top.length;\n  if (bottomStart < pos) return [lineAt(live.length - 1)];\n  for (let k = bottom.length - 1; k >= 0; k--) {\n    if (live[bottomStart + k].text !== bottom[k].text) return [lineAt(bottomStart + k)];\n  }\n  for (let c = 1; c < last; c++) {\n    const chunk = chunks[c];\n    if (chunk.length === 0) continue;\n    let found = -1;\n    let best = { at: pos, len: -1 };\n    for (let at = pos; at + chunk.length <= bottomStart; at++) {\n      const len = matchesAt(chunk, at);\n      if (len === chunk.length) {\n        found = at;\n        break;\n      }\n      if (len > best.len) best = { at, len };\n    }\n    if (found < 0) return [lineAt(best.len > 0 ? best.at + best.len : pos)];\n    pos = found + chunk.length;\n  }\n  return [];\n}\nfunction changedLines(a, b) {\n  let pre = 0;\n  while (pre < a.length && pre < b.length && a[pre].text === b[pre].text) pre++;\n  let suf = 0;\n  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf].text === b[b.length - 1 - suf].text) suf++;\n  const am = a.slice(pre, a.length - suf);\n  const bm = b.slice(pre, b.length - suf);\n  const exact = (lines) => ({ lines, approximate: false });\n  if (am.length === 0 && bm.length === 0) return exact([]);\n  const removalAt = (bi) => b[bi]?.line ?? b[b.length - 1]?.line ?? 1;\n  if (bm.length === 0) return exact([removalAt(pre)]);\n  if (am.length === 0) return exact(bm.map((l) => l.line));\n  const out = /* @__PURE__ */ new Set();\n  if (am.length * bm.length > MAX_LCS_CELLS) {\n    for (let i2 = 0; i2 < bm.length; i2++) if (am[i2]?.text !== bm[i2].text) out.add(bm[i2].line);\n    if (out.size === 0) out.add(removalAt(pre + bm.length));\n    return { lines: [...out].sort((x, y) => x - y), approximate: true };\n  }\n  const n = am.length;\n  const m = bm.length;\n  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));\n  for (let i2 = n - 1; i2 >= 0; i2--) {\n    for (let j2 = m - 1; j2 >= 0; j2--) {\n      dp[i2][j2] = am[i2].text === bm[j2].text ? dp[i2 + 1][j2 + 1] + 1 : Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);\n    }\n  }\n  let i = 0;\n  let j = 0;\n  let runInserted = false;\n  let runRemoved = false;\n  const closeRun = () => {\n    if (runRemoved && !runInserted) out.add(removalAt(pre + j));\n    runInserted = runRemoved = false;\n  };\n  while (i < n || j < m) {\n    if (i < n && j < m && am[i].text === bm[j].text) {\n      closeRun();\n      i++;\n      j++;\n    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {\n      out.add(bm[j].line);\n      runInserted = true;\n      j++;\n    } else {\n      runRemoved = true;\n      i++;\n    }\n  }\n  closeRun();\n  return exact([...out].sort((x, y) => x - y));\n}\nfunction compareCode(file, code, liveText) {\n  const aNorm = normalizeSkeletonText(code);\n  const aLines = aNorm.split("\\n");\n  let aFences;\n  try {\n    aFences = scanSkeletonText(aNorm, file);\n  } catch {\n    return "unparsable-approved";\n  }\n  const bNorm = normalizeSkeletonText(liveText);\n  let bFences;\n  try {\n    bFences = scanSkeletonText(bNorm, file);\n  } catch (err) {\n    const why = err instanceof Error ? err.message.replace(`${file}:`, "line ") : String(err);\n    return { file, lines: [], more: 0, note: `SKEL markers no longer parse (${why})` };\n  }\n  const bLines = bNorm.split("\\n");\n  const liveIds = new Set(bFences.map((f) => f.id));\n  const stripped = aFences.filter((f) => !liveIds.has(f.id));\n  const liveExt = exteriorWithGaps(bLines, bFences, () => true);\n  if (stripped.length === 0) {\n    const approvedExt = exteriorWithGaps(aLines, aFences, () => true);\n    const { lines, approximate } = changedLines(approvedExt, liveExt);\n    if (lines.length === 0) return null;\n    const more = Math.max(0, lines.length - MAX_LINES_LISTED);\n    return { file, lines: lines.slice(0, MAX_LINES_LISTED), more: approximate ? Math.min(more, MAX_APPROX_MORE) : more, ...approximate ? { approximate } : {} };\n  }\n  const withGaps = exteriorWithGaps(aLines, aFences, (f) => liveIds.has(f.id));\n  const chunks = [[]];\n  for (const l of withGaps) {\n    if (l === null) chunks.push([]);\n    else chunks[chunks.length - 1].push(l);\n  }\n  const misfit = chunkMisfit(chunks, liveExt);\n  if (misfit.length === 0) return null;\n  const which = stripped.length === aFences.length ? "markers stripped" : `markers of ${stripped.map((f) => `SKEL[${f.id}]`).join(", ")} stripped`;\n  return { file, lines: misfit, more: 0, note: `${which}; the approved structure no longer matches near line ${misfit[0]}` };\n}\nfunction approvedSkeletonFiles(approvedVisuals) {\n  const out = [];\n  for (const v of approvedVisuals ?? []) {\n    if (!v || v.kind !== "annotated_code" || !isSkeletonApprovedVisualId(v.id) || !v.skeleton) continue;\n    const file = typeof v.filePath === "string" && v.filePath ? v.filePath : v.id.slice(SKELETON_VISUAL_PREFIX.length);\n    const digest = v.skeleton.exterior;\n    const fenceIds = digest?.fenceIds ?? v.skeleton.fences.map((f) => f.id);\n    if (v.skeleton.withheld || typeof v.code !== "string") out.push({ file, ...digest ? { digest } : {}, fenceIds, codeless: "withheld from the approved snapshot" });\n    else if (v.skeleton.truncated) out.push({ file, ...digest ? { digest } : {}, fenceIds, codeless: "the approved snapshot is truncated" });\n    else out.push({ file, code: v.code, ...digest ? { digest } : {} });\n    for (const o of v.skeleton.omitted ?? []) {\n      if (out.some((f) => f.file === o.path)) continue;\n      out.push(o.exterior ? { file: o.path, digest: o.exterior, ...o.exterior.fenceIds ? { fenceIds: o.exterior.fenceIds } : {}, codeless: "past the snapshot cap" } : { file: o.path, codeless: "past the snapshot cap and its digest budget" });\n    }\n  }\n  return out;\n}\nfunction skeletonExteriorDrift(approvedVisuals, live) {\n  const result = { changed: [], deleted: [], notChecked: [] };\n  for (const a of approvedSkeletonFiles(approvedVisuals)) {\n    const { file } = a;\n    if (a.code === void 0 && !a.digest) {\n      result.notChecked.push({ file, reason: a.codeless ?? "no approved record" });\n      continue;\n    }\n    const now = live[file];\n    if (!now) {\n      result.notChecked.push({ file, reason: "not read" });\n      continue;\n    }\n    if ("missing" in now) {\n      result.deleted.push(file);\n      continue;\n    }\n    if ("unchecked" in now) {\n      result.notChecked.push({ file, reason: now.unchecked });\n      continue;\n    }\n    if (a.code !== void 0) {\n      const c = compareCode(file, a.code, now.text);\n      if (c === "unparsable-approved") result.notChecked.push({ file, reason: "the approved snapshot\'s markers don\'t parse" });\n      else if (c) result.changed.push(c);\n      continue;\n    }\n    let liveDigest = null;\n    try {\n      liveDigest = skeletonExteriorDigest(now.text, file);\n    } catch {\n      result.changed.push({ file, lines: [], more: 0, note: "SKEL markers no longer parse" });\n      continue;\n    }\n    const liveIds = new Set(liveDigest.fenceIds ?? []);\n    if (liveIds.size === 0) {\n      result.notChecked.push({ file, reason: `markers stripped; ${a.codeless}, so only a digest was kept` });\n      continue;\n    }\n    if (a.fenceIds && a.fenceIds.length > 0 && (a.fenceIds.some((id) => !liveIds.has(id)) || liveIds.size !== new Set(a.fenceIds).size)) {\n      result.changed.push({ file, lines: [], more: 0, note: `fence set differs from approval \\u2014 ${a.codeless}, so no line numbers` });\n      continue;\n    }\n    if (liveDigest.sha256 !== a.digest.sha256) {\n      result.changed.push({ file, lines: [], more: 0, note: `changed \\u2014 ${a.codeless}, so no line numbers` });\n    }\n  }\n  return result;\n}\nfunction exteriorDriftParts(drift) {\n  const renamedTo = new Map((drift.renamed ?? []).map((r) => [r.from, r.to]));\n  const parts = [\n    ...drift.changed.map((c) => {\n      if (c.lines.length === 0) return `${c.file} (${c.note ?? "changed"})`;\n      if (c.note) return `${c.file} (${c.note})`;\n      const plural = c.lines.length + c.more === 1 ? "" : "s";\n      const more = c.more > 0 ? ` (+${c.more}${c.approximate && c.more >= MAX_APPROX_MORE ? "+" : ""} more)` : "";\n      return `${c.file} line${plural} ${c.lines.join(", ")}${more}${c.approximate ? " (approximate: file too large for an exact diff)" : ""}`;\n    }),\n    ...drift.deleted.map((f) => renamedTo.has(f) ? `${f} (deleted; its fences are now in ${renamedTo.get(f)} \\u2014 renamed?)` : `${f} (deleted)`)\n  ];\n  return parts;\n}\nfunction isSkeletonDriftBaseline(art, artifacts) {\n  if (!art || typeof art !== "object" || art.type !== "plan") return false;\n  artifacts = artifacts.filter((a) => !!a && typeof a === "object");\n  if (art.status === "approved") return isLivePlanVersion(art, artifacts);\n  if (art.status !== "superseded") return false;\n  const history = (Array.isArray(art.statusHistory) ? art.statusHistory : []).map((h) => h && typeof h === "object" ? h.status : void 0);\n  const beforeSupersede = history.slice(0, history.lastIndexOf("superseded")).filter((s) => s !== "superseded").at(-1);\n  if (beforeSupersede !== "approved") return false;\n  const descendants = [];\n  const queue = [art.id];\n  while (queue.length > 0) {\n    const id = queue.shift();\n    for (const a of artifacts) {\n      if (a.parentId === id && !descendants.includes(a)) {\n        descendants.push(a);\n        queue.push(a.id);\n      }\n    }\n  }\n  return descendants.length > 0 && descendants.every((d) => d.status === "rejected" || d.status === "retracted");\n}\n\n// src/mcp/skeleton-read.ts\nimport fs5 from "node:fs";\nimport path6 from "node:path";\n\n// src/guardrail-rules.ts\nvar GUARDRAIL_RULES = [\n  {\n    category: "migrations",\n    rationale: "Migrations are hard to reverse \\u2014 escalate to supervised for changes here.",\n    note: "hard to reverse",\n    dirs: ["migrations", "db/migrate", "prisma/migrations", "supabase/migrations", "alembic/versions"],\n    filePatterns: []\n  },\n  {\n    category: "workflows",\n    rationale: "CI workflows affect every future deploy \\u2014 escalate for changes here.",\n    note: "it affects every future deploy",\n    dirs: [".github/workflows", ".circleci"],\n    filePatterns: [/(^|\\/)\\.gitlab-ci\\.ya?ml$/, /(^|\\/)Jenkinsfile$/]\n  },\n  {\n    category: "infrastructure",\n    rationale: "Infrastructure changes affect production surfaces \\u2014 escalate here.",\n    note: "it affects production surfaces",\n    dirs: ["infrastructure", "terraform", "k8s", "kubernetes", "helm"],\n    filePatterns: [\n      /(^|\\/)Dockerfile([.-][^/]*)?$/,\n      /(^|\\/)(docker-)?compose[^/]*\\.ya?ml$/,\n      /(^|\\/)[^/]*\\.tfvars(\\.json)?$/\n    ]\n  },\n  {\n    category: "secrets",\n    rationale: "Secret files must never leak into the session or a commit \\u2014 escalate here.",\n    note: "secrets must never leak into a commit",\n    dirs: [],\n    filePatterns: [\n      /(^|\\/)\\.env(\\.[^/]+)?$/,\n      /(^|\\/)config\\/secrets[^/]*$/,\n      /(^|\\/)config\\/credentials[^/]*$/,\n      /(^|\\/)config\\/master\\.key$/\n    ],\n    // Checked-in templates are not secrets. Applies to the whole class (so\n    // `config/secrets.example` is exempt too, not just `.env.example`) \u2014 the\n    // pre-Q1 asymmetry, where the carve-out lived inside the dotenv predicate\n    // alone, was an accident of how the predicates were written.\n    fileExclude: /\\.(example|sample|template|dist)$/i\n  }\n];\nvar GUARDRAIL_EXCLUDED_SEGMENTS = /(^|\\/)(node_modules|bower_components|vendor|third_party|\\.venv|venv|site-packages|dist|build|out|target|coverage|\\.next|\\.nuxt|\\.output|\\.turbo|__pycache__|fixtures|__fixtures__|testdata|test-data|__snapshots__|__mocks__|examples|example)(\\/)/;\nfunction matchesGuardrailDir(rel, d) {\n  return rel === d || rel.startsWith(d + "/") || rel.endsWith("/" + d) || rel.includes("/" + d + "/");\n}\nfunction matchesGuardrailFile(rule, rel) {\n  if (!rule.filePatterns.some((re) => re.test(rel))) return false;\n  return !(rule.fileExclude && rule.fileExclude.test(rel));\n}\nfunction ruleForRelPath(rel) {\n  if (GUARDRAIL_EXCLUDED_SEGMENTS.test(rel)) return null;\n  for (const rule of GUARDRAIL_RULES) {\n    if (rule.dirs.some((d) => matchesGuardrailDir(rel, d)) || matchesGuardrailFile(rule, rel)) return rule;\n  }\n  return null;\n}\n\n// src/project-root.ts\nimport path5 from "node:path";\nimport fs4 from "node:fs";\nvar DEFAULT_BASE_PORT = 3847;\nvar DEFAULT_PORT_SPAN = 128;\nfunction resolvePortWindow(env = process.env, warn = (msg) => {\n  try {\n    process.stderr.write(`${msg}\n`);\n  } catch {\n  }\n}) {\n  const readInt = (name, fallback, min, max) => {\n    const raw = env[name];\n    if (raw === void 0 || raw.trim() === "") return fallback;\n    const n = Number(raw.trim());\n    if (!Number.isInteger(n) || n < min || n > max) {\n      warn(`[deepPairing] ignoring ${name}="${raw}" \\u2014 expected an integer in ${min}..${max}; using default ${fallback}.`);\n      return fallback;\n    }\n    return n;\n  };\n  const base = readInt("DEEPPAIRING_PORT_BASE", DEFAULT_BASE_PORT, 1024, 65e3);\n  let span = readInt("DEEPPAIRING_PORT_SPAN", DEFAULT_PORT_SPAN, 1, 4096);\n  if (base + span - 1 > 65535) {\n    const clamped = 65535 - base + 1;\n    warn(`[deepPairing] DEEPPAIRING_PORT_BASE=${base} + DEEPPAIRING_PORT_SPAN=${span} runs past port 65535 \\u2014 clamping span to ${clamped}.`);\n    span = clamped;\n  }\n  return { base, span };\n}\nvar portWindow = resolvePortWindow();\nvar BASE_PORT = portWindow.base;\nvar PORT_SPAN = portWindow.span;\nfunction canonical(root, source) {\n  const { projectRoot, worktree, rejected } = canonicalProjectDir(root);\n  if (!worktree) return rejected ? { projectRoot: root, source, worktreeRejected: rejected } : { projectRoot: root, source };\n  return { projectRoot, source, worktree: { ...worktree, workspaceRoot: root } };\n}\nfunction resolveProjectRoot(opts = {}) {\n  const env = opts.env ?? process.env;\n  const cwd = opts.cwd ?? (() => process.cwd());\n  const candidates = [\n    { value: env.CLAUDE_PROJECT_DIR, source: "CLAUDE_PROJECT_DIR" },\n    { value: env.DEEPPAIRING_PROJECT_ROOT, source: "DEEPPAIRING_PROJECT_ROOT" }\n  ];\n  for (const c of candidates) {\n    const v = c.value?.trim();\n    if (!v) continue;\n    if (!path5.isAbsolute(v)) continue;\n    try {\n      if (!fs4.statSync(v).isDirectory()) continue;\n    } catch {\n      continue;\n    }\n    if (c.source === "DEEPPAIRING_PROJECT_ROOT") return { projectRoot: path5.resolve(v), source: c.source };\n    return canonical(path5.resolve(v), c.source);\n  }\n  return canonical(path5.resolve(cwd()), "cwd");\n}\n\n// src/mcp/skeleton-read.ts\nvar SKELETON_SNAPSHOT_LIMITS = {\n  maxFiles: 12,\n  maxFileBytes: 48 * 1024,\n  maxTotalBytes: 192 * 1024,\n  maxReadBytes: 1e6\n};\nvar MAX_RENAME_FILE_BYTES = 256 * 1024;\nvar MAX_RENAME_TOTAL_BYTES = 2 * 1024 * 1024;\nvar MAX_RENAME_ENTRIES = 200;\nfunction within(dir, abs) {\n  const rel = path6.relative(dir, abs);\n  return rel === "" || !rel.startsWith("..") && !path6.isAbsolute(rel);\n}\nfunction normalizeSkeletonPath(root, raw) {\n  if (typeof raw !== "string" || !raw.trim() || raw.includes("\\0")) return null;\n  const spelled = raw.trim().replace(/\\\\/g, "/");\n  const abs = path6.resolve(root, spelled);\n  if (!within(root, abs) || abs === path6.resolve(root)) return null;\n  return path6.relative(root, abs).split(path6.sep).join("/");\n}\nfunction isDeniedSegment(segment) {\n  const s = segment.toLowerCase();\n  return s.startsWith(".env") || s === ".git" || s === ".ssh" || s === ".deeppairing" || s === ".npmrc" || s === ".netrc" || s === ".pypirc" || s.startsWith("id_rsa") || s.startsWith("id_ed25519") || s.startsWith("credentials") || s.endsWith(".pem") || s.endsWith(".key") || s.endsWith(".p12");\n}\nfunction isDeniedPath(rel) {\n  const segs = rel.split(/[\\\\/]+/).filter(Boolean);\n  if (segs.some(isDeniedSegment)) return true;\n  return ruleForRelPath(rel.toLowerCase())?.category === "secrets";\n}\nvar O_NOFOLLOW = fs5.constants.O_NOFOLLOW ?? 0;\nvar O_NONBLOCK = fs5.constants.O_NONBLOCK ?? 0;\nfunction readConfined(root, rel, limits) {\n  if (isDeniedPath(rel)) return { ok: false, reason: "a protected path \\u2014 never snapshotted" };\n  let realRoot;\n  let realAbs;\n  try {\n    realRoot = fs5.realpathSync(root);\n  } catch {\n    return { ok: false, reason: "the project root is unreadable" };\n  }\n  try {\n    realAbs = fs5.realpathSync(path6.resolve(root, rel));\n  } catch {\n    return { ok: false, reason: "not on disk" };\n  }\n  if (!within(realRoot, realAbs)) return { ok: false, reason: "it resolves outside the project (symlink)" };\n  if (isDeniedPath(path6.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \\u2014 never snapshotted" };\n  let fd;\n  try {\n    fd = fs5.openSync(realAbs, fs5.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);\n  } catch {\n    return { ok: false, reason: "unreadable" };\n  }\n  try {\n    const st = fs5.fstatSync(fd);\n    if (!st.isFile()) return { ok: false, reason: "not a regular file" };\n    try {\n      const named = fs5.statSync(realAbs);\n      if (named.dev !== st.dev || named.ino !== st.ino) return { ok: false, reason: "it changed while being read" };\n    } catch {\n      return { ok: false, reason: "it changed while being read" };\n    }\n    if (st.size > limits.maxReadBytes) return { ok: false, reason: `too large to snapshot (${st.size} bytes)` };\n    const buf = Buffer.alloc(st.size);\n    let off = 0;\n    while (off < st.size) {\n      const n = fs5.readSync(fd, buf, off, st.size - off, off);\n      if (n <= 0) break;\n      off += n;\n    }\n    const data = buf.subarray(0, off);\n    if (data.subarray(0, 8192).includes(0)) return { ok: false, reason: "binary \\u2014 not shown" };\n    return { ok: true, text: data.toString("utf-8") };\n  } catch {\n    return { ok: false, reason: "unreadable" };\n  } finally {\n    try {\n      fs5.closeSync(fd);\n    } catch {\n    }\n  }\n}\nfunction checkSkeletonExteriorDrift(content, opts = {}) {\n  const empty = { changed: [], deleted: [], notChecked: [] };\n  try {\n    const visuals = (Array.isArray(content?.visuals) ? content.visuals : []).filter((v) => v && typeof v === "object" && v.kind === "annotated_code" && isSkeletonApprovedVisualId(v.id) && v.skeleton);\n    if (visuals.length === 0) return empty;\n    const root = path6.resolve(opts.root ?? (() => {\n      const r = resolveProjectRoot();\n      return r.worktree?.workspaceRoot ?? r.projectRoot;\n    })());\n    const limits = opts.limits ?? SKELETON_SNAPSHOT_LIMITS;\n    const live = {};\n    const approved = approvedSkeletonFiles(visuals);\n    for (const a of approved) {\n      if (a.code === void 0 && !a.digest) continue;\n      const rel = normalizeSkeletonPath(root, a.file);\n      if (!rel) {\n        live[a.file] = { unchecked: "outside the project" };\n        continue;\n      }\n      const read = readConfined(root, rel, limits);\n      live[a.file] = read.ok ? { text: read.text } : read.reason === "not on disk" ? { missing: true } : { unchecked: read.reason };\n    }\n    const drift = skeletonExteriorDrift(visuals, live);\n    if (drift.deleted.length > 0) {\n      const known = new Set(approved.map((a) => a.file));\n      const renamed = [];\n      let budget = MAX_RENAME_TOTAL_BYTES;\n      for (const from of drift.deleted) {\n        const fences0 = visuals.find((v) => (v.filePath ?? v.id.slice(SKELETON_VISUAL_PREFIX.length)) === from)?.skeleton?.fences ?? [];\n        if (fences0.length === 0) continue;\n        const want = new Map(fences0.map((f) => [f.id, f.title]));\n        const dir = path6.posix.dirname(from);\n        let names;\n        try {\n          names = fs5.readdirSync(path6.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);\n        } catch {\n          continue;\n        }\n        for (const name of names) {\n          if (budget <= 0) break;\n          const rel = dir === "." ? name : `${dir}/${name}`;\n          if (known.has(rel)) continue;\n          let size;\n          try {\n            const st = fs5.statSync(path6.resolve(root, rel));\n            if (!st.isFile()) continue;\n            size = st.size;\n          } catch {\n            continue;\n          }\n          if (size > MAX_RENAME_FILE_BYTES || size > budget) continue;\n          budget -= size;\n          const read = readConfined(root, rel, limits);\n          if (!read.ok || !read.text.includes("SKEL[")) continue;\n          let fences;\n          try {\n            fences = scanSkeletonText(read.text, rel);\n          } catch {\n            continue;\n          }\n          const ids = new Set(fences.map((f) => f.id));\n          const sameIds = ids.size === want.size && [...want.keys()].every((id) => ids.has(id));\n          const sameTitles = fences.every((f) => {\n            const t = want.get(f.id);\n            return t === void 0 || t === f.title;\n          });\n          if (sameIds && sameTitles) {\n            renamed.push({ from, to: rel });\n            break;\n          }\n        }\n      }\n      if (renamed.length > 0) drift.renamed = renamed;\n    }\n    return drift;\n  } catch {\n    return empty;\n  }\n}\n\n// src/hooks/stop-hook.ts\nvar HOOK_NAME = "stop";\nvar MAX_AGE_MS = 30 * 60 * 1e3;\nvar BLOCKING_TYPES = ["research", "spec", "plan", "decision", "code_change", "changeset", "page"];\nvar DRIFT_NUDGED_FILE = "skeleton-drift-nudges.json";\nvar DRIFT_NUDGED_KEY = "skeletonDriftNudged";\nvar DRIFT_NUDGED_CAP = 50;\nvar MAX_NUDGE_PLANS = 3;\nvar MAX_NUDGE_FILES = 3;\nvar MAX_NUDGE_WHAT_CHARS = 280;\nvar DRIFT_MAX_AGE_MS = SKELETON_SCOPE_MAX_AGE_MS;\nvar isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);\nfunction approvedAtOf(a) {\n  const history = Array.isArray(a.statusHistory) ? a.statusHistory : [];\n  for (let i = history.length - 1; i >= 0; i--) {\n    const h = history[i];\n    if (isObj(h) && h.status === "approved" && typeof h.at === "string") return h.at;\n  }\n  return "";\n}\nfunction driftNudgeKey(a) {\n  return `${a.id}@v${typeof a.version === "number" ? a.version : 0}@${approvedAtOf(a)}`;\n}\nfunction driftBaselines(raw, now) {\n  const artifacts = raw.filter(isObj);\n  return artifacts.filter((a) => {\n    if (typeof a.id !== "string" || a.type !== "plan" || typeof a.status !== "string") return false;\n    const visuals = isObj(a.content) && Array.isArray(a.content.visuals) ? a.content.visuals : [];\n    if (!visuals.some((v) => isObj(v) && isSkeletonApprovedVisualId(v.id))) return false;\n    const stamps = [approvedAtOf(a), typeof a.updatedAt === "string" ? a.updatedAt : ""].map((t) => t ? new Date(t).getTime() : NaN).filter((t) => Number.isFinite(t));\n    if (stamps.length === 0 || now - Math.max(...stamps) > DRIFT_MAX_AGE_MS) return false;\n    return isSkeletonDriftBaseline(a, artifacts);\n  });\n}\nfunction nudgeKeys(state) {\n  const keys = state[DRIFT_NUDGED_KEY];\n  return Array.isArray(keys) ? keys.filter((key2) => typeof key2 === "string") : [];\n}\nfunction peekNudged(statePath) {\n  try {\n    const parsed = JSON.parse(fs6.readFileSync(statePath, "utf-8"));\n    return isObj(parsed) ? nudgeKeys(parsed) : [];\n  } catch {\n    return [];\n  }\n}\nfunction oneLine(text) {\n  return text.replace(/[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/gu, (char) => `\\\\u{${char.codePointAt(0).toString(16)}}`);\n}\nfunction describeDrift(candidates) {\n  const filesOf = (parts) => parts.slice(0, MAX_NUDGE_FILES).map(oneLine).join("; ") + (parts.length > MAX_NUDGE_FILES ? `; +${parts.length - MAX_NUDGE_FILES} more files` : "");\n  const what = candidates.length === 1 ? filesOf(candidates[0].parts) : candidates.slice(0, MAX_NUDGE_PLANS).map((plan) => `"${plan.title || "untitled plan"}": ${filesOf(plan.parts)}`).join(" | ") + (candidates.length > MAX_NUDGE_PLANS ? ` | +${candidates.length - MAX_NUDGE_PLANS} more plans` : "");\n  return what.length <= MAX_NUDGE_WHAT_CHARS ? what : `${what.slice(0, MAX_NUDGE_WHAT_CHARS - 1)}\\u2026`;\n}\nfunction runStopHook(stdin2 = "", now = Date.now()) {\n  const projectRoot = resolveHookProjectRoot();\n  function exit(code, reason) {\n    appendHookFire(hookStatePath(projectRoot), {\n      at: (/* @__PURE__ */ new Date()).toISOString(),\n      hook: HOOK_NAME,\n      exitCode: code,\n      reason\n    });\n    process.exit(code);\n  }\n  try {\n    let event;\n    try {\n      event = JSON.parse(stdin2 || "{}");\n    } catch {\n      exit(0, "skip: invalid stop input");\n    }\n    if (!event || typeof event !== "object" || Array.isArray(event)) {\n      exit(0, "skip: invalid stop input");\n    }\n    let scopedSessionId;\n    if (Object.prototype.hasOwnProperty.call(event, "session_id")) {\n      const raw = event.session_id;\n      if (typeof raw !== "string" || raw.length < 1 || raw.length > 64 || /[^a-zA-Z0-9-]/.test(raw)) {\n        exit(0, "skip: invalid stop session identity");\n      }\n      scopedSessionId = deriveSessionId(projectRoot, raw).sessionId;\n    }\n    const sessionsDir = path7.join(projectRoot, ".deeppairing", "sessions");\n    if (!fs6.existsSync(sessionsDir)) exit(0, "no sessions dir");\n    let owesDebriefSession = null;\n    const driftCandidates = [];\n    for (const id of scopedSessionId === void 0 ? fs6.readdirSync(sessionsDir) : [scopedSessionId]) {\n      const af = path7.join(sessionsDir, id, "artifacts.json");\n      if (!fs6.existsSync(af)) continue;\n      let arr;\n      try {\n        arr = JSON.parse(fs6.readFileSync(af, "utf-8"));\n      } catch {\n        continue;\n      }\n      if (!Array.isArray(arr)) continue;\n      const artifacts = arr;\n      try {\n        driftCandidates.push(...driftBaselines(arr, now));\n      } catch {\n      }\n      const blocking = artifacts.some((x) => {\n        if (x?.status !== "draft") return false;\n        if (!x?.type || !BLOCKING_TYPES.includes(x.type)) return false;\n        const t = x?.createdAt ? new Date(x.createdAt).getTime() : 0;\n        if (t && now - t > MAX_AGE_MS) return false;\n        return true;\n      });\n      if (blocking) {\n        process.stderr.write("deepPairing: pending artifacts need review \\u2014 call check_feedback\\n");\n        exit(0, "pending artifacts in " + id);\n      }\n      if (owesDebriefSession === null) {\n        const owes = sessionOwesDebrief(artifacts, (x) => {\n          const t = x?.createdAt ? new Date(x.createdAt).getTime() : 0;\n          return !t || now - t <= MAX_AGE_MS;\n        });\n        if (owes) owesDebriefSession = id;\n      }\n    }\n    try {\n      const legacyPath = hookStatePath(projectRoot);\n      const claimPath = path7.join(path7.dirname(legacyPath), DRIFT_NUDGED_FILE);\n      const nudged = /* @__PURE__ */ new Set([...peekNudged(legacyPath), ...peekNudged(claimPath)]);\n      const candidates = [];\n      const seenKeys = /* @__PURE__ */ new Set();\n      for (const plan of driftCandidates) {\n        const key2 = driftNudgeKey(plan);\n        if (nudged.has(key2) || seenKeys.has(key2)) continue;\n        seenKeys.add(key2);\n        const scope = readSkeletonScopeFile(projectRoot, String(plan.id));\n        const root = scope?.workspaceRoot || resolveHookRoots().workspaceRoot;\n        const parts = exteriorDriftParts(checkSkeletonExteriorDrift(plan.content, { root }));\n        if (parts.length > 0) {\n          const title = typeof plan.title === "string" ? oneLine(plan.title.slice(0, 60)).slice(0, 60) : "";\n          candidates.push({ key: key2, title, parts });\n        }\n      }\n      if (candidates.length > 0) {\n        let claimed = [];\n        const saved = mutateHookState(claimPath, (state) => {\n          const keys = nudgeKeys(state);\n          const seen = /* @__PURE__ */ new Set([...peekNudged(legacyPath), ...keys]);\n          claimed = candidates.filter((candidate) => !seen.has(candidate.key));\n          if (claimed.length === 0) return false;\n          state[DRIFT_NUDGED_KEY] = [...keys, ...claimed.map(({ key: key2 }) => key2)].slice(-DRIFT_NUDGED_CAP);\n        }, { requireLock: true });\n        if (saved) {\n          process.stderr.write(\n            `deepPairing: skeleton exterior drift since approval: ${describeDrift(claimed)} \\u2014 changes outside the fences are skeleton changes; propose them and revise_artifact the plan\n`\n          );\n          exit(0, "skeleton drift " + claimed.map(({ key: key2 }) => key2).join(", "));\n        }\n      }\n    } catch {\n    }\n    if (owesDebriefSession !== null) {\n      process.stderr.write(\n        "deepPairing: code was presented but no present_debrief yet \\u2014 end the run with one so your pair gets the walk-through\\n"\n      );\n      exit(0, "owes debrief in " + owesDebriefSession);\n    }\n    exit(0, "pass: no blocking drafts");\n  } catch (err) {\n    exit(0, "error: " + hookErrorMessage(err));\n  }\n}\n\n// src/cli/stop-hook-entry.ts\nvar stdin = "";\nprocess.stdin.setEncoding("utf-8");\nprocess.stdin.on("data", (chunk) => {\n  stdin += chunk;\n});\nprocess.stdin.on("end", () => {\n  runStopHook(stdin);\n});\n';
-var CHECKPOINT_HOOK_SCRIPT = '#!/usr/bin/env node\n// deepPairing checkpoint hook (V2) \u2014 installed by ensureCheckpointHook.\n// GENERATED \u2014 do not edit. Source: packages/mcp-server/src/cli/checkpoint-hook-entry.ts\n// Regenerate: pnpm --filter @deeppairing/mcp-server gen:hooks\n// src/hooks/checkpoint-hook.ts\nimport fs3 from "node:fs";\nimport path4 from "node:path";\nimport crypto2 from "node:crypto";\n\n// src/session-id.ts\nimport crypto from "node:crypto";\nimport path from "node:path";\nfunction deriveSessionId(projectRoot, claudeSessionIdRaw) {\n  const projectName = path.basename(projectRoot);\n  const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);\n  const projectHash = crypto.createHash("sha256").update(projectRoot).digest("hex").slice(0, 8);\n  const base = `session_${safeProjectName}_${projectHash}`;\n  const sanitized = (claudeSessionIdRaw ?? "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);\n  if (sanitized.length === 0) {\n    return { sessionId: base, mode: "fallback" };\n  }\n  return { sessionId: `${base}_${sanitized}`, mode: "split", claudeSessionId: sanitized };\n}\n\n// src/git-worktree.ts\nimport fs from "node:fs";\nimport path2 from "node:path";\nfunction samePath(a, b) {\n  try {\n    return fs.realpathSync.native(a) === fs.realpathSync.native(b);\n  } catch {\n    return path2.resolve(a) === path2.resolve(b);\n  }\n}\nfunction isGitDir(dir) {\n  try {\n    return fs.statSync(path2.join(dir, "HEAD")).isFile() && fs.statSync(path2.join(dir, "objects")).isDirectory() && fs.statSync(path2.join(dir, "refs")).isDirectory();\n  } catch {\n    return false;\n  }\n}\nfunction readGitdirPointer(top, dotGitFile) {\n  const raw = fs.readFileSync(dotGitFile, "utf8");\n  const m = /^gitdir:[ \\t]*(.+?)[ \\t]*$/m.exec(raw);\n  return m ? path2.resolve(top, m[1]) : null;\n}\nfunction inspectDotGitFile(top, dotGitFile) {\n  try {\n    const gitdir = readGitdirPointer(top, dotGitFile);\n    if (!gitdir) return { worktree: null, rejected: `${dotGitFile} has no "gitdir:" line` };\n    let common;\n    try {\n      common = fs.readFileSync(path2.join(gitdir, "commondir"), "utf8").trim();\n    } catch {\n      return { worktree: null };\n    }\n    if (!common) return { worktree: null, rejected: `${gitdir}/commondir is empty` };\n    const commonDir = path2.resolve(gitdir, common);\n    if (path2.basename(commonDir) !== ".git") return { worktree: null };\n    if (!isGitDir(commonDir)) return { worktree: null, rejected: `${commonDir} is not a git directory` };\n    try {\n      const config = fs.readFileSync(path2.join(commonDir, "config"), "utf8");\n      if (/^[ \\t]*bare[ \\t]*=[ \\t]*true[ \\t]*$/im.test(config)) return { worktree: null };\n    } catch {\n      return { worktree: null, rejected: `${commonDir} has no config` };\n    }\n    let back;\n    try {\n      back = fs.readFileSync(path2.join(gitdir, "gitdir"), "utf8").trim();\n    } catch {\n      return { worktree: null, rejected: `${gitdir} has no gitdir back-reference` };\n    }\n    if (!back || !samePath(path2.resolve(gitdir, back), dotGitFile)) {\n      return { worktree: null, rejected: `${gitdir}/gitdir does not point back at ${dotGitFile}` };\n    }\n    if (!samePath(path2.dirname(gitdir), path2.join(commonDir, "worktrees"))) {\n      return { worktree: null, rejected: `${gitdir} is not under ${commonDir}/worktrees` };\n    }\n    const mainTop = path2.dirname(commonDir);\n    const mainDotGit = path2.join(mainTop, ".git");\n    if (!fs.statSync(mainDotGit).isDirectory() || !samePath(mainDotGit, commonDir)) {\n      return { worktree: null, rejected: `${mainDotGit} is not the common dir ${commonDir}` };\n    }\n    if (samePath(mainTop, top)) return { worktree: null };\n    return { worktree: { worktreeTop: top, mainTop } };\n  } catch (err) {\n    return { worktree: null, rejected: `${dotGitFile} unreadable: ${err instanceof Error ? err.message : String(err)}` };\n  }\n}\nfunction inspect(p) {\n  try {\n    let cur = path2.resolve(p);\n    for (let i = 0; i < 256; i++) {\n      const dotGit = path2.join(cur, ".git");\n      let st;\n      try {\n        st = fs.statSync(dotGit);\n      } catch {\n        st = void 0;\n      }\n      if (st) return st.isFile() ? inspectDotGitFile(cur, dotGit) : { worktree: null };\n      const parent = path2.dirname(cur);\n      if (parent === cur) return { worktree: null };\n      cur = parent;\n    }\n    return { worktree: null };\n  } catch {\n    return { worktree: null };\n  }\n}\nfunction findLinkedWorktree(p) {\n  return inspect(p).worktree;\n}\nfunction canonicalizeWorktreePath(p) {\n  const abs = path2.resolve(p);\n  const worktree = findLinkedWorktree(abs);\n  if (!worktree) return { path: abs, worktree: null };\n  return mapInto(abs, worktree);\n}\nfunction mapInto(abs, worktree) {\n  const rel = path2.relative(worktree.worktreeTop, abs);\n  return { path: rel ? path2.join(worktree.mainTop, rel) : worktree.mainTop, worktree };\n}\nfunction canonicalProjectDir(dir) {\n  const abs = path2.resolve(dir);\n  const found = inspect(abs);\n  if (!found.worktree) return found.rejected ? { projectRoot: abs, worktree: null, rejected: found.rejected } : { projectRoot: abs, worktree: null };\n  const mapped = mapInto(abs, found.worktree);\n  let projectRoot = mapped.path;\n  try {\n    if (!fs.statSync(projectRoot).isDirectory()) projectRoot = mapped.worktree.mainTop;\n  } catch {\n    projectRoot = mapped.worktree.mainTop;\n  }\n  return { projectRoot, worktree: mapped.worktree };\n}\nfunction resolveHookRoots(eventCwd, env = process.env, cwd = () => process.cwd()) {\n  const claude = env.CLAUDE_PROJECT_DIR;\n  const explicit = env.DEEPPAIRING_PROJECT_ROOT;\n  if (!claude && explicit) return { projectRoot: explicit, workspaceRoot: explicit, worktree: null };\n  const raw = claude || (typeof eventCwd === "string" && eventCwd ? eventCwd : "") || cwd();\n  try {\n    const { projectRoot, worktree, rejected } = canonicalProjectDir(raw);\n    if (worktree) return { projectRoot, workspaceRoot: raw, worktree };\n    return rejected ? { projectRoot: raw, workspaceRoot: raw, worktree: null, rejected } : { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  } catch {\n    return { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  }\n}\n\n// src/hooks/hook-state.ts\nimport fs2 from "node:fs";\nimport path3 from "node:path";\nvar FIRE_LOG_CAP = 50;\nvar LOCK_STALE_MS = 5e3;\nvar LOCK_SPIN_MS = 2;\nvar LOCK_MAX_WAIT_MS = 500;\nfunction errnoCode(err) {\n  if (typeof err === "object" && err !== null && "code" in err) {\n    const code = err.code;\n    if (typeof code === "string") return code;\n  }\n  return void 0;\n}\nfunction hookErrorMessage(err) {\n  if (typeof err === "object" && err !== null && "message" in err) {\n    const message = err.message;\n    if (typeof message === "string") return message;\n  }\n  return String(err);\n}\nfunction resolveHookProjectRoot(eventCwd) {\n  return resolveHookRoots(eventCwd).projectRoot;\n}\nfunction sleepSync(ms) {\n  try {\n    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);\n  } catch {\n  }\n}\nfunction acquireHookStateLock(statePath, _now = Date.now()) {\n  const lock = `${statePath}.lock`;\n  const deadline = process.hrtime.bigint() + BigInt(LOCK_MAX_WAIT_MS) * 1000000n;\n  let brokeStale = false;\n  for (; ; ) {\n    try {\n      fs2.closeSync(fs2.openSync(lock, fs2.constants.O_CREAT | fs2.constants.O_EXCL | fs2.constants.O_WRONLY));\n      return lock;\n    } catch (error) {\n      if (errnoCode(error) !== "EEXIST") return null;\n      try {\n        if (!brokeStale && Date.now() - fs2.statSync(lock).mtimeMs > LOCK_STALE_MS) {\n          brokeStale = true;\n          fs2.unlinkSync(lock);\n          continue;\n        }\n      } catch (staleErr) {\n        if (errnoCode(staleErr) !== "ENOENT") return null;\n      }\n      if (process.hrtime.bigint() >= deadline) return null;\n      sleepSync(LOCK_SPIN_MS);\n    }\n  }\n}\nfunction releaseHookStateLock(lock) {\n  if (!lock) return;\n  try {\n    fs2.unlinkSync(lock);\n  } catch {\n  }\n}\nfunction readHookState(statePath) {\n  let raw;\n  try {\n    raw = fs2.readFileSync(statePath, "utf-8");\n  } catch {\n    return { version: 1 };\n  }\n  try {\n    const parsed = JSON.parse(raw);\n    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;\n  } catch {\n  }\n  try {\n    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");\n    fs2.writeFileSync(`${statePath}.corrupt-${stamp}`, raw);\n  } catch {\n  }\n  return { version: 1 };\n}\nfunction writeHookStateAtomic(statePath, state) {\n  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 10)}`;\n  try {\n    fs2.writeFileSync(tmp, JSON.stringify(state));\n    fs2.renameSync(tmp, statePath);\n  } catch (err) {\n    try {\n      fs2.unlinkSync(tmp);\n    } catch {\n    }\n    throw err;\n  }\n}\nfunction appendHookFire(statePath, fire, mutate) {\n  mutateHookState(statePath, (state) => {\n    const fires = Array.isArray(state.fires) ? state.fires : [];\n    fires.push(fire);\n    state.fires = fires.slice(-FIRE_LOG_CAP);\n    mutate?.(state);\n  });\n}\nfunction mutateHookState(statePath, mutate, opts = {}) {\n  try {\n    if (opts.createDir === false) {\n      if (!fs2.statSync(path3.dirname(statePath)).isDirectory()) return false;\n    } else {\n      fs2.mkdirSync(path3.dirname(statePath), { recursive: true });\n    }\n    const lock = acquireHookStateLock(statePath);\n    if (opts.requireLock && !lock) return false;\n    try {\n      const state = readHookState(statePath);\n      state.version = 1;\n      if (mutate(state) === false) return false;\n      writeHookStateAtomic(statePath, state);\n      return true;\n    } finally {\n      releaseHookStateLock(lock);\n    }\n  } catch {\n    return false;\n  }\n}\nfunction hookStatePath(projectRoot) {\n  return path3.join(projectRoot, ".deeppairing", "hooks-state.json");\n}\n\n// src/hooks/checkpoint-hook.ts\nvar HOOK_NAME = "checkpoint";\nvar EDIT_TOOLS = ["Write", "Edit", "MultiEdit"];\nvar RECEIPT_TTL_MS = 60 * 1e3;\nvar SKIP_BASENAMES = /* @__PURE__ */ new Set([\n  // Lockfiles only \u2014 manifest files (package.json, Cargo.toml, etc.) are\n  // policy and should still nag.\n  "package-lock.json",\n  "pnpm-lock.yaml",\n  "yarn.lock",\n  "bun.lockb",\n  "uv.lock",\n  "poetry.lock",\n  "Cargo.lock",\n  "Gemfile.lock",\n  "go.sum",\n  "composer.lock"\n]);\nvar SKIP_PATH_PREFIXES = [\n  // Generated / vendored output \u2014 not human-authored source.\n  "dist/",\n  "build/",\n  "node_modules/",\n  ".deeppairing/",\n  ".next/",\n  ".turbo/",\n  ".cache/",\n  "coverage/",\n  ".nyc_output/",\n  // IDE-local config \u2014 workspace settings, not project decisions.\n  ".vscode/",\n  ".idea/"\n];\nfunction isTrivialFile(filePath) {\n  if (!filePath || filePath === "(unknown)") return false;\n  const norm = filePath.replace(/\\\\/g, "/");\n  const base = norm.split("/").pop() || "";\n  if (SKIP_BASENAMES.has(base)) return true;\n  for (const prefix of SKIP_PATH_PREFIXES) {\n    if (norm.includes("/" + prefix) || norm.startsWith(prefix)) return true;\n  }\n  return false;\n}\nvar NAG = "deepPairing: {TOOL} on {FILE} isn\'t in a review yet. Include it in the next present_changeset at the feature boundary (or present_code_change if this is a standalone single-file fix) so your pair can see and comment on it. Keep batching; this reminder is not a cue to switch to per-edit present_code_change. (Lockfiles and generated paths are auto-skipped.)\\n";\nfunction claimReceipt(dpDir, sessionId, absolutePath, now) {\n  const key = crypto2.createHash("sha256").update(absolutePath).digest("hex");\n  const markerPath = path4.join(dpDir, "sessions", sessionId, "code-checkpoints", key + ".json");\n  const claimPath = markerPath + ".claim." + process.pid + "." + crypto2.randomBytes(8).toString("hex");\n  fs3.renameSync(markerPath, claimPath);\n  try {\n    const m = JSON.parse(fs3.readFileSync(claimPath, "utf8"));\n    if (!m || typeof m !== "object") return false;\n    const r = m;\n    const at = typeof r.at === "string" ? Date.parse(r.at) : NaN;\n    const expiresAt = r.expiresAt === void 0 ? at + RECEIPT_TTL_MS : typeof r.expiresAt === "string" ? Date.parse(r.expiresAt) : NaN;\n    return r.version === 1 && r.sessionId === sessionId && r.filePath === absolutePath && typeof r.artifactId === "string" && r.artifactId.length > 0 && Number.isFinite(at) && Number.isFinite(expiresAt) && expiresAt >= at && now >= at && // a future-dated receipt is a clock fault, not coverage\n    now <= expiresAt;\n  } finally {\n    try {\n      fs3.unlinkSync(claimPath);\n    } catch {\n    }\n  }\n}\nfunction runCheckpointHook(stdin2, now = Date.now()) {\n  let statePath = hookStatePath(resolveHookProjectRoot());\n  let resolvedCandidateIds = [];\n  function exit(code, reason) {\n    appendHookFire(statePath, { at: (/* @__PURE__ */ new Date()).toISOString(), hook: HOOK_NAME, exitCode: code, reason, resolvedCandidateIds });\n    process.exit(code);\n  }\n  try {\n    const ev = stdin2 ? JSON.parse(stdin2) : {};\n    const projectRoot = path4.resolve(resolveHookProjectRoot(ev.cwd));\n    statePath = hookStatePath(projectRoot);\n    const tool = typeof ev.tool_name === "string" && ev.tool_name || typeof ev.toolName === "string" && ev.toolName || "";\n    if (!EDIT_TOOLS.includes(tool)) exit(0, "skip: tool=" + (tool || "(unknown)"));\n    const rawFilePath = (ev.tool_input && (ev.tool_input.file_path ?? ev.tool_input.filePath)) ?? (ev.input && ev.input.file_path);\n    const filePath = typeof rawFilePath === "string" && rawFilePath ? rawFilePath : "(unknown)";\n    if (isTrivialFile(filePath)) exit(0, "skip: trivial file " + filePath);\n    const dpDir = path4.join(projectRoot, ".deeppairing");\n    if (!fs3.existsSync(path4.join(dpDir, "sessions"))) exit(0, "skip: no sessions dir");\n    const eventHasIdentity = Object.prototype.hasOwnProperty.call(ev, "session_id");\n    const malformedEventIdentity = eventHasIdentity && ev.session_id !== "" && typeof ev.session_id !== "string";\n    const rawCandidates = [ev.session_id, process.env.CLAUDE_CODE_SESSION_ID];\n    const anyNonemptyIdentity = rawCandidates.some((value) => typeof value === "string" && value.length > 0);\n    for (const raw of rawCandidates) {\n      if (typeof raw !== "string" || !raw) continue;\n      const derived = deriveSessionId(projectRoot, raw);\n      if (derived.mode !== "split") continue;\n      if (!resolvedCandidateIds.includes(derived.sessionId)) resolvedCandidateIds.push(derived.sessionId);\n    }\n    if (resolvedCandidateIds.length === 0 && !anyNonemptyIdentity && !malformedEventIdentity) {\n      resolvedCandidateIds = [deriveSessionId(projectRoot, "").sessionId];\n    }\n    let covered = false;\n    if (filePath !== "(unknown)" && filePath.trim()) {\n      for (const sessionId of resolvedCandidateIds) {\n        try {\n          covered = claimReceipt(dpDir, sessionId, canonicalizeWorktreePath(path4.resolve(projectRoot, filePath)).path, now);\n        } catch {\n        }\n        if (covered) break;\n      }\n    }\n    if (!covered) {\n      process.stderr.write(NAG.replace("{TOOL}", tool).replace("{FILE}", filePath));\n      exit(0, "nag: " + tool + " on " + filePath);\n    }\n    exit(0, "pass: fresh checkpoint covers " + filePath);\n  } catch (err) {\n    exit(0, "error: " + hookErrorMessage(err));\n  }\n}\n\n// src/cli/checkpoint-hook-entry.ts\nvar stdin = "";\nprocess.stdin.setEncoding("utf-8");\nprocess.stdin.on("data", (c) => {\n  stdin += c;\n});\nprocess.stdin.on("end", () => {\n  runCheckpointHook(stdin);\n});\n';
+var CHECKPOINT_HOOK_SCRIPT = '#!/usr/bin/env node\n// deepPairing checkpoint hook (V2) \u2014 installed by ensureCheckpointHook.\n// GENERATED \u2014 do not edit. Source: packages/mcp-server/src/cli/checkpoint-hook-entry.ts\n// Regenerate: pnpm --filter @deeppairing/mcp-server gen:hooks\n// src/hooks/checkpoint-hook.ts\nimport fs3 from "node:fs";\nimport path5 from "node:path";\nimport crypto3 from "node:crypto";\n\n// src/hooks/checkpoint-stamps.ts\nimport path from "node:path";\nimport crypto from "node:crypto";\nfunction checkpointFileKey(absolutePath) {\n  return crypto.createHash("sha256").update(absolutePath).digest("hex");\n}\nfunction checkpointReceiptPath(dpDir, sessionId, absolutePath) {\n  return path.join(dpDir, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");\n}\nfunction presentationStampPath(dpDir, sessionId, absolutePath) {\n  return path.join(dpDir, "sessions", sessionId, "code-presentations", checkpointFileKey(absolutePath) + ".json");\n}\nfunction reminderRoot(dpDir) {\n  return path.join(dpDir, "checkpoint-reminders");\n}\nfunction reminderDir(dpDir, sessionId, absolutePath) {\n  return path.join(reminderRoot(dpDir), sessionId, checkpointFileKey(absolutePath));\n}\n\n// src/session-id.ts\nimport crypto2 from "node:crypto";\nimport path2 from "node:path";\nfunction deriveSessionId(projectRoot, claudeSessionIdRaw) {\n  const projectName = path2.basename(projectRoot);\n  const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);\n  const projectHash = crypto2.createHash("sha256").update(projectRoot).digest("hex").slice(0, 8);\n  const base = `session_${safeProjectName}_${projectHash}`;\n  const sanitized = (claudeSessionIdRaw ?? "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);\n  if (sanitized.length === 0) {\n    return { sessionId: base, mode: "fallback" };\n  }\n  return { sessionId: `${base}_${sanitized}`, mode: "split", claudeSessionId: sanitized };\n}\n\n// src/git-worktree.ts\nimport fs from "node:fs";\nimport path3 from "node:path";\nfunction samePath(a, b) {\n  try {\n    return fs.realpathSync.native(a) === fs.realpathSync.native(b);\n  } catch {\n    return path3.resolve(a) === path3.resolve(b);\n  }\n}\nfunction isGitDir(dir) {\n  try {\n    return fs.statSync(path3.join(dir, "HEAD")).isFile() && fs.statSync(path3.join(dir, "objects")).isDirectory() && fs.statSync(path3.join(dir, "refs")).isDirectory();\n  } catch {\n    return false;\n  }\n}\nfunction readGitdirPointer(top, dotGitFile) {\n  const raw = fs.readFileSync(dotGitFile, "utf8");\n  const m = /^gitdir:[ \\t]*(.+?)[ \\t]*$/m.exec(raw);\n  return m ? path3.resolve(top, m[1]) : null;\n}\nfunction inspectDotGitFile(top, dotGitFile) {\n  try {\n    const gitdir = readGitdirPointer(top, dotGitFile);\n    if (!gitdir) return { worktree: null, rejected: `${dotGitFile} has no "gitdir:" line` };\n    let common;\n    try {\n      common = fs.readFileSync(path3.join(gitdir, "commondir"), "utf8").trim();\n    } catch {\n      return { worktree: null };\n    }\n    if (!common) return { worktree: null, rejected: `${gitdir}/commondir is empty` };\n    const commonDir = path3.resolve(gitdir, common);\n    if (path3.basename(commonDir) !== ".git") return { worktree: null };\n    if (!isGitDir(commonDir)) return { worktree: null, rejected: `${commonDir} is not a git directory` };\n    try {\n      const config = fs.readFileSync(path3.join(commonDir, "config"), "utf8");\n      if (/^[ \\t]*bare[ \\t]*=[ \\t]*true[ \\t]*$/im.test(config)) return { worktree: null };\n    } catch {\n      return { worktree: null, rejected: `${commonDir} has no config` };\n    }\n    let back;\n    try {\n      back = fs.readFileSync(path3.join(gitdir, "gitdir"), "utf8").trim();\n    } catch {\n      return { worktree: null, rejected: `${gitdir} has no gitdir back-reference` };\n    }\n    if (!back || !samePath(path3.resolve(gitdir, back), dotGitFile)) {\n      return { worktree: null, rejected: `${gitdir}/gitdir does not point back at ${dotGitFile}` };\n    }\n    if (!samePath(path3.dirname(gitdir), path3.join(commonDir, "worktrees"))) {\n      return { worktree: null, rejected: `${gitdir} is not under ${commonDir}/worktrees` };\n    }\n    const mainTop = path3.dirname(commonDir);\n    const mainDotGit = path3.join(mainTop, ".git");\n    if (!fs.statSync(mainDotGit).isDirectory() || !samePath(mainDotGit, commonDir)) {\n      return { worktree: null, rejected: `${mainDotGit} is not the common dir ${commonDir}` };\n    }\n    if (samePath(mainTop, top)) return { worktree: null };\n    return { worktree: { worktreeTop: top, mainTop } };\n  } catch (err) {\n    return { worktree: null, rejected: `${dotGitFile} unreadable: ${err instanceof Error ? err.message : String(err)}` };\n  }\n}\nfunction inspect(p) {\n  try {\n    let cur = path3.resolve(p);\n    for (let i = 0; i < 256; i++) {\n      const dotGit = path3.join(cur, ".git");\n      let st;\n      try {\n        st = fs.statSync(dotGit);\n      } catch {\n        st = void 0;\n      }\n      if (st) return st.isFile() ? inspectDotGitFile(cur, dotGit) : { worktree: null };\n      const parent = path3.dirname(cur);\n      if (parent === cur) return { worktree: null };\n      cur = parent;\n    }\n    return { worktree: null };\n  } catch {\n    return { worktree: null };\n  }\n}\nfunction findLinkedWorktree(p) {\n  return inspect(p).worktree;\n}\nfunction canonicalizeWorktreePath(p) {\n  const abs = path3.resolve(p);\n  const worktree = findLinkedWorktree(abs);\n  if (!worktree) return { path: abs, worktree: null };\n  return mapInto(abs, worktree);\n}\nfunction mapInto(abs, worktree) {\n  const rel = path3.relative(worktree.worktreeTop, abs);\n  return { path: rel ? path3.join(worktree.mainTop, rel) : worktree.mainTop, worktree };\n}\nfunction canonicalProjectDir(dir) {\n  const abs = path3.resolve(dir);\n  const found = inspect(abs);\n  if (!found.worktree) return found.rejected ? { projectRoot: abs, worktree: null, rejected: found.rejected } : { projectRoot: abs, worktree: null };\n  const mapped = mapInto(abs, found.worktree);\n  let projectRoot = mapped.path;\n  try {\n    if (!fs.statSync(projectRoot).isDirectory()) projectRoot = mapped.worktree.mainTop;\n  } catch {\n    projectRoot = mapped.worktree.mainTop;\n  }\n  return { projectRoot, worktree: mapped.worktree };\n}\nfunction resolveHookRoots(eventCwd, env = process.env, cwd = () => process.cwd()) {\n  const claude = env.CLAUDE_PROJECT_DIR;\n  const explicit = env.DEEPPAIRING_PROJECT_ROOT;\n  if (!claude && explicit) return { projectRoot: explicit, workspaceRoot: explicit, worktree: null };\n  const raw = claude || (typeof eventCwd === "string" && eventCwd ? eventCwd : "") || cwd();\n  try {\n    const { projectRoot, worktree, rejected } = canonicalProjectDir(raw);\n    if (worktree) return { projectRoot, workspaceRoot: raw, worktree };\n    return rejected ? { projectRoot: raw, workspaceRoot: raw, worktree: null, rejected } : { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  } catch {\n    return { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  }\n}\n\n// src/hooks/hook-state.ts\nimport fs2 from "node:fs";\nimport path4 from "node:path";\nvar FIRE_LOG_CAP = 50;\nvar LOCK_STALE_MS = 5e3;\nvar LOCK_SPIN_MS = 2;\nvar LOCK_MAX_WAIT_MS = 500;\nfunction errnoCode(err) {\n  if (typeof err === "object" && err !== null && "code" in err) {\n    const code = err.code;\n    if (typeof code === "string") return code;\n  }\n  return void 0;\n}\nfunction hookErrorMessage(err) {\n  if (typeof err === "object" && err !== null && "message" in err) {\n    const message = err.message;\n    if (typeof message === "string") return message;\n  }\n  return String(err);\n}\nfunction resolveHookProjectRoot(eventCwd) {\n  return resolveHookRoots(eventCwd).projectRoot;\n}\nfunction sleepSync(ms) {\n  try {\n    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);\n  } catch {\n  }\n}\nfunction acquireHookStateLock(statePath, _now = Date.now()) {\n  const lock = `${statePath}.lock`;\n  const deadline = process.hrtime.bigint() + BigInt(LOCK_MAX_WAIT_MS) * 1000000n;\n  let brokeStale = false;\n  for (; ; ) {\n    try {\n      fs2.closeSync(fs2.openSync(lock, fs2.constants.O_CREAT | fs2.constants.O_EXCL | fs2.constants.O_WRONLY));\n      return lock;\n    } catch (error) {\n      if (errnoCode(error) !== "EEXIST") return null;\n      try {\n        if (!brokeStale && Date.now() - fs2.statSync(lock).mtimeMs > LOCK_STALE_MS) {\n          brokeStale = true;\n          fs2.unlinkSync(lock);\n          continue;\n        }\n      } catch (staleErr) {\n        if (errnoCode(staleErr) !== "ENOENT") return null;\n      }\n      if (process.hrtime.bigint() >= deadline) return null;\n      sleepSync(LOCK_SPIN_MS);\n    }\n  }\n}\nfunction releaseHookStateLock(lock) {\n  if (!lock) return;\n  try {\n    fs2.unlinkSync(lock);\n  } catch {\n  }\n}\nfunction readHookState(statePath) {\n  let raw;\n  try {\n    raw = fs2.readFileSync(statePath, "utf-8");\n  } catch {\n    return { version: 1 };\n  }\n  try {\n    const parsed = JSON.parse(raw);\n    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;\n  } catch {\n  }\n  try {\n    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");\n    fs2.writeFileSync(`${statePath}.corrupt-${stamp}`, raw);\n  } catch {\n  }\n  return { version: 1 };\n}\nfunction writeHookStateAtomic(statePath, state) {\n  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 10)}`;\n  try {\n    fs2.writeFileSync(tmp, JSON.stringify(state));\n    fs2.renameSync(tmp, statePath);\n  } catch (err) {\n    try {\n      fs2.unlinkSync(tmp);\n    } catch {\n    }\n    throw err;\n  }\n}\nfunction appendHookFire(statePath, fire, mutate) {\n  mutateHookState(statePath, (state) => {\n    const fires = Array.isArray(state.fires) ? state.fires : [];\n    fires.push(fire);\n    state.fires = fires.slice(-FIRE_LOG_CAP);\n    mutate?.(state);\n  });\n}\nfunction mutateHookState(statePath, mutate, opts = {}) {\n  try {\n    if (opts.createDir === false) {\n      if (!fs2.statSync(path4.dirname(statePath)).isDirectory()) return false;\n    } else {\n      fs2.mkdirSync(path4.dirname(statePath), { recursive: true });\n    }\n    const lock = acquireHookStateLock(statePath);\n    if (opts.requireLock && !lock) return false;\n    try {\n      const state = readHookState(statePath);\n      state.version = 1;\n      if (mutate(state) === false) return false;\n      writeHookStateAtomic(statePath, state);\n      return true;\n    } finally {\n      releaseHookStateLock(lock);\n    }\n  } catch {\n    return false;\n  }\n}\nfunction hookStatePath(projectRoot) {\n  return path4.join(projectRoot, ".deeppairing", "hooks-state.json");\n}\n\n// src/hooks/checkpoint-hook.ts\nvar HOOK_NAME = "checkpoint";\nvar EDIT_TOOLS = ["Write", "Edit", "MultiEdit"];\nvar RECEIPT_TTL_MS = 60 * 1e3;\nvar SKIP_BASENAMES = /* @__PURE__ */ new Set([\n  // Lockfiles only \u2014 manifest files (package.json, Cargo.toml, etc.) are\n  // policy and should still nag.\n  "package-lock.json",\n  "pnpm-lock.yaml",\n  "yarn.lock",\n  "bun.lockb",\n  "uv.lock",\n  "poetry.lock",\n  "Cargo.lock",\n  "Gemfile.lock",\n  "go.sum",\n  "composer.lock"\n]);\nvar SKIP_PATH_PREFIXES = [\n  // Generated / vendored output \u2014 not human-authored source.\n  "dist/",\n  "build/",\n  "node_modules/",\n  ".deeppairing/",\n  ".next/",\n  ".turbo/",\n  ".cache/",\n  "coverage/",\n  ".nyc_output/",\n  // IDE-local config \u2014 workspace settings, not project decisions.\n  ".vscode/",\n  ".idea/"\n];\nfunction isTrivialFile(filePath) {\n  if (!filePath || filePath === "(unknown)") return false;\n  const norm = filePath.replace(/\\\\/g, "/");\n  const base = norm.split("/").pop() || "";\n  if (SKIP_BASENAMES.has(base)) return true;\n  for (const prefix of SKIP_PATH_PREFIXES) {\n    if (norm.includes("/" + prefix) || norm.startsWith(prefix)) return true;\n  }\n  return false;\n}\nvar NAG = "deepPairing: {TOOL} on {FILE} isn\'t in a review yet. Include it in the next present_changeset at the feature boundary (or present_code_change if this is a standalone single-file fix) so your pair can see and comment on it. Keep batching; this reminder is not a cue to switch to per-edit present_code_change. (One reminder per file until a review covers it; lockfiles and generated paths are auto-skipped.)\\n";\nfunction claimReceipt(dpDir, sessionId, absolutePath, now) {\n  const markerPath = checkpointReceiptPath(dpDir, sessionId, absolutePath);\n  const claimPath = markerPath + ".claim." + process.pid + "." + crypto3.randomBytes(8).toString("hex");\n  fs3.renameSync(markerPath, claimPath);\n  try {\n    return receiptIsValid(fs3.readFileSync(claimPath, "utf8"), sessionId, absolutePath, now) ? "covered" : "rejected";\n  } catch {\n    return "rejected";\n  } finally {\n    try {\n      fs3.unlinkSync(claimPath);\n    } catch {\n    }\n  }\n}\nfunction receiptIsValid(raw, sessionId, absolutePath, now) {\n  const m = JSON.parse(raw);\n  if (!m || typeof m !== "object") return false;\n  const r = m;\n  const at = typeof r.at === "string" ? Date.parse(r.at) : NaN;\n  const expiresAt = r.expiresAt === void 0 ? at + RECEIPT_TTL_MS : typeof r.expiresAt === "string" ? Date.parse(r.expiresAt) : NaN;\n  return r.version === 1 && r.sessionId === sessionId && r.filePath === absolutePath && typeof r.artifactId === "string" && r.artifactId.length > 0 && Number.isFinite(at) && Number.isFinite(expiresAt) && expiresAt >= at && now >= at && // a future-dated receipt is a clock fault, not coverage\n  now <= expiresAt;\n}\nfunction errnoCode2(err) {\n  if (typeof err === "object" && err !== null && "code" in err) {\n    const code = err.code;\n    if (typeof code === "string") return code;\n  }\n  return void 0;\n}\nfunction readPresentations(dpDir, candidateIds, absolutePath) {\n  const seen = {};\n  for (const sessionId of candidateIds) {\n    let raw;\n    try {\n      raw = fs3.readFileSync(presentationStampPath(dpDir, sessionId, absolutePath), "utf8");\n    } catch (err) {\n      const code = errnoCode2(err);\n      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;\n      seen[sessionId] = null;\n      continue;\n    }\n    const s = JSON.parse(raw);\n    if (!s || typeof s !== "object" || s.version !== 1 || s.filePath !== absolutePath || typeof s.artifactId !== "string" || !s.artifactId || typeof s.at !== "string") {\n      throw new Error("malformed presentation stamp for " + sessionId);\n    }\n    seen[sessionId] = s.artifactId + "@" + s.at;\n  }\n  return seen;\n}\nfunction claimReminder(dir, candidateIds, seen, absolutePath, now) {\n  const fingerprint = crypto3.createHash("sha256").update(JSON.stringify(candidateIds.map((id) => [id, seen[id] ?? null]))).digest("hex");\n  const own = fingerprint + ".json";\n  fs3.mkdirSync(dir, { recursive: true });\n  try {\n    fs3.writeFileSync(path5.join(dir, own), JSON.stringify({\n      version: 1,\n      filePath: absolutePath,\n      remindedAt: new Date(now).toISOString(),\n      presentations: seen\n    }), { flag: "wx" });\n  } catch (err) {\n    if (errnoCode2(err) === "EEXIST") return false;\n    throw err;\n  }\n  clearReminders(dir, own);\n  return true;\n}\nfunction clearReminders(dir, keep) {\n  let names;\n  try {\n    names = fs3.readdirSync(dir);\n  } catch (err) {\n    if (errnoCode2(err) === "ENOENT") return;\n    throw err;\n  }\n  for (const name of names) {\n    if (name === keep) continue;\n    try {\n      fs3.unlinkSync(path5.join(dir, name));\n    } catch (err) {\n      if (errnoCode2(err) !== "ENOENT") throw err;\n    }\n  }\n}\nfunction runCheckpointHook(stdin2, now = Date.now()) {\n  let statePath = hookStatePath(resolveHookProjectRoot());\n  let resolvedCandidateIds = [];\n  function exit(code, reason) {\n    appendHookFire(statePath, { at: (/* @__PURE__ */ new Date()).toISOString(), hook: HOOK_NAME, exitCode: code, reason, resolvedCandidateIds });\n    process.exit(code);\n  }\n  try {\n    const ev = stdin2 ? JSON.parse(stdin2) : {};\n    const projectRoot = path5.resolve(resolveHookProjectRoot(ev.cwd));\n    statePath = hookStatePath(projectRoot);\n    const tool = typeof ev.tool_name === "string" && ev.tool_name || typeof ev.toolName === "string" && ev.toolName || "";\n    if (!EDIT_TOOLS.includes(tool)) exit(0, "skip: tool=" + (tool || "(unknown)"));\n    const rawFilePath = (ev.tool_input && (ev.tool_input.file_path ?? ev.tool_input.filePath)) ?? (ev.input && ev.input.file_path);\n    const filePath = typeof rawFilePath === "string" && rawFilePath ? rawFilePath : "(unknown)";\n    if (isTrivialFile(filePath)) exit(0, "skip: trivial file " + filePath);\n    const dpDir = path5.join(projectRoot, ".deeppairing");\n    if (!fs3.existsSync(path5.join(dpDir, "sessions"))) exit(0, "skip: no sessions dir");\n    const eventHasIdentity = Object.prototype.hasOwnProperty.call(ev, "session_id");\n    const malformedEventIdentity = eventHasIdentity && ev.session_id !== "" && typeof ev.session_id !== "string";\n    const rawCandidates = [ev.session_id, process.env.CLAUDE_CODE_SESSION_ID];\n    const anyNonemptyIdentity = rawCandidates.some((value) => typeof value === "string" && value.length > 0);\n    for (const raw of rawCandidates) {\n      if (typeof raw !== "string" || !raw) continue;\n      const derived = deriveSessionId(projectRoot, raw);\n      if (derived.mode !== "split") continue;\n      if (!resolvedCandidateIds.includes(derived.sessionId)) resolvedCandidateIds.push(derived.sessionId);\n    }\n    if (resolvedCandidateIds.length === 0 && !anyNonemptyIdentity && !malformedEventIdentity) {\n      resolvedCandidateIds = [deriveSessionId(projectRoot, "").sessionId];\n    }\n    let covered = false;\n    const absolutePath = filePath !== "(unknown)" && filePath.trim() ? canonicalizeWorktreePath(path5.resolve(projectRoot, filePath)).path : null;\n    if (absolutePath) {\n      for (const sessionId of resolvedCandidateIds) {\n        try {\n          covered = claimReceipt(dpDir, sessionId, absolutePath, now) === "covered";\n        } catch {\n        }\n        if (covered) break;\n      }\n    }\n    if (!covered) {\n      let quiet = false;\n      let note = "";\n      const ownerId = resolvedCandidateIds[0];\n      if (absolutePath && ownerId) {\n        try {\n          const seen = readPresentations(dpDir, resolvedCandidateIds, absolutePath);\n          quiet = !claimReminder(reminderDir(dpDir, ownerId, absolutePath), resolvedCandidateIds, seen, absolutePath, now);\n        } catch (err) {\n          quiet = false;\n          note = " (reminder state unavailable: " + hookErrorMessage(err) + ")";\n        }\n      }\n      if (quiet) exit(0, "quiet: already reminded about " + filePath);\n      process.stderr.write(NAG.replace("{TOOL}", tool).replace("{FILE}", filePath));\n      exit(0, "nag: " + tool + " on " + filePath + note);\n    }\n    exit(0, "pass: fresh checkpoint covers " + filePath);\n  } catch (err) {\n    exit(0, "error: " + hookErrorMessage(err));\n  }\n}\n\n// src/cli/checkpoint-hook-entry.ts\nvar stdin = "";\nprocess.stdin.setEncoding("utf-8");\nprocess.stdin.on("data", (c) => {\n  stdin += c;\n});\nprocess.stdin.on("end", () => {\n  runCheckpointHook(stdin);\n});\n';
 
 // src/cli/setup-tasks.ts
 function writeHookSettings(settingsPath, settings, opts) {
@@ -24590,26 +24590,26 @@ var handleParsingNestedValues = (form, key2, value) => {
 };
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/url.js
-var splitPath = (path39) => {
-  const paths = path39.split("/");
+var splitPath = (path40) => {
+  const paths = path40.split("/");
   if (paths[0] === "") {
     paths.shift();
   }
   return paths;
 };
 var splitRoutingPath = (routePath) => {
-  const { groups, path: path39 } = extractGroupsFromPath(routePath);
-  const paths = splitPath(path39);
+  const { groups, path: path40 } = extractGroupsFromPath(routePath);
+  const paths = splitPath(path40);
   return replaceGroupMarks(paths, groups);
 };
-var extractGroupsFromPath = (path39) => {
+var extractGroupsFromPath = (path40) => {
   const groups = [];
-  path39 = path39.replace(/\{[^}]+\}/g, (match2, index) => {
+  path40 = path40.replace(/\{[^}]+\}/g, (match2, index) => {
     const mark = `@${index}`;
     groups.push([mark, match2]);
     return mark;
   });
-  return { groups, path: path39 };
+  return { groups, path: path40 };
 };
 var replaceGroupMarks = (paths, groups) => {
   for (let i = groups.length - 1; i >= 0; i--) {
@@ -24666,8 +24666,8 @@ var getPath = (request) => {
       const queryIndex = url2.indexOf("?", i);
       const hashIndex = url2.indexOf("#", i);
       const end = queryIndex === -1 ? hashIndex === -1 ? void 0 : hashIndex : hashIndex === -1 ? queryIndex : Math.min(queryIndex, hashIndex);
-      const path39 = url2.slice(start, end);
-      return tryDecodeURI(path39.includes("%25") ? path39.replace(/%25/g, "%2525") : path39);
+      const path40 = url2.slice(start, end);
+      return tryDecodeURI(path40.includes("%25") ? path40.replace(/%25/g, "%2525") : path40);
     } else if (charCode === 63 || charCode === 35) {
       break;
     }
@@ -24684,11 +24684,11 @@ var mergePath = (base, sub, ...rest) => {
   }
   return `${base?.[0] === "/" ? "" : "/"}${base}${sub === "/" ? "" : `${base?.at(-1) === "/" ? "" : "/"}${sub?.[0] === "/" ? sub.slice(1) : sub}`}`;
 };
-var checkOptionalParameter = (path39) => {
-  if (path39.charCodeAt(path39.length - 1) !== 63 || !path39.includes(":")) {
+var checkOptionalParameter = (path40) => {
+  if (path40.charCodeAt(path40.length - 1) !== 63 || !path40.includes(":")) {
     return null;
   }
-  const segments = path39.split("/");
+  const segments = path40.split("/");
   const results = [];
   let basePath = "";
   segments.forEach((segment) => {
@@ -24829,9 +24829,9 @@ var HonoRequest = class {
    */
   path;
   bodyCache = {};
-  constructor(request, path39 = "/", matchResult = [[]]) {
+  constructor(request, path40 = "/", matchResult = [[]]) {
     this.raw = request;
-    this.path = path39;
+    this.path = path40;
     this.#matchResult = matchResult;
     this.#validatedData = {};
   }
@@ -25583,8 +25583,8 @@ var Hono = class _Hono {
         return this;
       };
     });
-    this.on = (method, path39, ...handlers) => {
-      for (const p of [path39].flat()) {
+    this.on = (method, path40, ...handlers) => {
+      for (const p of [path40].flat()) {
         this.#path = p;
         for (const m of [method].flat()) {
           handlers.map((handler) => {
@@ -25641,8 +25641,8 @@ var Hono = class _Hono {
    * app.route("/api", app2) // GET /api/user
    * ```
    */
-  route(path39, app) {
-    const subApp = this.basePath(path39);
+  route(path40, app) {
+    const subApp = this.basePath(path40);
     app.routes.map((r) => {
       let handler;
       if (app.errorHandler === errorHandler) {
@@ -25668,9 +25668,9 @@ var Hono = class _Hono {
    * const api = new Hono().basePath('/api')
    * ```
    */
-  basePath(path39) {
+  basePath(path40) {
     const subApp = this.#clone();
-    subApp._basePath = mergePath(this._basePath, path39);
+    subApp._basePath = mergePath(this._basePath, path40);
     return subApp;
   }
   /**
@@ -25744,7 +25744,7 @@ var Hono = class _Hono {
    * })
    * ```
    */
-  mount(path39, applicationHandler, options) {
+  mount(path40, applicationHandler, options) {
     let replaceRequest;
     let optionHandler;
     if (options) {
@@ -25771,7 +25771,7 @@ var Hono = class _Hono {
       return [c.env, executionContext];
     };
     replaceRequest ||= (() => {
-      const mergedPath = mergePath(this._basePath, path39);
+      const mergedPath = mergePath(this._basePath, path40);
       const pathPrefixLength = mergedPath === "/" ? 0 : mergedPath.length;
       return (request) => {
         const url2 = new URL(request.url);
@@ -25786,19 +25786,19 @@ var Hono = class _Hono {
       }
       await next();
     };
-    this.#addRoute(METHOD_NAME_ALL, mergePath(path39, "*"), handler);
+    this.#addRoute(METHOD_NAME_ALL, mergePath(path40, "*"), handler);
     return this;
   }
-  #addRoute(method, path39, handler, baseRoutePath) {
+  #addRoute(method, path40, handler, baseRoutePath) {
     method = method.toUpperCase();
-    path39 = mergePath(this._basePath, path39);
+    path40 = mergePath(this._basePath, path40);
     const r = {
       basePath: baseRoutePath !== void 0 ? mergePath(this._basePath, baseRoutePath) : this._basePath,
-      path: path39,
+      path: path40,
       method,
       handler
     };
-    this.router.add(method, path39, [handler, r]);
+    this.router.add(method, path40, [handler, r]);
     this.routes.push(r);
   }
   #handleError(err, c) {
@@ -25811,10 +25811,10 @@ var Hono = class _Hono {
     if (method === "HEAD") {
       return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
     }
-    const path39 = this.getPath(request, { env });
-    const matchResult = this.router.match(method, path39);
+    const path40 = this.getPath(request, { env });
+    const matchResult = this.router.match(method, path40);
     const c = new Context(request, {
-      path: path39,
+      path: path40,
       matchResult,
       env,
       executionCtx,
@@ -25914,7 +25914,7 @@ var Hono = class _Hono {
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/matcher.js
 var emptyParam = [];
-function match(method, path39) {
+function match(method, path40) {
   const matchers = this.buildAllMatchers();
   const match2 = ((method2, path210) => {
     const matcher = matchers[method2] || matchers[METHOD_NAME_ALL];
@@ -25930,7 +25930,7 @@ function match(method, path39) {
     return [matcher[1][index], match3];
   });
   this.match = match2;
-  return match2(method, path39);
+  return match2(method, path40);
 }
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/node.js
@@ -26045,12 +26045,12 @@ var Node = class _Node {
 var Trie = class {
   #context = { varIndex: 0 };
   #root = new Node();
-  insert(path39, index, pathErrorCheckOnly) {
+  insert(path40, index, pathErrorCheckOnly) {
     const paramAssoc = [];
     const groups = [];
     for (let i = 0; ; ) {
       let replaced = false;
-      path39 = path39.replace(/\{[^}]+\}/g, (m) => {
+      path40 = path40.replace(/\{[^}]+\}/g, (m) => {
         const mark = `@\\${i}`;
         groups[i] = [mark, m];
         i++;
@@ -26061,7 +26061,7 @@ var Trie = class {
         break;
       }
     }
-    const tokens = path39.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
+    const tokens = path40.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
     for (let i = groups.length - 1; i >= 0; i--) {
       const [mark] = groups[i];
       for (let j = tokens.length - 1; j >= 0; j--) {
@@ -26100,9 +26100,9 @@ var Trie = class {
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/router.js
 var nullMatcher = [/^$/, [], /* @__PURE__ */ Object.create(null)];
 var wildcardRegExpCache = /* @__PURE__ */ Object.create(null);
-function buildWildcardRegExp(path39) {
-  return wildcardRegExpCache[path39] ??= new RegExp(
-    path39 === "*" ? "" : `^${path39.replace(
+function buildWildcardRegExp(path40) {
+  return wildcardRegExpCache[path40] ??= new RegExp(
+    path40 === "*" ? "" : `^${path40.replace(
       /\/\*$|([.\\+*[^\]$()])/g,
       (_, metaChar) => metaChar ? `\\${metaChar}` : "(?:|/.*)"
     )}$`
@@ -26124,17 +26124,17 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   );
   const staticMap = /* @__PURE__ */ Object.create(null);
   for (let i = 0, j = -1, len = routesWithStaticPathFlag.length; i < len; i++) {
-    const [pathErrorCheckOnly, path39, handlers] = routesWithStaticPathFlag[i];
+    const [pathErrorCheckOnly, path40, handlers] = routesWithStaticPathFlag[i];
     if (pathErrorCheckOnly) {
-      staticMap[path39] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
+      staticMap[path40] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
     } else {
       j++;
     }
     let paramAssoc;
     try {
-      paramAssoc = trie.insert(path39, j, pathErrorCheckOnly);
+      paramAssoc = trie.insert(path40, j, pathErrorCheckOnly);
     } catch (e) {
-      throw e === PATH_ERROR ? new UnsupportedPathError(path39) : e;
+      throw e === PATH_ERROR ? new UnsupportedPathError(path40) : e;
     }
     if (pathErrorCheckOnly) {
       continue;
@@ -26168,12 +26168,12 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   }
   return [regexp, handlerMap, staticMap];
 }
-function findMiddleware(middleware, path39) {
+function findMiddleware(middleware, path40) {
   if (!middleware) {
     return void 0;
   }
   for (const k of Object.keys(middleware).sort((a, b) => b.length - a.length)) {
-    if (buildWildcardRegExp(k).test(path39)) {
+    if (buildWildcardRegExp(k).test(path40)) {
       return [...middleware[k]];
     }
   }
@@ -26187,7 +26187,7 @@ var RegExpRouter = class {
     this.#middleware = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
     this.#routes = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
   }
-  add(method, path39, handler) {
+  add(method, path40, handler) {
     const middleware = this.#middleware;
     const routes = this.#routes;
     if (!middleware || !routes) {
@@ -26202,18 +26202,18 @@ var RegExpRouter = class {
         });
       });
     }
-    if (path39 === "/*") {
-      path39 = "*";
+    if (path40 === "/*") {
+      path40 = "*";
     }
-    const paramCount = (path39.match(/\/:/g) || []).length;
-    if (/\*$/.test(path39)) {
-      const re = buildWildcardRegExp(path39);
+    const paramCount = (path40.match(/\/:/g) || []).length;
+    if (/\*$/.test(path40)) {
+      const re = buildWildcardRegExp(path40);
       if (method === METHOD_NAME_ALL) {
         Object.keys(middleware).forEach((m) => {
-          middleware[m][path39] ||= findMiddleware(middleware[m], path39) || findMiddleware(middleware[METHOD_NAME_ALL], path39) || [];
+          middleware[m][path40] ||= findMiddleware(middleware[m], path40) || findMiddleware(middleware[METHOD_NAME_ALL], path40) || [];
         });
       } else {
-        middleware[method][path39] ||= findMiddleware(middleware[method], path39) || findMiddleware(middleware[METHOD_NAME_ALL], path39) || [];
+        middleware[method][path40] ||= findMiddleware(middleware[method], path40) || findMiddleware(middleware[METHOD_NAME_ALL], path40) || [];
       }
       Object.keys(middleware).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
@@ -26231,7 +26231,7 @@ var RegExpRouter = class {
       });
       return;
     }
-    const paths = checkOptionalParameter(path39) || [path39];
+    const paths = checkOptionalParameter(path40) || [path40];
     for (let i = 0, len = paths.length; i < len; i++) {
       const path210 = paths[i];
       Object.keys(routes).forEach((m) => {
@@ -26258,13 +26258,13 @@ var RegExpRouter = class {
     const routes = [];
     let hasOwnRoute = method === METHOD_NAME_ALL;
     [this.#middleware, this.#routes].forEach((r) => {
-      const ownRoute = r[method] ? Object.keys(r[method]).map((path39) => [path39, r[method][path39]]) : [];
+      const ownRoute = r[method] ? Object.keys(r[method]).map((path40) => [path40, r[method][path40]]) : [];
       if (ownRoute.length !== 0) {
         hasOwnRoute ||= true;
         routes.push(...ownRoute);
       } else if (method !== METHOD_NAME_ALL) {
         routes.push(
-          ...Object.keys(r[METHOD_NAME_ALL]).map((path39) => [path39, r[METHOD_NAME_ALL][path39]])
+          ...Object.keys(r[METHOD_NAME_ALL]).map((path40) => [path40, r[METHOD_NAME_ALL][path40]])
         );
       }
     });
@@ -26284,13 +26284,13 @@ var SmartRouter = class {
   constructor(init) {
     this.#routers = init.routers;
   }
-  add(method, path39, handler) {
+  add(method, path40, handler) {
     if (!this.#routes) {
       throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
     }
-    this.#routes.push([method, path39, handler]);
+    this.#routes.push([method, path40, handler]);
   }
-  match(method, path39) {
+  match(method, path40) {
     if (!this.#routes) {
       throw new Error("Fatal error");
     }
@@ -26305,7 +26305,7 @@ var SmartRouter = class {
         for (let i2 = 0, len2 = routes.length; i2 < len2; i2++) {
           router.add(...routes[i2]);
         }
-        res = router.match(method, path39);
+        res = router.match(method, path40);
       } catch (e) {
         if (e instanceof UnsupportedPathError) {
           continue;
@@ -26355,10 +26355,10 @@ var Node2 = class _Node2 {
     }
     this.#patterns = [];
   }
-  insert(method, path39, handler) {
+  insert(method, path40, handler) {
     this.#order = ++this.#order;
     let curNode = this;
-    const parts = splitRoutingPath(path39);
+    const parts = splitRoutingPath(path40);
     const possibleKeys = [];
     for (let i = 0, len = parts.length; i < len; i++) {
       const p = parts[i];
@@ -26407,12 +26407,12 @@ var Node2 = class _Node2 {
       }
     }
   }
-  search(method, path39) {
+  search(method, path40) {
     const handlerSets = [];
     this.#params = emptyParams;
     const curNode = this;
     let curNodes = [curNode];
-    const parts = splitPath(path39);
+    const parts = splitPath(path40);
     const curNodesQueue = [];
     const len = parts.length;
     let partOffsets = null;
@@ -26454,13 +26454,13 @@ var Node2 = class _Node2 {
           if (matcher instanceof RegExp) {
             if (partOffsets === null) {
               partOffsets = new Array(len);
-              let offset = path39[0] === "/" ? 1 : 0;
+              let offset = path40[0] === "/" ? 1 : 0;
               for (let p = 0; p < len; p++) {
                 partOffsets[p] = offset;
                 offset += parts[p].length + 1;
               }
             }
-            const restPathString = path39.substring(partOffsets[i]);
+            const restPathString = path40.substring(partOffsets[i]);
             const m = matcher.exec(restPathString);
             if (m) {
               params[name] = m[0];
@@ -26513,18 +26513,18 @@ var TrieRouter = class {
   constructor() {
     this.#node = new Node2();
   }
-  add(method, path39, handler) {
-    const results = checkOptionalParameter(path39);
+  add(method, path40, handler) {
+    const results = checkOptionalParameter(path40);
     if (results) {
       for (let i = 0, len = results.length; i < len; i++) {
         this.#node.insert(method, results[i], handler);
       }
       return;
     }
-    this.#node.insert(method, path39, handler);
+    this.#node.insert(method, path40, handler);
   }
-  match(method, path39) {
-    return this.#node.search(method, path39);
+  match(method, path40) {
+    return this.#node.search(method, path40);
   }
 };
 
@@ -26638,7 +26638,7 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 // src/daemon/create-daemon.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs32 from "node:fs";
-import path37 from "node:path";
+import path38 from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes as randomBytes5 } from "node:crypto";
 
@@ -26992,8 +26992,8 @@ function closedResolveBody(outcome, decisionId) {
 }
 
 // src/store/file-store.ts
-import path17 from "node:path";
-import crypto4 from "node:crypto";
+import path18 from "node:path";
+import crypto5 from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
 import { webcrypto as crypto3 } from "node:crypto";
@@ -30368,6 +30368,22 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
   };
 }
 
+// src/hooks/checkpoint-stamps.ts
+import path17 from "node:path";
+import crypto4 from "node:crypto";
+function checkpointFileKey(absolutePath) {
+  return crypto4.createHash("sha256").update(absolutePath).digest("hex");
+}
+function checkpointReceiptPath(dpDir2, sessionId, absolutePath) {
+  return path17.join(dpDir2, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
+}
+function presentationStampPath(dpDir2, sessionId, absolutePath) {
+  return path17.join(dpDir2, "sessions", sessionId, "code-presentations", checkpointFileKey(absolutePath) + ".json");
+}
+function reminderRoot(dpDir2) {
+  return path17.join(dpDir2, "checkpoint-reminders");
+}
+
 // src/store/file-store.ts
 var isStanceAddedVia = (v2) => v2 === "cli" || v2 === "mcp";
 var isStanceRequestedBy = (v2) => v2 === "user" || v2 === "unknown";
@@ -30511,8 +30527,8 @@ var FileStore = class _FileStore {
   constructor(projectRoot2, sessionId, mode) {
     this.snapshotOnly = mode === _FileStore.sessionSnapshot;
     this.projectRoot = projectRoot2;
-    this.basePath = path17.join(projectRoot2, ".deeppairing");
-    this.projectHint = path17.basename(projectRoot2);
+    this.basePath = path18.join(projectRoot2, ".deeppairing");
+    this.projectHint = path18.basename(projectRoot2);
     this.guardrails = this.snapshotOnly ? [] : senseProjectGuardrails(projectRoot2);
     this.teamPreferences = this.snapshotOnly ? [] : loadTeamPreferences(this.basePath);
     this.sessionId = sessionId ?? `session_${Date.now()}`;
@@ -30531,14 +30547,14 @@ var FileStore = class _FileStore {
     }
   }
   ensureDir() {
-    const sessionDir = path17.join(this.basePath, "sessions", this.sessionId);
+    const sessionDir = path18.join(this.basePath, "sessions", this.sessionId);
     fs18.mkdirSync(sessionDir, { recursive: true });
   }
   sessionDir() {
-    return path17.join(this.basePath, "sessions", this.sessionId);
+    return path18.join(this.basePath, "sessions", this.sessionId);
   }
   loadPreferences() {
-    const prefsPath = path17.join(this.basePath, "preferences.json");
+    const prefsPath = path18.join(this.basePath, "preferences.json");
     const prefs = _FileStore.salvageRecord(
       // G6 — labels are the once-per-process suppression KEY: session-scope
       // them (F10's sid:file format) so a second corrupt session still logs.
@@ -30567,27 +30583,27 @@ var FileStore = class _FileStore {
     const dir = this.sessionDir();
     this.artifacts = _FileStore.salvageArray(
       `${this.sessionId}:artifacts.json`,
-      this.loadJsonFile(path17.join(dir, "artifacts.json"), []),
+      this.loadJsonFile(path18.join(dir, "artifacts.json"), []),
       "id"
     );
     this.comments = _FileStore.salvageArray(
       `${this.sessionId}:comments.json`,
-      this.loadJsonFile(path17.join(dir, "comments.json"), []),
+      this.loadJsonFile(path18.join(dir, "comments.json"), []),
       "id"
     );
     const decArr = _FileStore.salvageArray(
       `${this.sessionId}:decisions.json`,
-      this.loadJsonFile(path17.join(dir, "decisions.json"), []),
+      this.loadJsonFile(path18.join(dir, "decisions.json"), []),
       "decisionId"
     );
     this.decisions = new Map(decArr.map((d) => [d.decisionId, d]));
     const planArr = _FileStore.salvageArray(
       `${this.sessionId}:plan-reviews.json`,
-      this.loadJsonFile(path17.join(dir, "plan-reviews.json"), []),
+      this.loadJsonFile(path18.join(dir, "plan-reviews.json"), []),
       "artifactId"
     );
     this.planReviews = new Map(planArr.map((p) => [p.artifactId, p]));
-    const rawFailures = this.loadJsonFile(path17.join(dir, "render-failures.json"), []);
+    const rawFailures = this.loadJsonFile(path18.join(dir, "render-failures.json"), []);
     const keyedFailures = (Array.isArray(rawFailures) ? rawFailures : []).map((r) => ({
       ...r,
       __key: `${r?.artifactId} ${r?.visualId}`
@@ -30599,11 +30615,11 @@ var FileStore = class _FileStore {
     ).map(({ __key, ...r }) => r);
     this.requests = _FileStore.salvageArray(
       `${this.sessionId}:requests.json`,
-      this.loadJsonFile(path17.join(dir, "requests.json"), []),
+      this.loadJsonFile(path18.join(dir, "requests.json"), []),
       "id"
     );
     this.postedReviews = readPostedReviews(this.projectRoot, this.sessionId);
-    const rawMetrics = this.loadJsonFile(path17.join(dir, "metrics.json"), []);
+    const rawMetrics = this.loadJsonFile(path18.join(dir, "metrics.json"), []);
     if (Array.isArray(rawMetrics)) {
       const kept = rawMetrics.filter(
         (e) => !!e && typeof e === "object" && typeof e.type === "string" && typeof e.latencyMs === "number" && Number.isFinite(e.latencyMs)
@@ -30634,7 +30650,7 @@ var FileStore = class _FileStore {
         return fallback;
       }
       bytes2 = fs18.readFileSync(filePath, "utf-8");
-      if (!options?.readOnly) this.observedRecordFiles.add(path17.basename(filePath));
+      if (!options?.readOnly) this.observedRecordFiles.add(path18.basename(filePath));
       return JSON.parse(bytes2);
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
@@ -30713,7 +30729,7 @@ var FileStore = class _FileStore {
   flushRecords(file2, local, key2, salvage, optional2 = false, merge2 = mergeSessionRecords) {
     const baseline = this.recordBaselines[file2] ?? "[]";
     if (file2 === "comments.json" && this.retirementFeedbackBlocked) {
-      const filePath2 = path17.join(this.sessionDir(), file2);
+      const filePath2 = path18.join(this.sessionDir(), file2);
       const diskBytes2 = fs18.readFileSync(filePath2, "utf8");
       const disk = this.validateRetirementComments(JSON.parse(diskBytes2));
       const pending = this.validateRetirementComments(local);
@@ -30730,7 +30746,7 @@ var FileStore = class _FileStore {
     const serialized = JSON.stringify(local);
     const dirty = serialized !== baseline;
     if (!dirty) return local;
-    const filePath = path17.join(this.sessionDir(), file2);
+    const filePath = path18.join(this.sessionDir(), file2);
     let raw2;
     let diskBytes;
     try {
@@ -30762,7 +30778,7 @@ var FileStore = class _FileStore {
     this.assertWritable();
     const reviewConflict = this.reviewConflict;
     try {
-      withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
+      withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
         if (pageFeedback) this.readDurablePageRevisionFeedback(pageFeedback.parentId, pageFeedback.proof, false);
         let firstFailure = reviewConflict;
         let artifactWriteBlocked = !!reviewConflict;
@@ -30847,7 +30863,7 @@ var FileStore = class _FileStore {
             true
           );
         });
-        const metricsPath2 = path17.join(this.sessionDir(), "metrics.json");
+        const metricsPath2 = path18.join(this.sessionDir(), "metrics.json");
         if (!artifactWriteBlocked && this.reviewLatencies.length > this.flushedLatencyCount) {
           attempt(() => {
             const raw2 = this.loadJsonFile(metricsPath2, []);
@@ -30980,7 +30996,7 @@ var FileStore = class _FileStore {
    */
   touchCodeChangeMarker(at) {
     try {
-      writeJsonAtomic(path17.join(this.basePath, "last-code-change.json"), { at });
+      writeJsonAtomic(path18.join(this.basePath, "last-code-change.json"), { at });
     } catch {
     }
   }
@@ -30990,11 +31006,10 @@ var FileStore = class _FileStore {
     const content = artifact.content;
     if (content.reviewIntent === "external") return [];
     const files = artifact.type === "code_change" ? [content.filePath] : artifact.type === "changeset" && Array.isArray(content.files) ? content.files.map((f) => f?.path) : [];
-    return [...new Set(files.filter((f) => typeof f === "string" && f.trim().length > 0).map((f) => canonicalizeWorktreePath(path17.resolve(this.projectRoot, f)).path))];
+    return [...new Set(files.filter((f) => typeof f === "string" && f.trim().length > 0).map((f) => canonicalizeWorktreePath(path18.resolve(this.projectRoot, f)).path))];
   }
   codeCheckpointPath(filePath) {
-    const key2 = crypto4.createHash("sha256").update(filePath).digest("hex");
-    return path17.join(this.basePath, "sessions", this.sessionId, "code-checkpoints", key2 + ".json");
+    return checkpointReceiptPath(this.basePath, this.sessionId, filePath);
   }
   writeCodeCheckpoints(artifact) {
     const ttlMs = artifact.type === "changeset" ? 10 * 60 * 1e3 : 60 * 1e3;
@@ -31002,7 +31017,7 @@ var FileStore = class _FileStore {
     for (const filePath of this.checkpointFiles(artifact)) {
       try {
         const markerPath = this.codeCheckpointPath(filePath);
-        fs18.mkdirSync(path17.dirname(markerPath), { recursive: true });
+        fs18.mkdirSync(path18.dirname(markerPath), { recursive: true });
         writeJsonAtomic(markerPath, {
           version: 1,
           at: artifact.createdAt,
@@ -31013,6 +31028,70 @@ var FileStore = class _FileStore {
         });
       } catch {
       }
+      this.writePresentationStamp(artifact, filePath);
+    }
+  }
+  /**
+   * #788 — the presentation boundary for the checkpoint hook's once-per-file
+   * reminder. Unlike the receipt it is never consumed, so a reminder recorded
+   * before this presentation resets even if the receipt expires unclaimed. It
+   * lives beside (not inside) `code-checkpoints/`, which stays receipt-only.
+   */
+  writePresentationStamp(artifact, filePath) {
+    const stampPath = presentationStampPath(this.basePath, this.sessionId, filePath);
+    try {
+      fs18.mkdirSync(path18.dirname(stampPath), { recursive: true });
+      writeJsonAtomic(stampPath, {
+        version: 1,
+        at: artifact.createdAt,
+        sessionId: this.sessionId,
+        artifactId: artifact.id,
+        filePath
+      });
+    } catch {
+      try {
+        fs18.unlinkSync(stampPath);
+      } catch {
+      }
+      this.clearCheckpointReminders(filePath);
+    }
+  }
+  /**
+   * #788 — best-effort, narrow cleanup after a failed presentation stamp. It
+   * never recurses, refuses symlinked/junction components under the reminder
+   * root, verifies every target resolves inside that root, and unlinks only
+   * regular files that parse as reminder records for this file whose lineage
+   * includes this session. Never throws; receipts are not touched.
+   */
+  clearCheckpointReminders(filePath) {
+    try {
+      const root = reminderRoot(this.basePath);
+      if (!isRealDirectory(root)) return;
+      const realRoot = fs18.realpathSync(root);
+      const inside = (target) => {
+        const rel = path18.relative(realRoot, fs18.realpathSync(target));
+        return rel !== "" && !rel.startsWith("..") && !path18.isAbsolute(rel);
+      };
+      const key2 = checkpointFileKey(filePath);
+      for (const owner of fs18.readdirSync(root)) {
+        try {
+          const fileDir = path18.join(root, owner, key2);
+          if (!isRealDirectory(path18.join(root, owner)) || !isRealDirectory(fileDir) || !inside(fileDir)) continue;
+          for (const name of fs18.readdirSync(fileDir)) {
+            if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+            const record3 = path18.join(fileDir, name);
+            try {
+              if (!fs18.lstatSync(record3).isFile() || !inside(record3)) continue;
+              const r = JSON.parse(fs18.readFileSync(record3, "utf8"));
+              if (!isReminderRecordFor(r, filePath, this.sessionId)) continue;
+              fs18.unlinkSync(record3);
+            } catch {
+            }
+          }
+        } catch {
+        }
+      }
+    } catch {
     }
   }
   revokeCodeCheckpoints(artifact) {
@@ -31056,9 +31135,9 @@ var FileStore = class _FileStore {
     if (!input.artifactId || !Number.isInteger(input.expectedVersion) || input.expectedVersion < 1 || !input.reason.trim() || !["withdraw", "revise"].includes(input.door) || !["retract", "obsolete"].includes(input.mode) || input.door === "withdraw" && input.mode !== "retract") {
       return { kind: "ineligible", message: "Invalid retirement request." };
     }
-    return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
       const read = (file2) => {
-        const filePath = path17.join(this.sessionDir(), file2);
+        const filePath = path18.join(this.sessionDir(), file2);
         let raw2;
         try {
           raw2 = JSON.parse(fs18.readFileSync(filePath, "utf8"));
@@ -31135,7 +31214,7 @@ var FileStore = class _FileStore {
         let markerAdded = false;
         if (!warning) {
           const at = (artifact.statusHistory ?? []).at(-1)?.at;
-          const markerId = `cmt_retire_${crypto4.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
+          const markerId = `cmt_retire_${crypto5.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
           marker = this.comments.find((c) => c.id === markerId);
           if (!marker) marker = this.addComment({ id: markerId, artifactId: artifact.id, author: "agent", content: input.door === "withdraw" ? "Withdrawn." : `${disarmed ? "Un-armed" : input.mode === "obsolete" ? "Overcome by new information" : "Retracted"}: ${input.reason}` });
           markerAdded = !persistedCommentIds.has(marker.id) || this.unannouncedRetirements.get(transitionKey) === marker.id;
@@ -31486,7 +31565,7 @@ var FileStore = class _FileStore {
    *  a refused re-anchor writes nothing, not even other buffered rows). */
   updateDurableCommentsIf(update) {
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
-    return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
       const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       const comments = merged.map((comment) => ({ ...comment }));
       const { result: result2, write } = update(comments);
@@ -31499,7 +31578,7 @@ var FileStore = class _FileStore {
   readArtifactsUnderLock() {
     let disk = [];
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
       if (!Array.isArray(raw2)) throw new Error("Unreadable page artifact history.");
       disk = raw2.filter((a) => ArtifactSchema.safeParse(a).success);
     } catch (error51) {
@@ -31511,7 +31590,7 @@ var FileStore = class _FileStore {
   }
   /** Caller holds the session flush lock. Validate raw input before merging. */
   readDurablePageRevisionFeedback(parentId, proof, allowBuffered) {
-    const artifacts = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8"));
+    const artifacts = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
     if (!Array.isArray(artifacts) || artifacts.some((a) => !ArtifactSchema.safeParse(a).success)) {
       throw new Error("Unreadable page revision artifact history.");
     }
@@ -31524,7 +31603,7 @@ var FileStore = class _FileStore {
   }
   readDurableComments(allowBuffered, fields = RetirementCommentFields) {
     const file2 = "comments.json";
-    const filePath = path17.join(this.sessionDir(), file2);
+    const filePath = path18.join(this.sessionDir(), file2);
     let diskBytes;
     try {
       diskBytes = fs18.readFileSync(filePath, "utf8");
@@ -31548,7 +31627,7 @@ var FileStore = class _FileStore {
   /** Validate the bound selection under the same lock used by disk writers. */
   preparePageRevisionFeedback(parentId, proof, create) {
     this.assertAuthorizationReadable();
-    return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
       const { artifacts, merged, filePath, diskBytes, current } = this.readDurablePageRevisionFeedback(parentId, proof, true);
       const counts = new Map(merged.map((comment) => [comment.id, comment.reanchors?.length ?? 0]));
       if (proof.commentIds.some((id, i) => {
@@ -31578,7 +31657,7 @@ var FileStore = class _FileStore {
   acknowledgePageRevisionFeedback(parentId, proof, verifyRevision) {
     this.assertAuthorizationReadable();
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
-    return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
       const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, false);
       verifyRevision(artifacts);
       const selected = new Map(proof.commentIds.map((id, i) => [id, proof.reanchorCounts?.[i] ?? 0]));
@@ -31947,7 +32026,7 @@ var FileStore = class _FileStore {
   replyStandaloneComment(input, prepare) {
     this.assertAuthorizationReadable();
     return this.updateDurableCommentsIf((comments) => {
-      const artifacts = external_exports.array(ArtifactSchema).parse(JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8")));
+      const artifacts = external_exports.array(ArtifactSchema).parse(JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8")));
       if (new Set(artifacts.map((a) => a.id)).size !== artifacts.length || artifacts.some((a) => a.sessionId !== this.sessionId)) {
         throw new Error("Standalone reply artifact history is ambiguous.");
       }
@@ -31993,7 +32072,7 @@ var FileStore = class _FileStore {
       const comment = comments.find((c) => c.id === commentId);
       if (!comment || resolvedAt === null && (!comment.humanResolvedAt || !Number.isFinite(Date.parse(comment.humanResolvedAt)))) return false;
       comment.humanResolvedAt = resolvedAt === null ? null : resolvedAt ?? (/* @__PURE__ */ new Date()).toISOString();
-      comment.humanResolutionToken = crypto4.randomUUID();
+      comment.humanResolutionToken = crypto5.randomUUID();
       if (resolvedAt === null && comment.acknowledged) {
         comment.acknowledged = false;
         requeued = true;
@@ -32182,7 +32261,7 @@ var FileStore = class _FileStore {
     const written = pending?.writtenResponse;
     if (!written) return false;
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "decisions.json"), "utf8"));
+      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "decisions.json"), "utf8"));
       const onDisk = Array.isArray(raw2) ? raw2.find((d) => d?.decisionId === decisionId)?.response : void 0;
       const durable = !!onDisk && onDisk.optionId === written.optionId && (onDisk.reasoning ?? null) === (written.reasoning ?? null);
       if (durable) {
@@ -32295,7 +32374,7 @@ var FileStore = class _FileStore {
    *  problem means "not proven". */
   isPickOnDisk(decisionId, optionId) {
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "decisions.json"), "utf8"));
+      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "decisions.json"), "utf8"));
       const row = Array.isArray(raw2) ? raw2.find((d) => d?.decisionId === decisionId) : void 0;
       return row?.response?.optionId === optionId;
     } catch {
@@ -32636,7 +32715,7 @@ var FileStore = class _FileStore {
     if (!local || !baseline) return null;
     let disk;
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
       disk = _FileStore.salvageArray(`${this.sessionId}:artifacts.json (preview)`, raw2, "id").find((a) => a.id === artifactId);
     } catch {
       return null;
@@ -32786,7 +32865,7 @@ var FileStore = class _FileStore {
   }
   readPreferences(options) {
     if (this.demoPreferences) return this.demoPreferences;
-    const prefsPath = path17.join(this.basePath, "preferences.json");
+    const prefsPath = path18.join(this.basePath, "preferences.json");
     return _FileStore.salvageRecord("preferences.json", this.loadJsonFile(prefsPath, {}, options), {});
   }
   /**
@@ -32810,7 +32889,7 @@ var FileStore = class _FileStore {
       return;
     }
     fs18.mkdirSync(this.basePath, { recursive: true });
-    const prefsPath = path17.join(this.basePath, "preferences.json");
+    const prefsPath = path18.join(this.basePath, "preferences.json");
     withFileLock(`${prefsPath}.lock`, () => {
       const prefs = this.readPreferences();
       if (!mutate(prefs)) return;
@@ -32848,7 +32927,7 @@ var FileStore = class _FileStore {
   mirrorReplayTimer = null;
   static MIRROR_REPLAY_DELAYS_MS = [2e3, 5e3, 15e3, 6e4];
   ledgerMirrorPendingPath() {
-    return path17.join(this.basePath, "ledger-mirror-pending.json");
+    return path18.join(this.basePath, "ledger-mirror-pending.json");
   }
   /**
    * #488 review — is this mirror still eligible, judged from DISK (another
@@ -32860,7 +32939,7 @@ var FileStore = class _FileStore {
   mirrorStillEligible(entry) {
     const prefs = _FileStore.salvageRecord(
       "preferences.json",
-      this.loadJsonFile(path17.join(this.basePath, "preferences.json"), {}),
+      this.loadJsonFile(path18.join(this.basePath, "preferences.json"), {}),
       {}
     );
     if (prefs.globalLedgerPublish !== true) return false;
@@ -33058,7 +33137,7 @@ var FileStore = class _FileStore {
    * accidentally becoming agent context.
    */
   annotationsPath() {
-    return path17.join(this.sessionDir(), "annotations.json");
+    return path18.join(this.sessionDir(), "annotations.json");
   }
   getAnnotations() {
     return this.loadJsonFile(this.annotationsPath(), []);
@@ -33097,9 +33176,9 @@ var FileStore = class _FileStore {
    * show" apart from "couldn't read this" instead of flattening both to 200.
    */
   static readAnnotationsIfSessionExists(projectRoot2, sessionId) {
-    const sessionDir = path17.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    const sessionDir = path18.join(projectRoot2, ".deeppairing", "sessions", sessionId);
     if (!fs18.existsSync(sessionDir)) return { ok: true, exists: false };
-    const annotationsFile = path17.join(sessionDir, "annotations.json");
+    const annotationsFile = path18.join(sessionDir, "annotations.json");
     if (!fs18.existsSync(annotationsFile)) return { ok: true, exists: true, annotations: [] };
     try {
       const raw2 = fs18.readFileSync(annotationsFile, "utf-8");
@@ -33196,7 +33275,7 @@ var FileStore = class _FileStore {
    * evolves separately if needed).
    */
   preflightTracesPath() {
-    return path17.join(this.sessionDir(), "preflight-traces.json");
+    return path18.join(this.sessionDir(), "preflight-traces.json");
   }
   recordPreflightTrace(artifactId, trace) {
     const map2 = _FileStore.salvageRecord(
@@ -33262,7 +33341,7 @@ var FileStore = class _FileStore {
   // cross-session moat (rejectedApproaches / approvedPatterns / guardrails /
   // globalLedgerPublish) that project preferences.json owns.
   sessionPrefsPath() {
-    return path17.join(this.sessionDir(), "session-prefs.json");
+    return path18.join(this.sessionDir(), "session-prefs.json");
   }
   readSessionPrefs() {
     return _FileStore.salvageRecord(
@@ -33318,11 +33397,11 @@ var FileStore = class _FileStore {
     this.assertAuthorizationReadable();
     if (this.isDemoSession) throw new Error("Demo sessions cannot authorize PR review posting");
     try {
-      return withSessionFlushLock(path17.join(this.sessionDir(), ".flush.lock"), () => {
+      return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
         const baseline = JSON.parse(this.recordBaselines["artifacts.json"] ?? "[]");
         let raw2;
         try {
-          raw2 = JSON.parse(fs18.readFileSync(path17.join(this.sessionDir(), "artifacts.json"), "utf8"));
+          raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
           this.observedRecordFiles.add("artifacts.json");
         } catch (error51) {
           if (errorCode(error51) !== "ENOENT" || this.observedRecordFiles.has("artifacts.json")) throw error51;
@@ -33420,7 +33499,7 @@ var FileStore = class _FileStore {
    * accessors only: no mkdir, mirror replay, corruption backup or flush. */
   static openSessionSnapshot(projectRoot2, sessionId) {
     if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) return null;
-    const dir = path17.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    const dir = path18.join(projectRoot2, ".deeppairing", "sessions", sessionId);
     if (!fs18.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
     const store = new _FileStore(projectRoot2, sessionId, _FileStore.sessionSnapshot);
     return Object.freeze({
@@ -33446,14 +33525,28 @@ var FileStore = class _FileStore {
   /** AA5 — project-wide preflight-trace digest; see ledger-digest.ts. */
   static ledgerDigest = ledgerDigest;
 };
+function isRealDirectory(p) {
+  try {
+    const st = fs18.lstatSync(p);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+function isReminderRecordFor(value, filePath, sessionId) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value;
+  const seen = r.presentations;
+  return r.version === 1 && r.filePath === filePath && !!seen && typeof seen === "object" && !Array.isArray(seen) && Object.prototype.hasOwnProperty.call(seen, sessionId);
+}
 
 // src/http/routes.ts
 import fs27 from "node:fs";
-import path31 from "node:path";
+import path32 from "node:path";
 
 // src/store/context-bank.ts
 import fs19 from "node:fs";
-import path18 from "node:path";
+import path19 from "node:path";
 var RUNG_QUALITY = {
   "debrief-summary": "rich",
   "changeset-summary": "medium",
@@ -33603,7 +33696,7 @@ function scanProject(entry, opts) {
     waitingOnAgentCount: 0
   };
   if (entry.stale) return project;
-  const sessionsDir = path18.join(entry.projectRoot, ".deeppairing", "sessions");
+  const sessionsDir = path19.join(entry.projectRoot, ".deeppairing", "sessions");
   let dirNames;
   try {
     if (!fs19.existsSync(sessionsDir)) return project;
@@ -33647,9 +33740,9 @@ function groupBySession(decisions) {
 }
 function scanSession(input) {
   const { sessionId, sessionsDir, project, now, staleAfterDays } = input;
-  const dir = path18.join(sessionsDir, sessionId);
-  const artFile = path18.join(dir, "artifacts.json");
-  const commentsFile = path18.join(dir, "comments.json");
+  const dir = path19.join(sessionsDir, sessionId);
+  const artFile = path19.join(dir, "artifacts.json");
+  const commentsFile = path19.join(dir, "comments.json");
   let artifacts = [];
   let degraded = false;
   let degradedReason;
@@ -33687,7 +33780,7 @@ function scanSession(input) {
   } catch {
     unansweredQuestionCount = 0;
   }
-  const lastActivity = deriveLastActivity(artifacts, [artFile, commentsFile, path18.join(dir, "decisions.json")]);
+  const lastActivity = deriveLastActivity(artifacts, [artFile, commentsFile, path19.join(dir, "decisions.json")]);
   const { oneLiner, rung, quality } = deriveOneLiner(artifacts, open);
   const needsYou = open.length + draftReviewCount;
   const session = {
@@ -33799,7 +33892,7 @@ function clearContextBankCache() {
 function summarizeProject(projectRoot2, opts = {}) {
   try {
     const summary = scanProject(
-      { projectRoot: projectRoot2, name: path18.basename(projectRoot2), lastSeen: (/* @__PURE__ */ new Date(0)).toISOString(), stale: false },
+      { projectRoot: projectRoot2, name: path19.basename(projectRoot2), lastSeen: (/* @__PURE__ */ new Date(0)).toISOString(), stale: false },
       { now: opts.now ?? /* @__PURE__ */ new Date(), staleAfterDays: DEFAULT_STALE_AFTER_DAYS }
     );
     return { lastActivity: summary.lastActivity, openDecisionCount: summary.openDecisionCount };
@@ -33810,12 +33903,12 @@ function summarizeProject(projectRoot2, opts = {}) {
 
 // src/store/feature-overrides.ts
 import fs20 from "node:fs";
-import path19 from "node:path";
+import path20 from "node:path";
 var VERSION4 = 1;
 var loggedUnknownVersion = false;
 var TITLE_MAX = 120;
 function overridesPath(projectRoot2) {
-  return path19.join(projectRoot2, ".deeppairing", "feature-overrides.json");
+  return path20.join(projectRoot2, ".deeppairing", "feature-overrides.json");
 }
 function emptyOverrides() {
   return { version: VERSION4, groupTitles: {}, artifactAssignments: {} };
@@ -33861,7 +33954,7 @@ function readFeatureOverrides(projectRoot2) {
 }
 function writeFeatureOverridesFile(projectRoot2, data) {
   const file2 = overridesPath(projectRoot2);
-  fs20.mkdirSync(path19.dirname(file2), { recursive: true });
+  fs20.mkdirSync(path20.dirname(file2), { recursive: true });
   writeJsonAtomic(file2, data);
 }
 function setFeatureGroupTitle(projectRoot2, groupKey, title) {
@@ -34281,7 +34374,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path39 = sanitizePath(file2.path, projectRoot2);
+  const path40 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc2(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -34298,7 +34391,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc2(path39)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc2(path40)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -34409,9 +34502,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path39 = sanitizePath(e.filePath, projectRoot2);
+    const path40 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path39 ? `<p class="anchor"><code>${esc2(path39 + range)}</code></p>` : "";
+    let anchor = path40 ? `<p class="anchor"><code>${esc2(path40 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -34568,9 +34661,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path39 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path40 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc2(path39)}</code><span class="chip chip--${esc2(content.changeType)}">${esc2(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc2(path40)}</code><span class="chip chip--${esc2(content.changeType)}">${esc2(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -35267,7 +35360,7 @@ import { createHash as createHash4 } from "node:crypto";
 
 // src/skeleton-scope.ts
 import fs21 from "node:fs";
-import path20 from "node:path";
+import path21 from "node:path";
 var SKEL_TODO = "SKEL_TODO";
 var SKELETON_SCOPE_DIR = "skeleton-scopes";
 var SKELETON_SCOPE_MAX_AGE_MS = 8 * 60 * 60 * 1e3;
@@ -35344,7 +35437,7 @@ function scanFile(root, abs, fences, errors) {
     return;
   }
   if (!text.includes("SKEL[")) return;
-  const rel = path20.relative(root, abs).split(path20.sep).join("/");
+  const rel = path21.relative(root, abs).split(path21.sep).join("/");
   try {
     fences.push(...scanSkeletonText(text, rel));
   } catch (err) {
@@ -35356,7 +35449,7 @@ function scanSkeletonFences(root, opts = {}) {
   const errors = [];
   if (opts.files && opts.files.length > 0) {
     for (const f of new Set(opts.files)) {
-      const abs = path20.resolve(root, f);
+      const abs = path21.resolve(root, f);
       if (within(root, abs)) scanFile(root, abs, fences, errors);
     }
     return { fences, errors, truncated: false };
@@ -35376,7 +35469,7 @@ function scanSkeletonFences(root, opts = {}) {
         truncated = true;
         return;
       }
-      const abs = path20.join(dir, e.name);
+      const abs = path21.join(dir, e.name);
       if (e.isDirectory()) {
         if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) walk(abs);
         continue;
@@ -35404,7 +35497,7 @@ function planDeclaredFiles(content) {
   return [...new Set(out)];
 }
 function skeletonScopeDir(projectRoot2) {
-  return path20.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
+  return path21.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
 }
 function scopeFileName(artifactId) {
   return /^[A-Za-z0-9_-]{1,80}$/.test(artifactId) ? `${artifactId}.json` : null;
@@ -35437,7 +35530,7 @@ function readSkeletonScopes(projectRoot2, now = Date.now()) {
   const out = [];
   for (const n of names) {
     try {
-      const scope = parseScope(JSON.parse(fs21.readFileSync(path20.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
+      const scope = parseScope(JSON.parse(fs21.readFileSync(path21.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
       if (scope) out.push(scope);
     } catch {
     }
@@ -35447,13 +35540,13 @@ function readSkeletonScopes(projectRoot2, now = Date.now()) {
 function writeSkeletonScope(projectRoot2, scope) {
   const name = scopeFileName(scope.artifactId);
   if (!name) return;
-  const file2 = path20.join(skeletonScopeDir(projectRoot2), name);
+  const file2 = path21.join(skeletonScopeDir(projectRoot2), name);
   try {
     if (scope.activeSkelIds.length === 0 && !scope.reshape) {
       fs21.rmSync(file2, { force: true });
       return;
     }
-    fs21.mkdirSync(path20.dirname(file2), { recursive: true });
+    fs21.mkdirSync(path21.dirname(file2), { recursive: true });
     const tmp = `${file2}.tmp.${process.pid}.${Date.now()}`;
     fs21.writeFileSync(tmp, JSON.stringify(scope, null, 2));
     fs21.renameSync(tmp, file2);
@@ -35473,14 +35566,14 @@ function readSkeletonScopeFile(projectRoot2, artifactId, now = Date.now()) {
   const name = scopeFileName(artifactId);
   if (!name) return null;
   try {
-    return parseScope(JSON.parse(fs21.readFileSync(path20.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
+    return parseScope(JSON.parse(fs21.readFileSync(path21.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
   } catch {
     return null;
   }
 }
 function within(dir, abs) {
-  const rel = path20.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path20.isAbsolute(rel);
+  const rel = path21.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path21.isAbsolute(rel);
 }
 
 // src/mcp/skeleton-drift.ts
@@ -36572,7 +36665,7 @@ function formatLearnings(state) {
 }
 
 // src/mcp/skeleton-snapshot.ts
-import path22 from "node:path";
+import path23 from "node:path";
 
 // src/mcp/skeleton-line.ts
 var skeletonVisualId = (relPath) => `${SKELETON_VISUAL_PREFIX}${relPath}`;
@@ -36605,7 +36698,7 @@ function stripForgedSkeleton(content) {
 
 // src/mcp/skeleton-read.ts
 import fs22 from "node:fs";
-import path21 from "node:path";
+import path22 from "node:path";
 var SKELETON_SNAPSHOT_LIMITS = {
   maxFiles: 12,
   maxFileBytes: 48 * 1024,
@@ -36616,15 +36709,15 @@ var MAX_RENAME_FILE_BYTES = 256 * 1024;
 var MAX_RENAME_TOTAL_BYTES = 2 * 1024 * 1024;
 var MAX_RENAME_ENTRIES = 200;
 function within2(dir, abs) {
-  const rel = path21.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path21.isAbsolute(rel);
+  const rel = path22.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path22.isAbsolute(rel);
 }
 function normalizeSkeletonPath(root, raw2) {
   if (typeof raw2 !== "string" || !raw2.trim() || raw2.includes("\0")) return null;
   const spelled = raw2.trim().replace(/\\/g, "/");
-  const abs = path21.resolve(root, spelled);
-  if (!within2(root, abs) || abs === path21.resolve(root)) return null;
-  return path21.relative(root, abs).split(path21.sep).join("/");
+  const abs = path22.resolve(root, spelled);
+  if (!within2(root, abs) || abs === path22.resolve(root)) return null;
+  return path22.relative(root, abs).split(path22.sep).join("/");
 }
 function isDeniedSegment(segment) {
   const s = segment.toLowerCase();
@@ -36647,12 +36740,12 @@ function readConfined(root, rel, limits) {
     return { ok: false, reason: "the project root is unreadable" };
   }
   try {
-    realAbs = fs22.realpathSync(path21.resolve(root, rel));
+    realAbs = fs22.realpathSync(path22.resolve(root, rel));
   } catch {
     return { ok: false, reason: "not on disk" };
   }
   if (!within2(realRoot, realAbs)) return { ok: false, reason: "it resolves outside the project (symlink)" };
-  if (isDeniedPath(path21.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
+  if (isDeniedPath(path22.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
   let fd;
   try {
     fd = fs22.openSync(realAbs, fs22.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
@@ -36693,7 +36786,7 @@ function checkSkeletonExteriorDrift(content, opts = {}) {
   try {
     const visuals = (Array.isArray(content?.visuals) ? content.visuals : []).filter((v2) => v2 && typeof v2 === "object" && v2.kind === "annotated_code" && isSkeletonApprovedVisualId2(v2.id) && v2.skeleton);
     if (visuals.length === 0) return empty;
-    const root = path21.resolve(opts.root ?? (() => {
+    const root = path22.resolve(opts.root ?? (() => {
       const r = resolveProjectRoot();
       return r.worktree?.workspaceRoot ?? r.projectRoot;
     })());
@@ -36719,10 +36812,10 @@ function checkSkeletonExteriorDrift(content, opts = {}) {
         const fences0 = visuals.find((v2) => (v2.filePath ?? v2.id.slice(SKELETON_VISUAL_PREFIX2.length)) === from)?.skeleton?.fences ?? [];
         if (fences0.length === 0) continue;
         const want = new Map(fences0.map((f) => [f.id, f.title]));
-        const dir = path21.posix.dirname(from);
+        const dir = path22.posix.dirname(from);
         let names;
         try {
-          names = fs22.readdirSync(path21.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
+          names = fs22.readdirSync(path22.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
         } catch {
           continue;
         }
@@ -36732,7 +36825,7 @@ function checkSkeletonExteriorDrift(content, opts = {}) {
           if (known.has(rel)) continue;
           let size;
           try {
-            const st = fs22.statSync(path21.resolve(root, rel));
+            const st = fs22.statSync(path22.resolve(root, rel));
             if (!st.isFile()) continue;
             size = st.size;
           } catch {
@@ -36801,7 +36894,7 @@ function buildSkeletonSnapshot(args) {
   const steps = Array.isArray(args.steps) ? args.steps : [];
   const skelIds = [...new Set(steps.map((s) => s?.skelId).filter((id) => typeof id === "string" && id.length > 0))];
   if (skelIds.length === 0) return { visuals: [], note: "" };
-  const root = path22.resolve(args.root);
+  const root = path23.resolve(args.root);
   const agentVisuals = Array.isArray(args.visuals) ? args.visuals : [];
   const scan = scanSkeletonFences(root, {
     files: planDeclaredFiles({
@@ -37019,9 +37112,9 @@ function skeletonDriftForExport(artifacts, roots) {
 }
 
 // src/export/html-export.ts
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 import fs23 from "node:fs";
-import path23 from "node:path";
+import path24 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
 async function gatherPreflightTraces(store, artifacts) {
   if (!store?.getPreflightTrace) return [];
@@ -37040,7 +37133,7 @@ async function gatherPreflightTraces(store, artifacts) {
 function readGuardrailFires(projectRoot2) {
   if (!projectRoot2) return [];
   try {
-    const p = path23.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const p = path24.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const parsed = JSON.parse(fs23.readFileSync(p, "utf-8"));
     const fires = Array.isArray(parsed?.fires) ? parsed.fires : [];
     const out = [];
@@ -37114,11 +37207,11 @@ async function assembleSessionHtml(state, options = {}) {
     ...renderOptions,
     secretLabels,
     secretCount,
-    projectName: renderOptions.projectName ?? (projectRoot2 ? path23.basename(projectRoot2) : void 0)
+    projectName: renderOptions.projectName ?? (projectRoot2 ? path24.basename(projectRoot2) : void 0)
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const token = crypto5.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
+  const token = crypto6.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
   const day = generatedAt.slice(0, 10);
   return `deeppairing-session-${day}-${token}.html`;
 }
@@ -39505,10 +39598,10 @@ function isStandaloneSessionForProject(id, projectRoot2) {
 
 // src/daemon/standalone-closeout.ts
 import fs26 from "node:fs";
-import path30 from "node:path";
+import path31 from "node:path";
 
 // src/daemon/standalone-options.ts
-import path25 from "node:path";
+import path26 from "node:path";
 
 // src/mcp/tool-helpers.ts
 import { createHash as createHash6 } from "node:crypto";
@@ -39711,7 +39804,7 @@ function formatStyleWarnings(type, content) {
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path39, v: v2 }) => `- ${path39}: ${v2.message}`);
+  const lines = shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`);
   return styleBlock(result2.score, lines, rest);
 }
 function formatProseStyleWarnings(label, text, mode = "strict") {
@@ -39725,7 +39818,7 @@ function formatProseStyleWarnings(label, text, mode = "strict") {
   const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  return styleBlock(result2.score, shown.map(({ path: path39, v: v2 }) => `- ${path39}: ${v2.message}`), rest);
+  return styleBlock(result2.score, shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -39869,9 +39962,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path39) {
+function receivedSize(input, path40) {
   let cur = input;
-  for (const seg of path39) {
+  for (const seg of path40) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -39894,8 +39987,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path39) {
-  return path39.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path40) {
+  return path40.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw2 = err.issues;
@@ -39921,9 +40014,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path39 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path40 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path39}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path40}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -40944,7 +41037,7 @@ async function handlePresentOptions(ctx, args, standalone) {
 
 // src/daemon/standalone-receipts.ts
 import fs24 from "node:fs";
-import path24 from "node:path";
+import path25 from "node:path";
 var receiptDigestSchema = external_exports.string().regex(/^[a-f0-9]{64}$/);
 function readJsonFile(file2) {
   try {
@@ -40971,7 +41064,7 @@ function readRegularJsonFile(file2) {
   }
 }
 function readSessionRecord(dir, file2, key2, id) {
-  const raw2 = readJsonFile(path24.join(dir, file2));
+  const raw2 = readJsonFile(path25.join(dir, file2));
   if (raw2 === void 0) return void 0;
   const rows = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(raw2).filter((row) => row[key2] === id);
   if (rows.length > 1) throw new Error("Standalone review history has conflicting records.");
@@ -41000,11 +41093,11 @@ var receiptSchema = external_exports.object({
   committed: external_exports.literal(true).optional()
 }).strict();
 function optionsIdentity(projectRoot2, sessionId, operationId) {
-  const dir = path25.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const dir = path26.join(projectRoot2, ".deeppairing", "sessions", sessionId);
   const key2 = standaloneOperationKey(projectRoot2, sessionId, "present_options", operationId);
   return {
     dir,
-    receiptPath: path25.join(dir, `present-options-${operationId}.json`),
+    receiptPath: path26.join(dir, `present-options-${operationId}.json`),
     artifactId: `art_${key2}`,
     decisionId: `dec_${key2}`
   };
@@ -41041,7 +41134,7 @@ function optionsOperation(projectRoot2, store, operationId, broadcast) {
   const sessionId = store.getSessionId();
   const { dir, receiptPath: receiptPath2, artifactId, decisionId } = optionsIdentity(projectRoot2, sessionId, operationId);
   const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path25.join(dir, ".standalone-options.lock"), run);
+  const lock = (run) => withFileLock(path26.join(dir, ".standalone-options.lock"), run);
   const readReceipt = () => receiptSchema.parse(readJsonFile(receiptPath2));
   function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
     const diskArtifact = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
@@ -41165,11 +41258,11 @@ async function presentStandaloneOptions(projectRoot2, store, operationId, args, 
 }
 
 // src/daemon/standalone-page.ts
-import path27 from "node:path";
+import path28 from "node:path";
 
 // src/mcp/tools/present-page.ts
 import fs25 from "node:fs";
-import path26 from "node:path";
+import path27 from "node:path";
 
 // src/mcp/page-lint.ts
 var PAGE_LINT_LONG_PAGE_BYTES = 16 * 1024;
@@ -41575,8 +41668,8 @@ function refuse(message) {
   };
 }
 function isWithin(root, target) {
-  const rel = path26.relative(root, target);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path26.sep}`) && !path26.isAbsolute(rel);
+  const rel = path27.relative(root, target);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path27.sep}`) && !path27.isAbsolute(rel);
 }
 function nativeRealpath(p) {
   try {
@@ -41590,7 +41683,7 @@ function nativeRealpath(p) {
   }
 }
 function isInDaemonDir(root, target) {
-  const first = path26.relative(root, target).split(path26.sep)[0] ?? "";
+  const first = path27.relative(root, target).split(path27.sep)[0] ?? "";
   return first.toLowerCase() === ".deeppairing";
 }
 function readPageSource(projectRoot2, requested) {
@@ -41601,7 +41694,7 @@ function readPageSource(projectRoot2, requested) {
   } catch {
     return refuse("the project root could not be resolved, so `path` cannot be checked. Pass the page inline as `html`.");
   }
-  const lexical = path26.resolve(projectRoot2, requested);
+  const lexical = path27.resolve(projectRoot2, requested);
   if (!isWithin(projectRoot2, lexical) && !isWithin(rootReal, lexical)) {
     return refuse(`\`path\` "${requested}" is outside the project root. Write the page inside the project, or pass it inline as \`html\`.`);
   }
@@ -41659,7 +41752,7 @@ function readPageSource(projectRoot2, requested) {
     }
   }
   if (!html.trim()) return refuse(`the file at \`path\` "${requested}" is empty.`);
-  const sourcePath = path26.relative(rootReal, real).split(path26.sep).join("/");
+  const sourcePath = path27.relative(rootReal, real).split(path27.sep).join("/");
   return { ok: true, html, sourcePath };
 }
 async function presentPage(ctx, args, opts = {}) {
@@ -41749,7 +41842,7 @@ var receiptSchema2 = external_exports.object({
   committed: external_exports.literal(true).optional()
 }).strict();
 function isClientRelativePath(p) {
-  return !path27.isAbsolute(p) && !path27.win32.isAbsolute(p) && !/^[\\/]/.test(p) && !p.includes("\0");
+  return !path28.isAbsolute(p) && !path28.win32.isAbsolute(p) && !/^[\\/]/.test(p) && !p.includes("\0");
 }
 function contentDigest(content) {
   const { title: _title, ...payload } = PageContentSchema.parse(content);
@@ -41764,10 +41857,10 @@ function inputRefusal(message) {
   };
 }
 function pageIdentity(projectRoot2, sessionId, operationId) {
-  const dir = path27.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const dir = path28.join(projectRoot2, ".deeppairing", "sessions", sessionId);
   return {
     dir,
-    receiptPath: path27.join(dir, `present-page-${operationId}.json`),
+    receiptPath: path28.join(dir, `present-page-${operationId}.json`),
     artifactId: `art_${standaloneOperationKey(projectRoot2, sessionId, "present_page", operationId)}`
   };
 }
@@ -41813,7 +41906,7 @@ function pageOperation(projectRoot2, store, operationId) {
   const sessionId = store.getSessionId();
   const { dir, receiptPath: receiptPath2, artifactId } = pageIdentity(projectRoot2, sessionId, operationId);
   const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path27.join(dir, ".standalone-page.lock"), run);
+  const lock = (run) => withFileLock(path28.join(dir, ".standalone-page.lock"), run);
   const readReceipt = () => receiptSchema2.parse(readJsonFile(receiptPath2));
   function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
     const disk = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
@@ -41914,7 +42007,7 @@ async function presentStandalonePage(projectRoot2, store, operationId, input, po
 }
 
 // src/daemon/standalone-revise-page.ts
-import path28 from "node:path";
+import path29 from "node:path";
 
 // src/mcp/skeleton-reshape.ts
 function writeReshapeScope(args) {
@@ -42315,8 +42408,8 @@ function revisionReply(child, parentId, artifacts, receipt, replayed) {
   };
 }
 function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, input, readSnapshot) {
-  const dir = path28.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const raw2 = readRegularJsonFile(path28.join(dir, `revise-page-${operationId}.json`));
+  const dir = path29.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const raw2 = readRegularJsonFile(path29.join(dir, `revise-page-${operationId}.json`));
   if (raw2 === void 0) return null;
   const receipt = receiptSchema3.parse(raw2);
   if (!receipt.committed) return null;
@@ -42353,13 +42446,13 @@ function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, inp
 }
 function revisionOperation(projectRoot2, store, operationId, broadcast) {
   const sessionId = store.getSessionId();
-  const dir = path28.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const receiptPath2 = path28.join(dir, `revise-page-${operationId}.json`);
+  const dir = path29.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const receiptPath2 = path29.join(dir, `revise-page-${operationId}.json`);
   const key2 = standaloneOperationKey(projectRoot2, sessionId, "revise_page", operationId);
   const artifactId = `art_${key2}`;
   const commentId = `cmt_${key2}`;
   const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path28.join(dir, ".standalone-revise-page.lock"), run);
+  const lock = (run) => withFileLock(path29.join(dir, ".standalone-revise-page.lock"), run);
   const read = () => receiptSchema3.parse(readJsonFile(receiptPath2));
   function target(parentId) {
     const artifacts = store.getArtifacts();
@@ -42663,7 +42756,7 @@ async function reviseStandalonePage(projectRoot2, store, operationId, input, bro
 }
 
 // src/daemon/standalone-reply.ts
-import path29 from "node:path";
+import path30 from "node:path";
 var standaloneReplyInputSchema = external_exports.object({
   artifactId: external_exports.string().trim().min(1).max(128),
   commentId: external_exports.string().trim().min(1).max(128),
@@ -42699,8 +42792,8 @@ var replyDigest = (reply) => operationDigest([
   reply.content,
   reply.createdAt
 ]);
-var directory = (root, sessionId) => path29.join(root, ".deeppairing", "sessions", sessionId);
-var receiptPath = (root, sessionId, operationId) => path29.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
+var directory = (root, sessionId) => path30.join(root, ".deeppairing", "sessions", sessionId);
+var receiptPath = (root, sessionId, operationId) => path30.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
 var replyId = (root, sessionId, operationId) => `cmt_${standaloneOperationKey(root, sessionId, "reply_comment", operationId)}`;
 var save = (file2, receipt) => writeJsonAtomic(file2, receipt, 2, { mode: 384 });
 function verify(root, sessionId, operationId, receipt, record3, commentPosition) {
@@ -42768,15 +42861,15 @@ function replyStandaloneComment(root, store, operationId, input, broadcast) {
       answerExcerpt: String(reply.content).slice(0, 120)
     });
   };
-  return withFileLock(path29.join(directory(root, sessionId), ".standalone-reply.lock"), () => {
+  return withFileLock(path30.join(directory(root, sessionId), ".standalone-reply.lock"), () => {
     const fingerprint = operationDigest(input);
     const raw2 = readRegularJsonFile(file2);
     if (raw2 !== void 0) {
       const receipt = receiptSchema4.parse(raw2);
       if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("reply input");
-      const reply = withSessionFlushLock(path29.join(directory(root, sessionId), ".flush.lock"), () => {
+      const reply = withSessionFlushLock(path30.join(directory(root, sessionId), ".flush.lock"), () => {
         const comments = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(
-          readRegularJsonFile(path29.join(directory(root, sessionId), "comments.json")) ?? []
+          readRegularJsonFile(path30.join(directory(root, sessionId), "comments.json")) ?? []
         );
         const byId = /* @__PURE__ */ new Map();
         for (const [position, comment] of comments.entries()) {
@@ -42846,7 +42939,7 @@ var StandaloneCloseoutError = class extends Error {
   code;
 };
 function readCollection(dir, file2, schema, key2, positions) {
-  const raw2 = readRegularJsonFile(path30.join(dir, file2));
+  const raw2 = readRegularJsonFile(path31.join(dir, file2));
   if (raw2 === void 0) return /* @__PURE__ */ new Map();
   if (!Array.isArray(raw2)) throw new Error("Standalone review has a malformed durable collection.");
   const rows = /* @__PURE__ */ new Map();
@@ -42886,7 +42979,7 @@ function closeoutSnapshot(dir, sessionId, store) {
     at: external_exports.string().datetime(),
     acknowledged: external_exports.boolean().optional()
   }), (row) => JSON.stringify([row.artifactId, row.visualId]));
-  const rawTraces = readRegularJsonFile(path30.join(dir, "preflight-traces.json"));
+  const rawTraces = readRegularJsonFile(path31.join(dir, "preflight-traces.json"));
   const traces = external_exports.record(external_exports.string(), PreflightTraceSchema).parse(rawTraces === void 0 ? {} : rawTraces);
   for (const [id, trace] of Object.entries(traces)) {
     if (trace.artifactId !== id) throw new Error("Standalone review has a mismatched durable preflight trace.");
@@ -42940,7 +43033,7 @@ function closeoutSnapshot(dir, sessionId, store) {
   };
 }
 function readStandaloneReplaySnapshot(projectRoot2, sessionId) {
-  return closeoutSnapshot(path30.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
+  return closeoutSnapshot(path31.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
 }
 function reconcileReceipts(projectRoot2, dir, store, checkDeadline) {
   const receipts = [];
@@ -42993,14 +43086,14 @@ var StandaloneCloseout = class {
     if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) {
       throw new Error("Review does not belong to this standalone project.");
     }
-    const dir = path30.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
+    const dir = path31.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
     if (!fs26.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error("Standalone review does not exist.");
     }
     return dir;
   }
   readMarker(dir, sessionId) {
-    const file2 = path30.join(dir, "review-ended.json");
+    const file2 = path31.join(dir, "review-ended.json");
     try {
       const stat = fs26.lstatSync(file2, { throwIfNoEntry: false });
       if (!stat) return;
@@ -43098,12 +43191,12 @@ var StandaloneCloseout = class {
       checkDeadline();
       store.forceFlush();
       checkDeadline();
-      const committed = withSessionFlushLock(path30.join(dir, ".flush.lock"), () => {
+      const committed = withSessionFlushLock(path31.join(dir, ".flush.lock"), () => {
         const existing = this.readMarker(dir, sessionId);
         if (existing) return existing;
         checkDeadline();
         const committed2 = { version: 1, sessionId, endedAt: (/* @__PURE__ */ new Date()).toISOString() };
-        writeJsonAtomic(path30.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
+        writeJsonAtomic(path31.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
         return committed2;
       });
       this.onEnded?.(sessionId, committed.endedAt);
@@ -43188,7 +43281,7 @@ var EMPTY_STATE = {
 function sessionDirExists(projectRoot2, sessionId) {
   if (!sessionId || sessionId.includes("/") || sessionId.includes("\\") || sessionId.includes("..")) return false;
   try {
-    return fs27.existsSync(path31.join(projectRoot2, ".deeppairing", "sessions", sessionId));
+    return fs27.existsSync(path32.join(projectRoot2, ".deeppairing", "sessions", sessionId));
   } catch {
     return false;
   }
@@ -43752,7 +43845,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const parsed = DecisionCloseOutBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
     const { projectRoot: targetRoot, sessionId: bodySessionId, note } = parsed.data;
-    if (targetRoot && (!projectRoot2 || path31.resolve(targetRoot) !== path31.resolve(projectRoot2))) {
+    if (targetRoot && (!projectRoot2 || path32.resolve(targetRoot) !== path32.resolve(projectRoot2))) {
       return c.json(
         {
           error: "cross_project_close_out_unsupported",
@@ -44352,9 +44445,9 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!filePath || !projectRoot2) {
       return c.json({ error: "path parameter required" }, 400);
     }
-    const resolved = path31.resolve(projectRoot2, filePath.startsWith("/") ? filePath.slice(1) : filePath);
-    const resolvedRoot = path31.resolve(projectRoot2);
-    if (!resolved.startsWith(resolvedRoot + path31.sep) && resolved !== resolvedRoot) {
+    const resolved = path32.resolve(projectRoot2, filePath.startsWith("/") ? filePath.slice(1) : filePath);
+    const resolvedRoot = path32.resolve(projectRoot2);
+    if (!resolved.startsWith(resolvedRoot + path32.sep) && resolved !== resolvedRoot) {
       return c.json({ error: "Path outside project root" }, 403);
     }
     let realResolved;
@@ -44366,7 +44459,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
       if (errorCode(err) === "ENOENT") return c.json({ error: "File not found" }, 404);
       return c.json({ error: "Cannot read file" }, 500);
     }
-    if (!realResolved.startsWith(realRoot + path31.sep) && realResolved !== realRoot) {
+    if (!realResolved.startsWith(realRoot + path32.sep) && realResolved !== realRoot) {
       return c.json({ error: "Path outside project root" }, 403);
     }
     try {
@@ -44392,7 +44485,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   });
   app.get("/api/hook-state", (c) => {
     if (!projectRoot2) return c.json({ version: 1, fires: [] });
-    const statePath = path31.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const statePath = path32.join(projectRoot2, ".deeppairing", "hooks-state.json");
     if (!fs27.existsSync(statePath)) return c.json({ version: 1, fires: [] });
     try {
       const raw2 = JSON.parse(fs27.readFileSync(statePath, "utf-8"));
@@ -44565,13 +44658,13 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const sessionTag = sanitize(body?.sessionId);
     const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
     const filename = [ts, sessionTag, decisionTag].filter(Boolean).join("_") + ".md";
-    const promptsDir = path31.join(projectRoot2, ".deeppairing", "prompts");
+    const promptsDir = path32.join(projectRoot2, ".deeppairing", "prompts");
     try {
       fs27.mkdirSync(promptsDir, { recursive: true });
-      const fullPath = path31.join(promptsDir, filename);
-      const resolved = path31.resolve(fullPath);
-      const resolvedDir = path31.resolve(promptsDir);
-      if (!resolved.startsWith(resolvedDir + path31.sep)) {
+      const fullPath = path32.join(promptsDir, filename);
+      const resolved = path32.resolve(fullPath);
+      const resolvedDir = path32.resolve(promptsDir);
+      if (!resolved.startsWith(resolvedDir + path32.sep)) {
         return c.json({ error: "invalid path" }, 400);
       }
       try {
@@ -44581,12 +44674,12 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
         if (errorCode(err) !== "ENOENT") throw err;
       }
       const realDir = fs27.realpathSync(resolvedDir);
-      const realRoot = fs27.realpathSync(path31.resolve(projectRoot2));
-      if (!realDir.startsWith(realRoot + path31.sep) && realDir !== realRoot) {
+      const realRoot = fs27.realpathSync(path32.resolve(projectRoot2));
+      if (!realDir.startsWith(realRoot + path32.sep) && realDir !== realRoot) {
         return c.json({ error: "invalid path" }, 400);
       }
       fs27.writeFileSync(resolved, content, "utf-8");
-      const relPath = path31.relative(projectRoot2, resolved);
+      const relPath = path32.relative(projectRoot2, resolved);
       return c.json({ status: "saved", path: resolved, relPath });
     } catch (err) {
       return c.json({ error: errorMessage(err, "Save failed") }, 500);
@@ -44613,7 +44706,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
 
 // src/http/static-ui.ts
 import fs28 from "node:fs";
-import path32 from "node:path";
+import path33 from "node:path";
 var MIME_TYPES = {
   html: "text/html",
   js: "application/javascript",
@@ -44672,10 +44765,10 @@ function mountStaticUi(app, opts) {
   app.get("/*", async (c, next) => {
     if (c.req.path.startsWith("/api/")) return next();
     const filePath = c.req.path === "/" ? "/index.html" : c.req.path;
-    const fullPath = path32.join(webDistPath, filePath);
-    const resolvedPath = path32.resolve(fullPath);
-    const resolvedBase = path32.resolve(webDistPath);
-    if (!resolvedPath.startsWith(resolvedBase + path32.sep) && resolvedPath !== resolvedBase) {
+    const fullPath = path33.join(webDistPath, filePath);
+    const resolvedPath = path33.resolve(fullPath);
+    const resolvedBase = path33.resolve(webDistPath);
+    if (!resolvedPath.startsWith(resolvedBase + path33.sep) && resolvedPath !== resolvedBase) {
       return c.notFound();
     }
     if (filePath === MERMAID_RENDERER_DOC) {
@@ -44691,7 +44784,7 @@ function mountStaticUi(app, opts) {
       });
     }
     if (fs28.existsSync(fullPath)) {
-      const ext = path32.extname(filePath).slice(1);
+      const ext = path33.extname(filePath).slice(1);
       if (ext === "html") return serveInjectedIndex(fullPath);
       const content = fs28.readFileSync(fullPath);
       const headers = { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" };
@@ -44701,7 +44794,7 @@ function mountStaticUi(app, opts) {
       }
       return new Response(content, { headers });
     }
-    const indexPath = path32.join(webDistPath, "index.html");
+    const indexPath = path33.join(webDistPath, "index.html");
     if (fs28.existsSync(indexPath)) {
       return serveInjectedIndex(indexPath);
     }
@@ -44711,7 +44804,7 @@ function mountStaticUi(app, opts) {
 
 // src/daemon/routes.ts
 import fs29 from "node:fs";
-import path33 from "node:path";
+import path34 from "node:path";
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/middleware/body-limit/index.js
 var ERROR_MESSAGE = "Payload Too Large";
@@ -45416,7 +45509,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     return store;
   }
   function reviewDir(projectRoot2, sessionId) {
-    return path33.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    return path34.join(projectRoot2, ".deeppairing", "sessions", sessionId);
   }
   function verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot = projectRoot2) {
     if (expectedProjectRoot !== projectRoot2 || !isStandaloneSessionForProject(sessionId, projectRoot2)) {
@@ -45787,7 +45880,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         if (!isStandaloneSessionForProject(sessionId, daemonProjectRoot)) {
           return c.json({ error: "This standalone session does not belong to the daemon's project.", code: ERROR_CODES.project_mismatch }, 403);
         }
-        const directory2 = path33.join(daemonProjectRoot, ".deeppairing", "sessions", sessionId);
+        const directory2 = path34.join(daemonProjectRoot, ".deeppairing", "sessions", sessionId);
         if (!fs29.lstatSync(directory2, { throwIfNoEntry: false })?.isDirectory()) {
           return c.json({ error: "Standalone session does not exist in this project.", code: ERROR_CODES.session_not_registered }, 404);
         }
@@ -47000,12 +47093,12 @@ async function sendPing(url2, payload) {
 // src/daemon/token.ts
 import fs30 from "node:fs";
 import os5 from "node:os";
-import path34 from "node:path";
+import path35 from "node:path";
 function fsHonorsPosixMode(dir) {
   let probe = null;
   try {
     fs30.mkdirSync(dir, { recursive: true });
-    probe = path34.join(dir, `.dp-mode-probe-${process.pid}-${Date.now()}`);
+    probe = path35.join(dir, `.dp-mode-probe-${process.pid}-${Date.now()}`);
     const fd = fs30.openSync(probe, "w", 384);
     fs30.closeSync(fd);
     try {
@@ -47032,20 +47125,20 @@ function tokenPlacement(opts) {
 }
 function runtimeBaseDir() {
   const xdg = process.env.XDG_RUNTIME_DIR?.trim();
-  if (xdg && path34.isAbsolute(xdg)) {
+  if (xdg && path35.isAbsolute(xdg)) {
     try {
-      if (fs30.statSync(xdg).isDirectory()) return path34.join(xdg, "deeppairing");
+      if (fs30.statSync(xdg).isDirectory()) return path35.join(xdg, "deeppairing");
     } catch {
     }
   }
-  return path34.join(os5.tmpdir(), "deeppairing");
+  return path35.join(os5.tmpdir(), "deeppairing");
 }
 function tokenSidecarPath(projectRoot2) {
-  return path34.join(runtimeBaseDir(), `${projectHashOf(projectRoot2)}.json`);
+  return path35.join(runtimeBaseDir(), `${projectHashOf(projectRoot2)}.json`);
 }
 function writeTokenSidecar(projectRoot2, payload) {
   const file2 = tokenSidecarPath(projectRoot2);
-  const dir = path34.dirname(file2);
+  const dir = path35.dirname(file2);
   fs30.mkdirSync(dir, { recursive: true, mode: 448 });
   try {
     fs30.chmodSync(dir, 448);
@@ -47145,9 +47238,9 @@ function shouldAutoOpenBrowser(env) {
 }
 
 // src/daemon/lifecycle.ts
-import path35 from "node:path";
+import path36 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-var __thisDir2 = path35.dirname(fileURLToPath3(import.meta.url));
+var __thisDir2 = path36.dirname(fileURLToPath3(import.meta.url));
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
   try {
     const controller = new AbortController();
@@ -47170,8 +47263,8 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
 
 // src/daemon/page-watch.ts
 import fs31 from "node:fs";
-import path36 from "node:path";
-import crypto6 from "node:crypto";
+import path37 from "node:path";
+import crypto7 from "node:crypto";
 
 // src/page-watch-timing.ts
 var PAGE_WATCH_QUIET_MS = 2e3;
@@ -47195,7 +47288,7 @@ function defaultSleep(ms) {
   });
 }
 function sha256(s) {
-  return crypto6.createHash("sha256").update(s).digest("hex");
+  return crypto7.createHash("sha256").update(s).digest("hex");
 }
 function readerReason(text) {
   const m = /refused — ([\s\S]*?)(?: The artifact was NOT created\.)?$/.exec(text);
@@ -47407,8 +47500,8 @@ var PageWatcher = class {
   }
   start(sessionId, a) {
     const sourcePath = sourceOf(a);
-    if (!sourcePath || path36.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
-    const absPath = path36.resolve(this.rootReal, sourcePath);
+    if (!sourcePath || path37.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
+    const absPath = path37.resolve(this.rootReal, sourcePath);
     const entry = {
       sessionId,
       artifactId: a.id,
@@ -47427,8 +47520,8 @@ var PageWatcher = class {
       grace: null
     };
     this.entries.set(this.key(sessionId, a.id), entry);
-    const dir = path36.dirname(absPath);
-    const base = path36.basename(absPath);
+    const dir = path37.dirname(absPath);
+    const base = path37.basename(absPath);
     try {
       const watchFn = this.deps.watch ?? ((d, l) => fs31.watch(d, l));
       const w = watchFn(dir, (_event, filename) => {
@@ -47832,8 +47925,8 @@ function createDaemon(deps) {
   } = deps;
   const daemonProjectHash = projectHashOf(projectRoot2);
   let boundPort = 0;
-  const dpDir2 = path37.join(projectRoot2, ".deeppairing");
-  const daemonInfoFile = path37.join(dpDir2, "daemon.json");
+  const dpDir2 = path38.join(projectRoot2, ".deeppairing");
+  const daemonInfoFile = path38.join(dpDir2, "daemon.json");
   const instanceId = randomBytes5(12).toString("hex");
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
@@ -48242,7 +48335,7 @@ function createDaemon(deps) {
     return c.json({ status: "evicting", pid: process.pid });
   });
   app.get("/api/skill-status", (c) => {
-    const claudeMdPath = path37.join(projectRoot2, "CLAUDE.md");
+    const claudeMdPath = path38.join(projectRoot2, "CLAUDE.md");
     let claudeMdHasMarker = false;
     try {
       if (fs32.existsSync(claudeMdPath)) {
@@ -48282,7 +48375,7 @@ function createDaemon(deps) {
       return c.json({ error: "Demo requests must come from the companion UI." }, 403);
     }
     const MAX_DEMO_SESSIONS = 5;
-    const sessionRoot = path37.resolve(dpDir2, "sessions");
+    const sessionRoot = path38.resolve(dpDir2, "sessions");
     const diskIds = fs32.existsSync(sessionRoot) ? fs32.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
     const demoIds = [.../* @__PURE__ */ new Set([...diskIds, ...Array.from(sessions.keys()).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id))])].sort();
     while (demoIds.length >= MAX_DEMO_SESSIONS) {
@@ -48290,8 +48383,8 @@ function createDaemon(deps) {
       demoRuns.get(oldest)?.();
       demoRuns.delete(oldest);
       sessions.get(oldest)?.dispose();
-      const demoDir = path37.resolve(sessionRoot, oldest);
-      if (path37.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
+      const demoDir = path38.resolve(sessionRoot, oldest);
+      if (path38.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
       fs32.rmSync(demoDir, { recursive: true, force: true });
       sessions.delete(oldest);
       sessionMeta.delete(oldest);
@@ -48318,9 +48411,9 @@ function createDaemon(deps) {
     { epoch: revisionEpoch, counts: sessionRevisions },
     (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot2) ? standaloneCloseout.state(sessionId) : void 0
   ));
-  const __thisDir3 = path37.dirname(fileURLToPath4(import.meta.url));
-  const monorepoWebDist = path37.join(__thisDir3, "../../dist/web");
-  const webDistCandidates = [monorepoWebDist, path37.join(__thisDir3, "web")];
+  const __thisDir3 = path38.dirname(fileURLToPath4(import.meta.url));
+  const monorepoWebDist = path38.join(__thisDir3, "../../dist/web");
+  const webDistCandidates = [monorepoWebDist, path38.join(__thisDir3, "web")];
   const webDistPath = webDistCandidates.find((p) => fs32.existsSync(p)) ?? monorepoWebDist;
   mountStaticUi(app, {
     webDistPath,
@@ -48643,7 +48736,7 @@ function createDaemon(deps) {
         gateFiresSeen.delete(oldest);
       }
     };
-    const hooksStatePath = path37.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const hooksStatePath = path38.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const broadcastNewFires = () => {
       try {
         if (!fs32.existsSync(hooksStatePath)) return;
@@ -48709,10 +48802,10 @@ function createDaemon(deps) {
     } catch {
     }
     try {
-      const hooksDir = path37.dirname(hooksStatePath);
+      const hooksDir = path38.dirname(hooksStatePath);
       fs32.mkdirSync(hooksDir, { recursive: true });
       const watcher = watch(hooksDir, (_event, filename) => {
-        if (filename === "hooks-state.json" || filename === path37.basename(hooksStatePath)) {
+        if (filename === "hooks-state.json" || filename === path38.basename(hooksStatePath)) {
           broadcastNewFires();
         }
       });
@@ -48782,7 +48875,7 @@ function createDaemon(deps) {
     const pingDecision = decidePing(env);
     if (pingDecision.shouldSend) {
       pingTimer = setTimeout(() => {
-        const claudeMdPath = path37.join(projectRoot2, "CLAUDE.md");
+        const claudeMdPath = path38.join(projectRoot2, "CLAUDE.md");
         let claudeMdHasMarker = false;
         try {
           if (fs32.existsSync(claudeMdPath)) {
@@ -48887,10 +48980,10 @@ function createDaemon(deps) {
 // src/daemon/index.ts
 var MAX_PORT_ATTEMPTS = 10;
 var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(process.cwd()).projectRoot;
-var dpDir = path38.join(projectRoot, ".deeppairing");
-var logFile = path38.join(dpDir, "daemon.log");
+var dpDir = path39.join(projectRoot, ".deeppairing");
+var logFile = path39.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
-var daemonAuthToken = crypto7.randomBytes(32).toString("hex");
+var daemonAuthToken = crypto8.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
@@ -48912,7 +49005,7 @@ function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [daemon] ${msg}
 `;
   try {
-    fs33.mkdirSync(path38.dirname(logFile), { recursive: true });
+    fs33.mkdirSync(path39.dirname(logFile), { recursive: true });
     maybeRotateLog();
     fs33.appendFileSync(logFile, line);
   } catch {

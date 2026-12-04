@@ -47,6 +47,7 @@ import { PageRevisionFeedbackConflictError, provePageRevisionFeedback, type Page
 const isStanceAddedVia = (v: unknown): v is StanceAddedVia => v === "cli" || v === "mcp";
 const isStanceRequestedBy = (v: unknown): v is StanceRequestedBy => v === "user" || v === "unknown";
 import { canonicalizeWorktreePath } from "../git-worktree.js";
+import { checkpointFileKey, checkpointReceiptPath, presentationStampPath, reminderRoot } from "../hooks/checkpoint-stamps.js";
 
 export type { DecisionRecord, PlanReviewRecord };
 // Re-exported so existing `import { ProjectGuardrail } from "./file-store.js"`
@@ -861,8 +862,7 @@ export class FileStore implements IStore {
   }
 
   private codeCheckpointPath(filePath: string): string {
-    const key = crypto.createHash("sha256").update(filePath).digest("hex");
-    return path.join(this.basePath, "sessions", this.sessionId, "code-checkpoints", key + ".json");
+    return checkpointReceiptPath(this.basePath, this.sessionId, filePath);
   }
 
   private writeCodeCheckpoints(artifact: Artifact): void {
@@ -875,7 +875,70 @@ export class FileStore implements IStore {
         writeJsonAtomic(markerPath, { version: 1, at: artifact.createdAt, expiresAt,
           sessionId: this.sessionId, artifactId: artifact.id, filePath });
       } catch { /* best-effort reminder: absent receipts cause a nag */ }
+      this.writePresentationStamp(artifact, filePath);
     }
+  }
+
+  /**
+   * #788 — the presentation boundary for the checkpoint hook's once-per-file
+   * reminder. Unlike the receipt it is never consumed, so a reminder recorded
+   * before this presentation resets even if the receipt expires unclaimed. It
+   * lives beside (not inside) `code-checkpoints/`, which stays receipt-only.
+   */
+  private writePresentationStamp(artifact: Artifact, filePath: string): void {
+    const stampPath = presentationStampPath(this.basePath, this.sessionId, filePath);
+    try {
+      fs.mkdirSync(path.dirname(stampPath), { recursive: true });
+      writeJsonAtomic(stampPath, { version: 1, at: artifact.createdAt, sessionId: this.sessionId,
+        artifactId: artifact.id, filePath });
+    } catch {
+      // Fail loud: a stale stamp would let an old reminder keep the hook quiet
+      // after this review. Removing it changes what the hook saw, so it reminds.
+      try { fs.unlinkSync(stampPath); } catch { /* absent or unwritable */ }
+      // With no old stamp to remove (a first write failing), what the hook saw
+      // is unchanged, so delete the reminder records this presentation should
+      // have reset: those whose recorded lineage candidates include this
+      // session. A parent presentation still resets a child's record (the
+      // child's candidates include the parent); unrelated owners are untouched.
+      // Deleting a reminder can only cause one extra reminder, never silence.
+      this.clearCheckpointReminders(filePath);
+    }
+  }
+
+  /**
+   * #788 — best-effort, narrow cleanup after a failed presentation stamp. It
+   * never recurses, refuses symlinked/junction components under the reminder
+   * root, verifies every target resolves inside that root, and unlinks only
+   * regular files that parse as reminder records for this file whose lineage
+   * includes this session. Never throws; receipts are not touched.
+   */
+  private clearCheckpointReminders(filePath: string): void {
+    try {
+      const root = reminderRoot(this.basePath);
+      if (!isRealDirectory(root)) return; // absent, or itself a link
+      const realRoot = fs.realpathSync(root);
+      const inside = (target: string) => {
+        const rel = path.relative(realRoot, fs.realpathSync(target));
+        return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+      };
+      const key = checkpointFileKey(filePath);
+      for (const owner of fs.readdirSync(root)) {
+        try {
+          const fileDir = path.join(root, owner, key);
+          if (!isRealDirectory(path.join(root, owner)) || !isRealDirectory(fileDir) || !inside(fileDir)) continue;
+          for (const name of fs.readdirSync(fileDir)) {
+            if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+            const record = path.join(fileDir, name);
+            try {
+              if (!fs.lstatSync(record).isFile() || !inside(record)) continue;
+              const r: unknown = JSON.parse(fs.readFileSync(record, "utf8"));
+              if (!isReminderRecordFor(r, filePath, this.sessionId)) continue;
+              fs.unlinkSync(record);
+            } catch { /* best-effort: skip this record */ }
+          }
+        } catch { /* best-effort: skip this owner */ }
+      }
+    } catch { /* best-effort */ }
   }
 
   private revokeCodeCheckpoints(artifact: Artifact): void {
@@ -3921,4 +3984,25 @@ export class FileStore implements IStore {
 
   /** AA5 — project-wide preflight-trace digest; see ledger-digest.ts. */
   static ledgerDigest = ledgerDigest;
+}
+
+/** #788 — a directory that is not itself a symlink or junction. */
+function isRealDirectory(p: string): boolean {
+  try {
+    const st = fs.lstatSync(p);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** #788 — a checkpoint-hook reminder record for `filePath` whose recorded
+ *  lineage candidates (the `presentations` keys) include `sessionId`. */
+function isReminderRecordFor(value: unknown, filePath: string, sessionId: string): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as { version?: unknown; filePath?: unknown; presentations?: unknown };
+  const seen = r.presentations;
+  return r.version === 1 && r.filePath === filePath &&
+    !!seen && typeof seen === "object" && !Array.isArray(seen) &&
+    Object.prototype.hasOwnProperty.call(seen, sessionId);
 }
