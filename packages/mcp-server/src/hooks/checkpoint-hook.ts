@@ -19,12 +19,24 @@
  * Both are now imports, so the receipt READER and the receipt WRITER call the
  * same function.
  *
+ * #788 — one reminder per file until a review covers it. A reminder is an
+ * exclusively created record, under the hook's own lineage identity, named by
+ * the presentation stamps it saw across EVERY lineage candidate; concurrent
+ * hooks that saw the same set race on O_EXCL and only one reminds. A
+ * presentation in any candidate session (the event's own or the inherited
+ * parent's) changes a stamp, so the next unreviewed edit reminds again whether
+ * or not the receipt was ever claimed. A receipt claim never touches reminder
+ * state. If the store cannot write a stamp it deletes the file's reminders
+ * instead (`FileStore.writePresentationStamp`). Unreadable or unwritable
+ * reminder state means remind.
+ *
  * Non-blocking throughout: every path exits 0. A stdout message + exit 2 showed
  * Claude only an empty-stderr "blocking error" with no reason.
  */
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { checkpointReceiptPath, presentationStampPath, reminderDir } from "./checkpoint-stamps.js";
 import { deriveSessionId } from "../session-id.js";
 import { canonicalizeWorktreePath } from "../git-worktree.js";
 import { appendHookFire, hookErrorMessage, hookStatePath, resolveHookProjectRoot } from "./hook-state.js";
@@ -89,7 +101,8 @@ const NAG =
   "present_changeset at the feature boundary (or present_code_change if this is a " +
   "standalone single-file fix) so your pair can see and comment on it. Keep " +
   "batching; this reminder is not a cue to switch to per-edit present_code_change. " +
-  "(Lockfiles and generated paths are auto-skipped.)\n";
+  "(One reminder per file until a review covers it; lockfiles and generated paths " +
+  "are auto-skipped.)\n";
 
 type CheckpointEvent = {
   cwd?: unknown;
@@ -108,36 +121,134 @@ type CheckpointEvent = {
  * removed, so a rejected receipt (expired, future-dated, corrupt, mismatched)
  * is consumed rather than left to authorize a later edit.
  */
-function claimReceipt(dpDir: string, sessionId: string, absolutePath: string, now: number): boolean {
-  const key = crypto.createHash("sha256").update(absolutePath).digest("hex");
-  const markerPath = path.join(dpDir, "sessions", sessionId, "code-checkpoints", key + ".json");
+function claimReceipt(dpDir: string, sessionId: string, absolutePath: string, now: number): "covered" | "rejected" {
+  const markerPath = checkpointReceiptPath(dpDir, sessionId, absolutePath);
   const claimPath = markerPath + ".claim." + process.pid + "." + crypto.randomBytes(8).toString("hex");
+  // Throws (ENOENT) when there is nothing to claim: the caller tries the next
+  // candidate. Past this line the receipt is OURS, valid or not.
   fs.renameSync(markerPath, claimPath);
   try {
-    const m: unknown = JSON.parse(fs.readFileSync(claimPath, "utf8"));
-    if (!m || typeof m !== "object") return false;
-    const r = m as { version?: unknown; sessionId?: unknown; filePath?: unknown; artifactId?: unknown; at?: unknown; expiresAt?: unknown };
-    const at = typeof r.at === "string" ? Date.parse(r.at) : NaN;
-    // #359 (0867f45d): the store owns expiry, including longer changeset arcs.
-    const expiresAt = r.expiresAt === undefined ? at + RECEIPT_TTL_MS
-      : typeof r.expiresAt === "string" ? Date.parse(r.expiresAt) : NaN;
-    return (
-      r.version === 1 &&
-      r.sessionId === sessionId &&
-      r.filePath === absolutePath &&
-      typeof r.artifactId === "string" &&
-      r.artifactId.length > 0 &&
-      Number.isFinite(at) &&
-      Number.isFinite(expiresAt) &&
-      expiresAt >= at &&
-      now >= at && // a future-dated receipt is a clock fault, not coverage
-      now <= expiresAt
-    );
+    return receiptIsValid(fs.readFileSync(claimPath, "utf8"), sessionId, absolutePath, now) ? "covered" : "rejected";
+  } catch {
+    return "rejected"; // claimed but unreadable/corrupt: consumed, not coverage
   } finally {
     try {
       fs.unlinkSync(claimPath);
     } catch {
       /* best-effort */
+    }
+  }
+}
+
+function receiptIsValid(raw: string, sessionId: string, absolutePath: string, now: number): boolean {
+  const m: unknown = JSON.parse(raw);
+  if (!m || typeof m !== "object") return false;
+  const r = m as { version?: unknown; sessionId?: unknown; filePath?: unknown; artifactId?: unknown; at?: unknown; expiresAt?: unknown };
+  const at = typeof r.at === "string" ? Date.parse(r.at) : NaN;
+  // #359 (0867f45d): the store owns expiry, including longer changeset arcs.
+  const expiresAt = r.expiresAt === undefined ? at + RECEIPT_TTL_MS
+    : typeof r.expiresAt === "string" ? Date.parse(r.expiresAt) : NaN;
+  return (
+    r.version === 1 &&
+    r.sessionId === sessionId &&
+    r.filePath === absolutePath &&
+    typeof r.artifactId === "string" &&
+    r.artifactId.length > 0 &&
+    Number.isFinite(at) &&
+    Number.isFinite(expiresAt) &&
+    expiresAt >= at &&
+    now >= at && // a future-dated receipt is a clock fault, not coverage
+    now <= expiresAt
+  );
+}
+
+function errnoCode(err: unknown): string | undefined {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return undefined;
+}
+
+/** sessionId -> "artifactId@at" of that session's latest presentation, or null. */
+type SeenPresentations = Record<string, string | null>;
+
+/**
+ * #788 — the latest presentation of `absolutePath` in each lineage candidate.
+ * Only the candidates' own paths are read; no other session is scanned. A
+ * missing stamp (ENOENT/ENOTDIR) is "never presented"; any other failure throws so the caller
+ * reminds rather than trusting state it cannot read.
+ */
+function readPresentations(dpDir: string, candidateIds: string[], absolutePath: string): SeenPresentations {
+  const seen: SeenPresentations = {};
+  for (const sessionId of candidateIds) {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(presentationStampPath(dpDir, sessionId, absolutePath), "utf8");
+    } catch (err) {
+      // A missing stamp, or a stamp dir that isn't a directory (so no stamp can
+      // exist under it), reads as "never presented". Anything else throws.
+      const code = errnoCode(err);
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+      seen[sessionId] = null;
+      continue;
+    }
+    const s = JSON.parse(raw) as { version?: unknown; filePath?: unknown; artifactId?: unknown; at?: unknown } | null;
+    if (!s || typeof s !== "object" || s.version !== 1 || s.filePath !== absolutePath ||
+        typeof s.artifactId !== "string" || !s.artifactId || typeof s.at !== "string") {
+      throw new Error("malformed presentation stamp for " + sessionId);
+    }
+    seen[sessionId] = s.artifactId + "@" + s.at;
+  }
+  return seen;
+}
+
+/**
+ * #788 — claim the right to remind about this file for exactly this set of
+ * presentations. The record's NAME is a fingerprint of the candidate ids and
+ * their presentation tokens, and it is created with O_EXCL (`wx`): of any
+ * number of concurrent hooks that saw the same set, exactly one creates it and
+ * reminds; the rest get EEXIST and stay quiet. Comparing presentation identity
+ * rather than timestamps keeps the hook's clock and the daemon's apart.
+ *
+ * Returns true when this hook owns the reminder. Any error other than EEXIST
+ * (unwritable dir, ENOTDIR, ...) throws, and the caller reminds.
+ */
+function claimReminder(dir: string, candidateIds: string[], seen: SeenPresentations, absolutePath: string, now: number): boolean {
+  const fingerprint = crypto.createHash("sha256")
+    .update(JSON.stringify(candidateIds.map(id => [id, seen[id] ?? null]))).digest("hex");
+  const own = fingerprint + ".json";
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(dir, own), JSON.stringify({ version: 1, filePath: absolutePath,
+      remindedAt: new Date(now).toISOString(), presentations: seen }), { flag: "wx" });
+  } catch (err) {
+    if (errnoCode(err) === "EEXIST") return false;
+    throw err;
+  }
+  // Superseded records (older presentation sets) can never match again; prune
+  // them. Only other names are removed, so this cannot delete a concurrent
+  // winner for the same set. A racing hook with a different set may prune
+  // ours, which costs at most one extra reminder, never a missed one.
+  clearReminders(dir, own);
+  return true;
+}
+
+/** Best-effort removal of reminder records in `dir`, except `keep`. */
+function clearReminders(dir: string, keep?: string): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch (err) {
+    if (errnoCode(err) === "ENOENT") return;
+    throw err;
+  }
+  for (const name of names) {
+    if (name === keep) continue;
+    try {
+      fs.unlinkSync(path.join(dir, name));
+    } catch (err) {
+      if (errnoCode(err) !== "ENOENT") throw err;
     }
   }
 }
@@ -195,23 +306,46 @@ export function runCheckpointHook(stdin: string, now: number = Date.now()): neve
     }
 
     let covered = false;
-    if (filePath !== "(unknown)" && filePath.trim()) {
+    // #532 — the receipt key is canonical: an edit inside a git linked
+    // worktree keys on the same repo-relative path in the main checkout,
+    // exactly as file-store writes it (the root is the main checkout).
+    const absolutePath = filePath !== "(unknown)" && filePath.trim()
+      ? canonicalizeWorktreePath(path.resolve(projectRoot, filePath)).path : null;
+    if (absolutePath) {
       for (const sessionId of resolvedCandidateIds) {
         try {
-          // #532 — the receipt key is canonical: an edit inside a git linked
-          // worktree keys on the same repo-relative path in the main checkout,
-          // exactly as file-store writes it (the root is the main checkout).
-          covered = claimReceipt(dpDir, sessionId, canonicalizeWorktreePath(path.resolve(projectRoot, filePath)).path, now);
+          covered = claimReceipt(dpDir, sessionId, absolutePath, now) === "covered";
         } catch {
-          /* missing/corrupt receipt: try the next known lineage candidate */
+          /* no receipt here: try the next known lineage candidate */
         }
         if (covered) break; // Consume only the first valid receipt.
       }
     }
 
     if (!covered) {
+      // #788 — the reminder belongs to this hook's own identity (the first
+      // candidate), but what it saw spans every candidate, so a presentation in
+      // the inherited parent session resets a reminder the child recorded. A
+      // receipt claim deliberately touches no reminder state: the presentation
+      // stamp is the only reset signal, and the exclusive create below is the
+      // only reminder decision, so concurrent hooks cannot erase each other's
+      // reminder or both emit one.
+      // No candidate (malformed identity) or no file: nothing to key, remind.
+      let quiet = false;
+      let note = "";
+      const ownerId = resolvedCandidateIds[0];
+      if (absolutePath && ownerId) {
+        try {
+          const seen = readPresentations(dpDir, resolvedCandidateIds, absolutePath);
+          quiet = !claimReminder(reminderDir(dpDir, ownerId, absolutePath), resolvedCandidateIds, seen, absolutePath, now);
+        } catch (err) {
+          quiet = false; // fail loud: state we cannot read or write never silences
+          note = " (reminder state unavailable: " + hookErrorMessage(err) + ")";
+        }
+      }
+      if (quiet) exit(0, "quiet: already reminded about " + filePath);
       process.stderr.write(NAG.replace("{TOOL}", tool).replace("{FILE}", filePath));
-      exit(0, "nag: " + tool + " on " + filePath);
+      exit(0, "nag: " + tool + " on " + filePath + note);
     }
     exit(0, "pass: fresh checkpoint covers " + filePath);
   } catch (err) {

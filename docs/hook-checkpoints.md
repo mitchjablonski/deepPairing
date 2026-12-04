@@ -34,6 +34,33 @@ corrupt, or already
 consumed receipts produce a reminder and exit 0. Lockfiles and generated paths
 keep their existing exemptions; config files such as `.gitignore` are included.
 
+## One reminder per file (#788)
+
+The reminder fires once per file until a review covers it. Later unreviewed
+edits to the same file record `quiet: already reminded about <file>`. Each
+presentation also writes
+`.deeppairing/sessions/<session-id>/code-presentations/<path-sha256>.json`
+(artifact ID and timestamp). Unlike the receipt, this stamp is never consumed.
+The hook stores its reminders outside the sessions tree, at
+`.deeppairing/checkpoint-reminders/<first-candidate-id>/<path-sha256>/<fingerprint>.json`.
+The fingerprint covers every lineage candidate and its current presentation
+stamp. The hook creates the record exclusively (`O_EXCL`), so when several
+uncovered edits run at once for the same lineage, file, and presentations, only
+the hook that creates the record reminds. A presentation in any candidate
+session changes the fingerprint, and that includes the inherited parent's
+session. The next unreviewed edit then reminds, even when the receipt expired
+unclaimed. A receipt claim never touches reminder state; the exclusive create
+is the only reminder decision. If the store cannot write a presentation stamp,
+it removes any stale stamp. It also deletes that file's reminder records whose
+recorded lineage candidates include the presenting session, so a parent's
+presentation still resets a child's record and unrelated owners are left alone.
+That cleanup never recurses. It refuses symlinked or junction components,
+checks that each target resolves inside `checkpoint-reminders/`, and unlinks
+only regular files that parse as reminder records. Deleting is the deliberate
+direction: a deleted reminder can only cause one extra reminder, never
+silence. Unrelated sessions are never read. If the reminder state cannot be read
+or written, the hook reminds.
+
 ## Supported hook host contract
 
 Generated project hooks are supported on macOS, Linux, and Windows when Claude
