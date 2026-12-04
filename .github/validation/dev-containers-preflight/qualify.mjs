@@ -455,6 +455,11 @@ try {
     stage('product-readonly');
     productProof = sanitizeProductProof(await productExercise.exerciseProduct({win: productWindow, containerId: container, root, controller: productController}));
     observationDiagnostics = getProductObservation(productController);
+    bannerDiagnostics = sanitizeBannerDiagnostics({
+      reason: productProof.productRemoteReason ? 'remote' : 'not-observed',
+      visible: productProof.productReadOnlyBannerVisible,
+      bootstrapObserved: productProof.productRemoteBootstrapReadOnly
+    });
     if (!Object.values(productProof).every(value => value === true)) throw new Error('product-exercise-failed');
     save();
   }
