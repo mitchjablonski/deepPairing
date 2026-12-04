@@ -51,9 +51,13 @@ session changes the fingerprint, and that includes the inherited parent's
 session. The next unreviewed edit then reminds, even when the receipt expired
 unclaimed. A receipt claim never touches reminder state; the exclusive create
 is the only reminder decision. If the store cannot write a presentation stamp,
-it removes any stale stamp and deletes that file's reminder records for every
-owner under `checkpoint-reminders/*/<path-sha256>/`. That direction is
-deliberate: deleting a reminder can only cause one extra reminder, never
+it removes any stale stamp. It also deletes that file's reminder records whose
+recorded lineage candidates include the presenting session, so a parent's
+presentation still resets a child's record and unrelated owners are left alone.
+That cleanup never recurses. It refuses symlinked or junction components,
+checks that each target resolves inside `checkpoint-reminders/`, and unlinks
+only regular files that parse as reminder records. Deleting is the deliberate
+direction: a deleted reminder can only cause one extra reminder, never
 silence. Unrelated sessions are never read. If the reminder state cannot be read
 or written, the hook reminds.
 

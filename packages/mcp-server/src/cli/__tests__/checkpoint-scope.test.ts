@@ -525,6 +525,35 @@ describe("once-per-file checkpoint reminder (#788)", () => {
         expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
       });
     });
+  const reminderFiles = (session: string) => {
+    const dir = path.join(root, ".deeppairing/checkpoint-reminders", deriveSessionId(root, session).sessionId,
+      path.basename(marker(), ".json"));
+    return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  };
+  it.runIf(canDenyWrites)("a failed stamp clears only records whose lineage includes the presenting session", () => {
+    childHook().toContain("present_changeset"); // owner child, lineage [child, session-a]
+    hook("src/a.ts", "session-b").toContain("present_changeset"); // unrelated owner, lineage [session-b]
+    expect(reminderFiles("child")).toHaveLength(1);
+    expect(reminderFiles("session-b")).toHaveLength(1);
+    withReadOnlyPresentations("session-a", () => present());
+    expect(reminderFiles("child")).toHaveLength(0);
+    expect(reminderFiles("session-b")).toHaveLength(1);
+    hook("src/a.ts", "session-b").toBe("");
+    expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+  });
+  it.runIf(canDenyWrites)("a failed stamp does not follow a symlinked owner dir out of the reminder root", () => {
+    childHook().toContain("present_changeset");
+    const ownerDir = path.join(root, ".deeppairing/checkpoint-reminders", deriveSessionId(root, "child").sessionId);
+    // A recognized record for this file and lineage, reachable only through a link.
+    const outside = path.join(root, "outside-reminders");
+    fs.cpSync(ownerDir, outside, { recursive: true });
+    fs.symlinkSync(outside, path.join(root, ".deeppairing/checkpoint-reminders", "linked-owner"), "dir");
+    const outsideRecord = path.join(outside, path.basename(marker(), ".json"), reminderFiles("child")[0]!);
+    expect(fs.existsSync(outsideRecord)).toBe(true);
+    withReadOnlyPresentations("session-a", () => present());
+    expect(reminderFiles("child")).toHaveLength(0); // the real record was cleared
+    expect(fs.existsSync(outsideRecord)).toBe(true); // the linked one was not followed
+  });
   it.runIf(canDenyWrites)("split lineage: a parent presentation whose stamp write fails resets the child's reminder", () => {
     childHook().toContain("present_changeset");
     withReadOnlyPresentations("session-a", () => {

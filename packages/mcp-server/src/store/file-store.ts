@@ -896,22 +896,49 @@ export class FileStore implements IStore {
       // after this review. Removing it changes what the hook saw, so it reminds.
       try { fs.unlinkSync(stampPath); } catch { /* absent or unwritable */ }
       // With no old stamp to remove (a first write failing), what the hook saw
-      // is unchanged, so delete the file's reminder records for EVERY owner
-      // instead. Deliberately broad: the child that reminded may sit in another
-      // owner dir than this session, and deleting a reminder can only cause one
-      // extra reminder, never silence.
+      // is unchanged, so delete the reminder records this presentation should
+      // have reset: those whose recorded lineage candidates include this
+      // session. A parent presentation still resets a child's record (the
+      // child's candidates include the parent); unrelated owners are untouched.
+      // Deleting a reminder can only cause one extra reminder, never silence.
       this.clearCheckpointReminders(filePath);
     }
   }
 
+  /**
+   * #788 — best-effort, narrow cleanup after a failed presentation stamp. It
+   * never recurses, refuses symlinked/junction components under the reminder
+   * root, verifies every target resolves inside that root, and unlinks only
+   * regular files that parse as reminder records for this file whose lineage
+   * includes this session. Never throws; receipts are not touched.
+   */
   private clearCheckpointReminders(filePath: string): void {
-    const root = reminderRoot(this.basePath);
-    let owners: string[];
-    try { owners = fs.readdirSync(root); } catch { return; /* no reminders yet */ }
-    const key = checkpointFileKey(filePath);
-    for (const owner of owners) {
-      try { fs.rmSync(path.join(root, owner, key), { recursive: true, force: true }); } catch { /* best-effort */ }
-    }
+    try {
+      const root = reminderRoot(this.basePath);
+      if (!isRealDirectory(root)) return; // absent, or itself a link
+      const realRoot = fs.realpathSync(root);
+      const inside = (target: string) => {
+        const rel = path.relative(realRoot, fs.realpathSync(target));
+        return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+      };
+      const key = checkpointFileKey(filePath);
+      for (const owner of fs.readdirSync(root)) {
+        try {
+          const fileDir = path.join(root, owner, key);
+          if (!isRealDirectory(path.join(root, owner)) || !isRealDirectory(fileDir) || !inside(fileDir)) continue;
+          for (const name of fs.readdirSync(fileDir)) {
+            if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+            const record = path.join(fileDir, name);
+            try {
+              if (!fs.lstatSync(record).isFile() || !inside(record)) continue;
+              const r: unknown = JSON.parse(fs.readFileSync(record, "utf8"));
+              if (!isReminderRecordFor(r, filePath, this.sessionId)) continue;
+              fs.unlinkSync(record);
+            } catch { /* best-effort: skip this record */ }
+          }
+        } catch { /* best-effort: skip this owner */ }
+      }
+    } catch { /* best-effort */ }
   }
 
   private revokeCodeCheckpoints(artifact: Artifact): void {
@@ -3956,4 +3983,25 @@ export class FileStore implements IStore {
 
   /** AA5 — project-wide preflight-trace digest; see ledger-digest.ts. */
   static ledgerDigest = ledgerDigest;
+}
+
+/** #788 — a directory that is not itself a symlink or junction. */
+function isRealDirectory(p: string): boolean {
+  try {
+    const st = fs.lstatSync(p);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** #788 — a checkpoint-hook reminder record for `filePath` whose recorded
+ *  lineage candidates (the `presentations` keys) include `sessionId`. */
+function isReminderRecordFor(value: unknown, filePath: string, sessionId: string): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as { version?: unknown; filePath?: unknown; presentations?: unknown };
+  const seen = r.presentations;
+  return r.version === 1 && r.filePath === filePath &&
+    !!seen && typeof seen === "object" && !Array.isArray(seen) &&
+    Object.prototype.hasOwnProperty.call(seen, sessionId);
 }
