@@ -23870,7 +23870,19 @@ var StatusUpdateBodySchema = external_exports.object({
    * level still permits it and refuses (409 auto_approve_not_permitted) if not.
    * Absent = an explicit human action, never gated.
    */
-  reason: external_exports.enum(["auto_confidence"]).optional()
+  reason: external_exports.enum(["auto_confidence"]).optional(),
+  /**
+   * #686 P2d — on approve, the `updatedAt` of the artifact exactly as the tab
+   * rendered it. For a skeleton plan the server refuses (409 stale_review) when
+   * it no longer matches the stored artifact. Absent (older clients) = no check.
+   */
+  reviewedRevision: external_exports.string().max(64).optional(),
+  /**
+   * #686 P2d — on approve, the human confirmed approving a skeleton plan that
+   * still has unanswered line/step comments (the second step after a 409
+   * open_line_comments). Ignored on an auto_confidence approval.
+   */
+  acknowledgeOpenComments: external_exports.boolean().optional()
 });
 var DecisionCloseOutBodySchema = external_exports.object({
   projectRoot: external_exports.string().max(4096).optional(),
@@ -31429,6 +31441,13 @@ var ERROR_CODES = {
   parent_superseded: "parent_superseded",
   /** A review verdict raced a change to the artifact content being reviewed. */
   session_review_conflict: "session_review_conflict",
+  /** #686 P2d — a skeleton plan approve carried a reviewed revision that no
+   *  longer matches the stored plan: it changed after the tab rendered it. 409. */
+  stale_review: "stale_review",
+  /** #686 P2d — a skeleton plan approve refused because human line/step
+   *  comments on it are still open (no agent reply, not resolved). 409 with
+   *  `openCount`; resend with `acknowledgeOpenComments: true` to approve anyway. */
+  open_line_comments: "open_line_comments",
   suggestion_reply_unsupported: "suggestion_reply_unsupported",
   session_closing: "session_closing",
   session_ended: "session_ended",

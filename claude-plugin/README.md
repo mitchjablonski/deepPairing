@@ -98,6 +98,17 @@ opaque "module not found" errors.
   to you as a changeset.
 - `/deeppairing:skeleton-fill [all | step-id]` — Fill an approved skeleton plan's fences (delegates edits inside fences to the bundled `skeleton-filler` agent when available): one step
   then stop (default), one named step, or `all` in order. Skeleton changes still come back to you.
+
+  Approving a skeleton plan in the companion is refused in two cases. If the
+  plan changed after your tab rendered it (for example a progress update or a
+  live skeleton re-read), the approve is refused and the tab shows the current
+  version, so you approve what you actually read. If line or step comments you
+  left on the plan have no reply from Claude (or you replied again after
+  Claude's answer) and you haven't resolved them, the approve is refused with
+  the count; "Approve anyway" approves it regardless.
+  The confidence auto-approve never takes that second step for you. Other
+  artifact types and plans without skeleton steps are not affected.
+
 - `/deeppairing:doctor [--fix]` — Run the bundled doctor (`server/doctor.mjs`)
   to inspect daemon, hook, ledger, clock, and standalone end-marker health.
 

@@ -146,6 +146,18 @@ export const StatusUpdateBodySchema = z.object({
    * Absent = an explicit human action, never gated.
    */
   reason: z.enum(["auto_confidence"]).optional(),
+  /**
+   * #686 P2d — on approve, the `updatedAt` of the artifact exactly as the tab
+   * rendered it. For a skeleton plan the server refuses (409 stale_review) when
+   * it no longer matches the stored artifact. Absent (older clients) = no check.
+   */
+  reviewedRevision: z.string().max(64).optional(),
+  /**
+   * #686 P2d — on approve, the human confirmed approving a skeleton plan that
+   * still has unanswered line/step comments (the second step after a 409
+   * open_line_comments). Ignored on an auto_confidence approval.
+   */
+  acknowledgeOpenComments: z.boolean().optional(),
 });
 export type StatusUpdateBody = z.infer<typeof StatusUpdateBodySchema>;
 

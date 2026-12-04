@@ -471,7 +471,7 @@ async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean
   if (!ckptResult.ok) {
     console.log(`  ${yellow("!")} ${ckptResult.message}`);
   } else if (ckptResult.changed) {
-    console.log(`  ${green("✓")} ${ckptResult.message} (enforces per-edit checkpoint cadence)`);
+    console.log(`  ${green("✓")} ${ckptResult.message} (reminds you to put edits up for review)`);
   } else {
     console.log(`  ${dim("✓")} ${ckptResult.message}`);
   }
