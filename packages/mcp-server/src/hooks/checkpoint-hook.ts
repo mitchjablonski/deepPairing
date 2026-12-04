@@ -175,7 +175,7 @@ type SeenPresentations = Record<string, string | null>;
 /**
  * #788 — the latest presentation of `absolutePath` in each lineage candidate.
  * Only the candidates' own paths are read; no other session is scanned. A
- * missing stamp is "never presented"; any other failure throws so the caller
+ * missing stamp (ENOENT/ENOTDIR) is "never presented"; any other failure throws so the caller
  * reminds rather than trusting state it cannot read.
  */
 function readPresentations(dpDir: string, candidateIds: string[], absolutePath: string): SeenPresentations {
@@ -185,7 +185,10 @@ function readPresentations(dpDir: string, candidateIds: string[], absolutePath: 
     try {
       raw = fs.readFileSync(presentationStampPath(dpDir, sessionId, absolutePath), "utf8");
     } catch (err) {
-      if (errnoCode(err) !== "ENOENT") throw err;
+      // A missing stamp, or a stamp dir that isn't a directory (so no stamp can
+      // exist under it), reads as "never presented". Anything else throws.
+      const code = errnoCode(err);
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
       seen[sessionId] = null;
       continue;
     }
