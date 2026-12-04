@@ -61,16 +61,18 @@ describe("deeppairing guide (#681)", () => {
     expect(guide).not.toMatch(/until\s+you\s+address\s+them/);
     for (const field of [
       "intent", "parentCommentId", "htmlAnchor", "ruleOut", "successor.id", "omittedComments",
-      "verdict", '"revised"', '"rejected"', "reason", "reasonTruncated", "notes", "omittedNotes",
+      "verdict", '"revised"', '"rejected"', "reason", "reasonTruncated", "messageTruncated", "notes", "omittedNotes",
     ]) {
       expect(guide).toContain(field);
     }
     expect(guide).toMatch(/Take it out of the\s+page/);
     expect(guide).toContain("at most 50 items and 64 KiB");
+    expect(guide).toMatch(/The verdict and fileWatchRefused claim space\s+first/);
     expect(guide).toMatch(/omittedComments counts anchored comments that didn't fit, and\s+omittedNotes counts unanchored notes that didn't fit/);
     expect(guide).toMatch(/Returned comments\s+and notes stay whole/);
     expect(guide).toContain('If "reason" is missing, read notes for the human\'s words.');
-    expect(guide).toContain("File-watch notices are not included.");
+    expect(guide).toContain("fileWatchRefused reports it once");
+    expect(guide).toContain("Auto-recorded watch notices are not included");
     expect(guide).not.toContain("Only anchored human comments are included");
     expect(guide).not.toContain("#679");
     expect(guide).toContain("--wait-ms");
@@ -134,9 +136,7 @@ describe("deeppairing guide (#681)", () => {
     expect(watched).toMatch(/leaves the page unchanged records nothing/);
     expect(watched).toMatch(/is refused and records nothing/);
     expect(watched).toMatch(/can't\s+acknowledge comments by ID/);
-    // A gate-refused watched save is silent on read-page-feedback today.
-    expect(watched.replace(/\s+/g, " ")).toContain("A save the gate refuses writes a notice on the live version that read-page-feedback doesn't return yet");
-    expect(watched).toMatch(/check the page in\s+the companion/);
+    expect(watched.replace(/\s+/g, " ")).toContain("read-page-feedback reports fileWatchRefused once with the stored message and summary (and --wait-ms wakes for it)");
     expect(watched).not.toContain("deeppairing revise-page");
     expect(watched).not.toContain("--ack-comment-id");
     expect(inline).toContain("(presented with --file)");
