@@ -10,7 +10,7 @@ import { useReplayStore } from "../../stores/replay";
 import { useWriteLock } from "../../hooks/useWriteLock";
 import { useShallow } from "zustand/react/shallow";
 import { ArtifactStatusActions } from "./ArtifactStatusActions";
-import { ApproveRefusalNote, approveRefusalOf, type ApproveRefusal } from "./ApproveRefusalNote";
+import { ApproveRefusalNote, keyApproveRefusal, liveApproveRefusal, type KeyedApproveRefusal } from "./ApproveRefusalNote";
 import { ExecutionStrip, StepStatusMarker, NON_EXECUTABLE_STATUSES, SupersededProgressCue, RevisionRequestedProgressCue, isClosedWithSuccessor } from "./ExecutionProgress";
 import { computeLineDiff } from "../../lib/diff";
 import { useEffect, useMemo, useState } from "react";
@@ -210,7 +210,14 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
   // sat there looking untouched).
   const [approvingDeltas, setApprovingDeltas] = useState(false);
   // #686 P2d — a refused skeleton plan approve (stale view / open line comments).
-  const [deltaRefusal, setDeltaRefusal] = useState<ApproveRefusal | null>(null);
+  // #792 — keyed to the revision it answers: a live WS revision (or another
+  // artifact in this pane) retires it along with its "Approve anyway".
+  const [keyedDeltaRefusal, setDeltaRefusal] = useState<KeyedApproveRefusal | null>(null);
+  const deltaRefusal = liveApproveRefusal(keyedDeltaRefusal, artifact);
+  useEffect(() => {
+    setDeltaRefusal((k) => (k && !liveApproveRefusal(k, artifact) ? null : k));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the artifact identity/revision only
+  }, [artifact.id, artifact.updatedAt]);
   const handleApproveWithDeltas = async (acknowledgeOpenComments = false) => {
     if (offline) return; // #487 review — refused offline (the control is disabled too)
     if (approvingDeltas) return;
@@ -231,7 +238,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
         ...(acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
       });
     } catch (err) {
-      setDeltaRefusal(approveRefusalOf(err));
+      setDeltaRefusal(keyApproveRefusal(err, artifact.id, reviewedRevision));
       // store already toasted; keep the panel usable
     } finally {
       setApprovingDeltas(false);

@@ -23,6 +23,45 @@ export function approveRefusalOf(err: unknown): ApproveRefusal | null {
   return null;
 }
 
+/**
+ * #792 — a refusal answers one revision of one artifact. Keyed with the
+ * revisions it still describes: the one the human activated approval on and,
+ * for stale_review, the current revision the store swapped in from the 409.
+ * Once the rendered artifact moves past those (a live WS revision), the note
+ * and any "Approve anyway" it offers no longer apply.
+ */
+export interface KeyedApproveRefusal {
+  refusal: ApproveRefusal;
+  artifactId: string;
+  revisions: string[];
+}
+
+export function keyApproveRefusal(
+  err: unknown,
+  artifactId: string,
+  activatedRevision: string | undefined,
+): KeyedApproveRefusal | null {
+  const refusal = approveRefusalOf(err);
+  if (!refusal) return null;
+  const revisions: string[] = [];
+  if (activatedRevision) revisions.push(activatedRevision);
+  if (refusal.kind === "stale_review" && err instanceof ApiError) {
+    const current = err.details?.currentRevision ?? (err.details?.artifact as { updatedAt?: unknown } | undefined)?.updatedAt;
+    if (typeof current === "string" && current) revisions.push(current);
+  }
+  return { refusal, artifactId, revisions };
+}
+
+/** The refusal to show for the artifact as rendered now, or null once it moved on. */
+export function liveApproveRefusal(
+  keyed: KeyedApproveRefusal | null,
+  artifact: { id: string; updatedAt?: string },
+): ApproveRefusal | null {
+  if (!keyed || keyed.artifactId !== artifact.id) return null;
+  if (keyed.revisions.length > 0 && !keyed.revisions.includes(artifact.updatedAt ?? "")) return null;
+  return keyed.refusal;
+}
+
 export function ApproveRefusalNote({
   refusal,
   onApproveAnyway,
