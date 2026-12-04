@@ -757,7 +757,8 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         case "artifact_renamed":
           // #424 review — through the authoritative path, so an in-flight local
           // rename's rollback can't revert another tab's broadcast title.
-          useArtifactStore.getState().applyArtifactRename(data.artifactId, data.title);
+          // #686 P2d — with the server's new updatedAt (a skeleton plan's approve token).
+          useArtifactStore.getState().applyArtifactRename(data.artifactId, data.title, typeof data.updatedAt === "string" ? data.updatedAt : undefined);
           break;
 
         // B2 — these only reach the browser in standalone/test wiring (the

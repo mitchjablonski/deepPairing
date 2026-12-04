@@ -25,6 +25,8 @@ import { getSessionId, NO_SESSION_RESPONSE, readJsonValue } from "./route-helper
 import { composeOptionRejectReason, recordRejectedOption } from "../store/rejected-option-recorder.js";
 import { artifactProposal } from "../mcp/artifact-preflight.js";
 import { findRejectedApproachMatch } from "../mcp/preflight-validator.js";
+import { isSkeletonPlanContent } from "../export/skeleton-export-drift.js";
+import { openLineComments } from "./skeleton-approval-guard.js";
 
 /** The persistence surface required by current-session review mutations. */
 export type ReviewStore = Pick<
@@ -549,7 +551,7 @@ export function createReviewRoutes({
       log(`[status] REJECTED — body schema invalid for ${artifactId} (header.sid=${sid ?? "(none)"}, store.sid=${storeSid}): ${parsed.error.issues[0]?.message}`);
       return c.json(formatZodIssues(parsed.error), 400);
     }
-    const { status, feedback, concept: humanConcept, reason: autoReason } = parsed.data;
+    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
 
     // U0.6 diagnostic — log the routing decision so we can confirm whether
     // the UI's X-Session-Id matches the store the artifact actually lives
@@ -651,6 +653,49 @@ export function createReviewRoutes({
           },
           409,
         );
+      }
+
+      // #686 P2d — skeleton plans only: an approve must bind to the version the
+      // human reviewed, and open line/step comments block it. Reject / revise /
+      // dismiss are never gated, nor is a same-verdict re-assert.
+      if (status === "approved" && target.type === "plan" && target.status !== "approved" && isSkeletonPlanContent(target.content)) {
+        const artifactsNow = await store.getArtifacts();
+        const live = artifactsNow.find((a) => a.id === artifactId) ?? target;
+        // Binding token = the artifact's updatedAt, which every in-place
+        // mutation of a draft plan bumps (progress / live skeleton re-reads,
+        // rename, status). Absent token (older client) = no check.
+        if (reviewedRevision !== undefined && reviewedRevision !== live.updatedAt) {
+          log(`[status] REFUSED stale skeleton plan approve on ${artifactId}: reviewed=${reviewedRevision} current=${live.updatedAt}`);
+          // Refresh the tab to the current plan (a full-artifact patch, so its
+          // next approve carries the current token).
+          broadcast({ type: "artifact_content_updated", artifact: live }, sid);
+          return c.json({
+            error: ERROR_CODES.stale_review,
+            code: ERROR_CODES.stale_review,
+            currentStatus: live.status,
+            currentRevision: live.updatedAt,
+            artifact: live,
+            message: "This plan changed after you opened it. Review the current version before approving.",
+          }, 409);
+        }
+        // An auto (confidence countdown) approval can never acknowledge open
+        // comments on the human's behalf.
+        const acknowledged = acknowledgeOpenComments === true && autoReason !== "auto_confidence";
+        if (!acknowledged) {
+          const open = openLineComments(artifactId, await store.getCommentsForArtifact(artifactId), artifactsNow);
+          if (open.length > 0) {
+            log(`[status] REFUSED skeleton plan approve on ${artifactId}: ${open.length} open line comment(s)`);
+            return c.json({
+              error: ERROR_CODES.open_line_comments,
+              code: ERROR_CODES.open_line_comments,
+              openCount: open.length,
+              openCommentIds: open.map((cm) => cm.id),
+              message:
+                `You have ${open.length} line comment${open.length === 1 ? "" : "s"} on this plan that ${open.length === 1 ? "hasn't" : "haven't"} been answered or resolved. ` +
+                "Wait for a reply, resolve them, or approve anyway.",
+            }, 409);
+          }
+        }
       }
 
       // #408 review — RECORD FIRST, then commit the verdict. The rejected

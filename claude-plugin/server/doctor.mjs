@@ -16479,7 +16479,19 @@ var StatusUpdateBodySchema = external_exports.object({
    * level still permits it and refuses (409 auto_approve_not_permitted) if not.
    * Absent = an explicit human action, never gated.
    */
-  reason: external_exports.enum(["auto_confidence"]).optional()
+  reason: external_exports.enum(["auto_confidence"]).optional(),
+  /**
+   * #686 P2d — on approve, the `updatedAt` of the artifact exactly as the tab
+   * rendered it. For a skeleton plan the server refuses (409 stale_review) when
+   * it no longer matches the stored artifact. Absent (older clients) = no check.
+   */
+  reviewedRevision: external_exports.string().max(64).optional(),
+  /**
+   * #686 P2d — on approve, the human confirmed approving a skeleton plan that
+   * still has unanswered line/step comments (the second step after a 409
+   * open_line_comments). Ignored on an auto_confidence approval.
+   */
+  acknowledgeOpenComments: external_exports.boolean().optional()
 });
 var DecisionCloseOutBodySchema = external_exports.object({
   projectRoot: external_exports.string().max(4096).optional(),

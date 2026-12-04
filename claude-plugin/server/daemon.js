@@ -6117,13 +6117,13 @@ function time(args) {
   return new RegExp(`^${timeSource(args)}$`);
 }
 function datetime(args) {
-  const time4 = timeSource({ precision: args.precision });
+  const time5 = timeSource({ precision: args.precision });
   const opts = ["Z"];
   if (args.local)
     opts.push("");
   if (args.offset)
     opts.push(`([+-](?:[01]\\d|2[0-3]):[0-5]\\d)`);
-  const timeRegex = `${time4}(?:${opts.join("|")})`;
+  const timeRegex = `${time5}(?:${opts.join("|")})`;
   return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
 }
 var string = (params) => {
@@ -21475,7 +21475,19 @@ var StatusUpdateBodySchema = external_exports.object({
    * level still permits it and refuses (409 auto_approve_not_permitted) if not.
    * Absent = an explicit human action, never gated.
    */
-  reason: external_exports.enum(["auto_confidence"]).optional()
+  reason: external_exports.enum(["auto_confidence"]).optional(),
+  /**
+   * #686 P2d — on approve, the `updatedAt` of the artifact exactly as the tab
+   * rendered it. For a skeleton plan the server refuses (409 stale_review) when
+   * it no longer matches the stored artifact. Absent (older clients) = no check.
+   */
+  reviewedRevision: external_exports.string().max(64).optional(),
+  /**
+   * #686 P2d — on approve, the human confirmed approving a skeleton plan that
+   * still has unanswered line/step comments (the second step after a 409
+   * open_line_comments). Ignored on an auto_confidence approval.
+   */
+  acknowledgeOpenComments: external_exports.boolean().optional()
 });
 var DecisionCloseOutBodySchema = external_exports.object({
   projectRoot: external_exports.string().max(4096).optional(),
@@ -26672,6 +26684,13 @@ var ERROR_CODES = {
   parent_superseded: "parent_superseded",
   /** A review verdict raced a change to the artifact content being reviewed. */
   session_review_conflict: "session_review_conflict",
+  /** #686 P2d — a skeleton plan approve carried a reviewed revision that no
+   *  longer matches the stored plan: it changed after the tab rendered it. 409. */
+  stale_review: "stale_review",
+  /** #686 P2d — a skeleton plan approve refused because human line/step
+   *  comments on it are still open (no agent reply, not resolved). 409 with
+   *  `openCount`; resend with `acknowledgeOpenComments: true` to approve anyway. */
+  open_line_comments: "open_line_comments",
   suggestion_reply_unsupported: "suggestion_reply_unsupported",
   session_closing: "session_closing",
   session_ended: "session_ended",
@@ -38927,6 +38946,52 @@ function preflightArtifact(ctx, toolName, type, title, content, opts = {}) {
   }) : null;
 }
 
+// src/http/skeleton-approval-guard.ts
+function isLineOrStepTarget(target) {
+  return target.lineNumber != null || target.lineStart != null || target.stepIndex != null || !!target.skeletonAnchor;
+}
+var AGENT_RESPONDED_SUGGESTION_STATES = /* @__PURE__ */ new Set(["applied", "countered"]);
+function time4(value) {
+  if (!value) return void 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : void 0;
+}
+function openLineComments(planId, comments, artifacts) {
+  const resolution = effectiveHumanResolution(comments, artifacts);
+  const byId = new Map(comments.map((c) => [c.id, c]));
+  const replies = /* @__PURE__ */ new Map();
+  for (const c of comments) {
+    if (!c.parentCommentId) continue;
+    const list2 = replies.get(c.parentCommentId);
+    if (list2) list2.push(c);
+    else replies.set(c.parentCommentId, [c]);
+  }
+  const answered = (root) => {
+    if (root.suggestion && AGENT_RESPONDED_SUGGESTION_STATES.has(root.suggestion.state)) return true;
+    const rootAt = time4(root.createdAt) ?? 0;
+    let agentAt;
+    let humanAt;
+    if (root.answeredByCommentId) {
+      agentAt = time4(byId.get(root.answeredByCommentId)?.createdAt) ?? rootAt;
+    }
+    const seen = /* @__PURE__ */ new Set([root.id]);
+    const pending = [...replies.get(root.id) ?? []];
+    while (pending.length) {
+      const reply = pending.pop();
+      if (seen.has(reply.id) || reply.sessionId !== root.sessionId) continue;
+      seen.add(reply.id);
+      const at = time4(reply.createdAt) ?? rootAt;
+      if (reply.author === "agent") agentAt = Math.max(agentAt ?? at, at);
+      else humanAt = Math.max(humanAt ?? at, at);
+      for (const nested of replies.get(reply.id) ?? []) pending.push(nested);
+    }
+    return agentAt !== void 0 && (humanAt === void 0 || humanAt <= agentAt);
+  };
+  return comments.filter(
+    (c) => c.target.artifactId === planId && c.author === "human" && !c.parentCommentId && !c.verdictFeedback && !c.followUp && !c.ruleOut && isLineOrStepTarget(c.target) && !answered(c) && !resolution(c)
+  );
+}
+
 // src/http/review-routes.ts
 function createReviewRoutes({
   getStore,
@@ -39236,7 +39301,7 @@ function createReviewRoutes({
       log2(`[status] REJECTED \u2014 body schema invalid for ${artifactId} (header.sid=${sid ?? "(none)"}, store.sid=${storeSid}): ${parsed.error.issues[0]?.message}`);
       return c.json(formatZodIssues(parsed.error), 400);
     }
-    const { status, feedback, concept: humanConcept, reason: autoReason } = parsed.data;
+    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
     const artsBefore = await store.getArtifacts();
     const target = artsBefore.find((a) => a.id === artifactId);
     const reason = status === "approved" ? "ui_approve_button" : status === "revised" ? "ui_revise_button" : status === "obsolete" ? "ui_dismiss_obsolete" : "ui_reject_button";
@@ -39299,6 +39364,36 @@ function createReviewRoutes({
           },
           409
         );
+      }
+      if (status === "approved" && target.type === "plan" && target.status !== "approved" && isSkeletonPlanContent(target.content)) {
+        const artifactsNow = await store.getArtifacts();
+        const live = artifactsNow.find((a) => a.id === artifactId) ?? target;
+        if (reviewedRevision !== void 0 && reviewedRevision !== live.updatedAt) {
+          log2(`[status] REFUSED stale skeleton plan approve on ${artifactId}: reviewed=${reviewedRevision} current=${live.updatedAt}`);
+          broadcast({ type: "artifact_content_updated", artifact: live }, sid2);
+          return c.json({
+            error: ERROR_CODES.stale_review,
+            code: ERROR_CODES.stale_review,
+            currentStatus: live.status,
+            currentRevision: live.updatedAt,
+            artifact: live,
+            message: "This plan changed after you opened it. Review the current version before approving."
+          }, 409);
+        }
+        const acknowledged = acknowledgeOpenComments === true && autoReason !== "auto_confidence";
+        if (!acknowledged) {
+          const open = openLineComments(artifactId, await store.getCommentsForArtifact(artifactId), artifactsNow);
+          if (open.length > 0) {
+            log2(`[status] REFUSED skeleton plan approve on ${artifactId}: ${open.length} open line comment(s)`);
+            return c.json({
+              error: ERROR_CODES.open_line_comments,
+              code: ERROR_CODES.open_line_comments,
+              openCount: open.length,
+              openCommentIds: open.map((cm) => cm.id),
+              message: `You have ${open.length} line comment${open.length === 1 ? "" : "s"} on this plan that ${open.length === 1 ? "hasn't" : "haven't"} been answered or resolved. Wait for a reply, resolve them, or approve anyway.`
+            }, 409);
+          }
+        }
       }
       let rejection = null;
       if (status === "rejected") {
@@ -43812,8 +43907,9 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     }
     return withReviewWrite(c, store, sid, async (sid2) => {
       await store.renameArtifact(artifactId, title);
-      broadcast({ type: "artifact_renamed", artifactId, title }, sid2);
-      return c.json({ status: "renamed", artifactId });
+      const updatedAt = (await store.getArtifacts()).find((a) => a.id === artifactId)?.updatedAt;
+      broadcast({ type: "artifact_renamed", artifactId, title, ...updatedAt ? { updatedAt } : {} }, sid2);
+      return c.json({ status: "renamed", artifactId, ...updatedAt ? { updatedAt } : {} });
     });
   });
   app.get("/api/artifacts/:artifactId/comments", async (c) => {
@@ -45951,8 +46047,9 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const artifactId = c.req.param("artifactId");
     return withSessionWrite(c, r.store, () => {
       r.store.renameArtifact(artifactId, title);
-      broadcast(r.store.getSessionId(), { type: "artifact_renamed", artifactId, title });
-      return c.json({ status: "renamed" });
+      const updatedAt = r.store.getArtifacts().find((a) => a.id === artifactId)?.updatedAt;
+      broadcast(r.store.getSessionId(), { type: "artifact_renamed", artifactId, title, ...updatedAt ? { updatedAt } : {} });
+      return c.json({ status: "renamed", ...updatedAt ? { updatedAt } : {} });
     });
   });
   app.post("/api/internal/sessions/:sessionId/artifacts/:artifactId/retract-reason", async (c) => {
