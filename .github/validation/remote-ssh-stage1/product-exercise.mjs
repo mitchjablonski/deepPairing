@@ -11,7 +11,7 @@ const SNAPSHOT = "Stage 2 snapshot witness";
 const LIVE = "Stage 2 live witness";
 export const PRODUCT_FAILURE_CODES = Object.freeze([
   "product-prepare-failed", "product-frame-missing", "snapshot-not-rendered", "live-not-rendered",
-  "remote-banner-missing", "network-observer-incomplete", "authorization-present",
+  "remote-banner-missing", "remote-bootstrap-missing", "remote-bootstrap-mismatch", "network-observer-incomplete", "authorization-present",
   "token-exposure", "exposure-control-failed", "controller-proof-failed", "product-exercise-failed"
 ]);
 export const PRODUCT_PROOF_KEYS = Object.freeze([
@@ -42,8 +42,19 @@ function observeDocument() {
   window.addEventListener("message", event => {
     try { retain(data.messages, JSON.stringify(event.data) || ""); } catch { data.complete = false; }
   });
+  const originalRemove = Element.prototype.remove;
+  Element.prototype.remove = function(...args) {
+    // Observe only the exact auth element immediately before the unchanged
+    // native removal, including parser/same-turn detach timing.
+    try {
+      if (this.localName === "script" && this.id === "deeppairing-webview-auth" &&
+        this.parentElement?.localName === "head" && this.getAttribute("type") === "application/json")
+        retain(data.bootstrap, this.textContent || "");
+    } catch { data.complete = false; }
+    return Reflect.apply(originalRemove, this, args);
+  };
   new MutationObserver(records => {
-    for (const record of records) for (const node of record.addedNodes) {
+    for (const record of records) for (const node of [...record.addedNodes, ...record.removedNodes]) {
       if (!(node instanceof Element)) continue;
       const entries = node.matches('script#deeppairing-webview-auth') ? [node] :
         [...node.querySelectorAll('script#deeppairing-webview-auth')];
@@ -110,18 +121,26 @@ export async function prepareProduct({win, sshConfig, root}) {
     fail("product-prepare-failed");
   }
 }
-async function productFrame(win) {
+const BANNER_REASONS = new Set(["not-observed", "remote", "untrusted", "dev", "no-daemon",
+  "no-credential", "credential-rejected", "unverified", "unknown"]);
+async function productFrame(win, diagnostics) {
   const deadline = Date.now() + 60000;
   while (Date.now() < deadline) {
     for (const frame of win.frames()) {
       try {
         const banner = frame.locator('[data-testid="webview-writes-banner"]');
-        if (await banner.count()) return frame;
+        if (!(await banner.count())) continue;
+        const reason = await banner.getAttribute("data-reason");
+        diagnostics.reason = BANNER_REASONS.has(reason) ? reason : "other";
+        diagnostics.visible = await banner.isVisible();
+        if (diagnostics.visible && reason === "remote" &&
+          (await banner.textContent() || "").includes("Remote workspace: the VS Code view is read-only here."))
+          return frame;
       } catch {}
     }
     await wait(200);
   }
-  fail("product-frame-missing");
+  fail("remote-banner-missing");
 }
 async function selectAndRender(win, doc, title, code) {
   try {
@@ -186,17 +205,19 @@ function tokenScan(texts, digest, length) {
 }
 export async function exerciseProduct({win, sshConfig, root, controller}) {
   const state = PRIVATE.get(controller);
+  const progress = Object.fromEntries(PRODUCT_PROOF_KEYS.map(key => [key, false]));
+  const bannerDiagnostics = {reason: "not-observed", visible: false, bootstrapObserved: false};
   try {
     if (!state || state.win !== win || state.sshConfig !== sshConfig || state.root !== root) fail("product-exercise-failed");
-    const doc = await productFrame(win);
-    const banner = doc.locator('[data-testid="webview-writes-banner"]');
-    if (!(await banner.isVisible()) || await banner.getAttribute("data-reason") !== "remote" ||
-      !(await banner.textContent()).includes("Remote workspace: the VS Code view is read-only here."))
-      fail("remote-banner-missing");
+    const doc = await productFrame(win, bannerDiagnostics);
+    progress.productReadOnlyBannerVisible = true;
+    progress.productRemoteReason = true;
     await selectAndRender(win, doc, SNAPSHOT, "snapshot-not-rendered");
+    progress.productSnapshotRendered = true;
     const seeded = await remote(sshConfig, "seed-live");
     if (seeded.seeded !== true) fail("controller-proof-failed");
     await selectAndRender(win, doc, LIVE, "live-not-rendered");
+    progress.productLiveRendered = true;
     const secret = await remote(sshConfig, "exposure-digest");
     if (!/^[a-f0-9]{64}$/.test(secret.digest) || !Number.isInteger(secret.length) ||
       secret.length < 32 || secret.length > 256) fail("controller-proof-failed");
@@ -205,10 +226,13 @@ export async function exerciseProduct({win, sshConfig, root, controller}) {
     const canaryDigest = crypto.createHash("sha256").update(canary).digest("hex");
     await doc.evaluate(value => { window.__dpStage2ExposureCanary = value; }, canary);
     const positive = await dumpDocument(doc);
+    bannerDiagnostics.bootstrapObserved = (positive.groups.bootstrap || []).length > 0;
     const canaryResult = tokenScan(positive.groups.globals || [], canaryDigest, canary.length);
     await doc.evaluate(() => { delete window.__dpStage2ExposureCanary; });
     if (!positive.complete || !canaryResult.complete || !canaryResult.found) fail("exposure-control-failed");
+    progress.exposureCanaryDetected = true;
     const dump = await dumpDocument(doc);
+    bannerDiagnostics.bootstrapObserved = (dump.groups.bootstrap || []).length > 0;
     const remoteBootstrap = (dump.groups.bootstrap || []).some(text => {
       try {
         const value = JSON.parse(text);
@@ -216,7 +240,9 @@ export async function exerciseProduct({win, sshConfig, root, controller}) {
           !Object.prototype.hasOwnProperty.call(value, "token");
       } catch { return false; }
     });
-    if (!remoteBootstrap) fail("remote-banner-missing");
+    if (!bannerDiagnostics.bootstrapObserved) fail("remote-bootstrap-missing");
+    if (!remoteBootstrap) fail("remote-bootstrap-mismatch");
+    progress.productRemoteBootstrapReadOnly = true;
     const frameDom = [];
     for (const frame of win.frames()) {
       try {
@@ -235,7 +261,9 @@ export async function exerciseProduct({win, sshConfig, root, controller}) {
     await Promise.all([...state.tasks]);
     if (!state.captureComplete || state.network.some(row => row.authorizationPresent === null))
       fail("network-observer-incomplete");
+    progress.browserAuthCaptureComplete = true;
     if (state.network.some(row => row.productDaemon && row.authorizationPresent)) fail("authorization-present");
+    progress.browserAuthorizationAbsent = true;
     const scans = {
       dom: tokenScan([...(dump.groups.dom || []), ...(dump.groups.bootstrap || []), ...frameDom], secret.digest, secret.length),
       globals: tokenScan(dump.groups.globals || [], secret.digest, secret.length),
@@ -245,17 +273,29 @@ export async function exerciseProduct({win, sshConfig, root, controller}) {
       headers: tokenScan(state.network.flatMap(row => row.headerValues), secret.digest, secret.length)
     };
     if (!dump.complete || Object.values(scans).some(scan => !scan.complete)) fail("network-observer-incomplete");
+    progress.tokenExposureCaptureComplete = true;
+    progress.tokenAbsentFromDom = !scans.dom.found;
+    progress.tokenAbsentFromDirectGlobals = !scans.globals.found;
+    progress.tokenAbsentFromStorage = !scans.storage.found;
+    progress.tokenAbsentFromBridgeMessages = !scans.messages.found;
+    progress.tokenAbsentFromNetworkUrls = !scans.urls.found;
     if (Object.values(scans).some(scan => scan.found)) fail("token-exposure");
     // Read last, after browser/header/exposure checks: capture late remote
     // extension-host HTTP/WS traffic rather than reporting an earlier snapshot.
     const target = await remote(sshConfig, "proof");
+    progress.httpAndWsObserverControlsPassed = target.controllerControlsPassed === true;
+    progress.productWebSocketObserved = target.productWebSocketObserved === true;
+    progress.liveControllerSeedAttributed = target.liveSeedAttributed === true;
+    progress.productAuthorizationAbsent = target.productAuthorizationAbsent === true;
     if (!target.controllerControlsPassed || !target.productWebSocketObserved ||
       !target.liveSeedAttributed || !target.controllerMarkerNotSeenOnUnexpectedRoute) fail("controller-proof-failed");
     if (!target.productAuthorizationAbsent) fail("authorization-present");
     return Object.fromEntries(PRODUCT_PROOF_KEYS.map(key => [key, true]));
   } catch (error) {
-    if (PRODUCT_FAILURE_CODES.includes(error.message)) throw error;
-    fail("product-exercise-failed");
+    const failure = new Error(PRODUCT_FAILURE_CODES.includes(error.message) ? error.message : "product-exercise-failed");
+    failure.productProof = progress;
+    failure.bannerDiagnostics = bannerDiagnostics;
+    throw failure;
   }
 }
 export async function stopProduct(controller) {

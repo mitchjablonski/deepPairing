@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import {sanitizePackageStatus, packageReasons, packageMetrics} from "./package-status.mjs";
-import {productStages, productFailureReasons, sanitizeProductProof} from "./product-proof.mjs";
+import {productStages, productFailureReasons, sanitizeProductProof, sanitizeBannerDiagnostics} from "./product-proof.mjs";
 const failure = {deepPairingQualified: false, authQualified: false};
 const stages = new Set(["install-preflight", "host-prerequisites", "package-install", "target-bootstrap", "ssh-readiness",
   "xorg-preflight", "xorg-startup", "electron-dependencies", "electron-start",
@@ -28,12 +28,14 @@ let diagnostics = Object.fromEntries(metrics.map(key => [key, false]));
 let failureReason = "operation-failed";
 let stage1Passed = false;
 let productProof = sanitizeProductProof(null);
+let bannerDiagnostics = sanitizeBannerDiagnostics(null);
 const status = Number(process.argv[3]);
 let failureStage = [124, 137, 143].includes(status) ? "runner-timeout" : "install-preflight";
 try {
   const raw = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
   stage1Passed = raw.stage1Passed === true;
   productProof = sanitizeProductProof(raw.productProof);
+  bannerDiagnostics = sanitizeBannerDiagnostics(raw.bannerDiagnostics);
   packageStatus = sanitizePackageStatus(raw);
   if (processResults.has(raw.orchestratorProcessResult)) processResult = raw.orchestratorProcessResult;
   verdictMissing = raw.orchestratorVerdictMissing === true;
@@ -63,7 +65,7 @@ try {
     productCommit: "b2a1709b0777911df8b5d54116ed31b9a5e34830", productProof,
     deepPairingQualified: true, authQualified: true}));
 } catch {
-  console.log(JSON.stringify({...failure, stage1Passed, failureStage, failureReason, ...diagnostics, ...packageStatus, productProof,
+  console.log(JSON.stringify({...failure, stage1Passed, failureStage, failureReason, ...diagnostics, ...packageStatus, productProof, bannerDiagnostics,
     orchestratorProcessResult: processResult, orchestratorVerdictMissing: verdictMissing,
     nativeBrowserExitObserved: nativeExitObserved}));
   process.exitCode = 1;

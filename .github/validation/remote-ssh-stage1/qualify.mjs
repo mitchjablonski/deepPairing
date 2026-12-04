@@ -5,7 +5,7 @@ import {execFileSync} from "node:child_process";
 import {readPackageStatus} from "./package-status.mjs";
 import {copyProduct, installProduct, requestActivation, waitForProduct} from "./install-product.mjs";
 import {prepareProduct, exerciseProduct, stopProduct} from "./product-exercise.mjs";
-import {productFailureReasons, sanitizeProductProof} from "./product-proof.mjs";
+import {productFailureReasons, sanitizeProductProof, sanitizeBannerDiagnostics} from "./product-proof.mjs";
 const root = process.env.STAGE1_ROOT;
 const remoteVersion = process.env.REMOTE_SSH_VERSION;
 if (!root || remoteVersion !== "0.128.0") process.exit(1);
@@ -211,6 +211,8 @@ try {
   fs.writeFileSync(path.join(root, "failure-proof.json"), JSON.stringify({
     stage1Passed,
     failureStage: stage, failureReason: classify(error), ...status,
+    productProof: sanitizeProductProof(error?.productProof),
+    bannerDiagnostics: sanitizeBannerDiagnostics(error?.bannerDiagnostics),
     ...readPackageStatus(root),
     deepPairingQualified: false, authQualified: false
   }));
