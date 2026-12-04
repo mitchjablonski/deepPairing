@@ -51,12 +51,9 @@ class FakeAdapter implements ConnectionAdapter {
 }
 
 let activeAdapter: FakeAdapter;
+let resetAdapterFactory: (() => void) | null = null;
 
-vi.mock("../../lib/connection-adapter", () => ({
-  createAdapter: () => activeAdapter,
-}));
-
-// Import AFTER the mock so the store picks up the fake
+// Import AFTER the seam is installed so the store uses the fresh fake adapter
 let useConnectionStore: typeof import("../connection").useConnectionStore;
 let useArtifactStore: typeof import("../artifact").useArtifactStore;
 
@@ -64,6 +61,9 @@ beforeEach(async () => {
   activeAdapter = new FakeAdapter();
   // Reset module cache so each test re-imports a clean store
   vi.resetModules();
+  const { setAdapterFactoryForTests } = await import("../../lib/connection-adapter");
+  setAdapterFactoryForTests(() => activeAdapter);
+  resetAdapterFactory = () => setAdapterFactoryForTests(null);
   const connMod = await import("../connection");
   const artMod = await import("../artifact");
   useConnectionStore = connMod.useConnectionStore;
@@ -73,6 +73,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  resetAdapterFactory?.();
+  resetAdapterFactory = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

@@ -24,7 +24,7 @@ class FakeAdapter implements ConnectionAdapter {
   emit(data: any) { this.message?.(data); }
 }
 let adapter = new FakeAdapter();
-vi.mock("../../lib/connection-adapter", () => ({ createAdapter: () => adapter }));
+let resetAdapterFactory: (() => void) | null = null;
 
 const META = "deeppairing-daemon-origin";
 type VsWindow = { acquireVsCodeApi?: () => unknown };
@@ -36,6 +36,9 @@ const art = (id: string, sessionId: string) => ({
 
 async function freshStores() {
   vi.resetModules();
+  const { setAdapterFactoryForTests } = await import("../../lib/connection-adapter");
+  setAdapterFactoryForTests(() => adapter);
+  resetAdapterFactory = () => setAdapterFactoryForTests(null);
   const { useConnectionStore } = await import("../connection");
   const { useArtifactStore } = await import("../artifact");
   return { useConnectionStore, useArtifactStore };
@@ -43,6 +46,8 @@ async function freshStores() {
 
 beforeEach(() => { adapter = new FakeAdapter(); });
 afterEach(() => {
+  resetAdapterFactory?.();
+  resetAdapterFactory = null;
   delete (window as unknown as VsWindow).acquireVsCodeApi;
   document.querySelectorAll(`meta[name="${META}"]`).forEach((m) => m.remove());
   vi.unstubAllGlobals();

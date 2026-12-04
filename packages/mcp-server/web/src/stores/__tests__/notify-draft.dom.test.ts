@@ -24,7 +24,7 @@ class FakeAdapter implements ConnectionAdapter {
   emit(data: any) { this.messageHandler?.(data); }
 }
 let adapter: FakeAdapter;
-vi.mock("../../lib/connection-adapter", () => ({ createAdapter: () => adapter }));
+let resetAdapterFactory: (() => void) | null = null;
 
 const shown: { title: string; body?: string; tag?: string }[] = [];
 class FakeNotification {
@@ -49,6 +49,9 @@ beforeEach(async () => {
   adapter = new FakeAdapter();
   shown.length = 0;
   vi.resetModules();
+  const { setAdapterFactoryForTests } = await import("../../lib/connection-adapter");
+  setAdapterFactoryForTests(() => adapter);
+  resetAdapterFactory = () => setAdapterFactoryForTests(null);
   vi.stubGlobal("Notification", FakeNotification);
   vi.spyOn(document, "hasFocus").mockReturnValue(false); // the tab is in the background
   ({ useConnectionStore } = await import("../connection"));
@@ -57,6 +60,8 @@ beforeEach(async () => {
   useConnectionStore.getState().connect();
 });
 afterEach(() => {
+  resetAdapterFactory?.();
+  resetAdapterFactory = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

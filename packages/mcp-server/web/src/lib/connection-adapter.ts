@@ -560,10 +560,25 @@ export class VSCodeAdapter implements ConnectionAdapter {
   }
 }
 
+export type AdapterFactory = (url?: string, sessionId?: string) => ConnectionAdapter;
+
+let adapterFactoryForTests: AdapterFactory | null = null;
+
+/**
+ * Test-only override for `createAdapter` (#781). Never called from production
+ * code paths; tests must reset it with `setAdapterFactoryForTests(null)` in `afterEach`.
+ */
+export function setAdapterFactoryForTests(factory: AdapterFactory | null): void {
+  adapterFactoryForTests = factory;
+}
+
 /**
  * Get the appropriate adapter based on environment.
  */
 export function createAdapter(url?: string, sessionId?: string): ConnectionAdapter {
+  if (adapterFactoryForTests) {
+    return adapterFactoryForTests(url, sessionId);
+  }
   if ((window as any).acquireVsCodeApi) {
     return new VSCodeAdapter(sessionId);
   }

@@ -10,6 +10,7 @@ import { useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
 import { useConnectionGraceStore } from "../../lib/connectionGrace";
 import { useSiblingSyncStore } from "../../lib/siblingSync";
+import { setAdapterFactoryForTests, type ConnectionAdapter } from "../../lib/connection-adapter";
 
 /**
  * #464 review (CI flake, root cause) — App's bootstrap used to open a REAL
@@ -19,12 +20,10 @@ import { useSiblingSyncStore } from "../../lib/siblingSync";
  * not transport: a quiet fake adapter that never connects or drops keeps the
  * connection state exactly what each test sets.
  */
-vi.mock("../../lib/connection-adapter", () => ({
-  createAdapter: () => ({
-    connect() {}, disconnect() {}, onMessage() {}, onConnect() {}, onDisconnect() {},
-    refreshUrl() {}, onFatalMismatch() {}, onConnectionRefused() {}, retryAfterRefusal() {}, switchSession() {},
-  }),
-}));
+const noopAdapter: ConnectionAdapter & { switchSession(): void } = {
+  connect() {}, disconnect() {}, onMessage() {}, onConnect() {}, onDisconnect() {},
+  refreshUrl() {}, onFatalMismatch() {}, onConnectionRefused() {}, retryAfterRefusal() {}, switchSession() {},
+};
 
 /**
  * #457 D6 (docs/design/attention-walkthroughs.md) — "Nothing needs you" when the
@@ -47,6 +46,7 @@ const billDecision = {
 const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
 
 beforeEach(() => {
+  setAdapterFactoryForTests(() => noopAdapter);
   useArtifactStore.getState().reset();
   usePreflightBlockStore.setState({ blocks: [], lastSeenAt: null } as any);
   useReplayStore.setState({ active: false } as any);
@@ -76,6 +76,7 @@ async function bootApp() {
 }
 
 afterEach(() => {
+  setAdapterFactoryForTests(null);
   window.history.replaceState({}, "", "/");
   // Isolate every global these tests touch: the store's adapter, the shared
   // offline/sibling-sync flags, fake timers, the fetch stub.
