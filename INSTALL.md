@@ -58,10 +58,11 @@ GitHub SSH keys. The `owner/repo` shorthand can resolve to SSH and fail with
      server, the pairing-protocol skill, the 5 slash commands, and the
      plugin hooks. -->
 
-This adds the slash commands (`/deeppairing:start`, `:review`, `:stance`,
-`:reject`, `:share`, `:review-pr`, `:post-pr`, `:doctor`), the proactively-loaded `pairing-protocol` skill, and
-— as of v0.1.1 — the **PreToolUse rejection-gate + Stop checkpoint hooks
-natively** (declared in `claude-plugin/hooks/hooks.json`, active the moment the
+This adds the slash commands (`/deeppairing:start`, `:delegate`, `:review`, `:stance`,
+`:reject`, `:share`, `:review-pr`, `:post-pr`, `:skeleton`, `:skeleton-fill`,
+`:doctor`), the proactively-loaded `pairing-protocol` skill, and
+— via `claude-plugin/hooks/hooks.json` — the **PreToolUse preflight, Bash
+stance-allow, and Stop reminder hooks natively** (active the moment the
 plugin loads — no `init`, no `.mcp.json`, no session restart).
 
 ### Diagnose a marketplace install
@@ -122,8 +123,9 @@ node packages/mcp-server/dist/cli/init.js init   # run inside your project
 ```
 
 It writes `.mcp.json` (so Claude Code auto-loads deepPairing — no launch flag),
-installs all three hooks into `.claude/settings.local.json` — the PreToolUse
-**rejection-gate**, the PostToolUse **checkpoint**, and the **Stop checkpoint** —
+installs four hooks into `.claude/settings.local.json` — the PreToolUse
+**rejection-gate**, the **Bash stance-allow ask**, the PostToolUse
+**checkpoint**, and the **Stop reminder** —
 and drops the protocol preamble into `CLAUDE.md`. Installing the rejection-gate
 at `init` time (not waiting for the first daemon start) means the gate is live
 from your very first session.
@@ -140,14 +142,21 @@ Pre-1.0, no npm publish yet — invoke the built CLI by path, or `pnpm link
 ```bash
 deeppairing demo                          # fire the hero flow
 deeppairing init                          # set up in this project (interactive)
-deeppairing doctor [--fix]                # diagnose / heal install issues
+deeppairing doctor [--fix]                # diagnose / heal install + end-marker issues
+deeppairing guide [--json]                # print the standalone CLI pairing protocol
+deeppairing setup-agent --agent codex     # install marked block for codex|cursor|copilot|opencode
+deeppairing open | resume <id>            # start or reopen a standalone review session
+deeppairing present options | page ...    # present options JSON or an HTML page (watched --path or --file)
+deeppairing read-decision | read-page-feedback ...  # read verdicts / anchored feedback
+deeppairing revise-page | reply-comment ...         # revise an inline page or answer one comment
+deeppairing stance add <what> -- <why>    # record a project stance (or allow/exceptions)
 deeppairing port                          # bare daemon port to stdout (scriptable; !-friendly in Claude Code)
 deeppairing status                        # friendly daemon picture: port, URL, pid, version, running/alive
 deeppairing team init                     # scaffold .deeppairing/team.json
 deeppairing philosophy export | import f --merge | publish on|off | remove <concept>
 deeppairing post-pr-review <pr> --session-id ID  # post the explicitly reviewed session
 deeppairing review-posts <session-id>     # inspect / recover an unresolved review post
-deeppairing export <full|pr-comments|adr|replay|learnings>
+deeppairing export <full|pr-description|pr-comments|adr|replay|learnings|html> [--redact-code]
 ```
 
 `review-posts` also ships whole as a standalone operator entry in the plugin
@@ -179,10 +188,11 @@ unaffected, since its hooks ship with the plugin.
 
 ### If you run *both* `init` and the plugin
 
-The daemon detects plugin mode and skips writing the Stop/preflight hooks to
-`settings.local.json`, to avoid a double-fire. But a manual `init` in a terminal
-can't detect the plugin, so running `init` explicitly **will** double-install
-those two hooks. Clean up the redundant `settings.local.json` rows with:
+The daemon detects plugin mode and skips writing the Stop/preflight/stance-allow
+hooks to `settings.local.json`, to avoid a double-fire. But a manual `init` in
+a terminal can't detect the plugin, so running `init` explicitly **will**
+double-install those three hooks. Clean up the redundant `settings.local.json`
+rows with:
 
 ```bash
 node "/path/to/installed/claude-plugin/server/doctor.mjs" --fix

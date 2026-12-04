@@ -221,8 +221,9 @@ the agent reaches for the same thing. (The limits of the word match are in
 
 - **Not a code-review bot** (CodeRabbit, Greptile). It pairs *with* you while
   the code is being written; a PR is just a surface to share what you paired on.
-- **Not an autonomous agent.** The Autonomy dial goes Full / Light / Minimal —
-  and even Minimal stops at the architectural decisions.
+- **Not an autonomous agent.** The Autonomy dial goes Supervised / Balanced /
+  Autonomous (`supervised`, `balanced`, `autonomous`) — and even Autonomous stops
+  at the architectural decisions.
 - **Not just a memory file.** Claude Code's CLAUDE.md and auto memory are
   context the model is asked to follow, and its docs point you to a
   `PreToolUse` hook when you need a hard stop
