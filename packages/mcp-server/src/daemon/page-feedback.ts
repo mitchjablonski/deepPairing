@@ -1,11 +1,13 @@
-import { effectivePageAnchor, type Artifact, type Comment, type HtmlAnchor } from "@deeppairing/shared";
+import { effectivePageAnchor, isClosedArtifactStatus, readFileWatch, type Artifact, type Comment, type FileWatchNoticeRef, type HtmlAnchor, type PageFileWatchRefused } from "@deeppairing/shared";
 import { reanchoredFrom, type ReanchoredFrom } from "../store/comment-reanchor.js";
 import type { FileStore } from "../store/file-store.js";
 import { effectiveHumanResolution } from "../store/comment-resolution.js";
+import { formatRefusedWatchLine } from "../mcp/tools/page-watch-feedback.js";
 import { findPageSuccessor } from "./page-successor.js";
 
 export const MAX_COMMENTS = 50;
 export const MAX_RESPONSE_BYTES = 64 * 1024;
+const MAX_REFUSED_SUMMARY_TITLE_CHARS = 200;
 
 function pageMetadata({ id, version, status }: Artifact) {
   return { id, version, status };
@@ -35,11 +37,22 @@ interface PageFeedbackVerdict {
   reasonTruncated?: true;
 }
 
+export interface PageFeedbackFileWatchRefused {
+  at: string;
+  sourcePath: string;
+  cause: PageFileWatchRefused["cause"];
+  message: string;
+  messageTruncated?: true;
+  concept?: string;
+  summary: string;
+}
+
 export interface StandalonePageFeedbackRead {
   sessionId: string;
   artifact: ReturnType<typeof pageMetadata>;
   successor?: ReturnType<typeof pageMetadata>;
   verdict?: PageFeedbackVerdict;
+  fileWatchRefused?: PageFeedbackFileWatchRefused;
   notes: PageFeedbackNote[];
   omittedNotes: number;
   comments: PageFeedbackComment[];
@@ -72,13 +85,29 @@ function boundVerdictComment(store: PageFeedbackSource, artifactId: string, comm
     !comment.suggestion && !comment.ruleOut && comment.parentCommentId === null) return comment;
 }
 
+function undeliveredRefusedWatch(
+  page: Artifact,
+  successor: Artifact | undefined,
+): { ref: FileWatchNoticeRef; refused?: PageFileWatchRefused } | undefined {
+  const refused = readFileWatch(page.fileWatch).refused;
+  if (!refused || refused.delivered) return undefined;
+  const ref: FileWatchNoticeRef = { artifactId: page.id, refusedAt: refused.at, refusedDigest: refused.digest };
+  // Mirror check_feedback (P3-5a): a refusal on a closed or superseded version
+  // is consumed without reporting, because the saved version is no longer open.
+  const reportable = !isClosedArtifactStatus(page.status) && !successor;
+  return { ref, ...(reportable ? { refused } : {}) };
+}
+
 /** Passive availability uses the same unread human lane as the payload,
- * including human resolve/reopen notices and replies answering agent asks.
+ * including human resolve/reopen notices and replies answering agent asks, plus
+ * undelivered refused watched saves on open versions.
  * Agent messages and automatic status advances cannot complete this wait. */
 export function hasPageFeedback(store: PageFeedbackSource, artifactId: string): boolean {
   const sessionId = store.getSessionId();
-  const page = store.getArtifacts().find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
+  const artifacts = store.getArtifacts();
+  const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
   if (!page) return false;
+  if (undeliveredRefusedWatch(page, findPageSuccessor(page, artifacts))?.refused !== undefined) return true;
   const entry = latestPageVerdict(page);
   // Older approvals did not distinguish manual clicks from countdowns;
   // keep their status readable without treating it as human-only evidence.
@@ -94,36 +123,114 @@ function bytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value));
 }
 
+function wholeEnd(text: string, end: number): number {
+  return end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1]!) && /[\uDC00-\uDFFF]/.test(text[end] ?? "") ? end - 1 : end;
+}
+
 /** Find the longest prefix that fits after JSON escaping, keeping surrogate pairs whole. */
 function fitVerdictReason(result: StandalonePageFeedbackRead, verdict: PageFeedbackVerdict, reason: string): void {
   verdict.reason = reason;
   if (bytes(result) <= MAX_RESPONSE_BYTES) return;
   verdict.reasonTruncated = true;
-  const wholeEnd = (end: number) =>
-    end > 0 && /[\uD800-\uDBFF]/.test(reason[end - 1]!) && /[\uDC00-\uDFFF]/.test(reason[end] ?? "") ? end - 1 : end;
   let low = 0;
   let high = Math.min(reason.length, MAX_RESPONSE_BYTES);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    verdict.reason = reason.slice(0, wholeEnd(mid));
+    verdict.reason = reason.slice(0, wholeEnd(reason, mid));
     if (bytes(result) <= MAX_RESPONSE_BYTES) low = mid;
     else high = mid - 1;
   }
-  verdict.reason = reason.slice(0, wholeEnd(low));
+  verdict.reason = reason.slice(0, wholeEnd(reason, low));
   if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.reason;
 }
 
-export function readPageFeedback(
+function clipSurrogateSafe(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text;
+  if (maxUnits <= 0) return "";
+  return `${text.slice(0, wholeEnd(text, Math.max(0, maxUnits - 1)))}…`;
+}
+
+function fitSummaryFallback(result: StandalonePageFeedbackRead, refusedOut: PageFeedbackFileWatchRefused, rawSummary: string): void {
+  let low = 0;
+  let high = Math.min(rawSummary.length, MAX_RESPONSE_BYTES);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    refusedOut.summary = rawSummary.slice(0, wholeEnd(rawSummary, mid));
+    if (bytes(result) <= MAX_RESPONSE_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  refusedOut.summary = rawSummary.slice(0, wholeEnd(rawSummary, low));
+}
+
+/** Bound the serialized refusal message and summary (including long page titles) within MAX_RESPONSE_BYTES. */
+function fitRefusedNotice(
+  result: StandalonePageFeedbackRead,
+  refusedOut: PageFeedbackFileWatchRefused,
+  page: Artifact,
+  refused: PageFileWatchRefused,
+  ended: boolean,
+): void {
+  refusedOut.message = refused.message;
+  refusedOut.summary = formatRefusedWatchLine(page, refused, ended);
+  if (bytes(result) <= MAX_RESPONSE_BYTES) return;
+
+  const summaryPage = page.title.length > MAX_REFUSED_SUMMARY_TITLE_CHARS
+    ? { ...page, title: clipSurrogateSafe(page.title, MAX_REFUSED_SUMMARY_TITLE_CHARS) }
+    : page;
+  refusedOut.summary = formatRefusedWatchLine(summaryPage, refused, ended);
+  if (bytes(result) <= MAX_RESPONSE_BYTES) return;
+
+  refusedOut.messageTruncated = true;
+  const emptySummary = formatRefusedWatchLine(summaryPage, { ...refused, message: "" }, ended);
+  refusedOut.message = "";
+  refusedOut.summary = emptySummary;
+  if (bytes(result) > MAX_RESPONSE_BYTES) {
+    if (refused.message.length === 0) delete refusedOut.messageTruncated;
+    fitSummaryFallback(result, refusedOut, emptySummary);
+    if (bytes(result) > MAX_RESPONSE_BYTES) delete refusedOut.messageTruncated;
+    return;
+  }
+
+  let low = 0;
+  let high = Math.min(refused.message.length, MAX_RESPONSE_BYTES);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const prefix = refused.message.slice(0, wholeEnd(refused.message, mid));
+    refusedOut.message = prefix;
+    refusedOut.summary = formatRefusedWatchLine(summaryPage, { ...refused, message: prefix }, ended);
+    if (bytes(result) <= MAX_RESPONSE_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  const prefix = refused.message.slice(0, wholeEnd(refused.message, low));
+  refusedOut.message = prefix;
+  refusedOut.summary = formatRefusedWatchLine(summaryPage, { ...refused, message: prefix }, ended);
+  if (bytes(result) > MAX_RESPONSE_BYTES) delete refusedOut.messageTruncated;
+}
+
+export function readPageFeedbackWithNotices(
   store: PageFeedbackSource,
   artifactId: string,
   wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean },
-): StandalonePageFeedbackRead | "metadata_too_large" | undefined {
+  opts?: { ended?: boolean },
+): { result: StandalonePageFeedbackRead | "metadata_too_large" | undefined; fileWatchRef?: FileWatchNoticeRef } {
   const sessionId = store.getSessionId();
   const artifacts = store.getArtifacts();
   const page = artifacts.find((a) => a.id === artifactId && a.type === "page" && a.sessionId === sessionId);
-  if (!page) return undefined;
+  if (!page) return { result: undefined };
 
+  const ended = opts?.ended === true;
   const successor = findPageSuccessor(page, artifacts);
+  const undelivered = undeliveredRefusedWatch(page, successor);
+  const fileWatchRefused: PageFeedbackFileWatchRefused | undefined = undelivered?.refused
+    ? {
+        at: undelivered.refused.at,
+        sourcePath: undelivered.refused.sourcePath,
+        cause: undelivered.refused.cause,
+        message: "",
+        ...(undelivered.refused.concept ? { concept: undelivered.refused.concept } : {}),
+        summary: "",
+      }
+    : undefined;
   const event = latestPageVerdict(page);
   const reasonComment = boundVerdictComment(store, artifactId, event?.feedbackCommentId);
   const complete = !wait || !event?.feedbackCommentId || !!reasonComment;
@@ -143,15 +250,19 @@ export function readPageFeedback(
     artifact: pageMetadata(page),
     ...(successor && { successor: pageMetadata(successor) }),
     ...(verdict && { verdict }),
+    ...(fileWatchRefused && { fileWatchRefused }),
     notes: [],
     omittedNotes: pending.length - anchoredCount,
     comments: [],
     omittedComments: anchoredCount,
     ...wait,
   };
-  // Reserve the envelope and the verdict before either lane. Omission counts
-  // only shrink, so this accounting stays conservative for every result.
-  if (bytes(result) > MAX_RESPONSE_BYTES) return "metadata_too_large";
+  // Reserve the envelope, refusal, and verdict before either lane. Omission
+  // counts only shrink, so this accounting stays conservative for every result.
+  if (bytes(result) > MAX_RESPONSE_BYTES) return { result: "metadata_too_large" };
+  if (fileWatchRefused && undelivered?.refused) {
+    fitRefusedNotice(result, fileWatchRefused, page, undelivered.refused, ended);
+  }
   if (verdict && reasonComment) {
     verdict.commentId = reasonComment.id;
     if (bytes(result) > MAX_RESPONSE_BYTES) delete verdict.commentId;
@@ -178,5 +289,14 @@ export function readPageFeedback(
   }
   result.omittedNotes -= result.notes.length;
   result.omittedComments -= result.comments.length;
-  return result;
+  return { result, ...(undelivered?.ref ? { fileWatchRef: undelivered.ref } : {}) };
+}
+
+export function readPageFeedback(
+  store: PageFeedbackSource,
+  artifactId: string,
+  wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean },
+  opts?: { ended?: boolean },
+): StandalonePageFeedbackRead | "metadata_too_large" | undefined {
+  return readPageFeedbackWithNotices(store, artifactId, wait, opts).result;
 }

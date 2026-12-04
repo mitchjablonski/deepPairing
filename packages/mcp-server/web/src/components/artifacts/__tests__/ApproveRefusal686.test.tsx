@@ -232,4 +232,92 @@ describe("#686 P2d — skeleton plan approve refusals", () => {
     expect(statusBodies()[1]).toMatchObject({ status: "approved", acknowledgeOpenComments: true });
     expect(statusBodies()[1]!.feedback).toBeUndefined();
   });
+
+  // #792 — the PlanArtifact render paths the footer tests above don't reach.
+  it("Approve with modifications: an open_line_comments refusal shows the note, and Approve anyway resends with the acknowledgement", async () => {
+    const a = plan();
+    useArtifactStore.setState({ artifacts: [a] });
+    let statusPosts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (!String(url).includes("/status")) return ok();
+      statusPosts += 1;
+      return statusPosts === 1 ? refusal({ code: "open_line_comments", openCount: 1 }) : ok();
+    }));
+    render(<PlanArtifact artifact={a} />);
+    fireEvent.click(screen.getByRole("button", { name: "Step 1 — included; click to skip" }));
+    await act(async () => { screen.getByRole("button", { name: "Approve with modifications" }).click(); });
+
+    const feedback = "Plan approved with modifications: accepted steps [], removed steps [0]";
+    expect(statusBodies()).toHaveLength(1);
+    expect(statusBodies()[0]).toMatchObject({ status: "approved", reviewedRevision: a.updatedAt, feedback });
+    expect(statusBodies()[0]!.acknowledgeOpenComments).toBeUndefined();
+    expect(useArtifactStore.getState().artifacts[0]!.status).toBe("draft");
+    expect(screen.getByTestId("approve-refusal-open-comments")).toHaveTextContent(/1 comment on this plan is unanswered/);
+    expect(useToastStore.getState().toasts).toEqual([]);
+
+    await act(async () => { screen.getByRole("button", { name: "Approve anyway — 1 comment unanswered" }).click(); });
+    expect(statusBodies()).toHaveLength(2);
+    expect(statusBodies()[1]).toMatchObject({
+      status: "approved", acknowledgeOpenComments: true, reviewedRevision: a.updatedAt, feedback,
+    });
+    expect(screen.queryByTestId("approve-refusal-open-comments")).toBeNull();
+  });
+
+  it.each(["plain", "modified"] as const)("a live revision retires the refusal note (%s approve)", async (path) => {
+    const a = plan();
+    useArtifactStore.setState({ artifacts: [a] });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      String(url).includes("/status") ? refusal({ code: "open_line_comments", openCount: 1 }) : ok()));
+    const { rerender } = render(<PlanArtifact artifact={a} />);
+    if (path === "modified") {
+      fireEvent.click(screen.getByRole("button", { name: "Step 1 — included; click to skip" }));
+    }
+    await act(async () => {
+      screen.getByRole("button", { name: path === "modified" ? "Approve with modifications" : "Approve" }).click();
+    });
+    expect(screen.getByTestId("approve-refusal-open-comments")).toBeInTheDocument();
+
+    // A WS revision lands while the note is open: it answered the old revision.
+    const revised = plan({ updatedAt: "2026-12-03T10:07:00.000Z" });
+    act(() => { useArtifactStore.getState().replaceArtifact(revised); });
+    rerender(<PlanArtifact artifact={revised} />);
+    expect(screen.queryByTestId("approve-refusal-open-comments")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Approve anyway/ })).toBeNull();
+    expect(statusBodies()).toHaveLength(1);
+  });
+});
+
+describe("#792 — a refusal during the auto_confidence countdown", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const flush = async () => { for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve(); }); };
+  const tick = async (n: number) => {
+    for (let i = 0; i < n; i++) act(() => { vi.advanceTimersByTime(1000); });
+    await flush();
+  };
+
+  it("surfaces the note and never acknowledges on the human's behalf", async () => {
+    useConnectionStore.setState({ autonomyLevel: "balanced", sessionId: "s1" });
+    const a = plan({
+      content: { confidence: "high", steps: [{ description: "Fill the cache", reasoning: "r", skelId: "1", status: "pending" }] } as Artifact["content"],
+    });
+    useArtifactStore.setState({ artifacts: [a] });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      String(url).includes("/status") ? refusal({ code: "open_line_comments", openCount: 1 }) : ok()));
+    render(<PlanArtifact artifact={a} />);
+    expect(screen.getByText(/auto-approve in/i)).toBeInTheDocument();
+
+    await tick(11);
+    expect(statusBodies()).toHaveLength(1);
+    expect(statusBodies()[0]).toMatchObject({ status: "approved", reason: "auto_confidence", reviewedRevision: a.updatedAt });
+    expect(statusBodies()[0]!.acknowledgeOpenComments).toBeUndefined();
+    expect(useArtifactStore.getState().artifacts[0]!.status).toBe("draft");
+    expect(screen.getByTestId("approve-refusal-open-comments")).toBeInTheDocument();
+    expect(useToastStore.getState().toasts).toEqual([]);
+    // The refused countdown is disarmed, and nothing resends by itself.
+    expect(screen.queryByText(/auto-approve in/i)).toBeNull();
+    await tick(30);
+    expect(statusBodies()).toHaveLength(1);
+    expect(screen.getByTestId("approve-refusal-open-comments")).toBeInTheDocument();
+  });
 });

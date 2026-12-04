@@ -15,7 +15,7 @@ import { ApproveCountdown } from "./ApproveCountdown";
 import { LANE_MARKS } from "../../lib/laneMarks";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { useUnsavedText } from "../../lib/unsavedText";
-import { ApproveRefusalNote, approveRefusalOf, type ApproveRefusal } from "./ApproveRefusalNote";
+import { ApproveRefusalNote, approveRefusalOf, keyApproveRefusal, liveApproveRefusal, type KeyedApproveRefusal } from "./ApproveRefusalNote";
 
 interface ArtifactStatusActionsProps {
   artifact: Artifact;
@@ -243,9 +243,11 @@ export function ArtifactStatusActions({
   const [approveConfirm, setApproveConfirm] = useState(false);
   // #686 P2d — the daemon refused a skeleton plan approve (stale view / open
   // line comments); shown in place next to the approve control.
-  const [approveRefusal, setApproveRefusal] = useState<ApproveRefusal | null>(null);
-  const noteApproveRefusal = (err: unknown) => {
-    const refusal = approveRefusalOf(err);
+  // #792 — keyed to the revision it answers, so a live revision hides it.
+  const [keyedApproveRefusal, setApproveRefusal] = useState<KeyedApproveRefusal | null>(null);
+  const approveRefusal = liveApproveRefusal(keyedApproveRefusal, artifact);
+  const noteApproveRefusal = (err: unknown, activatedRevision: string) => {
+    const refusal = keyApproveRefusal(err, artifact.id, activatedRevision);
     if (!refusal) return;
     setApproveRefusal(refusal);
     // A refused countdown commit must not sit at 0: disarm (and pause) it.
@@ -485,6 +487,13 @@ export function ArtifactStatusActions({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- E6 reducer: the cancel keys on the hideApprove transition; the countdown !== null read is a guard, not an input
   }, [hideApprove]);
 
+  // #792 — a live revision (or a different artifact in this pane) retires a
+  // refusal shown for the previous one, so it can't resurface later.
+  useEffect(() => {
+    setApproveRefusal((k) => (k && !liveApproveRefusal(k, artifact) ? null : k));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the artifact identity/revision only
+  }, [artifact.id, artifact.updatedAt]);
+
   useEffect(() => {
     if (countdown === null || countdown <= 0 || countdownPaused) {
       if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; }
@@ -506,8 +515,9 @@ export function ArtifactStatusActions({
           // caught here. One calm info toast (not an error): the human changed
           // the level, so the draft quietly staying a draft deserves a line,
           // but nothing went wrong. The store already rolled back.
+          const activatedRevision = artifact.updatedAt;
           updateArtifactStatus(artifact.id, "approved", undefined, undefined, "auto_confidence", { inlineRefusal: true }).catch((err) => {
-            noteApproveRefusal(err);
+            noteApproveRefusal(err, activatedRevision);
             if ((err as { code?: string } | null)?.code === "auto_approve_not_permitted") {
               useToastStore.getState().push({
                 kind: "info",
@@ -517,10 +527,11 @@ export function ArtifactStatusActions({
             }
           });
         } else {
+          const activatedRevision = artifact.updatedAt;
           updateArtifactStatus(artifact.id, "approved", undefined, undefined, undefined, {
             inlineRefusal: true,
-            reviewedRevision: artifact.type === "plan" ? artifact.updatedAt : undefined,
-          }).catch(noteApproveRefusal);
+            reviewedRevision: artifact.type === "plan" ? activatedRevision : undefined,
+          }).catch((err) => noteApproveRefusal(err, activatedRevision));
         }
       }
       return;
@@ -713,7 +724,8 @@ export function ArtifactStatusActions({
     }
     // Bind this activation (including an explicit Approve anyway) before a
     // note POST can wait while a live plan refresh changes the store.
-    const reviewedRevision = action === "approved" && artifact.type === "plan" ? artifact.updatedAt : undefined;
+    const activatedRevision = artifact.updatedAt;
+    const reviewedRevision = action === "approved" && artifact.type === "plan" ? activatedRevision : undefined;
     setApproveConfirm(false);
     setApproveRefusal(null);
     dispatch({ type: "submitStart" });
@@ -775,7 +787,7 @@ export function ArtifactStatusActions({
       retireRespondDraft(); // Sol (#672) — the note went with the action
     } catch (err) {
       if (action === "approved" && approveRefusalOf(err)) {
-        noteApproveRefusal(err);
+        noteApproveRefusal(err, activatedRevision);
         // #686 P2d — the note already went out as a comment; a retry ("Approve
         // anyway") must not post it again.
         if (commentPosted) {

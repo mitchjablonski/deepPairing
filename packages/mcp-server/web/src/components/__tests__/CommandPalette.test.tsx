@@ -5,6 +5,8 @@ import { CommandPalette } from "../CommandPalette";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useOverlayStore } from "../../stores/overlay";
+import { useToastStore } from "../../stores/toast";
+import { ApiError } from "../../lib/api";
 
 const art = (over: any) =>
   ({ id: "a", type: "research", title: "t", status: "draft", version: 1, createdAt: "2026-01-01T00:00:00.000Z", content: {}, ...over }) as any;
@@ -22,9 +24,9 @@ describe("CommandPalette — F2 'Approve all' excludes decisions", () => {
     render(<CommandPalette onClose={() => {}} />);
     await userEvent.click(screen.getByText(/approve all \d+ draft artifacts?/i));
 
-    await waitFor(() => expect(spy).toHaveBeenCalledWith("p1", "approved"));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("p1", "approved", undefined, undefined, undefined, { inlineRefusal: true }));
     // the decision must NOT be blanket-approved (it needs an explicit optionId via the card)
-    expect(spy).not.toHaveBeenCalledWith("d1", "approved");
+    expect(spy.mock.calls.map(([id]) => id)).not.toContain("d1");
   });
 });
 
@@ -103,5 +105,44 @@ describe("F9 (L7) — approve-all scopes to the bound session and discloses", ()
     const item = await screen.findByText(/Approve all 1 draft artifact in this session/);
     fireEvent.click(item);
     await waitFor(() => expect(calls).toEqual(["mine"]));
+  });
+});
+
+describe("#792 — approve-all names skeleton plan refusals instead of an error cascade", () => {
+  const origUpdate = useArtifactStore.getState().updateArtifactStatus;
+  afterEach(() => {
+    useArtifactStore.setState({ updateArtifactStatus: origUpdate });
+    useToastStore.setState({ toasts: [] });
+  });
+
+  it("keeps going past refused plans and toasts one specific summary", async () => {
+    useToastStore.setState({ toasts: [] });
+    const mk = (id: string) =>
+      ({ id, sessionId: "s1", type: "plan", version: 1, parentId: null, title: id,
+         status: "draft", content: { steps: [] }, agentReasoning: null,
+         createdAt: "2026-07-01T00:00:00.000Z", updatedAt: "2026-07-01T00:00:00.000Z" }) as any;
+    useArtifactStore.setState({ artifacts: [mk("open"), mk("stale"), mk("fine")] });
+    // A fake daemon: one plan has open line comments, one was reviewed stale.
+    const calls: Array<{ id: string; opts: unknown }> = [];
+    useArtifactStore.setState({
+      updateArtifactStatus: (async (id: string, _s: string, _f?: string, _c?: string, _r?: string, opts?: unknown) => {
+        calls.push({ id, opts });
+        if (id === "open") throw new ApiError(409, "open_line_comments", "open", { openCount: 2 });
+        if (id === "stale") throw new ApiError(409, "stale_review", "stale", {});
+      }) as any,
+    });
+    const onClose = vi.fn();
+    render(<CommandPalette onClose={onClose} />);
+    fireEvent.click(await screen.findByText(/Approve all 3 draft artifacts/));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(calls.map((c) => c.id).sort()).toEqual(["fine", "open", "stale"]);
+    expect(calls.every((c) => (c.opts as { inlineRefusal?: boolean })?.inlineRefusal === true)).toBe(true);
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      kind: "info",
+      title: "2 approvals refused: open line comments / stale review",
+      body: "Open the plans to resolve.",
+    });
   });
 });

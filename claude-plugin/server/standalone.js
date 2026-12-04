@@ -38337,12 +38337,15 @@ function recordedLine(a, r, ended = false) {
   ${r.carriedCount} other page comment(s) still point at text on the page.`;
   return line;
 }
-function refusedLine(a, r, ended = false) {
+function formatRefusedWatchLine(a, r, ended = false) {
   const visible = ended ? `The saved page stayed at v${a.version}.` : `Your pair still sees v${a.version}.`;
   if (r.cause === "gate") {
-    return `- \u26D4 A save to ${r.sourcePath} was NOT recorded as a new version of ${a.id} "${a.title}": ${r.message}. ` + visible + (ended ? "" : " Change the page so it no longer proposes that approach (the next save is checked again), or ask your pair.");
+    return `\u26D4 A save to ${r.sourcePath} was NOT recorded as a new version of ${a.id} "${a.title}": ${r.message}. ` + visible + (ended ? "" : " Change the page so it no longer proposes that approach (the next save is checked again), or ask your pair.");
   }
-  return `- \u26A0 A save to ${r.sourcePath} could not be recorded for ${a.id} "${a.title}": ${r.message}. ${visible}`;
+  return `\u26A0 A save to ${r.sourcePath} could not be recorded for ${a.id} "${a.title}": ${r.message}. ${visible}`;
+}
+function refusedLine(a, r, ended = false) {
+  return `- ${formatRefusedWatchLine(a, r, ended)}`;
 }
 function collectPageWatchNotices(artifacts, refs, comments = []) {
   const byId = new Map(artifacts.map((a) => [a.id, a]));
