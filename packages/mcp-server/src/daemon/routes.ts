@@ -1399,8 +1399,11 @@ export function createDaemonRoutes(
     const artifactId = c.req.param("artifactId");
     return withSessionWrite(c, r.store, () => {
       r.store.renameArtifact(artifactId, title);
-      broadcast(r.store.getSessionId(), { type: "artifact_renamed", artifactId, title });
-      return c.json({ status: "renamed" });
+      // #686 P2d — carry the bumped updatedAt (a skeleton plan's approve token).
+      const updatedAt = r.store.getArtifacts().find((a) => a.id === artifactId)?.updatedAt;
+      broadcast(r.store.getSessionId(), { type: "artifact_renamed", artifactId, title, ...(updatedAt ? { updatedAt } : {}) });
+      // Same shape as the companion's rename response (http/routes.ts).
+      return c.json({ status: "renamed", ...(updatedAt ? { updatedAt } : {}) });
     });
   });
 
