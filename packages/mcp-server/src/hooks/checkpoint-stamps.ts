@@ -1,0 +1,35 @@
+/**
+ * #788 — the paths shared by the checkpoint receipt WRITER (`FileStore`) and
+ * its READER (the PostToolUse checkpoint hook). Node builtins only: this module
+ * is bundled into the standalone `.deeppairing/hooks/checkpoint.mjs`.
+ *
+ * Three files per presented file, in three directories:
+ *   - `sessions/<sid>/code-checkpoints/<key>.json` — the single-use receipt
+ *     (#335). Consumed by the first covered edit, or rejected once expired.
+ *     This directory stays receipt-only.
+ *   - `sessions/<sid>/code-presentations/<key>.json` — the latest
+ *     presentation of the file in that session. Written beside the receipt and
+ *     never consumed, so it survives the receipt being claimed or expiring.
+ *   - `checkpoint-reminders/<sid>/<key>.json` — hook-owned: when the hook last
+ *     reminded about the file, and which presentations it had seen then. It
+ *     lives outside `sessions/` so a reminder never creates a session dir.
+ */
+import path from "node:path";
+import crypto from "node:crypto";
+
+/** The file key shared by every checkpoint stamp: sha256 of the canonical path. */
+export function checkpointFileKey(absolutePath: string): string {
+  return crypto.createHash("sha256").update(absolutePath).digest("hex");
+}
+
+export function checkpointReceiptPath(dpDir: string, sessionId: string, absolutePath: string): string {
+  return path.join(dpDir, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
+}
+
+export function presentationStampPath(dpDir: string, sessionId: string, absolutePath: string): string {
+  return path.join(dpDir, "sessions", sessionId, "code-presentations", checkpointFileKey(absolutePath) + ".json");
+}
+
+export function reminderStampPath(dpDir: string, sessionId: string, absolutePath: string): string {
+  return path.join(dpDir, "checkpoint-reminders", sessionId, checkpointFileKey(absolutePath) + ".json");
+}

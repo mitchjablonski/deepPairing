@@ -396,3 +396,115 @@ describe("file/session checkpoint receipts (explicit clock premise)", () => {
     expect(results.filter(result => result.stderr.includes("present_code_change")), diagnostic).toHaveLength(1);
   });
 });
+
+// #788 — one reminder per file until a review covers it, reset at presentation
+// across every lineage candidate the hook consults.
+describe("once-per-file checkpoint reminder (#788)", () => {
+  function lastReason(): string {
+    const state = JSON.parse(fs.readFileSync(path.join(root, ".deeppairing/hooks-state.json"), "utf8"));
+    return state.fires.at(-1).reason;
+  }
+  /** Age an unclaimed receipt past its expiry, as if the review outlived it. */
+  function expire(file = "src/a.ts", session = "session-a") {
+    const p = marker(file, session);
+    const m = JSON.parse(fs.readFileSync(p, "utf8"));
+    m.at = new Date(CHECKPOINT_FIXTURE_EPOCH_MS - 120_000).toISOString();
+    m.expiresAt = new Date(CHECKPOINT_FIXTURE_EPOCH_MS - 60_000).toISOString();
+    fs.writeFileSync(p, JSON.stringify(m));
+  }
+  /** The inherited-lineage shape: event identity `child`, environment `session-a`. */
+  function childHook(file = "src/a.ts") {
+    return runHook({tool_name: "Edit", session_id: "child", tool_input: {file_path: file}},
+      {...env(), CLAUDE_CODE_SESSION_ID: "session-a"});
+  }
+  const receiptsDir = (session = "session-a") => path.dirname(marker("src/a.ts", session));
+
+  it("same session: reminds once per file, then again after a presentation whose receipt expired unclaimed", () => {
+    hook().toContain("present_changeset");
+    expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts/);
+    hook().toBe("");
+    expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+    hook("src/b.ts").toContain("present_changeset");
+    expect(lastReason()).toMatch(/^nag: Edit on src\/b.ts/);
+    hook().toBe("");
+
+    present();
+    expire();
+    hook().toContain("present_changeset");
+    expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts/);
+    hook().toBe("");
+    expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+    // b was not presented, so it stays quiet.
+    hook("src/b.ts").toBe("");
+
+    // A claimed receipt passes; the next unreviewed edit reminds once more.
+    present();
+    hook().toBe("");
+    expect(lastReason()).toMatch(/^pass:/);
+    hook().toContain("present_changeset");
+    hook().toBe("");
+
+    // The receipts dir stays receipt-only; reminders live outside sessions/.
+    for (const name of fs.readdirSync(receiptsDir())) expect(name).toMatch(/^[a-f0-9]{64}\.json$/);
+    expect(fs.existsSync(path.join(root, ".deeppairing/checkpoint-reminders", deriveSessionId(root, "session-a").sessionId))).toBe(true);
+  });
+
+  it("split lineage: child edit, parent presentation, expiry, then a new child edit reminds", () => {
+    childHook().toContain("present_changeset");
+    childHook().toBe("");
+    expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+
+    present(); // the inherited parent (session-a) presents the file
+    expire();
+    childHook().toContain("present_changeset");
+    expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts/);
+    childHook().toBe("");
+
+    // A reminder never creates a session dir for the child identity.
+    expect(fs.existsSync(path.join(root, ".deeppairing/sessions", deriveSessionId(root, "child").sessionId))).toBe(false);
+  });
+
+  it("split lineage: a presentation in the child's own session also resets it", () => {
+    const child = fx.track(new FileStore(root, deriveSessionId(root, "child").sessionId));
+    childHook().toContain("present_changeset");
+    present("src/a.ts", child);
+    expire("src/a.ts", "child");
+    childHook().toContain("present_changeset");
+  });
+
+  it("concurrent unrelated sessions keep independent reminders", () => {
+    const other = fx.track(new FileStore(root, deriveSessionId(root, "session-b").sessionId));
+    hook().toContain("present_changeset");
+    hook("src/a.ts", "session-b").toContain("present_changeset");
+    hook().toBe("");
+    hook("src/a.ts", "session-b").toBe("");
+
+    // session-b's presentation resets session-b only.
+    present("src/a.ts", other);
+    expire("src/a.ts", "session-b");
+    hook().toBe("");
+    expect(lastReason()).toBe("quiet: already reminded about src/a.ts");
+    hook("src/a.ts", "session-b").toContain("present_changeset");
+    hook("src/a.ts", "session-b").toBe("");
+  });
+
+  it("reminds every time when the reminder dir cannot be written", () => {
+    fs.writeFileSync(path.join(root, ".deeppairing/checkpoint-reminders"), "not a directory");
+    hook().toContain("present_changeset");
+    expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts \(reminder state unavailable: /);
+    hook().toContain("present_changeset");
+    expect(lastReason()).toMatch(/^nag: Edit on src\/a.ts \(reminder state unavailable: /);
+  });
+
+  it("reminds every time when a presentation stamp is unreadable", () => {
+    present();
+    expire();
+    const stamp = path.join(root, ".deeppairing/sessions", deriveSessionId(root, "session-a").sessionId,
+      "code-presentations", path.basename(marker()));
+    expect(fs.existsSync(stamp)).toBe(true);
+    fs.writeFileSync(stamp, "{bad");
+    hook().toContain("present_changeset");
+    hook().toContain("present_changeset");
+    expect(lastReason()).toMatch(/reminder state unavailable/);
+  });
+});

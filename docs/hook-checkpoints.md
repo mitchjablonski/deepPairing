@@ -34,6 +34,22 @@ corrupt, or already
 consumed receipts produce a reminder and exit 0. Lockfiles and generated paths
 keep their existing exemptions; config files such as `.gitignore` are included.
 
+## One reminder per file (#788)
+
+The reminder fires once per file until a review covers it. Later unreviewed
+edits to the same file record `quiet: already reminded about <file>`. Each
+presentation also writes
+`.deeppairing/sessions/<session-id>/code-presentations/<path-sha256>.json`
+(artifact ID and timestamp). Unlike the receipt, this stamp is never consumed.
+The hook stores its reminders outside the sessions tree, at
+`.deeppairing/checkpoint-reminders/<first-candidate-id>/<path-sha256>.json`.
+Each reminder records the presentation stamp it saw for every lineage
+candidate. A later edit stays quiet only while all of those stamps are
+unchanged. A presentation in any candidate session therefore resets the
+reminder, including the inherited parent's session, and it does so even when
+the receipt expires unclaimed. Unrelated sessions are never read. If the
+reminder state cannot be read or written, the hook reminds.
+
 ## Supported hook host contract
 
 Generated project hooks are supported on macOS, Linux, and Windows when Claude

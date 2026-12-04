@@ -47,6 +47,7 @@ import { PageRevisionFeedbackConflictError, provePageRevisionFeedback, type Page
 const isStanceAddedVia = (v: unknown): v is StanceAddedVia => v === "cli" || v === "mcp";
 const isStanceRequestedBy = (v: unknown): v is StanceRequestedBy => v === "user" || v === "unknown";
 import { canonicalizeWorktreePath } from "../git-worktree.js";
+import { checkpointReceiptPath, presentationStampPath } from "../hooks/checkpoint-stamps.js";
 
 export type { DecisionRecord, PlanReviewRecord };
 // Re-exported so existing `import { ProjectGuardrail } from "./file-store.js"`
@@ -861,8 +862,7 @@ export class FileStore implements IStore {
   }
 
   private codeCheckpointPath(filePath: string): string {
-    const key = crypto.createHash("sha256").update(filePath).digest("hex");
-    return path.join(this.basePath, "sessions", this.sessionId, "code-checkpoints", key + ".json");
+    return checkpointReceiptPath(this.basePath, this.sessionId, filePath);
   }
 
   private writeCodeCheckpoints(artifact: Artifact): void {
@@ -875,6 +875,26 @@ export class FileStore implements IStore {
         writeJsonAtomic(markerPath, { version: 1, at: artifact.createdAt, expiresAt,
           sessionId: this.sessionId, artifactId: artifact.id, filePath });
       } catch { /* best-effort reminder: absent receipts cause a nag */ }
+      this.writePresentationStamp(artifact, filePath);
+    }
+  }
+
+  /**
+   * #788 — the presentation boundary for the checkpoint hook's once-per-file
+   * reminder. Unlike the receipt it is never consumed, so a reminder recorded
+   * before this presentation resets even if the receipt expires unclaimed. It
+   * lives beside (not inside) `code-checkpoints/`, which stays receipt-only.
+   */
+  private writePresentationStamp(artifact: Artifact, filePath: string): void {
+    const stampPath = presentationStampPath(this.basePath, this.sessionId, filePath);
+    try {
+      fs.mkdirSync(path.dirname(stampPath), { recursive: true });
+      writeJsonAtomic(stampPath, { version: 1, at: artifact.createdAt, sessionId: this.sessionId,
+        artifactId: artifact.id, filePath });
+    } catch {
+      // Fail loud: a stale stamp would let an old reminder keep the hook quiet
+      // after this review. Removing it changes what the hook saw, so it reminds.
+      try { fs.unlinkSync(stampPath); } catch { /* absent or unwritable */ }
     }
   }
 
