@@ -517,7 +517,10 @@ export function ArtifactStatusActions({
             }
           });
         } else {
-          updateArtifactStatus(artifact.id, "approved", undefined, undefined, undefined, { inlineRefusal: true }).catch(noteApproveRefusal);
+          updateArtifactStatus(artifact.id, "approved", undefined, undefined, undefined, {
+            inlineRefusal: true,
+            reviewedRevision: artifact.type === "plan" ? artifact.updatedAt : undefined,
+          }).catch(noteApproveRefusal);
         }
       }
       return;
@@ -708,6 +711,9 @@ export function ArtifactStatusActions({
       setApproveConfirm(true);
       return;
     }
+    // Bind this activation (including an explicit Approve anyway) before a
+    // note POST can wait while a live plan refresh changes the store.
+    const reviewedRevision = action === "approved" && artifact.type === "plan" ? artifact.updatedAt : undefined;
     setApproveConfirm(false);
     setApproveRefusal(null);
     dispatch({ type: "submitStart" });
@@ -745,6 +751,7 @@ export function ArtifactStatusActions({
       if (action === "approved") {
         await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, {
           inlineRefusal: true,
+          reviewedRevision,
           ...(opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
         });
       } else {

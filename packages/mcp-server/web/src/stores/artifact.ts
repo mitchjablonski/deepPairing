@@ -570,7 +570,9 @@ export interface ArtifactState {
     // comments (the second step after a 409 open_line_comments).
     // `inlineRefusal`: the caller shows stale_review / open_line_comments in
     // place (ApproveRefusalNote), so the store doesn't also toast them.
-    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean },
+    // `reviewedRevision`: the plan revision rendered when the human activated
+    // approval, preserved across a preceding comment submission or owner guard.
+    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean; reviewedRevision?: string },
   ) => Promise<void>;
 
   resolveDecision: (
@@ -1323,6 +1325,13 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
 
   updateArtifactStatus: async (artifactId, status, feedback, concept, reason, opts) => {
     assertNotReplay("Review");
+    // Human callers carry their rendered revision across any earlier awaits.
+    // Existing callers (including auto approval) bind at this call, before the
+    // foreign-owner guard can wait and a live plan refresh can replace it.
+    const rendered = status === "approved" ? get().artifacts.find((a) => a.id === artifactId) : undefined;
+    const reviewedRevision = status === "approved"
+      ? opts?.reviewedRevision ?? (rendered?.type === "plan" ? rendered.updatedAt : undefined)
+      : undefined;
     // Bug A — refuse (with an honest toast) before the optimistic flip if this
     // artifact is owned by a session another daemon serves; the POST would 409
     // and silently lose the approval. Gate the AWAIT on the synchronous
@@ -1340,12 +1349,10 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     // project you SWITCHED into (a cross-project connection), it may never
     // reach this tab, leaving a just-dismissed draft rendering as "waiting
     // for you" (e.g. an obsolete item that won't clear).
-    // #686 P2d — a plan approve binds to the exact version this tab rendered
-    // (its updatedAt, read BEFORE the optimistic flip); the daemon refuses a
-    // skeleton plan approve when the plan changed since (409 stale_review).
-    const rendered = status === "approved" ? get().artifacts.find((a) => a.id === artifactId) : undefined;
+    // #686 P2d — never advance the binding after a preceding await: a changed
+    // skeleton plan must produce stale_review instead of approving new content.
     const binding = {
-      ...(rendered?.type === "plan" && rendered.updatedAt ? { reviewedRevision: rendered.updatedAt } : {}),
+      ...(reviewedRevision ? { reviewedRevision } : {}),
       ...(status === "approved" && opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
     };
     try {

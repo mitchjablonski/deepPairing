@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Artifact } from "@deeppairing/shared";
 import { ArtifactStatusActions } from "../ArtifactStatusActions";
+import { PlanArtifact } from "../PlanArtifact";
 import { useArtifactStore } from "../../../stores/artifact";
 import { useConnectionStore } from "../../../stores/connection";
 import { useToastStore } from "../../../stores/toast";
@@ -48,6 +49,90 @@ afterEach(() => {
 });
 
 describe("#686 P2d — skeleton plan approve refusals", () => {
+  it.each([false, true])("keeps the activated revision through a delayed note and live refresh (approve anyway: %s)", async (approveAnyway) => {
+    const a = plan();
+    const current = plan({ updatedAt: "2026-12-03T10:05:00.000Z", title: "Add a read-through cache" });
+    useArtifactStore.setState({ artifacts: [a] });
+    let finishComment!: (response: ReturnType<typeof ok>) => void;
+    const pendingComment = new Promise<ReturnType<typeof ok>>((resolve) => { finishComment = resolve; });
+    let firstRefusal = approveAnyway;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/comments")) return pendingComment;
+      if (firstRefusal) {
+        firstRefusal = false;
+        return refusal({ code: "open_line_comments", openCount: 1 });
+      }
+      const body = JSON.parse(init!.body as string) as { reviewedRevision?: string };
+      return body.reviewedRevision === current.updatedAt ? ok() : refusal({
+        code: "stale_review", currentRevision: current.updatedAt, artifact: current,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(<ArtifactStatusActions artifact={a} />);
+    if (approveAnyway) {
+      await act(async () => { screen.getByRole("button", { name: "Approve" }).click(); });
+    }
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Keep the cache per request" } });
+    await act(async () => {
+      screen.getByRole("button", { name: approveAnyway ? /Approve anyway/ : "Approve with note" }).click();
+    });
+    expect(statusBodies()).toHaveLength(approveAnyway ? 1 : 0);
+    // A real progress broadcast replaces the store and makes the parent render
+    // R2 while the R1 activation is still waiting for its comment POST.
+    act(() => { useArtifactStore.getState().replaceArtifact(current); });
+    rerender(<ArtifactStatusActions artifact={current} />);
+    await act(async () => { finishComment(ok()); });
+
+    const sent = statusBodies().at(-1)!;
+    expect(sent).toMatchObject({ status: "approved", reviewedRevision: a.updatedAt });
+    expect(sent.acknowledgeOpenComments).toBe(approveAnyway ? true : undefined);
+    expect(useArtifactStore.getState().artifacts[0]!.status).toBe("draft");
+    expect(screen.getByTestId("approve-refusal-stale")).toBeInTheDocument();
+    expect(useToastStore.getState().toasts).toEqual([]);
+    const commentPosts = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/comments"));
+    expect(commentPosts()).toHaveLength(1);
+
+    // A separate human activation can now approve the refreshed version. The
+    // note already sent during the refused attempt must not be posted again.
+    await act(async () => { screen.getByRole("button", { name: "Approve" }).click(); });
+    expect(statusBodies().at(-1)).toMatchObject({ status: "approved", reviewedRevision: current.updatedAt });
+    expect(commentPosts()).toHaveLength(1);
+  });
+
+  it.each([false, true])("binds modified approvals to the rendered plan (approve anyway: %s)", async (approveAnyway) => {
+    const a = plan();
+    const current = plan({ updatedAt: "2026-12-03T10:05:00.000Z" });
+    useArtifactStore.setState({ artifacts: [a] });
+    let firstRefusal = approveAnyway;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (firstRefusal) {
+        firstRefusal = false;
+        return refusal({ code: "open_line_comments", openCount: 1 });
+      }
+      return refusal({ code: "stale_review", currentRevision: current.updatedAt, artifact: current });
+    }));
+    render(<PlanArtifact artifact={a} />);
+    fireEvent.click(screen.getByRole("button", { name: "Step 1 — included; click to skip" }));
+    if (approveAnyway) {
+      await act(async () => { screen.getByRole("button", { name: "Approve with modifications" }).click(); });
+    }
+    // Keep the displayed prop at R1 while the backing store advances to R2.
+    // The status store must respect the renderer's binding for both actions.
+    act(() => { useArtifactStore.getState().replaceArtifact(current); });
+    await act(async () => {
+      screen.getByRole("button", { name: approveAnyway ? /Approve anyway/ : "Approve with modifications" }).click();
+    });
+    const sent = statusBodies().at(-1)!;
+    expect(sent).toMatchObject({
+      status: "approved", reviewedRevision: a.updatedAt,
+      feedback: "Plan approved with modifications: accepted steps [], removed steps [0]",
+    });
+    expect(sent.acknowledgeOpenComments).toBe(approveAnyway ? true : undefined);
+    expect(screen.getByTestId("approve-refusal-stale")).toBeInTheDocument();
+    expect(useArtifactStore.getState().artifacts[0]!.status).toBe("draft");
+  });
+
   it("sends the rendered revision, then offers Approve anyway for open line comments and resends with the override", async () => {
     const a = plan();
     useArtifactStore.setState({ artifacts: [a] });

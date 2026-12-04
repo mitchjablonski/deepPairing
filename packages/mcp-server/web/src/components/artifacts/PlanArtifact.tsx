@@ -214,6 +214,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
   const handleApproveWithDeltas = async (acknowledgeOpenComments = false) => {
     if (offline) return; // #487 review — refused offline (the control is disabled too)
     if (approvingDeltas) return;
+    const reviewedRevision = artifact.updatedAt;
     setDeltaRefusal(null);
     const accepted = checkedSteps.map((c, i) => c ? i : -1).filter((i) => i >= 0);
     const rejected = checkedSteps.map((c, i) => !c ? i : -1).filter((i) => i >= 0);
@@ -226,6 +227,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
     try {
       await updateArtifactStatus(artifact.id, "approved", feedbackMsg, undefined, undefined, {
         inlineRefusal: true,
+        reviewedRevision,
         ...(acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
       });
     } catch (err) {
