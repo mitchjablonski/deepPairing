@@ -9,8 +9,8 @@ export const keys = ['packageOriginVerified', 'packageIdentityVerified', 'packag
   'workspaceExtension', 'nonRootWorkspaceHost', 'desktopUi', 'workspaceVersionMatched', 'serverCommitMatched',
   'attachCommandClicked', 'containerTargetRowSeen', 'containerTargetClicked', 'containerRemoteWindowSeen', 'dockerOwnedTargetReady',
   'remoteAuthoritiesMatch'];
-const stages = ['prerequisites', 'package-install', 'dependencies', 'container-bootstrap', 'desktop',
-  'extension-install', 'electron-start', 'docker-electron-readiness', 'attach-command', 'container-list', 'container-choice',
+const stages = ['prerequisites', 'package-install', 'dependencies', 'ui-probe-package', 'container-bootstrap', 'desktop',
+  'extension-install', 'ui-probe-install', 'electron-start', 'docker-electron-readiness', 'attach-command', 'container-list', 'container-choice',
   'container-attached', 'workspace-open', 'proof-validation'];
 let proof = {};
 try { proof = JSON.parse(fs.readFileSync(path.join(root, 'proof.json'), 'utf8')); } catch {}

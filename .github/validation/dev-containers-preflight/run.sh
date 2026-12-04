@@ -54,6 +54,8 @@ timeout --signal=TERM --kill-after=10s 240s bash "$shared/install-code.sh" "$roo
 stage=dependencies
 printf '%s\n' '{"private":true}' >"$root/deps/package.json"
 timeout 120 npm --prefix "$root/deps" install --no-audit --no-fund --ignore-scripts --save-exact playwright-core@1.56.1 >"$root/dependencies-private.log" 2>&1
+stage=ui-probe-package
+timeout --signal=TERM --kill-after=10s 120s env STAGE1_PACKET="$packet" node "$packet/package-ui-probe.mjs" "$root" >"$root/ui-probe-package-private.log" 2>&1
 stage=container-bootstrap
 timeout 180 docker build --quiet --label "dp767.owner=$name" -t "$image" "$packet" >"$root/build-private.log" 2>&1
 imageBuilt=true

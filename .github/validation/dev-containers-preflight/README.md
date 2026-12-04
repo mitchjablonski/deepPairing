@@ -139,3 +139,27 @@ probe-independent advance past the strict attachment gate is introduced.
 All existing target, authority equality, remote UI/workspace marker, and server
 commit proof gates remain required. The observations determine which supported
 recovery, if any, is justified in a later offset. No runtime was run locally.
+
+## Attempt 7: officially install the UI fixture VSIX
+
+Attempt 6 proved the exact server installed/running and the container workspace
+probe activated. UI fixture registration, module loading and activation remained
+false: the unpacked copy was absent from the official extension registry.
+
+Before desktop orchestration, package-ui-probe.mjs stages only the reviewed tiny
+UI extension manifest/source and repository MIT license in the owned root. It
+uses the existing product flow pinned to @vscode/vsce 4.1.0, with a 90-second
+packager bound and 120-second outer packaging bound. ZIP inspection rejects any
+unexpected/duplicate member; fixed approved package.json/source/LICENSE members
+are compared byte-for-byte in memory, without filesystem extraction. No product
+or daemon build is introduced.
+
+The official Code CLI installs that VSIX into the same isolated user-data and
+extensions directories. Its exact dp.container-ui-probe@0.0.1 registration is now
+required before Electron launch. Install/list bounds are 60/30 seconds inside
+the existing desktop orchestration bound. The new outer packaging phase adds
+at most 120 seconds; allow adequate workflow cleanup headroom beyond the sum
+of phase limits. All remote target, trust-warning, authority, sandbox and proof
+gates remain unchanged. Packaging/install diagnostics remain private and only
+the existing registration booleans and fixed package/install stages are emitted.
+No installation, packaging or runtime qualification was performed locally.

@@ -107,15 +107,18 @@ try {
   if (installed.length !== 1 || installed[0].version !== pin.version ||
     installed[0].engines?.vscode !== pin.engine || installed[0].__metadata?.isPreReleaseVersion === true) throw new Error();
   proof.extensionPinVerified = true;
-  // Install the UI witness in this isolated profile so extension-created windows
-  // also discover it; extensionDevelopmentPath is not inherited by new windows.
-  fs.cpSync(path.join(packet, 'ui-probe'), path.join(extensions, 'dp.container-ui-probe-0.0.1'), {recursive: true, errorOnExist: true, force: false});
+  // Use the official VSIX installer so every extension-created window discovers
+  // this UI witness in the isolated profile's actual extension registry.
+  stage('ui-probe-install');
+  execFileSync('/usr/share/code/bin/code', ['--user-data-dir', userData, '--extensions-dir', extensions,
+    '--install-extension', path.join(root, 'ui-probe.vsix'), '--force'], {timeout: 60000, stdio: 'pipe'});
   try {
     const registered = execFileSync('/usr/share/code/bin/code', ['--user-data-dir', userData, '--extensions-dir', extensions,
       '--list-extensions', '--show-versions'], {timeout: 30000, encoding: 'utf8', maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe']});
     diagnostics.uiProbeRegistrationChecked = true;
     diagnostics.uiProbeRegistered = registered.split(/\r?\n/).includes('dp.container-ui-probe@0.0.1');
   } catch { diagnostics.uiProbeRegistrationChecked = false; }
+  if (!diagnostics.uiProbeRegistrationChecked || !diagnostics.uiProbeRegistered) throw new Error();
   fs.mkdirSync(path.join(userData, 'User'), {recursive: true});
   fs.writeFileSync(path.join(userData, 'User/settings.json'), JSON.stringify({
     'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'extensions.autoUpdate': false,
