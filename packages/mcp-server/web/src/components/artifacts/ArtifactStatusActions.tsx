@@ -15,6 +15,7 @@ import { ApproveCountdown } from "./ApproveCountdown";
 import { LANE_MARKS } from "../../lib/laneMarks";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { useUnsavedText } from "../../lib/unsavedText";
+import { ApproveRefusalNote, approveRefusalOf, type ApproveRefusal } from "./ApproveRefusalNote";
 
 interface ArtifactStatusActionsProps {
   artifact: Artifact;
@@ -240,6 +241,13 @@ export function ArtifactStatusActions({
   const openSugRef = useRef(openSug);
   openSugRef.current = openSug;
   const [approveConfirm, setApproveConfirm] = useState(false);
+  // #686 P2d — the daemon refused a skeleton plan approve (stale view / open
+  // line comments); shown in place next to the approve control.
+  const [approveRefusal, setApproveRefusal] = useState<ApproveRefusal | null>(null);
+  const noteApproveRefusal = (err: unknown) => {
+    const refusal = approveRefusalOf(err);
+    if (refusal) setApproveRefusal(refusal);
+  };
   // #543 — Reject / Request changes stay ENABLED on an untouched draft (a
   // disabled-and-faint button hid the verb). Clicking one with no reason
   // records which verb asked, focuses the field and shows the inline prompt;
@@ -493,6 +501,7 @@ export function ArtifactStatusActions({
           // the level, so the draft quietly staying a draft deserves a line,
           // but nothing went wrong. The store already rolled back.
           updateArtifactStatus(artifact.id, "approved", undefined, undefined, "auto_confidence").catch((err) => {
+            noteApproveRefusal(err);
             if ((err as { code?: string } | null)?.code === "auto_approve_not_permitted") {
               useToastStore.getState().push({
                 kind: "info",
@@ -502,7 +511,7 @@ export function ArtifactStatusActions({
             }
           });
         } else {
-          updateArtifactStatus(artifact.id, "approved");
+          updateArtifactStatus(artifact.id, "approved").catch(noteApproveRefusal);
         }
       }
       return;
@@ -679,7 +688,7 @@ export function ArtifactStatusActions({
 
   const handleAction = async (
     action: "approved" | "revised" | "rejected",
-    opts?: { bypassSuggestionGate?: boolean },
+    opts?: { bypassSuggestionGate?: boolean; acknowledgeOpenComments?: boolean },
   ) => {
     if (offline) return; // #465 — keyboard/⌘⏎ paths too, not only the buttons
     if (!presentRef.current) return; // #623 — never act on a pane that is leaving
@@ -691,6 +700,7 @@ export function ArtifactStatusActions({
       return;
     }
     setApproveConfirm(false);
+    setApproveRefusal(null);
     dispatch({ type: "submitStart" });
     try {
       const trimmedComment = comment.trim();
@@ -721,7 +731,11 @@ export function ArtifactStatusActions({
       // #193 E2 — a debrief reject (suppressRejectConcept) records NO stance, so
       // never send a concept; the server refuses it too, but don't even offer it.
       const concept = action === "rejected" && !suppressRejectConcept ? rejectConcept.trim() || undefined : undefined;
-      await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
+      if (action === "approved" && opts?.acknowledgeOpenComments) {
+        await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, { acknowledgeOpenComments: true });
+      } else {
+        await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
+      }
       // Q2 — a reject that CARRIED A CONCEPT is the moment a cross-project
       // memory key was just created (and the human was just told so by the
       // field's own label). Offer the cross-project opt-in here, once, and
@@ -738,7 +752,8 @@ export function ArtifactStatusActions({
       }
       dispatch({ type: "actionSucceeded" }); // only on success — a failed action keeps the text to retry
       retireRespondDraft(); // Sol (#672) — the note went with the action
-    } catch {
+    } catch (err) {
+      if (action === "approved") noteApproveRefusal(err);
       // The store mutations re-throw AFTER toasting a user-facing error. Swallow
       // here so the click handler doesn't reject — but the `finally` MUST run so
       // the panel re-enables; otherwise a single failed Approve/Reject disables
@@ -912,6 +927,14 @@ export function ArtifactStatusActions({
           commit; naming the open states so the human knows what approving
           abandons. "Approve anyway" is their explicit call (bypasses the gate);
           "Keep reviewing" dismisses. */}
+      {approveRefusal && (
+        <ApproveRefusalNote
+          refusal={approveRefusal}
+          disabled={submitting || !!offline}
+          onDismiss={() => setApproveRefusal(null)}
+          onApproveAnyway={() => handleAction("approved", { bypassSuggestionGate: true, acknowledgeOpenComments: true })}
+        />
+      )}
       {approveConfirm && openSug.total > 0 && (
         <div
           data-testid="approve-open-suggestions-confirm"

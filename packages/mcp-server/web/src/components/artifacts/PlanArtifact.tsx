@@ -10,6 +10,7 @@ import { useReplayStore } from "../../stores/replay";
 import { useWriteLock } from "../../hooks/useWriteLock";
 import { useShallow } from "zustand/react/shallow";
 import { ArtifactStatusActions } from "./ArtifactStatusActions";
+import { ApproveRefusalNote, approveRefusalOf, type ApproveRefusal } from "./ApproveRefusalNote";
 import { ExecutionStrip, StepStatusMarker, NON_EXECUTABLE_STATUSES, SupersededProgressCue, RevisionRequestedProgressCue, isClosedWithSuccessor } from "./ExecutionProgress";
 import { computeLineDiff } from "../../lib/diff";
 import { useEffect, useMemo, useState } from "react";
@@ -206,9 +207,12 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
   // toasting; unhandled it surfaced as a console rejection while the button
   // sat there looking untouched).
   const [approvingDeltas, setApprovingDeltas] = useState(false);
-  const handleApproveWithDeltas = async () => {
+  // #686 P2d — a refused skeleton plan approve (stale view / open line comments).
+  const [deltaRefusal, setDeltaRefusal] = useState<ApproveRefusal | null>(null);
+  const handleApproveWithDeltas = async (acknowledgeOpenComments = false) => {
     if (offline) return; // #487 review — refused offline (the control is disabled too)
     if (approvingDeltas) return;
+    setDeltaRefusal(null);
     const accepted = checkedSteps.map((c, i) => c ? i : -1).filter((i) => i >= 0);
     const rejected = checkedSteps.map((c, i) => !c ? i : -1).filter((i) => i >= 0);
 
@@ -218,8 +222,13 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
 
     setApprovingDeltas(true);
     try {
-      await updateArtifactStatus(artifact.id, "approved", feedbackMsg);
-    } catch {
+      if (acknowledgeOpenComments) {
+        await updateArtifactStatus(artifact.id, "approved", feedbackMsg, undefined, undefined, { acknowledgeOpenComments: true });
+      } else {
+        await updateArtifactStatus(artifact.id, "approved", feedbackMsg);
+      }
+    } catch (err) {
+      setDeltaRefusal(approveRefusalOf(err));
       // store already toasted; keep the panel usable
     } finally {
       setApprovingDeltas(false);
@@ -461,13 +470,23 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
           </div>
           <button
             title={offline ?? undefined}
-            onClick={handleApproveWithDeltas}
+            onClick={() => handleApproveWithDeltas()}
             disabled={(approvingDeltas) || !!offline}
             className="px-3 py-1.5 bg-accent-green text-white text-xs font-medium rounded
                        hover:bg-accent-green/80 disabled:opacity-50 transition-all duration-[180ms] ease-out press-scale"
           >
             {approvingDeltas ? "Approving…" : "Approve with modifications"}
           </button>
+          {deltaRefusal && (
+            <div className="mt-2">
+              <ApproveRefusalNote
+                refusal={deltaRefusal}
+                disabled={approvingDeltas || !!offline}
+                onDismiss={() => setDeltaRefusal(null)}
+                onApproveAnyway={() => handleApproveWithDeltas(true)}
+              />
+            </div>
+          )}
         </div>
       )}
       {/* While steps are unchecked, the approve path is "Approve with

@@ -60,6 +60,13 @@ export const ERROR_CODES = {
   parent_superseded: "parent_superseded",
   /** A review verdict raced a change to the artifact content being reviewed. */
   session_review_conflict: "session_review_conflict",
+  /** #686 P2d — a skeleton plan approve carried a reviewed revision that no
+   *  longer matches the stored plan: it changed after the tab rendered it. 409. */
+  stale_review: "stale_review",
+  /** #686 P2d — a skeleton plan approve refused because human line/step
+   *  comments on it are still open (no agent reply, not resolved). 409 with
+   *  `openCount`; resend with `acknowledgeOpenComments: true` to approve anyway. */
+  open_line_comments: "open_line_comments",
   suggestion_reply_unsupported: "suggestion_reply_unsupported",
   session_closing: "session_closing",
   session_ended: "session_ended",

@@ -563,6 +563,9 @@ export interface ArtifactState {
     // #521 — "auto_confidence" marks the confidence countdown's approval so
     // the server can re-check the autonomy level at commit. Omitted = human.
     reason?: "auto_confidence",
+    // #686 P2d — the human confirmed approving a skeleton plan with open line
+    // comments (the second step after a 409 open_line_comments).
+    opts?: { acknowledgeOpenComments?: boolean },
   ) => Promise<void>;
 
   resolveDecision: (
@@ -1307,7 +1310,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     }
   },
 
-  updateArtifactStatus: async (artifactId, status, feedback, concept, reason) => {
+  updateArtifactStatus: async (artifactId, status, feedback, concept, reason, opts) => {
     assertNotReplay("Review");
     // Bug A — refuse (with an honest toast) before the optimistic flip if this
     // artifact is owned by a session another daemon serves; the POST would 409
@@ -1326,19 +1329,40 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     // project you SWITCHED into (a cross-project connection), it may never
     // reach this tab, leaving a just-dismissed draft rendering as "waiting
     // for you" (e.g. an obsolete item that won't clear).
-    await optimisticArtifactPatch(
-      (a) => a.id === artifactId,
-      "status",
-      status,
-      () =>
-        safeFetch(`${apiBase()}/api/artifacts/${artifactId}/status`, {
-          method: "POST",
-          headers: sessionHeaders(get().owningSession(artifactId)),
-          // `concept` is sent on reject only — the human-named ledger key.
-          body: JSON.stringify(reason ? { status, feedback, concept, reason } : { status, feedback, concept }),
-        }),
-      status === "approved" ? "Approve" : status === "rejected" ? "Reject" : "Revise",
-    );
+    // #686 P2d — a plan approve binds to the exact version this tab rendered
+    // (its updatedAt, read BEFORE the optimistic flip); the daemon refuses a
+    // skeleton plan approve when the plan changed since (409 stale_review).
+    const rendered = status === "approved" ? get().artifacts.find((a) => a.id === artifactId) : undefined;
+    const binding = {
+      ...(rendered?.type === "plan" && rendered.updatedAt ? { reviewedRevision: rendered.updatedAt } : {}),
+      ...(status === "approved" && opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
+    };
+    try {
+      await optimisticArtifactPatch(
+        (a) => a.id === artifactId,
+        "status",
+        status,
+        () =>
+          safeFetch(`${apiBase()}/api/artifacts/${artifactId}/status`, {
+            method: "POST",
+            headers: sessionHeaders(get().owningSession(artifactId)),
+            // `concept` is sent on reject only — the human-named ledger key.
+            body: JSON.stringify(reason ? { status, feedback, concept, reason, ...binding } : { status, feedback, concept, ...binding }),
+          }),
+        status === "approved" ? "Approve" : status === "rejected" ? "Reject" : "Revise",
+      );
+    } catch (err) {
+      // #686 P2d — the plan changed under this tab: show the current version
+      // (the 409 carries it; the session refresh covers a tab the daemon's
+      // session-scoped broadcast never reaches).
+      if (err instanceof ApiError && err.code === "stale_review") {
+        const current = err.details?.artifact as Artifact | undefined;
+        if (current && current.id === artifactId) get().replaceArtifact(current);
+        const owner = get().owningSession(artifactId);
+        if (owner) requestSessionRefresh(owner);
+      }
+      throw err;
+    }
   },
 
   resolveDecision: async (decisionId, optionId, reasoning) => {
