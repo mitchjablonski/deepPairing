@@ -875,13 +875,6 @@ export class FileStore implements IStore {
         writeJsonAtomic(markerPath, { version: 1, at: artifact.createdAt, expiresAt,
           sessionId: this.sessionId, artifactId: artifact.id, filePath });
       } catch { /* best-effort reminder: absent receipts cause a nag */ }
-      // #784 — presenting the file IS the review boundary: clear the checkpoint
-      // hook's once-per-file reminder, so the next unreviewed edit reminds again
-      // even after this receipt expires unclaimed (review-after-edit flow).
-      try {
-        fs.unlinkSync(path.join(this.basePath, "sessions", this.sessionId, "checkpoint-reminders",
-          crypto.createHash("sha256").update(filePath).digest("hex")));
-      } catch { /* no reminder pending */ }
     }
   }
 
