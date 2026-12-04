@@ -118,3 +118,24 @@ Microsoft's attachment issue shows the attached-container authority:
 https://github.com/microsoft/vscode-remote-release/issues/11979
 The exact manifest source is linked above. All owned-ID, remote URI, workspace
 marker and server-commit checks remain required.
+
+## Attempt 6: separate fixture startup and server progress
+
+The exact rerun of `e3dd2bef`, run `47255631451` attempt 2, acknowledged the
+documented warning and clicked the exact target ID row, then reached the
+150-second container-attached limit without the local UI attached marker.
+That result does not establish whether selection was accepted, server setup
+progressed, or the fixture UI extension registered/activated.
+
+This diagnostic-only offset lists the fixture UI extension through the isolated
+official Code CLI, and records separate module-load/activation/Desktop-UI-kind
+witnesses before any remote folder exists. During the same 150-second wait it
+samples exact owned-container server installation and running server-main
+processes for the packaged desktop commit, as well as workspace probe startup
+and whether the exact selected picker target remains visible/selected. Only
+fixed booleans are published; server process arguments stay inside the container.
+No Enter retry, extra acceptance, extended timeout, authority fallback, or
+probe-independent advance past the strict attachment gate is introduced.
+All existing target, authority equality, remote UI/workspace marker, and server
+commit proof gates remain required. The observations determine which supported
+recovery, if any, is justified in a later offset. No runtime was run locally.

@@ -48,6 +48,40 @@ async function command(win, title) {
   await row.click({timeout: 10000});
 }
 function ui() { try { return JSON.parse(fs.readFileSync(path.join(root, 'ui-proof.json'), 'utf8')); } catch { return {}; } }
+function sampleUiStartup() {
+  try {
+    const startup = JSON.parse(fs.readFileSync(path.join(root, 'ui-startup.json'), 'utf8'));
+    diagnostics.uiProbeModuleLoaded ||= startup.moduleLoaded === true;
+    diagnostics.uiProbeActivated ||= startup.activated === true;
+    diagnostics.uiProbeDesktopKindVerified ||= startup.desktopUiExtension === true;
+  } catch {}
+}
+function sampleOwnedServer(commit) {
+  const bases = ['/home/smoke/.vscode-server/bin/' + commit,
+    '/home/smoke/.vscode-server/cli/servers/Stable-' + commit + '/server'];
+  for (const base of bases) {
+    try {
+      // Only fixed booleans leave the exact owned container. In particular,
+      // process arguments (which can contain server credentials) never leave.
+      const result = JSON.parse(docker([base + '/node', '-e', `
+        const fs = require('node:fs');
+        const [base, commit] = process.argv.slice(1);
+        const installed = require(base + '/product.json').commit === commit &&
+          fs.statSync(base + '/bin/code-server').isFile() && (fs.statSync(base + '/bin/code-server').mode & 0o111) !== 0;
+        let processStarted = false;
+        for (const pid of fs.readdirSync('/proc').filter(value => /^[0-9]+$/.test(value)).slice(0, 1024)) {
+          try {
+            const args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0');
+            if (args[0] === base + '/node' && [base + '/out/server-main.js', base + '/out/vs/server/node/server.main.js'].includes(args[1])) processStarted = true;
+          } catch {}
+        }
+        console.log(JSON.stringify({installed, processStarted}));
+      `, base, commit]));
+      diagnostics.serverInstalledBeforeUiAttached ||= result.installed === true;
+      diagnostics.serverProcessStartedBeforeUiAttached ||= result.installed === true && result.processStarted === true;
+    } catch {}
+  }
+}
 try {
   proof.nonRootDesktop = process.geteuid() !== 0;
   if (!proof.nonRootDesktop) throw new Error();
@@ -76,6 +110,12 @@ try {
   // Install the UI witness in this isolated profile so extension-created windows
   // also discover it; extensionDevelopmentPath is not inherited by new windows.
   fs.cpSync(path.join(packet, 'ui-probe'), path.join(extensions, 'dp.container-ui-probe-0.0.1'), {recursive: true, errorOnExist: true, force: false});
+  try {
+    const registered = execFileSync('/usr/share/code/bin/code', ['--user-data-dir', userData, '--extensions-dir', extensions,
+      '--list-extensions', '--show-versions'], {timeout: 30000, encoding: 'utf8', maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe']});
+    diagnostics.uiProbeRegistrationChecked = true;
+    diagnostics.uiProbeRegistered = registered.split(/\r?\n/).includes('dp.container-ui-probe@0.0.1');
+  } catch { diagnostics.uiProbeRegistrationChecked = false; }
   fs.mkdirSync(path.join(userData, 'User'), {recursive: true});
   fs.writeFileSync(path.join(userData, 'User/settings.json'), JSON.stringify({
     'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'extensions.autoUpdate': false,
@@ -95,6 +135,7 @@ try {
   proof.electronWindowCreated = true;
   await win.waitForSelector('.monaco-workbench', {timeout: 60000});
   proof.workbenchReady = true;
+  sampleUiStartup();
   stage('docker-electron-readiness');
   // Run Docker in the actual Electron main process, whose environment was
   // sanitized at launch. Return only fixed diagnostics and the private short ID.
@@ -208,7 +249,36 @@ try {
   proof.containerTargetClicked = true;
   stage('container-attached');
   const attachDeadline = Date.now() + 150000;
-  while (Date.now() < attachDeadline && !fs.existsSync(path.join(root, 'ui-attached'))) await sleep(500);
+  let nextStartupSample = 0;
+  while (Date.now() < attachDeadline) {
+    sampleUiStartup();
+    if (Date.now() >= nextStartupSample) {
+      sampleOwnedServer(product.commit);
+      try {
+        const remote = JSON.parse(docker(['cat', '/home/smoke/container-proof.json']));
+        diagnostics.workspaceProbeActivatedBeforeUiAttached ||= allowedAuthorities.includes(remote.remoteAuthority) &&
+          remote.remoteNameIsContainer === true && remote.workspaceExtension === true && remote.nonRootWorkspaceHost === true;
+      } catch {}
+      nextStartupSample = Date.now() + 5000;
+    }
+    const attachedWindows = app.windows().filter(window => !window.isClosed());
+    diagnostics.multipleWindowsSeen ||= attachedWindows.length > 1;
+    diagnostics.changedWindowSeen ||= attachedWindows.some(window => window !== initialWindow);
+    for (const window of attachedWindows.slice(0, 8)) {
+      try {
+        const matching = window.locator('.quick-input-widget:visible .monaco-list-row:visible').filter({hasText: target});
+        if (await matching.count() > 0) {
+          diagnostics.targetPickerStillVisibleAfterClick = true;
+          diagnostics.targetPickerSelectedAfterClick ||= await matching.evaluateAll(rows => rows.some(row => row.getAttribute('aria-selected') === 'true'));
+        }
+        diagnostics.dialogSeen ||= await window.locator('.monaco-dialog-box:visible').count() > 0;
+        diagnostics.notificationSeen ||= await window.locator('.notifications-list-container:visible').count() > 0;
+      } catch {}
+    }
+    save();
+    if (fs.existsSync(path.join(root, 'ui-attached'))) break;
+    await sleep(500);
+  }
   if (!fs.existsSync(path.join(root, 'ui-attached'))) throw new Error();
   proof.containerRemoteWindowSeen = true;
   stage('workspace-open');

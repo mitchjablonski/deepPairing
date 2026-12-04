@@ -3,7 +3,10 @@ import path from 'node:path';
 export const diagnosticKeys = ['pickerVisible', 'pickerRowsSeen', 'commandPaletteStillVisible',
   'multipleWindowsSeen', 'changedWindowSeen', 'dialogSeen', 'notificationSeen',
   'targetNameSeen', 'targetIdSeen', 'targetAmbiguous', 'privateLogScanComplete',
-  'trustWarningSeen', 'trustWarningAcknowledged'];
+  'trustWarningSeen', 'trustWarningAcknowledged', 'uiProbeRegistrationChecked', 'uiProbeRegistered',
+  'uiProbeModuleLoaded', 'uiProbeActivated', 'uiProbeDesktopKindVerified',
+  'serverInstalledBeforeUiAttached', 'serverProcessStartedBeforeUiAttached', 'workspaceProbeActivatedBeforeUiAttached',
+  'targetPickerStillVisibleAfterClick', 'targetPickerSelectedAfterClick'];
 export const failureCategories = ['unclassified', 'owned-container-mismatch', 'docker-cli-unavailable', 'docker-permission-denied',
   'docker-daemon-unavailable', 'extension-activation-failed'];
 export function category(text) {

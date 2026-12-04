@@ -1,9 +1,21 @@
 const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
+// Independent early witnesses: record module discovery and activation even
+// before a remote workspace exists. Never store an authority, path or error.
+const startupRoot = process.env.STAGE1_ROOT;
+const startup = {moduleLoaded: true, activated: false, desktopUiExtension: false};
+const saveStartup = () => {
+  if (startupRoot) fs.writeFileSync(path.join(startupRoot, 'ui-startup.json'), JSON.stringify(startup), {mode: 0o600});
+};
+try { saveStartup(); } catch {}
 exports.activate = context => {
   const root = process.env.STAGE1_ROOT;
   if (!root) return;
+  startup.activated = true;
+  startup.desktopUiExtension = vscode.env.uiKind === vscode.UIKind.Desktop &&
+    vscode.extensions.getExtension('dp.container-ui-probe')?.extensionKind === vscode.ExtensionKind.UI;
+  try { saveStartup(); } catch {}
   let busy = false;
   const timer = setInterval(async () => {
     if (busy) return;
