@@ -39,13 +39,18 @@ function recordedLine(a: Artifact, r: PageFileWatchRecorded, ended = false): str
   return line;
 }
 
-function refusedLine(a: Artifact, r: PageFileWatchRefused, ended = false): string {
+/** #773 — shared plain-line summary for a refused watched page save. */
+export function formatRefusedWatchLine(a: Artifact, r: PageFileWatchRefused, ended = false): string {
   const visible = ended ? `The saved page stayed at v${a.version}.` : `Your pair still sees v${a.version}.`;
   if (r.cause === "gate") {
-    return `- ⛔ A save to ${r.sourcePath} was NOT recorded as a new version of ${a.id} "${a.title}": ${r.message}. ` +
+    return `⛔ A save to ${r.sourcePath} was NOT recorded as a new version of ${a.id} "${a.title}": ${r.message}. ` +
       visible + (ended ? "" : " Change the page so it no longer proposes that approach (the next save is checked again), or ask your pair.");
   }
-  return `- ⚠ A save to ${r.sourcePath} could not be recorded for ${a.id} "${a.title}": ${r.message}. ${visible}`;
+  return `⚠ A save to ${r.sourcePath} could not be recorded for ${a.id} "${a.title}": ${r.message}. ${visible}`;
+}
+
+function refusedLine(a: Artifact, r: PageFileWatchRefused, ended = false): string {
+  return `- ${formatRefusedWatchLine(a, r, ended)}`;
 }
 
 /**

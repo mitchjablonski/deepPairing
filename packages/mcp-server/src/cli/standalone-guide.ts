@@ -208,10 +208,15 @@ ${renderPageAuthoringGuide()}
   or you may have acknowledged everything already. Check artifact.status
   (draft or reviewing: no verdict yet) and successor, or wait for the human
   to tell you they are done.
-  A read returns at most ${PAGE_FEEDBACK_MAX_COMMENTS} items and ${PAGE_FEEDBACK_MAX_KIB} KiB of JSON. The verdict claims space
+  If a watched save (--path) was refused by the rejection gate or could not be
+  read while this version is still open, fileWatchRefused reports it once:
+    - cause: "gate" | "unreadable", sourcePath, at, message, summary
+      (plus concept on gate refusals). Change the file or ask your pair;
+      a clean save still supersedes into successor.id.
+  A read returns at most ${PAGE_FEEDBACK_MAX_COMMENTS} items and ${PAGE_FEEDBACK_MAX_KIB} KiB of JSON. The verdict and fileWatchRefused claim space
   first. omittedComments counts anchored comments that didn't fit, and
   omittedNotes counts unanchored notes that didn't fit. Returned comments
-  and notes stay whole. File-watch notices are not included.
+  and notes stay whole. Auto-recorded watch notices are not included; follow successor.id instead.
 
 4a. ANSWER A COMMENT
   deeppairing reply-comment --session-id <sessionId> --artifact-id <artifactId> --comment-id <commentId> --request-id <uuid> --answer "Your answer"
@@ -241,10 +246,10 @@ ${renderPageAuthoringGuide()}
   the new version, read the ORIGINAL page:
   deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId>
   and follow successor.id once it appears. No successor yet means the save
-  hasn't been recorded (or was unchanged or refused). A save the gate refuses
-  writes a notice on the live version that read-page-feedback doesn't return
-  yet, so if no successor appears after the quiet window, check the page in
-  the companion. A watched save can't acknowledge comments by ID.
+  hasn't been recorded (or was unchanged or refused). If a watched save on this
+  open version was refused (by the gate or because the file could not be read),
+  read-page-feedback reports fileWatchRefused once with the stored message
+  and summary (and --wait-ms wakes for it). A watched save can't acknowledge comments by ID.
 
   5b. INLINE PAGE (presented with --file)
   deeppairing revise-page --session-id <sessionId> --artifact-id <artifactId> --request-id <uuid> --file page.html --reason "What changed" [--ack-comment-id <commentId> ...]

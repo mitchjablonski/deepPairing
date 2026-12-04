@@ -1801,6 +1801,7 @@ export class FileStore implements IStore {
     if (next.recorded === undefined && next.refused === undefined) delete (art as { fileWatch?: unknown }).fileWatch;
     else art.fileWatch = next;
     this.scheduleFlush();
+    if (key === "refused" && notice !== undefined && !notice.delivered) this.notifyFeedbackWaiters();
   }
 
   /**

@@ -1,0 +1,361 @@
+/**
+ * #773 — standalone `read-page-feedback` reports refused watched saves
+ * (`fileWatch.refused`) once, matching MCP `check_feedback` and closed-artifact
+ * semantics, and wakes `--wait-ms` on an open refused version.
+ *
+ * Fakes, not mocks: real `createDaemon` and Hono routes, real `FileStore` on
+ * temp projects, real files, and a fake directory watcher (`pageWatch` seam).
+ */
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { PAGE_HTML_MAX_BYTES, readFileWatch } from "@deeppairing/shared";
+import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
+import { projectHashOf } from "../../project-root.js";
+import { createStandaloneSessionId } from "../../standalone-session-id.js";
+import { FileStore } from "../../store/file-store.js";
+import { createDaemon, type Daemon } from "../create-daemon.js";
+import { hasPageFeedback, MAX_RESPONSE_BYTES, readPageFeedback } from "../page-feedback.js";
+
+const b64 = (html: string) => Buffer.from(html).toString("base64");
+
+const until = async (cond: () => boolean, ms = 2_000) => {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+function fixture() {
+  const fx = withGlobalStore("dp-cli-refused-watch-");
+  const root = fx.dir;
+  const sessionId = createStandaloneSessionId(root);
+  const daemons: Daemon[] = [];
+  const watchers: Array<{ dir: string; fire: (name: string) => void; closed: boolean }> = [];
+  const start = () => {
+    const daemon = createDaemon({
+      projectRoot: root,
+      authToken: "test-token",
+      log: () => {},
+      exitProcess: () => {},
+      releaseListenSocket: () => {},
+      env: {},
+      pageWatch: {
+        watch: (dir, listener) => {
+          const w = { dir, closed: false, fire: (name: string) => { if (!w.closed) listener("change", name); } };
+          watchers.push(w);
+          return { close: () => { w.closed = true; } };
+        },
+        pollIntervalMs: 0,
+        quietMs: 20,
+        minIntervalMs: 0,
+      },
+    });
+    daemons.push(daemon);
+    return daemon;
+  };
+  const post = (daemon: Daemon, route: string, body: object) =>
+    daemon.app.request(`http://localhost/api/internal/sessions/${sessionId}/${route}`, {
+      method: "POST",
+      headers: {
+        Host: "localhost",
+        "Content-Type": "application/json",
+        "X-Project-Hash": projectHashOf(root),
+        Authorization: "Bearer test-token",
+      },
+      body: JSON.stringify({ expectedProjectRoot: root, ...body }),
+    });
+  const open = async (daemon: Daemon) =>
+    expect((await post(daemon, "open-review", { mode: "open" })).status).toBe(200);
+  const presentPath = async (daemon: Daemon, relPath: string, title = "Hosting") => {
+    const res = await post(daemon, "present-page", {
+      operationId: randomUUID(),
+      args: { title, path: relPath },
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()).structuredContent.artifactId as string;
+  };
+  const readFeedback = async (daemon: Daemon, artifactId: string, waitMs?: number) => {
+    const res = await post(daemon, "read-page-feedback", {
+      artifactId,
+      ...(waitMs !== undefined ? { waitMs } : {}),
+    });
+    expect(res.status).toBe(200);
+    return await res.json() as Record<string, unknown>;
+  };
+  return {
+    root,
+    sessionId,
+    watchers,
+    start,
+    post,
+    open,
+    presentPath,
+    readFeedback,
+    dispose: () => {
+      for (const daemon of daemons) {
+        for (const store of daemon.sessions.values()) store.dispose();
+        daemon.dispose();
+      }
+      fx.dispose();
+    },
+  };
+}
+
+describe("#773 — standalone read-page-feedback reports refused watched saves", () => {
+  it("reports a gate-refused watched save once (with reason, concept, and summary), and omits it thereafter", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Keep VM.</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      store.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive for our scale" });
+
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      await until(() => f.watchers.length === 1);
+
+      // Clean initial state has no refusal notice.
+      const before = await f.readFeedback(daemon, v1);
+      expect(before.fileWatchRefused).toBeUndefined();
+
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Move the service to Railway today.</p>");
+      f.watchers[0]!.fire("page.html");
+      await until(() => !!readFileWatch(store.getArtifacts().find((a) => a.id === v1)!.fileWatch).refused);
+      await daemon.pageWatcher.idle();
+
+      const first = await f.readFeedback(daemon, v1);
+      expect(first.fileWatchRefused).toMatchObject({
+        at: expect.any(String),
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        concept: "Deploy: Railway",
+      });
+      const refused = first.fileWatchRefused as { message: string; summary: string };
+      expect(refused.message).toContain("too expensive for our scale");
+      expect(refused.summary).toContain(`was NOT recorded as a new version of ${v1} "Hosting"`);
+      expect(refused.summary).toContain("Your pair still sees v1.");
+      expect(first.fileWatchRefused).not.toHaveProperty("digest");
+      expect(first.fileWatchRefused).not.toHaveProperty("delivered");
+      expect(readFileWatch(store.getArtifacts().find((a) => a.id === v1)!.fileWatch).refused?.delivered).toBe(true);
+
+      // Already-delivered notice produces no fileWatchRefused on repeat reads.
+      const second = await f.readFeedback(daemon, v1);
+      expect(second.fileWatchRefused).toBeUndefined();
+
+      // A new refusal with different bytes creates a fresh notice and delivers once again.
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Use Railway with autoscaling.</p>");
+      f.watchers[0]!.fire("page.html");
+      await until(() => readFileWatch(store.getArtifacts().find((a) => a.id === v1)!.fileWatch).refused?.delivered !== true);
+      await daemon.pageWatcher.idle();
+
+      const third = await f.readFeedback(daemon, v1);
+      expect(third.fileWatchRefused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
+      expect((await f.readFeedback(daemon, v1)).fileWatchRefused).toBeUndefined();
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("reports an unreadable watched save once with cause 'unreadable' and stored reason", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Inside</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      await until(() => f.watchers.length === 1);
+
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), `<p>${"a".repeat(PAGE_HTML_MAX_BYTES)}</p>`);
+      f.watchers[0]!.fire("page.html");
+      await until(() => !!readFileWatch(store.getArtifacts().find((a) => a.id === v1)!.fileWatch).refused);
+      await daemon.pageWatcher.idle();
+
+      const res = await f.readFeedback(daemon, v1);
+      expect(res.fileWatchRefused).toMatchObject({
+        sourcePath: "docs/page.html",
+        cause: "unreadable",
+      });
+      expect((res.fileWatchRefused as { summary: string }).summary).toContain(`could not be recorded for ${v1} "Hosting"`);
+      expect((await f.readFeedback(daemon, v1)).fileWatchRefused).toBeUndefined();
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("omits refusal on a clean save, and suppresses + consumes undelivered refusals on superseded or closed versions", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Initial</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      store.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive" });
+
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      await until(() => f.watchers.length === 1);
+
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Deploy to Railway.</p>");
+      f.watchers[0]!.fire("page.html");
+      await until(() => !!readFileWatch(store.getArtifacts().find((a) => a.id === v1)!.fileWatch).refused);
+      await daemon.pageWatcher.idle();
+
+      // A subsequent clean save supersedes v1 into v2 and marks v1's refusal delivered.
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Keep existing host.</p>");
+      f.watchers[0]!.fire("page.html");
+      await until(() => store.getArtifacts().length === 2);
+      await daemon.pageWatcher.idle();
+      const v2 = store.getArtifacts().find((a) => a.parentId === v1)!.id;
+
+      expect((await f.readFeedback(daemon, v1)).fileWatchRefused).toBeUndefined();
+      expect((await f.readFeedback(daemon, v2)).fileWatchRefused).toBeUndefined();
+
+      // An undelivered refusal seeded on an already-closed version (approved) is consumed silently.
+      store.setPageFileWatch(v2, "refused", {
+        at: new Date().toISOString(),
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        message: "stale refusal",
+        digest: "closed-digest",
+      });
+      store.updateArtifactStatus(v2, "approved", "ui_approve_button");
+      expect(hasPageFeedback(store, v2)).toBe(false);
+      expect((await f.readFeedback(daemon, v2)).fileWatchRefused).toBeUndefined();
+      expect(readFileWatch(store.getArtifacts().find((a) => a.id === v2)!.fileWatch).refused?.delivered).toBe(true);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("wakes --wait-ms immediately on a refused watched save and does not wake again after delivery", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Initial</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      store.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive" });
+
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      await until(() => f.watchers.length === 1);
+
+      const waiting = f.readFeedback(daemon, v1, 5_000);
+      await new Promise((r) => setTimeout(r, 30));
+
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Use Railway now.</p>");
+      f.watchers[0]!.fire("page.html");
+
+      const first = await waiting;
+      expect(first.waitStatus).toBe("feedback_available");
+      expect(first.fileWatchRefused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
+
+      // Second wait sees no pending feedback and times out instead of returning immediately.
+      expect(hasPageFeedback(store, v1)).toBe(false);
+      const second = await f.readFeedback(daemon, v1, 25);
+      expect(second.waitStatus).toBe("timed_out");
+      expect(second.fileWatchRefused).toBeUndefined();
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("delivers an undelivered refusal to only one concurrent reader", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Initial</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      store.setPageFileWatch(v1, "refused", {
+        at: new Date().toISOString(),
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        message: "too expensive",
+        concept: "Deploy: Railway",
+        digest: "race-digest",
+      });
+
+      const [a, b] = await Promise.all([f.readFeedback(daemon, v1), f.readFeedback(daemon, v1)]);
+      const deliveredCount = [a.fileWatchRefused, b.fileWatchRefused].filter(Boolean).length;
+      expect(deliveredCount).toBe(1);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("enforces MAX_RESPONSE_BYTES when fileWatchRefused coexists with a large verdict and comments", async () => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      store.createArtifact({
+        id: "art_cap",
+        type: "page",
+        title: "Hosting",
+        content: { title: "Hosting", html: `<p>Base ${b64("x").slice(0, 4)}</p>`, sourcePath: "docs/page.html" },
+      });
+      store.addComment({ id: "cmt_verdict", artifactId: "art_cap", author: "human", content: "r".repeat(MAX_RESPONSE_BYTES), verdictFeedback: true });
+      store.updateArtifactStatus("art_cap", "revised", "ui_revise_button", { feedbackCommentId: "cmt_verdict" });
+      store.addComment({ id: "cmt_note", artifactId: "art_cap", author: "human", content: "Extra note" });
+      store.setPageFileWatch("art_cap", "refused", {
+        at: new Date().toISOString(),
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        message: "too expensive",
+        concept: "Deploy: Railway",
+        digest: "cap-digest",
+      });
+
+      const res = await f.readFeedback(daemon, "art_cap");
+      expect(Buffer.byteLength(JSON.stringify(res))).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+      expect(res.fileWatchRefused).toMatchObject({ cause: "gate" });
+      expect(res.verdict).toMatchObject({ status: "revised", reasonTruncated: true });
+      expect(res.omittedNotes).toBe(1);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("reports undelivered refusals read-only with ended wording after standalone closeout (warm & cold identical)", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Initial</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      store.setPageFileWatch(v1, "refused", {
+        at: new Date().toISOString(),
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        message: "too expensive",
+        concept: "Deploy: Railway",
+        digest: "end-digest",
+      });
+      await daemon.standaloneCloseout.end(f.sessionId);
+
+      const warm1 = await f.readFeedback(daemon, v1);
+      const warm2 = await f.readFeedback(daemon, v1);
+      expect(warm1.fileWatchRefused).toMatchObject({ cause: "gate", concept: "Deploy: Railway" });
+      expect((warm1.fileWatchRefused as { summary: string }).summary).toContain("The saved page stayed at v1.");
+      // Ended reads are non-mutating: a cold reader sees the same payload.
+      expect(warm2).toEqual(warm1);
+      const snapshot = FileStore.openSessionSnapshot(f.root, f.sessionId)!;
+      expect(readPageFeedback(snapshot, v1, undefined, { ended: true })).toEqual(warm1);
+    } finally {
+      f.dispose();
+    }
+  });
+});

@@ -31,7 +31,7 @@ import { standaloneReplyInputSchema, replyStandaloneComment, replayEndedStandalo
 import { readStandaloneReplaySnapshot, StandaloneCloseoutError, type StandaloneCloseout, type StandaloneReviewState } from "./standalone-closeout.js";
 import type { StandaloneReplaySnapshot } from "./standalone-receipts.js";
 import { pageRevisionFeedbackIdsSchema } from "../store/page-revision-feedback.js";
-import { readPageFeedback } from "./page-feedback.js";
+import { readPageFeedback, readPageFeedbackWithNotices, type PageFeedbackWaitStatus } from "./page-feedback.js";
 import { MAX_PAGE_FEEDBACK_WAIT_MS, waitForPageFeedback, type PageFeedbackPresence } from "./page-feedback-wait.js";
 import { decisionFeedback, MAX_DECISION_WAIT_MS, type StandaloneDecisionRead } from "../mcp/tools/decision-feedback.js";
 
@@ -961,14 +961,32 @@ export function createDaemonRoutes(
         if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
         if ("response" in ended) return ended.response;
         return render(readPageFeedback(ended.view, artifactId, waitMs === undefined ? undefined
-          : { waitStatus: "session_ended", companionSeen }));
+          : { waitStatus: "session_ended", companionSeen }, { ended: true }));
+      };
+      const readLive = (store: FileStore, wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean }): Response => {
+        const { result, fileWatchRef } = readPageFeedbackWithNotices(store, artifactId, wait);
+        if (fileWatchRef) {
+          const release = standaloneCloseout?.admitWrite(sessionId);
+          if (standaloneCloseout && !release) {
+            if (standaloneCloseout.state(sessionId).state === "ended") {
+              return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
+            }
+          } else {
+            try {
+              store.acknowledgeFileWatchNotices([fileWatchRef]);
+            } finally {
+              release?.();
+            }
+          }
+        }
+        return render(result);
       };
       if (standaloneCloseout?.state(sessionId).state === "ended") {
         return readEnded(pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
       }
       const lookup = requireWarmStandaloneStore(c, expectedProjectRoot, sessionId, "read-page-feedback");
       if (!lookup.ok) return lookup.response;
-      if (waitMs === undefined) return render(readPageFeedback(lookup.store, artifactId));
+      if (waitMs === undefined) return readLive(lookup.store);
       const result = await waitForPageFeedback({
         store: lookup.store, artifactId, deadline, signal, presence: pageFeedbackPresence,
         isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
@@ -980,7 +998,11 @@ export function createDaemonRoutes(
       if (standaloneCloseout?.state(sessionId).state === "ended") {
         return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
       }
-      return render(result.result);
+      if (!result.result || result.result === "metadata_too_large") return render(result.result);
+      return readLive(lookup.store, {
+        waitStatus: result.result.waitStatus!,
+        companionSeen: result.result.companionSeen!,
+      });
     });
   }
 
