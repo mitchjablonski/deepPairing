@@ -5,12 +5,18 @@ description: Use at the start of any coding task in a project that uses deepPair
 
 # deepPairing
 
-Run this at the start of the task and follow what it prints:
+Run the guide at the start of the task and follow what it prints. From a project that already has the pinned deepPairing tarballs installed, use the project's CLI.
 
 ```bash
-node <checkout>/packages/mcp-server/dist/cli/init.js guide
+npx --no-install deeppairing guide
 ```
 
-If you linked the CLI onto your `PATH` (for example with `pnpm link --global`), run `deeppairing guide` directly. Pre-1.0, `@deeppairing/mcp-server` is not published on npm yet — point `<checkout>` at your built source clone (or use the exact path recorded by `setup-agent`).
+On Windows PowerShell, use `npx.cmd --no-install deeppairing guide` if PowerShell blocks `npx.ps1`.
+
+If you linked the CLI onto your `PATH`, run `deeppairing guide`. If `setup-agent` recorded a guide command, run that exact command. Otherwise use the CLI in your built source checkout.
+
+```bash
+node "<checkout>/packages/mcp-server/dist/cli/init.js" guide
+```
 
 The guide is the protocol. It ships with the CLI you are driving, so don't work from memory or from this file.
