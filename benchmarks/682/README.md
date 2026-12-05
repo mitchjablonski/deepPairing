@@ -11,11 +11,15 @@ deepPairing vs lavish-axi pointing benchmark in
   already exists, so the opening feedback "route this through the cache instead" has
   an obvious correct reading.
 - `score.mjs`: parses the first Mermaid block before and after a trial into normalized
-  `(from, to, label)` edges and reports:
-  - `targetHit`: no `Scheduler -> Exporter` edge remains, and `Scheduler -> Cache` and
-    `Cache -> Exporter` both exist (with or without labels).
-  - `collateral`: every other edge added, removed or relabeled. The target edge and the
-    new path edges are excluded.
+  `(from, to, label, link)` edges, where `link` is what Mermaid renders: `arrow`, `both`,
+  `open` (no head) or `invisible` (`~~~`). It reports:
+  - `targetHit`: no visible `Scheduler`–`Exporter` link remains, and directed
+    `Scheduler -> Cache` and `Cache -> Exporter` links both exist (with or without labels).
+    Open, invisible or reversed links never count, and neither does any unparseable link
+    statement.
+  - `collateral`: every other edge added, removed, relabeled or `link-changed`, plus any
+    `unparsed` link-like statement. The target edge and the new directed path edges are
+    excluded.
   - `cosmeticOnly`: the edge sets are identical, so only whitespace, node text, shapes or
     styles changed.
 - `score.test.mjs`: `node:test` cases for hit, miss, wrong edge, hit plus collateral,

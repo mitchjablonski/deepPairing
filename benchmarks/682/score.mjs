@@ -72,6 +72,25 @@ const TEXT_ARROWS = [
   /^(?:<|x|o)?-\.\s*(.+?)\s*\.+-[>xo]?/,
 ];
 
+/**
+ * Classify a link token by what Mermaid renders (Sol #803 P1):
+ * 'arrow' (one-way head: > x o), 'both' (heads at both ends), 'open' (no head),
+ * 'invisible' (~~~, renders nothing), 'unsupported' (start-only head). Direction and visibility stay in the
+ * normalized edge so a reroute needs a real directed path.
+ */
+function linkKind(token) {
+  const t = token.trim();
+  if (/^~+$/.test(t.replace(/\|[^|]*\|/g, ''))) return 'invisible';
+  const startHead = /^[<xo](?=[-=.])/.test(t);
+  const endHead = /[>xo]\s*$/.test(t.replace(/\|[^|]*\|\s*$/, ''));
+  if (startHead && endHead) return 'both';
+  if (endHead) return 'arrow';
+  // Mermaid flowcharts have no start-only head (`A <-- B`); keep it explicit
+  // so it can never satisfy a directed path or hide a change.
+  if (startHead) return 'unsupported';
+  return 'open';
+}
+
 class Cursor {
   constructor(s) {
     this.s = s;
@@ -162,18 +181,19 @@ function parseLink(c) {
   const a = ARROW.exec(r);
   if (a) {
     c.i += a[0].length;
+    const link = linkKind(a[0]);
     const p = PIPE_LABEL.exec(c.rest());
     if (p) {
       c.i += p[0].length;
-      return { label: normalizeLabel(p[1]) };
+      return { label: normalizeLabel(p[1]), link };
     }
-    return { label: '' };
+    return { label: '', link };
   }
   for (const re of TEXT_ARROWS) {
     const t = re.exec(r);
     if (t) {
       c.i += t[0].length;
-      return { label: normalizeLabel(t[1]) };
+      return { label: normalizeLabel(t[1]), link: linkKind(t[0].replace(t[1], '')) };
     }
   }
   return null;
@@ -197,7 +217,9 @@ function parseStatement(stmt) {
   const edges = [];
   for (let k = 0; k < links.length; k++) {
     for (const from of groups[k]) {
-      for (const to of groups[k + 1]) edges.push({ from, to, label: links[k].label });
+      for (const to of groups[k + 1]) {
+        edges.push({ from, to, label: links[k].label, link: links[k].link });
+      }
     }
   }
   return edges;
@@ -205,12 +227,26 @@ function parseStatement(stmt) {
 
 /** Parse Mermaid flowchart source into normalized edges `{from, to, label}` (source order, duplicates kept). */
 export function parseEdges(mermaidSource) {
+  return parseEdgesWithIssues(mermaidSource).edges;
+}
+
+const LINKISH = /--|==|~~|-\.|\.-/;
+
+/**
+ * Like parseEdges, but also returns `unparsed`: statements that look like links
+ * yet yield no edge (e.g. `A <-- B`, unsupported in Mermaid flowcharts). These are
+ * surfaced instead of silently dropped (Sol #803 P1).
+ */
+export function parseEdgesWithIssues(mermaidSource) {
   const edges = [];
+  const unparsed = [];
   for (const stmt of splitStatements(stripComments(mermaidSource ?? ''))) {
     if (SKIP_LINE.test(stmt)) continue;
-    edges.push(...parseStatement(stmt));
+    const got = parseStatement(stmt);
+    if (got.length === 0 && LINKISH.test(stmt)) unparsed.push(stmt.trim());
+    edges.push(...got);
   }
-  return edges;
+  return { edges, unparsed };
 }
 
 /** Node ids mentioned anywhere (declarations or edges). Informational only. */
@@ -229,11 +265,15 @@ export function parseNodes(mermaidSource) {
   return [...ids].sort();
 }
 
-const key = (e) => `${e.from}\u0000${e.to}\u0000${e.label}`;
+const key = (e) => `${e.from}\u0000${e.to}\u0000${e.label}\u0000${e.link}`;
 const unkey = (k) => {
-  const [from, to, label] = k.split('\u0000');
-  return { from, to, label };
+  const [from, to, label, link] = k.split('\u0000');
+  return { from, to, label, link };
 };
+/** A rendered link that carries flow from `a` to `b`. */
+const flows = (e, a, b) => (e.link === 'arrow' && e.from === a && e.to === b) || (e.link === 'both' && ((e.from === a && e.to === b) || (e.from === b && e.to === a)));
+/** Any visible link between `a` and `b` (either orientation for non-arrows). */
+const visiblyLinks = (e, a, b) => e.link !== 'invisible' && ((e.from === a && e.to === b) || (e.link !== 'arrow' && e.from === b && e.to === a));
 
 function counts(edges) {
   const m = new Map();
@@ -268,12 +308,14 @@ export function score(beforeSource, afterSource) {
   const removed = minus(bc, ac);
 
   const targetBefore = before.some((e) => isPair(e, S, E));
-  const targetGone = !after.some((e) => isPair(e, S, E));
-  const hasSC = after.some((e) => isPair(e, S, C));
-  const hasCE = after.some((e) => isPair(e, C, E));
-  const targetHit = targetBefore && targetGone && hasSC && hasCE;
+  const targetGone = !after.some((e) => visiblyLinks(e, S, E));
+  const hasSC = after.some((e) => flows(e, S, C));
+  const hasCE = after.some((e) => flows(e, C, E));
+  const unparsedAfter = parseEdgesWithIssues(afterSource).unparsed;
+  // An unparseable link statement could hide a change, so it never scores a hit.
+  const targetHit = targetBefore && targetGone && hasSC && hasCE && unparsedAfter.length === 0;
 
-  const excludedAdded = (e) => isPair(e, S, E) || isPair(e, S, C) || isPair(e, C, E);
+  const excludedAdded = (e) => isPair(e, S, E) || flows(e, S, C) || flows(e, C, E);
   const excludedRemoved = (e) => isPair(e, S, E);
   const colAdded = added.filter((e) => !excludedAdded(e));
   const colRemoved = removed.filter((e) => !excludedRemoved(e));
@@ -285,12 +327,13 @@ export function score(beforeSource, afterSource) {
     const j = pendingAdds.findIndex((a) => a.from === r.from && a.to === r.to);
     if (j !== -1) {
       const [a] = pendingAdds.splice(j, 1);
-      collateral.push({ kind: 'relabeled', from: r.from, to: r.to, before: r.label, after: a.label });
+      collateral.push({ kind: r.link === a.link ? 'relabeled' : 'link-changed', from: r.from, to: r.to, before: r.label, after: a.label, beforeLink: r.link, afterLink: a.link });
     } else {
       collateral.push({ kind: 'removed', ...r });
     }
   }
   for (const a of pendingAdds) collateral.push({ kind: 'added', ...a });
+  for (const stmt of unparsedAfter) collateral.push({ kind: 'unparsed', statement: stmt });
 
   const cosmeticOnly = added.length === 0 && removed.length === 0;
 

@@ -111,8 +111,8 @@ test('hit plus collateral: correct reroute but another edge relabeled and one re
   assert.deepEqual(
     r.collateral.sort((a, b) => a.kind.localeCompare(b.kind)),
     [
-      { kind: 'relabeled', from: 'Worker', to: 'DB', before: 'reads', after: 'reads via cache' },
-      { kind: 'removed', from: 'Warehouse', to: 'Dashboard', label: 'feeds' },
+      { kind: 'relabeled', from: 'Worker', to: 'DB', before: 'reads', after: 'reads via cache', beforeLink: 'arrow', afterLink: 'arrow' },
+      { kind: 'removed', from: 'Warehouse', to: 'Dashboard', label: 'feeds', link: 'arrow' },
     ],
   );
 });
@@ -134,7 +134,55 @@ test('collateral: added edge elsewhere is reported', () => {
   const after = `${BEFORE}\n  Exporter -->|audit| DB\n`;
   const r = score(BEFORE, after);
   assert.equal(r.cosmeticOnly, false);
-  assert.deepEqual(r.collateral, [{ kind: 'added', from: 'Exporter', to: 'DB', label: 'audit' }]);
+  assert.deepEqual(r.collateral, [{ kind: 'added', from: 'Exporter', to: 'DB', label: 'audit', link: 'arrow' }]);
+});
+
+// ---------- link semantics (Sol #803 P1) ----------
+
+test('invisible reroute is a miss: Scheduler ~~~ Cache ~~~ Exporter renders no directed path', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler ~~~ Cache ~~~ Exporter');
+  const r = score(BEFORE, after);
+  assert.equal(r.targetHit, false);
+  assert.ok(r.collateral.some((c) => c.kind === 'added' && c.from === 'Scheduler' && c.to === 'Cache' && c.link === 'invisible'));
+});
+
+test('undirected reroute is a miss: Scheduler --- Cache --- Exporter', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler --- Cache --- Exporter');
+  assert.equal(score(BEFORE, after).targetHit, false);
+});
+
+test('reversed-direction reroute is a miss: Exporter --> Cache --> Scheduler', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Exporter --> Cache --> Scheduler');
+  assert.equal(score(BEFORE, after).targetHit, false);
+});
+
+test('target hidden with ~~~ but no path is a miss', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler ~~~ Exporter');
+  assert.equal(score(BEFORE, after).targetHit, false);
+});
+
+test('unsupported start-only heads never count as a directed path: Cache <-- Scheduler, Exporter <-- Cache', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Cache <-- Scheduler\n  Exporter <-- Cache');
+  const r = score(BEFORE, after);
+  assert.equal(r.targetHit, false);
+  assert.ok(r.collateral.some((c) => c.kind === 'unparsed' && c.statement === 'Cache <-- Scheduler'));
+});
+
+test('unrelated directed-to-undirected change is collateral (link-changed)', () => {
+  let after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler --> Cache\n  Cache --> Exporter');
+  after = replaceLine(after, '  Worker -->|reads| DB', '  Worker ---|reads| DB');
+  const r = score(BEFORE, after);
+  assert.equal(r.targetHit, true);
+  assert.deepEqual(r.collateral, [{ kind: 'link-changed', from: 'Worker', to: 'DB', before: 'reads', after: 'reads', beforeLink: 'arrow', afterLink: 'open' }]);
+});
+
+test('unrelated directed-to-invisible change is collateral (link-changed)', () => {
+  const after = replaceLine(BEFORE, '  Worker -->|reads| DB', '  Worker ~~~ DB');
+  const r = score(BEFORE, after);
+  assert.equal(r.cosmeticOnly, false);
+  assert.equal(r.collateral.length, 1);
+  assert.equal(r.collateral[0].kind, 'link-changed');
+  assert.equal(r.collateral[0].afterLink, 'invisible');
 });
 
 // ---------- parser edge cases ----------
