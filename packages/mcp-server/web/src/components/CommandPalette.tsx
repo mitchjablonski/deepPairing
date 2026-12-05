@@ -151,10 +151,19 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       // one specific toast names the refusals (the palette has no in-place note).
       action: async () => {
         if (offline) return;
+        // Bind every queued plan to the revision rendered at activation, before
+        // an earlier request can wait while a live update replaces a later plan.
+        const approvals = approvableDrafts.map((a) => ({
+          id: a.id,
+          reviewedRevision: a.type === "plan" ? a.updatedAt : undefined,
+        }));
         const refused: ApproveRefusal["kind"][] = [];
-        for (const a of approvableDrafts) {
+        for (const a of approvals) {
           try {
-            await updateArtifactStatus(a.id, "approved", undefined, undefined, undefined, { inlineRefusal: true });
+            await updateArtifactStatus(a.id, "approved", undefined, undefined, undefined, {
+              inlineRefusal: true,
+              ...(a.reviewedRevision !== undefined ? { reviewedRevision: a.reviewedRevision } : {}),
+            });
           } catch (err) {
             const refusal = approveRefusalOf(err);
             if (refusal) { refused.push(refusal.kind); continue; }

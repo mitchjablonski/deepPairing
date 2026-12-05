@@ -9,10 +9,11 @@
  * parses index.css and needs no DOM); the landmark/heading-order half is
  * additionally scanned by axe in `e2e/a11y.e2e.ts`.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { Artifact } from "@deeppairing/shared";
 import { MermaidDiagram } from "../MermaidDiagram";
+import { FakeMermaidEngine, installFakeMermaidEngine } from "./FakeMermaidEngine";
 import { ChangesetArtifact } from "../artifacts/ChangesetArtifact";
 import { ArtifactPanel } from "../ArtifactPanel";
 import { ResearchArtifact } from "../artifacts/ResearchArtifact";
@@ -20,13 +21,10 @@ import { WalkMeThroughButton } from "../WalkMeThrough";
 import { useArtifactStore } from "../../stores/artifact";
 import { useOverlayStore } from "../../stores/overlay";
 
-const renderMock = vi.hoisted(() => vi.fn());
-const initializeMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: initializeMock, render: renderMock } }));
+let engine: FakeMermaidEngine;
 
 beforeEach(() => {
-  renderMock.mockReset();
-  renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><g class='node'></g></svg>" });
+  engine = installFakeMermaidEngine({ defaultSvg: "<svg aria-label='diagram'><g class='node'></g></svg>" });
   useOverlayStore.setState({ count: 0 });
   useArtifactStore.setState({ artifacts: [], comments: {}, selectedArtifactId: null });
 });
@@ -109,7 +107,7 @@ describe("Q4 #1 — the diagram well is capped and its controls sit ABOVE it", (
   });
 
   it("leaves the Q5 skeleton and the broken-diagram degrade untouched", async () => {
-    renderMock.mockRejectedValue(new Error("Parse error on line 1"));
+    engine.failWith(new Error("Parse error on line 1"));
     render(<MermaidDiagram source="not a diagram" />);
     await waitFor(() => expect(screen.getByText(/Couldn.t render this diagram/)).toBeInTheDocument());
     // The degrade path shows source and never mounts a capped well.

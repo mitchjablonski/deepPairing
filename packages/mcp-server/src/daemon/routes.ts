@@ -13,7 +13,7 @@ import { z } from "zod";
 import { FileStore, ParentSupersededError, ReservedVerdictFeedbackIdError, type SessionSnapshotView } from "../store/file-store.js";
 import { ERROR_CODES } from "../error-codes.js";
 import { cliInvocation } from "../cli-invocation.js";
-import type { PreflightTrace } from "@deeppairing/shared";
+import type { FileWatchNoticeRef, PreflightTrace } from "@deeppairing/shared";
 import { AutonomyLevelSchema, decisionCanAcceptAnswer, DetailDensitySchema, errorMessage, PAGE_HTML_MAX_BYTES, PersonaSchema, SuggestionUpdateBodySchema } from "@deeppairing/shared";
 import { validateSuggestionTransition } from "../store/store-interface.js";
 import { recordMetricEvent } from "../store/metrics-store.js";
@@ -956,28 +956,36 @@ export function createDaemonRoutes(
         if (result === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
         return c.json(result);
       };
-      const readEnded = (companionSeen: boolean): Response => {
+      const readEnded = (companionSeen: boolean, captured?: ReturnType<typeof readPageFeedback>): Response => {
         const ended = endedSnapshot(c, sessionId);
         if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
         if ("response" in ended) return ended.response;
+        // A wait can consume a refusal just before End commits. Its snapshot
+        // then omits that notice, so keep the already captured delivery after
+        // validating End. The wait captured and bounded the ended wording
+        // before consumption, without changing the ordinary live response.
+        if (captured && captured !== "metadata_too_large") {
+          return render(captured);
+        }
         return render(readPageFeedback(ended.view, artifactId, waitMs === undefined ? undefined
           : { waitStatus: "session_ended", companionSeen }, { ended: true }));
       };
+      const consumeFileWatchRef = (store: FileStore, fileWatchRef: FileWatchNoticeRef): "ok" | "ended" | "unadmitted" => {
+        const release = standaloneCloseout?.admitWrite(sessionId);
+        if (standaloneCloseout && !release) {
+          return standaloneCloseout.state(sessionId).state === "ended" ? "ended" : "unadmitted";
+        }
+        try {
+          store.acknowledgeFileWatchNotices([fileWatchRef]);
+          return "ok";
+        } finally {
+          release?.();
+        }
+      };
       const readLive = (store: FileStore, wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean }): Response => {
         const { result, fileWatchRef } = readPageFeedbackWithNotices(store, artifactId, wait);
-        if (fileWatchRef) {
-          const release = standaloneCloseout?.admitWrite(sessionId);
-          if (standaloneCloseout && !release) {
-            if (standaloneCloseout.state(sessionId).state === "ended") {
-              return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
-            }
-          } else {
-            try {
-              store.acknowledgeFileWatchNotices([fileWatchRef]);
-            } finally {
-              release?.();
-            }
-          }
+        if (fileWatchRef && consumeFileWatchRef(store, fileWatchRef) === "ended") {
+          return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
         }
         return render(result);
       };
@@ -991,18 +999,16 @@ export function createDaemonRoutes(
         store: lookup.store, artifactId, deadline, signal, presence: pageFeedbackPresence,
         isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
         onWait: () => { refreshCompanionLink(); },
+        consumeNotice: (ref) => consumeFileWatchRef(lookup.store, ref),
       });
       if (result.kind === "aborted") return c.body(null, 408);
       if (result.kind === "ended") return readEnded(result.companionSeen);
       // An End that committed while this await resumed still wins the result.
       if (standaloneCloseout?.state(sessionId).state === "ended") {
-        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
+        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false,
+          "consumedEndedResult" in result ? result.consumedEndedResult : undefined);
       }
-      if (!result.result || result.result === "metadata_too_large") return render(result.result);
-      return readLive(lookup.store, {
-        waitStatus: result.result.waitStatus!,
-        companionSeen: result.result.companionSeen!,
-      });
+      return render(result.result);
     });
   }
 

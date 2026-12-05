@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MermaidDiagram } from "../MermaidDiagram";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 import { useArtifactStore } from "../../stores/artifact";
 import { POPOVER_GAP } from "../../lib/popoverPosition";
 
@@ -22,10 +23,8 @@ function mockMatchMedia(narrow = false) {
   }));
 }
 
-// Mermaid needs real layout, so mock it: we hand back an SVG string carrying
-// real `g.node` elements so the region layer can enumerate + hit-test them.
-const renderMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: renderMock } }));
+// Mermaid needs real layout, so inject a FakeMermaidEngine returning an SVG
+// string carrying real `g.node` elements so the region layer can enumerate + hit-test them.
 
 // Real mermaid ids carry a per-render counter prefix (dp-mmd-N-M-…), so they
 // differ every render — the tests must reflect that, not use stable fake ids.
@@ -50,8 +49,7 @@ function addRegionComment(over: { id: string; content: string; region: Record<st
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  renderMock.mockReset();
-  renderMock.mockResolvedValue({ svg: TWO_NODE_SVG });
+  installFakeMermaidEngine({ defaultSvg: TWO_NODE_SVG });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ comment: null }) }));
   mockMatchMedia(false); // default: wide viewport → popover composer
 });

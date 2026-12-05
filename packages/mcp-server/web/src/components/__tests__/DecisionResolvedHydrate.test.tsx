@@ -3,10 +3,7 @@ import { render, screen } from "@testing-library/react";
 import type { Artifact } from "@deeppairing/shared";
 import { DecisionArtifactView } from "../DecisionCard";
 import { useArtifactStore } from "../../stores/artifact";
-
-vi.mock("../MermaidDiagram", () => ({
-  MermaidDiagram: ({ source }: { source: string }) => <div data-testid="mermaid">{source}</div>,
-}));
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 const decisionArtifact: Artifact = {
   id: "art_dec",
@@ -31,6 +28,7 @@ const decisionArtifact: Artifact = {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
+  installFakeMermaidEngine();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 
