@@ -246,4 +246,55 @@ describe("passive page feedback wait", () => {
     expect(immediate).not.toHaveProperty("waitStatus");
     expect(immediate).not.toHaveProperty("companionSeen");
   });
+
+  it("#795: consumes a refused watch notice synchronously before a second concurrent waiter checks availability", async () => {
+    const consumeNotice = (ref: Parameters<FileStore["acknowledgeFileWatchNotices"]>[0][number]) => {
+      store.acknowledgeFileWatchNotices([ref]);
+      return "ok" as const;
+    };
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const p1 = waitForPageFeedback({
+      store, artifactId: "page", deadline: performance.now() + 30_000, signal: c1.signal, isEnded: () => false, consumeNotice,
+    });
+    const p2 = waitForPageFeedback({
+      store, artifactId: "page", deadline: performance.now() + 30_000, signal: c2.signal, isEnded: () => false, consumeNotice,
+    });
+    let o1: Awaited<typeof p1> | undefined;
+    let o2: Awaited<typeof p2> | undefined;
+    void p1.then((res) => { o1 = res; });
+    void p2.then((res) => { o2 = res; });
+    try {
+      store.setPageFileWatch("page", "refused", {
+        at: "2026-12-04T00:00:00.000Z",
+        sourcePath: "docs/page.html",
+        cause: "gate",
+        message: "too expensive",
+        digest: "wait-race-digest",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      const settled = [o1, o2].filter((o): o is NonNullable<typeof o> => o !== undefined);
+      expect(settled).toHaveLength(1);
+      expect(settled[0]).toMatchObject({
+        kind: "read",
+        result: { waitStatus: "feedback_available", fileWatchRefused: { cause: "gate" } },
+      });
+
+      // The other concurrent waiter stays asleep rather than reporting stale feedback_available.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect([o1, o2].filter((o) => o !== undefined)).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(29_000);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      const timedOut = r1 === settled[0] ? r2 : r1;
+      expect(timedOut).toMatchObject({ kind: "read", result: { waitStatus: "timed_out" } });
+      if (timedOut.kind === "read" && timedOut.result && timedOut.result !== "metadata_too_large") {
+        expect(timedOut.result.fileWatchRefused).toBeUndefined();
+      }
+    } finally {
+      c1.abort();
+      c2.abort();
+      await Promise.all([p1, p2]);
+    }
+  });
 });
