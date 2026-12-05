@@ -207,11 +207,13 @@ function parseStatement(stmt) {
   const g0 = parseGroup(c);
   if (!g0) return { edges: [], partial: false };
   groups.push(g0);
+  let dangling = false;
   for (;;) {
     const l = parseLink(c);
     if (!l) break;
     const g = parseGroup(c);
-    if (!g) break;
+    // Sol #803 P2: a consumed link with no destination (`A --> B -->`) fails closed.
+    if (!g) { dangling = true; break; }
     links.push(l);
     groups.push(g);
   }
@@ -226,7 +228,7 @@ function parseStatement(stmt) {
   // Sol #803 P2: an unsupported tail (e.g. `... Exporter <-- Worker`) must not be
   // silently dropped after a valid prefix. Fail closed on any unconsumed remainder.
   const tail = c.rest().replace(/;\s*$/, '').trim();
-  return { edges, partial: tail.length > 0 };
+  return { edges, partial: dangling || tail.length > 0 };
 }
 
 /** Parse Mermaid flowchart source into normalized edges `{from, to, label}` (source order, duplicates kept). */

@@ -31,8 +31,8 @@ Scope: Mitch decided on 12-05 to run Task 1 only. Task 2 (retention) is out of s
 5. **After clarification 2,** a further miss ends the trial as a wrong revision.
 
 ## Ceilings (frozen)
-- **Wall clock:** 15 minutes per trial, measured from the start of the opening message (see
-  Clocks).
+- **Wall clock:** 15 minutes per trial, measured from when the reviewer submits the opening
+  message: the same event that starts the warmed-review clock (see Clocks).
 - **Agent turns:** at most 6 per trial. A turn is one agent response that ends with a
   revision or a question to the reviewer.
 - **Hitting either ceiling** ends the trial as a **timeout**.

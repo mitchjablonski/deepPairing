@@ -1,9 +1,9 @@
-# Benchmark #682: edge-pointing anchor task (protocol v2)
+# Benchmark #682: edge-pointing anchor task (protocol v3)
 
 This directory holds the frozen fixture and the pre-registered scorer for the
 deepPairing vs lavish-axi pointing benchmark in
-[issue #682](https://github.com/mitchjablonski/deepPairing/issues/682). It follows the
-"protocol v2, anchor task only" comment on that issue.
+[issue #682](https://github.com/mitchjablonski/deepPairing/issues/682). The frozen protocol is
+[`PROTOCOL.md`](PROTOCOL.md) (v3), which supersedes the v2 comment on that issue.
 
 - `fixture.html`: a standalone page with a 12-node Mermaid `flowchart LR`, a table and
   prose. It has two near-duplicate edges (`API -->|reads| DB`, `Worker -->|reads| DB`)

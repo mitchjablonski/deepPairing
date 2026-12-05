@@ -192,6 +192,13 @@ test('partially parsed chain with an unsupported tail fails closed', () => {
   assert.ok(r.collateral.some((c) => c.kind === 'unparsed' && c.statement === 'Scheduler --> Cache --> Exporter <-- Worker'));
 });
 
+test('chain ending in a dangling arrow (Scheduler --> Cache --> Exporter -->) fails closed', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler --> Cache --> Exporter -->');
+  const r = score(BEFORE, after);
+  assert.equal(r.targetHit, false);
+  assert.ok(r.collateral.some((c) => c.kind === 'unparsed' && c.statement === 'Scheduler --> Cache --> Exporter -->'));
+});
+
 test('unrelated directed-to-undirected change is collateral (link-changed)', () => {
   let after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler --> Cache\n  Cache --> Exporter');
   after = replaceLine(after, '  Worker -->|reads| DB', '  Worker ---|reads| DB');
