@@ -181,6 +181,19 @@ describe("deeppairing guide (#681)", () => {
     expect(guide.indexOf("9. WHEN THE HUMAN ENDS THE REVIEW")).toBeLessThan(guide.indexOf("THE LOOP"));
   });
 
+  it("teaches serve for harnesses that reap child processes, and stop when done (#807)", () => {
+    const section = guide.slice(guide.indexOf("1a. KEEP THE COMPANION ALIVE"), guide.indexOf("2. PRESENT OPTIONS"));
+    expect(section).toContain("deeppairing serve --session-id <sessionId>");
+    expect(section).toMatch(/background process/);
+    expect(section).toMatch(/connection refused/);
+    for (const status of ['"daemon_stopped"', '"session_ended"', '"interrupted"', '"stopped"', '"not_running"', '"in_use"']) {
+      expect(section).toContain(status);
+    }
+    expect(section).toContain("deeppairing stop --session-id <sessionId>");
+    expect(section).toMatch(/safe to repeat/);
+    expect(guide.slice(guide.indexOf("THE LOOP"))).toContain("deeppairing stop");
+  });
+
   it("names the clone CLI entry and never conflates it with the MCP server", () => {
     expect(guide).toContain("packages/mcp-server/dist/cli/init.js");
     expect(guide).toMatch(/dist\/standalone\.js\s+next to it is the MCP server, not this CLI/);

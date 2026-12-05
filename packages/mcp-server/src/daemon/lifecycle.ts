@@ -2,7 +2,7 @@
  * Daemon lifecycle management — detect, spawn, and connect to the
  * shared deepPairing HTTP daemon process.
  */
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, execFileSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -434,8 +434,49 @@ async function describePortHolders(projectRoot: string): Promise<string> {
   return parts.join("\n");
 }
 
-/** Spawn the daemon as a detached background process. */
-function spawnDaemon(projectRoot: string): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
+/**
+ * #807 — the spawn options for the background daemon, pure so a test can pin
+ * them without starting a process.
+ *
+ * Detachment, per platform:
+ *   - POSIX: `detached: true` calls setsid(), so the daemon leads its own
+ *     session and process group, has no controlling terminal (no SIGHUP when
+ *     the shell exits) and is outside the group a harness signals when it
+ *     ends a tool call. stdin/stdout are ignored; stderr is a pipe only until
+ *     the daemon is adopted (see `release` below), never the caller's stdio.
+ *   - Windows: `detached: true` gives the daemon its own process group with no
+ *     inherited console, and `windowsHide: true` keeps the console window
+ *     that a detached Node child would otherwise open hidden.
+ *
+ * What this cannot do: escape a harness that kills by containment rather than
+ * by process group. On Windows, libuv never sets CREATE_BREAKAWAY_FROM_JOB, so
+ * a daemon started inside a harness's job object (KILL_ON_JOB_CLOSE, as an
+ * agent shell tool uses) stays in that job and dies when the tool call's job
+ * closes, detached or not. On Linux, a harness that is a child subreaper (or
+ * that kills a cgroup) collects the orphaned daemon and kills it the same way.
+ * Node exposes no way out of either, so detachment alone cannot be guaranteed.
+ * That is why `deeppairing serve` exists (cli/standalone-lifecycle.ts): a
+ * foreground holder the agent runs as its own background process, so the
+ * daemon lives exactly as long as a process the harness already keeps alive.
+ */
+export function daemonSpawnOptions(projectRoot: string, env: NodeJS.ProcessEnv = process.env): SpawnOptions {
+  return {
+    cwd: projectRoot,
+    detached: true,
+    windowsHide: true,
+    // A3: capture stderr so we can distinguish "starting" from "dead" and
+    // include the bind-failure message in timeout errors. Keep stdin/stdout
+    // ignored.
+    stdio: ["ignore", "ignore", "pipe"],
+    env: { ...env, DEEPPAIRING_PROJECT_ROOT: projectRoot },
+  };
+}
+
+/** #807 — the spawn seam; tests pass a fake that records its arguments. */
+export type DaemonSpawner = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+
+/** Spawn the daemon as a detached background process. Exported for tests (#807). */
+export function spawnDaemon(projectRoot: string, spawner: DaemonSpawner = spawn): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
   // F4 — this file lives in src/daemon/ (or dist/daemon/) now: the tsc-built
   // entry is two levels up at dist/daemon/index.js. The flat-bundle fallback
   // below is unchanged (esbuild inlines this file beside daemon.js).
@@ -444,15 +485,7 @@ function spawnDaemon(projectRoot: string): { stderrTail: () => string; release: 
     ? daemonScript
     : path.join(__thisDir, "daemon.js");
 
-  const child = spawn("node", [scriptPath], {
-    cwd: projectRoot,
-    detached: true,
-    // A3: capture stderr so we can distinguish "starting" from "dead" and
-    // include the bind-failure message in timeout errors. Keep stdin/stdout
-    // ignored.
-    stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, DEEPPAIRING_PROJECT_ROOT: projectRoot },
-  });
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot));
 
   let stderrBuf = "";
   const onData = (chunk: Buffer) => {

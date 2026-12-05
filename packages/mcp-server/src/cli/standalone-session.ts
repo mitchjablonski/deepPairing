@@ -4,12 +4,16 @@ import { parseArgs } from "node:util";
 import { errorMessage, isClosedArtifactStatus, PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
 import { z } from "zod";
 import { DaemonClient } from "../daemon/client.js";
-import { ensureDaemon } from "../daemon/lifecycle.js";
+import { daemonAuthHeaders, ensureDaemon, isDaemonRunning, probeDaemonIdentity } from "../daemon/lifecycle.js";
 import { ERROR_CODES } from "../error-codes.js";
 import { MAX_DECISION_WAIT_MS } from "../mcp/tools/decision-feedback.js";
 import { createStandaloneSessionId, isStandaloneSessionForProject, isStandaloneSessionId } from "../standalone-session-id.js";
 import type { ToolResult } from "../mcp/tools/types.js";
 import { readBoundedPageFile } from "./page-file.js";
+import {
+  abortableSleep, retryAfterResume, serveStandaloneSession, stopStandaloneDaemon,
+  type RunningDaemon, type ServeExitStatus, type StopReceipt, type StopRequestOutcome,
+} from "./standalone-lifecycle.js";
 import type { PageLintWarning } from "../mcp/page-lint.js";
 import { readSessionDirectories } from "./session-selection.js";
 import { pageRevisionFeedbackIdsSchema } from "../store/page-revision-feedback.js";
@@ -21,6 +25,9 @@ const PRESENT_USAGE = `${PRESENT_OPTIONS_USAGE}\n       ${PRESENT_PAGE_USAGE.rep
 const READ_DECISION_USAGE = "Usage: deeppairing read-decision --session-id ID --decision-id ID [--wait-ms MS]";
 const READ_PAGE_FEEDBACK_USAGE = "Usage: deeppairing read-page-feedback --session-id ID --artifact-id ID [--wait-ms MS]";
 const REVISE_PAGE_USAGE = "Usage: deeppairing revise-page --session-id ID --artifact-id ID --request-id UUID --file page.html --reason TEXT [--ack-comment-id ID ...]";
+const STOP_USAGE = "Usage: deeppairing stop [--session-id ID]";
+const SERVE_USAGE = "Usage: deeppairing serve --session-id ID";
+const STOP_EXIT_WAIT_MS = 5_000;
 const REPLY_COMMENT_USAGE = "Usage: deeppairing reply-comment --session-id ID --artifact-id ID --comment-id ID --request-id UUID --answer TEXT";
 const PRESENT_OPTIONS_RETRY = "Reuse the request ID for unchanged input. Use a new UUID if you change the input.";
 const requestIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
@@ -40,7 +47,7 @@ type PresentOptionsReceipt = { sessionId: string; requestId: string } & (
   | { isError: true; code: string; reason?: string; message: string }
 );
 
-function requireStandaloneSession(projectRoot: string, sessionId: string): void {
+export function requireStandaloneSession(projectRoot: string, sessionId: string): void {
   if (!isStandaloneSessionId(sessionId)) throw new Error("Use a standalone session ID returned by deeppairing open.");
   if (!isStandaloneSessionForProject(sessionId, projectRoot) || !readSessionDirectories(projectRoot).includes(sessionId)) {
     throw new Error("No standalone session with that ID exists in this project.");
@@ -86,6 +93,88 @@ export async function standaloneSession(
   return { sessionId, companionUrl };
 }
 
+/**
+ * #807 — `deeppairing stop [--session-id ID]`: end this project's daemon
+ * through its cooperative shutdown route. Never spawns a daemon.
+ */
+export async function standaloneStop(projectRoot: string, args: string[]): Promise<StopReceipt> {
+  const { values, positionals } = parseArgs({ args, options: { "session-id": { type: "string" } }, allowPositionals: true });
+  if (positionals.length) throw new Error(STOP_USAGE);
+  const sessionId = values["session-id"];
+  if (sessionId !== undefined) requireStandaloneSession(projectRoot, sessionId);
+  return stopStandaloneDaemon(sessionId, {
+    findDaemon: async () => {
+      const info = await isDaemonRunning(projectRoot);
+      return info ? { pid: info.pid, port: info.port } : null;
+    },
+    requestStop: (daemon) => requestDaemonStop(projectRoot, daemon),
+    waitForExit: async (daemon) => {
+      const deadline = Date.now() + STOP_EXIT_WAIT_MS;
+      while (Date.now() < deadline) {
+        const identity = await probeDaemonIdentity(daemon.port, 500);
+        if (!identity || identity.pid !== daemon.pid) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    },
+  });
+}
+
+async function requestDaemonStop(projectRoot: string, daemon: RunningDaemon): Promise<StopRequestOutcome> {
+  const res = await fetch(`http://localhost:${daemon.port}/api/standalone/stop`, {
+    method: "POST",
+    redirect: "error",
+    headers: { ...daemonAuthHeaders(projectRoot), "X-DeepPairing-Confirm-Pid": String(daemon.pid) },
+    signal: AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS),
+  });
+  let body: { status?: unknown; pid?: unknown; liveSessions?: unknown; error?: unknown } = {};
+  try { body = await res.json(); } catch { /* reported below */ }
+  if (res.status === 404) {
+    throw new Error("The running daemon predates deeppairing stop. Restart it with the current deepPairing version.");
+  }
+  if (!res.ok) {
+    throw new Error(typeof body.error === "string" ? body.error : `The daemon refused the stop (${res.status}).`);
+  }
+  const pid = typeof body.pid === "number" ? body.pid : daemon.pid;
+  if (body.status === "in_use") {
+    return { status: "in_use", pid, liveSessions: typeof body.liveSessions === "number" ? body.liveSessions : 1 };
+  }
+  if (body.status === "stopping") return { status: "stopping", pid };
+  throw new Error("The daemon did not confirm the stop.");
+}
+
+/**
+ * #807 — `deeppairing serve --session-id ID`: hold the review's daemon open
+ * in the foreground (see standalone-lifecycle.ts for why this exists).
+ */
+export async function standaloneServe(projectRoot: string, args: string[], signal: AbortSignal): Promise<ServeExitStatus> {
+  const { values, positionals } = parseArgs({ args, options: { "session-id": { type: "string" } }, allowPositionals: true });
+  const sessionId = values["session-id"];
+  if (!sessionId || positionals.length) throw new Error(SERVE_USAGE);
+  requireStandaloneSession(projectRoot, sessionId);
+  return serveStandaloneSession({
+    resume: () => standaloneSession(projectRoot, "resume", [sessionId]),
+    keepAlive: async () => {
+      // Never spawn here: a daemon that is gone was stopped on purpose (or
+      // died), and serve reports that instead of quietly replacing it.
+      const info = await isDaemonRunning(projectRoot);
+      if (!info) return "gone";
+      if (!info.authToken) return "alive"; // daemon.json not rewritten yet; try next tick
+      try {
+        const client = new DaemonClient(info.port, sessionId, projectRoot, info.authToken);
+        // The resume route refreshes the idle timer and reloads the review
+        // if a restarted daemon lost it. It registers no wrapper.
+        const { endedAt } = await client.openStandaloneReview("resume", projectRoot, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+        return endedAt ? "ended" : "alive";
+      } catch {
+        return "alive"; // transient (closing, busy): the next tick decides
+      }
+    },
+    sleep: abortableSleep,
+    print: (line) => console.log(JSON.stringify(line)),
+  }, signal);
+}
+
 export async function standaloneReadDecision(projectRoot: string, args: string[]) {
   const { values } = parseArgs({
     args,
@@ -102,8 +191,11 @@ export async function standaloneReadDecision(projectRoot: string, args: string[]
   }
   requireStandaloneSession(projectRoot, sessionId);
   const { client } = await connectStandaloneSession(projectRoot, sessionId);
-  return client.readStandaloneDecision(projectRoot, decisionId,
-    AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS + (waitMs ?? 0)), waitMs);
+  return retryAfterResume(
+    () => client.readStandaloneDecision(projectRoot, decisionId,
+      AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS + (waitMs ?? 0)), waitMs),
+    () => client.openStandaloneReview("resume", projectRoot, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS)),
+  );
 }
 
 export async function standaloneReadPageFeedback(projectRoot: string, args: string[]) {
@@ -131,7 +223,10 @@ export async function standaloneReadPageFeedback(projectRoot: string, args: stri
   requireStandaloneSession(projectRoot, sessionId);
   if (waitMs === undefined) {
     const { client } = await connectStandaloneSession(projectRoot, sessionId);
-    return client.readStandalonePageFeedback(projectRoot, artifactId, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+    return retryAfterResume(
+      () => client.readStandalonePageFeedback(projectRoot, artifactId, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS)),
+      () => client.openStandaloneReview("resume", projectRoot, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS)),
+    );
   }
   const cancellation = new AbortController();
   const interruptedError = () => Object.assign(new Error("Page feedback wait interrupted."), {
@@ -149,8 +244,12 @@ export async function standaloneReadPageFeedback(projectRoot: string, args: stri
     // connection promise stays observed and can never submit a feedback read.
     const { client } = await Promise.race([connectStandaloneSession(projectRoot, sessionId), interrupted]);
     cancellation.signal.throwIfAborted();
-    return await client.readStandalonePageFeedback(projectRoot, artifactId,
-      AbortSignal.any([cancellation.signal, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS + waitMs)]), waitMs);
+    return await retryAfterResume(
+      () => client.readStandalonePageFeedback(projectRoot, artifactId,
+        AbortSignal.any([cancellation.signal, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS + waitMs)]), waitMs),
+      () => client.openStandaloneReview("resume", projectRoot,
+        AbortSignal.any([cancellation.signal, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS)])),
+    );
   } catch (err) {
     if (cancellation.signal.aborted) {
       throw interruptedError();

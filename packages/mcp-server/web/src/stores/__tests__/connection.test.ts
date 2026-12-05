@@ -900,6 +900,27 @@ describe("connection store — handleMessage dispatch", () => {
       expect(useConnectionStore.getState().connected).toBe(false);
     });
 
+    it("#807 — a `standalone_stopped` eviction says the agent stopped the daemon, not a doctor", async () => {
+      const { useToastStore } = await import("../toast");
+      useToastStore.getState().dismissAll();
+
+      useConnectionStore.getState().connect();
+      useConnectionStore.setState({ connected: true });
+      activeAdapter.emit({
+        type: "daemon_evicting",
+        reason: "standalone_stopped",
+        projectRoot: "/Users/alice/this-project",
+        pid: 12345,
+      });
+      await flush();
+
+      const toasts = useToastStore.getState().toasts;
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0]!.body).toMatch(/stopped this review's daemon/);
+      expect(toasts[0]!.body).not.toMatch(/doctor/);
+      expect(useConnectionStore.getState().connected).toBe(false);
+    });
+
     it("#711 gate 4 — records `review_ended` for the bound session only, and a reconnect clears it", async () => {
       useConnectionStore.getState().connect("s1");
       expect(useConnectionStore.getState().reviewEnded).toBeNull();
