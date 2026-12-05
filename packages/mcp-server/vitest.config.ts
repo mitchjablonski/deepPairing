@@ -31,6 +31,8 @@ const SPAWN_SUITES = [
   "src/__tests__/e2e-diagnostics.test.ts",
   // #771 — spawns 4 real CLI subprocesses against disposable project directories.
   "src/cli/__tests__/init-protocol.test.ts",
+  // #808 — real `deeppairing open` spawn verifying no `.claude/` is created.
+  "src/__tests__/standalone-open-no-claude-hooks.test.ts",
 ];
 
 // Port isolation: computes a per-run + per-worker DEEPPAIRING_PORT_BASE so

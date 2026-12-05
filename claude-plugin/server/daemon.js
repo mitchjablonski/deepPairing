@@ -23935,8 +23935,16 @@ function isPluginManaged() {
     return false;
   }
 }
-function runDaemonStartupSetup(projectRoot2) {
+function runDaemonStartupSetup(projectRoot2, opts = {}) {
   const results = [ensureDeepPairingDir(projectRoot2), ensureGitignoreEntry(projectRoot2)];
+  if (opts.standalone && !fs2.existsSync(path2.join(projectRoot2, ".claude"))) {
+    results.push({
+      ok: true,
+      changed: false,
+      message: "Standalone mode without .claude/ \u2014 skipped Claude Code hook install"
+    });
+    return results;
+  }
   if (isPluginManaged()) {
     results.push({
       ok: true,
@@ -49151,7 +49159,8 @@ async function main() {
   });
   process.stderr.on("error", () => {
   });
-  for (const result2 of runDaemonStartupSetup(projectRoot)) {
+  const standaloneStartup = process.env.DEEPPAIRING_STANDALONE === "1";
+  for (const result2 of runDaemonStartupSetup(projectRoot, { standalone: standaloneStartup })) {
     if (!result2.ok) {
       log(`Setup task warning: ${result2.message}`);
     } else if (result2.changed) {

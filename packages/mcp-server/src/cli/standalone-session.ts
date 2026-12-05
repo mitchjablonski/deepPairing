@@ -48,7 +48,7 @@ function requireStandaloneSession(projectRoot: string, sessionId: string): void 
 }
 
 async function connectStandaloneSession(projectRoot: string, sessionId: string) {
-  const { port, authToken } = await ensureDaemon(projectRoot);
+  const { port, authToken } = await ensureDaemon(projectRoot, { standalone: true });
   if (!authToken) throw new Error("The project's daemon did not advertise an authentication token. Run deeppairing doctor.");
   const client = new DaemonClient(port, sessionId, projectRoot, authToken);
   const companionUrl = `http://localhost:${port}/?session=${encodeURIComponent(sessionId)}`;
