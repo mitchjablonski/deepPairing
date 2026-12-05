@@ -1,9 +1,9 @@
-name: WSL1 hosted runtime preflight
+name: WSL1 hosted window preflight
 
 on:
   push:
     branches:
-      - codex/767-wsl1-hosted-preflight
+      - codex/767-wsl1-window-preflight
 
 permissions:
   contents: read
@@ -11,8 +11,11 @@ permissions:
 jobs:
   runtime:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 16
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Qualify isolated WSL1 runtime
         shell: pwsh
         run: |
@@ -80,9 +83,21 @@ jobs:
           '@
             ($probe -replace "`r", '') | & wsl.exe --distribution $distro --exec /bin/sh -s
             if ($LASTEXITCODE -ne 0) { throw 'Linux runtime probe failed' }
+            & ./.github/validation/wsl1-window-preflight/window.ps1 -Root $root -Distro $distro
           } finally {
             if ($imported) {
-              & wsl.exe --unregister $distro
-              if ($LASTEXITCODE -ne 0) { throw 'Owned distro cleanup failed' }
+              $ownedCode = Join-Path (Join-Path $root 'code') 'Code.exe'
+              $stillRunning = @(Get-CimInstance Win32_Process -Filter "Name = 'Code.exe'" | Where-Object { $_.ExecutablePath -eq $ownedCode })
+              if ($stillRunning.Count -ne 0) { throw 'Refusing distro removal while owned Code is running' }
+              $cleanup = Start-Process wsl.exe -ArgumentList @('--unregister', $distro) -PassThru -NoNewWindow
+              if (-not $cleanup.WaitForExit(30000)) { $cleanup.Kill(); throw 'Owned distro cleanup timed out' }
+              if ($cleanup.ExitCode -ne 0) { throw 'Owned distro cleanup failed' }
             }
           }
+      - name: Upload sanitized window witness
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wsl1-window-witness
+          path: ${{ runner.temp }}/dp767-${{ github.run_id }}-${{ github.run_attempt }}/window-proof.json
+          if-no-files-found: ignore
