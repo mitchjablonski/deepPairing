@@ -1082,12 +1082,14 @@ describe("#809 — watched-file gate standalone vs Claude copy", () => {
     const standaloneStore = new FileStore(root, standaloneSid);
     try {
       let capturedOpts: Parameters<typeof preflightRejectedApproaches>[6];
+      let capturedResult: Awaited<ReturnType<typeof preflightRejectedApproaches>> | undefined;
       watcher.dispose();
       watcher = makeWatcher({
         getStore: (sid) => (sid === standaloneSid ? standaloneStore : undefined),
         gate: async (s, bc, toolName, text, paths, concepts, opts) => {
           capturedOpts = opts;
-          return preflightRejectedApproaches(s, bc, toolName, text, paths, concepts, opts);
+          capturedResult = await preflightRejectedApproaches(s, bc, toolName, text, paths, concepts, opts);
+          return capturedResult;
         },
       });
       standaloneStore.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive for our scale" });
@@ -1103,14 +1105,18 @@ describe("#809 — watched-file gate standalone vs Claude copy", () => {
       await settle(2_000);
 
       expect(capturedOpts?.standalone).toBe(true);
+      expect(capturedResult && !capturedResult.ok).toBe(true);
+      const gateText = capturedResult && !capturedResult.ok ? capturedResult.response.content[0]?.text ?? "" : "";
+      expect(gateText).toContain("REJECTED_APPROACH_BLOCKED: watched-file save refused");
+      expect(gateText).not.toContain("page_watch");
+      expect(gateText).not.toContain("present_page");
+      expect(gateText).not.toContain("revise_artifact");
+      expect(gateText).not.toContain("present_findings");
+
       const cur = standaloneStore.getArtifacts().find((a) => a.id === v1.id)!;
       const refused = readFileWatch(cur.fileWatch).refused!;
       expect(refused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
-      expect(refused.message).toContain("REJECTED_APPROACH_BLOCKED: watched-file save refused");
-      expect(refused.message).toContain("deeppairing present page");
-      expect(refused.message).not.toContain("page_watch");
-      expect(refused.message).not.toContain("present_page");
-      expect(refused.message).not.toContain("revise_artifact");
+      expect(refused.message).toContain("too expensive for our scale");
 
       const blocks = events.filter((e) => e.type === "preflight_blocked");
       expect(blocks).toHaveLength(1);
@@ -1123,11 +1129,13 @@ describe("#809 — watched-file gate standalone vs Claude copy", () => {
 
   it("omits standalone for Claude sessions and preserves MCP refusal copy", async () => {
     let capturedOpts: Parameters<typeof preflightRejectedApproaches>[6];
+    let capturedResult: Awaited<ReturnType<typeof preflightRejectedApproaches>> | undefined;
     watcher.dispose();
     watcher = makeWatcher({
       gate: async (s, bc, toolName, text, paths, concepts, opts) => {
         capturedOpts = opts;
-        return preflightRejectedApproaches(s, bc, toolName, text, paths, concepts, opts);
+        capturedResult = await preflightRejectedApproaches(s, bc, toolName, text, paths, concepts, opts);
+        return capturedResult;
       },
     });
     store.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive for our scale" });
@@ -1137,11 +1145,15 @@ describe("#809 — watched-file gate standalone vs Claude copy", () => {
     await settle(2_000);
 
     expect(capturedOpts?.standalone).toBeUndefined();
+    expect(capturedResult && !capturedResult.ok).toBe(true);
+    const gateText = capturedResult && !capturedResult.ok ? capturedResult.response.content[0]?.text ?? "" : "";
+    expect(gateText).toContain("REJECTED_APPROACH_BLOCKED: page_watch refused");
+    expect(gateText).toContain("present_findings");
+
     const cur = store.getArtifacts().find((a) => a.id === v1.id)!;
     const refused = readFileWatch(cur.fileWatch).refused!;
     expect(refused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
-    expect(refused.message).toContain("REJECTED_APPROACH_BLOCKED: page_watch refused");
-    expect(refused.message).toContain("present_page");
+    expect(refused.message).toContain("too expensive for our scale");
 
     const blocks = events.filter((e) => e.type === "preflight_blocked");
     expect(blocks).toHaveLength(1);
