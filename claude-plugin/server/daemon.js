@@ -29341,8 +29341,18 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   }
   return null;
 }
+var STANDALONE_TOOL_LABELS = {
+  present_page: "present page",
+  revise_artifact: "revise-page",
+  present_options: "present options",
+  page_watch: "watched-file save"
+};
+function preflightDisplayTool(toolName, standalone) {
+  return standalone ? STANDALONE_TOOL_LABELS[toolName] ?? toolName : toolName;
+}
 function runPreflight(input) {
-  const { toolName, proposalStrings, proposalPaths = [], proposalConcepts = [], rejectedApproaches, teamPreferences, globalAdvisoryConcepts = [], rawEditText = false, rawEditTextFrom, projectRelativePaths = false } = input;
+  const { toolName, proposalStrings, proposalPaths = [], proposalConcepts = [], rejectedApproaches, teamPreferences, globalAdvisoryConcepts = [], rawEditText = false, rawEditTextFrom, projectRelativePaths = false, standalone = false } = input;
+  const displayTool = preflightDisplayTool(toolName, standalone);
   const globOpts = { projectRelativePaths };
   const coverageTexts = proposalConcepts.length ? [...proposalStrings, ...proposalConcepts] : proposalStrings;
   const considered = [];
@@ -29430,11 +29440,11 @@ function runPreflight(input) {
 Prior rejection reason: "${match2.rejected.reason}"` : "";
       const conceptLine = match2.via === "concept" && match2.rejected.concept ? `
 Matched on underlying concept: "${match2.rejected.concept}". A paraphrased proposal still counts \u2014 the user has rejected this kind of approach.` : "";
-      const message = match2.rejected.origin === "page_rule_out" ? `REJECTED_APPROACH_BLOCKED: ${toolName} refused \u2014 this page's text still contains "${match2.rejected.description}", which the user ruled out on a page (in the block "${match2.proposal}").${reasonLine}
+      const message = match2.rejected.origin === "page_rule_out" ? `REJECTED_APPROACH_BLOCKED: ${displayTool} refused \u2014 this page's text still contains "${match2.rejected.description}", which the user ruled out on a page (in the block "${match2.proposal}").${reasonLine}
 
-Take that text out of the page and present it again. This stance applies only to pages (present_page, a page revise, a watched-file save); other tools are not affected. A page rule-out can't be allowed once: if it no longer applies, ask the human to retire it in the companion's Ledger, then present the page again. The artifact was NOT created.` : `REJECTED_APPROACH_BLOCKED: ${toolName} refused \u2014 your proposal contains "${match2.proposal}" which the user previously rejected ("${match2.rejected.description}").${reasonLine}${conceptLine}
+` + (standalone ? `Take that text out of the page and present it again. This stance applies only to pages (present page, revise-page, or a watched-file save); other commands are not affected. A page rule-out can't be allowed once: if it no longer applies, ask the human to retire it in the companion's Ledger, then present the page again. ` : `Take that text out of the page and present it again. This stance applies only to pages (present_page, a page revise, a watched-file save); other tools are not affected. A page rule-out can't be allowed once: if it no longer applies, ask the human to retire it in the companion's Ledger, then present the page again. `) + `The artifact was NOT created.` : `REJECTED_APPROACH_BLOCKED: ${displayTool} refused \u2014 your proposal contains "${match2.proposal}" which the user previously rejected ("${match2.rejected.description}").${reasonLine}${conceptLine}
 
-Do NOT retry with this approach. Propose an alternative. If this is a false positive or conditions have changed, ask the human to allow this proposal once or retire the stance from the companion UI's gate log before retrying. Mentioning the rejected concept in present_findings is checked by this same gate. The artifact was NOT created.`;
+Do NOT retry with this approach. Propose an alternative. If this is a false positive or conditions have changed, ask the human to allow this proposal once or retire the stance from the companion UI's gate log ` + (standalone ? `before retrying. ` : `before retrying. Mentioning the rejected concept in present_findings is checked by this same gate. `) + `The artifact was NOT created.`;
       return {
         blocked: true,
         block: {
@@ -29496,10 +29506,10 @@ Do NOT retry with this approach. Propose an alternative. If this is a false posi
       const scope = pref.scope?.paths?.length ? `
 Scope: ${pref.scope.paths.join(", ")}` : "";
       const headline = via === "avoid" ? `your proposal touches "${proposal}" which conflicts with the team's "avoid: ${pref.concept}" policy` : `your proposal addresses "${proposal}" but is missing the team-required "${pref.concept}"`;
-      const message = `REJECTED_APPROACH_BLOCKED: ${toolName} refused \u2014 ${headline}.
+      const message = `REJECTED_APPROACH_BLOCKED: ${displayTool} refused \u2014 ${headline}.
 Team rationale: "${pref.rationale}"${attribution}.${scope}
 
-` + (via === "avoid" ? `Do NOT propose this. Revise to use an alternative approach, or call present_findings to make a case for changing the team policy. The artifact was NOT created.` : `Revise your proposal to use the required approach, or call present_findings to surface why this case warrants an exception. The artifact was NOT created.`);
+` + (via === "avoid" ? standalone ? `Do NOT propose this. Revise to use an alternative approach, or ask the human before changing the team policy. The artifact was NOT created.` : `Do NOT propose this. Revise to use an alternative approach, or call present_findings to make a case for changing the team policy. The artifact was NOT created.` : standalone ? `Revise your proposal to use the required approach, or ask the human why this case warrants an exception. The artifact was NOT created.` : `Revise your proposal to use the required approach, or call present_findings to surface why this case warrants an exception. The artifact was NOT created.`);
       return {
         blocked: true,
         block: {
@@ -39685,7 +39695,8 @@ async function preflightRejectedApproaches(store, broadcast, toolName, proposalS
     rejectedApproaches: memory.rejectedApproaches,
     teamPreferences: teamPrefs,
     globalAdvisoryConcepts,
-    ...opts.rawEditTextFrom !== void 0 ? { rawEditTextFrom: opts.rawEditTextFrom } : {}
+    ...opts.rawEditTextFrom !== void 0 ? { rawEditTextFrom: opts.rawEditTextFrom } : {},
+    ...opts.standalone ? { standalone: true } : {}
   });
   const result2 = guarded.result;
   if (guarded.coerced.length > 0 || guarded.skipped.length > 0) {
@@ -40934,7 +40945,10 @@ async function handlePresentOptions(ctx, args, standalone) {
   const proposedOptions = validatedOptions.map(
     ({ visuals, ...option }) => visuals ? { ...option, visuals: visuals.map((v2, i) => ({ ...v2, id: v2.id ?? `${option.id}_visual_${i}` })) } : option
   );
-  const pre = await preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, { deferRecord: true });
+  const pre = await preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
+    deferRecord: true,
+    ...standalone ? { standalone: true } : {}
+  });
   if (!pre.ok) {
     const brief2 = await normalizeBrief(ctx, args);
     const snapshotWith = (briefRef) => wireForm({
@@ -40951,7 +40965,11 @@ async function handlePresentOptions(ctx, args, standalone) {
       handle: op.handle,
       pre,
       resolved: { snapshot: snapshotWith(brief2.ref), preconditions: [] },
-      regate: (exclude) => preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, { deferRecord: true, excludeStances: exclude }),
+      regate: (exclude) => preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
+        deferRecord: true,
+        excludeStances: exclude,
+        ...standalone ? { standalone: true } : {}
+      }),
       // The claim reuses the pin the human allowed, not this call's lookup.
       rebindFrozenBriefRef: (frozen) => ({ snapshot: snapshotWith(frozen), preconditions: [] })
     });
@@ -41784,7 +41802,7 @@ async function presentPage(ctx, args, opts = {}) {
     ...sourcePath !== void 0 ? { sourcePath } : {},
     ...input.concept !== void 0 ? { concept: input.concept } : {}
   };
-  const pre = await preflightArtifact(ctx, "present_page", "page", input.title, content);
+  const pre = await preflightArtifact(ctx, "present_page", "page", input.title, content, opts.standalone ? { standalone: true } : {});
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_page", hashPresentArgs({ ...args ?? {}, html }));
   if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
@@ -42219,7 +42237,10 @@ async function handleReviseArtifact(ctx, args) {
       if (!v2.ok) return v2.error;
       validatedContent = v2.data;
     }
-    const pre = await preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, { deferRecord: !standalone });
+    const pre = await preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, {
+      deferRecord: !standalone,
+      ...standalone ? { standalone: true } : {}
+    });
     if (pre && !pre.ok) {
       if (!mcp || !op) return pre.response;
       const snapshot = reviseSnapshot(old, String(args?.title ?? old.title), reason, finalizeReviseContent(old, structuredClone(content)));
@@ -47809,6 +47830,7 @@ var PageWatcher = class {
     const pre = await gate(store, bc, "page_watch", proposal.text, proposal.paths, proposal.concepts, {
       advisory: proposal.advisory,
       deferRecord: true,
+      ...isStandaloneSessionId(entry.sessionId) ? { standalone: true } : {},
       ...proposal.rawEditTextFrom !== void 0 ? { rawEditTextFrom: proposal.rawEditTextFrom } : {}
     });
     if (stale()) return;
