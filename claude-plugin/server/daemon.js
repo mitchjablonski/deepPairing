@@ -48405,13 +48405,33 @@ function createDaemon(deps) {
       );
     }
     log2(`[evict] requested for pid=${process.pid} project=${projectRoot2} \u2014 flushing + broadcasting + exiting`);
+    shutDownCooperatively("evicted_by_doctor");
+    return c.json({ status: "evicting", pid: process.pid });
+  });
+  function shutDownCooperatively(reason) {
     for (const sid of sessions.keys()) {
-      broadcast(sid, { type: "daemon_evicting", reason: "evicted_by_doctor", projectRoot: projectRoot2, pid: process.pid });
+      broadcast(sid, { type: "daemon_evicting", reason, projectRoot: projectRoot2, pid: process.pid });
     }
     releaseListenSocket2({ closeWs: false });
     cleanup();
     evictTimer = setTimeout(() => exitProcess(0), 250);
-    return c.json({ status: "evicting", pid: process.pid });
+  }
+  app.post("/api/standalone/stop", (c) => {
+    const confirmPid = c.req.header("X-DeepPairing-Confirm-Pid");
+    if (confirmPid !== String(process.pid)) {
+      return c.json(
+        { error: `Confirm-pid ${confirmPid ?? "(none)"} does not match daemon pid ${process.pid}`, code: ERROR_CODES.evict_pid_mismatch },
+        403
+      );
+    }
+    if (activeSessions.size > 0) {
+      log2(`[standalone-stop] refused: ${activeSessions.size} live MCP session(s) still use this daemon`);
+      return c.json({ status: "in_use", pid: process.pid, liveSessions: activeSessions.size });
+    }
+    if (evictTimer) return c.json({ status: "stopping", pid: process.pid });
+    log2(`[standalone-stop] requested for pid=${process.pid} project=${projectRoot2} \u2014 flushing + broadcasting + exiting`);
+    shutDownCooperatively("standalone_stopped");
+    return c.json({ status: "stopping", pid: process.pid });
   });
   app.get("/api/skill-status", (c) => {
     const claudeMdPath = path38.join(projectRoot2, "CLAUDE.md");

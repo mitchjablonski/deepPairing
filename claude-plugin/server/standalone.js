@@ -44526,21 +44526,25 @@ async function describePortHolders(projectRoot2) {
   }
   return parts.join("\n");
 }
-function spawnDaemon(projectRoot2, opts = {}) {
-  const daemonScript = path20.join(__thisDir2, "../../dist/daemon/index.js");
-  const scriptPath = fs18.existsSync(daemonScript) ? daemonScript : path20.join(__thisDir2, "daemon.js");
-  const env = { ...process.env, DEEPPAIRING_PROJECT_ROOT: projectRoot2 };
-  if (opts.standalone) env.DEEPPAIRING_STANDALONE = "1";
-  else delete env.DEEPPAIRING_STANDALONE;
-  const child = spawn2("node", [scriptPath], {
+function daemonSpawnOptions(projectRoot2, env = process.env, opts = {}) {
+  const childEnv = { ...env, DEEPPAIRING_PROJECT_ROOT: projectRoot2 };
+  if (opts.standalone) childEnv.DEEPPAIRING_STANDALONE = "1";
+  else delete childEnv.DEEPPAIRING_STANDALONE;
+  return {
     cwd: projectRoot2,
     detached: true,
+    windowsHide: true,
     // A3: capture stderr so we can distinguish "starting" from "dead" and
     // include the bind-failure message in timeout errors. Keep stdin/stdout
     // ignored.
     stdio: ["ignore", "ignore", "pipe"],
-    env
-  });
+    env: childEnv
+  };
+}
+function spawnDaemon(projectRoot2, opts = {}, spawner = spawn2) {
+  const daemonScript = path20.join(__thisDir2, "../../dist/daemon/index.js");
+  const scriptPath = fs18.existsSync(daemonScript) ? daemonScript : path20.join(__thisDir2, "daemon.js");
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot2, process.env, { standalone: opts.standalone }));
   let stderrBuf = "";
   const onData = (chunk) => {
     const text = chunk.toString();
