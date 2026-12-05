@@ -3,16 +3,13 @@ import { render, screen, waitFor } from "@testing-library/react";
 import type { PlanVisual } from "@deeppairing/shared";
 import { ArtifactVisuals, VisualBody } from "../ArtifactVisuals";
 import { useArtifactStore } from "../../stores/artifact";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
-// Diagrams render through MermaidDiagram (lazy-imports mermaid); mock it so the
-// SVG path is deterministic in happy-dom.
-const renderMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: renderMock } }));
-
+// Diagrams render through MermaidDiagram; inject FakeMermaidEngine so the
+// SVG path is deterministic in happy-dom without module mocking.
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  renderMock.mockReset();
-  renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><text>arch</text></svg>" });
+  installFakeMermaidEngine({ defaultSvg: "<svg aria-label='diagram'><text>arch</text></svg>" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 

@@ -15,6 +15,7 @@ import {
 import { computeCarryover as ccShared, optionCarryover } from "../decision/carryover";
 import { CarryoverBadge as badgeShared } from "../decision/CarryoverBadge";
 import { useArtifactStore } from "../../stores/artifact";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 /**
  * #180 (fast-follow to #177 slice 2a) — the version-aware thread carryover
@@ -24,10 +25,9 @@ import { useArtifactStore } from "../../stores/artifact";
  * workbench. Reuses the existing carryover tests' seeded superseded-decision
  * pattern (decArt / cmt / a v1→v2 chain via useChainComments).
  *
- * Mermaid needs real layout in jsdom, so we mock it (the seam the #173/#174/#177
- * tests use) even though these fixtures carry no diagram.
+ * Inject FakeMermaidEngine via the MermaidEngine seam so no real mermaid
+ * layout runs in jsdom even though these fixtures carry no diagram.
  */
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: vi.fn().mockResolvedValue({ svg: "<svg/>" }) } }));
 
 // --- fixtures (a superseded v1 → v2 chain) ----------------------------------
 
@@ -90,6 +90,7 @@ function seedChain() {
 beforeEach(() => {
   useArtifactStore.getState().reset();
   cid = 0;
+  installFakeMermaidEngine({ defaultSvg: "<svg/>" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ comment: null }) }));
 });
 

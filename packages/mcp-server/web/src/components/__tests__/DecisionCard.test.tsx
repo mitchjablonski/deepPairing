@@ -5,12 +5,10 @@ import { PresenceContext } from "motion/react";
 import { DecisionCard } from "../DecisionCard";
 import { useArtifactStore } from "../../stores/artifact";
 import { useLedgerStore, resetLedgerStoreForTests } from "../../stores/ledger";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
-// DV1 — stub Mermaid so the diagram disclosure test is deterministic (no async
-// mermaid render in jsdom). VisualBody's diagram branch renders this.
-vi.mock("../MermaidDiagram", () => ({
-  MermaidDiagram: ({ source }: { source: string }) => <div data-testid="mermaid">{source}</div>,
-}));
+// DV1 — inject a FakeMermaidEngine so diagram disclosure tests are
+// deterministic without invoking the real mermaid layout engine in jsdom.
 
 const event = {
   type: "decision_request" as const,
@@ -42,6 +40,7 @@ const event = {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
+  installFakeMermaidEngine();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 
@@ -870,12 +869,13 @@ describe("DV1 — decision-level 'Compare diagrams' bar", () => {
   it("shows diagrams BY DEFAULT; the bar toggles them off and back on", async () => {
     const user = userEvent.setup();
     render(<DecisionCard event={eventWithDiagram} decisionId="dec_abc" />);
-    expect(screen.getByTestId("mermaid")).toBeInTheDocument(); // shown by default
+    await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull()); // shown by default
     expect(screen.getByText("Redis topology")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /hide diagrams/i }));
-    expect(screen.queryByTestId("mermaid")).not.toBeInTheDocument(); // collapsed
+    expect(document.querySelector(".dp-mermaid")).toBeNull(); // collapsed
+    expect(document.querySelector(".dp-mermaid-skeleton")).toBeNull();
     await user.click(screen.getByRole("button", { name: /compare diagrams/i }));
-    expect(screen.getByTestId("mermaid")).toBeInTheDocument(); // back
+    await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull()); // back
   });
 
   it("shows the bar when ANY option has a visual; omits it when none do", () => {
@@ -906,7 +906,7 @@ describe("DV1 — decision-level 'Compare diagrams' bar", () => {
     const bar = screen.getByRole("button", { name: /compare diagrams/i });
     bar.focus();
     await user.keyboard("{Enter}");
-    expect(screen.getByTestId("mermaid")).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
     expect(resolveCalls(fetchSpy)).toHaveLength(0);
   });
 

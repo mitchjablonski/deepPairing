@@ -6,6 +6,7 @@ import { MermaidDiagram } from "../MermaidDiagram";
 import { planStepNodeStates, type StepNodeState } from "../SkeletonFences";
 import { decorateStepNodes, sourceHasStepNodes, stepNodeAt, stepNodeKey } from "../../lib/skeletonDiagram";
 import { useArtifactStore } from "../../stores/artifact";
+import { FakeMermaidEngine, installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 /**
  * Skeleton plans, parity PR 3 — the status-coloured, clickable architecture
@@ -13,8 +14,7 @@ import { useArtifactStore } from "../../stores/artifact";
  * cue, a click jumps to the fence, non-skeleton diagrams are untouched, and
  * region comments keep working.
  */
-const renderMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: renderMock } }));
+let engine: FakeMermaidEngine;
 
 const SVG =
   "<svg aria-label='diagram'>" +
@@ -62,8 +62,7 @@ const STEPS = [
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  renderMock.mockReset();
-  renderMock.mockResolvedValue({ svg: SVG });
+  engine = installFakeMermaidEngine({ defaultSvg: SVG });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 
@@ -168,7 +167,7 @@ describe("skeleton diagram — click to the fence", () => {
 
 describe("skeleton diagram — everything else unchanged", () => {
   it("a diagram with no step_ nodes renders exactly as before (no decoration, no legend)", async () => {
-    renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><g class='node' id='dp-mmd-1-2-flowchart-A-0'><text>A</text></g></svg>" });
+    engine.respondWith("<svg aria-label='diagram'><g class='node' id='dp-mmd-1-2-flowchart-A-0'><text>A</text></g></svg>");
     const plain: PlanVisual = { id: "d", kind: "diagram", source: "graph TD; A-->B" };
     render(<ArtifactVisuals artifactId="art_p" visuals={[plain, SKELETON]} skeletonSteps={STEPS} />);
     await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());

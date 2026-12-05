@@ -29,7 +29,9 @@ __dpBeforeEach(() => {
 // unsettled must not keep the next test's composer disabled.
 import { __resetDraftSendingForTests } from "../hooks/useDraft";
 import { setAdapterFactoryForTests } from "../lib/connection-adapter";
+import { setMermaidEngineForTests } from "../components/MermaidDiagram";
 afterEach(() => {
   __resetDraftSendingForTests();
   setAdapterFactoryForTests(null);
+  setMermaidEngineForTests(null);
 });

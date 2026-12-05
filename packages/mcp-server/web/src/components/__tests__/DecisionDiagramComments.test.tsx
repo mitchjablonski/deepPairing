@@ -3,19 +3,17 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DecisionCard } from "../DecisionCard";
 import { useArtifactStore } from "../../stores/artifact";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 /**
  * #173 — region comments on decision diagrams via the FOCUSED VIEW.
  *
  * The compare grid stays read-only; expanding a diagram opens a full-width
  * dialog where the region layer goes live and a comment anchors to
- * optionId + visualId + region together. Mermaid needs real layout, so we mock
- * it with an SVG carrying real g.node elements (same seam as
- * DiagramRegionLayer.test) — the KEYBOARD node-pick path gives deterministic
- * labels without geometry (happy-dom returns all-zero rects).
+ * optionId + visualId + region together. FakeMermaidEngine returns an SVG
+ * carrying real g.node elements — the KEYBOARD node-pick path gives
+ * deterministic labels without geometry (happy-dom returns all-zero rects).
  */
-const renderMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: renderMock } }));
 
 const TWO_NODE_SVG =
   "<svg aria-label='diagram'>" +
@@ -73,8 +71,7 @@ function seedRegionComment(over: { id: string; optionId: string; visualId: strin
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  renderMock.mockReset();
-  renderMock.mockResolvedValue({ svg: TWO_NODE_SVG });
+  installFakeMermaidEngine({ defaultSvg: TWO_NODE_SVG });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ comment: null }) }));
 });
 
