@@ -1,0 +1,88 @@
+name: WSL1 hosted runtime preflight
+
+on:
+  push:
+    branches:
+      - codex/767-wsl1-hosted-preflight
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Qualify isolated WSL1 runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Image: $env:ImageOS $env:ImageVersion"
+          Write-Host "OS: $([System.Runtime.InteropServices.RuntimeInformation]::OSDescription)"
+          Write-Host "Commit: $env:GITHUB_SHA"
+
+          $distro = "dp767-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $root = Join-Path $env:RUNNER_TEMP $distro
+          $install = Join-Path $root 'distro'
+          $archive = Join-Path $root 'ubuntu-base.tar.gz'
+          $tar = Join-Path $root 'ubuntu-base.tar'
+          $file = 'ubuntu-base-24.04.5-base-amd64.tar.gz'
+          $base = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release'
+          $expected = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+          $imported = $false
+          try {
+            # Import refuses an existing distro name. An empty host can make
+            # the pre-import list command fail even when import is available.
+            if (Test-Path -LiteralPath $root) { throw "Temporary path already exists: $root" }
+            New-Item -ItemType Directory -Path $install | Out-Null
+            $sums = Join-Path $root 'SHA256SUMS'
+            Invoke-WebRequest "$base/SHA256SUMS" -OutFile $sums -TimeoutSec 60
+            $sumPattern = '^' + $expected + '\s+\*?' + [regex]::Escape($file) + '$'
+            if (@(Get-Content -LiteralPath $sums | Where-Object { $_ -cmatch $sumPattern }).Count -ne 1) {
+              throw 'Canonical SHA256SUMS does not match the pinned archive hash'
+            }
+            Invoke-WebRequest "$base/$file" -OutFile $archive -TimeoutSec 90
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) {
+              throw 'Ubuntu Base archive SHA256 mismatch'
+            }
+            Write-Host "Verified archive SHA256: $expected"
+            $inputStream = [System.IO.File]::OpenRead($archive)
+            try {
+              $gzip = [System.IO.Compression.GZipStream]::new($inputStream, [System.IO.Compression.CompressionMode]::Decompress)
+              try {
+                $outputStream = [System.IO.File]::Create($tar)
+                try { $gzip.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+              } finally { $gzip.Dispose() }
+            } finally { $inputStream.Dispose() }
+
+            & wsl.exe --import $distro $install $tar --version 1
+            if ($LASTEXITCODE -ne 0) { throw 'WSL1 import failed' }
+            $imported = $true
+            $listing = (& wsl.exe --list --verbose | Out-String) -replace "`0", ''
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect imported distro version' }
+            $rowPattern = '^\s*\*?\s*' + [regex]::Escape($distro) + '\s+\S+\s+1\s*$'
+            $rows = @($listing -split '\r?\n' | Where-Object { $_ -match $rowPattern })
+            if ($rows.Count -ne 1) {
+              throw 'Owned distro does not report WSL version 1'
+            }
+            Write-Host ($rows[0].Trim())
+            $probe = @'
+          set -eu
+          test "$(uname -s)" = Linux
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
+          libc=$(getconf GNU_LIBC_VERSION)
+          case "$libc" in glibc\ *) ;; *) exit 1 ;; esac
+          uname -srm
+          printf 'Ubuntu %s; %s\n' "$VERSION_ID" "$libc"
+          printf '%s\n' '{"stage":"stage1-runtime","wsl_version":1,"linux":true,"ubuntu":"24.04","glibc":true}'
+          '@
+            ($probe -replace "`r", '') | & wsl.exe --distribution $distro --exec /bin/sh -s
+            if ($LASTEXITCODE -ne 0) { throw 'Linux runtime probe failed' }
+          } finally {
+            if ($imported) {
+              & wsl.exe --unregister $distro
+              if ($LASTEXITCODE -ne 0) { throw 'Owned distro cleanup failed' }
+            }
+          }
