@@ -1,5 +1,6 @@
+import type { FileWatchNoticeRef } from "@deeppairing/shared";
 import type { FileStore } from "../store/file-store.js";
-import { hasPageFeedback, readPageFeedback } from "./page-feedback.js";
+import { hasPageFeedback, readPageFeedbackWithNotices } from "./page-feedback.js";
 
 export const MAX_PAGE_FEEDBACK_WAIT_MS = 30_000;
 export const PAGE_FEEDBACK_DISCONNECT_GRACE_MS = 5_000;
@@ -11,7 +12,7 @@ export interface PageFeedbackPresence {
 
 /** The transport supplies an exact-session hydrated companion registry. A
  * historical disconnect is irrelevant to a wait which starts without one. */
-export async function waitForPageFeedback({ store, artifactId, deadline, signal, presence, isEnded, onWait }: {
+export async function waitForPageFeedback({ store, artifactId, deadline, signal, presence, isEnded, onWait, consumeNotice }: {
   store: FileStore;
   artifactId: string;
   deadline: number;
@@ -19,6 +20,7 @@ export async function waitForPageFeedback({ store, artifactId, deadline, signal,
   presence?: PageFeedbackPresence;
   isEnded: () => boolean;
   onWait?: () => void;
+  consumeNotice?: (ref: FileWatchNoticeRef) => "ok" | "ended" | "unadmitted";
 }) {
   const sessionId = store.getSessionId();
   let companionSeen = presence?.snapshot(sessionId).connected ?? false;
@@ -56,11 +58,16 @@ export async function waitForPageFeedback({ store, artifactId, deadline, signal,
           ? "companion_disconnected" as const : undefined;
       // Reserve the largest wait envelope even while waiting. Availability
       // is independent of truncation: omitted unread comments still count.
-      const result = readPageFeedback(store, artifactId, {
+      const { result, fileWatchRef } = readPageFeedbackWithNotices(store, artifactId, {
         waitStatus: waitStatus ?? "companion_disconnected", companionSeen,
       });
       if (!result || result === "metadata_too_large") return { kind: "read" as const, result };
-      if (waitStatus) return { kind: "read" as const, result };
+      if (waitStatus) {
+        if (fileWatchRef && consumeNotice && consumeNotice(fileWatchRef) === "ended") {
+          return { kind: "ended" as const, companionSeen };
+        }
+        return { kind: "read" as const, result };
+      }
       if (!startedWaiting) {
         onWait?.();
         startedWaiting = true;

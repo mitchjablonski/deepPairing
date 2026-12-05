@@ -461,4 +461,89 @@ describe("#773 — standalone read-page-feedback reports refused watched saves",
       f.dispose();
     }
   });
+
+  it("delivers a refused watched save to only one concurrent waiter; the other times out without stale feedback_available", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Initial</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      store.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive" });
+
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      await until(() => f.watchers.length === 1);
+
+      const waiting = Promise.all([f.readFeedback(daemon, v1, 250), f.readFeedback(daemon, v1, 250)]);
+      await new Promise((r) => setTimeout(r, 30));
+
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Deploy to Railway.</p>");
+      f.watchers[0]!.fire("page.html");
+
+      const results = await waiting;
+      const withRefusal = results.filter((r) => Boolean(r.fileWatchRefused));
+      const withoutRefusal = results.filter((r) => !r.fileWatchRefused);
+      expect(withRefusal).toHaveLength(1);
+      expect(withRefusal[0]).toMatchObject({
+        waitStatus: "feedback_available",
+        fileWatchRefused: { cause: "gate", sourcePath: "docs/page.html" },
+      });
+      expect(withoutRefusal).toHaveLength(1);
+      expect(withoutRefusal[0]).toMatchObject({
+        waitStatus: "timed_out",
+        notes: [],
+        comments: [],
+      });
+      expect(withoutRefusal[0]!.fileWatchRefused).toBeUndefined();
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("a concurrent waiter that loses the refusal race keeps waiting and receives subsequent feedback", async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.root, "docs"));
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Initial</p>");
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      store.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive" });
+
+      const v1 = await f.presentPath(daemon, "docs/page.html");
+      await until(() => f.watchers.length === 1);
+
+      let settled1 = false;
+      let settled2 = false;
+      const w1 = f.readFeedback(daemon, v1, 5_000).then((r) => { settled1 = true; return r; });
+      const w2 = f.readFeedback(daemon, v1, 5_000).then((r) => { settled2 = true; return r; });
+      await new Promise((r) => setTimeout(r, 30));
+
+      fs.writeFileSync(path.join(f.root, "docs", "page.html"), "<h1>Hosting</h1><p>Use Railway now.</p>");
+      f.watchers[0]!.fire("page.html");
+
+      const winner = await Promise.race([w1, w2]);
+      expect(winner).toMatchObject({
+        waitStatus: "feedback_available",
+        fileWatchRefused: { cause: "gate", sourcePath: "docs/page.html" },
+      });
+
+      // The second waiter did not settle with stale feedback_available.
+      await new Promise((r) => setTimeout(r, 50));
+      expect([settled1, settled2].filter(Boolean)).toHaveLength(1);
+
+      store.addComment({ id: "cmt_follow", artifactId: v1, author: "human", content: "Follow-up after refusal" });
+      const [r1, r2] = await Promise.all([w1, w2]);
+      const loser = r1 === winner ? r2 : r1;
+      expect(loser).toMatchObject({
+        waitStatus: "feedback_available",
+        notes: [{ id: "cmt_follow", content: "Follow-up after refusal" }],
+        comments: [],
+      });
+      expect(loser.fileWatchRefused).toBeUndefined();
+    } finally {
+      f.dispose();
+    }
+  });
 });
