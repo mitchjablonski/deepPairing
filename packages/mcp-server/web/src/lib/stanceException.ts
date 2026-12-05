@@ -60,7 +60,7 @@ export function ineligibleText(reason: string | undefined, opts: { standalone?: 
     case "hook_deny": return "This edit was stopped before it ran. Nothing was written.";
     // #680 slice 3 — the page file watch refused a save; there is no call to allow.
     case "file_watch": return standalone
-      ? "This came from a file save, so there's nothing to allow once. The page wasn't updated: edit the watched file again and save, or present an updated page with deeppairing present page."
+      ? "This came from a file save, so there's nothing to allow once. The page wasn't updated: edit the watched file again and save."
       : "This came from a file save, so there's nothing to allow once. The page wasn't updated: edit the file again, or call revise_artifact.";
     // #680 slice 4 — a page rule-out: change the page, or retire the rule-out.
     case "page_rule_out": return standalone
