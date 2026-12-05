@@ -30675,8 +30675,59 @@ exit 0
 
 // src/cli/setup-tasks.ts
 import fs7 from "node:fs";
+import { randomUUID } from "node:crypto";
+import os3 from "node:os";
 import path6 from "node:path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
+
+// src/cli/hook-scripts.generated.ts
+var CHECKPOINT_HOOK_SCRIPT = '#!/usr/bin/env node\n// deepPairing checkpoint hook (V2) \u2014 installed by ensureCheckpointHook.\n// GENERATED \u2014 do not edit. Source: packages/mcp-server/src/cli/checkpoint-hook-entry.ts\n// Regenerate: pnpm --filter @deeppairing/mcp-server gen:hooks\n// src/hooks/checkpoint-hook.ts\nimport fs3 from "node:fs";\nimport path5 from "node:path";\nimport crypto3 from "node:crypto";\n\n// src/hooks/checkpoint-stamps.ts\nimport path from "node:path";\nimport crypto from "node:crypto";\nfunction checkpointFileKey(absolutePath) {\n  return crypto.createHash("sha256").update(absolutePath).digest("hex");\n}\nfunction checkpointReceiptPath(dpDir, sessionId, absolutePath) {\n  return path.join(dpDir, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");\n}\nfunction presentationStampPath(dpDir, sessionId, absolutePath) {\n  return path.join(dpDir, "sessions", sessionId, "code-presentations", checkpointFileKey(absolutePath) + ".json");\n}\nfunction reminderRoot(dpDir) {\n  return path.join(dpDir, "checkpoint-reminders");\n}\nfunction reminderDir(dpDir, sessionId, absolutePath) {\n  return path.join(reminderRoot(dpDir), sessionId, checkpointFileKey(absolutePath));\n}\n\n// src/session-id.ts\nimport crypto2 from "node:crypto";\nimport path2 from "node:path";\nfunction deriveSessionId(projectRoot, claudeSessionIdRaw) {\n  const projectName = path2.basename(projectRoot);\n  const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);\n  const projectHash = crypto2.createHash("sha256").update(projectRoot).digest("hex").slice(0, 8);\n  const base = `session_${safeProjectName}_${projectHash}`;\n  const sanitized = (claudeSessionIdRaw ?? "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);\n  if (sanitized.length === 0) {\n    return { sessionId: base, mode: "fallback" };\n  }\n  return { sessionId: `${base}_${sanitized}`, mode: "split", claudeSessionId: sanitized };\n}\n\n// src/git-worktree.ts\nimport fs from "node:fs";\nimport path3 from "node:path";\nfunction samePath(a, b) {\n  try {\n    return fs.realpathSync.native(a) === fs.realpathSync.native(b);\n  } catch {\n    return path3.resolve(a) === path3.resolve(b);\n  }\n}\nfunction isGitDir(dir) {\n  try {\n    return fs.statSync(path3.join(dir, "HEAD")).isFile() && fs.statSync(path3.join(dir, "objects")).isDirectory() && fs.statSync(path3.join(dir, "refs")).isDirectory();\n  } catch {\n    return false;\n  }\n}\nfunction readGitdirPointer(top, dotGitFile) {\n  const raw = fs.readFileSync(dotGitFile, "utf8");\n  const m = /^gitdir:[ \\t]*(.+?)[ \\t]*$/m.exec(raw);\n  return m ? path3.resolve(top, m[1]) : null;\n}\nfunction inspectDotGitFile(top, dotGitFile) {\n  try {\n    const gitdir = readGitdirPointer(top, dotGitFile);\n    if (!gitdir) return { worktree: null, rejected: `${dotGitFile} has no "gitdir:" line` };\n    let common;\n    try {\n      common = fs.readFileSync(path3.join(gitdir, "commondir"), "utf8").trim();\n    } catch {\n      return { worktree: null };\n    }\n    if (!common) return { worktree: null, rejected: `${gitdir}/commondir is empty` };\n    const commonDir = path3.resolve(gitdir, common);\n    if (path3.basename(commonDir) !== ".git") return { worktree: null };\n    if (!isGitDir(commonDir)) return { worktree: null, rejected: `${commonDir} is not a git directory` };\n    try {\n      const config = fs.readFileSync(path3.join(commonDir, "config"), "utf8");\n      if (/^[ \\t]*bare[ \\t]*=[ \\t]*true[ \\t]*$/im.test(config)) return { worktree: null };\n    } catch {\n      return { worktree: null, rejected: `${commonDir} has no config` };\n    }\n    let back;\n    try {\n      back = fs.readFileSync(path3.join(gitdir, "gitdir"), "utf8").trim();\n    } catch {\n      return { worktree: null, rejected: `${gitdir} has no gitdir back-reference` };\n    }\n    if (!back || !samePath(path3.resolve(gitdir, back), dotGitFile)) {\n      return { worktree: null, rejected: `${gitdir}/gitdir does not point back at ${dotGitFile}` };\n    }\n    if (!samePath(path3.dirname(gitdir), path3.join(commonDir, "worktrees"))) {\n      return { worktree: null, rejected: `${gitdir} is not under ${commonDir}/worktrees` };\n    }\n    const mainTop = path3.dirname(commonDir);\n    const mainDotGit = path3.join(mainTop, ".git");\n    if (!fs.statSync(mainDotGit).isDirectory() || !samePath(mainDotGit, commonDir)) {\n      return { worktree: null, rejected: `${mainDotGit} is not the common dir ${commonDir}` };\n    }\n    if (samePath(mainTop, top)) return { worktree: null };\n    return { worktree: { worktreeTop: top, mainTop } };\n  } catch (err) {\n    return { worktree: null, rejected: `${dotGitFile} unreadable: ${err instanceof Error ? err.message : String(err)}` };\n  }\n}\nfunction inspect(p) {\n  try {\n    let cur = path3.resolve(p);\n    for (let i = 0; i < 256; i++) {\n      const dotGit = path3.join(cur, ".git");\n      let st;\n      try {\n        st = fs.statSync(dotGit);\n      } catch {\n        st = void 0;\n      }\n      if (st) return st.isFile() ? inspectDotGitFile(cur, dotGit) : { worktree: null };\n      const parent = path3.dirname(cur);\n      if (parent === cur) return { worktree: null };\n      cur = parent;\n    }\n    return { worktree: null };\n  } catch {\n    return { worktree: null };\n  }\n}\nfunction findLinkedWorktree(p) {\n  return inspect(p).worktree;\n}\nfunction canonicalizeWorktreePath(p) {\n  const abs = path3.resolve(p);\n  const worktree = findLinkedWorktree(abs);\n  if (!worktree) return { path: abs, worktree: null };\n  return mapInto(abs, worktree);\n}\nfunction mapInto(abs, worktree) {\n  const rel = path3.relative(worktree.worktreeTop, abs);\n  return { path: rel ? path3.join(worktree.mainTop, rel) : worktree.mainTop, worktree };\n}\nfunction canonicalProjectDir(dir) {\n  const abs = path3.resolve(dir);\n  const found = inspect(abs);\n  if (!found.worktree) return found.rejected ? { projectRoot: abs, worktree: null, rejected: found.rejected } : { projectRoot: abs, worktree: null };\n  const mapped = mapInto(abs, found.worktree);\n  let projectRoot = mapped.path;\n  try {\n    if (!fs.statSync(projectRoot).isDirectory()) projectRoot = mapped.worktree.mainTop;\n  } catch {\n    projectRoot = mapped.worktree.mainTop;\n  }\n  return { projectRoot, worktree: mapped.worktree };\n}\nfunction resolveHookRoots(eventCwd, env = process.env, cwd = () => process.cwd()) {\n  const claude = env.CLAUDE_PROJECT_DIR;\n  const explicit = env.DEEPPAIRING_PROJECT_ROOT;\n  if (!claude && explicit) return { projectRoot: explicit, workspaceRoot: explicit, worktree: null };\n  const raw = claude || (typeof eventCwd === "string" && eventCwd ? eventCwd : "") || cwd();\n  try {\n    const { projectRoot, worktree, rejected } = canonicalProjectDir(raw);\n    if (worktree) return { projectRoot, workspaceRoot: raw, worktree };\n    return rejected ? { projectRoot: raw, workspaceRoot: raw, worktree: null, rejected } : { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  } catch {\n    return { projectRoot: raw, workspaceRoot: raw, worktree: null };\n  }\n}\n\n// src/hooks/hook-state.ts\nimport fs2 from "node:fs";\nimport path4 from "node:path";\nvar FIRE_LOG_CAP = 50;\nvar LOCK_STALE_MS = 5e3;\nvar LOCK_SPIN_MS = 2;\nvar LOCK_MAX_WAIT_MS = 500;\nfunction errnoCode(err) {\n  if (typeof err === "object" && err !== null && "code" in err) {\n    const code = err.code;\n    if (typeof code === "string") return code;\n  }\n  return void 0;\n}\nfunction hookErrorMessage(err) {\n  if (typeof err === "object" && err !== null && "message" in err) {\n    const message = err.message;\n    if (typeof message === "string") return message;\n  }\n  return String(err);\n}\nfunction resolveHookProjectRoot(eventCwd) {\n  return resolveHookRoots(eventCwd).projectRoot;\n}\nfunction sleepSync(ms) {\n  try {\n    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);\n  } catch {\n  }\n}\nfunction acquireHookStateLock(statePath, _now = Date.now()) {\n  const lock = `${statePath}.lock`;\n  const deadline = process.hrtime.bigint() + BigInt(LOCK_MAX_WAIT_MS) * 1000000n;\n  let brokeStale = false;\n  for (; ; ) {\n    try {\n      fs2.closeSync(fs2.openSync(lock, fs2.constants.O_CREAT | fs2.constants.O_EXCL | fs2.constants.O_WRONLY));\n      return lock;\n    } catch (error) {\n      if (errnoCode(error) !== "EEXIST") return null;\n      try {\n        if (!brokeStale && Date.now() - fs2.statSync(lock).mtimeMs > LOCK_STALE_MS) {\n          brokeStale = true;\n          fs2.unlinkSync(lock);\n          continue;\n        }\n      } catch (staleErr) {\n        if (errnoCode(staleErr) !== "ENOENT") return null;\n      }\n      if (process.hrtime.bigint() >= deadline) return null;\n      sleepSync(LOCK_SPIN_MS);\n    }\n  }\n}\nfunction releaseHookStateLock(lock) {\n  if (!lock) return;\n  try {\n    fs2.unlinkSync(lock);\n  } catch {\n  }\n}\nfunction readHookState(statePath) {\n  let raw;\n  try {\n    raw = fs2.readFileSync(statePath, "utf-8");\n  } catch {\n    return { version: 1 };\n  }\n  try {\n    const parsed = JSON.parse(raw);\n    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;\n  } catch {\n  }\n  try {\n    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");\n    fs2.writeFileSync(`${statePath}.corrupt-${stamp}`, raw);\n  } catch {\n  }\n  return { version: 1 };\n}\nfunction writeHookStateAtomic(statePath, state) {\n  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 10)}`;\n  try {\n    fs2.writeFileSync(tmp, JSON.stringify(state));\n    fs2.renameSync(tmp, statePath);\n  } catch (err) {\n    try {\n      fs2.unlinkSync(tmp);\n    } catch {\n    }\n    throw err;\n  }\n}\nfunction appendHookFire(statePath, fire, mutate) {\n  mutateHookState(statePath, (state) => {\n    const fires = Array.isArray(state.fires) ? state.fires : [];\n    fires.push(fire);\n    state.fires = fires.slice(-FIRE_LOG_CAP);\n    mutate?.(state);\n  });\n}\nfunction mutateHookState(statePath, mutate, opts = {}) {\n  try {\n    if (opts.createDir === false) {\n      if (!fs2.statSync(path4.dirname(statePath)).isDirectory()) return false;\n    } else {\n      fs2.mkdirSync(path4.dirname(statePath), { recursive: true });\n    }\n    const lock = acquireHookStateLock(statePath);\n    if (opts.requireLock && !lock) return false;\n    try {\n      const state = readHookState(statePath);\n      state.version = 1;\n      if (mutate(state) === false) return false;\n      writeHookStateAtomic(statePath, state);\n      return true;\n    } finally {\n      releaseHookStateLock(lock);\n    }\n  } catch {\n    return false;\n  }\n}\nfunction hookStatePath(projectRoot) {\n  return path4.join(projectRoot, ".deeppairing", "hooks-state.json");\n}\n\n// src/hooks/checkpoint-hook.ts\nvar HOOK_NAME = "checkpoint";\nvar EDIT_TOOLS = ["Write", "Edit", "MultiEdit"];\nvar RECEIPT_TTL_MS = 60 * 1e3;\nvar SKIP_BASENAMES = /* @__PURE__ */ new Set([\n  // Lockfiles only \u2014 manifest files (package.json, Cargo.toml, etc.) are\n  // policy and should still nag.\n  "package-lock.json",\n  "pnpm-lock.yaml",\n  "yarn.lock",\n  "bun.lockb",\n  "uv.lock",\n  "poetry.lock",\n  "Cargo.lock",\n  "Gemfile.lock",\n  "go.sum",\n  "composer.lock"\n]);\nvar SKIP_PATH_PREFIXES = [\n  // Generated / vendored output \u2014 not human-authored source.\n  "dist/",\n  "build/",\n  "node_modules/",\n  ".deeppairing/",\n  ".next/",\n  ".turbo/",\n  ".cache/",\n  "coverage/",\n  ".nyc_output/",\n  // IDE-local config \u2014 workspace settings, not project decisions.\n  ".vscode/",\n  ".idea/"\n];\nfunction isTrivialFile(filePath) {\n  if (!filePath || filePath === "(unknown)") return false;\n  const norm = filePath.replace(/\\\\/g, "/");\n  const base = norm.split("/").pop() || "";\n  if (SKIP_BASENAMES.has(base)) return true;\n  for (const prefix of SKIP_PATH_PREFIXES) {\n    if (norm.includes("/" + prefix) || norm.startsWith(prefix)) return true;\n  }\n  return false;\n}\nvar NAG = "deepPairing: {TOOL} on {FILE} isn\'t in a review yet. Include it in the next present_changeset at the feature boundary (or present_code_change if this is a standalone single-file fix) so your pair can see and comment on it. Keep batching; this reminder is not a cue to switch to per-edit present_code_change. (One reminder per file until a review covers it; lockfiles and generated paths are auto-skipped.)\\n";\nfunction claimReceipt(dpDir, sessionId, absolutePath, now) {\n  const markerPath = checkpointReceiptPath(dpDir, sessionId, absolutePath);\n  const claimPath = markerPath + ".claim." + process.pid + "." + crypto3.randomBytes(8).toString("hex");\n  fs3.renameSync(markerPath, claimPath);\n  try {\n    return receiptIsValid(fs3.readFileSync(claimPath, "utf8"), sessionId, absolutePath, now) ? "covered" : "rejected";\n  } catch {\n    return "rejected";\n  } finally {\n    try {\n      fs3.unlinkSync(claimPath);\n    } catch {\n    }\n  }\n}\nfunction receiptIsValid(raw, sessionId, absolutePath, now) {\n  const m = JSON.parse(raw);\n  if (!m || typeof m !== "object") return false;\n  const r = m;\n  const at = typeof r.at === "string" ? Date.parse(r.at) : NaN;\n  const expiresAt = r.expiresAt === void 0 ? at + RECEIPT_TTL_MS : typeof r.expiresAt === "string" ? Date.parse(r.expiresAt) : NaN;\n  return r.version === 1 && r.sessionId === sessionId && r.filePath === absolutePath && typeof r.artifactId === "string" && r.artifactId.length > 0 && Number.isFinite(at) && Number.isFinite(expiresAt) && expiresAt >= at && now >= at && // a future-dated receipt is a clock fault, not coverage\n  now <= expiresAt;\n}\nfunction errnoCode2(err) {\n  if (typeof err === "object" && err !== null && "code" in err) {\n    const code = err.code;\n    if (typeof code === "string") return code;\n  }\n  return void 0;\n}\nfunction readPresentations(dpDir, candidateIds, absolutePath) {\n  const seen = {};\n  for (const sessionId of candidateIds) {\n    let raw;\n    try {\n      raw = fs3.readFileSync(presentationStampPath(dpDir, sessionId, absolutePath), "utf8");\n    } catch (err) {\n      const code = errnoCode2(err);\n      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;\n      seen[sessionId] = null;\n      continue;\n    }\n    const s = JSON.parse(raw);\n    if (!s || typeof s !== "object" || s.version !== 1 || s.filePath !== absolutePath || typeof s.artifactId !== "string" || !s.artifactId || typeof s.at !== "string") {\n      throw new Error("malformed presentation stamp for " + sessionId);\n    }\n    seen[sessionId] = s.artifactId + "@" + s.at;\n  }\n  return seen;\n}\nfunction claimReminder(dir, candidateIds, seen, absolutePath, now) {\n  const fingerprint = crypto3.createHash("sha256").update(JSON.stringify(candidateIds.map((id) => [id, seen[id] ?? null]))).digest("hex");\n  const own = fingerprint + ".json";\n  fs3.mkdirSync(dir, { recursive: true });\n  try {\n    fs3.writeFileSync(path5.join(dir, own), JSON.stringify({\n      version: 1,\n      filePath: absolutePath,\n      remindedAt: new Date(now).toISOString(),\n      presentations: seen\n    }), { flag: "wx" });\n  } catch (err) {\n    if (errnoCode2(err) === "EEXIST") return false;\n    throw err;\n  }\n  clearReminders(dir, own);\n  return true;\n}\nfunction clearReminders(dir, keep) {\n  let names;\n  try {\n    names = fs3.readdirSync(dir);\n  } catch (err) {\n    if (errnoCode2(err) === "ENOENT") return;\n    throw err;\n  }\n  for (const name of names) {\n    if (name === keep) continue;\n    try {\n      fs3.unlinkSync(path5.join(dir, name));\n    } catch (err) {\n      if (errnoCode2(err) !== "ENOENT") throw err;\n    }\n  }\n}\nfunction runCheckpointHook(stdin2, now = Date.now()) {\n  let statePath = hookStatePath(resolveHookProjectRoot());\n  let resolvedCandidateIds = [];\n  function exit(code, reason) {\n    appendHookFire(statePath, { at: (/* @__PURE__ */ new Date()).toISOString(), hook: HOOK_NAME, exitCode: code, reason, resolvedCandidateIds });\n    process.exit(code);\n  }\n  try {\n    const ev = stdin2 ? JSON.parse(stdin2) : {};\n    const projectRoot = path5.resolve(resolveHookProjectRoot(ev.cwd));\n    statePath = hookStatePath(projectRoot);\n    const tool = typeof ev.tool_name === "string" && ev.tool_name || typeof ev.toolName === "string" && ev.toolName || "";\n    if (!EDIT_TOOLS.includes(tool)) exit(0, "skip: tool=" + (tool || "(unknown)"));\n    const rawFilePath = (ev.tool_input && (ev.tool_input.file_path ?? ev.tool_input.filePath)) ?? (ev.input && ev.input.file_path);\n    const filePath = typeof rawFilePath === "string" && rawFilePath ? rawFilePath : "(unknown)";\n    if (isTrivialFile(filePath)) exit(0, "skip: trivial file " + filePath);\n    const dpDir = path5.join(projectRoot, ".deeppairing");\n    if (!fs3.existsSync(path5.join(dpDir, "sessions"))) exit(0, "skip: no sessions dir");\n    const eventHasIdentity = Object.prototype.hasOwnProperty.call(ev, "session_id");\n    const malformedEventIdentity = eventHasIdentity && ev.session_id !== "" && typeof ev.session_id !== "string";\n    const rawCandidates = [ev.session_id, process.env.CLAUDE_CODE_SESSION_ID];\n    const anyNonemptyIdentity = rawCandidates.some((value) => typeof value === "string" && value.length > 0);\n    for (const raw of rawCandidates) {\n      if (typeof raw !== "string" || !raw) continue;\n      const derived = deriveSessionId(projectRoot, raw);\n      if (derived.mode !== "split") continue;\n      if (!resolvedCandidateIds.includes(derived.sessionId)) resolvedCandidateIds.push(derived.sessionId);\n    }\n    if (resolvedCandidateIds.length === 0 && !anyNonemptyIdentity && !malformedEventIdentity) {\n      resolvedCandidateIds = [deriveSessionId(projectRoot, "").sessionId];\n    }\n    let covered = false;\n    const absolutePath = filePath !== "(unknown)" && filePath.trim() ? canonicalizeWorktreePath(path5.resolve(projectRoot, filePath)).path : null;\n    if (absolutePath) {\n      for (const sessionId of resolvedCandidateIds) {\n        try {\n          covered = claimReceipt(dpDir, sessionId, absolutePath, now) === "covered";\n        } catch {\n        }\n        if (covered) break;\n      }\n    }\n    if (!covered) {\n      let quiet = false;\n      let note = "";\n      const ownerId = resolvedCandidateIds[0];\n      if (absolutePath && ownerId) {\n        try {\n          const seen = readPresentations(dpDir, resolvedCandidateIds, absolutePath);\n          quiet = !claimReminder(reminderDir(dpDir, ownerId, absolutePath), resolvedCandidateIds, seen, absolutePath, now);\n        } catch (err) {\n          quiet = false;\n          note = " (reminder state unavailable: " + hookErrorMessage(err) + ")";\n        }\n      }\n      if (quiet) exit(0, "quiet: already reminded about " + filePath);\n      process.stderr.write(NAG.replace("{TOOL}", tool).replace("{FILE}", filePath));\n      exit(0, "nag: " + tool + " on " + filePath + note);\n    }\n    exit(0, "pass: fresh checkpoint covers " + filePath);\n  } catch (err) {\n    exit(0, "error: " + hookErrorMessage(err));\n  }\n}\n\n// src/cli/checkpoint-hook-entry.ts\nvar stdin = "";\nprocess.stdin.setEncoding("utf-8");\nprocess.stdin.on("data", (c) => {\n  stdin += c;\n});\nprocess.stdin.on("end", () => {\n  runCheckpointHook(stdin);\n});\n';
+
+// src/cli/setup-tasks.ts
+function writeHookSettings(settingsPath, settings, opts) {
+  const next = JSON.stringify(settings, null, 2);
+  if (opts.backup) {
+    try {
+      let original;
+      try {
+        original = fs7.readFileSync(settingsPath);
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+      }
+      if (original?.equals(Buffer.from(next))) return;
+      if (original) {
+        const backupPath = `${settingsPath}.deeppairing-backup-${randomUUID()}`;
+        const mode = fs7.statSync(settingsPath).mode & 384;
+        const fd = fs7.openSync(backupPath, "wx", mode);
+        try {
+          fs7.writeFileSync(fd, original);
+          fs7.fsyncSync(fd);
+        } finally {
+          fs7.closeSync(fd);
+        }
+        console.error(`[deepPairing] Settings backup: ${backupPath}`);
+      }
+    } catch (err) {
+      throw new Error(`Settings backup failed; original settings were not overwritten: ${errorMessage(err)}`);
+    }
+  }
+  fs7.writeFileSync(settingsPath, next);
+}
+function scopeFiles(projectRoot2) {
+  return [
+    { scope: "user", path: path6.join(os3.homedir(), ".claude", "settings.json") },
+    { scope: "project-shared", path: path6.join(projectRoot2, ".claude", "settings.json") },
+    { scope: "project-local", path: path6.join(projectRoot2, ".claude", "settings.local.json") }
+  ];
+}
+function readJsonOrNull(filePath) {
+  try {
+    if (!fs7.existsSync(filePath)) return null;
+    return JSON.parse(fs7.readFileSync(filePath, "utf-8"));
+  } catch {
+    return null;
+  }
+}
 function countDpEntries(settings, hookKey, marker) {
   const entries = settings?.hooks?.[hookKey];
   if (!Array.isArray(entries)) return 0;
@@ -30693,6 +30744,15 @@ function countDpEntries(settings, hookKey, marker) {
   }
   return n;
 }
+function detectCrossScopeDpEntries(projectRoot2, hookKey, marker) {
+  const out = [];
+  for (const { scope, path: p } of scopeFiles(projectRoot2)) {
+    const settings = readJsonOrNull(p);
+    if (settings === null) continue;
+    out.push({ scope, path: p, count: countDpEntries(settings, hookKey, marker) });
+  }
+  return out;
+}
 var HOOK_MARKERS = {
   Stop: (cmd) => cmd.includes("deepPairing") || cmd.includes(".deeppairing/hooks/stop.mjs"),
   PostToolUse: (cmd) => cmd.includes(".deeppairing/hooks/checkpoint.mjs"),
@@ -30704,6 +30764,58 @@ var HOOK_MARKERS = {
 };
 var STOP_SCRIPT_REL_PATH = ".deeppairing/hooks/stop.mjs";
 var STOP_HOOK_COMMAND = `node "$CLAUDE_PROJECT_DIR/${STOP_SCRIPT_REL_PATH}"`;
+var CHECKPOINT_SCRIPT_REL_PATH = ".deeppairing/hooks/checkpoint.mjs";
+function ensureCheckpointHook(projectRoot2, opts = {}) {
+  const claudeDir = path6.join(projectRoot2, ".claude");
+  const settingsPath = path6.join(claudeDir, "settings.local.json");
+  const scriptPath = path6.join(projectRoot2, CHECKPOINT_SCRIPT_REL_PATH);
+  try {
+    fs7.mkdirSync(path6.dirname(scriptPath), { recursive: true });
+    fs7.writeFileSync(scriptPath, CHECKPOINT_HOOK_SCRIPT);
+    fs7.chmodSync(scriptPath, 493);
+    let settings = {};
+    if (fs7.existsSync(settingsPath)) {
+      try {
+        settings = JSON.parse(fs7.readFileSync(settingsPath, "utf-8"));
+      } catch {
+        return { ok: false, message: ".claude/settings.local.json is malformed; refusing to overwrite" };
+      }
+    }
+    settings.hooks = settings.hooks ?? {};
+    settings.hooks.PostToolUse = settings.hooks.PostToolUse ?? [];
+    const CANONICAL_CMD = `node "$CLAUDE_PROJECT_DIR/${CHECKPOINT_SCRIPT_REL_PATH}"`;
+    const isDpCheckpointEntry = (entry) => {
+      if (typeof entry?.command === "string" && HOOK_MARKERS.PostToolUse(entry.command)) return true;
+      if (Array.isArray(entry?.hooks)) {
+        return entry.hooks.some((h) => typeof h?.command === "string" && HOOK_MARKERS.PostToolUse(h.command));
+      }
+      return false;
+    };
+    const isCurrentCanonicalDp = (entry) => Array.isArray(entry?.hooks) && entry.hooks.length === 1 && entry.hooks[0]?.type === "command" && entry.hooks[0]?.command === CANONICAL_CMD && entry?.matcher === "Write|Edit|MultiEdit";
+    const beforeDpCount = settings.hooks.PostToolUse.filter(isDpCheckpointEntry).length;
+    const hasExactlyOneCanonical = beforeDpCount === 1 && settings.hooks.PostToolUse.some(isCurrentCanonicalDp);
+    if (hasExactlyOneCanonical) {
+      return { ok: true, changed: false, message: "Checkpoint hook already configured" };
+    }
+    settings.hooks.PostToolUse = settings.hooks.PostToolUse.filter((entry) => !isDpCheckpointEntry(entry));
+    settings.hooks.PostToolUse.push({
+      matcher: "Write|Edit|MultiEdit",
+      hooks: [{ type: "command", command: CANONICAL_CMD }]
+    });
+    fs7.mkdirSync(claudeDir, { recursive: true });
+    writeHookSettings(settingsPath, settings, opts);
+    let msg = beforeDpCount > 1 ? `Added PostToolUse checkpoint hook (replaced ${beforeDpCount} stale entries)` : beforeDpCount === 1 ? "Replaced stale checkpoint hook entry with the current canonical version" : "Added PostToolUse checkpoint hook (.deeppairing/hooks/checkpoint.mjs)";
+    const otherScopes = detectCrossScopeDpEntries(projectRoot2, "PostToolUse", HOOK_MARKERS.PostToolUse).filter((s) => s.scope !== "project-local" && s.count > 0);
+    const [firstScope] = otherScopes;
+    if (firstScope) {
+      const summary = otherScopes.map((s) => `${s.scope} (${s.count})`).join(", ");
+      msg += ` \u2014 but ${otherScopes.reduce((a, b) => a + b.count, 0)} cross-scope checkpoint entr${firstScope.count === 1 && otherScopes.length === 1 ? "y" : "ies"} also detected in ${summary}; run \`${cliInvocation("doctor --fix")}\` to clean them.`;
+    }
+    return { ok: true, changed: true, message: msg };
+  } catch (err) {
+    return { ok: false, message: `Could not configure checkpoint hook: ${errorMessage(err)}` };
+  }
+}
 var PREFLIGHT_SCRIPT_REL_PATH = ".deeppairing/hooks/preflight.mjs";
 var PREFLIGHT_HOOK_COMMAND = `node "$CLAUDE_PROJECT_DIR/${PREFLIGHT_SCRIPT_REL_PATH}"`;
 function isPluginManaged() {
@@ -40864,7 +40976,7 @@ function parsePrNumber(ref) {
 }
 
 // src/store/review-post-journal.ts
-import { createHash as createHash5, randomUUID } from "node:crypto";
+import { createHash as createHash5, randomUUID as randomUUID2 } from "node:crypto";
 var digestSchema = external_exports.string().regex(/^[0-9a-f]{64}$/);
 var eventSchema = external_exports.enum(["COMMENT", "REQUEST_CHANGES", "APPROVE"]);
 var timestampSchema = external_exports.iso.datetime();
@@ -44293,7 +44405,7 @@ import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // src/daemon/token.ts
 import fs17 from "node:fs";
-import os3 from "node:os";
+import os4 from "node:os";
 import path19 from "node:path";
 function runtimeBaseDir() {
   const xdg = process.env.XDG_RUNTIME_DIR?.trim();
@@ -44303,7 +44415,7 @@ function runtimeBaseDir() {
     } catch {
     }
   }
-  return path19.join(os3.tmpdir(), "deeppairing");
+  return path19.join(os4.tmpdir(), "deeppairing");
 }
 function tokenSidecarPath(projectRoot2) {
   return path19.join(runtimeBaseDir(), `${projectHashOf(projectRoot2)}.json`);
@@ -45670,11 +45782,11 @@ var DaemonClient = class {
 
 // src/store/project-registry.ts
 import fs19 from "node:fs";
-import os4 from "node:os";
+import os5 from "node:os";
 import path21 from "node:path";
 var REGISTRY_VERSION = 1;
 function realHomeRegistryPath() {
-  return path21.join(os4.homedir(), ".deeppairing", "projects.json");
+  return path21.join(os5.homedir(), ".deeppairing", "projects.json");
 }
 var testPathOverride = null;
 function projectRegistryPath() {
@@ -45822,6 +45934,14 @@ async function main() {
     splitMode: derived.mode === "split"
   });
   log(`Session registered: ${sessionId} (${projectName})`);
+  if (isPluginManaged()) {
+    try {
+      const result = ensureCheckpointHook(projectWorktree?.workspaceRoot ?? projectRoot);
+      log(`Checkpoint hook${result.ok ? "" : " warning (non-fatal)"}: ${result.message}`);
+    } catch (err) {
+      log(`Checkpoint hook warning (non-fatal): ${err}`);
+    }
+  }
   process.stderr.write(`
   deepPairing is running.
   Companion UI: http://localhost:${port}
