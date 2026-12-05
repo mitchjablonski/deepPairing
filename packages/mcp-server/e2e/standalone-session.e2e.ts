@@ -215,15 +215,12 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     // Disconnect the browser before restarting so only CLI commands can load the review.
     await page.goto("about:blank");
     await stopProjectDaemon(project);
-    await expect(runRead(resumed.sessionId)).rejects.toMatchObject({
-      code: 1,
-      stdout: "",
-      stderr: expect.stringContaining(`deeppairing resume ${resumed.sessionId}`),
-    });
+    // #807: a read after the daemon stopped resumes the exact session once and
+    // retries, instead of failing with a "deeppairing resume" hint. The result
+    // is the same durable decision, not a fresh or empty one.
+    expect(await readDecision()).toEqual(result);
     const restarted = readDaemonInfo(project);
     if (!restarted?.authToken) throw new Error("Restarted test daemon did not publish its authentication token");
-    const restartedUrl = `http://localhost:${restarted.port}`;
-    expect(await readCatalog(restartedUrl)).toEqual({ sessions: [] });
 
     const reopened = await receipt("resume", resumed.sessionId);
     expect(reopened.sessionId).toBe(resumed.sessionId);

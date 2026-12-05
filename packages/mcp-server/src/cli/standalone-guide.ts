@@ -32,6 +32,8 @@ export const GUIDE_COMMANDS = [
   "read-page-feedback",
   "reply-comment",
   "revise-page",
+  "serve",
+  "stop",
 ] as const;
 
 /** read-page-feedback bounds, from the daemon's own limits. */
@@ -116,6 +118,28 @@ WHEN TO PRESENT
   From a new process, or after a restart, reuse the same session:
   deeppairing resume <sessionId>
     -> the same sessionId with a fresh companionUrl.
+
+1a. KEEP THE COMPANION ALIVE
+  open, present and resume start a background daemon that serves the
+  companionUrl. It shuts down after about 60s with no browser connected,
+  and the read commands start it again and reload the review by themselves.
+  Some agent harnesses kill every process a shell command started when that
+  command returns. Under such a harness the companionUrl stops answering
+  right after open (connection refused). If that happens, or you know your
+  harness does this, start this as a background process with your harness's
+  own background-process support, and leave it running for the whole task:
+  deeppairing serve --session-id <sessionId>
+    -> {"sessionId","companionUrl","serving":true,"keepAliveMs"}, then one
+       final line {"sessionId","serving":false,"status"} when it exits.
+  serve keeps the daemon up while it runs. It exits when the daemon is
+  stopped ("daemon_stopped"), the human ends the review ("session_ended"),
+  or it is interrupted ("interrupted").
+  When the task is done, shut the daemon down:
+  deeppairing stop --session-id <sessionId>
+    -> {"sessionId","stopped","status",...}: status "stopped", or
+       "not_running" when nothing was running (stop is safe to repeat), or
+       "in_use" when another session still uses the daemon, which leaves it
+       running and shutting down on its own once idle.
 
 2. PRESENT OPTIONS
   deeppairing present options --session-id <sessionId> --request-id <uuid> --file options.json
@@ -345,12 +369,13 @@ ${renderPageAuthoringGuide()}
   and what is left. New work needs a new session (deeppairing open).
 
 THE LOOP
-  open (or resume) -> present -> give the human the companionUrl and wait
+  open (or resume; plus serve in the background if your harness kills
+  leftover processes, see 1a) -> present -> give the human the companionUrl and wait
   for their review -> read-decision --wait-ms 30000, repeated while
   timed_out (or read-page-feedback for a page, once they have reviewed) ->
   act on the choice or the comments, or change the approach after a
   rejection and present again. The loop ends when the human ends the review
-  (session_ended, step 9).
+  (session_ended, step 9). Then run deeppairing stop.
 
 NOTE, CLAUDE CODE ONLY (skip this unless you are Claude Code)
   The deepPairing Claude Code plugin adds MCP tools for the same loop and a

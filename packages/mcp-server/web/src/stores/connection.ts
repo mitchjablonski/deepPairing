@@ -1224,10 +1224,14 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           import("./toast").then(({ useToastStore }) => {
             if (!isCurrent(messageConnection, messageSession)) return;
             const otherProject = typeof data.projectRoot === "string" ? data.projectRoot : "another project";
+            // #807 — `deeppairing stop` ends a standalone review's daemon on purpose.
+            const stopped = data.reason === "standalone_stopped";
             useToastStore.getState().push({
               kind: "error",
               title: "Daemon shut down",
-              body: `${otherProject}'s doctor evicted the daemon to claim this port. Close this tab or restart Claude Code in this project to reconnect.`,
+              body: stopped
+                ? "The agent stopped this review's daemon. Ask it to resume the session to reconnect."
+                : `${otherProject}'s doctor evicted the daemon to claim this port. Close this tab or restart Claude Code in this project to reconnect.`,
               ttl: 0,
             });
           });
