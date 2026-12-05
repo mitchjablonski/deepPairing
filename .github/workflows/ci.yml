@@ -94,6 +94,38 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      # #681 — Mitch 12-05: the non-Claude acceptance and #682 benchmark install
+      # from a pinned tarball pair, not npm. Build them from CI's own cold build on
+      # every run so no agent installs or builds locally. shared is packed
+      # too because mcp-server depends on it via workspace:* (pnpm pack rewrites
+      # that to the exact version). README + skills are copied the same way
+      # prepublishOnly does; dist/ already exists from the Build step.
+      # Runs on PRs too so a change that breaks packing fails here, not on main.
+      # On a pull_request run CI builds the merge with main; COMMIT records both.
+      - name: Pack install tarballs
+        run: |
+          mkdir -p "$RUNNER_TEMP/dp-tarballs"
+          cp README.md packages/mcp-server/README.md
+          rm -rf packages/mcp-server/skills && cp -r skills packages/mcp-server/skills
+          (cd packages/shared && pnpm pack --pack-destination "$RUNNER_TEMP/dp-tarballs")
+          (cd packages/mcp-server && pnpm pack --pack-destination "$RUNNER_TEMP/dp-tarballs")
+          # Smoke the install route the acceptance uses: a clean project installs
+          # the pair from the tarballs alone and the CLI serves its guide.
+          mkdir -p "$RUNNER_TEMP/dp-install" && cd "$RUNNER_TEMP/dp-install"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/dp-tarballs/*.tgz
+          npx --no-install deeppairing guide > guide.txt
+          test -s guide.txt && head -n 3 guide.txt
+          (cd "$RUNNER_TEMP/dp-tarballs" && sha256sum *.tgz | tee SHA256SUMS && printf 'built=%s\nhead=%s\n' "${{ github.sha }}" "${{ github.event.pull_request.head.sha || github.sha }}" > COMMIT)
+
+      - name: Upload install tarballs
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-tarballs-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/dp-tarballs/
+          if-no-files-found: error
+          retention-days: 14
+
   # #409 — continuously enforce the documented source-install Node floor
   # (INSTALL.md), rather than letting it drift back into a one-off local
   # verification. No test suite here on purpose: keep this job cheap.
