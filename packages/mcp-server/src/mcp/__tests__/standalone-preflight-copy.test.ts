@@ -112,7 +112,7 @@ describe("#809 — standalone vs MCP preflight refusal copy", () => {
     expect(standaloneRes.blocked).toBe(true);
     if (!standaloneRes.blocked) return;
     expect(standaloneRes.block.message).toContain("REJECTED_APPROACH_BLOCKED: watched-file save refused");
-    expect(standaloneRes.block.message).toContain("deeppairing present page");
+    expect(standaloneRes.block.message).toContain("(present page, revise-page, or a watched-file save)");
     expect(standaloneRes.block.message).not.toContain("page_watch");
     expect(standaloneRes.block.message).not.toContain("present_page");
     expect(standaloneRes.block.message).not.toContain("revise_artifact");

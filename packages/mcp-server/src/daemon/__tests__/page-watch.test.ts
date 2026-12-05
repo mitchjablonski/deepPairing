@@ -1076,8 +1076,8 @@ describe("page file watch — a save landing during the gate check (Codex review
   });
 });
 
-describe("#809 — watched-file gate standalone vs Claude copy", () => {
-  it("passes standalone: true to the gate and uses standalone CLI refusal copy for review_* sessions", async () => {
+describe("#809 — watched-file gate session context and persisted refusal", () => {
+  it("passes standalone: true to the gate and persists the refusal reason for review_* sessions", async () => {
     const standaloneSid = createStandaloneSessionId(root);
     const standaloneStore = new FileStore(root, standaloneSid);
     try {
@@ -1106,11 +1106,10 @@ describe("#809 — watched-file gate standalone vs Claude copy", () => {
       const cur = standaloneStore.getArtifacts().find((a) => a.id === v1.id)!;
       const refused = readFileWatch(cur.fileWatch).refused!;
       expect(refused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
-      expect(refused.message).toContain("REJECTED_APPROACH_BLOCKED: watched-file save refused");
-      expect(refused.message).toContain("deeppairing present page");
-      expect(refused.message).not.toContain("page_watch");
-      expect(refused.message).not.toContain("present_page");
-      expect(refused.message).not.toContain("revise_artifact");
+      expect(refused.message).toBe('the new text matches an approach your pair rejected ("Deploy: Railway"): too expensive for our scale');
+      expect(cur).toMatchObject({ id: v1.id, version: 1, status: "draft", content: v1.content });
+      expect(standaloneStore.getArtifacts().filter((a) => a.type === "page")).toHaveLength(1);
+      expect(watcher.watched(standaloneSid)).toEqual([v1.id]);
 
       const blocks = events.filter((e) => e.type === "preflight_blocked");
       expect(blocks).toHaveLength(1);
@@ -1121,7 +1120,7 @@ describe("#809 — watched-file gate standalone vs Claude copy", () => {
     }
   });
 
-  it("omits standalone for Claude sessions and preserves MCP refusal copy", async () => {
+  it("omits standalone for Claude sessions and persists the refusal reason", async () => {
     let capturedOpts: Parameters<typeof preflightRejectedApproaches>[6];
     watcher.dispose();
     watcher = makeWatcher({
@@ -1140,8 +1139,10 @@ describe("#809 — watched-file gate standalone vs Claude copy", () => {
     const cur = store.getArtifacts().find((a) => a.id === v1.id)!;
     const refused = readFileWatch(cur.fileWatch).refused!;
     expect(refused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
-    expect(refused.message).toContain("REJECTED_APPROACH_BLOCKED: page_watch refused");
-    expect(refused.message).toContain("present_page");
+    expect(refused.message).toBe('the new text matches an approach your pair rejected ("Deploy: Railway"): too expensive for our scale');
+    expect(cur).toMatchObject({ id: v1.id, version: 1, status: "draft", content: v1.content });
+    expect(pages()).toHaveLength(1);
+    expect(watcher.watched(SID)).toEqual([v1.id]);
 
     const blocks = events.filter((e) => e.type === "preflight_blocked");
     expect(blocks).toHaveLength(1);
