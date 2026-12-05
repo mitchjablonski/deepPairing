@@ -45162,10 +45162,17 @@ async function waitForPageFeedback({ store, artifactId, deadline, signal, presen
       });
       if (!result2 || result2 === "metadata_too_large") return { kind: "read", result: result2 };
       if (waitStatus) {
-        if (fileWatchRef && consumeNotice && consumeNotice(fileWatchRef) === "ended") {
-          return { kind: "ended", companionSeen };
+        let consumedEndedResult;
+        if (fileWatchRef && consumeNotice) {
+          const endedResult = result2.fileWatchRefused ? readPageFeedbackWithNotices(store, artifactId, {
+            waitStatus: "session_ended",
+            companionSeen
+          }, { ended: true }).result : void 0;
+          const consumed = consumeNotice(fileWatchRef);
+          if (consumed === "ended") return { kind: "ended", companionSeen };
+          if (consumed === "ok" && endedResult && endedResult !== "metadata_too_large") consumedEndedResult = endedResult;
         }
-        return { kind: "read", result: result2 };
+        return { kind: "read", result: result2, consumedEndedResult };
       }
       if (!startedWaiting) {
         onWait?.();
@@ -45864,10 +45871,13 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         if (result3 === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
         return c.json(result3);
       };
-      const readEnded = (companionSeen) => {
+      const readEnded = (companionSeen, captured) => {
         const ended = endedSnapshot2(c, sessionId);
         if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
         if ("response" in ended) return ended.response;
+        if (captured && captured !== "metadata_too_large") {
+          return render(captured);
+        }
         return render(readPageFeedback(ended.view, artifactId, waitMs === void 0 ? void 0 : { waitStatus: "session_ended", companionSeen }, { ended: true }));
       };
       const consumeFileWatchRef = (store, fileWatchRef) => {
@@ -45910,7 +45920,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       if (result2.kind === "aborted") return c.body(null, 408);
       if (result2.kind === "ended") return readEnded(result2.companionSeen);
       if (standaloneCloseout?.state(sessionId).state === "ended") {
-        return readEnded(result2.result && result2.result !== "metadata_too_large" ? result2.result.companionSeen ?? false : false);
+        return readEnded(
+          result2.result && result2.result !== "metadata_too_large" ? result2.result.companionSeen ?? false : false,
+          "consumedEndedResult" in result2 ? result2.consumedEndedResult : void 0
+        );
       }
       return render(result2.result);
     });
