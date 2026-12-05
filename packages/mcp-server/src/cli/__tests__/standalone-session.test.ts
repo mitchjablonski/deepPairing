@@ -4,7 +4,7 @@ import { DaemonClient } from "../../daemon/client.js";
 import { ensureDaemon } from "../../daemon/lifecycle.js";
 import { createStandaloneSessionId } from "../../standalone-session-id.js";
 import { readSessionDirectories } from "../session-selection.js";
-import { standaloneReplyComment, standaloneReadPageFeedback, pageReceiptFromResult } from "../standalone-session.js";
+import { standaloneReplyComment, standaloneReadPageFeedback, standaloneSession, pageReceiptFromResult } from "../standalone-session.js";
 import { ERROR_CODES } from "../../error-codes.js";
 
 // Keep all standalone-session CLI consumers together: the server project uses
@@ -214,4 +214,22 @@ describe("standalone page receipt mapping", () => {
     });
   });
 
+});
+
+describe("standalone open/resume (#808)", () => {
+  const root = path.resolve("standalone-session-project");
+  const sessionId = createStandaloneSessionId(root);
+
+  it("passes { standalone: true } to ensureDaemon on open and resume", async () => {
+    vi.mocked(readSessionDirectories).mockReturnValue([sessionId]);
+    vi.mocked(ensureDaemon).mockResolvedValue({ port: 4881, authToken: "token" } as Awaited<ReturnType<typeof ensureDaemon>>);
+    const openSpy = vi.spyOn(DaemonClient.prototype, "openStandaloneReview").mockResolvedValue({});
+
+    await standaloneSession(root, "open", []);
+    await standaloneSession(root, "resume", [sessionId]);
+
+    expect(ensureDaemon).toHaveBeenNthCalledWith(1, root, { standalone: true });
+    expect(ensureDaemon).toHaveBeenNthCalledWith(2, root, { standalone: true });
+    expect(openSpy).toHaveBeenCalledTimes(2);
+  });
 });
