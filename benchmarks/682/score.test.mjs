@@ -168,6 +168,30 @@ test('unsupported start-only heads never count as a directed path: Cache <-- Sch
   assert.ok(r.collateral.some((c) => c.kind === 'unparsed' && c.statement === 'Cache <-- Scheduler'));
 });
 
+// ---------- Sol #803 re-review cases ----------
+
+test('valid reroute plus a hidden direct link (Scheduler ~~~ Exporter) is a miss and the link is collateral', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler --> Cache\n  Cache --> Exporter\n  Scheduler ~~~ Exporter');
+  const r = score(BEFORE, after);
+  assert.equal(r.targetHit, false);
+  assert.ok(r.collateral.some((c) => c.from === 'Scheduler' && c.to === 'Exporter' && (c.link === 'invisible' || c.afterLink === 'invisible')));
+});
+
+test('bidirectional legs (Scheduler <--> Cache <--> Exporter) are not a clean hit; the legs are collateral', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler <--> Cache <--> Exporter');
+  const r = score(BEFORE, after);
+  assert.equal(r.targetHit, false);
+  assert.ok(r.collateral.some((c) => c.kind === 'added' && c.from === 'Scheduler' && c.to === 'Cache' && c.link === 'both'));
+  assert.ok(r.collateral.some((c) => c.kind === 'added' && c.from === 'Cache' && c.to === 'Exporter' && c.link === 'both'));
+});
+
+test('partially parsed chain with an unsupported tail fails closed', () => {
+  const after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler --> Cache --> Exporter <-- Worker');
+  const r = score(BEFORE, after);
+  assert.equal(r.targetHit, false);
+  assert.ok(r.collateral.some((c) => c.kind === 'unparsed' && c.statement === 'Scheduler --> Cache --> Exporter <-- Worker'));
+});
+
 test('unrelated directed-to-undirected change is collateral (link-changed)', () => {
   let after = replaceLine(BEFORE, TARGET_LINE, '  Scheduler --> Cache\n  Cache --> Exporter');
   after = replaceLine(after, '  Worker -->|reads| DB', '  Worker ---|reads| DB');

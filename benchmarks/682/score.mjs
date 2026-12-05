@@ -199,12 +199,13 @@ function parseLink(c) {
   return null;
 }
 
+/** Returns `{edges, partial}`; `partial` means a link chain stopped before the statement ended. */
 function parseStatement(stmt) {
   const c = new Cursor(stmt);
   const groups = [];
   const links = [];
   const g0 = parseGroup(c);
-  if (!g0) return [];
+  if (!g0) return { edges: [], partial: false };
   groups.push(g0);
   for (;;) {
     const l = parseLink(c);
@@ -222,7 +223,10 @@ function parseStatement(stmt) {
       }
     }
   }
-  return edges;
+  // Sol #803 P2: an unsupported tail (e.g. `... Exporter <-- Worker`) must not be
+  // silently dropped after a valid prefix. Fail closed on any unconsumed remainder.
+  const tail = c.rest().replace(/;\s*$/, '').trim();
+  return { edges, partial: tail.length > 0 };
 }
 
 /** Parse Mermaid flowchart source into normalized edges `{from, to, label}` (source order, duplicates kept). */
@@ -242,8 +246,8 @@ export function parseEdgesWithIssues(mermaidSource) {
   const unparsed = [];
   for (const stmt of splitStatements(stripComments(mermaidSource ?? ''))) {
     if (SKIP_LINE.test(stmt)) continue;
-    const got = parseStatement(stmt);
-    if (got.length === 0 && LINKISH.test(stmt)) unparsed.push(stmt.trim());
+    const { edges: got, partial } = parseStatement(stmt);
+    if ((got.length === 0 && LINKISH.test(stmt)) || (partial && got.length > 0)) unparsed.push(stmt.trim());
     edges.push(...got);
   }
   return { edges, unparsed };
@@ -271,9 +275,9 @@ const unkey = (k) => {
   return { from, to, label, link };
 };
 /** A rendered link that carries flow from `a` to `b`. */
-const flows = (e, a, b) => (e.link === 'arrow' && e.from === a && e.to === b) || (e.link === 'both' && ((e.from === a && e.to === b) || (e.from === b && e.to === a)));
-/** Any visible link between `a` and `b` (either orientation for non-arrows). */
-const visiblyLinks = (e, a, b) => e.link !== 'invisible' && ((e.from === a && e.to === b) || (e.link !== 'arrow' && e.from === b && e.to === a));
+// Sol #803 P1: only a one-way arrow forms a clean reroute leg. A bidirectional
+// leg also carries the reverse flow, so it is collateral, never an exempt hop.
+const flows = (e, a, b) => e.link === 'arrow' && e.from === a && e.to === b;
 
 function counts(edges) {
   const m = new Map();
@@ -308,14 +312,16 @@ export function score(beforeSource, afterSource) {
   const removed = minus(bc, ac);
 
   const targetBefore = before.some((e) => isPair(e, S, E));
-  const targetGone = !after.some((e) => visiblyLinks(e, S, E));
+  // Sol #803 P1: any remaining Scheduler-Exporter link, invisible included, blocks a hit.
+  const targetGone = !after.some((e) => (e.from === S && e.to === E) || (e.from === E && e.to === S));
   const hasSC = after.some((e) => flows(e, S, C));
   const hasCE = after.some((e) => flows(e, C, E));
   const unparsedAfter = parseEdgesWithIssues(afterSource).unparsed;
   // An unparseable link statement could hide a change, so it never scores a hit.
   const targetHit = targetBefore && targetGone && hasSC && hasCE && unparsedAfter.length === 0;
 
-  const excludedAdded = (e) => isPair(e, S, E) || flows(e, S, C) || flows(e, C, E);
+  // Added direct Scheduler-Exporter links are never exempt (they are collateral).
+  const excludedAdded = (e) => flows(e, S, C) || flows(e, C, E);
   const excludedRemoved = (e) => isPair(e, S, E);
   const colAdded = added.filter((e) => !excludedAdded(e));
   const colRemoved = removed.filter((e) => !excludedRemoved(e));
