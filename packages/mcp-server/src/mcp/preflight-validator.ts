@@ -696,6 +696,7 @@ const STANDALONE_TOOL_LABELS: Record<string, string> = {
   present_page: "present page",
   revise_artifact: "revise-page",
   present_options: "present options",
+  page_watch: "watched-file save",
 };
 
 function preflightDisplayTool(toolName: string, standalone: boolean): string {

@@ -12,8 +12,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileWatch, type Artifact } from "@deeppairing/shared";
 import { FileStore, ParentSupersededError } from "../../store/file-store.js";
-import { PAGE_WATCH_QUIET_MS, PageWatcher, type PageDirWatcher, type PageWatchDeps } from "../page-watch.js";
+import { PageWatcher, PAGE_WATCH_QUIET_MS, type PageDirWatcher, type PageWatchDeps } from "../page-watch.js";
 import { preflightRejectedApproaches } from "../../mcp/tool-helpers.js";
+import { createStandaloneSessionId } from "../../standalone-session-id.js";
 import { createHttpRoutes } from "../../http/routes.js";
 import { withHash } from "../../http/__tests__/routes.harness.js";
 
@@ -1072,6 +1073,79 @@ describe("page file watch — a save landing during the gate check (Codex review
     await settle(1_000); // next poll tick
     await settle(2_100);
     expect((liveTip()!.content as any).html).toBe("<p>save BBBB</p>");
+  });
+});
+
+describe("#809 — watched-file gate standalone vs Claude copy", () => {
+  it("passes standalone: true to the gate and uses standalone CLI refusal copy for review_* sessions", async () => {
+    const standaloneSid = createStandaloneSessionId(root);
+    const standaloneStore = new FileStore(root, standaloneSid);
+    try {
+      let capturedOpts: Parameters<typeof preflightRejectedApproaches>[6];
+      watcher.dispose();
+      watcher = makeWatcher({
+        getStore: (sid) => (sid === standaloneSid ? standaloneStore : undefined),
+        gate: async (s, bc, toolName, text, paths, concepts, opts) => {
+          capturedOpts = opts;
+          return preflightRejectedApproaches(s, bc, toolName, text, paths, concepts, opts);
+        },
+      });
+      standaloneStore.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive for our scale" });
+      fs.writeFileSync(path.join(root, "docs/page.html"), "<h1>Hosting</h1><p>Keep the current host.</p>");
+      const v1 = standaloneStore.createArtifact({
+        id: "art_standalone_1",
+        type: "page",
+        title: "Hosting",
+        content: { title: "Hosting", html: "<h1>Hosting</h1><p>Keep the current host.</p>", sourcePath: "docs/page.html" },
+      });
+      watcher.sync(standaloneSid);
+      write("docs/page.html", "<h1>Hosting</h1><p>We should move the API to Railway for simpler deploys.</p>");
+      await settle(2_000);
+
+      expect(capturedOpts?.standalone).toBe(true);
+      const cur = standaloneStore.getArtifacts().find((a) => a.id === v1.id)!;
+      const refused = readFileWatch(cur.fileWatch).refused!;
+      expect(refused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
+      expect(refused.message).toContain("REJECTED_APPROACH_BLOCKED: watched-file save refused");
+      expect(refused.message).toContain("deeppairing present page");
+      expect(refused.message).not.toContain("page_watch");
+      expect(refused.message).not.toContain("present_page");
+      expect(refused.message).not.toContain("revise_artifact");
+
+      const blocks = events.filter((e) => e.type === "preflight_blocked");
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toMatchObject({ toolName: "page_watch", artifactId: v1.id, eligible: false, ineligibleReason: "file_watch" });
+    } finally {
+      watcher.dispose();
+      standaloneStore.dispose();
+    }
+  });
+
+  it("omits standalone for Claude sessions and preserves MCP refusal copy", async () => {
+    let capturedOpts: Parameters<typeof preflightRejectedApproaches>[6];
+    watcher.dispose();
+    watcher = makeWatcher({
+      gate: async (s, bc, toolName, text, paths, concepts, opts) => {
+        capturedOpts = opts;
+        return preflightRejectedApproaches(s, bc, toolName, text, paths, concepts, opts);
+      },
+    });
+    store.recordRejectedApproach({ description: "Deploy: Railway", reason: "too expensive for our scale" });
+    const v1 = presentFilePage("docs/page.html", "<h1>Hosting</h1><p>Keep the current host.</p>");
+    watcher.sync(SID);
+    write("docs/page.html", "<h1>Hosting</h1><p>We should move the API to Railway for simpler deploys.</p>");
+    await settle(2_000);
+
+    expect(capturedOpts?.standalone).toBeUndefined();
+    const cur = store.getArtifacts().find((a) => a.id === v1.id)!;
+    const refused = readFileWatch(cur.fileWatch).refused!;
+    expect(refused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
+    expect(refused.message).toContain("REJECTED_APPROACH_BLOCKED: page_watch refused");
+    expect(refused.message).toContain("present_page");
+
+    const blocks = events.filter((e) => e.type === "preflight_blocked");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ toolName: "page_watch", artifactId: v1.id, eligible: false, ineligibleReason: "file_watch" });
   });
 });
 

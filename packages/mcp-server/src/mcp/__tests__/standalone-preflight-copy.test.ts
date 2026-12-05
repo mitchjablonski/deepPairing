@@ -99,4 +99,36 @@ describe("#809 — standalone vs MCP preflight refusal copy", () => {
     expect(res.block.message).toContain("REJECTED_APPROACH_BLOCKED: revise_artifact refused");
     expect(res.block.message).toContain("present_page");
   });
+
+  it("uses watched-file save copy for page_watch when standalone is true (#809)", () => {
+    const standaloneRes = runPreflight({
+      toolName: "page_watch",
+      proposalStrings: ["Page", "in-memory LRU cache"],
+      rejectedApproaches: [pageRuleOut],
+      teamPreferences: [],
+      rawEditTextFrom: 1,
+      standalone: true,
+    });
+    expect(standaloneRes.blocked).toBe(true);
+    if (!standaloneRes.blocked) return;
+    expect(standaloneRes.block.message).toContain("REJECTED_APPROACH_BLOCKED: watched-file save refused");
+    expect(standaloneRes.block.message).toContain("deeppairing present page");
+    expect(standaloneRes.block.message).not.toContain("page_watch");
+    expect(standaloneRes.block.message).not.toContain("present_page");
+    expect(standaloneRes.block.message).not.toContain("revise_artifact");
+    expect(standaloneRes.block.broadcastEvent.toolName).toBe("page_watch");
+
+    const claudeRes = runPreflight({
+      toolName: "page_watch",
+      proposalStrings: ["Page", "in-memory LRU cache"],
+      rejectedApproaches: [pageRuleOut],
+      teamPreferences: [],
+      rawEditTextFrom: 1,
+    });
+    expect(claudeRes.blocked).toBe(true);
+    if (!claudeRes.blocked) return;
+    expect(claudeRes.block.message).toContain("REJECTED_APPROACH_BLOCKED: page_watch refused");
+    expect(claudeRes.block.message).toContain("present_page");
+    expect(claudeRes.block.broadcastEvent.toolName).toBe("page_watch");
+  });
 });

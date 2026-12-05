@@ -11,6 +11,7 @@ import { preflightRejectedApproaches, persistPreflightTrace } from "../mcp/tool-
 import { ERROR_CODES } from "../error-codes.js";
 import { StandaloneCloseoutError } from "./standalone-closeout.js";
 import { relocatePageComments } from "../mcp/page-anchor-relocate.js";
+import { isStandaloneSessionId } from "../standalone-session-id.js";
 
 /**
  * #680 slice 3 — the daemon watches the file behind every LIVE file-backed
@@ -649,6 +650,7 @@ export class PageWatcher {
     const pre = await gate(store, bc, "page_watch", proposal.text, proposal.paths, proposal.concepts, {
       advisory: proposal.advisory,
       deferRecord: true,
+      ...(isStandaloneSessionId(entry.sessionId) ? { standalone: true } : {}),
       ...(proposal.rawEditTextFrom !== undefined ? { rawEditTextFrom: proposal.rawEditTextFrom } : {}),
     });
 
