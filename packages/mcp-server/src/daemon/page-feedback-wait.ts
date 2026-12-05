@@ -63,10 +63,22 @@ export async function waitForPageFeedback({ store, artifactId, deadline, signal,
       });
       if (!result || result === "metadata_too_large") return { kind: "read" as const, result };
       if (waitStatus) {
-        if (fileWatchRef && consumeNotice && consumeNotice(fileWatchRef) === "ended") {
-          return { kind: "ended" as const, companionSeen };
+        let consumedEndedResult: typeof result | undefined;
+        if (fileWatchRef && consumeNotice) {
+          // Capture the ended wording and its independent byte budget before
+          // acknowledgement removes the refusal from subsequent reads.
+          const endedResult = result.fileWatchRefused ? readPageFeedbackWithNotices(store, artifactId, {
+            waitStatus: "session_ended", companionSeen,
+          }, { ended: true }).result : undefined;
+          // Its initial metadata envelope is smaller than the live wait's;
+          // the existing reader fits all remaining fields within the cap.
+          const consumed = consumeNotice(fileWatchRef);
+          if (consumed === "ended") return { kind: "ended" as const, companionSeen };
+          if (consumed === "ok" && endedResult && endedResult !== "metadata_too_large") consumedEndedResult = endedResult;
         }
-        return { kind: "read" as const, result };
+        // The route must retain this exact bounded response if End commits
+        // before its await resumes: the disk snapshot now marks it delivered.
+        return { kind: "read" as const, result, consumedEndedResult };
       }
       if (!startedWaiting) {
         onWait?.();

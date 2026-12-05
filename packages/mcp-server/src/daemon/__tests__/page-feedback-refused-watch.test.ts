@@ -105,6 +105,76 @@ function fixture() {
 }
 
 describe("#773 — standalone read-page-feedback reports refused watched saves", () => {
+  it.each(["valid", "invalid", "missing"] as const)("retains a consumed wait refusal across End with a %s marker", async (marker) => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+      const artifactId = "art_end_race";
+      store.createArtifact({ id: artifactId, type: "page", title: "Hosting",
+        content: { title: "Hosting", html: "<p>Base</p>" } });
+      store.setPageFileWatch(artifactId, "refused", {
+        at: "2026-12-04T00:00:00.000Z", sourcePath: `docs/${"p".repeat(30_000)}.html`,
+        cause: "gate", message: '🙂"\\'.repeat(PAGE_FILE_WATCH_LIMITS.message / 4), digest: "end-race-digest",
+      });
+      store.addComment({ id: "cmt_end_race", artifactId, author: "human", content: "x".repeat(MAX_RESPONSE_BYTES) });
+      const captured = readPageFeedback(store, artifactId, { waitStatus: "session_ended", companionSeen: false }, { ended: true });
+      expect(captured).toMatchObject({ fileWatchRefused: { messageTruncated: true }, omittedNotes: 1 });
+
+      // Fake only the End commit boundary: consumption is real, then a
+      // queued microtask commits its marker before the route's await resumes.
+      // No sleeps, watcher polling, or timing-dependent closeout work.
+      const acknowledge = store.acknowledgeFileWatchNotices.bind(store);
+      const state = daemon.standaloneCloseout.state.bind(daemon.standaloneCloseout);
+      const markerPath = path.join(f.root, ".deeppairing", "sessions", f.sessionId, "review-ended.json");
+      let acknowledgements = 0;
+      let committed = false;
+      store.acknowledgeFileWatchNotices = (refs) => {
+        acknowledgements++;
+        const result = acknowledge(refs);
+        queueMicrotask(() => {
+          store.forceFlush();
+          fs.writeFileSync(markerPath, JSON.stringify({ version: 1, sessionId: f.sessionId, endedAt: "2026-12-04T00:00:01.000Z" }));
+          committed = true;
+        });
+        return result;
+      };
+      // Invalid/disappearing markers are injected after the route observes
+      // ended, so its readEnded validation must still take precedence.
+      daemon.standaloneCloseout.state = (sessionId) => {
+        const result = state(sessionId);
+        if (committed && result.state === "ended") {
+          if (marker === "invalid") fs.writeFileSync(markerPath, "{}");
+          if (marker === "missing") fs.unlinkSync(markerPath);
+          committed = false;
+        }
+        return result;
+      };
+      const response = await f.post(daemon, "read-page-feedback", { artifactId, waitMs: 30_000 });
+      const body = await response.json();
+      expect(acknowledgements).toBe(1);
+      expect(readFileWatch(store.getArtifacts().find((a) => a.id === artifactId)!.fileWatch).refused?.delivered).toBe(true);
+      if (marker !== "valid") {
+        expect(response.status).toBe(409);
+        expect(body.code).toBe("session_marker_invalid");
+        return;
+      }
+      expect(response.status).toBe(200);
+      expect(body).toEqual(captured);
+      expect(body.fileWatchRefused.summary).toContain("The saved page stayed at v1.");
+      expect(body.fileWatchRefused.summary).not.toContain("Your pair still sees");
+      expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+      // A normal ended read remains read-only and omits the delivered notice.
+      const reread = await f.readFeedback(daemon, artifactId, 30_000);
+      expect(reread.waitStatus).toBe("session_ended");
+      expect(reread.fileWatchRefused).toBeUndefined();
+      expect(acknowledgements).toBe(1);
+    } finally {
+      f.dispose();
+    }
+  });
+
   it("reports a gate-refused watched save once (with reason, concept, and summary), and omits it thereafter", async () => {
     const f = fixture();
     try {
@@ -256,6 +326,7 @@ describe("#773 — standalone read-page-feedback reports refused watched saves",
       const first = await waiting;
       expect(first.waitStatus).toBe("feedback_available");
       expect(first.fileWatchRefused).toMatchObject({ cause: "gate", sourcePath: "docs/page.html" });
+      expect((first.fileWatchRefused as { summary: string }).summary).toContain("Your pair still sees v1.");
 
       // Second wait sees no pending feedback and times out instead of returning immediately.
       expect(hasPageFeedback(store, v1)).toBe(false);

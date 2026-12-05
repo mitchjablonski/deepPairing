@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CommandPalette } from "../CommandPalette";
 import { useArtifactStore } from "../../stores/artifact";
@@ -144,5 +144,65 @@ describe("#792 — approve-all names skeleton plan refusals instead of an error 
       title: "2 approvals refused: open line comments / stale review",
       body: "Open the plans to resolve.",
     });
+  });
+});
+
+describe("#797 — approve-all preserves queued plan revisions", () => {
+  const realUpdate = useArtifactStore.getState().updateArtifactStatus;
+  const { sessionId, autonomyLevel } = useConnectionStore.getState();
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useConnectionStore.setState({ sessionId, autonomyLevel });
+    useToastStore.setState({ toasts: [] });
+  });
+
+  it("refuses B at R1 when B advances to R2 while A's status request waits, then continues", async () => {
+    const r1 = "2026-12-03T10:00:00.000Z";
+    const r2 = "2026-12-03T10:05:00.000Z";
+    const a = art({ id: "a", sessionId: "s1", type: "plan", updatedAt: r1, content: { steps: [] } });
+    const b = art({ id: "b", sessionId: "s1", type: "plan", updatedAt: r1, content: {
+      steps: [{ title: "Review the change", skelId: "step-b" }],
+    } });
+    const currentB = { ...b, updatedAt: r2, title: "Revised B" };
+    const c = art({ id: "c", sessionId: "s1", updatedAt: r1 });
+    useConnectionStore.setState({ sessionId: "s1", autonomyLevel: "supervised" });
+    useToastStore.setState({ toasts: [] });
+    useArtifactStore.setState({ artifacts: [a, b, c], updateArtifactStatus: realUpdate });
+    const ok = () => ({ ok: true, status: 200, json: async () => ({ status: "updated" }) });
+    let finishFirst!: (response: ReturnType<typeof ok>) => void;
+    const firstPending = new Promise<ReturnType<typeof ok>>((resolve) => { finishFirst = resolve; });
+    const requests: Array<{ id: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const id = String(url).match(/\/api\/artifacts\/([^/]+)\/status/)?.[1];
+      if (!id) throw new Error(`Unexpected request: ${url}`);
+      const body = JSON.parse(init!.body as string) as Record<string, unknown>;
+      requests.push({ id, body });
+      if (id === "a") return firstPending;
+      if (id === "b" && body.reviewedRevision !== currentB.updatedAt) {
+        const details = { code: "stale_review", currentRevision: r2, artifact: currentB };
+        return { ok: false, status: 409, json: async () => details, clone: () => ({ json: async () => details }) };
+      }
+      return ok();
+    }));
+    const onClose = vi.fn();
+    render(<CommandPalette onClose={onClose} />);
+    fireEvent.click(screen.getByText(/Approve all 3 draft artifacts/));
+    await waitFor(() => expect(requests.map(({ id }) => id)).toEqual(["a"]));
+    expect(onClose).not.toHaveBeenCalled();
+
+    act(() => { useArtifactStore.getState().replaceArtifact(currentB); });
+    await act(async () => { finishFirst(ok()); });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    expect(requests).toEqual([
+      { id: "a", body: { status: "approved", reviewedRevision: r1 } },
+      { id: "b", body: { status: "approved", reviewedRevision: r1 } },
+      { id: "c", body: { status: "approved" } },
+    ]);
+    expect(useArtifactStore.getState().artifacts.find(({ id }) => id === "b")).toMatchObject({ status: "draft", updatedAt: r2 });
+    expect(useArtifactStore.getState().artifacts.filter(({ status }) => status === "approved").map(({ id }) => id)).toEqual(["a", "c"]);
+    expect(useToastStore.getState().toasts).toMatchObject([{
+      kind: "info", title: "1 approval refused: stale review", body: "Open the plan to resolve.",
+    }]);
   });
 });
