@@ -13,7 +13,7 @@ import { z } from "zod";
 import { FileStore, ParentSupersededError, ReservedVerdictFeedbackIdError, type SessionSnapshotView } from "../store/file-store.js";
 import { ERROR_CODES } from "../error-codes.js";
 import { cliInvocation } from "../cli-invocation.js";
-import type { PreflightTrace } from "@deeppairing/shared";
+import type { FileWatchNoticeRef, PreflightTrace } from "@deeppairing/shared";
 import { AutonomyLevelSchema, decisionCanAcceptAnswer, DetailDensitySchema, errorMessage, PAGE_HTML_MAX_BYTES, PersonaSchema, SuggestionUpdateBodySchema } from "@deeppairing/shared";
 import { validateSuggestionTransition } from "../store/store-interface.js";
 import { recordMetricEvent } from "../store/metrics-store.js";
@@ -963,21 +963,22 @@ export function createDaemonRoutes(
         return render(readPageFeedback(ended.view, artifactId, waitMs === undefined ? undefined
           : { waitStatus: "session_ended", companionSeen }, { ended: true }));
       };
+      const consumeFileWatchRef = (store: FileStore, fileWatchRef: FileWatchNoticeRef): "ok" | "ended" | "unadmitted" => {
+        const release = standaloneCloseout?.admitWrite(sessionId);
+        if (standaloneCloseout && !release) {
+          return standaloneCloseout.state(sessionId).state === "ended" ? "ended" : "unadmitted";
+        }
+        try {
+          store.acknowledgeFileWatchNotices([fileWatchRef]);
+          return "ok";
+        } finally {
+          release?.();
+        }
+      };
       const readLive = (store: FileStore, wait?: { waitStatus: PageFeedbackWaitStatus; companionSeen: boolean }): Response => {
         const { result, fileWatchRef } = readPageFeedbackWithNotices(store, artifactId, wait);
-        if (fileWatchRef) {
-          const release = standaloneCloseout?.admitWrite(sessionId);
-          if (standaloneCloseout && !release) {
-            if (standaloneCloseout.state(sessionId).state === "ended") {
-              return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
-            }
-          } else {
-            try {
-              store.acknowledgeFileWatchNotices([fileWatchRef]);
-            } finally {
-              release?.();
-            }
-          }
+        if (fileWatchRef && consumeFileWatchRef(store, fileWatchRef) === "ended") {
+          return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
         }
         return render(result);
       };
@@ -991,6 +992,7 @@ export function createDaemonRoutes(
         store: lookup.store, artifactId, deadline, signal, presence: pageFeedbackPresence,
         isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
         onWait: () => { refreshCompanionLink(); },
+        consumeNotice: (ref) => consumeFileWatchRef(lookup.store, ref),
       });
       if (result.kind === "aborted") return c.body(null, 408);
       if (result.kind === "ended") return readEnded(result.companionSeen);
@@ -998,11 +1000,7 @@ export function createDaemonRoutes(
       if (standaloneCloseout?.state(sessionId).state === "ended") {
         return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
       }
-      if (!result.result || result.result === "metadata_too_large") return render(result.result);
-      return readLive(lookup.store, {
-        waitStatus: result.result.waitStatus!,
-        companionSeen: result.result.companionSeen!,
-      });
+      return render(result.result);
     });
   }
 
