@@ -44526,9 +44526,12 @@ async function describePortHolders(projectRoot2) {
   }
   return parts.join("\n");
 }
-function spawnDaemon(projectRoot2) {
+function spawnDaemon(projectRoot2, opts = {}) {
   const daemonScript = path20.join(__thisDir2, "../../dist/daemon/index.js");
   const scriptPath = fs18.existsSync(daemonScript) ? daemonScript : path20.join(__thisDir2, "daemon.js");
+  const env = { ...process.env, DEEPPAIRING_PROJECT_ROOT: projectRoot2 };
+  if (opts.standalone) env.DEEPPAIRING_STANDALONE = "1";
+  else delete env.DEEPPAIRING_STANDALONE;
   const child = spawn2("node", [scriptPath], {
     cwd: projectRoot2,
     detached: true,
@@ -44536,7 +44539,7 @@ function spawnDaemon(projectRoot2) {
     // include the bind-failure message in timeout errors. Keep stdin/stdout
     // ignored.
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, DEEPPAIRING_PROJECT_ROOT: projectRoot2 }
+    env
   });
   let stderrBuf = "";
   const onData = (chunk) => {
@@ -44742,7 +44745,7 @@ async function ensureDaemon(projectRoot2, opts = {}) {
     const outcome = await resolveStaleDaemon(existing, SERVER_VERSION, projectRoot2, { log: logStale });
     if (outcome === "adopt") return existing;
   }
-  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2);
+  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2, { standalone: opts.standalone });
   try {
     const info = await waitForDaemon(projectRoot2, { onProgress: opts.onProgress, childExit: exited });
     release2();
@@ -44937,7 +44940,7 @@ var DaemonClient = class {
     if (!this.projectRoot) return false;
     if (this.lastRegisterMeta && !this.lastRegisterMeta.expectedProjectRoot) return false;
     try {
-      const info = await ensureDaemon(this.projectRoot);
+      const info = await ensureDaemon(this.projectRoot, { standalone: isStandaloneSessionId(this.sessionId) });
       if (!info) return false;
       if (info.authToken) this.authToken = info.authToken;
       if (info.port !== this.livePort) {
