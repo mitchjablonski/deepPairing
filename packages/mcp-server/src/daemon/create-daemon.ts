@@ -892,10 +892,19 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       );
     }
     log(`[evict] requested for pid=${process.pid} project=${projectRoot} — flushing + broadcasting + exiting`);
+    shutDownCooperatively("evicted_by_doctor");
+    return c.json({ status: "evicting", pid: process.pid });
+  });
+
+  /**
+   * The cooperative shutdown both /api/evict and the standalone stop route
+   * use: broadcast, free the port, flush, exit after a short grace.
+   */
+  function shutDownCooperatively(reason: "evicted_by_doctor" | "standalone_stopped"): void {
     // Broadcast to every active session so the OTHER project's UI can
     // surface a banner instead of just losing its WS connection.
     for (const sid of sessions.keys()) {
-      broadcast(sid, { type: "daemon_evicting", reason: "evicted_by_doctor", projectRoot, pid: process.pid });
+      broadcast(sid, { type: "daemon_evicting", reason, projectRoot, pid: process.pid });
     }
     // I5 — release the HTTP LISTEN port NOW so THIS project's incoming daemon
     // (the doctor's project-mismatch remediation is racing to bind) doesn't hit
@@ -909,7 +918,31 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // 250ms grace so broadcasts make it onto the wire before the process
     // dies. Fire the response first so the caller sees the success.
     evictTimer = setTimeout(() => exitProcess(0), 250);
-    return c.json({ status: "evicting", pid: process.pid });
+  }
+
+  // #807 — `deeppairing stop`: end this project's daemon when a standalone
+  // review is done. Registered after the public sub-app mount, so (like
+  // /api/evict, #161) the AA4 X-Project-Hash gate and the bearer gate already
+  // run for it; the confirm-pid header guards a recycled pid the same way.
+  // It never stops a daemon that a Claude Code (MCP) wrapper is still
+  // registered with: those sessions keep their normal idle lifetime, and the
+  // caller is told the daemon was left running.
+  app.post("/api/standalone/stop", (c) => {
+    const confirmPid = c.req.header("X-DeepPairing-Confirm-Pid");
+    if (confirmPid !== String(process.pid)) {
+      return c.json(
+        { error: `Confirm-pid ${confirmPid ?? "(none)"} does not match daemon pid ${process.pid}`, code: ERROR_CODES.evict_pid_mismatch },
+        403,
+      );
+    }
+    if (activeSessions.size > 0) {
+      log(`[standalone-stop] refused: ${activeSessions.size} live MCP session(s) still use this daemon`);
+      return c.json({ status: "in_use", pid: process.pid, liveSessions: activeSessions.size });
+    }
+    if (evictTimer) return c.json({ status: "stopping", pid: process.pid });
+    log(`[standalone-stop] requested for pid=${process.pid} project=${projectRoot} — flushing + broadcasting + exiting`);
+    shutDownCooperatively("standalone_stopped");
+    return c.json({ status: "stopping", pid: process.pid });
   });
 
   // O1a: skill-load detection. Two signals inform whether the agent is likely
