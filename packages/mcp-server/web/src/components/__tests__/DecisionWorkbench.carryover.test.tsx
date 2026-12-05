@@ -5,6 +5,7 @@ import type { Artifact, Comment } from "@deeppairing/shared";
 import { DecisionCard } from "../DecisionCard";
 import { computeCarryover } from "../decision/DecisionWorkbench";
 import { useArtifactStore } from "../../stores/artifact";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 /**
  * #177 SLICE 2a — version-aware thread carryover markers (CARRIED / STALE /
@@ -12,10 +13,9 @@ import { useArtifactStore } from "../../stores/artifact";
  * version chain on read); this slice makes the carry HONEST with a read-side
  * marker derived from the chain + the live v2 options — NO persisted field.
  *
- * Mermaid needs real layout in jsdom, so we mock it (the same seam #173/#174
- * tests use) even though these fixtures carry no diagram.
+ * Inject FakeMermaidEngine via the MermaidEngine seam so no real mermaid
+ * layout runs in jsdom even though these fixtures carry no diagram.
  */
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: vi.fn().mockResolvedValue({ svg: "<svg/>" }) } }));
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -204,6 +204,7 @@ function threadContaining(dialog: HTMLElement, sub: string): HTMLElement {
 beforeEach(() => {
   useArtifactStore.getState().reset();
   cid = 0;
+  installFakeMermaidEngine({ defaultSvg: "<svg/>" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ comment: null }) }));
 });
 

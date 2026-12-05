@@ -30,10 +30,7 @@ import { useCrossProjectStore } from "../../stores/crossProject";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
 import { useToastStore } from "../../stores/toast";
-
-vi.mock("../MermaidDiagram", () => ({
-  MermaidDiagram: ({ source }: { source: string }) => <div data-testid="mermaid">{source}</div>,
-}));
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 /** The block the daemon persisted to .deeppairing/preflight-blocks.json. */
 const PERSISTED_BLOCK = {
@@ -71,6 +68,7 @@ beforeEach(() => {
   usePreflightBlockStore.setState({ lastSeenAt: null });
   useCrossProjectStore.getState().reset();
   useArtifactStore.getState().reset();
+  installFakeMermaidEngine();
   try { localStorage.clear(); } catch { /* private mode */ }
 });
 

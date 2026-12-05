@@ -7,6 +7,7 @@ import { MessageInput } from "../MessageInput";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useToastStore } from "../../stores/toast";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 /**
  * #417 review — the rest of the draft class.
@@ -22,9 +23,6 @@ import { useToastStore } from "../../stores/toast";
  * Real stores, real useDraft (real sessionStorage); only fetch is faked, with
  * the POST held open so every ordering is deterministic.
  */
-vi.mock("../MermaidDiagram", () => ({
-  MermaidDiagram: ({ source }: { source: string }) => <div data-testid="mermaid">{source}</div>,
-}));
 
 const ok = () => new Response(JSON.stringify({ comment: null }), { status: 200, headers: { "Content-Type": "application/json" } });
 let pending: { resolve: (r: Response) => void; reject: (e: unknown) => void }[] = [];
@@ -33,6 +31,7 @@ beforeEach(() => {
   sessionStorage.clear();
   useArtifactStore.getState().reset();
   useToastStore.getState().dismissAll();
+  installFakeMermaidEngine();
   (window as any).__dpConnectionStore = { getState: () => useConnectionStore.getState() };
   useConnectionStore.setState({ sessionId: "sA", connected: true, activeSessions: [{ sessionId: "sA", live: true }] } as any);
   pending = [];

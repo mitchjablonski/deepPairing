@@ -3,17 +3,16 @@ import { render, screen, waitFor, within, fireEvent } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { DecisionCard } from "../DecisionCard";
 import { useArtifactStore } from "../../stores/artifact";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
 /**
  * #174 SLICE 1 — the focused decision WORKBENCH ("Expand to discuss").
  *
  * The clean card gains ONE "💬 Discuss" affordance; the expanded view lays the
  * options out side-by-side and makes every part commentable at the right grain
- * (optionId + sectionId, no schema change). Mermaid needs real layout, so we
- * mock it with an SVG carrying g.node elements — the same seam #173 uses.
+ * (optionId + sectionId, no schema change). FakeMermaidEngine injects an SVG
+ * carrying g.node elements via the MermaidEngine seam.
  */
-const renderMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: renderMock } }));
 
 const TWO_NODE_SVG =
   "<svg aria-label='diagram'>" +
@@ -85,8 +84,7 @@ async function openWorkbench(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  renderMock.mockReset();
-  renderMock.mockResolvedValue({ svg: TWO_NODE_SVG });
+  installFakeMermaidEngine({ defaultSvg: TWO_NODE_SVG });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ comment: null }) }));
 });
 
