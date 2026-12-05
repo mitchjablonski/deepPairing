@@ -43,13 +43,16 @@ export function reasonIsValid(reason: string): boolean {
 }
 
 /** One honest line for a block that can't be allowed once. */
-export function ineligibleText(reason: string | undefined): string {
+export function ineligibleText(reason: string | undefined, opts: { standalone?: boolean } = {}): string {
+  const standalone = opts.standalone === true;
   switch (reason) {
     case "team_rule": return "Team rules can't be allowed once — edit .deeppairing/team.json to change them.";
     case "unsupported_tool": return "Allow once isn't available for this kind of proposal yet.";
     case "too_large": return "This proposal is too large to allow once.";
     case "secret_flagged": return "Allow once is off for this proposal: it looks like it contains a secret.";
-    case "session_ended": return "That Claude session has ended, so there's nothing left to allow.";
+    case "session_ended": return standalone
+      ? "That review session has ended, so there's nothing left to allow."
+      : "That Claude session has ended, so there's nothing left to allow.";
     case "demo_session": return "Demo blocks can't be allowed.";
     case "stance_retired": return "That stance is no longer on file.";
     // #544 — a raw Edit/Write the hook asked about: the terminal answers it.
@@ -58,7 +61,9 @@ export function ineligibleText(reason: string | undefined): string {
     // #680 slice 3 — the page file watch refused a save; there is no call to allow.
     case "file_watch": return "This came from a file save, so there's nothing to allow once. The page wasn't updated: edit the file again, or call revise_artifact.";
     // #680 slice 4 — a page rule-out: change the page, or retire the rule-out.
-    case "page_rule_out": return "This page still contains text you ruled out, so there's nothing to allow once. Ask Claude to take it out of the page, or retire the rule-out in the Ledger.";
+    case "page_rule_out": return standalone
+      ? "This page still contains text you ruled out, so there's nothing to allow once. Ask the agent to take it out of the page, or retire the rule-out in the Ledger."
+      : "This page still contains text you ruled out, so there's nothing to allow once. Ask Claude to take it out of the page, or retire the rule-out in the Ledger.";
     default: return "This block can't be allowed once.";
   }
 }

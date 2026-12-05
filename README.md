@@ -102,10 +102,10 @@ Other agents drive the same review loop through the `deeppairing` CLI with no MC
 **Point your agent at the guide.** Run this in your project.
 
 ```bash
-deeppairing setup-agent --agent codex      # or cursor, copilot, opencode. Add --dry-run to preview.
+deeppairing setup-agent --agent codex      # or cursor, copilot, opencode, generic. Add --dry-run to preview.
 ```
 
-It adds a short marked block telling the agent to run `deeppairing guide` at the start of a task. The block goes in `AGENTS.md` for Codex and OpenCode, `.cursor/rules/deeppairing.mdc` for Cursor, and `.github/copilot-instructions.md` for Copilot. Reruns replace the block in place, an existing file is backed up first, and nothing outside the block changes. It writes at the root of the Git repository you run it in, or the worktree root in a linked worktree, and prints the absolute path it wrote. The block contains an absolute path to your clone, so keep that file out of commits.
+It adds a short marked block telling the agent to run `deeppairing guide` at the start of a task. The block goes in `AGENTS.md` for Codex, OpenCode, and `generic`, `.cursor/rules/deeppairing.mdc` for Cursor, and `.github/copilot-instructions.md` for Copilot. Reruns replace the block in place, an existing file is backed up first, and nothing outside the block changes. It writes at the root of the Git repository you run it in, or the worktree root in a linked worktree, and prints the absolute path it wrote. The block contains an absolute path to your clone, so keep that file out of commits.
 
 The optional [deepPairing skill](skills/deeppairing/SKILL.md) also points the agent to the guide. A project with the pinned tarballs already installed can use its local CLI. For a source build, `setup-agent` records the absolute path to `dist/cli/init.js`.
 

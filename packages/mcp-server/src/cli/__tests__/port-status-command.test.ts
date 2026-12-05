@@ -104,8 +104,9 @@ describe("#163 `deeppairing status`", () => {
     expect(stdout).toContain(`http://localhost:${expectedPort}`);
     expect(stdout).toContain("projectRoot:");
     expect(stdout).toContain("projectHash:");
-    // Mentions both discovery paths.
+    // Mentions both discovery paths (standalone + Claude Code).
     expect(stdout).toContain("!deeppairing port");
+    expect(stdout).toContain("deeppairing open");
   });
 
   it("running → shows running + companion URL + pid + version", async () => {

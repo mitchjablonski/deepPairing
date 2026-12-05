@@ -193,7 +193,10 @@ export async function handleReviseArtifact(ctx: ToolContext | StandalonePageRevi
     // unchanged valid ids keep their threads.
     // A replacement proposes new work just like its original presentation.
     // Refuse before creating v2 or changing v1 so a blocked revision is atomic.
-    const pre = await preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, { deferRecord: !standalone });
+    const pre = await preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, {
+      deferRecord: !standalone,
+      ...(standalone ? { standalone: true } : {}),
+    });
     if (pre && !pre.ok) {
       if (!mcp || !op) return pre.response;
       // #470 — the revision exactly as it would be persisted (inherited title,

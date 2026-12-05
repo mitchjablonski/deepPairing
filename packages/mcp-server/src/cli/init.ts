@@ -1377,8 +1377,8 @@ async function statusCmd(): Promise<void> {
   console.log(`    ${dim("projectRoot:")}  ${status.projectRoot}`);
   console.log(`    ${dim("projectHash:")}  ${status.projectHash}`);
   console.log();
-  console.log(`  ${dim("Tip: in a Claude Code session run")} ${bold("!deeppairing port")} ${dim("for the bare port,")}`);
-  console.log(`  ${dim("or just ask Claude for the URL — it has the companion-URL tool.")}`);
+  console.log(`  ${dim("Tip: run")} ${bold("deeppairing port")} ${dim("(or")} ${bold("!deeppairing port")} ${dim("in Claude Code) for the bare port,")}`);
+  console.log(`  ${dim("or")} ${bold("deeppairing open")} ${dim("to start a standalone review (in Claude Code, ask Claude for the URL).")}`);
   console.log();
 }
 
@@ -1398,7 +1398,7 @@ async function listCmd(): Promise<void> {
 
   if (live.length === 0) {
     console.log(`  ${dim("No deepPairing daemons currently running.")}`);
-    console.error(`  ${dim("(daemons auto-shut after 60s idle; start Claude Code in a project to spawn one)")}`);
+    console.error(`  ${dim("(daemons auto-shut after 60s idle; run `deeppairing open` or start Claude Code in a project to spawn one)")}`);
     return;
   }
   console.log(`  ${bold("Live deepPairing daemons:")}`);
@@ -1489,7 +1489,7 @@ ${helpInvocations}
     dp reply-comment --session-id ID --artifact-id ID --comment-id ID --request-id UUID --answer TEXT
                                            Answer one exact human page comment. Reuse the request ID for unchanged reply input.
     dp guide [--json]                      Print the standalone review protocol for any shell-capable agent
-    dp setup-agent --agent codex|cursor|copilot|opencode [--dry-run]
+    dp setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run]
                                            Add a marked block to that agent's instruction file telling it to
                                            run \`dp guide\` (backs up first; --dry-run prints the diff)
     dp list                                List every live deepPairing daemon (project ↔ URL)

@@ -74,7 +74,10 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
       ? { ...option, visuals: visuals.map((v, i) => ({ ...v, id: v.id ?? `${option.id}_visual_${i}` })) }
       : option,
   );
-  const pre = (await preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, { deferRecord: true }))!;
+  const pre = (await preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
+    deferRecord: true,
+    ...(standalone ? { standalone: true } : {}),
+  }))!;
   if (!pre.ok) {
     // #470 — the decision exactly as it would be persisted, minus the
     // server-minted decisionId (the daemon mints it at admission).
@@ -92,7 +95,11 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
       handle: op.handle,
       pre,
       resolved: { snapshot: snapshotWith(brief.ref), preconditions: [] },
-      regate: (exclude) => preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, { deferRecord: true, excludeStances: exclude }),
+      regate: (exclude) => preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
+        deferRecord: true,
+        excludeStances: exclude,
+        ...(standalone ? { standalone: true } : {}),
+      }),
       // The claim reuses the pin the human allowed, not this call's lookup.
       rebindFrozenBriefRef: (frozen) => ({ snapshot: snapshotWith(frozen), preconditions: [] }),
     });

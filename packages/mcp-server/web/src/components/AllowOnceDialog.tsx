@@ -7,6 +7,7 @@ import { announce } from "../stores/announce";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { useUnsavedText } from "../lib/unsavedText";
 import { computeLineDiff, collapseDiff } from "../lib/diff";
+import { useIsStandaloneSession } from "../lib/standaloneSession";
 import {
   REASON_HINT,
   SCOPE_SENTENCE,
@@ -44,6 +45,7 @@ export function AllowOnceDialogHost() {
 function AllowOnceDialog({ request }: { request: AllowOnceRequest }) {
   const close = useAllowOnceStore((s) => s.close);
   const offline = useOfflineReason();
+  const isStandalone = useIsStandaloneSession();
   const headingId = useId();
   const scopeId = useId();
   const hintId = useId();
@@ -192,13 +194,13 @@ function AllowOnceDialog({ request }: { request: AllowOnceRequest }) {
           {preview === "loading" ? (
             <div className="text-text-muted">Loading what would be created…</div>
           ) : !preview ? (
-            <div className="text-text-secondary">{ineligibleText("session_ended")}</div>
+            <div className="text-text-secondary">{ineligibleText("session_ended", { standalone: isStandalone })}</div>
           ) : existingState ? (
             <div className="text-text-secondary" data-testid="allow-once-existing">
               {existingState === "allowed" ? "This proposal is already allowed once, and Claude can retry it." : terminalAllowanceText(existingState)}
             </div>
           ) : !eligible ? (
-            <div className="text-text-secondary" data-testid="allow-once-ineligible">{ineligibleText(preview.ineligibleReason)}</div>
+            <div className="text-text-secondary" data-testid="allow-once-ineligible">{ineligibleText(preview.ineligibleReason, { standalone: isStandalone })}</div>
           ) : (
             <>
               <div className="font-semibold text-text-secondary uppercase tracking-wide text-[10px] mb-1">What will be created (all of this is covered)</div>

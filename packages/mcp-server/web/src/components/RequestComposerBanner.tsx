@@ -9,6 +9,7 @@ import { useDraft, clearDraftIfUnchanged } from "../hooks/useDraft";
 import { useConnectionGraceStore } from "../lib/connectionGrace";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
+import { useIsStandaloneSession } from "../lib/standaloneSession";
 
 /**
  * G1 (#198b) — the REQUEST COMPOSER. A quiet banner-row affordance that lets the
@@ -169,6 +170,8 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
   const submitRequest = useArtifactStore((s) => s.submitRequest);
   const connected = useConnectionStore((s) => s.connected);
   const pushToast = useToastStore((s) => s.push);
+  const isStandalone = useIsStandaloneSession();
+  const askLabel = isStandalone ? "Ask the agent for something" : "Ask Claude for something";
   const bridge = useRequestResumeBridge();
   const { noAgent, copyResume } = bridge;
 
@@ -313,13 +316,13 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
           className={`shrink-0 ${headerTrigger ? "flex sm:hidden" : "flex"} items-center gap-1.5 px-2 py-0.5 rounded text-2xs font-medium text-accent-blue hover:bg-accent-blue-dim/70 transition-colors`}
         >
           <span aria-hidden="true">✎</span>
-          <span>Ask Claude for something</span>
+          <span>{askLabel}</span>
         </button>
       ) : (
         <>
           <span className="text-2xs shrink-0" aria-hidden="true">✎</span>
           <span className="text-2xs text-accent-blue font-medium shrink-0">
-            Ask Claude for something
+            {askLabel}
             {recipient && <span className="font-normal text-text-secondary" data-testid="request-recipient"> · to the agent in {recipient}</span>}
           </span>
           {/* Preset chips — only while expanded */}
