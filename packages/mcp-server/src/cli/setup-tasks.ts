@@ -984,8 +984,23 @@ export function isPluginManaged(): boolean {
   }
 }
 
-export function runDaemonStartupSetup(projectRoot: string): SetupResult[] {
+export interface DaemonStartupSetupOptions {
+  standalone?: boolean;
+}
+
+export function runDaemonStartupSetup(
+  projectRoot: string,
+  opts: DaemonStartupSetupOptions = {},
+): SetupResult[] {
   const results: SetupResult[] = [ensureDeepPairingDir(projectRoot), ensureGitignoreEntry(projectRoot)];
+  if (opts.standalone && !fs.existsSync(path.join(projectRoot, ".claude"))) {
+    results.push({
+      ok: true,
+      changed: false,
+      message: "Standalone mode without .claude/ — skipped Claude Code hook install",
+    });
+    return results;
+  }
   if (isPluginManaged()) {
     // Plugin owns the Stop + preflight rows via hooks/hooks.json — writing them
     // here too would double-fire. Checkpoint has no plugin equivalent; keep it.

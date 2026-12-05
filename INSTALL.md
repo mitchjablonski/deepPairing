@@ -149,6 +149,8 @@ deeppairing open | resume <id>            # start or reopen a standalone review 
 deeppairing present options | page ...    # present options JSON or an HTML page (watched --path or --file)
 deeppairing read-decision | read-page-feedback ...  # read verdicts / anchored feedback
 deeppairing revise-page | reply-comment ...         # revise an inline page or answer one comment
+deeppairing serve --session-id <id>       # hold the review daemon open (run in the background if your harness reaps child processes)
+deeppairing stop [--session-id <id>]      # shut the daemon down cleanly when the review is done (idempotent)
 deeppairing stance add <what> -- <why>    # record a project stance (or allow/exceptions)
 deeppairing port                          # bare daemon port to stdout (scriptable; !-friendly in Claude Code)
 deeppairing status                        # friendly daemon picture: port, URL, pid, version, running/alive

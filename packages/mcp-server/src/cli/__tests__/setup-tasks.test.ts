@@ -722,6 +722,39 @@ describe("runDaemonStartupSetup", () => {
       expect((settings.hooks?.PostToolUse ?? []).some((e: HookEntry) => HOOK_MARKERS.PostToolUse(cmd(e)))).toBe(true);
     });
   });
+
+  // #808 — standalone open/resume in a non-Claude project must not leave `.claude/`.
+  describe("standalone mode (#808)", () => {
+    it("skips Claude hook install when .claude/ does not exist", () => {
+      const results = runDaemonStartupSetup(tmpDir, { standalone: true });
+      expect(results.every((r) => r.ok)).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, ".deeppairing"))).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, ".claude"))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, ".deeppairing", "hooks"))).toBe(false);
+    });
+
+    it("skips Claude hook install even when CLAUDE_PLUGIN_ROOT is set", () => {
+      const prev = process.env.CLAUDE_PLUGIN_ROOT;
+      process.env.CLAUDE_PLUGIN_ROOT = "/fake/plugin/root";
+      try {
+        const results = runDaemonStartupSetup(tmpDir, { standalone: true });
+        expect(results.every((r) => r.ok)).toBe(true);
+        expect(fs.existsSync(path.join(tmpDir, ".claude"))).toBe(false);
+        expect(fs.existsSync(path.join(tmpDir, ".deeppairing", "hooks"))).toBe(false);
+      } finally {
+        if (prev === undefined) delete process.env.CLAUDE_PLUGIN_ROOT;
+        else process.env.CLAUDE_PLUGIN_ROOT = prev;
+      }
+    });
+
+    it("still installs hooks when .claude/ already exists in the project", () => {
+      fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+      const results = runDaemonStartupSetup(tmpDir, { standalone: true });
+      expect(results.every((r) => r.ok)).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, ".claude", "settings.local.json"))).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, ".deeppairing", "hooks"))).toBe(true);
+    });
+  });
 });
 
 describe("Cross-scope hook dedup (X2)", () => {

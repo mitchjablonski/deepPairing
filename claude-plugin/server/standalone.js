@@ -44526,18 +44526,25 @@ async function describePortHolders(projectRoot2) {
   }
   return parts.join("\n");
 }
-function spawnDaemon(projectRoot2) {
-  const daemonScript = path20.join(__thisDir2, "../../dist/daemon/index.js");
-  const scriptPath = fs18.existsSync(daemonScript) ? daemonScript : path20.join(__thisDir2, "daemon.js");
-  const child = spawn2("node", [scriptPath], {
+function daemonSpawnOptions(projectRoot2, env = process.env, opts = {}) {
+  const childEnv = { ...env, DEEPPAIRING_PROJECT_ROOT: projectRoot2 };
+  if (opts.standalone) childEnv.DEEPPAIRING_STANDALONE = "1";
+  else delete childEnv.DEEPPAIRING_STANDALONE;
+  return {
     cwd: projectRoot2,
     detached: true,
+    windowsHide: true,
     // A3: capture stderr so we can distinguish "starting" from "dead" and
     // include the bind-failure message in timeout errors. Keep stdin/stdout
     // ignored.
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, DEEPPAIRING_PROJECT_ROOT: projectRoot2 }
-  });
+    env: childEnv
+  };
+}
+function spawnDaemon(projectRoot2, opts = {}, spawner = spawn2) {
+  const daemonScript = path20.join(__thisDir2, "../../dist/daemon/index.js");
+  const scriptPath = fs18.existsSync(daemonScript) ? daemonScript : path20.join(__thisDir2, "daemon.js");
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot2, process.env, { standalone: opts.standalone }));
   let stderrBuf = "";
   const onData = (chunk) => {
     const text = chunk.toString();
@@ -44742,7 +44749,7 @@ async function ensureDaemon(projectRoot2, opts = {}) {
     const outcome = await resolveStaleDaemon(existing, SERVER_VERSION, projectRoot2, { log: logStale });
     if (outcome === "adopt") return existing;
   }
-  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2);
+  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2, { standalone: opts.standalone });
   try {
     const info = await waitForDaemon(projectRoot2, { onProgress: opts.onProgress, childExit: exited });
     release2();
@@ -44937,7 +44944,7 @@ var DaemonClient = class {
     if (!this.projectRoot) return false;
     if (this.lastRegisterMeta && !this.lastRegisterMeta.expectedProjectRoot) return false;
     try {
-      const info = await ensureDaemon(this.projectRoot);
+      const info = await ensureDaemon(this.projectRoot, { standalone: isStandaloneSessionId(this.sessionId) });
       if (!info) return false;
       if (info.authToken) this.authToken = info.authToken;
       if (info.port !== this.livePort) {

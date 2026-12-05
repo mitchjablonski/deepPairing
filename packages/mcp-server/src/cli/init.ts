@@ -1467,6 +1467,12 @@ ${helpInvocations}
     dp url [--open]                        Print this project's companion UI URL (--open launches it)
     dp open                                Create a standalone review session and print its ID and companion URL as JSON
     dp resume <standalone-session-id>      Print a fresh URL for an existing standalone review session in this project
+    dp serve --session-id ID               Hold that standalone review's daemon open in the foreground until it is
+                                           stopped, the review ends, or you interrupt it. Run it as a background
+                                           process when your agent harness kills processes left by a shell call.
+                                           Prints the resume JSON (plus "serving": true), then a final JSON line.
+    dp stop [--session-id ID]              Shut this project's daemon down cleanly when the review is done; prints JSON.
+                                           Safe to repeat. Leaves the daemon running while Claude Code sessions use it.
     dp present options --session-id ID --request-id UUID --file options.json
                                            Present options from a JSON object. Reuse the request ID for unchanged input.
                                            Use a new UUID if you change the input.
@@ -1597,6 +1603,32 @@ ${helpInvocations}
   } catch (err) {
     console.error(`deepPairing: ${errorMessage(err)}`);
     process.exitCode = 1;
+  }
+} else if (cmd === "stop") {
+  // #807 — cooperative shutdown of this project's daemon; idempotent.
+  try {
+    const { standaloneStop } = await import("./standalone-session.js");
+    console.log(JSON.stringify(await standaloneStop(cwd, args.slice(1))));
+  } catch (err) {
+    console.error(`deepPairing: ${errorMessage(err)}`);
+    process.exitCode = 1;
+  }
+} else if (cmd === "serve") {
+  // #807 — foreground holder for harnesses that reap a shell call's
+  // descendants (see standalone-lifecycle.ts). SIGINT/SIGTERM end the hold.
+  const interrupt = new AbortController();
+  const onSignal = () => interrupt.abort();
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  try {
+    const { standaloneServe } = await import("./standalone-session.js");
+    await standaloneServe(cwd, args.slice(1), interrupt.signal);
+  } catch (err) {
+    console.error(`deepPairing: ${errorMessage(err)}`);
+    process.exitCode = 1;
+  } finally {
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
   }
 } else if (cmd === "present" || cmd === "revise-page" || cmd === "reply-comment") {
   try {
