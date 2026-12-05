@@ -37,6 +37,13 @@ describe("daemon spawn options (#807)", () => {
     expect(options.env).toEqual({ PATH: "/bin", DEEPPAIRING_PROJECT_ROOT: "/proj" });
   });
 
+  it("marks a standalone spawn and strips an inherited marker otherwise (#808)", () => {
+    expect(daemonSpawnOptions("/proj", { PATH: "/bin" }, { standalone: true }).env)
+      .toEqual({ PATH: "/bin", DEEPPAIRING_PROJECT_ROOT: "/proj", DEEPPAIRING_STANDALONE: "1" });
+    expect(daemonSpawnOptions("/proj", { PATH: "/bin", DEEPPAIRING_STANDALONE: "1" }).env)
+      .toEqual({ PATH: "/bin", DEEPPAIRING_PROJECT_ROOT: "/proj" });
+  });
+
   it("spawnDaemon passes those options to the spawner, unrefs the child and drops the pipe on release", async () => {
     const calls: Array<{ command: string; args: string[]; options: SpawnOptions }> = [];
     const child = new FakeChild();
@@ -44,7 +51,7 @@ describe("daemon spawn options (#807)", () => {
       calls.push({ command, args, options });
       return child as unknown as ChildProcess;
     };
-    const handle = spawnDaemon("/proj", spawner);
+    const handle = spawnDaemon("/proj", {}, spawner);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.command).toBe("node");
     expect(calls[0]!.args[0]).toMatch(/(index|daemon)\.js$/);

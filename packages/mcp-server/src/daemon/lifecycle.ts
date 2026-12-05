@@ -459,7 +459,16 @@ async function describePortHolders(projectRoot: string): Promise<string> {
  * foreground holder the agent runs as its own background process, so the
  * daemon lives exactly as long as a process the harness already keeps alive.
  */
-export function daemonSpawnOptions(projectRoot: string, env: NodeJS.ProcessEnv = process.env): SpawnOptions {
+export function daemonSpawnOptions(
+  projectRoot: string,
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { standalone?: boolean } = {},
+): SpawnOptions {
+  // #808 — mark a standalone spawn explicitly (and strip an inherited marker
+  // otherwise) so the daemon skips Claude Code hook setup in non-Claude projects.
+  const childEnv: NodeJS.ProcessEnv = { ...env, DEEPPAIRING_PROJECT_ROOT: projectRoot };
+  if (opts.standalone) childEnv.DEEPPAIRING_STANDALONE = "1";
+  else delete childEnv.DEEPPAIRING_STANDALONE;
   return {
     cwd: projectRoot,
     detached: true,
@@ -468,7 +477,7 @@ export function daemonSpawnOptions(projectRoot: string, env: NodeJS.ProcessEnv =
     // include the bind-failure message in timeout errors. Keep stdin/stdout
     // ignored.
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...env, DEEPPAIRING_PROJECT_ROOT: projectRoot },
+    env: childEnv,
   };
 }
 
@@ -476,7 +485,11 @@ export function daemonSpawnOptions(projectRoot: string, env: NodeJS.ProcessEnv =
 export type DaemonSpawner = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
 /** Spawn the daemon as a detached background process. Exported for tests (#807). */
-export function spawnDaemon(projectRoot: string, spawner: DaemonSpawner = spawn): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
+export function spawnDaemon(
+  projectRoot: string,
+  opts: { standalone?: boolean } = {},
+  spawner: DaemonSpawner = spawn,
+): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
   // F4 — this file lives in src/daemon/ (or dist/daemon/) now: the tsc-built
   // entry is two levels up at dist/daemon/index.js. The flat-bundle fallback
   // below is unchanged (esbuild inlines this file beside daemon.js).
@@ -485,7 +498,7 @@ export function spawnDaemon(projectRoot: string, spawner: DaemonSpawner = spawn)
     ? daemonScript
     : path.join(__thisDir, "daemon.js");
 
-  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot));
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot, process.env, { standalone: opts.standalone }));
 
   let stderrBuf = "";
   const onData = (chunk: Buffer) => {
@@ -967,7 +980,7 @@ export async function resolveStaleDaemon(
  */
 export async function ensureDaemon(
   projectRoot: string,
-  opts: { onProgress?: (msg: string) => void } = {},
+  opts: { onProgress?: (msg: string) => void; standalone?: boolean } = {},
 ): Promise<DaemonInfo> {
   // A1: probe before spawn — adopts a live daemon even if daemon.json is missing.
   // II1 — returns DaemonInfo (not just port) so the caller can pick up
@@ -987,7 +1000,7 @@ export async function ensureDaemon(
   }
 
   // Spawn daemon
-  const { stderrTail, release, exited } = spawnDaemon(projectRoot);
+  const { stderrTail, release, exited } = spawnDaemon(projectRoot, { standalone: opts.standalone });
 
   // Wait for it to be ready — or for our child to die (#426).
   try {
