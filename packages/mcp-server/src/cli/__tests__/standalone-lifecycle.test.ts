@@ -236,9 +236,12 @@ describe("deeppairing serve (#807)", () => {
     const refreshed: RunningDaemon[] = [];
     const served = { pid: 4242, port: 20001, authToken: "tok" };
     const deps = {
-      resume: async () => ({ sessionId: "review_1", companionUrl: "http://localhost:20001/?session=review_1",
-        ...(opts.endedAt ? { endedAt: opts.endedAt } : {}) }),
-      // Discovery 0 pins the instance; each later one is a tick. Default: the same daemon throughout.
+      resume: async () => ({
+        receipt: { sessionId: "review_1", companionUrl: "http://localhost:20001/?session=review_1",
+          ...(opts.endedAt ? { endedAt: opts.endedAt } : {}) },
+        daemon: served,
+      }),
+      // One discovery per tick. Default: the served daemon throughout.
       findDaemon: async () => {
         const i = finds++;
         return opts.daemons && i < opts.daemons.length ? opts.daemons[i] : served;
@@ -267,24 +270,26 @@ describe("deeppairing serve (#807)", () => {
   it("pins the served daemon and reports a stop when a replacement takes the port (Sol #811 P2)", async () => {
     const served = { pid: 4242, port: 20001, authToken: "tok" };
     const replacement = { pid: 5151, port: 20001, authToken: "tok2" };
-    const f = fakeServe([], { daemons: [served, served, replacement] });
+    const f = fakeServe([], { daemons: [{ ...served, authToken: "tok-seen-later" }, replacement] });
     await expect(serveStandaloneSession(f.deps, f.controller.signal)).resolves.toBe("daemon_stopped");
     expect(f.printed.at(-1)).toEqual({ sessionId: "review_1", serving: false, status: "daemon_stopped", replacementPid: 5151 });
-    // Only the pinned instance was ever refreshed; the replacement never was.
-    expect(f.refreshed.map((d) => d.pid)).toEqual([4242]);
+    // Only the pinned instance was ever refreshed, with its original token; the replacement never was.
+    expect(f.refreshed).toEqual([served]);
   });
 
   it("reports a stop when the daemon is gone at the next tick", async () => {
-    const f = fakeServe([], { daemons: [{ pid: 4242, port: 20001 }, null] });
+    const f = fakeServe([], { daemons: [null] });
     await expect(serveStandaloneSession(f.deps, f.controller.signal)).resolves.toBe("daemon_stopped");
     expect(f.keepAliveCount()).toBe(0);
   });
 
-  it("does not hold when no daemon answers right after resume", async () => {
-    const f = fakeServe([], { daemons: [null] });
+  it("pins the daemon that produced the receipt when another takes over before the first poll (Sol #811 P2)", async () => {
+    // Daemon A (4242) answered resume; B (5151) already owns the port at the first lookup.
+    const f = fakeServe([], { daemons: [{ pid: 5151, port: 20001, authToken: "tokB" }] });
     await expect(serveStandaloneSession(f.deps, f.controller.signal)).resolves.toBe("daemon_stopped");
-    expect(f.printed).toEqual([{ sessionId: "review_1", serving: false, status: "daemon_stopped" }]);
-    expect(f.sleeps).toEqual([]);
+    expect(f.printed[0]).toMatchObject({ serving: true, companionUrl: "http://localhost:20001/?session=review_1" });
+    expect(f.printed.at(-1)).toEqual({ sessionId: "review_1", serving: false, status: "daemon_stopped", replacementPid: 5151 });
+    expect(f.refreshed).toEqual([]);
   });
 
   it("exits when the human ends the review", async () => {

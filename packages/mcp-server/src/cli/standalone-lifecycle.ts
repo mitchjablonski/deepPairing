@@ -143,8 +143,11 @@ export async function stopStandaloneDaemon(sessionId: string | undefined, deps: 
 export type ServeKeepAlive = "alive" | "gone" | "ended";
 
 export interface ServeDeps {
-  /** Start or adopt the daemon and load the review (the `resume` verb). */
-  resume(): Promise<{ sessionId: string; companionUrl: string; endedAt?: string }>;
+  /**
+   * Start or adopt the daemon and load the review (the `resume` verb),
+   * returning the receipt and the identity of the daemon that produced it.
+   */
+  resume(): Promise<{ receipt: { sessionId: string; companionUrl: string; endedAt?: string }; daemon: RunningDaemon }>;
   /** Find this project's live daemon without starting one. */
   findDaemon(): Promise<RunningDaemon | null>;
   /** Refresh that exact daemon's idle timer (never start one). */
@@ -167,7 +170,11 @@ export type ServeExitStatus = "daemon_stopped" | "session_ended" | "interrupted"
  * the daemon: it returns to its normal 60s idle shutdown.
  */
 export async function serveStandaloneSession(deps: ServeDeps, signal: AbortSignal): Promise<ServeExitStatus> {
-  const receipt = await deps.resume();
+  // Sol #811 P2: pin the daemon instance that produced this receipt (and its
+  // companion URL), not whatever a later lookup finds. If another daemon takes
+  // the project's port at any point, serve reports the stop instead of
+  // silently holding the replacement open behind a stale URL.
+  const { receipt, daemon: pinned } = await deps.resume();
   if (receipt.endedAt) {
     deps.print({ ...receipt, serving: false, status: "session_ended" });
     return "session_ended";
@@ -176,12 +183,6 @@ export async function serveStandaloneSession(deps: ServeDeps, signal: AbortSigna
     deps.print({ sessionId: receipt.sessionId, serving: false, status, ...extra });
     return status;
   };
-  // Sol #811 P2: pin the daemon instance this receipt (and its companion URL)
-  // belongs to. If it stops and another daemon takes the project's port
-  // between ticks, serve reports the stop instead of silently holding the
-  // replacement open behind a stale URL.
-  const pinned = await deps.findDaemon();
-  if (!pinned) return done("daemon_stopped");
   const keepAliveMs = deps.keepAliveMs ?? SERVE_KEEPALIVE_MS;
   deps.print({ ...receipt, serving: true, keepAliveMs });
   while (!signal.aborted) {
@@ -190,7 +191,8 @@ export async function serveStandaloneSession(deps: ServeDeps, signal: AbortSigna
     const current = await deps.findDaemon();
     if (!current) return done("daemon_stopped");
     if (!sameDaemon(current, pinned)) return done("daemon_stopped", { replacementPid: current.pid });
-    const state = await deps.keepAlive({ ...pinned, authToken: current.authToken ?? pinned.authToken });
+    // The token is stable for the pinned process: refresh with the original.
+    const state = await deps.keepAlive(pinned);
     if (state === "gone") return done("daemon_stopped");
     if (state === "ended") return done("session_ended");
   }

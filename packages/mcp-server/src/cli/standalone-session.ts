@@ -55,18 +55,34 @@ export function requireStandaloneSession(projectRoot: string, sessionId: string)
 }
 
 async function connectStandaloneSession(projectRoot: string, sessionId: string) {
-  const { port, authToken } = await ensureDaemon(projectRoot, { standalone: true });
+  const { pid, port, authToken } = await ensureDaemon(projectRoot, { standalone: true });
   if (!authToken) throw new Error("The project's daemon did not advertise an authentication token. Run deeppairing doctor.");
   const client = new DaemonClient(port, sessionId, projectRoot, authToken);
   const companionUrl = `http://localhost:${port}/?session=${encodeURIComponent(sessionId)}`;
-  return { client, companionUrl };
+  const daemon: RunningDaemon = { pid, port, authToken };
+  return { client, companionUrl, daemon };
 }
+
+type StandaloneReceipt = { sessionId: string; companionUrl: string; endedAt?: string };
 
 export async function standaloneSession(
   projectRoot: string,
   command: "open" | "resume",
   args: string[],
-): Promise<{ sessionId: string; companionUrl: string; endedAt?: string }> {
+): Promise<StandaloneReceipt> {
+  return (await openStandaloneReviewOn(projectRoot, command, args)).receipt;
+}
+
+/**
+ * The `open`/`resume` verbs, also returning the identity of the daemon that
+ * produced the receipt. Internal: `serve` pins that exact instance (Sol #811
+ * P2); the public receipt never carries the token.
+ */
+async function openStandaloneReviewOn(
+  projectRoot: string,
+  command: "open" | "resume",
+  args: string[],
+): Promise<{ receipt: StandaloneReceipt; daemon: RunningDaemon }> {
   let sessionId: string;
   if (command === "resume") {
     if (args.length !== 1) throw new Error("Usage: deeppairing resume <standalone-session-id>");
@@ -77,20 +93,20 @@ export async function standaloneSession(
     sessionId = createStandaloneSessionId(projectRoot);
   }
 
-  const { client, companionUrl } = await connectStandaloneSession(projectRoot, sessionId);
+  const { client, companionUrl, daemon } = await connectStandaloneSession(projectRoot, sessionId);
   try {
     const { endedAt } = await client.openStandaloneReview(command, projectRoot, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
     if (endedAt) {
       const historyUrl = new URL(companionUrl);
       historyUrl.search = "";
       historyUrl.searchParams.set("history", sessionId);
-      return { sessionId, companionUrl: historyUrl.href, endedAt };
+      return { receipt: { sessionId, companionUrl: historyUrl.href, endedAt }, daemon };
     }
   } catch (err) {
     const recovery = command === "open" ? ` If the request reached the daemon, recover with 'deeppairing resume ${sessionId}'.` : "";
     throw new Error(`${errorMessage(err)}${recovery}`);
   }
-  return { sessionId, companionUrl };
+  return { receipt: { sessionId, companionUrl }, daemon };
 }
 
 /**
@@ -158,7 +174,7 @@ export async function standaloneServe(projectRoot: string, args: string[], signa
   if (!sessionId || positionals.length) throw new Error(SERVE_USAGE);
   requireStandaloneSession(projectRoot, sessionId);
   return serveStandaloneSession({
-    resume: () => standaloneSession(projectRoot, "resume", [sessionId]),
+    resume: () => openStandaloneReviewOn(projectRoot, "resume", [sessionId]),
     // Never spawn here: a daemon that is gone was stopped on purpose (or
     // died), and serve reports that instead of quietly replacing it.
     findDaemon: async () => {
