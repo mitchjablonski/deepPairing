@@ -68,11 +68,11 @@ export class UpgradeProject {
     for (const key of ["VITEST", "NODE_ENV", "CLAUDE_CODE_SESSION_ID", "NODE_OPTIONS", "DEEPPAIRING_GLOBAL_DIR"]) delete this.env[key];
   }
 
-  async start(plugin: string): Promise<void> {
+  async start(plugin: string, opts: { standalone?: boolean } = {}): Promise<void> {
     if (this.daemon) throw new Error("previous runtime must stop before upgrade");
     this.stderr = "";
     // Own the actual ChildProcess: never signal a PID discovered from user data.
-    this.daemon = spawn(process.execPath, [path.join(plugin, "server/daemon.js")], { cwd: this.project, env: this.env, stdio: ["ignore", "ignore", "pipe"] });
+    this.daemon = spawn(process.execPath, [path.join(plugin, "server/daemon.js")], { cwd: this.project, env: { ...this.env, ...(opts.standalone ? { DEEPPAIRING_STANDALONE: "1" } : {}) }, stdio: ["ignore", "ignore", "pipe"] });
     this.daemon.stderr!.on("data", (chunk) => { this.stderr += String(chunk); });
     const sidecar = path.join(this.project, ".deeppairing/daemon.json");
     await until(() => {

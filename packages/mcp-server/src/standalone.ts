@@ -18,6 +18,7 @@ import { resolveProjectRoot } from "./project-root.js";
 import { upsertProject } from "./store/project-registry.js";
 import { cliInvocation } from "./cli-invocation.js";
 import { deriveSessionId } from "./session-id.js";
+import { ensureCheckpointHook, isPluginManaged } from "./cli/setup-tasks.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -137,6 +138,18 @@ async function main() {
     splitMode: derived.mode === "split",
   });
   log(`Session registered: ${sessionId} (${projectName})`);
+
+  // A plugin wrapper may adopt a daemon originally started by a neutral CLI.
+  // Only after authenticated registration, install the project-local checkpoint
+  // companion; the plugin's native hooks remain plugin-managed.
+  if (isPluginManaged()) {
+    try {
+      const result = ensureCheckpointHook(projectWorktree?.workspaceRoot ?? projectRoot);
+      log(`Checkpoint hook${result.ok ? "" : " warning (non-fatal)"}: ${result.message}`);
+    } catch (err) {
+      log(`Checkpoint hook warning (non-fatal): ${err}`);
+    }
+  }
 
   // Notify user
   process.stderr.write(`\n  deepPairing is running.\n  Companion UI: http://localhost:${port}\n  Session: ${sessionId}\n\n`);
