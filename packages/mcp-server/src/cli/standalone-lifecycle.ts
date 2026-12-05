@@ -51,7 +51,24 @@ export async function retryAfterResume<T>(read: () => Promise<T>, resume: () => 
 /** How often `serve` refreshes the daemon: well inside its 60s idle window. */
 export const SERVE_KEEPALIVE_MS = 20_000;
 
-export interface RunningDaemon { pid: number; port: number }
+export interface RunningDaemon { pid: number; port: number; authToken?: string }
+
+/** Two discoveries name the same daemon process (not a replacement on the same port). */
+export function sameDaemon(a: RunningDaemon, b: RunningDaemon): boolean {
+  return a.pid === b.pid && a.port === b.port;
+}
+
+/**
+ * The stop request never reached a daemon answer (connection refused or
+ * reset, timeout). Distinct from a daemon that answered with a refusal, so a
+ * concurrent stop that already freed the listener can be told apart.
+ */
+export class StopTransportError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "StopTransportError";
+  }
+}
 
 export type StopRequestOutcome =
   | { status: "stopping"; pid: number }
@@ -72,6 +89,8 @@ export interface StopReceipt {
   status: "stopped" | "not_running" | "in_use" | "stopping";
   pid?: number;
   liveSessions?: number;
+  /** A different daemon now answers for this project; stop left it alone. */
+  replacementPid?: number;
   message: string;
 }
 
@@ -87,7 +106,25 @@ export async function stopStandaloneDaemon(sessionId: string | undefined, deps: 
   if (!daemon) {
     return { ...base, stopped: false, status: "not_running", message: "No deepPairing daemon is running for this project." };
   }
-  const outcome = await deps.requestStop(daemon);
+  let outcome: StopRequestOutcome;
+  try {
+    outcome = await deps.requestStop(daemon);
+  } catch (err) {
+    // Sol #811 P2: a concurrent stop may free the listener between our
+    // discovery and our POST. Re-check the captured instance: still there
+    // means a real failure (keep the error); gone or replaced means it
+    // stopped. Never retry against a replacement.
+    if (!(err instanceof StopTransportError)) throw err;
+    const now = await deps.findDaemon();
+    if (now && sameDaemon(now, daemon)) throw err;
+    if (now) {
+      return {
+        ...base, stopped: true, status: "stopped", pid: daemon.pid, replacementPid: now.pid,
+        message: `The daemon exited (another stop finished first). A different daemon (pid ${now.pid}) now runs for this project; it was left alone.`,
+      };
+    }
+    return { ...base, stopped: true, status: "stopped", pid: daemon.pid, message: "The daemon exited (another stop finished first)." };
+  }
   if (outcome.status === "in_use") {
     return {
       ...base, stopped: false, status: "in_use", pid: outcome.pid, liveSessions: outcome.liveSessions,
@@ -108,8 +145,10 @@ export type ServeKeepAlive = "alive" | "gone" | "ended";
 export interface ServeDeps {
   /** Start or adopt the daemon and load the review (the `resume` verb). */
   resume(): Promise<{ sessionId: string; companionUrl: string; endedAt?: string }>;
-  /** Refresh the daemon's idle timer without starting a daemon. */
-  keepAlive(): Promise<ServeKeepAlive>;
+  /** Find this project's live daemon without starting one. */
+  findDaemon(): Promise<RunningDaemon | null>;
+  /** Refresh that exact daemon's idle timer (never start one). */
+  keepAlive(daemon: RunningDaemon): Promise<ServeKeepAlive>;
   /** Wait `ms`, resolving early when `signal` aborts. */
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   /** Print one JSON line on stdout. */
@@ -133,16 +172,25 @@ export async function serveStandaloneSession(deps: ServeDeps, signal: AbortSigna
     deps.print({ ...receipt, serving: false, status: "session_ended" });
     return "session_ended";
   }
-  const keepAliveMs = deps.keepAliveMs ?? SERVE_KEEPALIVE_MS;
-  deps.print({ ...receipt, serving: true, keepAliveMs });
-  const done = (status: ServeExitStatus): ServeExitStatus => {
-    deps.print({ sessionId: receipt.sessionId, serving: false, status });
+  const done = (status: ServeExitStatus, extra: Record<string, unknown> = {}): ServeExitStatus => {
+    deps.print({ sessionId: receipt.sessionId, serving: false, status, ...extra });
     return status;
   };
+  // Sol #811 P2: pin the daemon instance this receipt (and its companion URL)
+  // belongs to. If it stops and another daemon takes the project's port
+  // between ticks, serve reports the stop instead of silently holding the
+  // replacement open behind a stale URL.
+  const pinned = await deps.findDaemon();
+  if (!pinned) return done("daemon_stopped");
+  const keepAliveMs = deps.keepAliveMs ?? SERVE_KEEPALIVE_MS;
+  deps.print({ ...receipt, serving: true, keepAliveMs });
   while (!signal.aborted) {
     await deps.sleep(keepAliveMs, signal);
     if (signal.aborted) break;
-    const state = await deps.keepAlive();
+    const current = await deps.findDaemon();
+    if (!current) return done("daemon_stopped");
+    if (!sameDaemon(current, pinned)) return done("daemon_stopped", { replacementPid: current.pid });
+    const state = await deps.keepAlive({ ...pinned, authToken: current.authToken ?? pinned.authToken });
     if (state === "gone") return done("daemon_stopped");
     if (state === "ended") return done("session_ended");
   }

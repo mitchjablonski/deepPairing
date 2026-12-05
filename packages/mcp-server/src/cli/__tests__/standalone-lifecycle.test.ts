@@ -14,7 +14,7 @@ import { PassThrough } from "node:stream";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { daemonSpawnOptions, spawnDaemon } from "../../daemon/lifecycle.js";
 import {
-  isResumeRequired, retryAfterResume, serveStandaloneSession, stopStandaloneDaemon,
+  isResumeRequired, retryAfterResume, serveStandaloneSession, stopStandaloneDaemon, StopTransportError,
   type RunningDaemon, type ServeKeepAlive, type StopDeps, type StopRequestOutcome,
 } from "../standalone-lifecycle.js";
 import { ERROR_CODES } from "../../error-codes.js";
@@ -171,18 +171,79 @@ describe("deeppairing stop (#807)", () => {
     daemon.exitsOnStop = false;
     await expect(stopStandaloneDaemon(undefined, daemon)).resolves.toMatchObject({ stopped: false, status: "stopping" });
   });
+
+  describe("a concurrent stop freed the listener first (Sol #811 P2)", () => {
+    const original = { pid: 4242, port: 20001 };
+    /** Discovery sees `original`; by the POST, `after` is what answers for the project. */
+    function racedDaemon(after: RunningDaemon | null) {
+      let finds = 0;
+      let stopRequests = 0;
+      const deps: StopDeps = {
+        findDaemon: async () => (finds++ === 0 ? original : after),
+        requestStop: async () => {
+          stopRequests++;
+          throw new StopTransportError("connect ECONNREFUSED");
+        },
+        waitForExit: async () => { throw new Error("must not wait after a transport failure"); },
+      };
+      return { deps, stopRequests: () => stopRequests };
+    }
+
+    it("reports stopped when the captured daemon is gone", async () => {
+      const raced = racedDaemon(null);
+      await expect(stopStandaloneDaemon("review_1", raced.deps)).resolves.toMatchObject({
+        sessionId: "review_1", stopped: true, status: "stopped", pid: 4242,
+      });
+      expect(raced.stopRequests()).toBe(1);
+    });
+
+    it("reports stopped and never retries against a replacement daemon", async () => {
+      const raced = racedDaemon({ pid: 5151, port: 20001 });
+      const receipt = await stopStandaloneDaemon(undefined, raced.deps);
+      expect(receipt).toMatchObject({ stopped: true, status: "stopped", pid: 4242, replacementPid: 5151 });
+      expect(raced.stopRequests()).toBe(1);
+    });
+
+    it("keeps the transport error while the captured daemon is still present", async () => {
+      const raced = racedDaemon({ ...original });
+      await expect(stopStandaloneDaemon(undefined, raced.deps)).rejects.toThrow("connect ECONNREFUSED");
+      expect(raced.stopRequests()).toBe(1);
+    });
+
+    it("does not treat a daemon's own refusal as a race", async () => {
+      // Even with the daemon gone on re-discovery, an answered refusal surfaces.
+      let finds = 0;
+      const deps: StopDeps = {
+        findDaemon: async () => (finds++ === 0 ? original : null),
+        requestStop: async () => { throw new Error("Confirm-pid mismatch"); },
+        waitForExit: async () => true,
+      };
+      await expect(stopStandaloneDaemon(undefined, deps)).rejects.toThrow("Confirm-pid mismatch");
+    });
+  });
 });
 
 describe("deeppairing serve (#807)", () => {
-  function fakeServe(states: ServeKeepAlive[], opts: { endedAt?: string; abortAfterSleeps?: number } = {}) {
+  function fakeServe(
+    states: ServeKeepAlive[],
+    opts: { endedAt?: string; abortAfterSleeps?: number; daemons?: Array<RunningDaemon | null> } = {},
+  ) {
     const printed: Array<Record<string, unknown>> = [];
     const sleeps: number[] = [];
     const controller = new AbortController();
     let keepAlives = 0;
+    let finds = 0;
+    const refreshed: RunningDaemon[] = [];
+    const served = { pid: 4242, port: 20001, authToken: "tok" };
     const deps = {
       resume: async () => ({ sessionId: "review_1", companionUrl: "http://localhost:20001/?session=review_1",
         ...(opts.endedAt ? { endedAt: opts.endedAt } : {}) }),
-      keepAlive: async () => states[keepAlives++] ?? "alive",
+      // Discovery 0 pins the instance; each later one is a tick. Default: the same daemon throughout.
+      findDaemon: async () => {
+        const i = finds++;
+        return opts.daemons && i < opts.daemons.length ? opts.daemons[i] : served;
+      },
+      keepAlive: async (daemon: RunningDaemon) => { refreshed.push(daemon); return states[keepAlives++] ?? "alive"; },
       sleep: async (ms: number) => {
         sleeps.push(ms);
         if (opts.abortAfterSleeps !== undefined && sleeps.length >= opts.abortAfterSleeps) controller.abort();
@@ -190,7 +251,7 @@ describe("deeppairing serve (#807)", () => {
       print: (line: Record<string, unknown>) => { printed.push(line); },
       keepAliveMs: 15_000,
     };
-    return { deps, printed, sleeps, controller, keepAliveCount: () => keepAlives };
+    return { deps, printed, sleeps, controller, refreshed, keepAliveCount: () => keepAlives };
   }
 
   it("prints the receipt, refreshes the daemon on each tick, and exits when the daemon is stopped", async () => {
@@ -201,6 +262,29 @@ describe("deeppairing serve (#807)", () => {
     expect(f.printed).toHaveLength(2);
     expect(f.keepAliveCount()).toBe(3);
     expect(f.sleeps).toEqual([15_000, 15_000, 15_000]);
+  });
+
+  it("pins the served daemon and reports a stop when a replacement takes the port (Sol #811 P2)", async () => {
+    const served = { pid: 4242, port: 20001, authToken: "tok" };
+    const replacement = { pid: 5151, port: 20001, authToken: "tok2" };
+    const f = fakeServe([], { daemons: [served, served, replacement] });
+    await expect(serveStandaloneSession(f.deps, f.controller.signal)).resolves.toBe("daemon_stopped");
+    expect(f.printed.at(-1)).toEqual({ sessionId: "review_1", serving: false, status: "daemon_stopped", replacementPid: 5151 });
+    // Only the pinned instance was ever refreshed; the replacement never was.
+    expect(f.refreshed.map((d) => d.pid)).toEqual([4242]);
+  });
+
+  it("reports a stop when the daemon is gone at the next tick", async () => {
+    const f = fakeServe([], { daemons: [{ pid: 4242, port: 20001 }, null] });
+    await expect(serveStandaloneSession(f.deps, f.controller.signal)).resolves.toBe("daemon_stopped");
+    expect(f.keepAliveCount()).toBe(0);
+  });
+
+  it("does not hold when no daemon answers right after resume", async () => {
+    const f = fakeServe([], { daemons: [null] });
+    await expect(serveStandaloneSession(f.deps, f.controller.signal)).resolves.toBe("daemon_stopped");
+    expect(f.printed).toEqual([{ sessionId: "review_1", serving: false, status: "daemon_stopped" }]);
+    expect(f.sleeps).toEqual([]);
   });
 
   it("exits when the human ends the review", async () => {

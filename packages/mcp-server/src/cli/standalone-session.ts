@@ -11,7 +11,7 @@ import { createStandaloneSessionId, isStandaloneSessionForProject, isStandaloneS
 import type { ToolResult } from "../mcp/tools/types.js";
 import { readBoundedPageFile } from "./page-file.js";
 import {
-  abortableSleep, retryAfterResume, serveStandaloneSession, stopStandaloneDaemon,
+  abortableSleep, retryAfterResume, serveStandaloneSession, stopStandaloneDaemon, StopTransportError,
   type RunningDaemon, type ServeExitStatus, type StopReceipt, type StopRequestOutcome,
 } from "./standalone-lifecycle.js";
 import type { PageLintWarning } from "../mcp/page-lint.js";
@@ -121,12 +121,17 @@ export async function standaloneStop(projectRoot: string, args: string[]): Promi
 }
 
 async function requestDaemonStop(projectRoot: string, daemon: RunningDaemon): Promise<StopRequestOutcome> {
-  const res = await fetch(`http://localhost:${daemon.port}/api/standalone/stop`, {
-    method: "POST",
-    redirect: "error",
-    headers: { ...daemonAuthHeaders(projectRoot), "X-DeepPairing-Confirm-Pid": String(daemon.pid) },
-    signal: AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`http://localhost:${daemon.port}/api/standalone/stop`, {
+      method: "POST",
+      redirect: "error",
+      headers: { ...daemonAuthHeaders(projectRoot), "X-DeepPairing-Confirm-Pid": String(daemon.pid) },
+      signal: AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new StopTransportError(`Could not reach the daemon (pid ${daemon.pid}) to stop it: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
   let body: { status?: unknown; pid?: unknown; liveSessions?: unknown; error?: unknown } = {};
   try { body = await res.json(); } catch { /* reported below */ }
   if (res.status === 404) {
@@ -154,14 +159,16 @@ export async function standaloneServe(projectRoot: string, args: string[], signa
   requireStandaloneSession(projectRoot, sessionId);
   return serveStandaloneSession({
     resume: () => standaloneSession(projectRoot, "resume", [sessionId]),
-    keepAlive: async () => {
-      // Never spawn here: a daemon that is gone was stopped on purpose (or
-      // died), and serve reports that instead of quietly replacing it.
+    // Never spawn here: a daemon that is gone was stopped on purpose (or
+    // died), and serve reports that instead of quietly replacing it.
+    findDaemon: async () => {
       const info = await isDaemonRunning(projectRoot);
-      if (!info) return "gone";
-      if (!info.authToken) return "alive"; // daemon.json not rewritten yet; try next tick
+      return info ? { pid: info.pid, port: info.port, authToken: info.authToken } : null;
+    },
+    keepAlive: async (daemon) => {
+      if (!daemon.authToken) return "alive"; // daemon.json not rewritten yet; try next tick
       try {
-        const client = new DaemonClient(info.port, sessionId, projectRoot, info.authToken);
+        const client = new DaemonClient(daemon.port, sessionId, projectRoot, daemon.authToken);
         // The resume route refreshes the idle timer and reloads the review
         // if a restarted daemon lost it. It registers no wrapper.
         const { endedAt } = await client.openStandaloneReview("resume", projectRoot, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
