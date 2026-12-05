@@ -75,6 +75,51 @@ function expectRetained(actual: UpgradeState, retained: UpgradeState): void {
   }
 }
 
+describe("standalone daemon adoption by the shipped plugin (#813)", () => {
+  // Unconditional: the shipped plugin-boot CI gate must exercise this case,
+  // and missing packaged output must fail rather than silently skip it.
+  it("adopts the same owned neutral daemon with checkpoint only and preserves unrelated settings on repeat", async () => {
+    expect(fs.existsSync(bundle), "candidate shipped bundle is required").toBe(true);
+    const sandbox = new UpgradeProject();
+    try {
+      const candidate = path.join(sandbox.tmp, "candidate-plugin");
+      fs.cpSync(pluginSrc, candidate, { recursive: true });
+      // Same flag used by `open`; only the owned daemon receives it. Wrappers
+      // connect through the copied marketplace launcher, with no dist fallback.
+      await sandbox.start(candidate, { standalone: true });
+      const sidecar = path.join(sandbox.project, ".deeppairing/daemon.json");
+      const daemonPid = () => (JSON.parse(fs.readFileSync(sidecar, "utf8")) as { pid: number }).pid;
+      const ownedPid = daemonPid(); // start() verified this against its ChildProcess.
+      expect(fs.existsSync(path.join(sandbox.project, ".claude"))).toBe(false);
+      const hooksDir = path.join(sandbox.project, ".deeppairing/hooks");
+      expect(fs.existsSync(hooksDir)).toBe(false);
+
+      const unrelated = { matcher: "Read", hooks: [{ type: "command", command: "node user-hook.mjs" }] };
+      const settingsPath = path.join(sandbox.project, ".claude/settings.local.json");
+      fs.mkdirSync(path.dirname(settingsPath));
+      fs.writeFileSync(settingsPath, JSON.stringify({ permissions: { allow: ["Read"] }, hooks: { PostToolUse: [unrelated] } }));
+      const first = await sandbox.connect(candidate, "checkpointalpha");
+      expect(daemonPid()).toBe(ownedPid);
+      const installed = fs.readFileSync(settingsPath, "utf8");
+      expect(JSON.parse(installed)).toEqual({ permissions: { allow: ["Read"] }, hooks: {
+        PostToolUse: [unrelated, {
+          matcher: "Write|Edit|MultiEdit",
+          hooks: [{ type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.deeppairing/hooks/checkpoint.mjs"' }],
+        }],
+      } });
+      // Native Stop/preflight hooks belong to the plugin, not local settings.
+      expect(fs.readdirSync(hooksDir)).toEqual(["checkpoint.mjs"]);
+      const script = fs.readFileSync(path.join(hooksDir, "checkpoint.mjs"), "utf8");
+      const second = await sandbox.connect(candidate, "checkpointbeta");
+      expect(second.sessionId).not.toBe(first.sessionId);
+      expect(daemonPid()).toBe(ownedPid);
+      expect(fs.readFileSync(settingsPath, "utf8")).toBe(installed);
+      expect(fs.readdirSync(hooksDir)).toEqual(["checkpoint.mjs"]);
+      expect(fs.readFileSync(path.join(hooksDir, "checkpoint.mjs"), "utf8")).toBe(script);
+    } finally { await sandbox.dispose(); }
+  }, 90_000);
+});
+
 describe("released runtime upgrades to the shipped plugin", () => {
   // Deliberately NOT runIf(bundle): missing packaged output must fail this gate.
   it("preserves two sessions, human feedback, rejection memory, decisions and preferences across upgrade and restart", async () => {
