@@ -45128,7 +45128,7 @@ function readPageFeedback(store, artifactId, wait, opts) {
 // src/daemon/page-feedback-wait.ts
 var MAX_PAGE_FEEDBACK_WAIT_MS = 3e4;
 var PAGE_FEEDBACK_DISCONNECT_GRACE_MS = 5e3;
-async function waitForPageFeedback({ store, artifactId, deadline, signal, presence, isEnded, onWait }) {
+async function waitForPageFeedback({ store, artifactId, deadline, signal, presence, isEnded, onWait, consumeNotice }) {
   const sessionId = store.getSessionId();
   let companionSeen = presence?.snapshot(sessionId).connected ?? false;
   let disconnectedAt;
@@ -45156,12 +45156,17 @@ async function waitForPageFeedback({ store, artifactId, deadline, signal, presen
       const available = hasPageFeedback(store, artifactId);
       const lossDeadline = disconnectedAt === void 0 ? void 0 : disconnectedAt + PAGE_FEEDBACK_DISCONNECT_GRACE_MS;
       const waitStatus = available ? "feedback_available" : now >= deadline && (lossDeadline === void 0 || deadline <= lossDeadline) ? "timed_out" : lossDeadline !== void 0 && now >= lossDeadline ? "companion_disconnected" : void 0;
-      const result2 = readPageFeedback(store, artifactId, {
+      const { result: result2, fileWatchRef } = readPageFeedbackWithNotices(store, artifactId, {
         waitStatus: waitStatus ?? "companion_disconnected",
         companionSeen
       });
       if (!result2 || result2 === "metadata_too_large") return { kind: "read", result: result2 };
-      if (waitStatus) return { kind: "read", result: result2 };
+      if (waitStatus) {
+        if (fileWatchRef && consumeNotice && consumeNotice(fileWatchRef) === "ended") {
+          return { kind: "ended", companionSeen };
+        }
+        return { kind: "read", result: result2 };
+      }
       if (!startedWaiting) {
         onWait?.();
         startedWaiting = true;
@@ -45865,21 +45870,22 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         if ("response" in ended) return ended.response;
         return render(readPageFeedback(ended.view, artifactId, waitMs === void 0 ? void 0 : { waitStatus: "session_ended", companionSeen }, { ended: true }));
       };
+      const consumeFileWatchRef = (store, fileWatchRef) => {
+        const release2 = standaloneCloseout?.admitWrite(sessionId);
+        if (standaloneCloseout && !release2) {
+          return standaloneCloseout.state(sessionId).state === "ended" ? "ended" : "unadmitted";
+        }
+        try {
+          store.acknowledgeFileWatchNotices([fileWatchRef]);
+          return "ok";
+        } finally {
+          release2?.();
+        }
+      };
       const readLive = (store, wait) => {
         const { result: result3, fileWatchRef } = readPageFeedbackWithNotices(store, artifactId, wait);
-        if (fileWatchRef) {
-          const release2 = standaloneCloseout?.admitWrite(sessionId);
-          if (standaloneCloseout && !release2) {
-            if (standaloneCloseout.state(sessionId).state === "ended") {
-              return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
-            }
-          } else {
-            try {
-              store.acknowledgeFileWatchNotices([fileWatchRef]);
-            } finally {
-              release2?.();
-            }
-          }
+        if (fileWatchRef && consumeFileWatchRef(store, fileWatchRef) === "ended") {
+          return readEnded(wait?.companionSeen ?? pageFeedbackPresence?.snapshot(sessionId).connected ?? false);
         }
         return render(result3);
       };
@@ -45898,18 +45904,15 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         isEnded: () => standaloneCloseout?.state(sessionId).state === "ended",
         onWait: () => {
           refreshCompanionLink();
-        }
+        },
+        consumeNotice: (ref) => consumeFileWatchRef(lookup.store, ref)
       });
       if (result2.kind === "aborted") return c.body(null, 408);
       if (result2.kind === "ended") return readEnded(result2.companionSeen);
       if (standaloneCloseout?.state(sessionId).state === "ended") {
         return readEnded(result2.result && result2.result !== "metadata_too_large" ? result2.result.companionSeen ?? false : false);
       }
-      if (!result2.result || result2.result === "metadata_too_large") return render(result2.result);
-      return readLive(lookup.store, {
-        waitStatus: result2.result.waitStatus,
-        companionSeen: result2.result.companionSeen
-      });
+      return render(result2.result);
     });
   }
   app.post("/api/internal/sessions/:sessionId/register", async (c) => {
