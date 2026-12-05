@@ -3,15 +3,12 @@ import { render, screen } from "@testing-library/react";
 import type { Artifact } from "@deeppairing/shared";
 import { RevisionDiff } from "../RevisionDiff";
 import { useArtifactStore } from "../../stores/artifact";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
-// Diagram side-by-side renders MermaidDiagram (lazy mermaid) — mock it.
-const renderMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: renderMock } }));
-
+// Diagram side-by-side renders MermaidDiagram — inject FakeMermaidEngine via seam.
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  renderMock.mockReset();
-  renderMock.mockResolvedValue({ svg: "<svg aria-label='d'></svg>" });
+  installFakeMermaidEngine({ defaultSvg: "<svg aria-label='d'></svg>" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 

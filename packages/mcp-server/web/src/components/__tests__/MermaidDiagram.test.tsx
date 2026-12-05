@@ -1,26 +1,24 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MermaidDiagram, repairMermaidSource, mermaidThemeFor } from "../MermaidDiagram";
+import { FakeMermaidEngine, installFakeMermaidEngine } from "./FakeMermaidEngine";
 import { useOverlayStore } from "../../stores/overlay";
 import { usePreferencesStore } from "../../stores/preferences";
 
-// Mermaid needs real SVG layout, so mock it: control render() per test to
-// exercise both the success path and the fuzzy-safe fallback.
-const renderMock = vi.hoisted(() => vi.fn());
-const initializeMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({
-  default: { initialize: initializeMock, render: renderMock },
-}));
+// Mermaid needs real SVG layout, so inject a FakeMermaidEngine via the test
+// seam to control render() per test and exercise both the success path and the
+// fuzzy-safe fallback without module mocking.
+let engine: FakeMermaidEngine;
 
 beforeEach(() => {
-  renderMock.mockReset();
+  engine = installFakeMermaidEngine();
   useOverlayStore.setState({ count: 0 });
 });
 
 describe("MermaidDiagram", () => {
   it("renders the SVG when mermaid succeeds, with a view-source toggle", async () => {
-    renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><text>A→B</text></svg>" });
+    engine.respondWith("<svg aria-label='diagram'><text>A→B</text></svg>");
     render(<MermaidDiagram source="graph TD; A-->B" />);
     await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
     expect(screen.getByText("View source")).toBeInTheDocument();
@@ -33,19 +31,19 @@ describe("MermaidDiagram", () => {
 
     // And the component re-initializes mermaid to that theme before rendering,
     // read from the live <html data-theme>. (Real node fills are exercised by the
-    // e2e light-mermaid check; the engine is mocked here.)
+    // e2e light-mermaid check; the engine is injected via test seam here.)
     document.documentElement.setAttribute("data-theme", "light");
-    initializeMock.mockClear();
-    renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><g class='node'></g></svg>" });
+    const initBefore = engine.initializeCalls.length;
+    engine.respondWith("<svg aria-label='diagram'><g class='node'></g></svg>");
     render(<MermaidDiagram source="graph TD; A-->B" />);
     await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
-    const themes = initializeMock.mock.calls.map((c) => (c[0] as { theme?: string })?.theme);
+    const themes = engine.initializeCalls.slice(initBefore).map((c) => c.theme);
     expect(themes[themes.length - 1]).toBe("default");
     document.documentElement.removeAttribute("data-theme");
   });
 
   it("#189 Fix 2 — a theme toggle re-themes WITHOUT blanking the diagram (svg stays; no 'Rendering…')", async () => {
-    renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><g class='node'></g></svg>" });
+    engine.respondWith("<svg aria-label='diagram'><g class='node'></g></svg>");
     render(<MermaidDiagram source="graph TD; A-->B" />);
     await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
 
@@ -66,7 +64,7 @@ describe("MermaidDiagram", () => {
 
   it("opens a fullscreen lightbox via Expand and closes it (✕ + Esc)", async () => {
     const user = userEvent.setup();
-    renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><text>A→B</text></svg>" });
+    engine.respondWith("<svg aria-label='diagram'><text>A→B</text></svg>");
     render(<MermaidDiagram source="graph TD; A-->B" />);
     await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
 
@@ -97,27 +95,26 @@ describe("MermaidDiagram", () => {
 
   it("repairs an unparseable diagram (unquoted labels) and renders it with an 'auto-formatted' note", async () => {
     // First render (raw) fails like the real parser; the repaired retry succeeds.
-    renderMock
-      .mockRejectedValueOnce(new Error("Parse error on line 2"))
-      .mockResolvedValueOnce({ svg: "<svg aria-label='repaired'><text>ok</text></svg>" });
+    engine
+      .failOnce(new Error("Parse error on line 2"))
+      .respondOnce("<svg aria-label='repaired'><text>ok</text></svg>");
     render(<MermaidDiagram source={"flowchart TD\n  A[Curse: Weak (x), #79] --> B"} />);
     await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
     expect(screen.getByText(/auto-formatted/i)).toBeInTheDocument();
     expect(screen.queryByText(/Couldn.t render this diagram/i)).not.toBeInTheDocument();
     // The repaired source (quoted label) was what got re-rendered.
-    expect(renderMock).toHaveBeenLastCalledWith(expect.any(String), expect.stringContaining('A["Curse: Weak (x), #79"]'));
+    expect(engine.renderCalls.at(-1)?.text).toContain('A["Curse: Weak (x), #79"]');
   });
 
   it("initializes mermaid with suppressErrorRendering so it never draws its own 'Syntax error' graphic", async () => {
     // The bomb graphic leaks to the bottom of the page; suppressing it makes
     // mermaid THROW instead (the existing catch shows the fallback + reports).
-    renderMock.mockResolvedValue({ svg: "<svg aria-label='diagram'><text>ok</text></svg>" });
+    engine.respondWith("<svg aria-label='diagram'><text>ok</text></svg>");
     render(<MermaidDiagram source="graph TD; A-->B" />);
     await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
-    expect(initializeMock).toHaveBeenCalled();
-    const cfg = initializeMock.mock.calls[0]![0] as Record<string, unknown>;
+    expect(engine.initializeCalls.length).toBeGreaterThan(0);
     // The suppression flag is present; the strict sanitization is untouched.
-    expect(cfg).toMatchObject({ suppressErrorRendering: true, securityLevel: "strict" });
+    expect(engine.initializeCalls[0]).toMatchObject({ suppressErrorRendering: true, securityLevel: "strict" });
   });
 
   it("removes mermaid's temp layout node from the DOM when a render fails (no orphan leak)", async () => {
@@ -126,7 +123,7 @@ describe("MermaidDiagram", () => {
     // diagram does — the component must remove the node it minted so nothing
     // leaks to the bottom of the page.
     const seenIds: string[] = [];
-    renderMock.mockImplementation(async (id: string) => {
+    engine.onRender(async (id: string) => {
       seenIds.push(id);
       const wrap = document.createElement("div");
       wrap.id = `d${id}`;
@@ -151,7 +148,19 @@ describe("MermaidDiagram", () => {
     // does: show the source, never throw. (mermaid is never even invoked here.)
     render(<MermaidDiagram source="   " />);
     await waitFor(() => expect(screen.getByText(/Couldn.t render this diagram/i)).toBeInTheDocument());
-    expect(renderMock).not.toHaveBeenCalled();
+    expect(engine.renderCalls).toHaveLength(0);
+  });
+
+  it("allows replacing the injected FakeMermaidEngine cleanly via setMermaidEngineForTests", async () => {
+    const first = installFakeMermaidEngine();
+    first.respondWithNodes(["Alpha"]);
+    const second = installFakeMermaidEngine();
+    second.respondWithNodes(["Beta"]);
+    render(<MermaidDiagram source="graph TD; A-->B" />);
+    await waitFor(() => expect(document.querySelector(".dp-mermaid svg")).not.toBeNull());
+    expect(first.renderCalls).toHaveLength(0);
+    expect(second.renderCalls).toHaveLength(1);
+    expect(document.querySelector("g[id^='dp-mmd-1-0-flowchart-Beta-0']")).not.toBeNull();
   });
 });
 

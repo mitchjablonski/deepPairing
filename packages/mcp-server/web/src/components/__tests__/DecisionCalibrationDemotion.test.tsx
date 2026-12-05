@@ -3,10 +3,10 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DecisionCard } from "../DecisionCard";
 import { useArtifactStore } from "../../stores/artifact";
+import { installFakeMermaidEngine } from "./FakeMermaidEngine";
 
-// The workbench mounts a read-only VisualBody; mock mermaid so no async render
-// runs in happy-dom (the same seam #173/#174 tests use).
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render: vi.fn() } }));
+// The workbench mounts a read-only VisualBody; inject FakeMermaidEngine so no
+// real mermaid render runs in happy-dom.
 
 // A HIGH-STAKES decision so the "+ Add reasoning" action is eligible to render.
 // (#194 E3 cut the sibling "+ Capture prediction" action along with the
@@ -23,6 +23,7 @@ const event = {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
+  installFakeMermaidEngine();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 

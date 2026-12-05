@@ -51,8 +51,28 @@ function resolvedAppTheme(): "light" | "dark" {
   return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
 }
 
-let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
-function loadMermaid() {
+export type MermaidConfig = Parameters<typeof import("mermaid").default.initialize>[0];
+
+export interface MermaidEngine {
+  initialize(config: MermaidConfig): void;
+  render(id: string, text: string): Promise<{ svg: string }>;
+}
+
+let mermaidEngineForTests: MermaidEngine | null = null;
+
+/**
+ * Test seam for `#798`: injects a `MermaidEngine` without module mocking.
+ * Production code must leave this `null`; `setup.ts` resets it in `afterEach`.
+ */
+export function setMermaidEngineForTests(engine: MermaidEngine | null): void {
+  mermaidEngineForTests = engine;
+}
+
+let mermaidReady: Promise<MermaidEngine> | null = null;
+function loadMermaid(): Promise<MermaidEngine> {
+  if (mermaidEngineForTests) {
+    return Promise.resolve(mermaidEngineForTests);
+  }
   if (!mermaidReady) {
     mermaidReady = import("mermaid").then((m) => {
       m.default.initialize({ ...MERMAID_BASE_CONFIG, theme: mermaidThemeFor(resolvedAppTheme()) });
