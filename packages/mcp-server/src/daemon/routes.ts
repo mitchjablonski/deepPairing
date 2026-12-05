@@ -956,10 +956,17 @@ export function createDaemonRoutes(
         if (result === "metadata_too_large") return c.json({ error: "Page feedback metadata exceeds the response cap.", code: ERROR_CODES.body_too_large }, 413);
         return c.json(result);
       };
-      const readEnded = (companionSeen: boolean): Response => {
+      const readEnded = (companionSeen: boolean, captured?: ReturnType<typeof readPageFeedback>): Response => {
         const ended = endedSnapshot(c, sessionId);
         if (!ended) return c.json({ error: "The standalone review's End marker disappeared. Review its session files before retrying.", code: ERROR_CODES.session_marker_invalid }, 409);
         if ("response" in ended) return ended.response;
+        // A wait can consume a refusal just before End commits. Its snapshot
+        // then omits that notice, so keep the already captured delivery after
+        // validating End. The wait captured and bounded the ended wording
+        // before consumption, without changing the ordinary live response.
+        if (captured && captured !== "metadata_too_large") {
+          return render(captured);
+        }
         return render(readPageFeedback(ended.view, artifactId, waitMs === undefined ? undefined
           : { waitStatus: "session_ended", companionSeen }, { ended: true }));
       };
@@ -998,7 +1005,8 @@ export function createDaemonRoutes(
       if (result.kind === "ended") return readEnded(result.companionSeen);
       // An End that committed while this await resumed still wins the result.
       if (standaloneCloseout?.state(sessionId).state === "ended") {
-        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false);
+        return readEnded(result.result && result.result !== "metadata_too_large" ? result.result.companionSeen ?? false : false,
+          "consumedEndedResult" in result ? result.consumedEndedResult : undefined);
       }
       return render(result.result);
     });
