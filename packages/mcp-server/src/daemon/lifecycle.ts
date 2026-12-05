@@ -435,7 +435,10 @@ async function describePortHolders(projectRoot: string): Promise<string> {
 }
 
 /** Spawn the daemon as a detached background process. */
-function spawnDaemon(projectRoot: string): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
+function spawnDaemon(
+  projectRoot: string,
+  opts: { standalone?: boolean } = {},
+): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
   // F4 — this file lives in src/daemon/ (or dist/daemon/) now: the tsc-built
   // entry is two levels up at dist/daemon/index.js. The flat-bundle fallback
   // below is unchanged (esbuild inlines this file beside daemon.js).
@@ -444,6 +447,10 @@ function spawnDaemon(projectRoot: string): { stderrTail: () => string; release: 
     ? daemonScript
     : path.join(__thisDir, "daemon.js");
 
+  const env: NodeJS.ProcessEnv = { ...process.env, DEEPPAIRING_PROJECT_ROOT: projectRoot };
+  if (opts.standalone) env.DEEPPAIRING_STANDALONE = "1";
+  else delete env.DEEPPAIRING_STANDALONE;
+
   const child = spawn("node", [scriptPath], {
     cwd: projectRoot,
     detached: true,
@@ -451,7 +458,7 @@ function spawnDaemon(projectRoot: string): { stderrTail: () => string; release: 
     // include the bind-failure message in timeout errors. Keep stdin/stdout
     // ignored.
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, DEEPPAIRING_PROJECT_ROOT: projectRoot },
+    env,
   });
 
   let stderrBuf = "";
@@ -934,7 +941,7 @@ export async function resolveStaleDaemon(
  */
 export async function ensureDaemon(
   projectRoot: string,
-  opts: { onProgress?: (msg: string) => void } = {},
+  opts: { onProgress?: (msg: string) => void; standalone?: boolean } = {},
 ): Promise<DaemonInfo> {
   // A1: probe before spawn — adopts a live daemon even if daemon.json is missing.
   // II1 — returns DaemonInfo (not just port) so the caller can pick up
@@ -954,7 +961,7 @@ export async function ensureDaemon(
   }
 
   // Spawn daemon
-  const { stderrTail, release, exited } = spawnDaemon(projectRoot);
+  const { stderrTail, release, exited } = spawnDaemon(projectRoot, { standalone: opts.standalone });
 
   // Wait for it to be ready — or for our child to die (#426).
   try {

@@ -178,7 +178,7 @@ export class DaemonClient implements IStore {
     if (!this.projectRoot) return false;
     if (this.lastRegisterMeta && !this.lastRegisterMeta.expectedProjectRoot) return false;
     try {
-      const info = await ensureDaemon(this.projectRoot);
+      const info = await ensureDaemon(this.projectRoot, { standalone: isStandaloneSessionId(this.sessionId) });
       if (!info) return false;
       if (info.authToken) this.authToken = info.authToken;
       // The daemon may have respawned on a new port — rebuild baseUrl.

@@ -280,7 +280,8 @@ async function main() {
   // daemon picks up the slack: ensure .deeppairing/, .gitignore entry, and
   // Stop hook. CLAUDE.md mutation stays opt-in via init — too invasive to
   // do silently from a backgrounded MCP server.
-  for (const result of runDaemonStartupSetup(projectRoot)) {
+  const standaloneStartup = process.env.DEEPPAIRING_STANDALONE === "1";
+  for (const result of runDaemonStartupSetup(projectRoot, { standalone: standaloneStartup })) {
     if (!result.ok) {
       log(`Setup task warning: ${result.message}`);
     } else if (result.changed) {
