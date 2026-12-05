@@ -639,6 +639,8 @@ export interface PreflightInput {
   rawEditTextFrom?: number;
   /** #621 — `proposalPaths` are project-relative (the hook). See GlobOptions. */
   projectRelativePaths?: boolean;
+  /** #809 — true when invoked via standalone CLI so refusal copy uses CLI verbs instead of MCP tool names. */
+  standalone?: boolean;
 }
 
 export interface PreflightBlock {
@@ -690,8 +692,20 @@ export type PreflightResult =
  * Order matters: session-rejected wins because it's the user's most
  * recent stance and is what their brain expects to be enforced.
  */
+const STANDALONE_TOOL_LABELS: Record<string, string> = {
+  present_page: "present page",
+  revise_artifact: "revise-page",
+  present_options: "present options",
+  page_watch: "watched-file save",
+};
+
+function preflightDisplayTool(toolName: string, standalone: boolean): string {
+  return standalone ? (STANDALONE_TOOL_LABELS[toolName] ?? toolName) : toolName;
+}
+
 export function runPreflight(input: PreflightInput): PreflightResult {
-  const { toolName, proposalStrings, proposalPaths = [], proposalConcepts = [], rejectedApproaches, teamPreferences, globalAdvisoryConcepts = [], rawEditText = false, rawEditTextFrom, projectRelativePaths = false } = input;
+  const { toolName, proposalStrings, proposalPaths = [], proposalConcepts = [], rejectedApproaches, teamPreferences, globalAdvisoryConcepts = [], rawEditText = false, rawEditTextFrom, projectRelativePaths = false, standalone = false } = input;
+  const displayTool = preflightDisplayTool(toolName, standalone);
   const globOpts: GlobOptions = { projectRelativePaths };
 
   // (A) Near-miss + concept↔concept both benefit from also weighing the
@@ -821,18 +835,22 @@ export function runPreflight(input: PreflightInput): PreflightResult {
       // #680 slice 4 — a page rule-out is scoped to page text, so its refusal
       // says so (and doesn't steer the agent away from the phrase elsewhere).
       const message = match.rejected.origin === "page_rule_out"
-        ? `REJECTED_APPROACH_BLOCKED: ${toolName} refused — this page's text still contains "${match.rejected.description}", ` +
+        ? `REJECTED_APPROACH_BLOCKED: ${displayTool} refused — this page's text still contains "${match.rejected.description}", ` +
           `which the user ruled out on a page (in the block "${match.proposal}").${reasonLine}\n\n` +
-          `Take that text out of the page and present it again. This stance applies only to pages (present_page, a page revise, ` +
-          `a watched-file save); other tools are not affected. A page rule-out can't be allowed once: if it no longer applies, ` +
-          `ask the human to retire it in the companion's Ledger, then present the page again. ` +
+          (standalone
+            ? `Take that text out of the page and present it again. This stance applies only to pages (present page, revise-page, ` +
+              `or a watched-file save); other commands are not affected. A page rule-out can't be allowed once: if it no longer applies, ` +
+              `ask the human to retire it in the companion's Ledger, then present the page again. `
+            : `Take that text out of the page and present it again. This stance applies only to pages (present_page, a page revise, ` +
+              `a watched-file save); other tools are not affected. A page rule-out can't be allowed once: if it no longer applies, ` +
+              `ask the human to retire it in the companion's Ledger, then present the page again. `) +
           `The artifact was NOT created.`
         :
-        `REJECTED_APPROACH_BLOCKED: ${toolName} refused — your proposal contains "${match.proposal}" ` +
+        `REJECTED_APPROACH_BLOCKED: ${displayTool} refused — your proposal contains "${match.proposal}" ` +
         `which the user previously rejected ("${match.rejected.description}").${reasonLine}${conceptLine}\n\n` +
         `Do NOT retry with this approach. Propose an alternative. If this is a false positive or ` +
         `conditions have changed, ask the human to allow this proposal once or retire the stance from the companion UI's gate log ` +
-        `before retrying. Mentioning the rejected concept in present_findings is checked by this same gate. ` +
+        (standalone ? `before retrying. ` : `before retrying. Mentioning the rejected concept in present_findings is checked by this same gate. `) +
         `The artifact was NOT created.`;
       return {
         blocked: true,
@@ -907,11 +925,15 @@ export function runPreflight(input: PreflightInput): PreflightResult {
         ? `your proposal touches "${proposal}" which conflicts with the team's "avoid: ${pref.concept}" policy`
         : `your proposal addresses "${proposal}" but is missing the team-required "${pref.concept}"`;
       const message =
-        `REJECTED_APPROACH_BLOCKED: ${toolName} refused — ${headline}.\n` +
+        `REJECTED_APPROACH_BLOCKED: ${displayTool} refused — ${headline}.\n` +
         `Team rationale: "${pref.rationale}"${attribution}.${scope}\n\n` +
         (via === "avoid"
-          ? `Do NOT propose this. Revise to use an alternative approach, or call present_findings to make a case for changing the team policy. The artifact was NOT created.`
-          : `Revise your proposal to use the required approach, or call present_findings to surface why this case warrants an exception. The artifact was NOT created.`);
+          ? standalone
+            ? `Do NOT propose this. Revise to use an alternative approach, or ask the human before changing the team policy. The artifact was NOT created.`
+            : `Do NOT propose this. Revise to use an alternative approach, or call present_findings to make a case for changing the team policy. The artifact was NOT created.`
+          : standalone
+            ? `Revise your proposal to use the required approach, or ask the human why this case warrants an exception. The artifact was NOT created.`
+            : `Revise your proposal to use the required approach, or call present_findings to surface why this case warrants an exception. The artifact was NOT created.`);
 
       return {
         blocked: true,

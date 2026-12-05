@@ -5,6 +5,7 @@ import { apiBase, safeFetch, sessionHeaders } from "../../lib/api";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { useUnsavedText } from "../../lib/unsavedText";
 import { useArtifactStore } from "../../stores/artifact";
+import { useIsStandaloneSession } from "../../lib/standaloneSession";
 
 /**
  * #680 slice 4 — "Rule this out" for the spot selected on a page.
@@ -43,6 +44,9 @@ export function PageRuleOutControl({
   onRecorded?: (description: string) => void;
 }) {
   const offline = useOfflineReason();
+  const isStandalone = useIsStandaloneSession();
+  const agentCap = isStandalone ? "The agent" : "Claude";
+  const agentLower = isStandalone ? "the agent" : "Claude";
   // The same check (and message) the server applies, so a spot that can't be
   // ruled out says why before anything is sent.
   const checked = checkPageRuleOut(anchor.quote);
@@ -107,7 +111,7 @@ export function PageRuleOutControl({
   if (recorded) {
     return (
       <p className="text-2xs text-accent-red" role="status" data-testid="page-rule-out-recorded">
-        ✓ Ruled out “{recorded}”. Claude won't present a page that still contains this text in this project. You can retire it in the Ledger.
+        ✓ Ruled out “{recorded}”. {agentCap} won't present a page that still contains this text in this project. You can retire it in the Ledger.
       </p>
     );
   }
@@ -125,7 +129,7 @@ export function PageRuleOutControl({
           type="button"
           onClick={() => setOpen(true)}
           disabled={!phrase}
-          title={refusal ?? "Remember this text as rejected, so Claude won't present a page that still contains it in this project"}
+          title={refusal ?? `Remember this text as rejected, so ${agentLower} won't present a page that still contains it in this project`}
           className="px-1.5 py-0.5 rounded text-2xs text-text-muted hover:text-accent-red hover:bg-accent-red-dim/40 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Rule this out
@@ -152,7 +156,7 @@ export function PageRuleOutControl({
       }}
     >
       <label htmlFor={reasonId} className="block text-2xs text-text-muted mb-1.5">
-        Rule out “<span className="text-text-primary">{phrase}</span>”? Claude won't present a page that still contains this
+        Rule out “<span className="text-text-primary">{phrase}</span>”? {agentCap} won't present a page that still contains this
         text in this project. It only applies to pages, and this page's status doesn't change (you can retire the stance later
         in the Ledger). Why are you ruling it out? (required)
       </label>
@@ -172,7 +176,7 @@ export function PageRuleOutControl({
             cancel();
           }
         }}
-        placeholder="Your reason (Claude sees it when the gate refuses this text)…"
+        placeholder={`Your reason (${agentLower} sees it when the gate refuses this text)…`}
         className="w-full px-2 py-1.5 bg-surface-primary border border-border-default rounded text-2xs text-text-primary placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-violet resize-none"
       />
       {error && (

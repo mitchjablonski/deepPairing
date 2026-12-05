@@ -210,7 +210,7 @@ export async function presentPage(
   // projection (artifact-preflight.ts "page") feeds the title, summary, the
   // page's visible text and the declared concept; a match returns the stored
   // reason as REJECTED_APPROACH_BLOCKED and nothing is created.
-  const pre = (await preflightArtifact(ctx, "present_page", "page", input.title, content))!;
+  const pre = (await preflightArtifact(ctx, "present_page", "page", input.title, content, opts.standalone ? { standalone: true } : {}))!;
   if (!pre.ok) return pre.response;
 
   // N2 — short-window de-dup for an identical, still-draft page. Hash the

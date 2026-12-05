@@ -10,6 +10,7 @@ import { useCrossProjectStore } from "../stores/crossProject";
 import { ShieldIcon, CompassIcon } from "./icons/ArtifactIcons";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { hookGateCopy } from "../lib/hookGate";
+import { useIsStandaloneSession } from "../lib/standaloneSession";
 
 /**
  * R2 — the SVG marks a toast can name via `Toast.icon`, so a store that can't
@@ -146,6 +147,7 @@ function PreflightBlockHeroCard({ hero, onDismiss, action, toastId }: {
   toastId?: string;
 }) {
   const offline = useOfflineReason(); // #487 review — act paths gate on the shared offline condition (#467)
+  const isStandalone = useIsStandaloneSession();
   const style = kindStyles["preflight-block"];
   // #501 review (Fable HIGH) — the toast follows its block's receipt: once
   // allowed (or changed), the action is gone, the card says so, and it leaves
@@ -255,7 +257,7 @@ function PreflightBlockHeroCard({ hero, onDismiss, action, toastId }: {
             </button>
           )}
           {hero.source === "session" && hero.blockId && hero.eligible === false && !receipt && (
-            <span className="text-[10px] text-text-muted italic" data-testid="allow-once-ineligible-line">{ineligibleText(hero.ineligibleReason)}</span>
+            <span className="text-[10px] text-text-muted italic" data-testid="allow-once-ineligible-line">{ineligibleText(hero.ineligibleReason, { standalone: isStandalone })}</span>
           )}
           {hero.source === "session" && (
             <button

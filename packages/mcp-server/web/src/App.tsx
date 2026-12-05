@@ -63,6 +63,7 @@ import { useDocumentTitleBadge } from "./hooks/useDocumentTitleBadge";
 import { WAITING_TONE } from "./lib/waitingTone";
 import { isDemoSessionId } from "@deeppairing/shared";
 import { useProvenance } from "./lib/provenance";
+import { useIsStandaloneSession } from "./lib/standaloneSession";
 import { ProvenanceChip, DemoTag } from "./components/ProvenanceMarker";
 
 function App() {
@@ -330,6 +331,7 @@ function LiveApp() {
   const [showPalette, setShowPalette] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showTaste, setShowTaste] = useState(false);
+  const isStandalone = useIsStandaloneSession();
   // H1 — replay was UNREACHABLE with a live daemon: SessionBrowser only
   // mounted inside IdleHome (which renders when !connected — and then its
   // own /api/sessions fetch fails too). The palette opens it as an overlay.
@@ -822,7 +824,7 @@ function LiveApp() {
               // pending-banner-narrow e2e caught a +0.3px overflow), so there
               // the request row keeps its own compact trigger instead.
               className={`enabled:cursor-pointer ${nextUpBar ? "flex" : "hidden sm:flex"} items-center gap-1 px-1.5 py-0.5 rounded text-2xs font-medium text-accent-blue hover:bg-accent-blue-dim/70 transition-colors`}
-              title="Request something from Claude (explain, plan, status)"
+              title={isStandalone ? "Request something from the agent (explain, plan, status)" : "Request something from Claude (explain, plan, status)"}
             >
               {/* #455 review — "Request", not "Ask": "Ask" is AskTrigger's
                   question-on-this-artifact verb across the app. */}

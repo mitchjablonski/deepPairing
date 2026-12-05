@@ -17,6 +17,7 @@ import {
   receiptLabel,
 } from "../lib/stanceException";
 import { hookGateHistoryCopy } from "../lib/hookGate";
+import { useIsStandaloneSession } from "../lib/standaloneSession";
 
 /**
  * #169 — header chip + popover surfacing recent pre-flight GATE BLOCKS.
@@ -291,6 +292,7 @@ export function PreflightBlockLog() {
  */
 function GateBlockEntry({ block, blocks }: { block: PreflightBlockRecord; blocks: PreflightBlockRecord[] }) {
   const offline = useOfflineReason();
+  const isStandalone = useIsStandaloneSession();
   const openDialog = useAllowOnceStore((s) => s.open);
   const [confirming, setConfirming] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -422,7 +424,7 @@ function GateBlockEntry({ block, blocks }: { block: PreflightBlockRecord; blocks
             </button>
           )}
           {block.eligible === false && block.ineligibleReason && (
-            <span className="text-[10px] text-text-muted italic" data-testid="gate-ineligible">{ineligibleText(block.ineligibleReason)}</span>
+            <span className="text-[10px] text-text-muted italic" data-testid="gate-ineligible">{ineligibleText(block.ineligibleReason, { standalone: isStandalone })}</span>
           )}
         </div>
       )}

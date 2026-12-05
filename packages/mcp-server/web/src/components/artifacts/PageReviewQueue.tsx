@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import type { Comment, HtmlAnchor } from "@deeppairing/shared";
 import { COMMENT_REANCHOR_MAX, effectivePageAnchor } from "@deeppairing/shared";
 import { htmlAnchorKindLabel } from "../../lib/htmlAnchorDisplay";
+import { useIsStandaloneSession } from "../../lib/standaloneSession";
 import {
   QUEUE_FILTERS,
   QUEUE_FILTER_LABEL,
@@ -178,6 +179,7 @@ export function PageReviewQueue({
 }: PageReviewQueueProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const idBase = useId();
+  const isStandalone = useIsStandaloneSession();
   useEffect(() => {
     if (!revealNonce || !highlightId) return;
     const row = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>("[data-comment-id]") ?? []).find(
@@ -311,7 +313,7 @@ export function PageReviewQueue({
                     <AnchorContext anchor={anchor} />
                     {c.ruleOut && liveStances.has(c.ruleOut.description) && (
                       <span className="block text-2xs text-accent-red" data-testid="page-annotation-ruled-out">
-                        Ruled out: Claude won't present a page that still contains “{c.ruleOut.description}”
+                        Ruled out: {isStandalone ? "The agent" : "Claude"} won't present a page that still contains “{c.ruleOut.description}”
                       </span>
                     )}
                     {c.ruleOut && !liveStances.has(c.ruleOut.description) && (

@@ -148,6 +148,8 @@ export interface PreflightOpts {
    *  which tightens only the reverse phrase lane. Earlier strings (title,
    *  summary) keep the normal lanes. */
   rawEditTextFrom?: number;
+  /** #809 — true when called via standalone CLI so refusal copy uses CLI verbs. */
+  standalone?: boolean;
 }
 
 
@@ -241,6 +243,7 @@ export async function preflightRejectedApproaches(
     teamPreferences: teamPrefs,
     globalAdvisoryConcepts,
     ...(opts.rawEditTextFrom !== undefined ? { rawEditTextFrom: opts.rawEditTextFrom } : {}),
+    ...(opts.standalone ? { standalone: true } : {}),
   });
   const result = guarded.result;
   if (guarded.coerced.length > 0 || guarded.skipped.length > 0) {

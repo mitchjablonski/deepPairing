@@ -41,6 +41,7 @@ import { parseArgs } from "node:util";
 export const SETUP_AGENT_TARGETS = {
   codex: "AGENTS.md",
   opencode: "AGENTS.md",
+  generic: "AGENTS.md",
   cursor: ".cursor/rules/deeppairing.mdc",
   copilot: ".github/copilot-instructions.md",
 } as const;
@@ -50,7 +51,7 @@ export type SetupAgentName = keyof typeof SETUP_AGENT_TARGETS;
 export const BLOCK_START = "<!-- deeppairing:start -->";
 export const BLOCK_END = "<!-- deeppairing:end -->";
 
-export const SETUP_AGENT_USAGE = "Usage: deeppairing setup-agent --agent codex|cursor|copilot|opencode [--dry-run]";
+export const SETUP_AGENT_USAGE = "Usage: deeppairing setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run]";
 
 const CURSOR_FRONTMATTER = `---
 description: deepPairing review loop. Run the deepPairing guide at the start of a task.

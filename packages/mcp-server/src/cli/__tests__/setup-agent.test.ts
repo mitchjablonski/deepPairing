@@ -288,4 +288,19 @@ describe("setup-agent file intent", () => {
     expect(out).toMatch(/Warning: AGENTS\.override\.md exists/);
     expect(runSetupAgentCommand(root, ["--agent", "opencode"], GUIDE)).not.toContain("Warning");
   });
+
+  it("supports --agent generic writing AGENTS.md with dry-run and without Codex override warning", () => {
+    fs.writeFileSync(path.join(root, "AGENTS.override.md"), "override\n");
+    const dryOut = runSetupAgentCommand(root, ["--agent", "generic", "--dry-run"], GUIDE);
+    expect(dryOut).toMatch(/Dry run: would create .*AGENTS\.md/);
+    expect(fs.existsSync(path.join(root, "AGENTS.md"))).toBe(false);
+
+    const out = runSetupAgentCommand(root, ["--agent", "generic"], GUIDE);
+    expect(out).toMatch(/Created .*AGENTS\.md/);
+    expect(out).not.toContain("Warning");
+    const text = read("AGENTS.md");
+    expect(text).toContain(BLOCK_START);
+    expect(text).toContain(GUIDE);
+    expect(text).toContain(BLOCK_END);
+  });
 });

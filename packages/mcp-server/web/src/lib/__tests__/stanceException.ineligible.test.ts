@@ -11,6 +11,12 @@ describe("ineligibleText", () => {
     expect(t).toMatch(/file save/);
     expect(t).toMatch(/edit the file again, or call revise_artifact/);
   });
+  it("uses standalone copy for a file-watch block in standalone sessions (#809)", () => {
+    const t = ineligibleText("file_watch", { standalone: true });
+    expect(t).toMatch(/file save/);
+    expect(t).toMatch(/edit the watched file again and save\.$/);
+    expect(t).not.toMatch(/revise_artifact|present page/);
+  });
   it("keeps the generic fallback for unknown reasons", () => {
     expect(ineligibleText("something_else")).toBe("This block can't be allowed once.");
   });
