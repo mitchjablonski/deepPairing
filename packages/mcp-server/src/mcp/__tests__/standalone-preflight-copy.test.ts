@@ -55,19 +55,34 @@ describe("#809 — standalone vs MCP preflight refusal copy", () => {
       expect(sessionRes.block.message).not.toContain("present_findings");
     }
 
-    const teamRes = runPreflight({
+    const teamRequireRes = runPreflight({
       toolName: "present_page",
       standalone: true,
-      proposalStrings: ["Skip auth check"],
+      proposalStrings: ["Add caching with Memcached"],
       rejectedApproaches: [],
       teamPreferences: [
-        { concept: "auth", stance: "require", rationale: "All routes require auth", addedAt: "2026-12-05T00:00:00.000Z" },
+        { kind: "require", concept: "Redis for caching", rationale: "Use Redis for caching", addedAt: "2026-12-05T00:00:00.000Z" },
       ],
     });
-    expect(teamRes.blocked).toBe(true);
-    if (teamRes.blocked) {
-      expect(teamRes.block.message).toContain("REJECTED_APPROACH_BLOCKED: present page refused");
-      expect(teamRes.block.message).not.toContain("present_findings");
+    expect(teamRequireRes.blocked).toBe(true);
+    if (teamRequireRes.blocked) {
+      expect(teamRequireRes.block.message).toContain("REJECTED_APPROACH_BLOCKED: present page refused");
+      expect(teamRequireRes.block.message).not.toContain("present_findings");
+    }
+
+    const teamAvoidRes = runPreflight({
+      toolName: "present_page",
+      standalone: true,
+      proposalStrings: ["Use in-memory LRU cache"],
+      rejectedApproaches: [],
+      teamPreferences: [
+        { kind: "avoid", concept: "in-memory LRU cache", rationale: "Multi-instance drift", addedAt: "2026-12-05T00:00:00.000Z" },
+      ],
+    });
+    expect(teamAvoidRes.blocked).toBe(true);
+    if (teamAvoidRes.blocked) {
+      expect(teamAvoidRes.block.message).toContain("REJECTED_APPROACH_BLOCKED: present page refused");
+      expect(teamAvoidRes.block.message).not.toContain("present_findings");
     }
   });
 
