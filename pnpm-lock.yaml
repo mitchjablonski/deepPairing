@@ -35,24 +35,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.4.3)
-      '@shikijs/core':
-        specifier: 4.0.2
-        version: 4.0.2
-      '@shikijs/engine-oniguruma':
-        specifier: 4.0.2
-        version: 4.0.2
-      '@shikijs/langs':
-        specifier: 4.0.2
-        version: 4.0.2
-      '@shikijs/themes':
-        specifier: 4.0.2
-        version: 4.0.2
       hono:
         specifier: ^4.12.27
         version: 4.12.27
-      mermaid:
-        specifier: ^11.15.0
-        version: 11.15.0
       nanoid:
         specifier: ^5.1.7
         version: 5.1.7
@@ -75,6 +60,18 @@ importers:
       '@playwright/test':
         specifier: ^1.60.0
         version: 1.60.0
+      '@shikijs/core':
+        specifier: 4.0.2
+        version: 4.0.2
+      '@shikijs/engine-oniguruma':
+        specifier: 4.0.2
+        version: 4.0.2
+      '@shikijs/langs':
+        specifier: 4.0.2
+        version: 4.0.2
+      '@shikijs/themes':
+        specifier: 4.0.2
+        version: 4.0.2
       '@tailwindcss/vite':
         specifier: ^4.2.2
         version: 4.2.2(vite@8.0.3(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)(@types/node@24.12.0)(esbuild@0.28.1)(jiti@2.6.1)(tsx@4.21.0))
@@ -105,6 +102,9 @@ importers:
       happy-dom:
         specifier: ^20.9.0
         version: 20.9.0
+      mermaid:
+        specifier: ^11.15.0
+        version: 11.15.0
       motion:
         specifier: ^12.38.0
         version: 12.38.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
