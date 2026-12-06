@@ -28,7 +28,7 @@ async function openComposer(): Promise<void> {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  useConnectionStore.setState({ connected: true, activeSessions: [{ sessionId: "s1", live: true }], agentActivityAt: null } as any);
+  useConnectionStore.setState({ connected: true, sessionId: null, activeSessions: [{ sessionId: "s1", live: true }], agentActivityAt: null } as any);
   useToastStore.setState({ toasts: [] } as any);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
     new Response(JSON.stringify({ request: { id: "req_srv", text: "the auth", intent: "explain", createdAt: new Date().toISOString() } }), {
@@ -118,6 +118,24 @@ describe("RequestComposerBanner (#198b / #204)", () => {
       const saved = toasts.find((t) => /Saved/i.test(t.title));
       expect(saved).toBeDefined();
       expect(saved!.action?.label).toMatch(/Copy resume prompt/i);
+    });
+  });
+
+  it("#681 rerun / #816 — a standalone review doesn't promise request delivery or offer a Claude Code resume prompt", async () => {
+    useConnectionStore.setState({ connected: true, sessionId: "review_abc", activeSessions: [] } as any);
+    render(<RequestComposerBanner />);
+    await openComposer();
+    const input = await screen.findByLabelText(/^Your request to the agent$/i);
+    await userEvent.clear(input);
+    await userEvent.type(input, "the router");
+    await userEvent.click(screen.getByRole("button", { name: /Send request/i }));
+    await waitFor(() => {
+      const saved = useToastStore.getState().toasts.find((t) => /Saved/i.test(t.title));
+      expect(saved).toBeDefined();
+      expect(saved!.title).toMatch(/standalone agent doesn't read requests/i);
+      expect(saved!.title).not.toMatch(/will see this/i);
+      expect(`${saved!.title} ${saved!.body ?? ""}`).not.toMatch(/claude/i);
+      expect(saved!.action).toBeUndefined();
     });
   });
 
