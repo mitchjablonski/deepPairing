@@ -93,7 +93,8 @@ QUICK START (a page review; the numbered steps below have the details)
        -> keep the artifactId (request ids: step 7)
   4. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
        repeat while waitStatus is "timed_out"; act on the verdict and comments (4)
-  5. deeppairing revise-page ... for a new version (5); deeppairing stop when done
+  5. new version: deeppairing revise-page --help (5)
+  6. when done: deeppairing stop --session-id <sessionId>
   Every command accepts --help for its flags.
 
 OUTPUT

@@ -4,7 +4,7 @@
  * cold CLI start. Each entry is the usage line(s) for one command; the full
  * protocol stays single-sourced in `deeppairing guide`.
  */
-const USAGE: Record<string, string> = {
+const USAGE: ReadonlyMap<string, string> = new Map(Object.entries({
   open: `deeppairing open
   Start a review session. Prints {"sessionId","companionUrl"}. Save the sessionId.`,
   resume: `deeppairing resume <sessionId>
@@ -27,7 +27,7 @@ const USAGE: Record<string, string> = {
   Read the human's choice on an options card. Repeat while it reports timed_out.`,
   "read-page-feedback": `deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> [--wait-ms MS]
   Read the verdict and comments on one page version. A timeout is not approval.`,
-};
+}));
 
 export function wantsHelp(args: readonly string[]): boolean {
   return args.includes("--help") || args.includes("-h");
@@ -43,10 +43,12 @@ export function standaloneCommandHelp(cmd: string, rest: readonly string[], invo
   if (cmd === "present") {
     const kind = rest.find((a) => !a.startsWith("-"));
     body = kind === "page" || kind === "options"
-      ? USAGE[`present ${kind}`]
-      : `${USAGE["present page"]}\n\n${USAGE["present options"]}`;
+      ? USAGE.get(`present ${kind}`)
+      : `${USAGE.get("present page")}\n\n${USAGE.get("present options")}`;
   } else {
-    body = USAGE[cmd];
+    // A Map, not an object: an arbitrary cmd such as "constructor" must not
+    // resolve an inherited property (Sol, #823).
+    body = USAGE.get(cmd);
   }
   if (!body) return undefined;
   const text = invocation === "deeppairing" ? body : body.replaceAll("deeppairing ", `${invocation} `);

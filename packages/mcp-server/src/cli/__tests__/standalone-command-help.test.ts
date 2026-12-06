@@ -45,6 +45,10 @@ describe("#819 standalone per-command --help", () => {
     expect(standaloneCommandHelp("open", ["--help"], "npx deeppairing")).toMatch(/^npx deeppairing open/);
     expect(standaloneCommandHelp("init", ["--help"])).toBeUndefined();
     expect(standaloneCommandHelp("status", ["--help"])).toBeUndefined();
+    // Inherited object properties are not commands (Sol, #823).
+    for (const cmd of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(standaloneCommandHelp(cmd, ["--help"], "npx deeppairing"), cmd).toBeUndefined();
+    }
   });
 
   it("is dispatched before the standalone commands in init.ts", () => {
@@ -72,5 +76,7 @@ describe("#819 guide quick start", () => {
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(quick).toContain("--help");
+    // Runnable through cleanup: the stop line carries its required flag.
+    expect(quick).toContain("deeppairing stop --session-id <sessionId>");
   });
 });
