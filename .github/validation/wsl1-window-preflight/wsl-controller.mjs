@@ -171,6 +171,12 @@ try {
   if (action === "prepare") await prepare();
   else if (action === "seed-live") { await seed(load(), "live"); console.log('{"seeded":true}'); }
   else if (action === "proof") console.log(JSON.stringify(proof(load())));
+  else if (action === "exposure-digest") {
+    // Private subprocess response only; never publish this value as evidence.
+    const token = load().token;
+    assert(typeof token === "string" && /^[A-Za-z0-9_-]{32,256}$/.test(token));
+    console.log(JSON.stringify({digest: crypto.createHash("sha256").update(token).digest("hex"), length: token.length}));
+  }
 
   else if (action === "stop") { await stop(); console.log('{"stopped":true}'); }
   else throw new Error();
