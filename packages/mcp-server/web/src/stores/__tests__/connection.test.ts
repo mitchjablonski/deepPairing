@@ -986,6 +986,20 @@ describe("connection store — handleMessage dispatch", () => {
       expect(toasts[0]!.body).not.toMatch(/every 30 seconds/i);
     });
 
+    it("#681 rerun — a standalone review's toast names the agent, not Claude", async () => {
+      const { useToastStore } = await import("../toast");
+      useToastStore.getState().dismissAll();
+
+      useConnectionStore.getState().connect("review_abc");
+      useConnectionStore.setState({ activeSessions: [{ sessionId: "review_abc", live: false } as any] });
+      activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1" });
+      await flush();
+
+      const toasts = useToastStore.getState().toasts;
+      expect(toasts[0]!.title).toMatch(/the agent will see this the next time it reads feedback/i);
+      expect(`${toasts[0]!.title} ${toasts[0]!.body}`).not.toMatch(/claude|resum/i);
+    });
+
     it("debounces `feedback_received` bursts — 2 emits in quick succession = 1 toast", async () => {
       const { useToastStore } = await import("../toast");
       useToastStore.getState().dismissAll();

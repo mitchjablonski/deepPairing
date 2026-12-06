@@ -267,7 +267,14 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
       // #204 (UX M2) — confirm the submit with a liveness-branched toast (the ○
       // pip alone was too quiet). Same shared predicate (noAgentLive) as the
       // resume bridge, so the two surfaces can't drift.
-      if (noAgent) {
+      if (isStandalone) {
+        // #681 rerun — no Claude Code resume prompt in a standalone review.
+        pushToast({
+          kind: "info",
+          title: "Saved — the agent will see this the next time it reads feedback",
+          body: "Your request is stored in this review until the agent reads it.",
+        });
+      } else if (noAgent) {
         pushToast({
           kind: "info",
           title: "Saved — Claude will see this when the session resumes",
@@ -374,7 +381,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
               if (e.key === "Escape") { setOpen(false); }
             }}
             placeholder={activePreset?.placeholder ?? ""}
-            aria-label={recipient ? `Your request to the agent in ${recipient}` : "Your request to Claude"}
+            aria-label={recipient ? `Your request to the agent in ${recipient}` : isStandalone ? "Your request to the agent" : "Your request to Claude"}
             disabled={submitting}
             className="flex-1 min-w-0 px-2.5 py-1 bg-surface-secondary border border-border-default rounded text-xs text-text-primary placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-blue"
           />

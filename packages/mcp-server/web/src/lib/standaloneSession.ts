@@ -1,8 +1,9 @@
 import { useConnectionStore } from "../stores/connection";
+import { isStandaloneState } from "./standaloneState";
 
-export function isStandaloneSessionId(sessionId: string | null | undefined): boolean {
-  return typeof sessionId === "string" && sessionId.startsWith("review_");
-}
+export { isStandaloneState };
+
+export { isStandaloneSessionId } from "./standaloneState";
 
 /**
  * Returns true when the companion is currently viewing a standalone review
@@ -10,12 +11,5 @@ export function isStandaloneSessionId(sessionId: string | null | undefined): boo
  * `reviewState`, or a standalone `reviewEnded` receipt).
  */
 export function useIsStandaloneSession(): boolean {
-  return useConnectionStore((s) =>
-    Boolean(
-      s.sessionId &&
-        (isStandaloneSessionId(s.sessionId) ||
-          s.activeSessions.some((a) => a.sessionId === s.sessionId && a.reviewState !== undefined) ||
-          s.reviewEnded),
-    ),
-  );
+  return useConnectionStore(isStandaloneState);
 }
