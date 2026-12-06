@@ -31,5 +31,14 @@ exports.activate = function () {
     }
     fs.writeFileSync('/root/dp767-activation/proof.tmp', JSON.stringify(proof), { mode: 0o600 });
     fs.renameSync('/root/dp767-activation/proof.tmp', '/root/dp767-activation/proof.json');
+    if (!proof.activateResolved || !proof.productActive) return;
+    // Wait for the Windows renderer driver to install its lifecycle listeners.
+    const marker = '/root/dp767-activation/open-companion';
+    const deadline = Date.now() + 170000;
+    while (!fs.existsSync(marker)) {
+      if (Date.now() >= deadline) return;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    await vscode.commands.executeCommand('deeppairing.openCompanion');
   })().catch(() => {});
 };

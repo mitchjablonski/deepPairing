@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-umask 022
+umask 077
 product="${1:?}"
 files="${2:?}"
 expected="${3:?}"
-probe="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/workspace-probe" && pwd)"
+packet="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+probe="$packet/workspace-probe"
 phase() { printf '%s' "$1" > "$TMPDIR/package-phase"; }
 cd "$product"
 phase checkout
@@ -23,7 +24,7 @@ test -z "$(git -c core.filemode=false status --porcelain -- claude-plugin/server
 phase vsix
 ext="$product/packages/vscode-extension"
 staging="$(mktemp -d "$TMPDIR/dp-vsix.XXXXXXXX")"
-mkdir -p "$staging/node_modules/ws" "$files"
+mkdir -p "$staging/node_modules/ws" "$files/product"
 cp -R "$ext"/{dist,web-dist,resources} "$staging/"
 cp -R "$ext/node_modules/ws/." "$staging/node_modules/ws/"
 cp "$product/LICENSE" "$staging/LICENSE"
@@ -57,4 +58,17 @@ cp "$product/LICENSE" "$probe_staging/LICENSE"
 (cd "$probe_staging" && npm exec --yes --package=@vscode/vsce@4.1.0 -- \
   vsce package --allow-missing-repository --no-dependencies --out "$files/probe.vsix")
 printf '%s\n' "$expected" > "$files/product-sha"
-(cd "$files" && sha256sum product.vsix probe.vsix product-sha > checksums)
+# setup-node supplied this exact pinned Linux runtime; no WSL package install.
+test "$(uname -s)" = Linux
+test "$(node -p 'process.platform + ":" + process.arch')" = linux:x64
+node_source="$(realpath -- "$(command -v node)")"
+test "$node_source" = "$(realpath -- "${RUNNER_TOOL_CACHE:?}/node/22.13.0/x64/bin/node")"
+install -m 700 "$node_source" "$files/node"
+# Preserve the entire reviewed generated bundle, including ancillary assets.
+test -z "$(find claude-plugin/server -type l -print -quit)"
+cp -R claude-plugin/server/. "$files/product/"
+cp "$packet"/{wsl-controller.mjs,product-observer.cjs} "$files/"
+# Wire format: standard sha256sum, two spaces, relative path, LF. Include every
+# regular payload file, recursively and bytewise sorted; exclude only manifest.
+(cd "$files" && find . -type f ! -path ./checksums -printf '%P\0' |
+  LC_ALL=C sort -z | xargs -0 sha256sum > checksums)

@@ -1,9 +1,9 @@
-name: WSL1 hosted VSIX activation preflight
+name: WSL1 hosted Companion delivery proof
 
 on:
   push:
     branches:
-      - codex/767-wsl1-vsix-preflight
+      - codex/767-wsl1-companion-proof
 
 permissions:
   contents: read
@@ -53,7 +53,7 @@ jobs:
   runtime:
     needs: package
     runs-on: windows-2025
-    timeout-minutes: 22
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@v6
         with:
@@ -62,6 +62,23 @@ jobs:
         with:
           name: wsl1-vsix-packet
           path: ${{ runner.temp }}/vsix-packet
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Prepare isolated Windows renderer driver
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          if ((node --version) -cne 'v22.13.0') { throw 'Unexpected Windows Node version' }
+          $driver = Join-Path $env:RUNNER_TEMP "dp767-driver-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $driver | Out-Null
+          $env:npm_config_cache = Join-Path $driver 'npm-cache'
+          npm.cmd install --prefix $driver --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.56.1
+          if ($LASTEXITCODE -ne 0) { throw 'Windows renderer driver install failed' }
+          $manifest = Get-Content -Raw (Join-Path $driver 'node_modules/playwright-core/package.json') | ConvertFrom-Json
+          if ($manifest.version -cne '1.56.1') { throw 'Unexpected Playwright version' }
+          Copy-Item -LiteralPath '.github/validation/wsl1-window-preflight/render-companion.mjs' -Destination $driver
+          "DP767_RENDERER=$(Join-Path $driver 'render-companion.mjs')" >> $env:GITHUB_ENV
       - name: Qualify isolated WSL1 runtime
         shell: pwsh
         run: |
@@ -129,7 +146,7 @@ jobs:
           '@
             ($probe -replace "`r", '') | & wsl.exe --distribution $distro --exec /bin/sh -s
             if ($LASTEXITCODE -ne 0) { throw 'Linux runtime probe failed' }
-            & ./.github/validation/wsl1-window-preflight/window.ps1 -Root $root -Distro $distro -Packet (Join-Path $env:RUNNER_TEMP 'vsix-packet')
+            & ./.github/validation/wsl1-window-preflight/window.ps1 -Root $root -Distro $distro -Packet (Join-Path $env:RUNNER_TEMP 'vsix-packet') -Renderer $env:DP767_RENDERER
           } finally {
             if ($imported) {
               $ownedCode = Join-Path (Join-Path $root 'code') 'Code.exe'
@@ -144,8 +161,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wsl1-vsix-witness
+          name: wsl1-companion-witness
           path: |
             ${{ runner.temp }}/dp767-${{ github.run_id }}-${{ github.run_attempt }}/window-proof.json
             ${{ runner.temp }}/dp767-${{ github.run_id }}-${{ github.run_attempt }}/activation-proof.json
+            ${{ runner.temp }}/dp767-${{ github.run_id }}-${{ github.run_attempt }}/companion-proof.json
           if-no-files-found: ignore

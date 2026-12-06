@@ -1,4 +1,5 @@
-param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Distro, [Parameter(Mandatory)][string]$Packet)
+param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Distro,
+      [Parameter(Mandatory)][string]$Packet, [Parameter(Mandatory)][string]$Renderer)
 $ErrorActionPreference = 'Stop'
 # Every process launched here is bounded; the GUI is cleaned before caller unregisters WSL.
 function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Seconds = 90) {
@@ -18,6 +19,11 @@ $data = Join-Path $Root 'user-data'
 $extensions = Join-Path $Root 'extensions'
 $zip = Join-Path $Root 'code.zip'
 $gui = $null
+$fixture = $false
+function Invoke-Fixture([string]$Action, [int]$Seconds) {
+  Invoke-Bounded 'wsl.exe' @('--distribution', $Distro, '--exec',
+    '/root/dp767-activation/node', '/root/dp767-activation/wsl-controller.mjs', $Action, $linuxPath) $Seconds
+}
 try {
   Write-Host 'Preparing pinned Windows VS Code'
   Invoke-WebRequest 'https://update.code.visualstudio.com/1.148.0/win32-x64-archive/stable' -OutFile $zip -TimeoutSec 90
@@ -40,7 +46,6 @@ try {
   if ($commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid Windows VS Code commit' }
   if ((Get-Content (Join-Path $Packet 'product-sha') -Raw).Trim() -cne '3754ca060f7b5f06965d5efe6f572b85d44e119f') { throw 'Product SHA mismatch' }
   $checks = @(Get-Content (Join-Path $Packet 'checksums'))
-  if ($checks.Count -ne 3) { throw 'Unexpected packet checksum count' }
   foreach ($name in @('product.vsix', 'probe.vsix', 'product-sha')) {
     $hash = (Get-FileHash (Join-Path $Packet $name) -Algorithm SHA256).Hash.ToLowerInvariant()
     if (@($checks | Where-Object { $_ -ceq "$hash  $name" }).Count -ne 1) { throw 'Downloaded packet SHA256 mismatch' }
@@ -78,9 +83,10 @@ try {
 set -eu
 umask 077
 mkdir /root/dp767-activation
-cp 'PACKET'/product.vsix 'PACKET'/probe.vsix 'PACKET'/product-sha 'PACKET'/checksums /root/dp767-activation/
+cp -R 'PACKET'/product.vsix 'PACKET'/probe.vsix 'PACKET'/product-sha 'PACKET'/checksums 'PACKET'/node 'PACKET'/product 'PACKET'/wsl-controller.mjs 'PACKET'/product-observer.cjs /root/dp767-activation/
 cd /root/dp767-activation
 sha256sum --check --status checksums
+chmod 700 node
 test "$(cat product-sha)" = 3754ca060f7b5f06965d5efe6f572b85d44e119f
 server=
 for base in /root/.vscode-server/bin/COMMIT /root/.vscode-server/cli/servers/Stable-COMMIT/server; do
@@ -109,34 +115,54 @@ printf '%s' 'EXPECTED' > expected.json
     Start-Sleep -Milliseconds 500
   } while ([DateTime]::UtcNow -lt $end)
   if ($remaining.Count -ne 0) { throw 'Owned Code restart did not drain' }
-  $gui = Start-Process $exe -ArgumentList "$common --new-window --skip-welcome --skip-release-notes --extensionDevelopmentPath=`"$probe`" --folder-uri `"vscode-remote://wsl+$Distro$linuxPath`"" -PassThru -WindowStyle Hidden
-  $deadline = [DateTime]::UtcNow.AddSeconds(120)
-  $activated = $false
-  do {
-    Start-Sleep -Seconds 2
-    try {
-      $json = Invoke-Bounded 'wsl.exe' @('--distribution', $Distro, '--exec', '/bin/cat', '/root/dp767-activation/proof.json') 10
-      $activation = $json | ConvertFrom-Json
-      $json | Set-Content (Join-Path $Root 'activation-proof.json')
-      $activated = $activation.stage -ceq 'wsl1-vsix-activation' -and $activation.codeVersion -ceq '1.148.0'
-      foreach ($field in @('remoteWsl','desktopUi','workspaceExtension','linuxWorkspace','sentinelRead','productIdentity','productWorkspace','productInstalledPath','activateResolved','productActive')) {
-        $activated = $activated -and $activation.$field -eq $true
-      }
-      if (-not $activated) { throw 'Activation witness rejected' }
-    } catch { $activated = $false }
-  } until ($activated -or [DateTime]::UtcNow -ge $deadline)
+  $fixture = $true
+  $prepared = Invoke-Fixture 'prepare' 70 | ConvertFrom-Json
+  if ($prepared.prepared -ne $true -or $prepared.controlsPassed -ne $true) { throw 'Synthetic daemon fixture did not pass' }
+  Write-Host 'Prepared the owned Linux fixture and observed its positive controls'
+  $renderArgs = @($Renderer, $exe, $data, $extensions, $probe, $Distro, $linuxPath, $Root)
+  $quoted = @($renderArgs | ForEach-Object { '"' + $_ + '"' })
+  $rendererFailed = $false
+  try {
+    Invoke-Bounded 'node.exe' $quoted 400 | Out-Null
+  } catch {
+    $rendererFailed = $true
+  }
+  $companionFile = Join-Path $Root 'companion-proof.json'
+  if (Test-Path -LiteralPath $companionFile) {
+    $companion = Get-Content -LiteralPath $companionFile -Raw | ConvertFrom-Json
+    if ($companion.passed -ne $true -and $companion.failurePhase -cmatch '^[a-z-]+$') {
+      Write-Host "Companion renderer failed at stage $($companion.failurePhase)"
+    }
+  }
+  $json = Invoke-Bounded 'wsl.exe' @('--distribution', $Distro, '--exec', '/bin/cat', '/root/dp767-activation/proof.json') 10
+  $activation = $json | ConvertFrom-Json
+  $json | Set-Content (Join-Path $Root 'activation-proof.json')
+  $activated = $activation.stage -ceq 'wsl1-vsix-activation' -and $activation.codeVersion -ceq '1.148.0'
+  foreach ($field in @('remoteWsl','desktopUi','workspaceExtension','linuxWorkspace','sentinelRead','productIdentity','productWorkspace','productInstalledPath','activateResolved','productActive')) {
+    $activated = $activated -and $activation.$field -eq $true
+  }
   if (-not $activated) { throw 'WSL1 workspace-host product activation did not pass' }
   Write-Host 'WSL1 workspace host resolved exact product activate() and reports isActive'
+  if ($rendererFailed -or $companion.stage -cne 'wsl1-companion-read' -or $companion.passed -ne $true) {
+    throw 'WSL1 Companion renderer witness did not pass'
+  }
 } finally {
   Remove-Item Env:WSL1_WINDOW_ROOT -ErrorAction SilentlyContinue
   # Match the isolated executable path, including any detached Code children.
-  $owned = @(Get-CimInstance Win32_Process -Filter "Name = 'Code.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $codeRoot 'Code.exe') })
-  foreach ($process in $owned) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
-  $end = [DateTime]::UtcNow.AddSeconds(20)
-  do {
-    $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'Code.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $codeRoot 'Code.exe') })
-    if ($remaining.Count -eq 0) { break }
-    Start-Sleep -Milliseconds 500
-  } while ([DateTime]::UtcNow -lt $end)
-  if ($remaining.Count -ne 0) { throw 'Owned Code processes did not stop' }
+  try {
+    $owned = @(Get-CimInstance Win32_Process -Filter "Name = 'Code.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $codeRoot 'Code.exe') })
+    foreach ($process in $owned) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+    $end = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'Code.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $codeRoot 'Code.exe') })
+      if ($remaining.Count -eq 0) { break }
+      Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $end)
+    if ($remaining.Count -ne 0) { throw 'Owned Code processes did not stop' }
+  } finally {
+    if ($fixture) {
+      $stopped = Invoke-Fixture 'stop' 20 | ConvertFrom-Json
+      if ($stopped.stopped -ne $true) { throw 'Owned fixture did not stop' }
+    }
+  }
 }
