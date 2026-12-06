@@ -1,0 +1,71 @@
+name: Frozen benchmark scorer verification
+
+on:
+  push:
+    branches:
+      - codex/682-frozen-scorer
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: b23897ad59795d99bff2075e7452a6844a1a41a4
+          path: evidence
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Verify pinned inputs and score the six submitted revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/benchmarks/682/fixture.html"
+          scorer="$GITHUB_WORKSPACE/benchmarks/682/score.mjs"
+          packet="$GITHUB_WORKSPACE/evidence/benchmarks/682/evidence/3754ca06"
+          results="$RUNNER_TEMP/dp682-scores"
+          test "$(git -C evidence rev-parse HEAD)" = b23897ad59795d99bff2075e7452a6844a1a41a4
+          printf '%s  %s\n%s  %s\n' \
+            1092c801201351613dced69a89bb04eb0d5bc8a2010acae704a05a2d90b7bbed "$fixture" \
+            4dc284c68175afaf30de9ad22a44803886be5162dfbd7432277a94a44c6cb377 "$scorer" | sha256sum --check --strict
+          mkdir "$results"
+          trials=(t1-A t2-B t3-B t4-A t5-A t6-B)
+          (
+            cd "$packet"
+            expected=(manifest.json)
+            for id in "${trials[@]}"; do
+              expected+=("revisions/$id.html" "screenshots/$id-opening.png" "screenshots/$id-final.png")
+            done
+            test "$(wc -l < SHA256SUMS)" -eq 19
+            diff -u <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) \
+              <(cut -c 67- SHA256SUMS | LC_ALL=C sort)
+            for file in "${expected[@]}"; do test -f "$file" && test ! -L "$file"; done
+            sha256sum --check --strict SHA256SUMS
+          )
+          for id in "${trials[@]}"; do
+            timeout 15s node "$scorer" "$fixture" "$packet/revisions/$id.html" > "$results/$id.json"
+          done
+          node --input-type=module - "$results" "${trials[@]}" <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const [results, ...trials] = process.argv.slice(2);
+          for (const trial of trials) {
+            const result = JSON.parse(fs.readFileSync(path.join(results, trial + '.json'), 'utf8'));
+            console.log(JSON.stringify({trial, hit: result.targetHit, collateralCount: result.collateral.length}));
+            if (result.targetHit !== true || result.collateral.length !== 0) process.exitCode = 1;
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dp682-frozen-scorer-results
+          path: ${{ runner.temp }}/dp682-scores/*.json
+          if-no-files-found: error
