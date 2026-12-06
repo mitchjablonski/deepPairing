@@ -30,6 +30,7 @@ import readline from "node:readline";
 import { spawn } from "node:child_process";
 import { preferredPortFor, BASE_PORT, PORT_SPAN, resolveProjectRoot } from "../project-root.js";
 import { cliInvocation, mcpServerConfigFor, isInstalledPackage } from "../cli-invocation.js";
+import { standaloneCommandHelp, wantsHelp } from "./standalone-command-help.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { withSessionFlushLock } from "../store/session-records.js";
 import { errorMessage } from "@deeppairing/shared";
@@ -1596,6 +1597,10 @@ ${helpInvocations}
     console.error(`  ${red("✗")} sessions ${sub ?? ""} failed: ${errorMessage(err)}`);
     process.exit(1);
   });
+} else if (cmd && wantsHelp(args.slice(1)) && standaloneCommandHelp(cmd, args.slice(1)) !== undefined) {
+  // #819 — `present page --help` and friends print usage instead of failing
+  // with "Unknown option '--help'" (seen in the #682 trials).
+  console.log(standaloneCommandHelp(cmd, args.slice(1), cliInvocation()));
 } else if (cmd === "open" || cmd === "resume") {
   try {
     const { standaloneSession } = await import("./standalone-session.js");

@@ -214,6 +214,11 @@ describe("deeppairing guide (#681)", () => {
     const flags = new Set(guide.match(/--[a-z][a-z-]+/g));
     for (const flag of flags) {
       const name = flag.slice(2);
+      // #819 — --help is answered by init.ts before dispatch (standalone-command-help.ts).
+      if (name === "help") {
+        expect(initSource).toContain("wantsHelp(args.slice(1))");
+        continue;
+      }
       const parsed = standaloneSource.includes(`"${name}": {`) || standaloneSource.includes(` ${name}: {`);
       expect(parsed, `${flag} is parsed in standalone-session.ts`).toBe(true);
     }
