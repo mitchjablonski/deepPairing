@@ -28,6 +28,8 @@ describe("#819 standalone per-command --help", () => {
     const help = standaloneCommandHelp("present", ["--help"])!;
     expect(help).toContain("deeppairing present page");
     expect(help).toContain("deeppairing present options");
+    expect(help).toContain("[--request-id <uuid>]");
+    expect(help).toContain('[--title "Title"]');
   });
 
   it("only names flags the standalone parser accepts", () => {

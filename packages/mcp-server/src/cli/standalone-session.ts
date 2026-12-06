@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -10,6 +11,7 @@ import { MAX_DECISION_WAIT_MS } from "../mcp/tools/decision-feedback.js";
 import { createStandaloneSessionId, isStandaloneSessionForProject, isStandaloneSessionId } from "../standalone-session-id.js";
 import type { ToolResult } from "../mcp/tools/types.js";
 import { readBoundedPageFile } from "./page-file.js";
+import { inferPageTitle } from "../mcp/page-title.js";
 import {
   abortableSleep, retryAfterResume, serveStandaloneSession, stopStandaloneDaemon, StopTransportError,
   type RunningDaemon, type ServeExitStatus, type StopReceipt, type StopRequestOutcome,
@@ -19,8 +21,8 @@ import { readSessionDirectories } from "./session-selection.js";
 import { pageRevisionFeedbackIdsSchema } from "../store/page-revision-feedback.js";
 
 const SESSION_REQUEST_TIMEOUT_MS = 5_000;
-const PRESENT_OPTIONS_USAGE = "Usage: deeppairing present options --session-id ID --request-id UUID --file options.json";
-const PRESENT_PAGE_USAGE = "Usage: deeppairing present page --session-id ID --request-id UUID (--file page.html | --path page-inside-project.html) --title T [--summary S] [--concept C]";
+const PRESENT_OPTIONS_USAGE = "Usage: deeppairing present options --session-id ID [--request-id UUID] --file options.json";
+const PRESENT_PAGE_USAGE = "Usage: deeppairing present page --session-id ID [--request-id UUID] (--file page.html | --path page-inside-project.html) [--title T] [--summary S] [--concept C]";
 const PRESENT_USAGE = `${PRESENT_OPTIONS_USAGE}\n       ${PRESENT_PAGE_USAGE.replace(/^Usage: /, "")}`;
 const READ_DECISION_USAGE = "Usage: deeppairing read-decision --session-id ID --decision-id ID [--wait-ms MS]";
 const READ_PAGE_FEEDBACK_USAGE = "Usage: deeppairing read-page-feedback --session-id ID --artifact-id ID [--wait-ms MS]";
@@ -46,6 +48,26 @@ type PresentOptionsReceipt = { sessionId: string; requestId: string } & (
   | { artifactId: string; decisionId: string; companionUrl: string; replayed?: true; isError?: never }
   | { isError: true; code: string; reason?: string; message: string }
 );
+
+export interface StandalonePresentDeps {
+  connect?: (projectRoot: string, sessionId: string) => Promise<{
+    client: Pick<DaemonClient, "presentStandaloneOptions" | "presentStandalonePage">;
+    companionUrl: string;
+  }>;
+  requireSession?: (projectRoot: string, sessionId: string) => void;
+  generateRequestId?: () => string;
+}
+
+function resolvePresentRequestId(rawRequestId: string | undefined, generateRequestId: () => string = randomUUID): string {
+  const candidate = rawRequestId === undefined ? generateRequestId() : rawRequestId;
+  const parsed = requestIdSchema.safeParse(candidate);
+  if (!parsed.success) throw new Error(`--request-id must be a UUID. ${PRESENT_OPTIONS_RETRY}`);
+  return parsed.data;
+}
+
+function presentRetryHint(requestId: string, kind: "options" | "page"): string {
+  return `If retrying unchanged ${kind} input, pass --request-id ${requestId} to avoid creating a duplicate.`;
+}
 
 export function requireStandaloneSession(projectRoot: string, sessionId: string): void {
   if (!isStandaloneSessionId(sessionId)) throw new Error("Use a standalone session ID returned by deeppairing open.");
@@ -391,18 +413,21 @@ function confirmsRevisionFeedback(details: Record<string, unknown>, requested: s
     JSON.stringify(settled.sort()) === JSON.stringify([...requested].sort());
 }
 
-export async function standalonePresent(projectRoot: string, args: string[]): Promise<PresentOptionsReceipt | PresentPageReceipt> {
-  if (args[0] === "page") return standalonePresentPage(projectRoot, args.slice(1));
+export async function standalonePresent(
+  projectRoot: string,
+  args: string[],
+  deps: StandalonePresentDeps = {},
+): Promise<PresentOptionsReceipt | PresentPageReceipt> {
+  if (args[0] === "page") return standalonePresentPage(projectRoot, args.slice(1), deps);
   if (args[0] !== "options") throw new Error(PRESENT_USAGE);
   const { values } = parseArgs({
     args: args.slice(1),
     options: { "session-id": { type: "string" }, "request-id": { type: "string" }, file: { type: "string" } },
   });
   const { "session-id": sessionId, "request-id": rawRequestId, file } = values;
-  if (!sessionId || !rawRequestId || !file) throw new Error(PRESENT_OPTIONS_USAGE);
-  requireStandaloneSession(projectRoot, sessionId);
-  const requestId = requestIdSchema.safeParse(rawRequestId);
-  if (!requestId.success) throw new Error(`--request-id must be a UUID. ${PRESENT_OPTIONS_RETRY}`);
+  if (!sessionId || !file) throw new Error(PRESENT_OPTIONS_USAGE);
+  (deps.requireSession ?? requireStandaloneSession)(projectRoot, sessionId);
+  const requestId = resolvePresentRequestId(rawRequestId, deps.generateRequestId);
 
   const json = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
   let input: unknown;
@@ -413,14 +438,14 @@ export async function standalonePresent(projectRoot: string, args: string[]): Pr
   }
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("The options file must contain a JSON object.");
 
-  const { client, companionUrl } = await connectStandaloneSession(projectRoot, sessionId);
+  const { client, companionUrl } = await (deps.connect ?? connectStandaloneSession)(projectRoot, sessionId);
   let result;
   try {
-    result = await client.presentStandaloneOptions(projectRoot, requestId.data, input as Record<string, unknown>, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+    result = await client.presentStandaloneOptions(projectRoot, requestId, input as Record<string, unknown>, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
   } catch (err) {
-    throw new Error(`${errorMessage(err)} If retrying, use the same --request-id and options input.`);
+    throw new Error(`${errorMessage(err)} ${presentRetryHint(requestId, "options")}`);
   }
-  const receipt = { sessionId, requestId: requestId.data };
+  const receipt = { sessionId, requestId };
   if (result.isError) {
     const { code: structuredCode, reason } = result.structuredContent ?? {};
     const metaCode = result._meta?.code;
@@ -435,7 +460,9 @@ export async function standalonePresent(projectRoot: string, args: string[]): Pr
     };
   }
   const { artifactId, decisionId, replayed } = result.structuredContent ?? {};
-  if (typeof artifactId !== "string" || typeof decisionId !== "string") throw new Error("The daemon did not confirm the options presentation. If retrying, use the same --request-id and options input.");
+  if (typeof artifactId !== "string" || typeof decisionId !== "string") {
+    throw new Error(`The daemon did not confirm the options presentation. ${presentRetryHint(requestId, "options")}`);
+  }
   return { ...receipt, artifactId, decisionId, companionUrl, ...(replayed === true ? { replayed: true as const } : {}) };
 }
 
@@ -467,7 +494,11 @@ function projectRelativePath(projectRoot: string, requested: string): string {
  * the daemon reads it through presentPage's own contained reader, and the page
  * is file-backed, so later saves record new versions while it is under review.
  */
-async function standalonePresentPage(projectRoot: string, args: string[]): Promise<PresentPageReceipt> {
+async function standalonePresentPage(
+  projectRoot: string,
+  args: string[],
+  deps: StandalonePresentDeps = {},
+): Promise<PresentPageReceipt> {
   const { values } = parseArgs({
     args,
     options: {
@@ -477,15 +508,18 @@ async function standalonePresentPage(projectRoot: string, args: string[]): Promi
     },
   });
   const { "session-id": sessionId, "request-id": rawRequestId, file, path: pagePath, title, summary, concept } = values;
-  if (!sessionId || !rawRequestId || !title?.trim() || (file === undefined) === (pagePath === undefined)) {
+  if (!sessionId || (file === undefined) === (pagePath === undefined)) {
     throw new Error(PRESENT_PAGE_USAGE);
   }
-  requireStandaloneSession(projectRoot, sessionId);
-  const requestId = requestIdSchema.safeParse(rawRequestId);
-  if (!requestId.success) throw new Error(`--request-id must be a UUID. ${PRESENT_OPTIONS_RETRY}`);
+  if (title !== undefined && !title.trim()) {
+    throw new Error("--title must not be empty.");
+  }
+  (deps.requireSession ?? requireStandaloneSession)(projectRoot, sessionId);
+  const requestId = resolvePresentRequestId(rawRequestId, deps.generateRequestId);
 
-  const receipt = { sessionId, requestId: requestId.data };
-  const meta = { title, ...(summary !== undefined ? { summary } : {}), ...(concept !== undefined ? { concept } : {}) };
+  const receipt = { sessionId, requestId };
+  const optionalMeta = { ...(summary !== undefined ? { summary } : {}), ...(concept !== undefined ? { concept } : {}) };
+  let resolvedTitle = title;
   let page: { htmlBase64: string } | { path: string };
   if (file !== undefined) {
     const read = readBoundedPageFile(file, PAGE_HTML_MAX_BYTES);
@@ -495,21 +529,29 @@ async function standalonePresentPage(projectRoot: string, args: string[]): Promi
         message: `The page file is at least ${read.size} bytes, over the ${PAGE_HTML_MAX_BYTES}-byte page cap. Trim it, and use a new request ID for the changed input.`,
       };
     }
-    if (!read.bytes.toString("utf8").trim()) throw new Error("The page file is empty.");
+    const htmlText = read.bytes.toString("utf8");
+    if (!htmlText.trim()) throw new Error("The page file is empty.");
+    if (resolvedTitle === undefined) {
+      resolvedTitle = inferPageTitle(htmlText, file);
+      if (!resolvedTitle) throw new Error("Could not infer a page title; pass --title.");
+    }
     page = { htmlBase64: read.bytes.toString("base64") };
   } else {
+    // Keep inferred --title out of the --path payload so the daemon's
+    // receipt lookup replays without reading disk and before readPageSource.
     page = { path: projectRelativePath(projectRoot, pagePath ?? "") };
   }
 
-  const { client, companionUrl } = await connectStandaloneSession(projectRoot, sessionId);
+  const meta = { ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}), ...optionalMeta };
+  const { client, companionUrl } = await (deps.connect ?? connectStandaloneSession)(projectRoot, sessionId);
   let result;
   try {
-    result = await client.presentStandalonePage(projectRoot, requestId.data, { ...meta, ...page }, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+    result = await client.presentStandalonePage(projectRoot, requestId, { ...meta, ...page }, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
   } catch (err) {
     if (err instanceof Error && "status" in err && err.status === 413) {
       return { ...receipt, isError: true, code: ERROR_CODES.body_too_large, message: errorMessage(err).replace(/^\[deepPairing\] /, "") };
     }
-    throw new Error(`${errorMessage(err)} If retrying, use the same --request-id and page input.`);
+    throw new Error(`${errorMessage(err)} ${presentRetryHint(requestId, "page")}`);
   }
   return pageReceiptFromResult(receipt, companionUrl, result);
 }
@@ -537,7 +579,9 @@ export function pageReceiptFromResult(
     };
   }
   const { artifactId, sourcePath, replayed, status, currentArtifactId, currentVersion, currentStatus, warnings } = result.structuredContent ?? {};
-  if (typeof artifactId !== "string") throw new Error("The daemon did not confirm the page presentation. If retrying, use the same --request-id and page input.");
+  if (typeof artifactId !== "string") {
+    throw new Error(`The daemon did not confirm the page presentation. ${presentRetryHint(receipt.requestId, "page")}`);
+  }
   const moved = typeof currentArtifactId === "string" && typeof currentVersion === "number";
   return {
     ...receipt, artifactId, companionUrl,

@@ -390,3 +390,32 @@ describe("present_page — non-blocking authoring lint (#714 gap 6)", () => {
   });
 });
 
+describe("present_page — optional title inference (#819 sts-ex75)", () => {
+  it("infers missing title from <title>, then <h1>, then path filename", async () => {
+    const resTitle = await callTool("present_page", { html: "<title>From HTML Title</title><h1>From H1</h1>" });
+    expect(resTitle.isError).toBeFalsy();
+    expect(pages()[0]!.title).toBe("From HTML Title");
+
+    const resH1 = await callTool("present_page", { html: "<h1>Heading &amp; Trade-offs</h1><p>Details</p>" });
+    expect(resH1.isError).toBeFalsy();
+    expect(pages()[1]!.title).toBe("Heading & Trade-offs");
+
+    fs.writeFileSync(path.join(root, "docs", "file-fallback.html"), "<p>Body only</p>");
+    const resFile = await callTool("present_page", { path: "docs/file-fallback.html" });
+    expect(resFile.isError).toBeFalsy();
+    expect(pages()[2]!.title).toBe("file-fallback.html");
+  });
+
+  it("refuses blank explicit title and un-inferrable inline html with no title", async () => {
+    const blank = await callTool("present_page", { title: "   ", html: "<title>Ignored</title><p>Body</p>" });
+    expect(blank.isError).toBe(true);
+    expect(blank.text).toContain("INPUT_VALIDATION_FAILED");
+
+    const missing = await callTool("present_page", { html: "<p>Body only with no title or heading</p>" });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("INPUT_VALIDATION_FAILED");
+    expect(pages()).toHaveLength(0);
+  });
+});
+
+
