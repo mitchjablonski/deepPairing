@@ -269,6 +269,19 @@ describe("walkMeThroughLabel — P2 fix 4 (honest, per-grain label)", () => {
 });
 
 describe("WalkMeThroughButton", () => {
+  it("#816 — hides scoped requests in standalone and guards a stale click after switching", () => {
+    const { rerender } = render(<WalkMeThroughButton target={{ kind: "file", filePath: "a.ts" }} />);
+    const button = screen.getByTestId("walk-me-through-file");
+    act(() => {
+      useConnectionStore.setState({ sessionId: "review_switched" });
+      button.click();
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("walk-me-through-file")).not.toBeInTheDocument();
+    rerender(<WalkMeThroughButton target={{ kind: "hunk", filePath: "a.ts", lineStart: 1, lineEnd: 2, side: "new" }} />);
+    expect(screen.queryByTestId("walk-me-through-hunk")).not.toBeInTheDocument();
+  });
+
   it("POSTs a well-formed scoped explain request — prose AND data — on click", async () => {
     render(<WalkMeThroughButton target={{ kind: "file", filePath: "auth/middleware.ts", artifactId: "cs_1" }} />);
     await userEvent.click(screen.getByTestId("walk-me-through-file"));

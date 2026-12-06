@@ -14,6 +14,7 @@ import { useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
 import { LANE_MARKS, NOTHING_GLYPH } from "../../lib/laneMarks";
 import { pushStaleDaemonToast, STALE_DAEMON_TOAST_TITLE } from "../../lib/daemon-restart";
+import { OPEN_REQUEST_COMPOSER_EVENT } from "../RequestComposerBanner";
 
 /**
  * #430 PR 5 (docs/design/attention-hierarchy.md §5, §8 PR 5).
@@ -46,7 +47,7 @@ const stubFetch = () => vi.stubGlobal("fetch", vi.fn().mockImplementation(() =>
 const setConn = (over: Record<string, unknown> = {}) =>
   useConnectionStore.setState({
     connected: true, hydrated: true, sessionId: "s1", activeSessions: [{ sessionId: "s1", live: true, artifactCount: 1 }],
-    staleDaemon: false, snapshotUnavailable: false, sessionConflict: false, agentActivityAt: null, agentActiveSince: null,
+    staleDaemon: false, snapshotUnavailable: false, sessionConflict: false, reviewEnded: null, agentActivityAt: null, agentActiveSince: null,
     ...over,
   } as any);
 
@@ -77,6 +78,23 @@ describe("#430 PR 5 — requests: row (OFF) vs header Request + bar (ON)", () =>
       requests: [request("r1", "explain auth", "a_served"), request("r2", "plan the limiter")],
     } as any);
   };
+
+  it.each([false, true])("#816 — standalone withholds header and shortcut request actions (bar ON=%s)", (nextUpBar) => {
+    seed();
+    setConn({ sessionId: "review_816", activeSessions: [{ sessionId: "review_816", reviewState: "open", live: false }] });
+    usePreferencesStore.setState({ nextUpBar });
+    const submit = vi.spyOn(useArtifactStore.getState(), "submitRequest");
+    render(<App />);
+    expect(screen.queryByTestId("header-request")).not.toBeInTheDocument();
+    act(() => window.dispatchEvent(new CustomEvent(OPEN_REQUEST_COMPOSER_EVENT)));
+    expect(screen.queryByTestId("request-composer-trigger")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("request-composer")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("request-resume-prompt")).not.toBeInTheDocument();
+    if (nextUpBar) expandBar();
+    expect(screen.getByTitle(/Stored request only/)).toBeInTheDocument();
+    expect(screen.queryByText("Waiting on Claude")).not.toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
 
   it("OFF: the composer row renders with its pips; the header Request button is there too (#668 item 4)", () => {
     seed();

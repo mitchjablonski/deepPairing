@@ -9,7 +9,7 @@ import { useDraft, clearDraftIfUnchanged } from "../hooks/useDraft";
 import { useConnectionGraceStore } from "../lib/connectionGrace";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
-import { useIsStandaloneSession } from "../lib/standaloneSession";
+import { isStandaloneState, useIsStandaloneSession } from "../lib/standaloneSession";
 
 /**
  * G1 (#198b) — the REQUEST COMPOSER. A quiet banner-row affordance that lets the
@@ -68,6 +68,7 @@ function buildResumePrompt(n: number): string {
  * pips move to the Waiting lane") with exactly the same rules and actions.
  */
 export function useRequestResumeBridge() {
+  const isStandalone = useIsStandaloneSession();
   const requests = useArtifactStore((s) => s.requests);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   // #204 (UX3) — recency, so a live-but-idle session can still surface the bridge.
@@ -82,8 +83,9 @@ export function useRequestResumeBridge() {
   // #204 (UX3) — the resume bridge appears when there ARE pending requests and no
   // live, actively-polling agent will pick them up soon: either no agent is live,
   // OR a live agent has gone idle. It stays hidden while an agent polls (no nag).
-  const showResumeBridge = pending.length > 0 && (noAgent || idleRegistered);
+  const showResumeBridge = !isStandalone && pending.length > 0 && (noAgent || idleRegistered);
   const copyResume = async () => {
+    if (isStandaloneState(useConnectionStore.getState())) return;
     const writeText = navigator.clipboard?.writeText?.bind(navigator.clipboard);
     if (!writeText) return;
     // Read the CURRENT pending count (not the render-time closure) so a copy from
@@ -102,6 +104,7 @@ export function useRequestResumeBridge() {
 
 /** The served/unserved pips: a served pip jumps to the fulfilling artifact. */
 export function RequestPips() {
+  const isStandalone = useIsStandaloneSession();
   const requests = useArtifactStore((s) => s.requests);
   const selectArtifact = useArtifactStore((s) => s.openArtifact);
   if (requests.length === 0) return null;
@@ -120,7 +123,11 @@ export function RequestPips() {
                 ? "bg-accent-green-dim text-accent-green hover:brightness-110"
                 : "bg-accent-amber-dim text-accent-amber"
             }`}
-            title={served ? `Served — click to jump to the artifact. "${r.text}"` : `Waiting on Claude. "${r.text}"`}
+            title={served
+              ? `Served — click to jump to the artifact. "${r.text}"`
+              : isStandalone
+                ? `Stored request only. Use the artifact’s feedback controls to reach the agent. "${r.text}"`
+                : `Waiting on Claude. "${r.text}"`}
           >
             {served ? "✓" : "○"} {r.intent}
           </button>
@@ -171,7 +178,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
   const connected = useConnectionStore((s) => s.connected);
   const pushToast = useToastStore((s) => s.push);
   const isStandalone = useIsStandaloneSession();
-  const askLabel = isStandalone ? "Ask the agent for something" : "Ask Claude for something";
+  const askLabel = "Ask Claude for something";
   const bridge = useRequestResumeBridge();
   const { noAgent, copyResume } = bridge;
 
@@ -215,6 +222,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
   // trigger) keeps a saved or in-progress draft and its intent; only an
   // explicit preset pick (pickPreset) replaces the text.
   const openKeepingDraft = () => {
+    if (isStandaloneState(useConnectionStore.getState())) return;
     if (!textRef.current.trim()) {
       setIntent(PRESETS[0]!.intent);
       setText(PRESETS[0]!.template);
@@ -222,6 +230,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
     setOpen(true);
   };
   const pickPreset = (p: (typeof PRESETS)[number]) => {
+    if (isStandaloneState(useConnectionStore.getState())) return;
     setIntent(p.intent);
     setText(p.template);
     setOpen(true);
@@ -232,6 +241,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
   const activePreset = PRESETS.find((p) => p.intent === intent);
 
   const send = async () => {
+    if (isStandaloneState(useConnectionStore.getState())) return;
     if (offline) return; // #477 — refused offline (the control is disabled too)
     // Sol (#671) — refuse at invocation (Enter and button alike) while there is
     // no bound recipient; the draft stays put until you pick an agent's tab.
@@ -267,15 +277,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
       // #204 (UX M2) — confirm the submit with a liveness-branched toast (the ○
       // pip alone was too quiet). Same shared predicate (noAgentLive) as the
       // resume bridge, so the two surfaces can't drift.
-      if (isStandalone) {
-        // #816 — standalone reads don't consume general requests: the record
-        // is kept, but don't promise delivery or offer a Claude Code resume.
-        pushToast({
-          kind: "info",
-          title: "Saved — but a standalone agent doesn't read requests",
-          body: "Comment on the page, or use Respond → Request changes, so the agent sees it.",
-        });
-      } else if (noAgent) {
+      if (noAgent) {
         pushToast({
           kind: "info",
           title: "Saved — Claude will see this when the session resumes",
@@ -295,6 +297,11 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
       setSubmitting(false);
     }
   };
+
+  // Standalone CLI reads artifact feedback, not the MCP human-request queue.
+  // Keep historical requests visible without exposing new submissions or
+  // discarding the per-session draft when switching back to Claude Code.
+  if (isStandalone) return compact ? null : <RequestPips />;
 
   // #430 PR 5 — bar ON and not composing: no standing row at all.
   if (compact && !open) return null;
@@ -382,7 +389,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
               if (e.key === "Escape") { setOpen(false); }
             }}
             placeholder={activePreset?.placeholder ?? ""}
-            aria-label={recipient ? `Your request to the agent in ${recipient}` : isStandalone ? "Your request to the agent" : "Your request to Claude"}
+            aria-label={recipient ? `Your request to the agent in ${recipient}` : "Your request to Claude"}
             disabled={submitting}
             className="flex-1 min-w-0 px-2.5 py-1 bg-surface-secondary border border-border-default rounded text-xs text-text-primary placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-blue"
           />

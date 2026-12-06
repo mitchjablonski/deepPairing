@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Request } from "@deeppairing/shared";
-import { RequestComposerBanner } from "../RequestComposerBanner";
+import { RequestComposerBanner, RequestPips, RequestResumeButton, useRequestResumeBridge, OPEN_REQUEST_COMPOSER_EVENT } from "../RequestComposerBanner";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useToastStore } from "../../stores/toast";
@@ -28,7 +28,7 @@ async function openComposer(): Promise<void> {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  useConnectionStore.setState({ connected: true, sessionId: null, activeSessions: [{ sessionId: "s1", live: true }], agentActivityAt: null } as any);
+  useConnectionStore.setState({ connected: true, sessionId: null, reviewEnded: null, activeSessions: [{ sessionId: "s1", live: true }], agentActivityAt: null } as any);
   useToastStore.setState({ toasts: [] } as any);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
     new Response(JSON.stringify({ request: { id: "req_srv", text: "the auth", intent: "explain", createdAt: new Date().toISOString() } }), {
@@ -121,22 +121,65 @@ describe("RequestComposerBanner (#198b / #204)", () => {
     });
   });
 
-  it("#681 rerun / #816 — a standalone review doesn't promise request delivery or offer a Claude Code resume prompt", async () => {
+  it.each([false, true])("#816 — standalone keeps history but no new request actions (compact=%s)", async (compact) => {
     useConnectionStore.setState({ connected: true, sessionId: "review_abc", activeSessions: [] } as any);
+    const openArtifact = vi.fn();
+    useArtifactStore.setState({ openArtifact });
+    seedRequests([
+      { id: "old", text: "explain auth", intent: "explain", createdAt: "2026-08-01T00:00:00.000Z" },
+      { id: "served", text: "plan cache", intent: "plan", createdAt: "2026-08-01T00:00:00.000Z", servedByArtifactId: "art_x" },
+    ]);
+    function BarHistory() {
+      const bridge = useRequestResumeBridge();
+      return <><RequestPips /><RequestResumeButton bridge={bridge} /></>;
+    }
+    render(<><RequestComposerBanner compact={compact} />{compact && <BarHistory />}</>);
+    act(() => window.dispatchEvent(new CustomEvent(OPEN_REQUEST_COMPOSER_EVENT)));
+    expect(screen.queryByTestId("request-composer-trigger")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Send request|Explain how|Status\?/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("request-resume-prompt")).not.toBeInTheDocument();
+    expect(screen.getByTitle(/Stored request only/)).toHaveAttribute("title", expect.stringContaining("feedback controls to reach the agent"));
+    await userEvent.click(screen.getByTitle(/Served — click/));
+    expect(openArtifact).toHaveBeenCalledWith("art_x");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("#816 — a captured resume callback does not copy MCP instructions after switching to standalone", async () => {
+    const writeText = vi.fn();
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const { result } = renderHook(() => useRequestResumeBridge());
+    const copy = result.current.copyResume;
+    act(() => useConnectionStore.setState({ sessionId: "review_switched" }));
+    try {
+      await copy();
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("#816 — switching back preserves the Claude draft while a stale send cannot submit", async () => {
+    useConnectionStore.setState({ sessionId: "s1" });
     render(<RequestComposerBanner />);
     await openComposer();
-    const input = await screen.findByLabelText(/^Your request to the agent$/i);
+    const input = screen.getByLabelText(/Your request to Claude/);
     await userEvent.clear(input);
-    await userEvent.type(input, "the router");
-    await userEvent.click(screen.getByRole("button", { name: /Send request/i }));
-    await waitFor(() => {
-      const saved = useToastStore.getState().toasts.find((t) => /Saved/i.test(t.title));
-      expect(saved).toBeDefined();
-      expect(saved!.title).toMatch(/standalone agent doesn't read requests/i);
-      expect(saved!.title).not.toMatch(/will see this/i);
-      expect(`${saved!.title} ${saved!.body ?? ""}`).not.toMatch(/claude/i);
-      expect(saved!.action).toBeUndefined();
+    await userEvent.type(input, "keep this draft");
+    const send = screen.getByRole("button", { name: /Send request/ });
+    // Update the store before React commits its subscribed render: the current
+    // handler must consult the new binding instead of its old render closure.
+    act(() => {
+      useConnectionStore.setState({ sessionId: "review_switched" });
+      send.click();
+      window.dispatchEvent(new CustomEvent(OPEN_REQUEST_COMPOSER_EVENT));
     });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    act(() => useConnectionStore.setState({ sessionId: "s1" }));
+    expect(screen.getByLabelText(/Your request to Claude/)).toHaveValue("keep this draft");
   });
 
   it("shows a served vs unserved pip, and a served pip is clickable to jump to the artifact", async () => {
