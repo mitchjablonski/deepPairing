@@ -84,6 +84,18 @@ You are pairing with a human who reviews your proposals in a browser companion.
 You present a decision or a page, the human decides there, you read the result
 and carry on.
 
+QUICK START (a page review; the numbered steps below have the details)
+  1. deeppairing open
+       -> save the sessionId; give the human the companionUrl
+  2. deeppairing serve --session-id <sessionId>
+       only if your harness kills leftover processes: run it in the background (1a)
+  3. deeppairing present page --session-id <sessionId> --request-id <uuid> --file page.html --title "Title"
+       -> keep the artifactId (request ids: step 7)
+  4. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
+       repeat while waitStatus is "timed_out"; act on the verdict and comments (4)
+  5. deeppairing revise-page ... for a new version (5); deeppairing stop when done
+  Every command accepts --help for its flags.
+
 OUTPUT
   On success, and on a refusal, a command prints one JSON object on stdout.
   A refusal also has "isError": true and exits 1. A usage, connection or
