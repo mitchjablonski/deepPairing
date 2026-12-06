@@ -121,7 +121,7 @@ describe("RequestComposerBanner (#198b / #204)", () => {
     });
   });
 
-  it("#681 rerun — a standalone review names the agent and offers no Claude Code resume prompt", async () => {
+  it("#681 rerun / #816 — a standalone review doesn't promise request delivery or offer a Claude Code resume prompt", async () => {
     useConnectionStore.setState({ connected: true, sessionId: "review_abc", activeSessions: [] } as any);
     render(<RequestComposerBanner />);
     await openComposer();
@@ -132,7 +132,8 @@ describe("RequestComposerBanner (#198b / #204)", () => {
     await waitFor(() => {
       const saved = useToastStore.getState().toasts.find((t) => /Saved/i.test(t.title));
       expect(saved).toBeDefined();
-      expect(saved!.title).toMatch(/the agent will see this the next time it reads feedback/i);
+      expect(saved!.title).toMatch(/standalone agent doesn't read requests/i);
+      expect(saved!.title).not.toMatch(/will see this/i);
       expect(`${saved!.title} ${saved!.body ?? ""}`).not.toMatch(/claude/i);
       expect(saved!.action).toBeUndefined();
     });

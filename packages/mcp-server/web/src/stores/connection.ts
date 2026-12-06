@@ -828,16 +828,23 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
             // #681 rerun — a standalone review's agent is any CLI agent that
             // reads feedback on its own schedule, not Claude polling.
             const standalone = isStandaloneState(get());
+            // #817 — standalone reads are artifact-scoped: a session-level
+            // message is saved but never delivered, so don't promise it.
+            const undeliverable = standalone && (data as { artifactId?: string }).artifactId === "__session__";
             import("./toast").then(({ useToastStore }) => {
               if (!isCurrent(messageConnection, messageSession)) return;
               useToastStore.getState().push({
                 kind: "info",
-                title: standalone
+                title: undeliverable
+                  ? "Saved — but a standalone agent doesn't read session messages"
+                  : standalone
                   ? "✓ Saved — the agent will see this the next time it reads feedback"
                   : agentLive
                     ? "✓ Sent — Claude will see this on its next check"
                     : "✓ Saved — Claude will see this when the session resumes",
-                body: standalone
+                body: undeliverable
+                  ? "Comment on the page, or use Respond → Request changes, so the agent sees it."
+                  : standalone
                   ? "Your comment is stored in this review until the agent reads it."
                   : agentLive
                     ? "Claude checks in about every 30 seconds while working."

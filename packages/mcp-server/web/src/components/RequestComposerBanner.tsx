@@ -268,11 +268,12 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
       // pip alone was too quiet). Same shared predicate (noAgentLive) as the
       // resume bridge, so the two surfaces can't drift.
       if (isStandalone) {
-        // #681 rerun — no Claude Code resume prompt in a standalone review.
+        // #816 — standalone reads don't consume general requests: the record
+        // is kept, but don't promise delivery or offer a Claude Code resume.
         pushToast({
           kind: "info",
-          title: "Saved — the agent will see this the next time it reads feedback",
-          body: "Your request is stored in this review until the agent reads it.",
+          title: "Saved — but a standalone agent doesn't read requests",
+          body: "Comment on the page, or use Respond → Request changes, so the agent sees it.",
         });
       } else if (noAgent) {
         pushToast({

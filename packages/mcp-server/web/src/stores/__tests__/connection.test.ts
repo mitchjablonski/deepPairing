@@ -1000,6 +1000,21 @@ describe("connection store — handleMessage dispatch", () => {
       expect(`${toasts[0]!.title} ${toasts[0]!.body}`).not.toMatch(/claude|resum/i);
     });
 
+    it("#817 — a standalone session-level message is not promised to the agent", async () => {
+      const { useToastStore } = await import("../toast");
+      useToastStore.getState().dismissAll();
+
+      useConnectionStore.getState().connect("review_abc");
+      useConnectionStore.setState({ activeSessions: [{ sessionId: "review_abc", live: false } as any] });
+      activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1", artifactId: "__session__", intent: "comment" });
+      await flush();
+
+      const toasts = useToastStore.getState().toasts;
+      expect(toasts[0]!.title).toMatch(/standalone agent doesn't read session messages/i);
+      expect(toasts[0]!.title).not.toMatch(/will see this/i);
+      expect(`${toasts[0]!.title} ${toasts[0]!.body}`).not.toMatch(/claude/i);
+    });
+
     it("debounces `feedback_received` bursts — 2 emits in quick succession = 1 toast", async () => {
       const { useToastStore } = await import("../toast");
       useToastStore.getState().dismissAll();
