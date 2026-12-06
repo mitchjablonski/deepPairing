@@ -1199,7 +1199,8 @@ const EXAMPLE_PAGE = `{
 }`;
 
 export const PresentPageInputSchema = z.object({
-  title: z.string().min(1).describe("The page's title (e.g. 'Session cache: three invalidation strategies')"),
+  title: z.string().min(1).optional()
+    .describe("The page's title (optional: inferred from <title>, first <h1>, or filename when omitted)"),
   summary: z.string().optional()
     .describe("One or two sentences TO your pair: what the page shows and what you want from them. Rendered above the page."),
   html: z.string().min(1).optional()
@@ -1211,7 +1212,7 @@ export const PresentPageInputSchema = z.object({
 });
 
 export type PresentPageInput = {
-  title: string;
+  title?: string;
   summary?: string;
   html?: string;
   path?: string;
@@ -1266,7 +1267,7 @@ export function validatePresentPageInput(args: Record<string, unknown> | null | 
   }
   const concept = typeof d.concept === "string" ? { name: d.concept.trim() } : d.concept;
   return admit("present_page", {
-    title: d.title,
+    ...(d.title !== undefined ? { title: d.title } : {}),
     ...(d.summary !== undefined && d.summary.trim() ? { summary: d.summary } : {}),
     ...(d.html !== undefined ? { html: d.html } : {}),
     ...(d.path !== undefined ? { path: d.path } : {}),

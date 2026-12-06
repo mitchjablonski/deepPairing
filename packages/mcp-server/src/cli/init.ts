@@ -1474,12 +1474,13 @@ ${helpInvocations}
                                            Prints the resume JSON (plus "serving": true), then a final JSON line.
     dp stop [--session-id ID]              Shut this project's daemon down cleanly when the review is done; prints JSON.
                                            Safe to repeat. Leaves the daemon running while Claude Code sessions use it.
-    dp present options --session-id ID --request-id UUID --file options.json
-                                           Present options from a JSON object. Reuse the request ID for unchanged input.
-                                           Use a new UUID if you change the input.
-    dp present page --session-id ID --request-id UUID (--file page.html | --path page.html) --title T
+    dp present options --session-id ID [--request-id UUID] --file options.json
+                                           Present options from a JSON object (UUID auto-generated when omitted).
+                                           Reuse the same request ID to retry unchanged input safely; a new call creates a new card.
+    dp present page --session-id ID [--request-id UUID] (--file page.html | --path page.html) [--title T]
                     [--summary S] [--concept C]
-                                           Present an HTML page for review. --file sends any file inline (not watched);
+                                           Present an HTML page for review. --title defaults to <title>, first <h1>,
+                                           or the filename. --file sends any file inline (not watched);
                                            --path names a file inside the project (resolved from the current directory,
                                            sent project-relative), watched while under review: each save records a new
                                            version. Same request-ID rules as options.

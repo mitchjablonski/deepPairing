@@ -1535,3 +1535,48 @@ describe("standalone present page and revise-page lint warnings (#714 gap 6)", (
     }
   });
 });
+
+describe("standalone present page — inferred title on watched path (#819 sts-ex75)", () => {
+  it("infers title from validated contained bytes, keeps containment refusals, and replays after title edit or source deletion", async () => {
+    const f = fixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const store = daemon.sessions.get(f.sessionId)!;
+
+      // Containment still refuses paths outside root / into .deeppairing when title is omitted.
+      fs.writeFileSync(path.join(f.root, ".deeppairing", "secret.html"), "<title>Leaked</title>");
+      const blocked = await (await f.present(daemon, randomUUID(), { path: ".deeppairing/secret.html" })).json();
+      expect(blocked.isError).toBe(true);
+      expect(blocked.content[0].text).toContain(".deeppairing/");
+
+      fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
+      const file = path.join(f.root, "docs", "inferred-watch.html");
+      fs.writeFileSync(file, "<title>Initial Watched Title</title><p>v1</p>");
+
+      const op = randomUUID();
+      const input = { path: "docs/inferred-watch.html" };
+      const created = await (await f.present(daemon, op, input)).json();
+      expect(created.isError).toBeFalsy();
+      const artifactId = created.structuredContent.artifactId as string;
+      expect(store.getArtifacts().find((a) => a.id === artifactId)?.title).toBe("Initial Watched Title");
+
+      // Editing <title> on disk must not cause fingerprint mismatch or re-read failure on explicit retry.
+      fs.writeFileSync(file, "<title>Edited Watched Title</title><p>v1</p>");
+      const replayEdited = await (await f.present(daemon, op, input)).json();
+      expect(replayEdited.structuredContent).toMatchObject({ artifactId, replayed: true });
+
+      // Removing the source file must still replay cleanly (both live and after End).
+      fs.rmSync(file);
+      const replayDeleted = await (await f.present(daemon, op, input)).json();
+      expect(replayDeleted.structuredContent).toMatchObject({ artifactId, replayed: true });
+
+      await daemon.standaloneCloseout.end(f.sessionId);
+      const cold = f.start();
+      const replayEnded = await (await f.present(cold, op, input)).json();
+      expect(replayEnded.structuredContent).toMatchObject({ artifactId, replayed: true });
+    } finally {
+      f.dispose();
+    }
+  });
+});
