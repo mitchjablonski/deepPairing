@@ -10,7 +10,8 @@
   "runner": {
     "agent": "gemini",
     "harness": "antigravity",
-    "attestedModel": "gemini-4-neon-high",
+    "subagentModel": "gemini-4-hydrogen-high",
+    "coordinatorAttestedModel": "gemini-4-neon-high",
     "subagentModelSetting": "inherit",
     "mcpEnabled": false
   },
