@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Order pipeline: data flow overview</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #222; }
+    table { border-collapse: collapse; margin: 1rem 0; }
+    th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+    th { background: #f3f3f3; }
+    pre.mermaid { background: #fafafa; border: 1px solid #ddd; padding: 1rem; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>Order pipeline: data flow overview</h1>
+
+  <p>
+    Customer traffic enters through the gateway, which checks the session with the
+    auth service before routing requests to the API. The API serves order reads
+    straight from Postgres and pushes slow work (receipts, fraud checks, stock
+    reconciliation) onto the job queue. Workers drain the queue, read the order rows
+    they need from the same database, and warm the Redis cache with the results so the
+    API's hot lookups stay off the primary. Once a night the scheduler routes the
+    nightly export through the Redis cache to the exporter, which loads the day's
+    orders into the warehouse that backs the finance dashboard. The scheduler also
+    enqueues a weekly compaction job.
+  </p>
+
+  <pre class="mermaid">
+flowchart LR
+  %% Order pipeline: frozen benchmark fixture for issue #682 (protocol v2)
+  Client([Customer client])
+  Gateway[Edge gateway]
+  Auth{Auth service}
+  API[Orders API]
+  Queue[[Job queue]]
+  Worker[Background worker]
+  DB[(Postgres)]
+  Cache[(Redis cache)]
+  Scheduler{{Cron scheduler}}
+  Exporter[/Nightly exporter/]
+  Warehouse[(Warehouse)]
+  Dashboard((Finance dashboard))
+
+  Client -->|https| Gateway
+  Gateway -->|session check| Auth
+  Gateway -->|routes| API
+  API -->|reads| DB
+  API -->|hot lookups| Cache
+  API -->|enqueues jobs| Queue
+  Queue -->|delivers| Worker
+  Worker -->|reads| DB
+  Worker -->|warms| Cache
+  Scheduler -->|weekly compaction| Queue
+  Scheduler -->|nightly export| Cache
+  Cache -->|triggers export| Exporter
+  Exporter -->|loads| Warehouse
+  Warehouse -->|feeds| Dashboard
+
+  classDef store fill:#eef6ff,stroke:#3b6ea5
+  class DB,Cache,Warehouse store
+  style Scheduler stroke-dasharray: 4 2
+  </pre>
+
+  <h2>Components</h2>
+  <table>
+    <thead>
+      <tr><th>Component</th><th>Owner</th><th>Runs</th><th>Notes</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Orders API</td><td>Checkout team</td><td>Always on, 6 replicas</td><td>p95 read latency 40 ms</td></tr>
+      <tr><td>Background worker</td><td>Checkout team</td><td>Autoscaled 2 to 12</td><td>Drains the job queue</td></tr>
+      <tr><td>Redis cache</td><td>Platform</td><td>Always on</td><td>TTL 15 min on order summaries; relays nightly export</td></tr>
+      <tr><td>Cron scheduler</td><td>Data team</td><td>Nightly 02:00 UTC, weekly Sun</td><td>Triggers export (via Redis cache) and compaction</td></tr>
+      <tr><td>Nightly exporter</td><td>Data team</td><td>About 25 min per run</td><td>Triggered via Redis cache; writes Parquet to the warehouse</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>
