@@ -326,7 +326,7 @@ function createPresentFixture() {
     daemon: FakeRoutesDaemon,
     hooks?: {
       afterCommitThrow?: Error;
-      overrideReply?: ToolResult;
+      overrideReply?: unknown;
       generateRequestId?: () => string;
     },
   ): StandalonePresentDeps => ({
@@ -341,13 +341,13 @@ function createPresentFixture() {
           const res = await request(daemon, "present-options", { operationId, args });
           const body = (await res.json()) as ToolResult;
           if (hooks?.afterCommitThrow) throw hooks.afterCommitThrow;
-          return hooks?.overrideReply ?? body;
+          return (hooks && "overrideReply" in hooks ? hooks.overrideReply : body) as ToolResult;
         },
         presentStandalonePage: async (_expectedProjectRoot, operationId, args) => {
           const res = await request(daemon, "present-page", { operationId, args });
           const body = (await res.json()) as ToolResult;
           if (hooks?.afterCommitThrow) throw hooks.afterCommitThrow;
-          return hooks?.overrideReply ?? body;
+          return (hooks && "overrideReply" in hooks ? hooks.overrideReply : body) as ToolResult;
         },
       };
       return {
@@ -379,6 +379,32 @@ function createPresentFixture() {
 }
 
 describe("standalone present --request-id & inferred --title (#819 sts-ex75)", () => {
+  it.each([null, { isError: true, content: [null] }])(
+    "retains generated retry identity after a committed presentation returns malformed JSON %j", async (overrideReply) => {
+      const f = createPresentFixture();
+      try {
+        const daemon = f.start();
+        await f.open(daemon);
+        const files = {
+          page: f.writeFile("malformed.html", "<title>Recover malformed reply</title>"),
+          options: f.writeFile("malformed-options.json", JSON.stringify(SAMPLE_OPTIONS)),
+        };
+        for (const kind of ["page", "options"] as const) {
+          const requestId = randomUUID();
+          const args = [kind, "--session-id", f.sessionId, "--file", files[kind]];
+          await expect(standalonePresent(f.root, args, f.depsFor(daemon, {
+            overrideReply, generateRequestId: () => requestId,
+          }))).rejects.toThrow(`pass --request-id ${requestId}`);
+          const replay = await standalonePresent(f.root, [...args, "--request-id", requestId], f.depsFor(daemon));
+          expect(replay).toMatchObject({ requestId, replayed: true, artifactId: expect.stringMatching(/^art_/) });
+        }
+        expect(daemon.sessions.get(f.sessionId)!.getArtifacts()).toHaveLength(2);
+      } finally {
+        f.dispose();
+      }
+    },
+  );
+
   it("preserves explicit --request-id validation, exact replay, and changed-payload conflict", async () => {
     const f = createPresentFixture();
     try {

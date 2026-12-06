@@ -69,6 +69,22 @@ function presentRetryHint(requestId: string, kind: "options" | "page"): string {
   return `If retrying unchanged ${kind} input, pass --request-id ${requestId} to avoid creating a duplicate.`;
 }
 
+/** HTTP success alone cannot confirm a presentation or retire its retry identity. */
+function confirmedPresentEnvelope(value: unknown, requestId: string, kind: "options" | "page"): ToolResult {
+  const record = (input: unknown): input is Record<string, unknown> =>
+    input !== null && typeof input === "object" && !Array.isArray(input);
+  const unconfirmed = () => new Error(`The daemon did not confirm the ${kind} presentation. ${presentRetryHint(requestId, kind)}`);
+  if (!record(value)) throw unconfirmed();
+  const { content, isError, structuredContent, _meta } = value;
+  const textEntry = (item: unknown): item is ToolResult["content"][number] =>
+    record(item) && item.type === "text" && typeof item.text === "string";
+  if (!Array.isArray(content) || !content.every(textEntry) ||
+      (isError !== undefined && typeof isError !== "boolean") ||
+      (structuredContent !== undefined && !record(structuredContent)) ||
+      (_meta !== undefined && !record(_meta))) throw unconfirmed();
+  return { content, isError, structuredContent, _meta };
+}
+
 export function requireStandaloneSession(projectRoot: string, sessionId: string): void {
   if (!isStandaloneSessionId(sessionId)) throw new Error("Use a standalone session ID returned by deeppairing open.");
   if (!isStandaloneSessionForProject(sessionId, projectRoot) || !readSessionDirectories(projectRoot).includes(sessionId)) {
@@ -446,6 +462,7 @@ export async function standalonePresent(
     throw new Error(`${errorMessage(err)} ${presentRetryHint(requestId, "options")}`);
   }
   const receipt = { sessionId, requestId };
+  result = confirmedPresentEnvelope(result, requestId, "options");
   if (result.isError) {
     const { code: structuredCode, reason } = result.structuredContent ?? {};
     const metaCode = result._meta?.code;
@@ -563,8 +580,9 @@ async function standalonePresentPage(
 export function pageReceiptFromResult(
   receipt: { sessionId: string; requestId: string },
   companionUrl: string,
-  result: ToolResult,
+  rawResult: unknown,
 ): PresentPageReceipt {
+  const result = confirmedPresentEnvelope(rawResult, receipt.requestId, "page");
   if (result.isError) {
     const { code: structuredCode, reason } = result.structuredContent ?? {};
     const metaCode = result._meta?.code;
