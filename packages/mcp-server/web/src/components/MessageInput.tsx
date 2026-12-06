@@ -10,6 +10,7 @@ import { useAgentRecentlyActive } from "../hooks/useAgentRecentlyActive";
 import { useSentFlash } from "../hooks/useSentFlash";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
+import { isStandaloneState, useIsStandaloneSession } from "../lib/standaloneSession";
 
 // Stable empty-array reference so Zustand's store selector doesn't produce
 // a fresh `[]` on every render (which would trigger an infinite loop via
@@ -45,6 +46,7 @@ export function MessageInput() {
   // and rendered against the replayed session's thread while SENDING into
   // the live tab binding: a visual reply into history that lands elsewhere.
   const replayActive = useReplayStore((st) => st.active);
+  const standalone = useIsStandaloneSession();
   const boundLive = useConnectionStore(
     (st) => st.activeSessions.find((x) => x.sessionId === st.sessionId)?.live !== false,
   );
@@ -141,11 +143,18 @@ export function MessageInput() {
   // a same-session reconnect must still clear and flash) — plus this
   // instance's lifetime, and the text that was sent.
   const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const messageRef = useRef(message);
   messageRef.current = message;
 
   const handleSend = async () => {
+    // A retained handler must not send after a session switch or a change to
+    // standalone mode: __session__ directives are delivered only through MCP.
+    const current = useConnectionStore.getState();
+    if (!mountedRef.current || current.sessionId !== sessionId || isStandaloneState(current) || useReplayStore.getState().active) return;
     if (!message.trim() || isDraftSending(draftKey) || offline) return; // #465 — ⌘⏎ too
     const release = markDraftSending(draftKey);
     const controller = new AbortController();
@@ -219,10 +228,47 @@ export function MessageInput() {
     return (
       <div
         role="region"
-        aria-label="Message the agent"
+        aria-label={standalone ? "Standalone review feedback" : "Message the agent"}
         className="px-3 py-2 border-t border-border-default text-xs text-text-muted"
       >
-        ⏸ Replay — read-only. Exit replay (Esc) to message the agent.
+        {standalone
+          ? "⏸ Replay — read-only. Exit replay (Esc) to leave artifact feedback."
+          : "⏸ Replay — read-only. Exit replay (Esc) to message the agent."}
+      </div>
+    );
+  }
+
+  const recentMessages = history.length > 0 && (
+    <div className="space-y-1 mb-2 max-h-[140px] overflow-y-auto">
+      {history.map((c) => {
+        const isAgent = c.author === "agent";
+        return (
+          <div
+            key={c.id}
+            className={`text-2xs px-2 py-1 rounded border ${
+              isAgent
+                ? "bg-accent-blue-dim/15 border-accent-blue/20 text-accent-blue"
+                : "bg-surface-primary border-border-default text-text-secondary"
+            }`}
+          >
+            <span className="opacity-60 mr-1.5 font-medium">{isAgent ? "agent" : "you"}:</span>
+            <span className="whitespace-pre-wrap break-words">{c.content}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  if (standalone) {
+    return (
+      <div
+        role="region"
+        aria-label="Standalone review feedback"
+        className="px-3 py-2 border-t border-border-default bg-surface-secondary text-xs text-text-muted"
+      >
+        {history.length > 0 && <p className="mb-1">Saved message history</p>}
+        {recentMessages}
+        <p>Use the artifact’s feedback controls to leave a comment or request changes where available.</p>
       </div>
     );
   }
@@ -239,28 +285,7 @@ export function MessageInput() {
       aria-label="Message the agent"
       className="px-3 py-2 border-t border-border-default bg-surface-secondary"
     >
-      {/* Thread history — last 3 session messages */}
-      {history.length > 0 && (
-        <div className="space-y-1 mb-2 max-h-[140px] overflow-y-auto">
-          {history.map((c) => {
-            const isAgent = c.author === "agent";
-            return (
-              <div
-                key={c.id}
-                className={`text-2xs px-2 py-1 rounded border ${
-                  isAgent
-                    ? "bg-accent-blue-dim/15 border-accent-blue/20 text-accent-blue"
-                    : "bg-surface-primary border-border-default text-text-secondary"
-                }`}
-              >
-                <span className="opacity-60 mr-1.5 font-medium">{isAgent ? "agent" : "you"}:</span>
-                <span className="whitespace-pre-wrap break-words">{c.content}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
+      {recentMessages}
       <RecipientMismatch noun="messages" testId="message-recipient-mismatch" className="mb-1.5" />
       <div className="relative">
         <textarea

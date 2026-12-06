@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { StrictMode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MessageInput } from "../MessageInput";
 import { useArtifactStore } from "../../stores/artifact";
@@ -27,6 +28,7 @@ beforeEach(() => {
   (window as any).__dpConnectionStore = { getState: () => useConnectionStore.getState() };
   useConnectionStore.setState({
     sessionId: "sA",
+    reviewEnded: null,
     connected: true,
     activeSessions: [{ sessionId: "sA", live: true }, { sessionId: "sB", live: true }],
     adapter: { switchSession: (id: string) => switched.push(id) },
@@ -147,5 +149,65 @@ describe("#417 — MessageInput send completion is bound to its originating sess
     fireEvent.keyDown(textarea(), { key: "Enter", metaKey: true });
     expect(fetch).toHaveBeenCalledTimes(1);
     await act(async () => settle.resolve(ok()));
+  });
+});
+
+describe("standalone global message boundary", () => {
+  it.each([
+    { sessionId: "review_standalone", activeSessions: [] },
+    { sessionId: "sA", activeSessions: [{ sessionId: "sA", reviewState: {} }] },
+    { sessionId: "sA", activeSessions: [], reviewEnded: { sessionId: "sA" } },
+  ])("shows guidance and stored history without a send form for $sessionId", (state) => {
+    useConnectionStore.setState(state as any);
+    sessionStorage.setItem(DRAFT(state.sessionId), "keep this draft");
+    useArtifactStore.setState({ comments: { __session__: [{
+      id: "old-message", author: "human", content: "Previously stored message",
+      createdAt: "2026-12-05T00:00:00Z",
+    }] } } as any);
+    render(<MessageInput />);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /send|sent/i })).toBeNull();
+    expect(screen.getByText(/artifact’s feedback controls/)).toBeTruthy();
+    expect(screen.getByText("Previously stored message")).toBeTruthy();
+    expect(screen.queryByText(/agent will see this/i)).toBeNull();
+    expect(sessionStorage.getItem(DRAFT(state.sessionId))).toBe("keep this draft");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { sessionId: "sB" },
+    { sessionId: "review_standalone" },
+    { activeSessions: [{ sessionId: "sA", reviewState: {} }] },
+    { reviewEnded: { sessionId: "sA" } },
+  ])("refuses a retained send handler when the live binding changes: %j", (state) => {
+    render(<MessageInput />);
+    fireEvent.change(textarea(), { target: { value: "do not misroute" } });
+    const input = textarea();
+    // Keep the old rendered handler in the same React batch as the store
+    // change, before the new session's composer replaces it.
+    act(() => {
+      useConnectionStore.setState(state as any);
+      fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps an MCP draft across a standalone visit and restores its ordinary send controls", async () => {
+    render(<MessageInput />);
+    fireEvent.change(textarea(), { target: { value: "MCP draft" } });
+    await switchTo("review_standalone");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await switchTo("sA");
+    expect(textarea().value).toBe("MCP draft");
+    fireEvent.click(sendButton());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => settle.resolve(ok()));
+  });
+
+  it("allows an ordinary MCP send after StrictMode effect replay", async () => {
+    render(<StrictMode><MessageInput /></StrictMode>);
+    await sendInA();
+    await act(async () => settle.resolve(ok()));
+    expect(textarea().value).toBe("");
   });
 });

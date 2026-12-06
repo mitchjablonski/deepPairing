@@ -48,18 +48,12 @@ function ruleOutQueueProps(): { entries: QueueEntry[]; liveStances: Set<string> 
 }
 
 describe("#809 — companion web UI copy in standalone vs Claude Code sessions", () => {
-  it("uses agent-neutral copy for RequestComposerBanner when standalone", async () => {
-    const user = userEvent.setup();
+  it("withholds the MCP request composer when standalone", () => {
     useConnectionStore.setState({ sessionId: STANDALONE_SID, connected: true });
 
     render(<RequestComposerBanner />);
-    const trigger = screen.getByTestId("request-composer-trigger");
-    expect(trigger).toHaveTextContent("Ask the agent for something");
-    expect(trigger).not.toHaveTextContent("Claude");
-
-    await user.click(trigger);
-    expect(screen.getByTestId("request-composer")).toHaveTextContent("Ask the agent for something");
-    expect(screen.getByTestId("request-composer")).not.toHaveTextContent("Claude");
+    expect(screen.queryByTestId("request-composer-trigger")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("request-composer")).not.toBeInTheDocument();
   });
 
   it("keeps 'Ask Claude for something' when in a Claude Code session", () => {

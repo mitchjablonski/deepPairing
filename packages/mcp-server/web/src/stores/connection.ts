@@ -836,19 +836,19 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
               useToastStore.getState().push({
                 kind: "info",
                 title: undeliverable
-                  ? "Saved — but a standalone agent doesn't read session messages"
+                  ? "Saved to message history"
                   : standalone
-                  ? "✓ Saved — the agent will see this the next time it reads feedback"
-                  : agentLive
-                    ? "✓ Sent — Claude will see this on its next check"
-                    : "✓ Saved — Claude will see this when the session resumes",
+                    ? "✓ Saved to this review"
+                    : agentLive
+                      ? "✓ Sent — Claude will see this on its next check"
+                      : "✓ Saved — Claude will see this when the session resumes",
                 body: undeliverable
-                  ? "Comment on the page, or use Respond → Request changes, so the agent sees it."
+                  ? "Use the artifact’s review controls to respond to the agent."
                   : standalone
-                  ? "Your comment is stored in this review until the agent reads it."
-                  : agentLive
-                    ? "Claude checks in about every 30 seconds while working."
-                    : "The agent has exited; your message is saved and delivered when you resume the session.",
+                    ? undefined
+                    : agentLive
+                      ? "Claude checks in about every 30 seconds while working."
+                      : "The agent has exited; your message is saved and delivered when you resume the session.",
                 ttl: 4000,
               });
             });

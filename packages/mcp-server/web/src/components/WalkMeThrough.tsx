@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChangesetHunk, RequestScope } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
 import { useConnectionStore } from "../stores/connection";
+import { isStandaloneState, useIsStandaloneSession } from "../lib/standaloneSession";
 import { useReplayStore } from "../stores/replay";
 import { useToastStore } from "../stores/toast";
 import { noAgentLive } from "../lib/liveness";
@@ -263,10 +264,11 @@ export function WalkMeThroughButton({
   const offline = useOfflineReason(); // #487 review — act paths gate on the shared offline condition (#467)
   const submitRequest = useArtifactStore((s) => s.submitRequest);
   const replayActive = useReplayStore((s) => s.active);
-  // #393 — the session and the toast store are read with `getState()` at
-  // COMPLETION, not subscribed at render: a confirmation that outlives the
-  // component must not be decided by a closure as old as the click. Nothing in
-  // this component's render depends on either, so the subscriptions are gone.
+  const isStandalone = useIsStandaloneSession();
+  // #393 — completion session identity and the toast store are read with
+  // `getState()`: a confirmation that outlives the component must not be
+  // decided by a closure as old as the click. Standalone availability
+  // separately subscribes to the binding.
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const sentResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -282,9 +284,9 @@ export function WalkMeThroughButton({
     };
   }, []);
 
-  // A request emitted during replay would land on the wrong (historical)
-  // session, and submitRequest refuses it anyway — so the affordance is withheld.
-  if (replayActive) return null;
+  // Replay cannot accept requests; standalone agents have no reader for this
+  // MCP request queue. Neither mode exposes the affordance.
+  if (replayActive || isStandalone) return null;
 
   const requestText = buildWalkMeThroughRequest(target);
   const scope = buildWalkMeThroughScope(target);
@@ -292,6 +294,7 @@ export function WalkMeThroughButton({
   const ariaLabel = walkMeThroughAria(target);
 
   const onClick = async () => {
+    if (isStandaloneState(useConnectionStore.getState())) return;
     if (offline) return; // #487 review — refused offline (the control is disabled too)
     if (sending) return;
     setSending(true);
