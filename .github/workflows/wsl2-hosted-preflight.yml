@@ -1,0 +1,97 @@
+name: WSL2 hosted runtime preflight
+
+on:
+  push:
+    branches:
+      - codex/767-wsl2-hosted-preflight
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Import and start one disposable WSL2 distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Image: $env:ImageOS $env:ImageVersion"
+          Write-Host "Commit: $env:GITHUB_SHA"
+          $distro = "dp767-wsl2-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $root = Join-Path $env:RUNNER_TEMP $distro
+          $install = Join-Path $root 'distro'
+          $archive = Join-Path $root 'ubuntu-base.tar.gz'
+          $tar = Join-Path $root 'ubuntu-base.tar'
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+          function Find-Registration {
+            if (Test-Path -LiteralPath $registry) {
+              Get-ChildItem -LiteralPath $registry | Get-ItemProperty |
+                Where-Object { $_.DistributionName -ceq $distro }
+            }
+          }
+          function Invoke-Wsl([string]$Stage, [int]$Seconds, [string[]]$Arguments) {
+            $info = [System.Diagnostics.ProcessStartInfo]::new('wsl.exe')
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+            $process = [System.Diagnostics.Process]::Start($info)
+            try {
+              $output = $process.StandardOutput.ReadToEndAsync()
+              $errors = $process.StandardError.ReadToEndAsync()
+              if (!$process.WaitForExit($Seconds * 1000)) {
+                $process.Kill($true)
+                throw "WSL2 $Stage timed out"
+              }
+              $stdout = $output.GetAwaiter().GetResult() -replace "`0", ''
+              $stderr = $errors.GetAwaiter().GetResult() -replace "`0", ''
+              if ($process.ExitCode -ne 0) {
+                $code = [regex]::Match("$stdout $stderr", '\b(?:WSL_E_[A-Z0-9_]+|HCS_E_[A-Z0-9_]+|0x[0-9a-fA-F]{8})\b').Value
+                throw "WSL2 $Stage failed with exit $($process.ExitCode) $code"
+              }
+              return $stdout
+            } finally { $process.Dispose() }
+          }
+          if ((Test-Path -LiteralPath $root) -or @(Find-Registration).Count -ne 0) {
+            throw 'Disposable probe identity already exists'
+          }
+          New-Item -ItemType Directory -Path $install | Out-Null
+          try {
+            $url = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz'
+            $sha = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+            Invoke-WebRequest $url -OutFile $archive -TimeoutSec 90
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sha) {
+              throw 'Pinned Ubuntu Base archive SHA256 mismatch'
+            }
+            $inputStream = [IO.File]::OpenRead($archive)
+            try {
+              $gzip = [IO.Compression.GZipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress)
+              try {
+                $destination = [IO.File]::Create($tar)
+                try { $gzip.CopyTo($destination) } finally { $destination.Dispose() }
+              } finally { $gzip.Dispose() }
+            } finally { $inputStream.Dispose() }
+
+            Invoke-Wsl 'import' 100 @('--import', $distro, $install, $tar, '--version', '2') | Out-Null
+            $pattern = '^\s*\*?\s*' + [regex]::Escape($distro) + '\s+\S+\s+2\s*$'
+            $listing = Invoke-Wsl 'version inspection' 20 @('--list', '--verbose')
+            if (@($listing -split '\r?\n' | Where-Object { $_ -cmatch $pattern }).Count -ne 1) {
+              throw 'Owned distro does not report WSL version 2'
+            }
+            $sentinel = Invoke-Wsl 'Linux start' 60 @('--distribution', $distro, '--exec', '/bin/sh', '-ec',
+              'test "$(uname -s)" = Linux; . /etc/os-release; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04; printf dp767-wsl2-running')
+            if ($sentinel.Trim() -cne 'dp767-wsl2-running') { throw 'Linux sentinel did not pass' }
+            Write-Host 'Owned WSL2 distribution started and ran its Ubuntu Linux sentinel'
+          } finally {
+            $entries = @(Find-Registration)
+            if ($entries.Count -ne 0) {
+              if ($entries.Count -ne 1 -or !$entries[0].BasePath -or
+                  $entries[0].BasePath.Replace('\\?\', '') -ine $install) {
+                throw 'Refusing cleanup of an unverified distro registration'
+              }
+              Invoke-Wsl 'owned cleanup' 30 @('--unregister', $distro) | Out-Null
+            }
+          }
