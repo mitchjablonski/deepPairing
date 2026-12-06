@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { isStandaloneState } from "../lib/standaloneState";
 import { createAdapter, type ConnectionAdapter } from "../lib/connection-adapter";
 import { apiGet, sessionHeaders, apiBase } from "../lib/api";
 import { vscodeWebviewDaemonHost } from "../lib/daemonOrigin";
@@ -824,16 +825,30 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
             // the copy on the SAME liveness predicate ResumeQuestionsBanner uses:
             // no live session ⇒ the message waits for a resume, not a poll.
             const agentLive = !noAgentLive(get().activeSessions);
+            // #681 rerun — a standalone review's agent is any CLI agent that
+            // reads feedback on its own schedule, not Claude polling.
+            const standalone = isStandaloneState(get());
+            // #817 — standalone reads are artifact-scoped: a session-level
+            // message is saved but never delivered, so don't promise it.
+            const undeliverable = standalone && (data as { artifactId?: string }).artifactId === "__session__";
             import("./toast").then(({ useToastStore }) => {
               if (!isCurrent(messageConnection, messageSession)) return;
               useToastStore.getState().push({
                 kind: "info",
-                title: agentLive
-                  ? "✓ Sent — Claude will see this on its next check"
-                  : "✓ Saved — Claude will see this when the session resumes",
-                body: agentLive
-                  ? "Claude checks in about every 30 seconds while working."
-                  : "The agent has exited; your message is saved and delivered when you resume the session.",
+                title: undeliverable
+                  ? "Saved — but a standalone agent doesn't read session messages"
+                  : standalone
+                  ? "✓ Saved — the agent will see this the next time it reads feedback"
+                  : agentLive
+                    ? "✓ Sent — Claude will see this on its next check"
+                    : "✓ Saved — Claude will see this when the session resumes",
+                body: undeliverable
+                  ? "Comment on the page, or use Respond → Request changes, so the agent sees it."
+                  : standalone
+                  ? "Your comment is stored in this review until the agent reads it."
+                  : agentLive
+                    ? "Claude checks in about every 30 seconds while working."
+                    : "The agent has exited; your message is saved and delivered when you resume the session.",
                 ttl: 4000,
               });
             });
