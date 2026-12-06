@@ -1,5 +1,12 @@
 # Fixing the `deeppairing` npm placeholder — USER ACTION REQUIRED
 
+> **Superseded at v0.1.82 (#681).** The `deeppairing` name now publishes the
+> real thin wrapper in `packages/deeppairing/` (a `deeppairing` bin that loads
+> `@deeppairing/mcp-server`'s CLI at the exact same version). Publish order:
+> `@deeppairing/shared` → `@deeppairing/mcp-server` → `deeppairing`. The redirect
+> recipe below is kept only for history. Until v0.1.82 is on npm, the
+> `no-npx-deeppairing` guard keeps the bare invocation out of docs.
+
 > **This is a manual step only you (the npm package owner) can do.** It cannot be
 > automated from CI or this repo — it needs your npm credentials. Nothing in the
 > build depends on it; it exists purely to stop `npx deeppairing` from being a
