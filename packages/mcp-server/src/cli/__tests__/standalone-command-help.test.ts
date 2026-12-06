@@ -42,12 +42,12 @@ describe("#819 standalone per-command --help", () => {
   });
 
   it("uses the real invocation and leaves non-standalone commands alone", () => {
-    expect(standaloneCommandHelp("open", ["--help"], "npx deeppairing")).toMatch(/^npx deeppairing open/);
+    expect(standaloneCommandHelp("open", ["--help"], "node /opt/dp/init.js")).toMatch(/^node \/opt\/dp\/init\.js open/);
     expect(standaloneCommandHelp("init", ["--help"])).toBeUndefined();
     expect(standaloneCommandHelp("status", ["--help"])).toBeUndefined();
     // Inherited object properties are not commands (Sol, #823).
     for (const cmd of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
-      expect(standaloneCommandHelp(cmd, ["--help"], "npx deeppairing"), cmd).toBeUndefined();
+      expect(standaloneCommandHelp(cmd, ["--help"], "node /opt/dp/init.js"), cmd).toBeUndefined();
     }
   });
 
