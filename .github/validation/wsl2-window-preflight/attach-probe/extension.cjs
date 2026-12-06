@@ -2,7 +2,7 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
 exports.activate = function (context) {
-  const root = process.env.WSL1_WINDOW_ROOT;
+  const root = process.env.WSL2_WINDOW_ROOT;
   if (!root) return;
   const expected = JSON.parse(fs.readFileSync(path.join(root, 'expected.json'), 'utf8'));
   let disposed = false;
@@ -13,7 +13,7 @@ exports.activate = function (context) {
       const folders = vscode.workspace.workspaceFolders || [];
       const uri = folders.length === 1 ? folders[0].uri : undefined;
       const desktopUi = vscode.env.uiKind === vscode.UIKind.Desktop &&
-        vscode.extensions.getExtension('dp.wsl1-window-probe')?.extensionKind === vscode.ExtensionKind.UI;
+        vscode.extensions.getExtension('dp.wsl2-window-probe')?.extensionKind === vscode.ExtensionKind.UI;
       const remoteWsl = vscode.env.remoteName === 'wsl';
       const exactFolder = uri?.scheme === 'vscode-remote' &&
         uri.authority === expected.authority && uri.path === expected.path;
@@ -30,7 +30,7 @@ exports.activate = function (context) {
       if (desktopUi && remoteWsl && exactFolder && sentinelRead) {
         // Publish a single complete witness. Replacing a file the Windows
         // reader has open can fail while the extension is polling.
-        const proof = { stage: 'wsl1-window', codeVersion: vscode.version,
+        const proof = { stage: 'wsl2-window', codeVersion: vscode.version,
           desktopUi, remoteWsl, exactFolder, sentinelRead, connected: true };
         const temporary = path.join(root, 'window-proof.tmp');
         fs.writeFileSync(temporary, JSON.stringify(proof));

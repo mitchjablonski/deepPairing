@@ -1,0 +1,1 @@
+{"name":"wsl2-workspace-probe","publisher":"dp","version":"0.0.1","license":"MIT","engines":{"vscode":"^1.148.0"},"extensionKind":["workspace"],"activationEvents":["onStartupFinished"],"main":"./extension.cjs"}

@@ -57,9 +57,9 @@ try {
   Write-Host 'Preparing Linux workspace sentinel in the owned distro'
   Invoke-Bounded 'wsl.exe' @('--distribution', $Distro, '--exec', '/bin/sh', '-c', "`"set -eu; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq ca-certificates libstdc++6 wget; mkdir '$linuxPath'; printf '%s' '$sentinel' > '$linuxPath/sentinel.txt'`"") 150 | Out-Null
   @{ authority = "wsl+$Distro"; path = $linuxPath; sentinel = $sentinel } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $Root 'expected.json')
-  $env:WSL1_WINDOW_ROOT = $Root
+  $env:WSL2_WINDOW_ROOT = $Root
   $probe = Join-Path $PSScriptRoot 'attach-probe'
-  Write-Host 'Opening the Windows VS Code WSL1 folder URI'
+  Write-Host 'Opening the Windows VS Code WSL2 folder URI'
   $gui = Start-Process $exe -ArgumentList "$common --new-window --skip-welcome --skip-release-notes --extensionDevelopmentPath=`"$probe`" --folder-uri `"vscode-remote://wsl+$Distro$linuxPath`"" -PassThru -WindowStyle Hidden
   $deadline = [DateTime]::UtcNow.AddSeconds(310)
   $connected = $false
@@ -68,13 +68,13 @@ try {
     $proofFile = Join-Path $Root 'window-proof.json'
     if (Test-Path -LiteralPath $proofFile) {
       $proof = Get-Content -LiteralPath $proofFile -Raw | ConvertFrom-Json
-      $connected = $proof.stage -ceq 'wsl1-window' -and $proof.codeVersion -ceq '1.148.0' -and
+      $connected = $proof.stage -ceq 'wsl2-window' -and $proof.codeVersion -ceq '1.148.0' -and
         $proof.connected -eq $true -and $proof.desktopUi -eq $true -and $proof.remoteWsl -eq $true -and
         $proof.exactFolder -eq $true -and $proof.sentinelRead -eq $true
     }
   } until ($connected -or [DateTime]::UtcNow -ge $deadline)
-  if (-not $connected) { throw 'WSL1 desktop window sentinel witness did not pass' }
-  Write-Host 'WSL1 desktop window read the exact Linux sentinel through workspace.fs'
+  if (-not $connected) { throw 'WSL2 desktop window sentinel witness did not pass' }
+  Write-Host 'WSL2 desktop window read the exact Linux sentinel through workspace.fs'
   # Reuse the prior SSH validation's matching server CLI pattern in this distro.
   # This is a validation route, not a documented WSL installation claim.
   $packetLinux = (Invoke-Bounded 'wsl.exe' @('--distribution', $Distro, '--exec', 'wslpath', '-a', '-u', "`"$Packet`"")).Trim()
@@ -97,7 +97,7 @@ test -n "$server"
 "$server" --install-extension /root/dp767-activation/probe.vsix --force --do-not-sync
 "$server" --list-extensions --show-versions > installed.txt
 test "$(grep -Fxc dp-validation.deeppairing-vscode@0.0.1 installed.txt)" = 1
-test "$(grep -Fxc dp.wsl1-workspace-probe@0.0.1 installed.txt)" = 1
+test "$(grep -Fxc dp.wsl2-workspace-probe@0.0.1 installed.txt)" = 1
 printf '%s' 'EXPECTED' > expected.json
 '@
   $expectedJson = @{ path = $linuxPath; sentinel = $sentinel } | ConvertTo-Json -Compress
@@ -137,17 +137,17 @@ printf '%s' 'EXPECTED' > expected.json
   $json = Invoke-Bounded 'wsl.exe' @('--distribution', $Distro, '--exec', '/bin/cat', '/root/dp767-activation/proof.json') 10
   $activation = $json | ConvertFrom-Json
   $json | Set-Content (Join-Path $Root 'activation-proof.json')
-  $activated = $activation.stage -ceq 'wsl1-vsix-activation' -and $activation.codeVersion -ceq '1.148.0'
+  $activated = $activation.stage -ceq 'wsl2-vsix-activation' -and $activation.codeVersion -ceq '1.148.0'
   foreach ($field in @('remoteWsl','desktopUi','workspaceExtension','linuxWorkspace','sentinelRead','productIdentity','productWorkspace','productInstalledPath','activateResolved','productActive')) {
     $activated = $activated -and $activation.$field -eq $true
   }
-  if (-not $activated) { throw 'WSL1 workspace-host product activation did not pass' }
-  Write-Host 'WSL1 workspace host resolved exact product activate() and reports isActive'
-  if ($rendererFailed -or $companion.stage -cne 'wsl1-companion-read' -or $companion.passed -ne $true) {
-    throw 'WSL1 Companion renderer witness did not pass'
+  if (-not $activated) { throw 'WSL2 workspace-host product activation did not pass' }
+  Write-Host 'WSL2 workspace host resolved exact product activate() and reports isActive'
+  if ($rendererFailed -or $companion.stage -cne 'wsl2-companion-read' -or $companion.passed -ne $true) {
+    throw 'WSL2 Companion renderer witness did not pass'
   }
 } finally {
-  Remove-Item Env:WSL1_WINDOW_ROOT -ErrorAction SilentlyContinue
+  Remove-Item Env:WSL2_WINDOW_ROOT -ErrorAction SilentlyContinue
   # Match the isolated executable path, including any detached Code children.
   try {
     $owned = @(Get-CimInstance Win32_Process -Filter "Name = 'Code.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $codeRoot 'Code.exe') })

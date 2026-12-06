@@ -22,7 +22,7 @@ const exposure = {};
 const nonce = randomUUID();
 const nonceKey = `__dp767Document_${randomUUID().replaceAll('-', '')}`;
 const proof = {
-  stage: 'wsl1-companion-read', passed: false,
+  stage: 'wsl2-companion-read', passed: false,
   productSnapshotRendered: false, productLiveRendered: false,
   productReadOnlyBannerVisible: false, productRemoteReason: false,
   sameCompanionDocument: false, liveAbsentBeforeSeed: false,
@@ -269,7 +269,7 @@ process.once('SIGTERM', () => { void close().finally(() => process.exit(143)); }
 try {
   if (process.argv.length !== 9 || ![executablePath, userData, extensionsDir, attachProbe, root].every(path.isAbsolute) ||
       !/^[A-Za-z0-9_-]+$/.test(distro) || !workspace?.startsWith('/') ||
-      process.env.WSL1_WINDOW_ROOT !== root) reject();
+      process.env.WSL2_WINDOW_ROOT !== root) reject();
   phase = 'playwright-pin';
   if (require('playwright-core/package.json').version !== '1.56.1') reject();
   const { _electron } = require('playwright-core');
@@ -279,7 +279,7 @@ try {
     args: ['--user-data-dir', userData, '--extensions-dir', extensionsDir, '--disable-telemetry',
       '--new-window', '--skip-welcome', '--skip-release-notes',
       `--extensionDevelopmentPath=${attachProbe}`, '--folder-uri', `vscode-remote://wsl+${distro}${workspace}`],
-    env: { ...process.env, WSL1_WINDOW_ROOT: root }, timeout: 60000,
+    env: { ...process.env, WSL2_WINDOW_ROOT: root }, timeout: 60000,
   });
   app.on('close', () => { if (!closing) lifecycleFailed = true; });
   // Install monitoring before the remote probe is allowed to open Companion.
@@ -399,7 +399,7 @@ try {
     process.exitCode = 1;
   }
   try {
-    if (root && path.isAbsolute(root) && process.env.WSL1_WINDOW_ROOT === root) publish();
+    if (root && path.isAbsolute(root) && process.env.WSL2_WINDOW_ROOT === root) publish();
     else process.exitCode = 1;
   } catch { process.exitCode = 1; }
 }

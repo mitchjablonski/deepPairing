@@ -7,10 +7,10 @@ exports.activate = function () {
     const folders = vscode.workspace.workspaceFolders || [];
     const uri = folders.length === 1 ? folders[0].uri : undefined;
     const proof = {
-      stage: 'wsl1-vsix-activation', codeVersion: vscode.version,
+      stage: 'wsl2-vsix-activation', codeVersion: vscode.version,
       remoteWsl: vscode.env.remoteName === 'wsl',
       desktopUi: vscode.env.uiKind === vscode.UIKind.Desktop,
-      workspaceExtension: vscode.extensions.getExtension('dp.wsl1-workspace-probe')?.extensionKind === vscode.ExtensionKind.Workspace,
+      workspaceExtension: vscode.extensions.getExtension('dp.wsl2-workspace-probe')?.extensionKind === vscode.ExtensionKind.Workspace,
       linuxWorkspace: process.platform === 'linux' && ['file', 'vscode-remote'].includes(uri?.scheme) && uri.path === expected.path,
       sentinelRead: false, productIdentity: false, productWorkspace: false,
       productInstalledPath: false, activateResolved: false, productActive: false,

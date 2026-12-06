@@ -12,7 +12,7 @@ const LOG = RUN + "/requests.jsonl";
 const SESSION = "stage2_wsl";
 const IDS = {snapshot: "art_stage2_snapshot", live: "art_stage2_live"};
 const TITLES = {snapshot: "Stage 2 snapshot witness", live: "Stage 2 live witness"};
-// Root is deliberate: only the disposable, harness-owned Ubuntu Base WSL1
+// Root is deliberate: only the disposable, harness-owned Ubuntu Base WSL2
 // import is supported. Never invoke this against a personal distribution.
 process.umask(0o077);
 function ownedPath(value, directory = false) {

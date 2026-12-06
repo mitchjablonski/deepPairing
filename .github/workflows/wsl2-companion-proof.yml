@@ -1,9 +1,9 @@
-name: WSL1 hosted Companion delivery proof
+name: WSL2 hosted Companion delivery proof
 
 on:
   push:
     branches:
-      - codex/767-wsl1-companion-proof
+      - codex/767-wsl2-companion-proof
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
           mkdir -p "$root"/{home,tmp,cache} "$RUNNER_TEMP/vsix-packet"
           if ! timeout --signal=TERM --kill-after=15s 840s env HOME="$root/home" TMPDIR="$root/tmp" \
             XDG_CACHE_HOME="$root/cache" npm_config_cache="$root/cache/npm" \
-            bash .github/validation/wsl1-window-preflight/package-product.sh \
+            bash .github/validation/wsl2-window-preflight/package-product.sh \
             "$GITHUB_WORKSPACE/product" "$RUNNER_TEMP/vsix-packet" "$PRODUCT_SHA" >"$root/package.log" 2>&1; then
             phase="$(cat "$root/tmp/package-phase" 2>/dev/null || true)"
             case "$phase" in checkout|dependencies|build|bundle|vsix|contents|stage) ;; *) phase=unknown;; esac
@@ -47,7 +47,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: wsl1-vsix-packet
+          name: wsl2-vsix-packet
           path: ${{ runner.temp }}/vsix-packet/
           if-no-files-found: error
   runtime:
@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: wsl1-vsix-packet
+          name: wsl2-vsix-packet
           path: ${{ runner.temp }}/vsix-packet
       - uses: actions/setup-node@v6
         with:
@@ -77,9 +77,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows renderer driver install failed' }
           $manifest = Get-Content -Raw (Join-Path $driver 'node_modules/playwright-core/package.json') | ConvertFrom-Json
           if ($manifest.version -cne '1.56.1') { throw 'Unexpected Playwright version' }
-          Copy-Item -LiteralPath '.github/validation/wsl1-window-preflight/render-companion.mjs' -Destination $driver
+          Copy-Item -LiteralPath '.github/validation/wsl2-window-preflight/render-companion.mjs' -Destination $driver
           "DP767_RENDERER=$(Join-Path $driver 'render-companion.mjs')" >> $env:GITHUB_ENV
-      - name: Qualify isolated WSL1 runtime
+      - name: Qualify isolated WSL2 runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -121,15 +121,15 @@ jobs:
               } finally { $gzip.Dispose() }
             } finally { $inputStream.Dispose() }
 
-            & wsl.exe --import $distro $install $tar --version 1
-            if ($LASTEXITCODE -ne 0) { throw 'WSL1 import failed' }
+            & wsl.exe --import $distro $install $tar --version 2
+            if ($LASTEXITCODE -ne 0) { throw 'WSL2 import failed' }
             $imported = $true
             $listing = (& wsl.exe --list --verbose | Out-String) -replace "`0", ''
             if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect imported distro version' }
-            $rowPattern = '^\s*\*?\s*' + [regex]::Escape($distro) + '\s+\S+\s+1\s*$'
+            $rowPattern = '^\s*\*?\s*' + [regex]::Escape($distro) + '\s+\S+\s+2\s*$'
             $rows = @($listing -split '\r?\n' | Where-Object { $_ -match $rowPattern })
             if ($rows.Count -ne 1) {
-              throw 'Owned distro does not report WSL version 1'
+              throw 'Owned distro does not report WSL version 2'
             }
             Write-Host ($rows[0].Trim())
             $probe = @'
@@ -142,11 +142,11 @@ jobs:
           case "$libc" in glibc\ *) ;; *) exit 1 ;; esac
           uname -srm
           printf 'Ubuntu %s; %s\n' "$VERSION_ID" "$libc"
-          printf '%s\n' '{"stage":"stage1-runtime","wsl_version":1,"linux":true,"ubuntu":"24.04","glibc":true}'
+          printf '%s\n' '{"stage":"stage1-runtime","wsl_version":2,"linux":true,"ubuntu":"24.04","glibc":true}'
           '@
             ($probe -replace "`r", '') | & wsl.exe --distribution $distro --exec /bin/sh -s
             if ($LASTEXITCODE -ne 0) { throw 'Linux runtime probe failed' }
-            & ./.github/validation/wsl1-window-preflight/window.ps1 -Root $root -Distro $distro -Packet (Join-Path $env:RUNNER_TEMP 'vsix-packet') -Renderer $env:DP767_RENDERER
+            & ./.github/validation/wsl2-window-preflight/window.ps1 -Root $root -Distro $distro -Packet (Join-Path $env:RUNNER_TEMP 'vsix-packet') -Renderer $env:DP767_RENDERER
           } finally {
             if ($imported) {
               $ownedCode = Join-Path (Join-Path $root 'code') 'Code.exe'
@@ -161,7 +161,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wsl1-companion-witness
+          name: wsl2-companion-witness
           path: |
             ${{ runner.temp }}/dp767-${{ github.run_id }}-${{ github.run_attempt }}/window-proof.json
             ${{ runner.temp }}/dp767-${{ github.run_id }}-${{ github.run_attempt }}/activation-proof.json
