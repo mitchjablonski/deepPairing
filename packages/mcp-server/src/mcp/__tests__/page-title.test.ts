@@ -39,7 +39,7 @@ describe("inferPageTitle (#819 sts-ex75)", () => {
   });
 
   it("distinguishes </h10> from </h1>", () => {
-    expect(inferPageTitle("<h1>Main </h10> Title</h1>")).toBe("Main </h10> Title");
+    expect(inferPageTitle("<h1>Main </h10> Title</h1>")).toBe("Main Title");
   });
 
   it("falls back to POSIX or Windows filename basename when neither <title> nor <h1> yields text", () => {
