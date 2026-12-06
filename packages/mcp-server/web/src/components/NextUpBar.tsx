@@ -15,6 +15,7 @@ import { attentionHolds, copyFor, copyLineText, reachForItem, LANE_WORD } from "
 import { DemoTag } from "./ProvenanceMarker";
 import { resumePromptFor } from "./ResumeQuestionsBanner";
 import { RequestPips, RequestResumeButton, useRequestResumeBridge } from "./RequestComposerBanner";
+import { useIsStandaloneSession } from "../lib/standaloneSession";
 
 /**
  * #430 PR 2 — THE NEXT-UP BAR (docs/design/attention-hierarchy.md §4). One line
@@ -118,6 +119,7 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
   const artifacts = useArtifactStore((s) => s.artifacts);
   const comments = useArtifactStore((s) => s.comments);
   const requests = useArtifactStore((s) => s.requests);
+  const isStandalone = useIsStandaloneSession();
   const selectArtifact = useArtifactStore((s) => s.openArtifact);
   const sampleContent = useArtifactStore((s) => s.sampleContent);
   const sampleSessionIds = useArtifactStore((s) => s.sampleSessionIds);
@@ -138,7 +140,9 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
     artifacts,
     visibleSelectedArtifactId,
     comments,
-    requests,
+    // Historical MCP requests remain in the pips below, but cannot be read by
+    // a standalone agent and must not appear as active waiting work.
+    requests: isStandalone ? [] : requests,
     sessionLabels,
     boundSessionId,
     sample: { content: sampleContent, sessionIds: sampleSessionIds },
@@ -154,7 +158,7 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
       // `ask` is terminal-held (#430 slice 1 — lib/attentionCopy).
       holds: attentionHolds(blocks, lastSeenAt),
     },
-  }), [artifacts, visibleSelectedArtifactId, comments, requests, sessionLabels, boundSessionId, sampleContent, sampleSessionIds, tabOffline, staleDaemon, snapshotUnavailable, sessionConflict, replayActive, blocks, lastSeenAt]);
+  }), [artifacts, visibleSelectedArtifactId, comments, requests, isStandalone, sessionLabels, boundSessionId, sampleContent, sampleSessionIds, tabOffline, staleDaemon, snapshotUnavailable, sessionConflict, replayActive, blocks, lastSeenAt]);
 
   const agentGone = noAgentLive(activeSessions);
   // #457 state G — the outage clock (ticks only while disconnected).
