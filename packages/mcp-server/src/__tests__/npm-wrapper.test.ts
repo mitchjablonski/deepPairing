@@ -2,7 +2,7 @@
  * #681 — the bare `deeppairing` npm package is a thin entry point that loads
  * this package's CLI. These checks pin the contract between the two
  * manifests, so a rename of the CLI entry, the `main` field or the bin cannot
- * silently break `npx deeppairing`.
+ * silently break the bare-name npx route.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
