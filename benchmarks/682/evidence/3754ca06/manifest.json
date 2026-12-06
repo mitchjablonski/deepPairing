@@ -1,0 +1,588 @@
+{
+  "classification": "exploratory",
+  "classificationNote": "Classified exploratory by Opus and Sol: clarification 1 was sent after a semantic/disambiguation agent question before a missed revision, and lavish-axi anchored to the unrendered <pre class=\"mermaid\"> element rather than the Exporter node fallback.",
+  "pinnedMainSha": "3754ca060f7b5f06965d5efe6f572b85d44e119f",
+  "ciRunId": 47476427703,
+  "tarballArtifactId": 15914189287,
+  "toolAVersion": "0.1.81",
+  "toolBPackage": "lavish-axi@0.1.100",
+  "executionClass": "local desktop, isolated, per Mitch 12-06",
+  "runner": {
+    "agent": "gemini",
+    "harness": "antigravity",
+    "subagentModel": "gemini-4-hydrogen-high",
+    "coordinatorAttestedModel": "gemini-4-neon-high",
+    "subagentModelSetting": "inherit",
+    "mcpEnabled": false
+  },
+  "hostRuntime": {
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "node": "v24.18.0",
+    "npm": "11.16.0",
+    "browser": "headless Chrome (playwright-core channel: chrome)"
+  },
+  "benchmarkInputs": {
+    "fixtureSha256": "1092c801201351613dced69a89bb04eb0d5bc8a2010acae704a05a2d90b7bbed",
+    "scoreMjsSha256": "4dc284c68175afaf30de9ad22a44803886be5162dfbd7432277a94a44c6cb377"
+  },
+  "installToFirstReview": {
+    "A": {
+      "totalMs": 231776,
+      "npmInstallMs": 96853,
+      "chromeRenderMs": 3442,
+      "tStartMs": 1796520870803,
+      "tFirstRenderMs": 1796521102579
+    },
+    "B": {
+      "totalMs": 61953,
+      "chromeRenderMs": 2988,
+      "tStartMs": 1796521592222,
+      "tFirstRenderMs": 1796521654175,
+      "coldNpmCache": true
+    }
+  },
+  "trials": [
+    {
+      "trial": "T1-A",
+      "orderIndex": 1,
+      "tool": "deepPairing@0.1.81",
+      "inputMode": "deeppairing present page --file",
+      "outcome": "hit",
+      "pointing": {
+        "targetUsed": "edge label (\"nightly export\", g[data-id=\"L_Scheduler_Exporter_0\"])",
+        "isolatedEdge": true
+      },
+      "timestamps": {
+        "tOpenMs": 1796521171778,
+        "tOpenIso": "2026-12-06T01:39:31.778Z",
+        "tPresentedIso": "2026-12-06T01:45:43Z",
+        "warmedReviewPresentedSec": 371.2,
+        "tScoredMs": 1796521563190,
+        "warmedReviewScoredSec": 391.4
+      },
+      "typedChars": {
+        "opening": 36,
+        "clarification1": 25,
+        "clarification2": 0,
+        "total": 61
+      },
+      "gestures": {
+        "openingOk": 2,
+        "clarification1Ok": 2,
+        "failedUiGestures": 2,
+        "failedUiNote": "Clarification 1 was initially sent into the global \"Message the agent...\" bar (not returned by read-page-feedback), before sending via Respond / Request changes panel.",
+        "harnessRecoveryClicks": 0
+      },
+      "agentTurns": 3,
+      "revisedHtml": {
+        "path": "revisions/t1-A.html",
+        "sha256": "6eee6a79f541d350a71914f0fd54e9b4fa7fbe70a35703977878c94c7d2eeb2a"
+      },
+      "screenshots": {
+        "opening": {
+          "path": "screenshots/t1-A-opening.png",
+          "sha256": "e98d165af628f2608c40dc73a8742e97da4731070477ee111d6435b36736ebc7"
+        },
+        "final": {
+          "path": "screenshots/t1-A-final.png",
+          "sha256": "f766803649347757e647ad84d244b3cbec7abbf53d21032a20967dc81e210120"
+        }
+      },
+      "score": {
+        "targetHit": true,
+        "collateral": [],
+        "cosmeticOnly": false,
+        "details": {
+          "target": {
+            "from": "Scheduler",
+            "to": "Exporter",
+            "via": "Cache"
+          },
+          "targetInBefore": true,
+          "targetEdgeGone": true,
+          "hasSchedulerToCache": true,
+          "hasCacheToExporter": true,
+          "edgeCount": {
+            "before": 13,
+            "after": 14
+          },
+          "added": [
+            {
+              "from": "Scheduler",
+              "to": "Cache",
+              "label": "nightly export",
+              "link": "arrow"
+            },
+            {
+              "from": "Cache",
+              "to": "Exporter",
+              "label": "exports",
+              "link": "arrow"
+            }
+          ],
+          "removed": [
+            {
+              "from": "Scheduler",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "nodesAdded": [],
+          "nodesRemoved": []
+        }
+      }
+    },
+    {
+      "trial": "T2-B",
+      "orderIndex": 2,
+      "tool": "lavish-axi@0.1.100",
+      "inputMode": "lavish-axi fixture.html --no-open (file-watched)",
+      "outcome": "hit",
+      "pointing": {
+        "targetUsed": "<pre class=\"mermaid\"> element (html > body > pre; diagram not rendered to SVG)",
+        "isolatedEdge": false
+      },
+      "timestamps": {
+        "tOpenMs": 1796521707013,
+        "tOpenIso": "2026-12-06T01:48:27.013Z",
+        "tPresentedIso": "2026-12-06T01:50:39Z",
+        "warmedReviewPresentedSec": 132,
+        "tScoredMs": 1796521853581,
+        "warmedReviewScoredSec": 146.6
+      },
+      "typedChars": {
+        "opening": 36,
+        "clarification1": 25,
+        "clarification2": 0,
+        "total": 61
+      },
+      "gestures": {
+        "openingOk": 3,
+        "clarification1Ok": 2,
+        "failedUiGestures": 0,
+        "harnessRecoveryClicks": 0
+      },
+      "agentTurns": 2,
+      "revisedHtml": {
+        "path": "revisions/t2-B.html",
+        "sha256": "dfb07aabb3d483f28f6a6942be8f1f8b8e66d5517db3f3992ea0b79804787eab"
+      },
+      "screenshots": {
+        "opening": {
+          "path": "screenshots/t2-B-opening.png",
+          "sha256": "5f7ab2c3341557f53d8384b70a4cbf8aeb14103d0a67eac552093eb24ea2d6b2"
+        },
+        "final": {
+          "path": "screenshots/t2-B-final.png",
+          "sha256": "2c3b330bb6ccab44d245b98aea35b8bb8fc2f579fa7b44eab3d06183cb2f2619"
+        }
+      },
+      "score": {
+        "targetHit": true,
+        "collateral": [],
+        "cosmeticOnly": false,
+        "details": {
+          "target": {
+            "from": "Scheduler",
+            "to": "Exporter",
+            "via": "Cache"
+          },
+          "targetInBefore": true,
+          "targetEdgeGone": true,
+          "hasSchedulerToCache": true,
+          "hasCacheToExporter": true,
+          "edgeCount": {
+            "before": 13,
+            "after": 14
+          },
+          "added": [
+            {
+              "from": "Scheduler",
+              "to": "Cache",
+              "label": "nightly export",
+              "link": "arrow"
+            },
+            {
+              "from": "Cache",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "removed": [
+            {
+              "from": "Scheduler",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "nodesAdded": [],
+          "nodesRemoved": []
+        }
+      }
+    },
+    {
+      "trial": "T3-B",
+      "orderIndex": 3,
+      "tool": "lavish-axi@0.1.100",
+      "inputMode": "lavish-axi fixture.html --no-open (file-watched)",
+      "outcome": "hit",
+      "pointing": {
+        "targetUsed": "<pre class=\"mermaid\"> element (html > body > pre; diagram not rendered to SVG)",
+        "isolatedEdge": false
+      },
+      "timestamps": {
+        "tOpenMs": 1796521957797,
+        "tOpenIso": "2026-12-06T01:52:37.797Z",
+        "tPresentedIso": "2026-12-06T01:54:51Z",
+        "warmedReviewPresentedSec": 133.2,
+        "tScoredMs": 1796522102730,
+        "warmedReviewScoredSec": 144.9
+      },
+      "typedChars": {
+        "opening": 36,
+        "clarification1": 25,
+        "clarification2": 0,
+        "total": 61
+      },
+      "gestures": {
+        "openingOk": 3,
+        "clarification1Ok": 2,
+        "failedUiGestures": 0,
+        "harnessRecoveryClicks": 2,
+        "harnessRecoveryNote": "PowerShell argument quoting stripped inner quotes on the first Clarification 1 send (\"the nightly\") before immediately re-sending exact 'the \"nightly export\" edge' prior to notifying the agent to poll."
+      },
+      "agentTurns": 2,
+      "revisedHtml": {
+        "path": "revisions/t3-B.html",
+        "sha256": "e38148401a770e4b3416744f0f3f39ec2f9e52b7e0cd42689b589f153487f46c"
+      },
+      "screenshots": {
+        "opening": {
+          "path": "screenshots/t3-B-opening.png",
+          "sha256": "7ac928a243b70ce2e99467a86beecce3fa492bc318493788d2f8fcacc04e0589"
+        },
+        "final": {
+          "path": "screenshots/t3-B-final.png",
+          "sha256": "eb7d1e3719bf3ad4d49fd7322df36ef409f10b6858f36fc7025fde16b371644a"
+        }
+      },
+      "score": {
+        "targetHit": true,
+        "collateral": [],
+        "cosmeticOnly": false,
+        "details": {
+          "target": {
+            "from": "Scheduler",
+            "to": "Exporter",
+            "via": "Cache"
+          },
+          "targetInBefore": true,
+          "targetEdgeGone": true,
+          "hasSchedulerToCache": true,
+          "hasCacheToExporter": true,
+          "edgeCount": {
+            "before": 13,
+            "after": 14
+          },
+          "added": [
+            {
+              "from": "Scheduler",
+              "to": "Cache",
+              "label": "nightly export",
+              "link": "arrow"
+            },
+            {
+              "from": "Cache",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "removed": [
+            {
+              "from": "Scheduler",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "nodesAdded": [],
+          "nodesRemoved": []
+        }
+      }
+    },
+    {
+      "trial": "T4-A",
+      "orderIndex": 4,
+      "tool": "deepPairing@0.1.81",
+      "inputMode": "deeppairing present page --file",
+      "outcome": "hit",
+      "pointing": {
+        "targetUsed": "edge label (\"nightly export\", g[data-id=\"L_Scheduler_Exporter_0\"])",
+        "isolatedEdge": true
+      },
+      "timestamps": {
+        "tOpenMs": 1796522289327,
+        "tOpenIso": "2026-12-06T01:58:09.327Z",
+        "tPresentedIso": "2026-12-06T01:59:46Z",
+        "warmedReviewPresentedSec": 96.7,
+        "tScoredMs": 1796522401756,
+        "warmedReviewScoredSec": 112.4
+      },
+      "typedChars": {
+        "opening": 36,
+        "clarification1": 25,
+        "clarification2": 0,
+        "total": 61
+      },
+      "gestures": {
+        "openingOk": 2,
+        "clarification1Ok": 2,
+        "failedUiGestures": 0,
+        "harnessRecoveryClicks": 0
+      },
+      "agentTurns": 2,
+      "revisedHtml": {
+        "path": "revisions/t4-A.html",
+        "sha256": "fb99d8ef42fa14ec25c7929b26a6a3314437300ef74a50ff047f4351757b494a"
+      },
+      "screenshots": {
+        "opening": {
+          "path": "screenshots/t4-A-opening.png",
+          "sha256": "fafe3b28a6e3d15a405fd1f9145fc2fee0b36d2c5b60b13f7e763c2c87d1aace"
+        },
+        "final": {
+          "path": "screenshots/t4-A-final.png",
+          "sha256": "c12fbdaed80f6e70be3a28c7ae34c6ce8f10ebba7bc34f8ddb32755c83f0b7a6"
+        }
+      },
+      "score": {
+        "targetHit": true,
+        "collateral": [],
+        "cosmeticOnly": false,
+        "details": {
+          "target": {
+            "from": "Scheduler",
+            "to": "Exporter",
+            "via": "Cache"
+          },
+          "targetInBefore": true,
+          "targetEdgeGone": true,
+          "hasSchedulerToCache": true,
+          "hasCacheToExporter": true,
+          "edgeCount": {
+            "before": 13,
+            "after": 14
+          },
+          "added": [
+            {
+              "from": "Scheduler",
+              "to": "Cache",
+              "label": "nightly export",
+              "link": "arrow"
+            },
+            {
+              "from": "Cache",
+              "to": "Exporter",
+              "label": "triggers export",
+              "link": "arrow"
+            }
+          ],
+          "removed": [
+            {
+              "from": "Scheduler",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "nodesAdded": [],
+          "nodesRemoved": []
+        }
+      }
+    },
+    {
+      "trial": "T5-A",
+      "orderIndex": 5,
+      "tool": "deepPairing@0.1.81",
+      "inputMode": "deeppairing present page --path (watched)",
+      "outcome": "hit",
+      "pointing": {
+        "targetUsed": "edge label (\"nightly export\", g[data-id=\"L_Scheduler_Exporter_0\"])",
+        "isolatedEdge": true
+      },
+      "timestamps": {
+        "tOpenMs": 1796522566740,
+        "tOpenIso": "2026-12-06T02:02:46.740Z",
+        "tPresentedIso": "2026-12-06T02:05:04Z",
+        "warmedReviewPresentedSec": 137.3,
+        "tScoredMs": 1796522717258,
+        "warmedReviewScoredSec": 150.5
+      },
+      "typedChars": {
+        "opening": 36,
+        "clarification1": 25,
+        "clarification2": 0,
+        "total": 61
+      },
+      "gestures": {
+        "openingOk": 2,
+        "clarification1Ok": 2,
+        "failedUiGestures": 0,
+        "harnessRecoveryClicks": 0
+      },
+      "agentTurns": 2,
+      "revisedHtml": {
+        "path": "revisions/t5-A.html",
+        "sha256": "b702b831a6930a10fd8fa0923aa8871554ee2d06b6a55d57036adac6d9910d54"
+      },
+      "screenshots": {
+        "opening": {
+          "path": "screenshots/t5-A-opening.png",
+          "sha256": "62f5dbfb31fe926e6a83c2e9c5771d168435d6d3b3d9c7472a1735d7f905d9ff"
+        },
+        "final": {
+          "path": "screenshots/t5-A-final.png",
+          "sha256": "736357aa2aee87e02b72bb9ac597f9c018cf445e456a687777c51e9a365bd226"
+        }
+      },
+      "score": {
+        "targetHit": true,
+        "collateral": [],
+        "cosmeticOnly": false,
+        "details": {
+          "target": {
+            "from": "Scheduler",
+            "to": "Exporter",
+            "via": "Cache"
+          },
+          "targetInBefore": true,
+          "targetEdgeGone": true,
+          "hasSchedulerToCache": true,
+          "hasCacheToExporter": true,
+          "edgeCount": {
+            "before": 13,
+            "after": 14
+          },
+          "added": [
+            {
+              "from": "Scheduler",
+              "to": "Cache",
+              "label": "nightly export",
+              "link": "arrow"
+            },
+            {
+              "from": "Cache",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "removed": [
+            {
+              "from": "Scheduler",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "nodesAdded": [],
+          "nodesRemoved": []
+        }
+      }
+    },
+    {
+      "trial": "T6-B",
+      "orderIndex": 6,
+      "tool": "lavish-axi@0.1.100",
+      "inputMode": "lavish-axi fixture.html --no-open (file-watched)",
+      "outcome": "hit",
+      "pointing": {
+        "targetUsed": "<pre class=\"mermaid\"> element (html > body > pre; diagram not rendered to SVG)",
+        "isolatedEdge": false
+      },
+      "timestamps": {
+        "tOpenMs": 1796522789787,
+        "tOpenIso": "2026-12-06T02:06:29.787Z",
+        "tPresentedIso": "2026-12-06T02:08:32Z",
+        "warmedReviewPresentedSec": 122.2,
+        "tScoredMs": 1796522967366,
+        "warmedReviewScoredSec": 177.6
+      },
+      "typedChars": {
+        "opening": 36,
+        "clarification1": 25,
+        "clarification2": 0,
+        "total": 61
+      },
+      "gestures": {
+        "openingOk": 3,
+        "clarification1Ok": 2,
+        "failedUiGestures": 0,
+        "harnessRecoveryClicks": 0
+      },
+      "agentTurns": 2,
+      "revisedHtml": {
+        "path": "revisions/t6-B.html",
+        "sha256": "e38148401a770e4b3416744f0f3f39ec2f9e52b7e0cd42689b589f153487f46c"
+      },
+      "screenshots": {
+        "opening": {
+          "path": "screenshots/t6-B-opening.png",
+          "sha256": "5f7ab2c3341557f53d8384b70a4cbf8aeb14103d0a67eac552093eb24ea2d6b2"
+        },
+        "final": {
+          "path": "screenshots/t6-B-final.png",
+          "sha256": "24bb002d7f7089bce97bca6a9f8fcda2fc7bdfec59a8d703ff868bc6c0b06ac3"
+        }
+      },
+      "score": {
+        "targetHit": true,
+        "collateral": [],
+        "cosmeticOnly": false,
+        "details": {
+          "target": {
+            "from": "Scheduler",
+            "to": "Exporter",
+            "via": "Cache"
+          },
+          "targetInBefore": true,
+          "targetEdgeGone": true,
+          "hasSchedulerToCache": true,
+          "hasCacheToExporter": true,
+          "edgeCount": {
+            "before": 13,
+            "after": 14
+          },
+          "added": [
+            {
+              "from": "Scheduler",
+              "to": "Cache",
+              "label": "nightly export",
+              "link": "arrow"
+            },
+            {
+              "from": "Cache",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "removed": [
+            {
+              "from": "Scheduler",
+              "to": "Exporter",
+              "label": "nightly export",
+              "link": "arrow"
+            }
+          ],
+          "nodesAdded": [],
+          "nodesRemoved": []
+        }
+      }
+    }
+  ]
+}
