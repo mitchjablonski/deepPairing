@@ -406,16 +406,20 @@ describe("present_page — optional title inference (#819 sts-ex75)", () => {
     expect(pages()[2]!.title).toBe("file-fallback.html");
   });
 
-  it("refuses blank explicit title and un-inferrable inline html with no title", async () => {
+  it("keeps an explicit nonempty whitespace title as the existing MCP contract permits", async () => {
     const blank = await callTool("present_page", { title: "   ", html: "<title>Ignored</title><p>Body</p>" });
-    expect(blank.isError).toBe(true);
-    expect(blank.text).toContain("INPUT_VALIDATION_FAILED");
+    expect(blank.isError).toBeFalsy();
+    expect(pages()[0]!.title).toBe("   ");
+    expect(pages()[0]!.content).toMatchObject({ title: "   " });
+  });
 
+  it("still refuses empty explicit title and un-inferrable inline html with no title", async () => {
+    const empty = await callTool("present_page", { title: "", html: "<title>Ignored</title><p>Body</p>" });
+    expect(empty.isError).toBe(true);
+    expect(empty.text).toContain("INPUT_VALIDATION_FAILED");
     const missing = await callTool("present_page", { html: "<p>Body only with no title or heading</p>" });
     expect(missing.isError).toBe(true);
     expect(missing.text).toContain("INPUT_VALIDATION_FAILED");
     expect(pages()).toHaveLength(0);
   });
 });
-
-

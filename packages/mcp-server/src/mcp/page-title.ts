@@ -20,12 +20,35 @@ const SKIP_CONTAINERS = ["script", "style", "template", "textarea", "xmp", "svg"
 function normalizeTitleText(raw: string): string {
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
-  return cleaned.length <= INFERRED_TITLE_MAX_CHARS ? cleaned : cleaned.slice(0, INFERRED_TITLE_MAX_CHARS).trim();
+  if (cleaned.length <= INFERRED_TITLE_MAX_CHARS) return cleaned;
+  let end = INFERRED_TITLE_MAX_CHARS;
+  // Keep an astral character intact when the UTF-16 cap falls between its halves.
+  if (cleaned.charCodeAt(end - 1) >= 0xd800 && cleaned.charCodeAt(end - 1) <= 0xdbff &&
+      cleaned.charCodeAt(end) >= 0xdc00 && cleaned.charCodeAt(end) <= 0xdfff) end--;
+  return cleaned.slice(0, end).trim();
+}
+
+/** End of one tag, ignoring delimiters inside single/double-quoted attributes.
+ * Called only while advancing the scan, so even an unterminated quote is bounded. */
+function tagEnd(html: string, from: number): number {
+  let quote = 0;
+  for (let i = from; i < html.length; i++) {
+    const c = html.charCodeAt(i);
+    if (quote) {
+      if (c === quote) quote = 0;
+    } else if (c === 34 || c === 39) quote = c;
+    else if (c === 62) return i;
+  }
+  return -1;
 }
 
 function asciiLower(s: string): string {
   // ASCII-only lowercasing keeps `lower` index-aligned with `s`.
   return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+}
+
+function startsTag(html: string, at: number): boolean {
+  return /[a-z/!?]/.test(html[at + 1] ?? "");
 }
 
 function makeScanners(html: string, lower: string) {
@@ -40,14 +63,40 @@ function makeScanners(html: string, lower: string) {
     let pos = from;
     let found = -1;
     while (pos < lower.length) {
-      const at = lower.indexOf(needle, pos);
+      // Heading text contains markup: a closing-looking token in an attribute
+      // or comment is not the heading's closing tag. Raw-text title/script
+      // bodies retain HTML's literal closing-marker behavior.
+      const at = lower.indexOf(tag === "h1" ? "<" : needle, pos);
       if (at === -1) break;
+      if (tag === "h1" && lower.startsWith("<!--", at)) {
+        if (lower.startsWith("<!-->", at)) { pos = at + 5; continue; }
+        if (lower.startsWith("<!--->", at)) { pos = at + 6; continue; }
+        const end = findCommentEnd(at + 4);
+        if (end === -1) break;
+        pos = end;
+        continue;
+      }
+      if (tag === "h1" && !lower.startsWith(needle, at)) {
+        // A literal less-than in text ("1 < 2") does not begin a tag.
+        if (!startsTag(lower, at)) { pos = at + 1; continue; }
+        const end = tagEnd(html, at + 1);
+        if (end === -1) break;
+        const skip = SKIP_CONTAINERS.find((container) => opensElement(lower, at, container));
+        const close = skip ? findTagClose(skip, end + 1) : -1;
+        const closeEnd = close === -1 ? -1 : tagEnd(html, close + 1);
+        pos = closeEnd === -1 ? end + 1 : closeEnd + 1;
+        continue;
+      }
       const next = lower.charCodeAt(at + needle.length);
       if (Number.isNaN(next) || next === 62 /* > */ || next === 47 /* / */ || next <= 32) {
         found = at;
         break;
       }
-      pos = at + needle.length;
+      if (tag === "h1") {
+        const end = tagEnd(html, at + 1);
+        if (end === -1) break;
+        pos = end + 1;
+      } else pos = at + needle.length;
     }
     lastClose.set(tag, found);
     return found;
@@ -89,6 +138,11 @@ function extractHeadingRawText(inner: string): string {
       break;
     }
     text += inner.slice(i, lt);
+    if (!startsTag(lower, lt)) {
+      text += "<";
+      i = lt + 1;
+      continue;
+    }
     if (lower.startsWith("<!--", lt)) {
       if (lower.startsWith("<!-->", lt)) { i = lt + 5; continue; }
       if (lower.startsWith("<!--->", lt)) { i = lt + 6; continue; }
@@ -96,7 +150,7 @@ function extractHeadingRawText(inner: string): string {
       i = end === -1 ? n : end;
       continue;
     }
-    const gt = inner.indexOf(">", lt + 1);
+    const gt = tagEnd(inner, lt + 1);
     if (gt === -1) {
       text += inner.slice(lt);
       break;
@@ -116,7 +170,7 @@ function extractHeadingRawText(inner: string): string {
         continue;
       }
       if (literal) text += " " + inner.slice(gt + 1, close);
-      const closeEnd = inner.indexOf(">", close);
+      const closeEnd = tagEnd(inner, close + 1);
       text += " ";
       i = closeEnd === -1 ? n : closeEnd + 1;
       continue;
@@ -155,6 +209,7 @@ export function inferPageTitle(html: string, filenameSource?: string): string | 
   while (i < n) {
     const lt = html.indexOf("<", i);
     if (lt === -1) break;
+    if (!startsTag(lower, lt)) { i = lt + 1; continue; }
 
     if (lower.startsWith("<!--", lt)) {
       if (lower.startsWith("<!-->", lt)) { i = lt + 5; continue; }
@@ -165,7 +220,7 @@ export function inferPageTitle(html: string, filenameSource?: string): string | 
       continue;
     }
 
-    const gt = html.indexOf(">", lt + 1);
+    const gt = tagEnd(html, lt + 1);
     if (gt === -1) break;
 
     if (opensElement(lower, lt, "plaintext")) break;
@@ -179,7 +234,7 @@ export function inferPageTitle(html: string, filenameSource?: string): string | 
         i = gt + 1;
         continue;
       }
-      const closeEnd = html.indexOf(">", close);
+      const closeEnd = tagEnd(html, close + 1);
       i = closeEnd === -1 ? n : closeEnd + 1;
       continue;
     }
@@ -194,7 +249,7 @@ export function inferPageTitle(html: string, filenameSource?: string): string | 
       const decoded = decodeHtmlEntities(rawTitle).text;
       const candidate = normalizeTitleText(decoded);
       if (candidate) return candidate;
-      const closeEnd = html.indexOf(">", close);
+      const closeEnd = tagEnd(html, close + 1);
       i = closeEnd === -1 ? n : closeEnd + 1;
       continue;
     }
@@ -208,7 +263,7 @@ export function inferPageTitle(html: string, filenameSource?: string): string | 
       const rawHeading = extractHeadingRawText(html.slice(gt + 1, close));
       const candidate = normalizeTitleText(decodeHtmlEntities(rawHeading).text);
       if (candidate) firstH1 = candidate;
-      const closeEnd = html.indexOf(">", close);
+      const closeEnd = tagEnd(html, close + 1);
       i = closeEnd === -1 ? n : closeEnd + 1;
       continue;
     }

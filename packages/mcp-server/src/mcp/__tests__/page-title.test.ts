@@ -2,6 +2,28 @@ import { describe, expect, it } from "vitest";
 import { inferPageTitle, INFERRED_TITLE_MAX_CHARS } from "../page-title.js";
 
 describe("inferPageTitle (#819 sts-ex75)", () => {
+  it("ignores quoted tag delimiters in title, heading, and inline attributes", () => {
+    expect(inferPageTitle('<title data-note=">">Real title</title>')).toBe("Real title");
+    expect(inferPageTitle("<h1 data-note='>'>Real heading</h1>")).toBe("Real heading");
+    expect(inferPageTitle('<h1>A <span data-note=">">real</span> heading</h1>')).toBe("A real heading");
+    expect(inferPageTitle('<div data-note="<title>Fake</title>"></div><h1>Real heading</h1>')).toBe("Real heading");
+  });
+
+  it("does not end a heading at closing-looking attribute, comment, or script text", () => {
+    expect(inferPageTitle('<h1>Real <span data-note="</h1>">heading</span> text</h1>')).toBe("Real heading text");
+    expect(inferPageTitle('<h1>Real <!-- </h1> -->heading</h1>')).toBe("Real heading");
+    expect(inferPageTitle('<h1>Real<script>const s = "</h1>";</script> heading</h1>')).toBe("Real heading");
+    expect(inferPageTitle('<p>1 < 2</p><h1>1 < 2 <em>today</em></h1>')).toBe("1 < 2 today");
+    expect(inferPageTitle('<h1 data-note="unterminated >Real</h1>', "fallback.html")).toBe("fallback.html");
+  });
+
+  it("does not split an astral character at the inferred title cap", () => {
+    const prefix = "A".repeat(INFERRED_TITLE_MAX_CHARS - 1);
+    expect(inferPageTitle(`<title>${prefix}😀tail</title>`)).toBe(prefix);
+    const fits = "A".repeat(INFERRED_TITLE_MAX_CHARS - 2) + "😀";
+    expect(inferPageTitle(`<title>${fits}tail</title>`)).toBe(fits);
+  });
+
   it("prefers <title> over <h1> and filename, decoding entities and collapsing whitespace", () => {
     const html = `<!doctype html><html><head>
       <TITLE>  Cache\n\t Architecture &mdash; Caf&eacute; &#8212; v2 </TITLE>

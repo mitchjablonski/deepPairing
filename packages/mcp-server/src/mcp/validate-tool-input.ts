@@ -1255,12 +1255,6 @@ export function validatePresentPageInput(args: Record<string, unknown> | null | 
     return { ok: false, error: formatValidationError("present_page", result.error, EXAMPLE_PAGE, args) };
   }
   const d = result.data;
-  if (d.title !== undefined && !d.title.trim()) {
-    return {
-      ok: false,
-      error: pageError("present_page", "`title` must not be blank."),
-    };
-  }
   if ((d.html === undefined) === (d.path === undefined)) {
     return {
       ok: false,
