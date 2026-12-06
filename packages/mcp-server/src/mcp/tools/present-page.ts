@@ -3,6 +3,7 @@ import path from "node:path";
 import { nanoid } from "nanoid";
 import { PAGE_HTML_MAX_BYTES, type Artifact, type PageContent } from "@deeppairing/shared";
 import { preflightArtifact } from "../artifact-preflight.js";
+import { inferPageTitle } from "../page-title.js";
 import { validatePresentPageInput, pageTooLargeError, type ToolErrorResponse } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle } from "../tasks-probe.js";
 import { persistPreflightTrace, formatPreflightTraceSummary, notifyResourcesListChanged, revisionNudge, linkServedRequest, hashPresentArgs, buildDedupResponse, formatStyleWarnings } from "../tool-helpers.js";
@@ -198,8 +199,13 @@ export async function presentPage(
     html = input.html ?? "";
   }
 
+  const title = input.title ?? inferPageTitle(html, sourcePath);
+  if (!title) {
+    return refuse("`title` was omitted and could not be inferred from `<title>`, `<h1>`, or a filename. Pass `title` explicitly.").error;
+  }
+
   const content: PageContent = {
-    title: input.title,
+    title,
     ...(input.summary !== undefined ? { summary: input.summary } : {}),
     html,
     ...(sourcePath !== undefined ? { sourcePath } : {}),
@@ -210,7 +216,7 @@ export async function presentPage(
   // projection (artifact-preflight.ts "page") feeds the title, summary, the
   // page's visible text and the declared concept; a match returns the stored
   // reason as REJECTED_APPROACH_BLOCKED and nothing is created.
-  const pre = (await preflightArtifact(ctx, "present_page", "page", input.title, content, opts.standalone ? { standalone: true } : {}))!;
+  const pre = (await preflightArtifact(ctx, "present_page", "page", title, content, opts.standalone ? { standalone: true } : {}))!;
   if (!pre.ok) return pre.response;
 
   // N2 — short-window de-dup for an identical, still-draft page. Hash the
@@ -228,7 +234,7 @@ export async function presentPage(
     const createInput: CreateArtifactParams = {
       id,
       type: "page",
-      title: input.title,
+      title,
       content,
       feature: typeof args?.feature === "string" ? args.feature : undefined,
       presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : undefined,
@@ -262,7 +268,7 @@ export async function presentPage(
   const servedNote = await linkServedRequest(ctx.store, args, artifact.id);
 
   const traceSummary = formatPreflightTraceSummary(pre.trace);
-  const nudge = await revisionNudge(ctx.store, "page", input.title, id);
+  const nudge = await revisionNudge(ctx.store, "page", title, id);
   // #714 gap 6 — non-blocking authoring lint. Runs after the gate and the
   // write, so it can never change what is refused or stored; a lint bug must
   // never cost the agent its result.

@@ -89,8 +89,8 @@ QUICK START (a page review; the numbered steps below have the details)
        -> save the sessionId; give the human the companionUrl
   2. deeppairing serve --session-id <sessionId>
        only if your harness kills leftover processes: run it in the background (1a)
-  3. deeppairing present page --session-id <sessionId> --request-id <uuid> --file page.html --title "Title"
-       -> keep the artifactId (request ids: step 7)
+  3. deeppairing present page --session-id <sessionId> --file page.html
+       -> keep the artifactId (--title and --request-id are optional; steps 3, 7)
   4. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
        repeat while waitStatus is "timed_out"; act on the verdict and comments (4)
   5. new version: deeppairing revise-page --help (5)
@@ -155,7 +155,8 @@ WHEN TO PRESENT
        running and shutting down on its own once idle.
 
 2. PRESENT OPTIONS
-  deeppairing present options --session-id <sessionId> --request-id <uuid> --file options.json
+  deeppairing present options --session-id <sessionId> [--request-id <uuid>] --file options.json
+  --request-id is optional: when omitted, a UUID is generated and echoed as requestId (step 7).
   options.json is one JSON object:
     context   (required) the background the human needs to choose
     title     (optional) a short question naming the fork, max 80 chars
@@ -170,8 +171,10 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
   Keep the decisionId: you read the human's choice with it.
 
 3. PRESENT A PAGE
-  deeppairing present page --session-id <sessionId> --request-id <uuid> --path page.html --title "Title" [--summary S] [--concept C]
-  deeppairing present page --session-id <sessionId> --request-id <uuid> --file page.html --title "Title" [--summary S] [--concept C]
+  deeppairing present page --session-id <sessionId> [--request-id <uuid>] --path page.html [--title "Title"] [--summary S] [--concept C]
+  deeppairing present page --session-id <sessionId> [--request-id <uuid>] --file page.html [--title "Title"] [--summary S] [--concept C]
+  --title is optional: when omitted, it is inferred from <title>, then the
+  first <h1>, then the filename. --request-id is optional (step 7).
   Use exactly one of --path or --file. They start two different flows
   (step 5): --path names a file inside the project and the page is WATCHED;
   --file sends any readable file once, inline, and is not watched. Pages are
@@ -334,8 +337,12 @@ ${renderPageAuthoringGuide()}
   be answered.
 
 7. REQUEST IDS
-  Every present, revision or reply needs --request-id, a UUID you generate (for example
-  \`node -e "console.log(crypto.randomUUID())"\`).
+  --request-id is optional on present page and present options: when omitted,
+  the CLI generates a UUID for that call and echoes it as requestId in stdout
+  JSON (or in the stderr retry hint if a transport error leaves the result
+  uncertain). Retrying without --request-id creates a new artifact.
+  revise-page and reply-comment still require an explicit --request-id <uuid>
+  (for example \`node -e "console.log(crypto.randomUUID())"\`).
   - Retrying unchanged input (a timeout, a crash, output you never saw): reuse
     the SAME UUID. You get the original result back with "replayed": true,
     never a duplicate card or reply.

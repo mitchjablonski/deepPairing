@@ -503,7 +503,7 @@ export class DaemonClient implements IStore {
   async presentStandalonePage(
     expectedProjectRoot: string,
     operationId: string,
-    args: { title: string; summary?: string; concept?: string } & ({ htmlBase64: string; path?: never } | { path: string; htmlBase64?: never }),
+    args: { title?: string; summary?: string; concept?: string } & ({ htmlBase64: string; path?: never } | { path: string; htmlBase64?: never }),
     signal: AbortSignal,
   ): Promise<ToolResult> {
     try {

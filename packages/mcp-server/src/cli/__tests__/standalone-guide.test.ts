@@ -143,8 +143,12 @@ describe("deeppairing guide (#681)", () => {
     expect(inline).toContain("deeppairing revise-page");
     expect(inline).toContain("--ack-comment-id");
     // Both presents are shown, not just --path.
-    expect(guide).toContain("deeppairing present page --session-id <sessionId> --request-id <uuid> --path page.html");
-    expect(guide).toContain("deeppairing present page --session-id <sessionId> --request-id <uuid> --file page.html");
+    expect(guide).toContain("deeppairing present page --session-id <sessionId> [--request-id <uuid>] --path page.html [--title \"Title\"]");
+    expect(guide).toContain("deeppairing present page --session-id <sessionId> [--request-id <uuid>] --file page.html [--title \"Title\"]");
+    expect(guide).toContain("Retrying without --request-id creates a new artifact.");
+    expect(guide).toContain("revise-page and reply-comment still require an explicit --request-id <uuid>");
+    expect(guide).toContain("inferred from <title>, then the");
+    expect(guide).toContain("first <h1>, then the filename");
     // New-UUID-on-changed-bytes applies to --file input only; --path binds the path.
     expect(guide).toMatch(/the bytes of a --file page or revision/);
     expect(guide).toMatch(/A --path present binds the path, not the bytes/);

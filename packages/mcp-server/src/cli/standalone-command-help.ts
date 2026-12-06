@@ -14,11 +14,13 @@ const USAGE: ReadonlyMap<string, string> = new Map(Object.entries({
   task when your harness kills leftover processes.`,
   stop: `deeppairing stop --session-id <sessionId>
   Shut the daemon down when the task is done. Safe to repeat.`,
-  "present options": `deeppairing present options --session-id <sessionId> --request-id <uuid> --file options.json
-  Present 2-4 options for the human to choose from. Keep the decisionId it returns.`,
-  "present page": `deeppairing present page --session-id <sessionId> --request-id <uuid> (--file page.html | --path page.html) --title "Title" [--summary S] [--concept C]
+  "present options": `deeppairing present options --session-id <sessionId> [--request-id <uuid>] --file options.json
+  Present 2-4 options for the human to choose from. Keep the decisionId it returns.
+  Omit --request-id to auto-generate one (echoed as requestId; retrying without it creates a new card).`,
+  "present page": `deeppairing present page --session-id <sessionId> [--request-id <uuid>] (--file page.html | --path page.html) [--title "Title"] [--summary S] [--concept C]
   Present an HTML page for review. --file sends it once; --path watches a project file.
-  Keep the artifactId it returns.`,
+  Keep the artifactId it returns. If --title is omitted, it is inferred from <title>,
+  then <h1>, then the filename. Omit --request-id to auto-generate one (echoed as requestId).`,
   "revise-page": `deeppairing revise-page --session-id <sessionId> --artifact-id <artifactId> --request-id <uuid> --file page.html --reason "What changed" [--ack-comment-id <commentId> ...]
   Publish a new version of an inline (--file) page.`,
   "reply-comment": `deeppairing reply-comment --session-id <sessionId> --artifact-id <artifactId> --comment-id <commentId> --request-id <uuid> --answer "Your answer"

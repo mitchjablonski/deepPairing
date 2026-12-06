@@ -38649,7 +38649,7 @@ function extractPageAsks(html) {
     lastAt.set(needle, at);
     return at;
   };
-  const tagEnd = (lt) => {
+  const tagEnd2 = (lt) => {
     let at = lt + 1;
     while (at < n) {
       const c = html.charCodeAt(at);
@@ -38774,7 +38774,7 @@ function extractPageAsks(html) {
       i = end === -1 ? n : end;
       continue;
     }
-    const gt = tagEnd(lt);
+    const gt = tagEnd2(lt);
     if (gt === -1) {
       feed(html.slice(lt), "");
       break;
@@ -40520,7 +40520,7 @@ var EXAMPLE_PAGE = `{
   "path": "docs/review/cache-options.html"
 }`;
 var PresentPageInputSchema = external_exports.object({
-  title: external_exports.string().min(1).describe("The page's title (e.g. 'Session cache: three invalidation strategies')"),
+  title: external_exports.string().min(1).optional().describe("The page's title (optional: inferred from <title>, first <h1>, or filename when omitted)"),
   summary: external_exports.string().optional().describe("One or two sentences TO your pair: what the page shows and what you want from them. Rendered above the page."),
   html: external_exports.string().min(1).optional().describe("The page as inline, self-contained HTML (inline CSS/JS; no network: the frame blocks it). Give `html` OR `path`, not both."),
   path: external_exports.string().min(1).optional().describe("A UTF-8 HTML file inside the project root (relative or absolute), read at present time and again on each save while the page is under review. Give `html` OR `path`, not both."),
@@ -40568,7 +40568,7 @@ function validatePresentPageInput(args) {
   }
   const concept = typeof d.concept === "string" ? { name: d.concept.trim() } : d.concept;
   return admit("present_page", {
-    title: d.title,
+    ...d.title !== void 0 ? { title: d.title } : {},
     ...d.summary !== void 0 && d.summary.trim() ? { summary: d.summary } : {},
     ...d.html !== void 0 ? { html: d.html } : {},
     ...d.path !== void 0 ? { path: d.path } : {},
@@ -41290,6 +41290,245 @@ import path28 from "node:path";
 import fs25 from "node:fs";
 import path27 from "node:path";
 
+// src/mcp/page-title.ts
+var INFERRED_TITLE_MAX_CHARS = 200;
+var SKIP_CONTAINERS = ["script", "style", "template", "textarea", "xmp", "svg", "noembed", "noframes"];
+function normalizeTitleText(raw2) {
+  const cleaned = raw2.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  if (cleaned.length <= INFERRED_TITLE_MAX_CHARS) return cleaned;
+  let end = INFERRED_TITLE_MAX_CHARS;
+  if (cleaned.charCodeAt(end - 1) >= 55296 && cleaned.charCodeAt(end - 1) <= 56319 && cleaned.charCodeAt(end) >= 56320 && cleaned.charCodeAt(end) <= 57343) end--;
+  return cleaned.slice(0, end).trim();
+}
+function tagEnd(html, from) {
+  let quote = 0;
+  for (let i = from; i < html.length; i++) {
+    const c = html.charCodeAt(i);
+    if (quote) {
+      if (c === quote) quote = 0;
+    } else if (c === 34 || c === 39) quote = c;
+    else if (c === 62) return i;
+  }
+  return -1;
+}
+function asciiLower(s) {
+  return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+}
+function startsTag(html, at) {
+  return /[a-z/!?]/.test(html[at + 1] ?? "");
+}
+function makeScanners(html, lower) {
+  const lastClose = /* @__PURE__ */ new Map();
+  const lastMarker = /* @__PURE__ */ new Map();
+  const findTagClose = (tag, from) => {
+    const prev = lastClose.get(tag);
+    if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
+    const needle = `</${tag}`;
+    let pos = from;
+    let found = -1;
+    while (pos < lower.length) {
+      const at = lower.indexOf(tag === "h1" ? "<" : needle, pos);
+      if (at === -1) break;
+      if (tag === "h1" && lower.startsWith("<!--", at)) {
+        if (lower.startsWith("<!-->", at)) {
+          pos = at + 5;
+          continue;
+        }
+        if (lower.startsWith("<!--->", at)) {
+          pos = at + 6;
+          continue;
+        }
+        const end = findCommentEnd(at + 4);
+        if (end === -1) break;
+        pos = end;
+        continue;
+      }
+      if (tag === "h1" && !lower.startsWith(needle, at)) {
+        if (!startsTag(lower, at)) {
+          pos = at + 1;
+          continue;
+        }
+        const end = tagEnd(html, at + 1);
+        if (end === -1) break;
+        const skip = SKIP_CONTAINERS.find((container) => opensElement(lower, at, container));
+        const close = skip ? findTagClose(skip, end + 1) : -1;
+        const closeEnd = close === -1 ? -1 : tagEnd(html, close + 1);
+        pos = closeEnd === -1 ? end + 1 : closeEnd + 1;
+        continue;
+      }
+      const next = lower.charCodeAt(at + needle.length);
+      if (Number.isNaN(next) || next === 62 || next === 47 || next <= 32) {
+        found = at;
+        break;
+      }
+      if (tag === "h1") {
+        const end = tagEnd(html, at + 1);
+        if (end === -1) break;
+        pos = end + 1;
+      } else pos = at + needle.length;
+    }
+    lastClose.set(tag, found);
+    return found;
+  };
+  const findCommentEnd = (from) => {
+    const memo = (marker) => {
+      const prev = lastMarker.get(marker);
+      if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
+      const at = html.indexOf(marker, from);
+      lastMarker.set(marker, at);
+      return at;
+    };
+    const a = memo("-->");
+    const b = memo("--!>");
+    return a === -1 ? b === -1 ? -1 : b + 4 : b === -1 || a < b ? a + 3 : b + 4;
+  };
+  return { findTagClose, findCommentEnd };
+}
+function extractHeadingRawText(inner) {
+  const lower = asciiLower(inner);
+  const { findTagClose, findCommentEnd } = makeScanners(inner, lower);
+  const dropTags = [...DROP_ELEMENTS, "svg", "noembed", "noframes"];
+  let text = "";
+  let i = 0;
+  const n = inner.length;
+  while (i < n) {
+    const lt = inner.indexOf("<", i);
+    if (lt === -1) {
+      text += inner.slice(i);
+      break;
+    }
+    text += inner.slice(i, lt);
+    if (!startsTag(lower, lt)) {
+      text += "<";
+      i = lt + 1;
+      continue;
+    }
+    if (lower.startsWith("<!--", lt)) {
+      if (lower.startsWith("<!-->", lt)) {
+        i = lt + 5;
+        continue;
+      }
+      if (lower.startsWith("<!--->", lt)) {
+        i = lt + 6;
+        continue;
+      }
+      const end = findCommentEnd(lt + 4);
+      i = end === -1 ? n : end;
+      continue;
+    }
+    const gt = tagEnd(inner, lt + 1);
+    if (gt === -1) {
+      text += inner.slice(lt);
+      break;
+    }
+    if (opensElement(lower, lt, "plaintext")) {
+      text += " " + inner.slice(gt + 1);
+      break;
+    }
+    const drop = dropTags.find((tag) => opensElement(lower, lt, tag));
+    const literal2 = drop ? void 0 : TEXT_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
+    const container = drop ?? literal2;
+    if (container) {
+      const close = findTagClose(container, gt + 1);
+      if (close === -1) {
+        text += " ";
+        i = gt + 1;
+        continue;
+      }
+      if (literal2) text += " " + inner.slice(gt + 1, close);
+      const closeEnd = tagEnd(inner, close + 1);
+      text += " ";
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    const m = /^<\/?\s*([a-z][a-z0-9-]*)/.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)));
+    if (m && BLOCK_TAGS.has(m[1])) text += " ";
+    i = gt + 1;
+  }
+  return text;
+}
+function filenameFallback(filenameSource) {
+  if (!filenameSource) return void 0;
+  const parts = filenameSource.split(/[\\/]/).filter(Boolean);
+  const base = parts[parts.length - 1];
+  if (!base || base === "." || base === "..") return void 0;
+  const normalized = normalizeTitleText(base);
+  return normalized || void 0;
+}
+function inferPageTitle(html, filenameSource) {
+  const lower = asciiLower(html);
+  const { findTagClose, findCommentEnd } = makeScanners(html, lower);
+  let firstH1;
+  let i = 0;
+  const n = html.length;
+  while (i < n) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+    if (!startsTag(lower, lt)) {
+      i = lt + 1;
+      continue;
+    }
+    if (lower.startsWith("<!--", lt)) {
+      if (lower.startsWith("<!-->", lt)) {
+        i = lt + 5;
+        continue;
+      }
+      if (lower.startsWith("<!--->", lt)) {
+        i = lt + 6;
+        continue;
+      }
+      const end = findCommentEnd(lt + 4);
+      if (end === -1) break;
+      i = end;
+      continue;
+    }
+    const gt = tagEnd(html, lt + 1);
+    if (gt === -1) break;
+    if (opensElement(lower, lt, "plaintext")) break;
+    const skip = SKIP_CONTAINERS.find((tag) => opensElement(lower, lt, tag));
+    if (skip) {
+      const close = findTagClose(skip, gt + 1);
+      if (close === -1) {
+        i = gt + 1;
+        continue;
+      }
+      const closeEnd = tagEnd(html, close + 1);
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    if (opensElement(lower, lt, "title")) {
+      const close = findTagClose("title", gt + 1);
+      if (close === -1) {
+        i = gt + 1;
+        continue;
+      }
+      const rawTitle = html.slice(gt + 1, close);
+      const decoded = decodeHtmlEntities(rawTitle).text;
+      const candidate = normalizeTitleText(decoded);
+      if (candidate) return candidate;
+      const closeEnd = tagEnd(html, close + 1);
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    if (firstH1 === void 0 && opensElement(lower, lt, "h1")) {
+      const close = findTagClose("h1", gt + 1);
+      if (close === -1) {
+        i = gt + 1;
+        continue;
+      }
+      const rawHeading = extractHeadingRawText(html.slice(gt + 1, close));
+      const candidate = normalizeTitleText(decodeHtmlEntities(rawHeading).text);
+      if (candidate) firstH1 = candidate;
+      const closeEnd = tagEnd(html, close + 1);
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    i = gt + 1;
+  }
+  return firstH1 ?? filenameFallback(filenameSource);
+}
+
 // src/mcp/page-lint.ts
 var PAGE_LINT_LONG_PAGE_BYTES = 16 * 1024;
 var PAGE_LINT_CODES = {
@@ -41795,14 +42034,18 @@ async function presentPage(ctx, args, opts = {}) {
   } else {
     html = input.html ?? "";
   }
+  const title = input.title ?? inferPageTitle(html, sourcePath);
+  if (!title) {
+    return refuse("`title` was omitted and could not be inferred from `<title>`, `<h1>`, or a filename. Pass `title` explicitly.").error;
+  }
   const content = {
-    title: input.title,
+    title,
     ...input.summary !== void 0 ? { summary: input.summary } : {},
     html,
     ...sourcePath !== void 0 ? { sourcePath } : {},
     ...input.concept !== void 0 ? { concept: input.concept } : {}
   };
-  const pre = await preflightArtifact(ctx, "present_page", "page", input.title, content, opts.standalone ? { standalone: true } : {});
+  const pre = await preflightArtifact(ctx, "present_page", "page", title, content, opts.standalone ? { standalone: true } : {});
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_page", hashPresentArgs({ ...args ?? {}, html }));
   if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
@@ -41813,7 +42056,7 @@ async function presentPage(ctx, args, opts = {}) {
     const createInput = {
       id,
       type: "page",
-      title: input.title,
+      title,
       content,
       feature: typeof args?.feature === "string" ? args.feature : void 0,
       presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : void 0
@@ -41846,7 +42089,7 @@ async function presentPage(ctx, args, opts = {}) {
   await ctx.helpers.autoNameSession(artifact.title);
   const servedNote = await linkServedRequest(ctx.store, args, artifact.id);
   const traceSummary = formatPreflightTraceSummary(pre.trace);
-  const nudge = await revisionNudge(ctx.store, "page", input.title, id);
+  const nudge = await revisionNudge(ctx.store, "page", title, id);
   const warnings = safeLintPage(html);
   const from = sourcePath ? ` from ${sourcePath}` : "";
   const watchNote = sourcePath ? ` While it is under review, saving ${sourcePath} records a new version automatically (after ~2s of quiet, at most one per 10s); check_feedback tells you when, and which page comments lost their spot.` : "";
