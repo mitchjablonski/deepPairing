@@ -986,18 +986,18 @@ describe("connection store — handleMessage dispatch", () => {
       expect(toasts[0]!.body).not.toMatch(/every 30 seconds/i);
     });
 
-    it("#681 rerun — a standalone review's toast names the agent, not Claude", async () => {
+    it.each(["page_fixture", "decision_fixture"])("#817 — acknowledges saved standalone feedback on %s", async (artifactId) => {
       const { useToastStore } = await import("../toast");
       useToastStore.getState().dismissAll();
 
       useConnectionStore.getState().connect("review_abc");
       useConnectionStore.setState({ activeSessions: [{ sessionId: "review_abc", live: false } as any] });
-      activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1" });
+      activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1", artifactId, intent: "comment" });
       await flush();
 
       const toasts = useToastStore.getState().toasts;
-      expect(toasts[0]!.title).toMatch(/the agent will see this the next time it reads feedback/i);
-      expect(`${toasts[0]!.title} ${toasts[0]!.body}`).not.toMatch(/claude|resum/i);
+      expect(toasts[0]!.title).toMatch(/saved to this review/i);
+      expect(toasts[0]!.body).toBeUndefined();
     });
 
     it("#817 — a standalone session-level message is not promised to the agent", async () => {
@@ -1010,9 +1010,8 @@ describe("connection store — handleMessage dispatch", () => {
       await flush();
 
       const toasts = useToastStore.getState().toasts;
-      expect(toasts[0]!.title).toMatch(/standalone agent doesn't read session messages/i);
-      expect(toasts[0]!.title).not.toMatch(/will see this/i);
-      expect(`${toasts[0]!.title} ${toasts[0]!.body}`).not.toMatch(/claude/i);
+      expect(toasts[0]!.title).toBe("Saved to message history");
+      expect(toasts[0]!.body).toBe("Use the artifact’s review controls to respond to the agent.");
     });
 
     it("debounces `feedback_received` bursts — 2 emits in quick succession = 1 toast", async () => {
