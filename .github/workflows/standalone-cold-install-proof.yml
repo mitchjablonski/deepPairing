@@ -1,0 +1,122 @@
+name: Standalone cold-install measurement
+
+on:
+  push:
+    branches:
+      - codex/819-cold-install-proof
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  BASELINE_SHA: 3754ca060f7b5f06965d5efe6f572b85d44e119f
+  BASELINE_RUN: '47476427703'
+  CANDIDATE_SHA: 4aa18a6c598be749a63e5b1cc098b23b1f33dcd9
+  CANDIDATE_RUN: '47597644623'
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Verify the two CI tarball packets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dp819"
+          mkdir -p "$root"
+          verify() {
+            local variant="$1" run="$2" head="$3" built dir
+            dir="$root/$variant"
+            test "$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json headSha,conclusion --jq '.headSha + " " + .conclusion')" = "$head success"
+            gh run download --repo "$GITHUB_REPOSITORY" "$run" --name "install-tarballs-$head" --dir "$dir"
+            grep -Fxq "head=$head" "$dir/COMMIT"
+            built=$(sed -n 's/^built=//p' "$dir/COMMIT")
+            [[ "$built" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "$built" != "$head" ]]; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$built" --jq '.tree.sha')" = \
+                "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq '.tree.sha')"
+            fi
+            (
+              cd "$dir"
+              test "$(wc -l < SHA256SUMS)" -eq 2
+              for name in deeppairing-mcp-server-0.1.81.tgz deeppairing-shared-0.1.81.tgz; do
+                test -f "$name"
+                test ! -L "$name"
+                test "$(awk -v name="$name" '$2 == name { count++ } END { print count+0 }' SHA256SUMS)" -eq 1
+              done
+              sha256sum --check --strict SHA256SUMS
+            )
+            printf '%s run=%s built=%s head=%s\n' "$variant" "$run" "$built" "$head"
+          }
+          verify baseline "$BASELINE_RUN" "$BASELINE_SHA"
+          verify candidate "$CANDIDATE_RUN" "$CANDIDATE_SHA"
+      - name: Run three fresh npm installs per packet
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dp819"
+          printf 'Node %s; npm %s\n' "$(node --version)" "$(npm --version)"
+          printf 'variant,replicate,elapsed_ms,node_modules_bytes,files\n' > "$root/install.csv"
+          index=0
+          for variant in baseline candidate candidate baseline baseline candidate; do
+            index=$((index + 1))
+            trial="$root/trial-$index"
+            mkdir -p "$trial"/{project,home,cache,tmp,xdg}
+            touch "$trial/user.npmrc" "$trial/global.npmrc"
+            printf '{"private":true}\n' > "$trial/project/package.json"
+            mapfile -t tarballs < <(find "$root/$variant" -maxdepth 1 -type f -name '*.tgz' | sort)
+            test "${#tarballs[@]}" -eq 2
+            (
+              cd "$trial/project"
+              export HOME="$trial/home" TMPDIR="$trial/tmp" XDG_CACHE_HOME="$trial/xdg"
+              export npm_config_cache="$trial/cache" npm_config_userconfig="$trial/user.npmrc" npm_config_globalconfig="$trial/global.npmrc"
+              export npm_config_registry=https://registry.npmjs.org/
+              unset NODE_PATH NODE_OPTIONS
+              start=$(date +%s%3N)
+              if ! timeout --signal=TERM --kill-after=5s 110s npm install --omit=dev --no-audit --no-fund \
+                "${tarballs[@]}" > "$trial/install.log" 2>&1; then
+                printf 'Cold install failed: %s trial %s\n' "$variant" "$index" >&2
+                exit 1
+              fi
+              elapsed=$(($(date +%s%3N) - start))
+              bytes=$(du --apparent-size -sb node_modules | cut -f1)
+              files=$(find node_modules -type f -printf '.' | wc -c)
+              printf '%s,%s,%s,%s,%s\n' "$variant" "$index" "$elapsed" "$bytes" "$files" | tee -a "$root/install.csv"
+              timeout 15s node_modules/.bin/deeppairing guide > "$trial/guide.txt"
+              test -s "$trial/guide.txt"
+            )
+          done
+      - name: Check the installed candidate Companion in Chrome
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dp819"
+          driver="$root/driver"
+          project="$root/trial-6/project"
+          mkdir -p "$driver"/{cache,tmp,home}
+          export HOME="$driver/home" TMPDIR="$driver/tmp" npm_config_cache="$driver/cache"
+          npm install --prefix "$driver" --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.56.1
+          mkdir -m 700 "$project"/{proof-home,proof-temp,proof-cache,proof-runtime}
+          export HOME="$project/proof-home" TMPDIR="$project/proof-temp"
+          export XDG_CACHE_HOME="$project/proof-cache" XDG_RUNTIME_DIR="$project/proof-runtime"
+          unset NODE_OPTIONS NODE_PATH
+          cd "$project"
+          timeout --signal=TERM --kill-after=8s 130s node "$GITHUB_WORKSPACE/.github/validation/819-installed-web.mjs" "$project" "$driver" | tee "$root/installed-web.json"
+      - name: Upload timing and footprint rows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dp819-cold-install-rows
+          path: |
+            ${{ runner.temp }}/dp819/install.csv
+            ${{ runner.temp }}/dp819/installed-web.json
+          if-no-files-found: ignore
