@@ -37575,7 +37575,7 @@ function skeletonDriftForExport(artifacts, roots) {
 }
 
 // src/version.ts
-var SERVER_VERSION = "0.1.81";
+var SERVER_VERSION = "0.1.82";
 function parseSemver(v2) {
   const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v2);
   if (!m) return null;
