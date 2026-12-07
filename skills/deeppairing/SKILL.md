@@ -17,12 +17,6 @@ If the project pinned `deeppairing` as a dev dependency, use its local CLI so th
 npx --no-install deeppairing guide
 ```
 
-On Windows PowerShell, use `npx.cmd` in place of `npx` if PowerShell blocks `npx.ps1`.
-
-If you linked the CLI onto your `PATH`, run `deeppairing guide`. If `setup-agent` recorded a guide command, run that exact command. Otherwise use the CLI in your built source checkout.
-
-```bash
-node "<checkout>/packages/mcp-server/dist/cli/init.js" guide
-```
+On Windows PowerShell, use `npx.cmd` in place of `npx` if PowerShell blocks `npx.ps1`. If you linked the CLI onto your `PATH`, run `deeppairing guide`. If `setup-agent` recorded a guide command, run that exact command. From a built source checkout, run `node "<checkout>/packages/mcp-server/dist/cli/init.js" guide`.
 
 The guide is the protocol. It ships with the CLI you are driving, so don't work from memory or from this file.
