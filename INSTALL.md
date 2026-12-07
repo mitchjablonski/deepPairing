@@ -136,8 +136,10 @@ from your very first session.
 
 ### CLI
 
-Pre-1.0, no npm publish yet — invoke the built CLI by path, or `pnpm link
---global` once for the short `deeppairing` command:
+The CLI is on npm. Run `npx -y deeppairing <command>` from any project, or
+`npm i -D deeppairing` for a project-local `deeppairing` bin. From a source
+build, invoke the built CLI by path, or `pnpm link --global` once for the
+short `deeppairing` command:
 
 ```bash
 deeppairing demo                          # fire the hero flow

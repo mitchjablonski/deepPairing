@@ -1,17 +1,18 @@
 /**
- * #170 — the unpublished-npm invocation form is a dead end. Pre-1.0 the package
- * is not on npm, so that form fetches an unrelated placeholder which exits 1
- * with a wrong repo URL — the worst possible first impression for a user
- * copy-pasting a suggestion out of an error message, a doc, or the companion UI.
+ * npx invocation guard (#170, #681).
  *
- * Every invocation was rewritten to the path form troubleshooting.md
- * standardizes on — `node packages/mcp-server/dist/cli/init.js <cmd>`. This
- * guard (promised in init.ts's IV2 comment but never written) keeps a future
- * PR from putting the dead end back.
+ * #170: before v0.1.82 the `deeppairing` name on npm was a placeholder that
+ * exited 1, so this guard banned every npx suggestion of it.
  *
- * The needle is assembled from fragments below so this file does not trip its
- * own grep, and `docs/npm-placeholder-fix.md` is exempt — it exists to explain
- * the dead end, so it necessarily names it.
+ * #681: v0.1.82 published the real `deeppairing` wrapper package. The docs now
+ * lead with the npx form, so this guard checks two things:
+ *
+ * 1. README.md and the shipped skill tell agents to run `npx -y deeppairing`.
+ * 2. Shipped runtime source never suggests the bare form, without `-y` or
+ *    `--no-install`. Bare npx asks "Ok to proceed?" before a first install,
+ *    and an agent without a TTY hangs on that prompt.
+ *
+ * Needles are assembled from fragments so this file does not match itself.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -22,51 +23,47 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // __tests__/ → cli/ → src/ → mcp-server/ → packages/ → repo root
 const repoRoot = path.resolve(here, "..", "..", "..", "..", "..");
 
-// Assembled so the literal never appears in this source file.
-const NEEDLE = ["npx", "deeppairing"].join(" ");
+const NPX_Y = ["npx", "-y", "deeppairing"].join(" ");
+// `npx -y deeppairing` and `npx --no-install deeppairing` do not contain this.
+const BARE = ["npx", "deeppairing"].join(" ");
 
-const SCAN_EXTS = new Set([".ts", ".tsx", ".md", ".mjs", ".js"]);
-// Generated bundle is rebuilt from src by `pnpm build`; scanning it would be
-// a chicken-and-egg gate. node_modules / dist / caches are not ours to police.
-const PRUNE_DIRS = new Set([
-  "node_modules",
-  "dist",
-  ".git",
-  ".turbo",
-  "coverage",
-  "server", // claude-plugin/server — the generated bundle
-]);
+const SCAN_EXTS = new Set([".ts", ".tsx", ".mjs", ".js"]);
 
-function walk(dir: string, out: string[]): void {
+function isTestFile(name: string): boolean {
+  return /\.test\.[cm]?[jt]sx?$/.test(name);
+}
+
+function walkRuntimeSource(dir: string, out: string[]): void {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (PRUNE_DIRS.has(entry.name)) continue;
-      walk(path.join(dir, entry.name), out);
-    } else if (SCAN_EXTS.has(path.extname(entry.name))) {
-      out.push(path.join(dir, entry.name));
+      if (entry.name === "__tests__" || entry.name === "node_modules") continue;
+      walkRuntimeSource(abs, out);
+    } else if (SCAN_EXTS.has(path.extname(entry.name)) && !isTestFile(entry.name)) {
+      out.push(abs);
     }
   }
 }
 
-describe("no unpublished-npm-invocation dead ends (#170)", () => {
-  it("no source, doc, or UI file suggests the unpublished npx invocation", () => {
-    const files: string[] = [];
-    // Scope the walk to the surfaces we own and ship.
-    for (const rel of ["packages/mcp-server/src", "packages/mcp-server/web/src", "docs", "claude-plugin"]) {
-      const abs = path.join(repoRoot, rel);
-      if (fs.existsSync(abs)) walk(abs, files);
-    }
-    for (const rel of ["INSTALL.md", "README.md", "SECURITY.md"]) {
-      const abs = path.join(repoRoot, rel);
-      if (fs.existsSync(abs)) files.push(abs);
-    }
+describe("npx deeppairing invocations (#170, #681)", () => {
+  it.each(["README.md", path.join("skills", "deeppairing", "SKILL.md")])(
+    "%s points agents at the published package with npx -y",
+    (rel) => {
+      const text = fs.readFileSync(path.join(repoRoot, rel), "utf-8");
+      expect(text).toContain(NPX_Y);
+    },
+  );
 
-    // docs/npm-placeholder-fix.md documents the dead end, so it necessarily
-    // names it — the one allowed exception.
-    const EXEMPT = new Set([path.join("docs", "npm-placeholder-fix.md")]);
+  it("runtime source never suggests bare npx, which prompts and hangs agents", () => {
+    const files: string[] = [];
+    for (const rel of ["packages/mcp-server/src", "packages/mcp-server/web/src"]) {
+      const abs = path.join(repoRoot, rel);
+      if (fs.existsSync(abs)) walkRuntimeSource(abs, files);
+    }
+    expect(files.length).toBeGreaterThan(0);
     const offenders = files
-      .filter((f) => !EXEMPT.has(path.relative(repoRoot, f)))
-      .filter((f) => fs.readFileSync(f, "utf-8").includes(NEEDLE));
-    expect(offenders.map((f) => path.relative(repoRoot, f))).toEqual([]);
+      .filter((f) => fs.readFileSync(f, "utf-8").includes(BARE))
+      .map((f) => path.relative(repoRoot, f));
+    expect(offenders).toEqual([]);
   });
 });
