@@ -118,14 +118,17 @@ jobs:
           test -s guide.txt && head -n 3 guide.txt
           # #681 — the bare-name wrapper (packages/deeppairing) must reach the same CLI,
           # pinned to the server version it ships with. Packed outside dp-tarballs so
-          # the uploaded acceptance pair is unchanged; installed with --no-bin-links
-          # because the wrapper and mcp-server both name a `deeppairing` bin.
+          # the uploaded acceptance pair is unchanged. Installed with normal bin links,
+          # as a user gets them: the wrapper and mcp-server both name a `deeppairing`
+          # bin, and either linked implementation must print the same guide.
           mkdir -p "$RUNNER_TEMP/dp-wrapper" "$RUNNER_TEMP/dp-wrapper-install"
           (cd "$GITHUB_WORKSPACE/packages/deeppairing" && pnpm pack --pack-destination "$RUNNER_TEMP/dp-wrapper")
           cd "$RUNNER_TEMP/dp-wrapper-install" && npm init -y >/dev/null
-          npm install --no-audit --no-fund --no-bin-links "$RUNNER_TEMP"/dp-tarballs/*.tgz "$RUNNER_TEMP"/dp-wrapper/*.tgz
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/dp-tarballs/*.tgz "$RUNNER_TEMP"/dp-wrapper/*.tgz
           node node_modules/deeppairing/bin/deeppairing.js guide > wrapper-guide.txt
           cmp "$RUNNER_TEMP/dp-install/guide.txt" wrapper-guide.txt
+          npx --no-install deeppairing guide > npx-guide.txt
+          cmp "$RUNNER_TEMP/dp-install/guide.txt" npx-guide.txt
           node -e 'const w=require("./node_modules/deeppairing/package.json"),s=require("./node_modules/@deeppairing/mcp-server/package.json");if(w.dependencies["@deeppairing/mcp-server"]!==s.version)throw new Error("wrapper pins "+w.dependencies["@deeppairing/mcp-server"]+", server is "+s.version)'
           (cd "$RUNNER_TEMP/dp-tarballs" && sha256sum *.tgz | tee SHA256SUMS && printf 'built=%s\nhead=%s\n' "${{ github.sha }}" "${{ github.event.pull_request.head.sha || github.sha }}" > COMMIT)
 

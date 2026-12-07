@@ -25,7 +25,9 @@ describe("#681 deeppairing npm wrapper", () => {
     expect(wrapper.publishConfig?.access).toBe("public");
     expect(Object.keys(wrapper.bin)).toEqual(["deeppairing"]);
     expect(wrapper.files).toContain("bin/");
-    expect(binSource.startsWith("#!/usr/bin/env node\n")).toBe(true);
+    // CRLF accepted: a Windows checkout with core.autocrlf=true; .gitattributes
+    // pins the file to LF so the packed bin is always LF.
+    expect(binSource).toMatch(/^#!\/usr\/bin\/env node\r?\n/);
   });
 
   it("depends on exactly the workspace server package (pinned at publish)", () => {
