@@ -60,9 +60,10 @@ resolves the MCP server entry point across three install layouts:
    What you're using when you `claude --plugin-dir ./claude-plugin` from
    this repo after `pnpm build`.
 3. **A locally linked package** — `require.resolve("@deeppairing/mcp-server")`.
-   This candidate resolves only if the package is resolvable from the
-   plugin, for example a local build you linked with `pnpm link --global`.
-   The npm CLI (`npx -y deeppairing`) does not install it there.
+   This candidate resolves only if Node can resolve the package from the
+   plugin directory, for example from a `node_modules` folder in or above
+   it. A global link that only puts `deeppairing` on your PATH is not
+   enough. The npm CLI (`npx -y deeppairing`) does not install it there.
 
 If none resolve, the launcher prints a clear message naming each path it
 tried and the recovery command, so install failures don't show up as
