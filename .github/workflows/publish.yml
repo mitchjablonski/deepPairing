@@ -2,27 +2,31 @@ name: Publish to npm
 
 # #681: publish a tagged release to npm from CI instead of a laptop.
 #
-# Run manually: Actions → "Publish to npm" → Run workflow, giving the tag (e.g.
-# v0.1.82). The run starts as a dry run by default; untick it to publish for real.
+# Run it from Actions → "Publish to npm" → Run workflow on `main`. Give the tag
+# (e.g. v0.1.82) and the full commit SHA the tag must point at. It is a dry run
+# by default: the `verify` job builds, packs, checks and smoke-installs the three
+# packages with no npm credentials, and uploads them as an artifact. Untick dry
+# run and the `publish` job publishes exactly that artifact.
 #
-# Auth: npm trusted publishing (OIDC, no stored token) once each package has a
-# trusted publisher configured on npmjs.com. Trusted publishing cannot create a
-# package that has never been published, so the first publish of a new name
-# uses the NPM_TOKEN secret (a short-lived granular token). Delete that secret
-# once trusted publishers are set up. Either way the packages carry provenance.
-#
-# The `npm-publish` environment is where Mitch can require approval before the
-# job runs (Settings → Environments → npm-publish → Required reviewers).
+# Only the `publish` job is privileged. It runs in the `npm-publish` environment
+# (required reviewers, deployment limited to main), gets the OIDC token for npm
+# trusted publishing, and sees NPM_TOKEN, which should be an environment secret
+# and only for bootstrapping names that have never been published. It checks out
+# nothing but tools/npm-release.mjs and installs nothing from the repo.
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.1.82)"
+        description: "Release tag (e.g. v0.1.82)"
+        required: true
+        type: string
+      expected_sha:
+        description: "Full 40-character commit SHA the tag must point at"
         required: true
         type: string
       dry_run:
-        description: "Dry run: pack and check everything, publish nothing"
+        description: "Dry run: verify and upload the packages, publish nothing"
         required: true
         type: boolean
         default: true
@@ -35,119 +39,151 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
-    environment: npm-publish
     permissions:
       contents: read
-      id-token: write # trusted publishing and provenance
     env:
       TAG: ${{ inputs.tag }}
-      DRY_RUN: ${{ inputs.dry_run }}
-      NPM_CONFIG_PROVENANCE: "true"
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+    outputs:
+      version: ${{ steps.ids.outputs.version }}
     steps:
-      - name: Check the tag name
+      - name: Check the inputs
+        id: ids
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1; }
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::expected_sha must be a full 40-character SHA"; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::run this workflow from main, not $GITHUB_REF"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v6
         with:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: The tag must be on main
+      # The tag is the source; the dispatched main commit supplies this workflow
+      # and is what npm provenance records. They must not differ except here.
+      - name: The tag, the expected SHA and the dispatch commit agree
         run: |
-          git fetch -q origin main
-          git merge-base --is-ancestor HEAD origin/main || { echo "::error::$TAG is not on main"; exit 1; }
-          echo "Publishing $TAG at $(git rev-parse HEAD)"
+          tagged=$(git rev-parse HEAD)
+          [ "$tagged" = "$EXPECTED_SHA" ] || { echo "::error::$TAG is $tagged, expected $EXPECTED_SHA"; exit 1; }
+          git merge-base --is-ancestor "$tagged" "$GITHUB_SHA" || { echo "::error::$TAG is not an ancestor of the dispatch commit $GITHUB_SHA"; exit 1; }
+          changed=$(git diff --name-only "$tagged" "$GITHUB_SHA" -- . ':!.github/workflows/publish.yml' ':!tools/npm-release.mjs' ':!packages/mcp-server/src/__tests__/npm-release.test.ts')
+          [ -z "$changed" ] || { echo "::error::main has changed since $TAG; files differ:"; echo "$changed"; exit 1; }
+          echo "tag $TAG = $tagged; dispatch commit $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The checks script comes from the dispatch commit, the same as this file.
+      - name: Take the release checks from the dispatch commit
+        run: git show "$GITHUB_SHA:tools/npm-release.mjs" > "$RUNNER_TEMP/npm-release.mjs"
 
       - uses: pnpm/action-setup@v6
 
+      # No dependency cache for a release build.
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
-          cache: pnpm
-
-      # Trusted publishing needs npm >= 11.5.1.
-      - run: npm install -g npm@^11.5.1 && npm --version
 
       - run: pnpm install --frozen-lockfile
 
       - name: Cold build
         run: pnpm build:clean
 
-      - name: Versions match the tag
-        run: |
-          want="${TAG#v}"
-          for p in packages/shared packages/mcp-server packages/deeppairing; do
-            got=$(node -p "require('./$p/package.json').version")
-            [ "$got" = "$want" ] || { echo "::error::$p is $got, tag is $want"; exit 1; }
-          done
-
-      # Pack with pnpm (it rewrites workspace:* to the exact version) and upload
-      # the tarballs with npm, which does trusted publishing and provenance
-      # itself. README and skills are copied the way mcp-server's prepublishOnly
-      # does, as CI's install-tarball step already does.
+      # pnpm pack rewrites workspace:* to the exact version. README and skills
+      # are copied the way mcp-server's prepublishOnly does.
       - name: Pack the three packages
         run: |
-          mkdir -p "$RUNNER_TEMP/dp-publish"
+          out="$RUNNER_TEMP/dp-release"; mkdir -p "$out"
           cp README.md packages/mcp-server/README.md
           rm -rf packages/mcp-server/skills && cp -r skills packages/mcp-server/skills
           for p in shared mcp-server deeppairing; do
-            (cd "packages/$p" && pnpm pack --pack-destination "$RUNNER_TEMP/dp-publish" >/dev/null)
+            (cd "packages/$p" && pnpm pack --pack-destination "$out" >/dev/null)
           done
-          ls -l "$RUNNER_TEMP/dp-publish"
+          ls -l "$out"
 
-      - name: Check the packed versions and the wrapper's exact pin
+      - name: Check names, versions, entry points, exact pins and digests
+        run: node "$RUNNER_TEMP/npm-release.mjs" verify "$RUNNER_TEMP/dp-release" "${{ steps.ids.outputs.version }}"
+
+      - name: Clean install and run the bare command
         run: |
-          want="${TAG#v}"
-          cd "$RUNNER_TEMP/dp-publish"
-          for t in *.tgz; do
-            d="x-${t%.tgz}"; mkdir "$d"; tar -xzf "$t" -C "$d"
-            v=$(node -p "require('./$d/package/package.json').version")
-            [ "$v" = "$want" ] || { echo "::error::$t is version $v, want $want"; exit 1; }
-          done
-          pin=$(node -p "require('./x-deeppairing-$want/package/package.json').dependencies['@deeppairing/mcp-server']")
-          [ "$pin" = "$want" ] || { echo "::error::wrapper depends on @deeppairing/mcp-server@$pin, want exactly $want"; exit 1; }
-          spin=$(node -p "require('./x-deeppairing-mcp-server-$want/package/package.json').dependencies['@deeppairing/shared']")
-          [ "$spin" = "$want" ] || { echo "::error::mcp-server depends on @deeppairing/shared@$spin, want exactly $want"; exit 1; }
-          test -f "x-deeppairing-mcp-server-$want/package/README.md" || { echo "::error::mcp-server tarball has no README"; exit 1; }
-          echo "versions, pins and README OK"
+          d=$(mktemp -d) && cd "$d" && npm init -y >/dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/dp-release/*.tgz
+          npx --no-install deeppairing guide > guide.txt
+          grep -q "QUICK START" guide.txt || { echo "::error::guide output has no QUICK START"; exit 1; }
+          node -e 'const v=require("./node_modules/deeppairing/package.json").version; if (v !== process.argv[1]) throw new Error("installed " + v)' "${{ steps.ids.outputs.version }}"
 
-      # Order matters: each package depends on the one before it. A version that
-      # is already on npm is skipped, so a failed run can simply be re-run.
+      - name: Registry preflight (read-only)
+        run: |
+          plan=$(node "$RUNNER_TEMP/npm-release.mjs" plan "$RUNNER_TEMP/dp-release")
+          { echo "### npm preflight for $TAG"; echo "To publish: ${plan:-nothing (all versions already match)}" | tr '\n' ' '; echo; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record the source
+        run: printf 'tag=%s\nsha=%s\ndispatch=%s\nrun=%s\n' "$TAG" "$EXPECTED_SHA" "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/dp-release/SOURCE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-release-${{ inputs.tag }}
+          path: |
+            ${{ runner.temp }}/dp-release/*.tgz
+            ${{ runner.temp }}/dp-release/release.json
+            ${{ runner.temp }}/dp-release/SOURCE
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: verify
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    env:
+      NPM_CONFIG_PROVENANCE: "true"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: tools/npm-release.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release-${{ inputs.tag }}
+          path: ${{ runner.temp }}/dp-release
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm >= 11.5.1.
+      - run: npm install -g npm@^11.5.1 && npm --version
+
+      - name: Recheck the artifact and the registry
+        run: |
+          cat "$RUNNER_TEMP/dp-release/SOURCE"
+          grep -qx "sha=${{ inputs.expected_sha }}" "$RUNNER_TEMP/dp-release/SOURCE" || { echo "::error::artifact is for a different SHA"; exit 1; }
+          node tools/npm-release.mjs digests "$RUNNER_TEMP/dp-release"
+          node tools/npm-release.mjs plan "$RUNNER_TEMP/dp-release" | tee "$RUNNER_TEMP/plan.txt"
+
+      # Dependency order. Each version must be visible with the expected
+      # integrity before the next is published.
       - name: Publish shared → mcp-server → deeppairing
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          want="${TAG#v}"
-          flags=(--access public)
-          [ "$DRY_RUN" = "true" ] && flags+=(--dry-run)
-          cd "$RUNNER_TEMP/dp-publish"
-          for pair in "@deeppairing/shared:deeppairing-shared" "@deeppairing/mcp-server:deeppairing-mcp-server" "deeppairing:deeppairing"; do
-            name="${pair%%:*}"; file="${pair#*:}-$want.tgz"
-            if [ "$(npm view "$name@$want" version 2>/dev/null)" = "$want" ]; then
-              echo "$name@$want is already on npm; skipping"
+          dir="$RUNNER_TEMP/dp-release"
+          for name in @deeppairing/shared @deeppairing/mcp-server deeppairing; do
+            if ! grep -qx "$name" "$RUNNER_TEMP/plan.txt"; then
+              echo "$name@${{ needs.verify.outputs.version }} already matches on npm; skipping"
               continue
             fi
-            npm publish "./$file" "${flags[@]}"
-            [ "$DRY_RUN" = "true" ] && continue
-            for i in $(seq 1 30); do
-              [ "$(npm view "$name@$want" version 2>/dev/null)" = "$want" ] && { echo "$name@$want is visible"; break; }
-              [ "$i" = 30 ] && { echo "::error::$name@$want not visible after 5 minutes"; exit 1; }
-              sleep 10
-            done
+            file=$(node -e 'const r=require(process.argv[1]); console.log(r.packages.find(p=>p.name===process.argv[2]).file)' "$dir/release.json" "$name")
+            npm publish "$dir/$file" --access public
+            node tools/npm-release.mjs visible "$dir" "$name"
           done
 
-      - name: Summary
-        if: always()
-        run: |
-          want="${TAG#v}"
-          {
-            echo "### npm publish $TAG (dry run: $DRY_RUN)"
-            for name in @deeppairing/shared @deeppairing/mcp-server deeppairing; do
-              echo "- \`$name\`: registry has $(npm view "$name@$want" version 2>/dev/null || echo 'not published')"
-            done
-            echo "- \`deeppairing@latest\`: $(npm view deeppairing@latest version 2>/dev/null || echo 'none')"
-          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Final check
+        run: node tools/npm-release.mjs final "$RUNNER_TEMP/dp-release"
