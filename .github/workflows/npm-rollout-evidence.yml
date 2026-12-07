@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: Link the release workspace dependencies
+        run: pnpm --filter deeppairing... install --prod --frozen-lockfile --ignore-scripts
       - name: Pack the tagged wrapper and verify its manifest
         run: |
           set -euo pipefail
