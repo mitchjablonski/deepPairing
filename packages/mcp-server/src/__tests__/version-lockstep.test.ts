@@ -9,12 +9,14 @@
  * `--version` banner, the old serverInfo). A comment asking someone to remember
  * is exactly the ritual that kept failing, so this test enforces it instead.
  *
- * All four version sources must agree, in ONE commit, on every release bump:
+ * All five version sources must agree, in ONE commit, on every release bump:
  *   - SERVER_VERSION (src/version.ts)
  *   - packages/mcp-server/package.json
  *   - packages/shared/package.json
  *   - claude-plugin/.claude-plugin/plugin.json   (the installed-plugin version
  *     Claude Code reads to know what's running)
+ *   - packages/deeppairing/package.json   (#681: the bare-name npm entry point,
+ *     which depends on @deeppairing/mcp-server at exactly this version)
  *
  * We read the JSON at test time rather than importing it: version.ts
  * deliberately avoids runtime JSON resolution so the bundled plugin has no
@@ -41,6 +43,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const mcpPkg = path.resolve(here, "../../package.json");
 const sharedPkg = path.resolve(here, "../../../shared/package.json");
 const pluginManifest = path.resolve(here, "../../../../claude-plugin/.claude-plugin/plugin.json");
+const wrapperPkg = path.resolve(here, "../../../deeppairing/package.json");
 
 function readVersion(file: string): string {
   const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as { version?: unknown };
@@ -51,12 +54,13 @@ function readVersion(file: string): string {
 }
 
 describe("#136 — release version lockstep", () => {
-  it("SERVER_VERSION matches all three package/plugin manifests", () => {
+  it("SERVER_VERSION matches every package/plugin manifest", () => {
     const sources: Array<{ label: string; version: string }> = [
       { label: "SERVER_VERSION (src/version.ts)", version: SERVER_VERSION },
       { label: "packages/mcp-server/package.json", version: readVersion(mcpPkg) },
       { label: "packages/shared/package.json", version: readVersion(sharedPkg) },
       { label: "claude-plugin/.claude-plugin/plugin.json", version: readVersion(pluginManifest) },
+      { label: "packages/deeppairing/package.json", version: readVersion(wrapperPkg) },
     ];
 
     const mismatched = sources.filter((s) => s.version !== SERVER_VERSION);

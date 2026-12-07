@@ -1,0 +1,2 @@
+# The npm wrapper bin must stay LF: a CRLF shebang ("node\r") breaks on Unix.
+packages/deeppairing/bin/*.js text eol=lf

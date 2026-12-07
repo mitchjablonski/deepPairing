@@ -62,7 +62,7 @@ pnpm --filter @deeppairing/mcp-server start         # Start MCP server
 
 `pnpm build:clean` wipes the turbo/vite/tsc caches (`.turbo`, `node_modules/.vite`, `dist/`) then runs the full root build — the only path guaranteed to match CI.
 
-Release version bumps must update all four version sources in one commit — `src/version.ts` (`SERVER_VERSION`), `packages/mcp-server/package.json`, `packages/shared/package.json`, `claude-plugin/.claude-plugin/plugin.json` — enforced by `packages/mcp-server/src/__tests__/version-lockstep.test.ts`.
+Release version bumps must update all five version sources in one commit — `src/version.ts` (`SERVER_VERSION`), `packages/mcp-server/package.json`, `packages/shared/package.json`, `packages/deeppairing/package.json` (the bare-name npm wrapper), `claude-plugin/.claude-plugin/plugin.json` — enforced by `packages/mcp-server/src/__tests__/version-lockstep.test.ts`.
 
 ## Testing with Claude Code
 

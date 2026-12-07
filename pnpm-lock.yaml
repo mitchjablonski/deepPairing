@@ -24,6 +24,12 @@ importers:
         specifier: ^8.62.1
         version: 8.62.1(eslint@10.6.0(jiti@2.6.1))(typescript@5.9.3)
 
+  packages/deeppairing:
+    dependencies:
+      '@deeppairing/mcp-server':
+        specifier: workspace:*
+        version: link:../mcp-server
+
   packages/mcp-server:
     dependencies:
       '@deeppairing/shared':
