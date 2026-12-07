@@ -1,0 +1,85 @@
+name: v0.1.82 npm rollout evidence
+on:
+  push:
+    branches: [codex/v0182-npm-rollout]
+permissions:
+  contents: read
+jobs:
+  wrapper:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 1e2ac4d41c70f4d565a807c745081543749a7b46
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Pack the tagged wrapper and verify its manifest
+        run: |
+          set -euo pipefail
+          tag=1e2ac4d41c70f4d565a807c745081543749a7b46
+          test "$(git rev-parse HEAD)" = "$tag"
+          test "$(pnpm --version)" = 10.33.0
+          out="$RUNNER_TEMP/dp-wrapper-release"
+          mkdir "$out"
+          (cd packages/deeppairing && pnpm pack --pack-destination "$out")
+          cd "$out"
+          tar -xOf deeppairing-0.1.82.tgz package/package.json > manifest.json
+          node -e 'const p=require("./manifest.json"); if(p.name!=="deeppairing" || p.version!=="0.1.82" || p.dependencies["@deeppairing/mcp-server"]!=="0.1.82" || !["./bin/deeppairing.js","bin/deeppairing.js"].includes(p.bin.deeppairing)) throw Error("Unexpected wrapper manifest")'
+          tar -xOf deeppairing-0.1.82.tgz package/bin/deeppairing.js | cmp - "$GITHUB_WORKSPACE/packages/deeppairing/bin/deeppairing.js"
+          sha256sum deeppairing-0.1.82.tgz > SHA256SUMS
+          printf 'built=%s\nhead=%s\n' "$tag" "$tag" > COMMIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-wrapper-v0.1.82
+          path: ${{ runner.temp }}/dp-wrapper-release
+          if-no-files-found: error
+          retention-days: 14
+  registry-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify both public commands after publication
+        run: |
+          set -euo pipefail
+          export npm_config_registry=https://registry.npmjs.org/
+          export npm_config_fetch_retries=0
+          export npm_config_fetch_timeout=10000
+          root="$(mktemp -d "$RUNNER_TEMP/dp-npm-smoke.XXXXXX")"
+          for spec in @deeppairing/shared@0.1.82 @deeppairing/mcp-server@0.1.82 deeppairing@0.1.82 deeppairing@latest; do
+            if ! version="$(npm_config_cache="$root/probe" npm view "$spec" version)" || test "$version" != 0.1.82; then
+              echo "Registry not ready for $spec. Re-run this job after publication and latest tag verification."
+              exit 1
+            fi
+          done
+          results="$RUNNER_TEMP/dp-npm-evidence"
+          mkdir "$results"
+          node --version > "$results/versions.txt"
+          npm --version >> "$results/versions.txt"
+          for label in pinned latest; do
+            mkdir -p "$root/$label/project" "$root/$label/home" "$root/$label/cache"
+            spec=deeppairing
+            if test "$label" = pinned; then spec=deeppairing@0.1.82; fi
+            (
+              cd "$root/$label/project"
+              printf 'npx -y %s guide\n' "$spec" >> "$results/versions.txt"
+              HOME="$root/$label/home" npm_config_cache="$root/$label/cache" timeout 120s npx -y "$spec" guide > "$results/$label.txt"
+              test -s "$results/$label.txt"
+              manifest="$(find "$root/$label/cache/_npx" -path '*/node_modules/deeppairing/package.json' -print -quit)"
+              test -n "$manifest"
+              node -e 'const p=require(process.argv[1]); if(p.version!=="0.1.82" || p.dependencies["@deeppairing/mcp-server"]!=="0.1.82") throw Error("Unexpected installed wrapper"); console.log(p.name+"@"+p.version)' "$manifest" >> "$results/versions.txt"
+            )
+          done
+          cmp "$results/pinned.txt" "$results/latest.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-registry-smoke-v0.1.82
+          path: ${{ runner.temp }}/dp-npm-evidence
+          if-no-files-found: error
+          retention-days: 14
