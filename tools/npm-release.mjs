@@ -128,7 +128,15 @@ export async function registryGet(urlPath, fetchImpl = fetch) {
   }
   if (res.status === 404) return null;
   if (!res.ok) fail(`registry returned ${res.status} for ${urlPath}`);
-  return res.json();
+  let body;
+  try {
+    body = await res.json();
+  } catch (err) {
+    fail(`registry sent unreadable JSON for ${urlPath}: ${err.message}`);
+  }
+  // Only a 404 means absent; a 200 must carry a document.
+  if (body === null || typeof body !== "object" || Array.isArray(body)) fail(`registry sent an empty or malformed document for ${urlPath}`);
+  return body;
 }
 
 const enc = (name) => name.replace("/", "%2F");
@@ -177,16 +185,18 @@ export async function plan(dir, fetchImpl = fetch) {
   return toPublish;
 }
 
+/** Wait until <name>@version is on npm with the expected integrity and is latest. */
 export async function visible(dir, name, fetchImpl = fetch, { tries = 30, delayMs = 10_000 } = {}) {
   const release = loadRelease(dir);
   const p = release.packages.find((x) => x.name === name) ?? fail(`unknown package ${name}`);
+  let last = { integrity: null, latest: null };
   for (let i = 0; i < tries; i++) {
-    const { integrity } = await registryState(name, release.version, fetchImpl);
-    if (integrity === p.integrity) return;
-    if (integrity !== null) fail(`${name}@${release.version} is on npm with a different tarball`);
+    last = await registryState(name, release.version, fetchImpl);
+    if (last.integrity !== null && last.integrity !== p.integrity) fail(`${name}@${release.version} is on npm with a different tarball`);
+    if (last.integrity === p.integrity && last.latest === release.version) return;
     await new Promise((r) => setTimeout(r, delayMs));
   }
-  fail(`${name}@${release.version} not visible on npm after ${(tries * delayMs) / 1000}s`);
+  fail(`${name}@${release.version} not visible as latest with the expected integrity after ${(tries * delayMs) / 1000}s (integrity ${last.integrity ? "matches" : "missing"}, latest ${last.latest})`);
 }
 
 export async function final(dir, fetchImpl = fetch) {

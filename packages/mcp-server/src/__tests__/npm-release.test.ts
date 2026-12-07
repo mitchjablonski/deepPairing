@@ -117,6 +117,23 @@ describe("#681 npm release checks", () => {
     await expect(tool.plan(dir, noIntegrity)).rejects.toThrow(/without a usable integrity/);
   });
 
+  it("treats a 200 with a null body as malformed, not absent", async () => {
+    goodRelease(dir);
+    tool.verify(dir, V);
+    const nullBody = async () => ({ status: 200, ok: true, json: async () => null });
+    await expect(tool.plan(dir, nullBody)).rejects.toThrow(/empty or malformed document/);
+  });
+
+  it("visible waits for both the integrity and the latest tag", async () => {
+    goodRelease(dir);
+    const release = tool.verify(dir, V);
+    const shared = release.packages[0];
+    const notLatest = fakeRegistry({ [shared.name]: { versions: { [V]: shared.integrity }, latest: "0.1.81" } });
+    await expect(tool.visible(dir, shared.name, notLatest, { tries: 2, delayMs: 1 })).rejects.toThrow(/integrity matches, latest 0\.1\.81/);
+    const ready = fakeRegistry({ [shared.name]: { versions: { [V]: shared.integrity }, latest: V } });
+    await expect(tool.visible(dir, shared.name, ready, { tries: 2, delayMs: 1 })).resolves.toBeUndefined();
+  });
+
   it("stops when a matching published version is not latest, since a skip cannot fix the tag", async () => {
     goodRelease(dir);
     const release = tool.verify(dir, V);
