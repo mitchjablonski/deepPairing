@@ -185,8 +185,12 @@ export async function plan(dir, fetchImpl = fetch) {
   return toPublish;
 }
 
-/** Wait until <name>@version is on npm with the expected integrity and is latest. */
-export async function visible(dir, name, fetchImpl = fetch, { tries = 30, delayMs = 10_000 } = {}) {
+/**
+ * Wait until <name>@version is on npm with the expected integrity and is latest.
+ * Up to 20 minutes: a never-published name first shows a 0.0.0-stage placeholder,
+ * and the v0.1.82 server package took about 8 minutes to appear.
+ */
+export async function visible(dir, name, fetchImpl = fetch, { tries = 120, delayMs = 10_000 } = {}) {
   const release = loadRelease(dir);
   const p = release.packages.find((x) => x.name === name) ?? fail(`unknown package ${name}`);
   let last = { integrity: null, latest: null };

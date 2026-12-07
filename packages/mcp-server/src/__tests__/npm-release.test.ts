@@ -162,6 +162,8 @@ describe("#681 npm release checks", () => {
     expect(verifyJob).not.toMatch(/id-token|NPM_TOKEN|environment:/);
     expect(publishJob).toMatch(/environment: npm-publish/);
     expect(publishJob).toMatch(/id-token: write/);
+    // Trusted publishing only: no stored npm credential anywhere in the workflow.
+    expect(jobs).not.toMatch(/secrets\.|NODE_AUTH_TOKEN/);
     expect(publishJob).not.toMatch(/pnpm install|build:clean/);
     expect(publishJob).toContain("for name in @deeppairing/shared @deeppairing/mcp-server deeppairing; do");
   });
