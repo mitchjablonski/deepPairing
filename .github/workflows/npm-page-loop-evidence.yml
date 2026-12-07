@@ -29,7 +29,7 @@ jobs:
           cd "$root/project"
           npm init -y >/dev/null
           npm install --ignore-scripts --no-audit --no-fund --save-exact deeppairing@0.1.82
-          node -e 'for (const name of ["deeppairing","@deeppairing/mcp-server","@deeppairing/shared"]) {const p=require(name+"/package.json"); if(p.version!=="0.1.82") throw Error(p.name+" version mismatch"); console.log(p.name+"@"+p.version)}'
+          node -e 'for (const name of ["deeppairing","@deeppairing/mcp-server","@deeppairing/shared"]) {const p=require("./node_modules/"+name+"/package.json"); if(p.version!=="0.1.82") throw Error(p.name+" version mismatch"); console.log(p.name+"@"+p.version)}'
           printf 'DP_REGISTRY_CLI_ENTRY=%s/node_modules/deeppairing/bin/deeppairing.js\n' "$root/project" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @deeppairing/shared build
