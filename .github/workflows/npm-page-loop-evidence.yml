@@ -42,9 +42,9 @@ jobs:
           source = path.read_text()
           old_entry = 'const entry = path.resolve(process.platform === "win32" ? packageRoot : installed, manifest.bin.deeppairing);'
           new_entry = 'const entry = process.env.DP_REGISTRY_CLI_ENTRY; if (!entry) throw new Error("Missing published CLI entry");'
-          old_pack = 'if (process.platform !== "win32") {'
+          old_pack = '\n    if (process.platform !== "win32") {\n'
           if source.count(old_entry) != 1 or source.count(old_pack) != 1:
               raise SystemExit("Unexpected tagged Playwright harness")
-          path.write_text(source.replace(old_entry, new_entry).replace(old_pack, 'if (!process.env.DP_REGISTRY_CLI_ENTRY && process.platform !== "win32") {'))
+          path.write_text(source.replace(old_entry, new_entry).replace(old_pack, '\n    if (!process.env.DP_REGISTRY_CLI_ENTRY && process.platform !== "win32") {\n'))
           PY
           pnpm --filter @deeppairing/mcp-server exec playwright test standalone-session.e2e.ts --trace off --reporter=line
