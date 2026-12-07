@@ -112,14 +112,17 @@ jobs:
 
       - name: Clean install and run the bare command
         run: |
-          d=$(mktemp -d) && cd "$d" && npm init -y >/dev/null
+          d=$(mktemp -d)
+          cd "$d"
+          npm init -y >/dev/null
           npm install --no-audit --no-fund "$RUNNER_TEMP"/dp-release/*.tgz
           # Both packages ship a `deeppairing` bin, so the linked command alone
           # could be either; the wrapper JS and the scoped CLI must also agree.
           node node_modules/deeppairing/bin/deeppairing.js guide > wrapper.txt
           npx --no-install deeppairing guide > linked.txt
           node node_modules/@deeppairing/mcp-server/dist/cli/init.js guide > scoped.txt
-          cmp wrapper.txt linked.txt && cmp wrapper.txt scoped.txt
+          cmp wrapper.txt linked.txt
+          cmp wrapper.txt scoped.txt
           grep -q "QUICK START" wrapper.txt || { echo "::error::guide output has no QUICK START"; exit 1; }
           node -e 'const v=require("./node_modules/deeppairing/package.json").version; if (v !== process.argv[1]) throw new Error("installed " + v)' "${{ steps.ids.outputs.version }}"
 
