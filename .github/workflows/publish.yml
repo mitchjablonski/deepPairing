@@ -13,6 +13,11 @@ name: Publish to npm
 # trusted publishing, and sees NPM_TOKEN, which should be an environment secret
 # and only for bootstrapping names that have never been published. It checks out
 # nothing but tools/npm-release.mjs and installs nothing from the repo.
+#
+# If a live run publishes some packages and then fails, re-run the failed
+# `publish` job of that same run: it reuses the verified artifact and skips
+# versions already on npm with matching integrity. A new dispatch rebuilds the
+# tarballs and may rightly fail the integrity check if their bytes differ.
 
 on:
   workflow_dispatch:
@@ -109,12 +114,19 @@ jobs:
         run: |
           d=$(mktemp -d) && cd "$d" && npm init -y >/dev/null
           npm install --no-audit --no-fund "$RUNNER_TEMP"/dp-release/*.tgz
-          npx --no-install deeppairing guide > guide.txt
-          grep -q "QUICK START" guide.txt || { echo "::error::guide output has no QUICK START"; exit 1; }
+          # Both packages ship a `deeppairing` bin, so the linked command alone
+          # could be either; the wrapper JS and the scoped CLI must also agree.
+          node node_modules/deeppairing/bin/deeppairing.js guide > wrapper.txt
+          npx --no-install deeppairing guide > linked.txt
+          node node_modules/@deeppairing/mcp-server/dist/cli/init.js guide > scoped.txt
+          cmp wrapper.txt linked.txt && cmp wrapper.txt scoped.txt
+          grep -q "QUICK START" wrapper.txt || { echo "::error::guide output has no QUICK START"; exit 1; }
           node -e 'const v=require("./node_modules/deeppairing/package.json").version; if (v !== process.argv[1]) throw new Error("installed " + v)' "${{ steps.ids.outputs.version }}"
 
       - name: Registry preflight (read-only)
+        shell: bash
         run: |
+          set -euo pipefail
           plan=$(node "$RUNNER_TEMP/npm-release.mjs" plan "$RUNNER_TEMP/dp-release")
           { echo "### npm preflight for $TAG"; echo "To publish: ${plan:-nothing (all versions already match)}" | tr '\n' ' '; echo; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -158,22 +170,33 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      # Trusted publishing needs npm >= 11.5.1.
-      - run: npm install -g npm@^11.5.1 && npm --version
+      # Trusted publishing needs npm >= 11.5.1; use Node 24's bundled npm.
+      - name: npm is new enough
+        run: |
+          v=$(npm --version); echo "npm $v"
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error("::error::npm " + process.argv[1] + " is older than 11.5.1"); process.exit(1) }' "$v"
 
       - name: Recheck the artifact and the registry
+        shell: bash
         run: |
-          cat "$RUNNER_TEMP/dp-release/SOURCE"
-          grep -qx "sha=${{ inputs.expected_sha }}" "$RUNNER_TEMP/dp-release/SOURCE" || { echo "::error::artifact is for a different SHA"; exit 1; }
-          node tools/npm-release.mjs digests "$RUNNER_TEMP/dp-release"
-          node tools/npm-release.mjs plan "$RUNNER_TEMP/dp-release" | tee "$RUNNER_TEMP/plan.txt"
+          set -euo pipefail
+          dir="$RUNNER_TEMP/dp-release"
+          cat "$dir/SOURCE"
+          expected=$(printf 'tag=%s\nsha=%s\ndispatch=%s\nrun=%s\n' "${{ inputs.tag }}" "${{ inputs.expected_sha }}" "$GITHUB_SHA" "$GITHUB_RUN_ID")
+          [ "$(cat "$dir/SOURCE")" = "${expected%$'\n'}" ] || { echo "::error::artifact SOURCE does not match this run's tag, SHA, dispatch commit and run"; exit 1; }
+          node tools/npm-release.mjs digests "$dir"
+          plan=$(node tools/npm-release.mjs plan "$dir")
+          printf '%s\n' "$plan" > "$RUNNER_TEMP/plan.txt"
+          echo "To publish: ${plan:-nothing}"
 
       # Dependency order. Each version must be visible with the expected
       # integrity before the next is published.
       - name: Publish shared → mcp-server → deeppairing
+        shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          set -euo pipefail
           dir="$RUNNER_TEMP/dp-release"
           for name in @deeppairing/shared @deeppairing/mcp-server deeppairing; do
             if ! grep -qx "$name" "$RUNNER_TEMP/plan.txt"; then

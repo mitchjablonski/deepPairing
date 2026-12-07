@@ -108,6 +108,24 @@ describe("#681 npm release checks", () => {
     await expect(tool.plan(dir, fakeRegistry({}, 503))).rejects.toThrow(/registry returned 503/);
   });
 
+  it("fails on a malformed registry document or a listed version without integrity", async () => {
+    goodRelease(dir);
+    tool.verify(dir, V);
+    const malformed = async () => ({ status: 200, ok: true, json: async () => ({ versions: "nope" }) });
+    await expect(tool.plan(dir, malformed)).rejects.toThrow(/malformed/);
+    const noIntegrity = async () => ({ status: 200, ok: true, json: async () => ({ "dist-tags": { latest: V }, versions: { [V]: { dist: {} } } }) });
+    await expect(tool.plan(dir, noIntegrity)).rejects.toThrow(/without a usable integrity/);
+  });
+
+  it("stops when a matching published version is not latest, since a skip cannot fix the tag", async () => {
+    goodRelease(dir);
+    const release = tool.verify(dir, V);
+    const same = release.packages[0].integrity;
+    await expect(tool.plan(dir, fakeRegistry({ "@deeppairing/shared": { versions: { [V]: same }, latest: "0.1.81" } }))).rejects.toThrow(
+      /latest is 0\.1\.81; fix the tag by hand/,
+    );
+  });
+
   it("final requires every version and latest to match", async () => {
     goodRelease(dir);
     const release = tool.verify(dir, V);
@@ -121,7 +139,9 @@ describe("#681 npm release checks", () => {
   });
 
   it("the workflow keeps credentials out of the build and publishes in dependency order", () => {
-    const [verifyJob, publishJob] = workflow.split(/\n {2}publish:\n/);
+    const jobs = workflow.slice(workflow.indexOf("\njobs:\n"));
+    const [verifyJob, publishJob] = jobs.split(/\n {2}publish:\n/);
+    expect(verifyJob).toMatch(/\n {2}verify:\n/);
     expect(verifyJob).not.toMatch(/id-token|NPM_TOKEN|environment:/);
     expect(publishJob).toMatch(/environment: npm-publish/);
     expect(publishJob).toMatch(/id-token: write/);

@@ -136,11 +136,22 @@ const enc = (name) => name.replace("/", "%2F");
 /**
  * What the registry has for one package: the version's integrity (or null) and
  * latest (or null), from the package document. (The dist-tags endpoint answers
- * 401, not 404, for a package that has never been published.)
+ * 401, not 404, for a package that has never been published.) A malformed
+ * document, or a listed version without integrity, fails rather than reading
+ * as "absent".
  */
 export async function registryState(name, version, fetchImpl = fetch) {
   const doc = await registryGet(`/${enc(name)}`, fetchImpl);
-  return { integrity: doc?.versions?.[version]?.dist?.integrity ?? null, latest: doc?.["dist-tags"]?.latest ?? null };
+  if (doc === null) return { integrity: null, latest: null };
+  const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  if (!isObj(doc) || !isObj(doc.versions) || !isObj(doc["dist-tags"])) fail(`registry document for ${name} is malformed`);
+  const latest = doc["dist-tags"].latest ?? null;
+  if (latest !== null && typeof latest !== "string") fail(`registry latest tag for ${name} is malformed`);
+  const entry = doc.versions[version];
+  if (entry === undefined) return { integrity: null, latest };
+  const integrity = entry?.dist?.integrity;
+  if (typeof integrity !== "string" || !integrity.startsWith("sha512-")) fail(`${name}@${version} is on npm without a usable integrity`);
+  return { integrity, latest };
 }
 
 /**
@@ -158,6 +169,10 @@ export async function plan(dir, fetchImpl = fetch) {
     }
     if (state.integrity === null) toPublish.push(p.name);
     else if (state.integrity !== p.integrity) fail(`${p.name}@${release.version} is on npm with a different tarball`);
+    else if (state.latest !== release.version) {
+      // Already published, so it would be skipped, and nothing here can move the tag.
+      fail(`${p.name}@${release.version} is published but latest is ${state.latest}; fix the tag by hand first`);
+    }
   }
   return toPublish;
 }
