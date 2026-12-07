@@ -137,7 +137,7 @@ from your very first session.
 ### CLI
 
 The CLI is on npm. Run `npx -y deeppairing <command>` from any project. To pin
-a version in a project, run `npm i -D deeppairing`, then run
+a version in a project, run `npm i -D --save-exact deeppairing`, then run
 `npx --no-install deeppairing <command>`. The install alone does not put
 `deeppairing` on your shell's PATH. From a source build, invoke the built CLI
 by path, or `pnpm link --global` once for the short `deeppairing` command.

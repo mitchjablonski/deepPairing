@@ -97,7 +97,7 @@ If something is stuck, run `/deeppairing:doctor` (or `deeppairing doctor`) — i
 
 Other agents drive the same review loop through the `deeppairing` CLI with no MCP setup. `deeppairing guide` prints the protocol, so the instructions always match the version you run. Connecting and authenticating each agent stays with that agent and your setup of it.
 
-**Install.** The CLI is on npm. Run it with `npx -y deeppairing guide`. It needs Node 20.11 or later, and Node 22 or 24 is recommended. To pin a version in your project, run `npm i -D deeppairing`, then call it with `npx --no-install deeppairing guide`. Below, `deeppairing` stands for `npx -y deeppairing`, or `npx --no-install deeppairing` for that pinned local install.
+**Install.** The CLI is on npm. Run it with `npx -y deeppairing guide`. It needs Node 20.11 or later, and Node 22 or 24 is recommended. To pin a version in your project, run `npm i -D --save-exact deeppairing`, then call it with `npx --no-install deeppairing guide`. Below, `deeppairing` stands for `npx -y deeppairing`, or `npx --no-install deeppairing` for that pinned local install.
 
 To build from source instead, use a clone with pnpm 10.33.0 and Node 22.13+ within the 22 line, 24+, or the deprecated 20.x line from 20.19.0. [INSTALL.md](INSTALL.md) lists the exact source floor. Run the CLI as `node <clone>/packages/mcp-server/dist/cli/init.js <command>`. `dist/standalone.js` is the MCP server entry.
 
