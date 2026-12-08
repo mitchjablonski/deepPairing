@@ -168,6 +168,9 @@ describe("terminal-held items (Astra condition 3) — answered in the terminal, 
     expect(c.lane).toBe("HELD IN TERMINAL");
     expect(c.ifIgnored).toBe("Claude Code asked in the terminal — answer it there; nothing here releases it");
     expect(c.after).toBe("Answer in the terminal — approving here does not release it");
+    expect(copyFor(item, [], "disconnected").after).toBe(
+      "This tab is offline — if the prompt is still open, answer it in the terminal",
+    );
     expect(ifIgnoredFor(item, "replay")).toBe("History — nothing waits on this now");
     expect(afterFor(item, [], "replay")).toMatch(/^Replay is read-only/);
   });
