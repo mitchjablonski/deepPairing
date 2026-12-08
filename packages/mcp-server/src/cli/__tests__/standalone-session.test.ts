@@ -336,6 +336,7 @@ function createPresentFixture() {
       overrideReply?: unknown;
       generateRequestId?: () => string;
       generateSessionId?: (projectRoot: string) => string;
+      onConnectCall?: (sid: string) => void;
       onOpenCall?: (sid: string) => void;
     },
   ): StandalonePresentDeps => ({
@@ -346,6 +347,7 @@ function createPresentFixture() {
     ...(hooks?.generateRequestId ? { generateRequestId: hooks.generateRequestId } : {}),
     ...(hooks?.generateSessionId ? { generateSessionId: hooks.generateSessionId } : {}),
     connect: async (_projectRoot, sid) => {
+      hooks?.onConnectCall?.(sid);
       const fakeClient: NonNullable<StandalonePresentDeps["connect"]> extends (...args: never[]) => Promise<{ client: infer C }> ? C : never = {
         openStandaloneReview: async (_mode, _expectedProjectRoot) => {
           hooks?.onOpenCall?.(sid);
@@ -386,6 +388,7 @@ function createPresentFixture() {
     sessionId,
     start,
     open,
+    request,
     depsFor,
     writeFile,
     dispose: () => {
@@ -735,40 +738,65 @@ describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
       expect(store).toBeDefined();
       expect(store.getArtifacts()).toMatchObject([{ id: (res as { artifactId: string }).artifactId, title: "One-Command Review" }]);
 
-      // Reviewer opens the returned companionUrl session and leaves a comment after one-shot returns.
+      // Reviewer opens the returned companionUrl session and leaves feedback after one-shot returns.
+      const artifactId = (res as { artifactId: string }).artifactId;
       const stateRes = await daemon.publicApp.request(
         `http://localhost/api/state?session=${encodeURIComponent(res.sessionId)}`,
-        { headers: { Host: "localhost", "X-Project-Hash": projectHashOf(f.root) } },
+        {
+          headers: {
+            Host: "localhost",
+            "X-Project-Hash": projectHashOf(f.root),
+            "X-Session-Id": res.sessionId,
+          },
+        },
       );
       expect(stateRes.status).toBe(200);
       const stateJson = (await stateRes.json()) as { artifacts: Array<{ id: string }> };
-      expect(stateJson.artifacts.some((a) => a.id === (res as { artifactId: string }).artifactId)).toBe(true);
+      expect(stateJson.artifacts.some((a) => a.id === artifactId)).toBe(true);
 
-      const commentRes = await daemon.publicApp.request("http://localhost/api/comments", {
-        method: "POST",
-        headers: {
-          Host: "localhost",
-          "Content-Type": "application/json",
-          "X-Project-Hash": projectHashOf(f.root),
-          "X-Session-Id": res.sessionId,
+      const postComment = (body: object) =>
+        daemon.publicApp.request("http://localhost/api/comments", {
+          method: "POST",
+          headers: {
+            Host: "localhost",
+            "Content-Type": "application/json",
+            "X-Project-Hash": projectHashOf(f.root),
+            "X-Session-Id": res.sessionId,
+          },
+          body: JSON.stringify(body),
+        });
+
+      const anchoredRes = await postComment({
+        artifactId,
+        content: "Anchored question.",
+        intent: "question",
+        target: {
+          artifactId,
+          htmlAnchor: { kind: "element", locator: "p", quote: "Hello world", version: 1 },
         },
-        body: JSON.stringify({
-          artifactId: (res as { artifactId: string }).artifactId,
-          content: "Looks good, one question.",
-          target: { artifactId: (res as { artifactId: string }).artifactId },
-        }),
       });
-      expect(commentRes.status).toBe(200);
+      expect(anchoredRes.status).toBe(200);
 
-      const fbRes = await request(
+      const noteRes = await postComment({
+        artifactId,
+        content: "Page-level note.",
+        target: { artifactId },
+      });
+      expect(noteRes.status).toBe(200);
+
+      const fbRes = await f.request(
         daemon,
         "read-page-feedback",
-        { artifactId: (res as { artifactId: string }).artifactId },
+        { artifactId },
         res.sessionId,
       );
       expect(fbRes.status).toBe(200);
-      const fbJson = (await fbRes.json()) as { comments: Array<{ content: string }> };
-      expect(fbJson.comments.map((c) => c.content)).toContain("Looks good, one question.");
+      const fbJson = (await fbRes.json()) as {
+        comments: Array<{ content: string }>;
+        notes: Array<{ content: string }>;
+      };
+      expect(fbJson.comments.map((c) => c.content)).toContain("Anchored question.");
+      expect(fbJson.notes.map((n) => n.content)).toContain("Page-level note.");
     } finally {
       f.dispose();
     }
@@ -778,17 +806,25 @@ describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
     const f = createPresentFixture();
     try {
       const daemon = f.start();
+      let connectCalls = 0;
       let openCalls = 0;
-      const deps = f.depsFor(daemon, { onOpenCall: () => { openCalls++; } });
+      const deps = f.depsFor(daemon, {
+        onConnectCall: () => { connectCalls++; },
+        onOpenCall: () => { openCalls++; },
+      });
       const emptyFile = f.writeFile("empty.html", "   \n");
       const untitled = f.writeFile("notes.txt", "<p>Body only</p>");
       const oversized = path.join(f.root, "oversized.html");
       fs.writeFileSync(oversized, `<title>Big</title><p>${"x".repeat(PAGE_HTML_MAX_BYTES)}</p>`, "utf8");
+      const badUtf8Expanding = path.join(f.root, "bad-utf8.html");
+      fs.writeFileSync(badUtf8Expanding, Buffer.alloc(Math.floor(PAGE_HTML_MAX_BYTES / 2), 0xff));
       const noExtFile = f.writeFile("page.html", "<title>Valid</title>");
 
       await expect(standalonePresent(f.root, ["page", "--file", path.join(f.root, "missing.html")], deps)).rejects.toThrow();
       await expect(standalonePresent(f.root, ["page", "--file", emptyFile], deps)).rejects.toThrow("The page file is empty");
       await expect(standalonePresent(f.root, ["page", "--file", oversized], deps)).rejects.toThrow("over the");
+      await expect(standalonePresent(f.root, ["page", "--file", badUtf8Expanding], deps)).rejects.toThrow("PAYLOAD_TOO_LARGE");
+      await expect(standalonePresent(f.root, ["page", "--file", noExtFile, "--concept", ""], deps)).rejects.toThrow("INPUT_VALIDATION_FAILED");
       await expect(standalonePresent(f.root, ["page", "--file", noExtFile, "--title", "   "], deps)).rejects.toThrow("--title must not be empty");
       await expect(standalonePresent(f.root, ["page", "--file", untitled, "--title", ""], deps)).rejects.toThrow("--title must not be empty");
       await expect(standalonePresent(f.root, ["page", "--path", noExtFile], deps)).rejects.toThrow("--session-id is required with --path");
@@ -799,6 +835,7 @@ describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
         "Usage: deeppairing present options --session-id ID",
       );
 
+      expect(connectCalls).toBe(0);
       expect(openCalls).toBe(0);
       expect(daemon.sessions.size).toBe(0);
     } finally {

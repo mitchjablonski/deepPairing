@@ -85,19 +85,27 @@ You present a decision or a page, the human decides there, you read the result
 and carry on.
 
 QUICK START (self-contained first page review; no --help or pre-read needed)
+  In the commands below, \`deeppairing\` means:
+    ${invocation}
+  Minimal page.html (self-contained HTML, no external scripts/fonts, <= ${pageCapMiB} MiB):
+    <!doctype html><title>Plan</title><h1>Plan</h1><p>Summary.</p>
   1. deeppairing present page --file page.html
        -> prints {"sessionId","requestId","artifactId","companionUrl"}
-       -> opens a session automatically (--session-id, --title, --request-id are optional;
-          title infers from <title>, <h1>, or filename). Give the human the companionUrl.
-       -> optional background hold (ONLY if your harness kills child processes on exit):
-          deeppairing serve --session-id <sessionId> (step 1a)
+       -> opens a fresh session automatically (--title infers from <title>, <h1>, or
+          filename; passing --request-id requires the returned --session-id <sessionId>).
+       -> give the human companionUrl. Optional background hold (ONLY if your harness
+          kills child processes on exit): deeppairing serve --session-id <sessionId>
+          (if the daemon had to restart, give the human the fresh companionUrl that serve prints; step 1a).
   2. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
        -> repeat while waitStatus is "timed_out" (timeout != approval; step 4).
-       -> for revisions run: deeppairing revise-page --help (step 5)
-  3. Finish: the human ends one review with End review in the companion (waitStatus
-     becomes "session_ended", step 9). Reuse sessionId for more presents, or call
-     deeppairing open explicitly first. Project-wide daemon shutdown (affects other
-     reviews on this project): deeppairing stop --session-id <sessionId>. Every command accepts --help.
+       -> for revisions run: deeppairing revise-page --help (step 5).
+  3. Continue or finish: reuse the returned sessionId (--session-id <sessionId>) for
+     follow-up presents while the review is open, or start explicitly with
+     deeppairing open. A review finishes when the human clicks End review in the
+     companion (waitStatus: "session_ended", step 9); after End, start a fresh review
+     with a new implicit present page or open. Project-wide daemon shutdown (interrupts
+     other active reviews on this project): deeppairing stop --session-id <sessionId> (step 1a).
+     Every command accepts --help.
 
 OUTPUT
   On success, and on a refusal, a command prints one JSON object on stdout.
@@ -174,7 +182,8 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
   Keep the decisionId: you read the human's choice with it.
 
 3. PRESENT A PAGE
-  deeppairing present page [--session-id <sessionId>] [--request-id <uuid>] --file page.html [--title "Title"] [--summary S] [--concept C]
+  deeppairing present page --file page.html [--title "Title"] [--summary S] [--concept C]
+  deeppairing present page --session-id <sessionId> [--request-id <uuid>] --file page.html [--title "Title"] [--summary S] [--concept C]
   deeppairing present page --session-id <sessionId> [--request-id <uuid>] --path page.html [--title "Title"] [--summary S] [--concept C]
   --session-id is optional with --file: omitting it opens a fresh standalone session
   and returns sessionId + companionUrl alongside artifactId and requestId (passing
@@ -346,10 +355,18 @@ ${renderPageAuthoringGuide()}
   --request-id is optional on present page and present options: when omitted,
   the CLI generates a UUID for that call and echoes it as requestId in stdout
   JSON (or in the stderr retry hint if a transport error leaves the result
-  uncertain). Passing --request-id requires an explicit --session-id; on an
-  auto-opened present page, an ambiguous failure reports both --session-id and
-  --request-id so retrying does not open a second review. Retrying without
-  --request-id creates a new artifact.
+  uncertain). Passing --request-id requires an explicit --session-id. On an
+  auto-opened present page --file, recovery depends on where the failure occurred:
+  - Ambiguous open (session open timed out or lost connection): stderr reports the
+    allocated sessionId so you can check or resume it (deeppairing resume <sessionId>)
+    before presenting.
+  - Ambiguous publish (present timed out or returned an unconfirmed response after
+    open): stderr reports both --session-id <sessionId> and --request-id <uuid>;
+    retry unchanged input with both flags to replay without opening a second
+    review or duplicate artifact.
+  - Total output loss: if all stdout and stderr output was lost, a fresh implicit
+    present page --file (without --session-id or --request-id) can create another review.
+  Retrying without --request-id creates a new artifact.
   revise-page and reply-comment still require an explicit --request-id <uuid>
   (for example \`node -e "console.log(crypto.randomUUID())"\`).
   - Retrying unchanged input (a timeout, a crash, output you never saw): reuse
@@ -398,13 +415,15 @@ ${renderPageAuthoringGuide()}
   and what is left. New work needs a new session (deeppairing open).
 
 THE LOOP
-  open (or resume; plus serve in the background if your harness kills
-  leftover processes, see 1a) -> present -> give the human the companionUrl and wait
-  for their review -> read-decision --wait-ms 30000, repeated while
-  timed_out (or read-page-feedback for a page, once they have reviewed) ->
+  present page --file (or open / resume; plus serve in the background if your harness kills
+  leftover processes, sharing the fresh companionUrl serve prints on restart, see 1a) ->
+  give the human the companionUrl and wait for their review -> read-decision --wait-ms 30000,
+  repeated while timed_out (or read-page-feedback for a page, once they have reviewed) ->
   act on the choice or the comments, or change the approach after a
-  rejection and present again. The loop ends when the human ends the review
-  (session_ended, step 9). Then run deeppairing stop.
+  rejection and present again while the review is open (or start a fresh review after End).
+  The loop ends when the human ends the review (session_ended, step 9). You do not need
+  deeppairing stop to finish one review; only run deeppairing stop --session-id <sessionId>
+  if you want to shut down this project's shared daemon (step 1a).
 
 NOTE, CLAUDE CODE ONLY (skip this unless you are Claude Code)
   The deepPairing Claude Code plugin adds MCP tools for the same loop and a

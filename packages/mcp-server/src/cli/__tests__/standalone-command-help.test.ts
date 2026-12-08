@@ -78,9 +78,14 @@ describe("#819 guide quick start", () => {
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(quick).toContain("--file page.html");
+    expect(quick).toContain("<!doctype html>");
+    expect(quick).toContain("In the commands below, `deeppairing` means:");
+    expect(quick).toContain("passing --request-id requires the returned --session-id <sessionId>");
+    expect(quick).toContain("fresh companionUrl that serve prints");
     expect(quick).toContain("End review");
     expect(quick).toContain("--help");
     // Runnable through cleanup: the stop line carries its required flag.
     expect(quick).toContain("deeppairing stop --session-id <sessionId>");
+    expect(initSource).toContain("dp present page [--session-id ID]");
   });
 });

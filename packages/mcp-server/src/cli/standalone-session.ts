@@ -12,6 +12,7 @@ import { createStandaloneSessionId, isStandaloneSessionForProject, isStandaloneS
 import type { ToolResult } from "../mcp/tools/types.js";
 import { readBoundedPageFile } from "./page-file.js";
 import { inferPageTitle } from "../mcp/page-title.js";
+import { validatePresentPageInput } from "../mcp/validate-tool-input.js";
 import {
   abortableSleep, retryAfterResume, serveStandaloneSession, stopStandaloneDaemon, StopTransportError,
   type RunningDaemon, type ServeExitStatus, type StopReceipt, type StopRequestOutcome,
@@ -570,6 +571,16 @@ async function standalonePresentPage(
     if (resolvedTitle === undefined) {
       resolvedTitle = inferPageTitle(htmlText, file);
       if (!resolvedTitle) throw new Error("Could not infer a page title; pass --title.");
+    }
+    if (autoOpen) {
+      const validated = validatePresentPageInput({
+        title: resolvedTitle,
+        html: htmlText,
+        ...optionalMeta,
+      });
+      if (!validated.ok) {
+        throw new Error(validated.error.content[0]?.text ?? "Invalid page input.");
+      }
     }
     page = { htmlBase64: read.bytes.toString("base64") };
   } else {
