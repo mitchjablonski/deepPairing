@@ -129,6 +129,8 @@ test("#212 (J2b) — assert the step-down: single in-view card suppresses the ba
   await gotoSession(page, "dark", 1100);
   // The PendingBanner is suppressed — no "waiting for you" strip.
   await expect(page.getByText(/waiting for you/i)).toHaveCount(0);
+  await expect(page.getByTestId("pending-banner")).toHaveCount(0);
+  await expect(page.getByTestId("next-action-card")).toHaveCount(0);
   // The header turn-pill collapsed to a bare count (not the verbatim breakdown).
   await expect(page.getByText(/1 for you/i)).toBeVisible();
   await expect(page.getByText(/Your turn — /i)).toHaveCount(0);

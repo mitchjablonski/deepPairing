@@ -101,20 +101,21 @@ describe("#642 mounted App filter-following navigation", () => {
     expect(selected()).toBe("a-decision");
     expect(menu().value).toBe("A");
     expect(screen.getByTestId("agent-filter-scope")).toHaveTextContent("2 pending here · 1 in other agents");
-    expect(screen.getByTestId("pending-banner")).toHaveTextContent("3 items waiting for you");
+    expect(screen.getByTestId("pending-banner")).toHaveTextContent("3 waiting");
     await waitFor(() => expect(pane("a-decision")).not.toBeNull());
     expect(pane("b1")).toBeNull();
   });
 
-  it("choosing an owner retains its current pending selection and scopes the Your turn cycle", () => {
+  it("choosing an owner retains its current pending selection; the scoped card's Open it stays inside the owner", () => {
     seed(); render(<App />); choose("A");
     act(() => useArtifactStore.getState().openArtifact("a2"));
     choose("A"); expect(selected()).toBe("a2");
-    const pill = screen.getByRole("button", { name: /Your turn —/ });
-    fireEvent.click(pill); expect(selected()).toBe("a1");
-    act(() => useArtifactStore.getState().addArtifact(art("a3")));
-    fireEvent.click(pill); expect(selected()).toBe("a2");
-    fireEvent.click(pill); expect(selected()).toBe("a3");
+    // #430 — the strip and card own "your turn": the header keeps agent state only.
+    expect(screen.queryByRole("button", { name: /Your turn —/ })).toBeNull();
+    const card = screen.getByTestId("next-action-card");
+    expect(card).toHaveAttribute("data-lead-state", "elsewhere");
+    fireEvent.click(within(card).getByRole("button", { name: /^Open next item: / }));
+    expect(selected()).toBe("a1");
     expect(useArtifactStore.getState().agentFilter).toBe("A");
   });
 
@@ -247,7 +248,7 @@ describe("#642 mounted App filter-following navigation", () => {
     expect(useConnectionStore.getState().sessionId).toBe("bound");
     expect(token).not.toBeInTheDocument();
     expect(screen.getByTestId("pending-banner")).toContainElement(document.activeElement as HTMLElement);
-    expect(screen.getByTestId("pending-banner")).toHaveTextContent("6 items waiting for you");
+    expect(screen.getByTestId("pending-banner")).toHaveTextContent("6 waiting");
     act(() => window.dispatchEvent(new CustomEvent("dp:focus-artifact", { detail: { artifactId: "b-high" } })));
     expect(menu().value).toBe("B");
     choose("all");
@@ -310,11 +311,11 @@ describe("#642 mounted App filter-following navigation", () => {
     const lead = screen.getByTestId(nextUpBar ? "next-up-bar" : "pending-next");
     expect(lead.getAttribute("data-next-copy")).toContain("lead");
     expect(screen.getByTestId(nextUpBar ? "next-up-bar" : "pending-banner")).toHaveTextContent(
-      nextUpBar ? "Decide 4" : "4 items waiting for you",
+      nextUpBar ? "Decide 4" : "4 waiting",
     );
   });
 
-  it("scopes only the OFF lead, with a keyboard chip even beyond the global cap", () => {
+  it("scopes only the OFF lead; the queue and its counts stay global", () => {
     const foreign = [1, 2, 3, 4].map((index) => art(`b${index}`, "B", {
       type: "decision", title: `Foreign ${index}`, content: { context: "Choose", decisionId: `b${index}`, options: [] },
       createdAt: `2026-05-0${index}T00:00:00.000Z`,
@@ -324,31 +325,23 @@ describe("#642 mounted App filter-following navigation", () => {
     const banner = screen.getByTestId("pending-banner");
     const line = () => screen.getByTestId("pending-next");
     expect(line()).toHaveTextContent("Foreign 1");
-    const thirdDismiss = within(banner).getByRole("button", { name: "Dismiss Foreign 3" });
-    thirdDismiss.focus();
-    fireEvent.click(thirdDismiss);
-    expect(thirdDismiss).toHaveAccessibleName("Confirm dismiss Foreign 3");
+    fireEvent.click(within(banner).getByTestId("waiting-disclosure"));
+    const rows = () => within(screen.getByRole("list", { name: "Also waiting for you" })).getAllByRole("listitem").map((r) => r.querySelector("button")!.childNodes[0]!.textContent);
+    expect(rows()).toEqual(["Foreign 2", "Foreign 3", "Foreign 4", "Local first", "Local second"]);
 
     choose("A");
     expect(line()).toHaveTextContent("Local first");
-    const chip = within(banner).getByTitle("Local first");
-    expect(chip).toHaveAttribute("aria-describedby", line().id);
-    expect(chip.tabIndex).toBe(0);
-    expect(thirdDismiss).not.toBeInTheDocument();
-    expect(banner).toContainElement(document.activeElement as HTMLElement);
-    expect(banner).toHaveTextContent("6 items waiting for you");
-    expect(within(banner).getByRole("button", { name: /3 more waiting/ })).toHaveAttribute(
-      "title", "3 more waiting: Foreign 3, Foreign 4, Local second",
-    );
+    expect(banner).toHaveTextContent("6 waiting");
+    expect(within(banner).getByTestId("waiting-disclosure")).toHaveTextContent("5 more waiting");
+    expect(rows()).toEqual(["Foreign 1", "Foreign 2", "Foreign 3", "Foreign 4", "Local second"]);
     act(() => useArtifactStore.getState().openArtifact("a2"));
-    fireEvent.click(chip);
+    fireEvent.click(within(screen.getByTestId("next-action-card")).getByRole("button", { name: "Open next item: Local first" }));
     expect(selected()).toBe("a1");
     expect(menu().value).toBe("A");
     expect(useConnectionStore.getState().sessionId).toBe("bound");
 
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(line()).toHaveTextContent("Foreign 1");
-    expect(within(banner).getByRole("button", { name: "Dismiss Foreign 3" })).toBeInTheDocument();
     choose("A");
     act(() => usePreferencesStore.setState({ nextUpBar: true }));
     expect(screen.getByTestId("next-up-bar").getAttribute("data-next-copy")).toContain("Foreign 1");
@@ -360,7 +353,7 @@ describe("#642 mounted App filter-following navigation", () => {
     render(<App />);
     choose("A");
     expect(screen.queryByTestId("pending-next")).toBeNull();
-    expect(screen.getByTestId("pending-banner")).toHaveTextContent("1 item waiting for you");
+    expect(screen.getByTestId("pending-banner")).toHaveTextContent("1 waiting");
     expect(screen.getByTestId("agent-filter-scope")).toHaveTextContent("0 pending here · 1 in other agents");
 
     act(() => usePreflightBlockStore.setState({ blocks: [{
@@ -368,10 +361,10 @@ describe("#642 mounted App filter-following navigation", () => {
       concept: "migrations", via: "concept", lane: "hook", decision: "ask", targetPath: "db/m.sql",
     }] }));
     expect(screen.getByTestId("pending-next")).toHaveTextContent("HELD IN TERMINAL");
-    expect(screen.getByRole("button", { name: "Why this is held" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open the gate log at this hold" })).toBeInTheDocument();
     act(() => useReplayStore.setState({ active: true, cursor: "2026-06-03T00:00:00.000Z" }));
     expect(screen.getByTestId("pending-next")).toHaveTextContent("HELD IN TERMINAL");
-    expect(screen.queryByRole("button", { name: "Why this is held" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open the gate log at this hold" })).toBeNull();
     act(() => {
       useReplayStore.setState({ active: false });
       usePreflightBlockStore.setState({ blocks: [] });
@@ -396,7 +389,7 @@ describe("#642 mounted App filter-following navigation", () => {
     main.focus();
     act(() => useReplayStore.setState({ cursor: "2026-05-31T00:00:00.000Z" }));
     expect(screen.queryByTestId("pending-next")).toBeNull();
-    expect(screen.getByTestId("pending-banner")).toHaveTextContent("3 items waiting for you");
+    expect(screen.getByTestId("pending-banner")).toHaveTextContent("3 waiting");
     expect(main).toHaveFocus();
   });
 

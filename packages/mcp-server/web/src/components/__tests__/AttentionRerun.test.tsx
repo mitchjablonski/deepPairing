@@ -218,11 +218,12 @@ describe("#467 review — the remaining act buttons gate too", () => {
     expect(updateArtifactStatus).not.toHaveBeenCalled();
   });
 
-  it("bar-OFF PendingBanner's dismiss chip disables with the reason", () => {
+  it("bar-OFF PendingBanner's queue dismiss disables with the reason", () => {
     useArtifactStore.setState({ artifacts: [art("r1", "s1", "research", "One"), art("r2", "s1", "research", "Two")], selectedArtifactId: null } as any);
     act(() => goOffline());
     render(<PendingBanner />);
-    const chip = screen.getByRole("button", { name: "Dismiss One" });
+    fireEvent.click(screen.getByTestId("waiting-disclosure"));
+    const chip = screen.getByRole("button", { name: /^Dismiss (One|Two)$/ });
     expect(chip).toBeDisabled();
     expect(chip.getAttribute("title")).toBe(OFFLINE_ACT_REASON);
   });
