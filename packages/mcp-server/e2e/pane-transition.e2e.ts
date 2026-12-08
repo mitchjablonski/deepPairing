@@ -168,11 +168,16 @@ for (const width of [1280, 1920]) for (const reduced of [false, true]) {
       await expect(pane("b")).toHaveCount(1);
       await expect(pane("b")).toBeVisible();
       await expect(pane("b").getByRole("button", { name: "Approve", exact: true })).toHaveCount(1);
-      // Explicit chip opens keep the external control focused, without a pane focus steal.
-      const chip = page.getByTestId("pending-banner").getByTitle("Pane a", { exact: true });
-      await chip.click();
+      // #430 — an explicit open from the queue lands focus on the opened pane's
+      // heading (the pressed row unmounts), with no stale handoff afterwards.
+      const openFromCard = page.getByTestId("next-action-card").getByRole("button", { name: "Open next item: Pane a", exact: true });
+      if (await openFromCard.count()) await openFromCard.click();
+      else {
+        await page.getByTestId("waiting-disclosure").click();
+        await page.getByRole("list", { name: "Also waiting for you" }).getByRole("button", { name: /^Pane a/ }).click();
+      }
       await expect(pane("a")).toBeVisible();
-      await expect(chip).toBeFocused();
+      await expect(pane("a").locator("h2").first()).toBeFocused();
       await page.locator('[data-artifact-item="broken"]').click();
       await expect(pane("broken")).toContainText("This artifact failed to render");
       await expect(pane("broken")).toHaveCount(1);

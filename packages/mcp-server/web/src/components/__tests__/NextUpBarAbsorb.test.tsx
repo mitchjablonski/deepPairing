@@ -58,14 +58,18 @@ const seedExitedWithQuestions = () => {
 };
 
 describe("#430 PR 3 — setting OFF: as before, except the lead item's line (#430 slice 1)", () => {
-  it("PendingBanner, TurnIndicator's 'your turn' and ResumeQuestionsBanner all render; no bar", () => {
+  it("the queue strip, the next-action card and ResumeQuestionsBanner render; the pill keeps agent state; no bar", () => {
     seedReviewQueue();
     const { unmount } = render(<App />);
-    expect(screen.getByText(/4 items waiting for you/)).toBeInTheDocument();
+    expect(screen.getByTestId("pending-count")).toHaveTextContent("4 waiting");
+    expect(screen.getByTestId("next-action-card")).toBeInTheDocument();
     // #430 slice 1 — the deliberate OFF-path revision (Astra condition 4): the
     // lead chip is `next`, with its why / if-ignored / after line.
     expect(screen.getByTestId("pending-next").getAttribute("data-next-copy")).toMatch(/^REVIEW First finding · Not blocking/);
-    expect(screen.getByRole("button", { name: /Your turn —/ })).toBeInTheDocument();
+    // #430 — the strip + card own "your turn"; TurnIndicator stays mounted for agent state.
+    expect(screen.queryByRole("button", { name: /Your turn —/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId("needs-you-announcer")).toBeInTheDocument();
+    expect(within(document.querySelector("header")!).getAllByRole("status").length).toBeGreaterThan(0);
     expect(screen.queryByTestId("next-up-bar")).not.toBeInTheDocument();
     unmount();
     useArtifactStore.getState().reset();

@@ -137,31 +137,45 @@ async function gotoSession(page: Page): Promise<void> {
   await page.waitForSelector("[data-artifact-id]", { timeout: 15000 });
 }
 
-test("#189/#4 — at 900px the 'Your turn' pill does not overlap the nav cluster", async ({ page }) => {
+test("#189/#4 — at 900px the header's left group does not overlap the nav cluster", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   await gotoSession(page);
-  const pill = page.getByRole("button", { name: /your turn/i });
-  await pill.waitFor({ timeout: 15000 });
+  // #430: while the next-action card shows what needs you, the header's
+  // "Your turn" pill is hidden (the card carries it). The left group's
+  // rightmost always-present control is Threads; bound the check on it.
+  await page.getByTestId("next-action-card").waitFor({ timeout: 15000 });
+  await expect(page.getByRole("button", { name: /your turn/i })).toHaveCount(0);
+  const threads = page.getByRole("button", { name: /open my active threads/i });
+  // The agent-state pill (TurnIndicator's status region) renders after Threads
+  // when visible; the left group's bound is the rightmost of the two.
+  const agentState = page.locator("header [role='status']").first();
   // The nav labels collapse below 1100px; the buttons stay reachable by aria.
   // #212 (J4) — the header Ledger button is gone, so the leftmost nav button is
   // now Comment threads; use it (and help, the rightmost) to bound the cluster.
   const firstNav = page.getByRole("button", { name: /open comment threads rail/i });
   const help = page.getByRole("button", { name: /show keyboard shortcuts/i });
-  const pillBox = await pill.boundingBox();
+  const threadsBox = await threads.boundingBox();
+  const agentBox = (await agentState.count()) && (await agentState.isVisible()) ? await agentState.boundingBox() : null;
   const firstNavBox = await firstNav.boundingBox();
   const helpBox = await help.boundingBox();
-  if (!pillBox || !firstNavBox || !helpBox) throw new Error("missing header geometry");
-  // The pill (left group) must sit entirely left of the nav cluster — no garble.
-  expect(rectsOverlap(pillBox, firstNavBox), "pill overlaps the first nav button").toBe(false);
-  expect(rectsOverlap(pillBox, helpBox), "pill overlaps the help nav button").toBe(false);
-  expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(firstNavBox.x + 1);
+  if (!threadsBox || !firstNavBox || !helpBox) throw new Error("missing header geometry");
+  const leftBoxes = [threadsBox, ...(agentBox && agentBox.width > 0 ? [agentBox] : [])];
+  const right = Math.max(...leftBoxes.map((b) => b.x + b.width));
+  // The left group must sit entirely left of the nav cluster — no garble.
+  for (const [i, b] of leftBoxes.entries()) {
+    const name = i === 0 ? "Threads" : "agent-state pill";
+    expect(rectsOverlap(b, firstNavBox), `${name} overlaps the first nav button`).toBe(false);
+    expect(rectsOverlap(b, helpBox), `${name} overlaps the help nav button`).toBe(false);
+  }
+  expect(right).toBeLessThanOrEqual(firstNavBox.x + 1);
   await page.screenshot({ path: path.join(SHOTS, "after-900px-header.png") });
 });
 
 test("#212 (J4) — the header slims: no standalone Ledger button; ⌘K Search is the single palette affordance", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoSession(page);
-  await page.getByRole("button", { name: /your turn/i }).waitFor({ timeout: 15000 });
+  // #430: the next-action card (not a header pill) marks the session as ready.
+  await page.getByTestId("next-action-card").waitFor({ timeout: 15000 });
   // The top-level Ledger button is cut — nothing in the header (menu closed)
   // carries "Open the Ledger" (the Diagnostics entry only mounts when opened).
   await expect(page.getByRole("button", { name: /open the ledger/i })).toHaveCount(0);

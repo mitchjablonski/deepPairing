@@ -162,6 +162,17 @@ for (const row of MATRIX) {
         await detailReady(evidence);
         await evidence.check("preference mode matches the real bar", () => expect(page.getByTestId("next-up-bar")).toHaveCount(row.mode === "ON" ? 1 : 0));
         await evidence.check("every seeded artifact reached the sidebar", () => expect(page.locator("nav[aria-label='Artifacts'] [data-artifact-item]")).toHaveCount(row.scenario.rows, { timeout: 20_000 }));
+        if (row.scenario.id === "E4-three-sessions-filter" && row.mode === "OFF") {
+          // #430 — the next-action card names the lead and whether it is the item in view.
+          await evidence.check("the next-action card identifies the plan already in view", async () => {
+            const card = page.getByTestId("next-action-card");
+            await expect(page.locator('[data-dp-pane][data-artifact-id="alpha_plan"]:not([inert])')).toBeVisible();
+            await expect(card).toHaveAttribute("data-lead-state", "in-view");
+            await expect(card.getByText("In view", { exact: true })).toBeVisible();
+            await expect(card.getByText("Auth refactor plan", { exact: true }).first()).toBeVisible();
+            await expect(page.getByTestId("pending-count")).toHaveText("5 waiting");
+          });
+        }
         await evidence.measure("landing");
         await evidence.capture("landing");
 
@@ -179,6 +190,29 @@ for (const row of MATRIX) {
           await openFirstRow(evidence);
           await evidence.measure("detail-open");
           await evidence.capture("detail-open");
+          if (row.scenario.id === "E4-three-sessions-filter" && row.mode === "OFF") {
+            const sidebar = page.getByRole("navigation", { name: "Artifacts", exact: true });
+            const card = page.getByTestId("next-action-card");
+            const count = page.getByTestId("pending-count");
+            await evidence.activate(page.getByRole("button", { name: "Show all", exact: true }));
+            await evidence.activate(sidebar.locator('[data-artifact-item="alpha_audit"]'));
+            await evidence.check("the next-action card identifies a different next review", async () => {
+              await expect(page.locator('[data-dp-pane][data-artifact-id="alpha_audit"]:not([inert])')).toBeVisible();
+              await detailReady(evidence);
+              await expect(card).toHaveAttribute("data-lead-state", "elsewhere");
+              await expect(card.getByText("Next", { exact: true })).toBeVisible();
+              await expect(card.getByRole("button", { name: "Open next item: Auth refactor plan", exact: true })).toBeVisible();
+              await expect(count).toHaveText("5 waiting");
+            });
+            await evidence.activate(card.getByRole("button", { name: "Open next item: Auth refactor plan", exact: true }));
+            await evidence.check("Open it puts the same plan in view, focuses its heading, and leaves the count alone", async () => {
+              await expect(page.locator('[data-dp-pane][data-artifact-id="alpha_plan"]:not([inert])')).toBeVisible();
+              await detailReady(evidence);
+              await expect(page.locator('[data-dp-pane][data-artifact-id="alpha_plan"]:not([inert]) h2').first()).toBeFocused();
+              await expect(card.getByText("In view", { exact: true })).toBeVisible();
+              await expect(count).toHaveText("5 waiting");
+            });
+          }
         }
       } catch (error) {
         failure = error;

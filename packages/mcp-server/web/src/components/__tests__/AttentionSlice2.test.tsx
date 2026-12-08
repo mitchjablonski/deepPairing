@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import App from "../../App";
 import { ArtifactPanel, MultiAgentSync } from "../ArtifactPanel";
 import { DiagnosticsMenu } from "../DiagnosticsMenu";
-import { PendingBanner } from "../PendingBanner";
+import { PendingBanner, NextActionCard } from "../PendingBanner";
 import { NARROW_VIEWPORT_QUERY } from "../../hooks/useMediaQuery";
 import { useDocumentTitleBadge } from "../../hooks/useDocumentTitleBadge";
 import { openGateLogEntry, gateEntryDomId } from "../../lib/stanceException";
@@ -107,18 +107,35 @@ describe("#430 ordering follow-up — App banner/header consistency", () => {
     render(<App />);
     await waitFor(() => {
       const banner = screen.queryByRole("region", { name: "Waiting for you" });
-      const pill = screen.getByRole("button", { name: /Your turn —/ });
+      const pill = screen.queryByRole("button", { name: /Your turn —/ });
       if (visible) {
+        // #430 — the strip + card own "your turn"; the header pill keeps agent state only.
         expect(banner).toBeInTheDocument();
-        expect(within(banner!).getByText("1 item waiting for you")).toBeInTheDocument();
+        expect(within(banner!).getByTestId("pending-count")).toHaveTextContent("1 waiting");
+        expect(screen.getByTestId("next-action-card")).toHaveAttribute("data-lead-state", "held");
         expect(screen.getByTestId("pending-next")).toHaveTextContent("HELD IN TERMINAL");
-        expect(pill).toHaveTextContent(/^Your turn$/);
+        expect(pill).not.toBeInTheDocument();
       } else {
         expect(banner).not.toBeInTheDocument();
+        expect(screen.queryByTestId("next-action-card")).not.toBeInTheDocument();
         expect(pill).toHaveTextContent(/^1 for you$/);
       }
     });
     expect(useArtifactStore.getState().selectedArtifactId).toBe("only");
+  });
+
+  it("a terminal hold with ZERO artifacts: App mounts the card (no panel) and the strip's Gate log", async () => {
+    const hold = ask("held", minute(1));
+    fakeDaemon(() => [hold]);
+    usePreflightBlockStore.setState({ blocks: [hold], lastSeenAt: null });
+    useArtifactStore.setState({ artifacts: [], selectedArtifactId: null });
+    render(<App />);
+    const card = await screen.findByTestId("next-action-card");
+    expect(card).toHaveAttribute("data-lead-state", "held");
+    expect(card).toHaveAttribute("role", "group");
+    expect(screen.getAllByTestId("next-action-card")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "Waiting for you" })).getByRole("button", { name: "Open the gate log at this hold" })).toHaveTextContent("Gate log");
+    expect(screen.queryByTestId("pending-count")).not.toBeInTheDocument();
   });
 
   it("updates the App's pill when the held lead leaves the unread set", async () => {
@@ -127,7 +144,8 @@ describe("#430 ordering follow-up — App banner/header consistency", () => {
     usePreflightBlockStore.setState({ blocks: [hold], lastSeenAt: null });
     useArtifactStore.setState({ artifacts: [art("only", "Only draft", { status: "draft" })], selectedArtifactId: "only" });
     render(<App />);
-    await waitFor(() => expect(screen.getByRole("button", { name: /Your turn —/ })).toHaveTextContent(/^Your turn$/));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Waiting for you" })).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Your turn —/ })).not.toBeInTheDocument();
     act(() => { usePreflightBlockStore.setState({ lastSeenAt: minute(1) }); });
     expect(screen.queryByRole("region", { name: "Waiting for you" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Your turn —/ })).toHaveTextContent(/^1 for you$/);
@@ -180,10 +198,10 @@ describe("#430 slice 2 D1 — the Agents filter with the bar OFF", () => {
     const Title = () => { useDocumentTitleBadge(); return null; };
     setArtifacts([art("a1", "One", { status: "draft" }), art("a2", "Two", { status: "draft", sessionId: "s2" }), art("a3", "Three", { status: "draft", sessionId: "s2" })]);
     render(<><Title /><PendingBanner /><ArtifactPanel /></>);
-    expect(screen.getByText("3 items waiting for you")).toBeInTheDocument();
+    expect(screen.getByTestId("pending-count")).toHaveTextContent("3 waiting");
     expect(document.title).toBe("(3) Your turn — deepPairing");
     fireEvent.change(menu(), { target: { value: "s1" } });
-    expect(screen.getByText("3 items waiting for you")).toBeInTheDocument();
+    expect(screen.getByTestId("pending-count")).toHaveTextContent("3 waiting");
     expect(document.title).toBe("(3) Your turn — deepPairing");
   });
 
@@ -637,7 +655,9 @@ describe("#430 slice 2 D1 — the Agents filter with the bar OFF", () => {
     render(<><PendingBanner /><ArtifactPanel /></>);
     fireEvent.change(menu(), { target: { value: "s2" } });
     expect(inSidebar("a1")).toBeNull();
-    await userEvent.click(within(screen.getByRole("region", { name: "Waiting for you" })).getByTitle("Lead from agent one"));
+    // The scoped card leads with agent two's item; agent one's waits in the queue.
+    await userEvent.click(within(screen.getByRole("region", { name: "Waiting for you" })).getByTestId("waiting-disclosure"));
+    await userEvent.click(within(screen.getByRole("list", { name: "Also waiting for you" })).getByRole("button", { name: /^Lead from agent one/ }));
     expect(useArtifactStore.getState().selectedArtifactId).toBe("a1");
     await waitFor(() => expect(document.querySelector('[data-artifact-id="a1"]')).not.toBeNull());
     expect(menu().value).toBe("s1");
@@ -669,11 +689,13 @@ describe("#430 slice 2 D2 — Why on a held terminal ask", () => {
     <>
       <DiagnosticsMenu onOpenLedger={() => {}} />
       <PendingBanner />
+      <NextActionCard />
       <input aria-label="composer" />
       <button type="button">elsewhere</button>
     </>
   );
-  const why = () => screen.queryByRole("button", { name: "Why this is held" });
+  // #430 — the hold's log door is "Gate log" in the queue strip (viewed, never answered).
+  const why = () => screen.queryByRole("button", { name: "Open the gate log at this hold" });
   const diagnostics = () => screen.getByRole("button", { name: /diagnostics/i });
   const seedBlocks = (blocks: PreflightBlockRecord[], over: { loaded?: boolean } = {}) =>
     usePreflightBlockStore.setState({ blocks, ...over });
@@ -682,7 +704,7 @@ describe("#430 slice 2 D2 — Why on a held terminal ask", () => {
   const copyOfLine = () => screen.getByTestId("pending-next").getAttribute("data-next-copy");
   const draft = () => art("d1", "Next draft", { status: "draft", createdAt: "2026-06-01T05:00:00.000Z" });
 
-  it("appears only for a held terminal lead, outside the chip group, one Tab past the row", async () => {
+  it("appears only for a held terminal lead, in the queue strip, apart from the held card", async () => {
     fakeDaemon();
     setArtifacts([art("d0", "Draft zero", { status: "draft" }), art("d1", "Draft one", { status: "draft" })]);
     seedBlocks([stance("plain", minute(1)), ask("denied", minute(2), { decision: "deny" })]);
@@ -694,13 +716,14 @@ describe("#430 slice 2 D2 — Why on a held terminal ask", () => {
     seedBlocks([ask("b1", minute(1))]);
     render(<Harness />);
     const button = why()!;
-    expect(button).toHaveTextContent(/^Why$/);
-    expect(button.closest(".overflow-x-auto")).toBeNull();
-    // Not one of the chips, which sit together in their own group.
-    expect(button.parentElement?.querySelector(".overflow-x-auto")?.textContent).toContain("Next draft");
-    screen.getByRole("group", { name: /answer in the terminal/i }).focus();
-    await userEvent.tab();
-    expect(button).toHaveFocus();
+    expect(button).toHaveTextContent(/^Gate log$/);
+    expect(button.closest("[data-testid='pending-banner']")).not.toBeNull();
+    // The held card is its own named, focusable stop; the log door is not inside it.
+    const held = screen.getByRole("group", { name: /answer in the terminal/i });
+    expect(held).toBe(screen.getByTestId("next-action-card"));
+    expect(held.contains(button)).toBe(false);
+    // The strip's tab order: the queue first, then the log door.
+    expect(screen.getByTestId("waiting-disclosure").compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("opens at the entry, marks every held record seen, keeps the instruction, and sends no mutation", async () => {
@@ -880,11 +903,11 @@ describe("#430 slice 2 D2 — Why on a held terminal ask", () => {
       return button;
     };
 
-    it("an older draft taking the lead moves focus to the banner's first stop", () => {
+    it("an older draft taking the lead moves focus to the queue strip", () => {
       const button = focusedWhy([ask("b1", minute(1))], [draft()]);
       setArtifacts([draft(), olderDecision()]);
       expect(button.isConnected).toBe(false);
-      expect(document.activeElement).toBe(within(screen.getByRole("region", { name: "Waiting for you" })).getByTitle("Older sibling decision"));
+      expect(document.activeElement).toBe(screen.getByRole("region", { name: "Waiting for you" }));
     });
 
     it("a grant writing seenAt with no drafts left moves focus to ⋯", () => {
@@ -895,11 +918,11 @@ describe("#430 slice 2 D2 — Why on a held terminal ask", () => {
       expect(diagnostics()).toHaveFocus();
     });
 
-    it("the cap pruning the ask moves focus to the banner's first stop", () => {
+    it("the cap pruning the ask moves focus to the queue strip", () => {
       const button = focusedWhy([ask("b1", minute(1))], [draft()]);
       act(() => usePreflightBlockStore.setState({ blocks: Array.from({ length: 25 }, (_, i) => stance(`row${i}`, minute(30 + i))) }));
       expect(button.isConnected).toBe(false);
-      expect(document.activeElement).toBe(within(screen.getByRole("region", { name: "Waiting for you" })).getByTitle("Next draft"));
+      expect(document.activeElement).toBe(screen.getByRole("region", { name: "Waiting for you" }));
     });
 
     it("focus elsewhere is left alone", () => {
