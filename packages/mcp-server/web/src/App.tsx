@@ -22,7 +22,7 @@ import { outageMinutes } from "./lib/outage";
 import { useConnectionGraceDriver, useConnectionGraceStore, useTabOffline, useHydrationStalled, HYDRATION_STALLED_TEXT, RELOAD_TITLE, reloadPage } from "./lib/connectionGrace";
 import { ReloadConfirmDialog } from "./components/ReloadConfirmDialog";
 import { usePreferencesStore } from "./stores/preferences";
-import { PendingBanner } from "./components/PendingBanner";
+import { PendingBanner, NextActionCard, NeedsYouAnnouncer } from "./components/PendingBanner";
 import { ResumeQuestionsBanner } from "./components/ResumeQuestionsBanner";
 import { RequestComposerBanner, OPEN_REQUEST_COMPOSER_EVENT } from "./components/RequestComposerBanner";
 import { KeyboardShortcutHelp } from "./components/KeyboardShortcutHelp";
@@ -761,8 +761,8 @@ function LiveApp() {
           a line of code, so the always-present bands (header, session nav, the
           waiting banner) each shed vertical padding WITHOUT losing function —
           every control, count and jump affordance stays. */}
-      <header className="flex items-center justify-between px-4 py-1.5 border-b border-border-default bg-surface-secondary">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="flex items-center justify-between px-3 sm:px-4 py-1.5 border-b border-border-default bg-surface-secondary">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <h1 className="text-sm font-bold shrink-0">deepPairing</h1>
           <ProjectSwitcher />
           {/* The bank's door. Sits beside the project switcher because it
@@ -773,7 +773,7 @@ function LiveApp() {
           <button
             onClick={() => setBankOpen(true)}
             data-testid="open-context-bank"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-2xs shrink-0 bg-surface-elevated
+            className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded text-2xs shrink-0 bg-surface-elevated
                        border border-border-default text-text-secondary hover:text-text-primary
                        hover:bg-surface-hover transition-colors"
             title="My active threads — every project, and where each one was left"
@@ -803,7 +803,9 @@ function LiveApp() {
           <TurnIndicator
             pendingBannerVisible={pendingBannerVisible}
             pendingCardInView={singlePendingInView}
-            agentStateOnly={nextUpBar}
+            // #430 — while the strip/card are up they own "your turn"; the pill
+            // stays mounted for agent state (and its live region).
+            agentStateOnly={nextUpBar || pendingBannerVisible}
           />
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -847,7 +849,7 @@ function LiveApp() {
               setConversationFilter(unansweredCount > 0 ? "unanswered" : "all");
               setShowConversation(true);
             }}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-2xs text-text-muted hover:text-text-secondary hover:bg-surface-hover transition-colors"
+            className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded text-2xs text-text-muted hover:text-text-secondary hover:bg-surface-hover transition-colors"
             title={unansweredCount > 0
               ? `Comment threads — ${unansweredCount} question${unansweredCount === 1 ? "" : "s"} waiting on the agent; opens the unanswered ones`
               : "Comment threads — every comment + reply across artifacts (read-only)"}
@@ -868,12 +870,12 @@ function LiveApp() {
               </span>
             )}
           </button>
-          <span className="text-2xs text-text-muted mx-1">·</span>
+          <span className="hidden sm:inline text-2xs text-text-muted mx-1">·</span>
           {/* #138 — project-wide decisions view: every decision across all
               sessions, in one place. */}
           <button
             onClick={() => setShowDecisions(true)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-2xs text-text-muted hover:text-text-secondary hover:bg-surface-hover transition-colors"
+            className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded text-2xs text-text-muted hover:text-text-secondary hover:bg-surface-hover transition-colors"
             title="Decisions — every choice made across all sessions of this project"
             aria-label="Open project decisions"
           >
@@ -882,12 +884,12 @@ function LiveApp() {
             </svg>
             <span className="hidden min-[1100px]:inline">Decisions</span>
           </button>
-          <span className="text-2xs text-text-muted mx-1">·</span>
+          <span className="hidden sm:inline text-2xs text-text-muted mx-1">·</span>
           {/* #203 (H2) — the Features view: every artifact grouped into features
               (by "Milestone N" / "Phase N" title prefixes), across all sessions. */}
           <button
             onClick={() => setShowFeatures(true)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-2xs text-text-muted hover:text-text-secondary hover:bg-surface-hover transition-colors"
+            className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded text-2xs text-text-muted hover:text-text-secondary hover:bg-surface-hover transition-colors"
             title="Features — your work grouped into features across all sessions"
             aria-label="Open features view"
           >
@@ -899,7 +901,7 @@ function LiveApp() {
             </svg>
             <span className="hidden min-[1100px]:inline">Features</span>
           </button>
-          <span className="text-2xs text-text-muted mx-1">·</span>
+          <span className="hidden sm:inline text-2xs text-text-muted mx-1">·</span>
           {/* #212 (J4) — the standalone "Search" button was a duplicate door to
               the ⌘K command palette (which already unifies search + every quick
               action). Kept as ONE compact palette affordance — the ⌘K hint leads
@@ -939,7 +941,7 @@ function LiveApp() {
               <path d="M7.6 7.6 10.5 10.5" />
             </svg>
             <span data-testid="search-label">Search</span>
-            <kbd className="font-mono bg-surface-elevated px-1 rounded text-[9px]">⌘K</kbd>
+            <kbd className="hidden sm:inline font-mono bg-surface-elevated px-1 rounded text-[9px]">⌘K</kbd>
           </button>
           <button
             onClick={() => setShowSettings(true)}
@@ -1097,8 +1099,14 @@ function LiveApp() {
           (and TurnIndicator's "your turn"); OFF, they render exactly as before.
           Where each piece went: docs/design/attention-hierarchy.md §5 and the
           PR 3 checklist test (NextUpBarAbsorb.test.tsx). */}
-      {/* Pending decision/plan banner */}
+      {/* #430 — bar OFF: the thin "N waiting" queue strip. The next action itself
+          is the NextActionCard, pinned in the detail pane (ArtifactPanel); with
+          no panel mounted (e.g. a terminal hold and zero artifacts) it mounts
+          here so a held ask is never unexplained. NeedsYouAnnouncer is the one
+          polite "needs you" announcement the header pill used to carry. */}
+      {!nextUpBar && <NeedsYouAnnouncer />}
       {!nextUpBar && <PendingBanner visibleSelectedArtifactId={visibleSelectedArtifactId} />}
+      {!nextUpBar && !mountArtifactPanel && <NextActionCard visibleSelectedArtifactId={null} />}
 
       {/* #192 — questions the human asked that the agent never answered, shown
           only when no agent is live (it exited) with a one-click resume prompt. */}

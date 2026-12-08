@@ -246,31 +246,32 @@ export function TurnIndicator({
         // idle), so a comment posted now pulsed "Agent working" for 45s. No
         // pulse — nothing is happening — and a resume voice matching the
         // composer + ResumeQuestionsBanner below.
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0" title="The agent's session ended. Resume it in Claude Code to continue.">
+        <div className="flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0" title="The agent's session ended. Resume it in Claude Code to continue.">
           <span className="w-1.5 h-1.5 rounded-full bg-text-muted/50" />
-          Agent exited — resume to continue
+          <span className="sr-only sm:not-sr-only">Agent exited — resume to continue</span>
         </div>
       ) : neverActive ? (
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0">
+        <div className="flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-accent-blue/60" />
-          Connected — waiting for the agent's first move
+          <span className="sr-only sm:not-sr-only">Connected — waiting for the agent's first move</span>
         </div>
       ) : idle ? (
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0">
+        <div className="flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-text-muted/50" />
-          Up to date
+          <span className="sr-only sm:not-sr-only">Up to date</span>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0">
+        <div className="flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-2xs font-medium bg-surface-elevated text-text-muted shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-accent-blue animate-pulse" />
-          {planProgress
+          {/* #430 B3 — below 640px the pill is its dot; the words stay in the live region for screen readers. */}
+          <span className="sr-only sm:not-sr-only">{planProgress
             ? `Executing plan — step ${planProgress.current} of ${planProgress.total}`
-            : "Agent working"}{elapsedMin >= 1 ? ` · ${elapsedMin}m` : ""}
+            : "Agent working"}{elapsedMin >= 1 ? ` · ${elapsedMin}m` : ""}</span>
         </div>
       )}
       {!idle && !agentExited && latestReasoningAction && (
         <span
-          className="text-2xs text-text-muted truncate italic min-w-0 max-w-md"
+          className="hidden sm:inline text-2xs text-text-muted truncate italic min-w-0 max-w-md"
           title={latestReasoningAction}
         >
           {latestReasoningAction}
