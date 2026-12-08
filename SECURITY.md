@@ -115,8 +115,8 @@ model assumes:
     in the LedgerPanel.
   - The ledger file is plain JSON — inspect with
     `cat ~/.deeppairing/philosophy/v1.json` or use the
-    `deeppairing doctor --fix` command (`pnpm link --global`'d after
-    `pnpm build`; pre-1.0 the package is not on npm yet).
+    `deeppairing doctor --fix` command (`npx -y deeppairing doctor --fix`,
+    or a source build's CLI).
 
 - **Stance allowances are human-only by design, not by enforcement.**
   "Allow this proposal once" (#470) is granted only through the

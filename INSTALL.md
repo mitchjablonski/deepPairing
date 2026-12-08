@@ -136,8 +136,13 @@ from your very first session.
 
 ### CLI
 
-Pre-1.0, no npm publish yet — invoke the built CLI by path, or `pnpm link
---global` once for the short `deeppairing` command:
+The CLI is on npm. Run `npx -y deeppairing <command>` from any project. To pin
+a version in a project, run `npm i -D --save-exact deeppairing`, then run
+`npx --no-install deeppairing <command>`. The install alone does not put
+`deeppairing` on your shell's PATH. From a source build, invoke the built CLI
+by path, or `pnpm link --global` once for the short `deeppairing` command.
+Below, `deeppairing` stands for whichever of these forms you use, for example
+`npx -y deeppairing demo`:
 
 ```bash
 deeppairing demo                          # fire the hero flow
