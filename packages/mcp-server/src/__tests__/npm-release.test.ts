@@ -129,9 +129,33 @@ describe("#681 npm release checks", () => {
     const release = tool.verify(dir, V);
     const shared = release.packages[0];
     const notLatest = fakeRegistry({ [shared.name]: { versions: { [V]: shared.integrity }, latest: "0.1.81" } });
-    await expect(tool.visible(dir, shared.name, notLatest, { tries: 2, delayMs: 1 })).rejects.toThrow(/integrity matches, latest 0\.1\.81/);
+    await expect(tool.visible(dir, shared.name, notLatest, { deadlineMs: 50, delayMs: 1 })).rejects.toThrow(/integrity matches, latest 0\.1\.81/);
     const ready = fakeRegistry({ [shared.name]: { versions: { [V]: shared.integrity }, latest: V } });
-    await expect(tool.visible(dir, shared.name, ready, { tries: 2, delayMs: 1 })).resolves.toBeUndefined();
+    await expect(tool.visible(dir, shared.name, ready, { deadlineMs: 30_000, delayMs: 1 })).resolves.toBeUndefined();
+  });
+
+  it("visible's deadline covers a registry request that never answers", async () => {
+    goodRelease(dir);
+    tool.verify(dir, V);
+    const hang = (_url: string, init: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    const started = Date.now();
+    await expect(tool.visible(dir, "@deeppairing/shared", hang, { deadlineMs: 200, delayMs: 1 })).rejects.toThrow(/within 0\.2s.*last request timed out/);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("visible does not accept a matching response that arrives after the deadline", async () => {
+    goodRelease(dir);
+    const release = tool.verify(dir, V);
+    const shared = release.packages[0];
+    let t = 0;
+    const ready = fakeRegistry({ [shared.name]: { versions: { [V]: shared.integrity }, latest: V } });
+    // The clock jumps past the deadline while the (matching) response is in flight.
+    const late = async (url: string) => {
+      t += 1_000;
+      return ready(url);
+    };
+    await expect(tool.visible(dir, shared.name, late, { deadlineMs: 500, delayMs: 1, now: () => t })).rejects.toThrow(/within 0\.5s/);
   });
 
   it("stops when a matching published version is not latest, since a skip cannot fix the tag", async () => {
@@ -162,6 +186,9 @@ describe("#681 npm release checks", () => {
     expect(verifyJob).not.toMatch(/id-token|NPM_TOKEN|environment:/);
     expect(publishJob).toMatch(/environment: npm-publish/);
     expect(publishJob).toMatch(/id-token: write/);
+    expect(publishJob).toMatch(/timeout-minutes: \d+/);
+    // Trusted publishing only: no stored npm credential anywhere in the workflow.
+    expect(jobs).not.toMatch(/secrets\.|NODE_AUTH_TOKEN/);
     expect(publishJob).not.toMatch(/pnpm install|build:clean/);
     expect(publishJob).toContain("for name in @deeppairing/shared @deeppairing/mcp-server deeppairing; do");
   });

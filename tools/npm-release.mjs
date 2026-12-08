@@ -119,10 +119,13 @@ export function digests(dir) {
  * status or a network failure throws: an unreachable registry must never be
  * read as "not published yet".
  */
-export async function registryGet(urlPath, fetchImpl = fetch) {
+export async function registryGet(urlPath, fetchImpl = fetch, signal = undefined) {
   let res;
   try {
-    res = await fetchImpl(`${REGISTRY}${urlPath}`, { headers: { accept: "application/vnd.npm.install-v1+json", "cache-control": "no-cache" } });
+    res = await fetchImpl(`${REGISTRY}${urlPath}`, {
+      headers: { accept: "application/vnd.npm.install-v1+json", "cache-control": "no-cache" },
+      ...(signal ? { signal } : {}),
+    });
   } catch (err) {
     fail(`registry unreachable for ${urlPath}: ${err.message}`);
   }
@@ -148,8 +151,8 @@ const enc = (name) => name.replace("/", "%2F");
  * document, or a listed version without integrity, fails rather than reading
  * as "absent".
  */
-export async function registryState(name, version, fetchImpl = fetch) {
-  const doc = await registryGet(`/${enc(name)}`, fetchImpl);
+export async function registryState(name, version, fetchImpl = fetch, signal = undefined) {
+  const doc = await registryGet(`/${enc(name)}`, fetchImpl, signal);
   if (doc === null) return { integrity: null, latest: null };
   const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
   if (!isObj(doc) || !isObj(doc.versions) || !isObj(doc["dist-tags"])) fail(`registry document for ${name} is malformed`);
@@ -185,18 +188,47 @@ export async function plan(dir, fetchImpl = fetch) {
   return toPublish;
 }
 
-/** Wait until <name>@version is on npm with the expected integrity and is latest. */
-export async function visible(dir, name, fetchImpl = fetch, { tries = 30, delayMs = 10_000 } = {}) {
+/**
+ * Wait until <name>@version is on npm with the expected integrity and is latest,
+ * for at most `deadlineMs` of monotonic time (default 20 minutes), counting the
+ * registry requests as well as the pauses: each request is aborted when the
+ * deadline passes. A never-published name first shows a 0.0.0-stage placeholder,
+ * and the v0.1.82 server package took about 8 minutes to appear.
+ */
+export async function visible(dir, name, fetchImpl = fetch, { deadlineMs = 20 * 60_000, delayMs = 10_000, now = () => performance.now() } = {}) {
   const release = loadRelease(dir);
   const p = release.packages.find((x) => x.name === name) ?? fail(`unknown package ${name}`);
+  const end = now() + deadlineMs;
   let last = { integrity: null, latest: null };
-  for (let i = 0; i < tries; i++) {
-    last = await registryState(name, release.version, fetchImpl);
+  let lastError = null;
+  while (now() < end) {
+    // A plain (referenced) timer, unlike AbortSignal.timeout, keeps the process
+    // alive until the deadline fires.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(1, end - now()));
+    try {
+      last = await registryState(name, release.version, fetchImpl, controller.signal);
+      lastError = null;
+    } catch (err) {
+      // A request cut off by the deadline ends the wait below; other errors stop now.
+      if (!controller.signal.aborted) throw err;
+      lastError = err;
+      break;
+    } finally {
+      clearTimeout(timer);
+    }
     if (last.integrity !== null && last.integrity !== p.integrity) fail(`${name}@${release.version} is on npm with a different tarball`);
+    // A response that finished after the deadline does not count, even if it matches.
+    if (now() >= end) break;
     if (last.integrity === p.integrity && last.latest === release.version) return;
-    await new Promise((r) => setTimeout(r, delayMs));
+    const pause = Math.min(delayMs, end - now());
+    if (pause <= 0) break;
+    await new Promise((r) => setTimeout(r, pause));
   }
-  fail(`${name}@${release.version} not visible as latest with the expected integrity after ${(tries * delayMs) / 1000}s (integrity ${last.integrity ? "matches" : "missing"}, latest ${last.latest})`);
+  fail(
+    `${name}@${release.version} not visible as latest with the expected integrity within ${deadlineMs / 1000}s ` +
+      `(integrity ${last.integrity ? "matches" : "missing"}, latest ${last.latest}${lastError ? "; last request timed out" : ""})`,
+  );
 }
 
 export async function final(dir, fetchImpl = fetch) {

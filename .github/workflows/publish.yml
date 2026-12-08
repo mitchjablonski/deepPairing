@@ -9,10 +9,12 @@ name: Publish to npm
 # run and the `publish` job publishes exactly that artifact.
 #
 # Only the `publish` job is privileged. It runs in the `npm-publish` environment
-# (required reviewers, deployment limited to main), gets the OIDC token for npm
-# trusted publishing, and sees NPM_TOKEN, which should be an environment secret
-# and only for bootstrapping names that have never been published. It checks out
-# nothing but tools/npm-release.mjs and installs nothing from the repo.
+# (required reviewers, deployment limited to main) and authenticates to npm only
+# through trusted publishing: the OIDC token, matched against the trusted
+# publisher configured on each package (this repo, publish.yml, npm-publish).
+# There is no stored npm token. v0.1.82 bootstrapped the three names with a
+# short-lived token, since deleted. It checks out nothing but
+# tools/npm-release.mjs and installs nothing from the repo.
 #
 # If a live run publishes some packages and then fails, re-run the failed
 # `publish` job of that same run: it reuses the verified artifact and skips
@@ -150,6 +152,9 @@ jobs:
     needs: verify
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
+    # Each package waits at most 20 minutes to become visible; three of them
+    # plus setup fit well inside this.
+    timeout-minutes: 75
     environment: npm-publish
     permissions:
       contents: read
@@ -196,8 +201,6 @@ jobs:
       # integrity before the next is published.
       - name: Publish shared → mcp-server → deeppairing
         shell: bash
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/dp-release"
