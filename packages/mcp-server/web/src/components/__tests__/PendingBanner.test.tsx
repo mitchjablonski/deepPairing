@@ -233,6 +233,18 @@ describe("#430 — the waiting disclosure (not a menu)", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Item A heading" }));
   });
 
+  it("Sol #832 — when the CARD unmounts with a focused Why (the other item resolved), focus lands on the open artifact's heading", async () => {
+    seed(decision("a", "Item A"), decision("b", "Item B", { createdAt: "2026-01-02T00:00:00.000Z" }));
+    act(() => { useArtifactStore.getState().selectArtifact("a"); });
+    render(<><Surfaces inView="a" /><div data-dp-pane data-artifact-id="a"><h2>Item A heading</h2></div></>);
+    const why = within(card()).getByTestId("card-details-toggle");
+    why.focus();
+    expect(why).toHaveFocus();
+    act(() => { useArtifactStore.setState((st) => ({ artifacts: st.artifacts.filter((x) => x.id !== "b") })); });
+    expect(screen.queryByTestId("next-action-card")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Item A heading" }));
+  });
+
   it("Sol B4 — an async removal while the disclosure toggle is focused hands focus to the surviving strip", () => {
     seed(decision("a", "Item A"), decision("b", "Item B", { createdAt: "2026-01-02T00:00:00.000Z" }), decision("c", "Item C", { createdAt: "2026-01-03T00:00:00.000Z" }));
     render(<Surfaces />);
@@ -468,6 +480,23 @@ describe("#430 — focus handoff after an explicit open", () => {
     expect(document.activeElement).toBe(other);
   });
 
+  it("Sol #832 — is bound to the navigation epoch: re-opening the same id abandons the first handoff", async () => {
+    act(() => useArtifactStore.getState().openArtifact("x"));
+    focusOpenedArtifact("x");
+    act(() => useArtifactStore.getState().openArtifact("x")); // a newer navigation, same id
+    document.body.append(pane("x"));
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("Sol #832 — when the pane never becomes focusable, focus falls back (here, to the strip)", async () => {
+    seed(art({ id: "x" }), art({ id: "y" }), art({ id: "z" }));
+    render(<Surfaces />);
+    act(() => useArtifactStore.getState().openArtifact("x"));
+    focusOpenedArtifact("x");
+    await vi.waitFor(() => expect(document.activeElement).toBe(strip()), { timeout: 3500 });
+  });
+
   it("is abandoned on a key press", async () => {
     act(() => useArtifactStore.getState().openArtifact("x"));
     focusOpenedArtifact("x");
@@ -587,8 +616,37 @@ describe("#430 — NeedsYouAnnouncer", () => {
     render(<NeedsYouAnnouncer />);
     act(() => { seed(f); }); // the decision goes; the finding now leads → announced
     expect(region()).toHaveTextContent("Needs you: Old finding");
-    act(() => { seed(f, d); }); // the decision returns: seen at load → silent
-    expect(region()).toHaveTextContent("Needs you: Old finding");
+    act(() => { seed(f, d); }); // the decision arrives again and leads → announced
+    expect(region()).toHaveTextContent("Needs you: Pick a store");
+    act(() => { seed(f); }); // the finding leads again: already announced → silent
+    expect(region()).toHaveTextContent("Needs you: Pick a store");
+  });
+
+  it("Sol #832 — an empty owner filter → All with unchanged work announces nothing", () => {
+    useConnectionStore.setState({ activeSessions: [{ sessionId: "s1", live: true }, { sessionId: "s2", live: true }] } as any);
+    useArtifactStore.setState({ artifacts: [{ ...decision("x", "Theirs"), sessionId: "s2" }], selectedArtifactId: null, agentFilter: "s1" } as any);
+    render(<><NeedsYouAnnouncer /><NextActionCard /></>);
+    expect(screen.queryByTestId("next-action-card")).not.toBeInTheDocument(); // nothing leads the empty scope
+    act(() => { useArtifactStore.setState({ agentFilter: "all" } as any); });
+    expect(screen.getByTestId("pending-next")).toHaveTextContent("Theirs");
+    expect(region()).toBeEmptyDOMElement();
+  });
+
+  it("Sol #832 — a lead exposed by a silent filter switch is still announced once when it is really promoted", () => {
+    useConnectionStore.setState({ activeSessions: [{ sessionId: "s1", live: true }, { sessionId: "s2", live: true }] } as any);
+    const g = { ...decision("g", "Global lead"), sessionId: "s1" };
+    const x = { ...art({ id: "x", title: "Exposed", createdAt: "2026-01-02T00:00:00.000Z" }), sessionId: "s2" };
+    useArtifactStore.setState({ artifacts: [g, x], selectedArtifactId: null, agentFilter: "all" } as any);
+    render(<><NeedsYouAnnouncer /><NextActionCard /></>);
+    expect(screen.getByTestId("pending-next")).toHaveTextContent("Global lead");
+    act(() => { useArtifactStore.setState({ agentFilter: "s2" } as any); });
+    expect(screen.getByTestId("pending-next")).toHaveTextContent("Exposed");
+    act(() => { useArtifactStore.setState({ agentFilter: "all" } as any); });
+    expect(region()).toBeEmptyDOMElement();
+    act(() => { useArtifactStore.setState({ artifacts: [x] } as any); }); // the global lead resolves; X is promoted
+    expect(region()).toHaveTextContent("Needs you: Exposed");
+    act(() => { useArtifactStore.setState({ artifacts: [{ ...x }] } as any); });
+    expect(region()).toHaveTextContent("Needs you: Exposed");
   });
 
   it("Sol B4 — announces the card's (filter-scoped) lead: a new item that leads only another agent is silent; filter changes are silent", () => {

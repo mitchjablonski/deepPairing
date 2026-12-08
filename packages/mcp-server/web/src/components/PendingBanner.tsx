@@ -103,13 +103,39 @@ function usePendingModel(visibleSelectedArtifactId: string | null | undefined) {
   return { total, next, copy, inView, waitingItems, highOthers, hidden, heldLead, canOpenGateLog, replayActive, replayExiting, actionableKey };
 }
 
+/** Where focus goes when a focused control on these surfaces unmounts and
+ *  focus falls to <body>: the strip (when `stripFirst` and it survives), the
+ *  visible artifact's heading, the strip, then ⋯. */
+function recoverFocus(stripFirst: boolean): void {
+  const strip = document.querySelector<HTMLElement>('[data-testid="pending-banner"]');
+  const heading = document.querySelector<HTMLElement>("[data-dp-pane]:not([inert]) h2");
+  for (const target of stripFirst ? [strip, heading] : [heading, strip]) {
+    if (!target) continue;
+    if (target === heading && !target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    target.focus();
+    return;
+  }
+  document.querySelector<HTMLElement>("[data-diagnostics-trigger]")?.focus();
+}
+const focusLost = () => {
+  const active = document.activeElement;
+  return !active || active === document.body || !active.isConnected;
+};
+
 /** After an explicit open (Open it, or a waiting-list row), land focus on the
  *  opened artifact's heading: the pressed control unmounts. The handoff is bound
- *  to THIS navigation: abandoned if a newer selection happens, or the user
- *  clicks, types or moves focus first. */
+ *  to the navigation the open actually resolved to (its selection and epoch;
+ *  an unloaded target may be fulfilled once more for the same id). It is
+ *  abandoned on a newer navigation, or when the user clicks, types or moves
+ *  focus first. If the pane never becomes focusable, focus falls back along
+ *  the usual chain rather than staying on <body>. */
 let cancelHandoff: (() => void) | null = null;
 export function focusOpenedArtifact(id: string): void {
   cancelHandoff?.();
+  const opened = useArtifactStore.getState();
+  const target = opened.selectedArtifactId ?? id;
+  const epoch = opened.navigationEpoch;
+  const awaitingLoad = opened.pendingOpen?.id === target;
   // A time budget, not a frame count: the pane can wait on a lazy renderer chunk.
   const deadline = performance.now() + 2000;
   let frame = 0;
@@ -124,19 +150,21 @@ export function focusOpenedArtifact(id: string): void {
   window.addEventListener("pointerdown", cancel, true);
   window.addEventListener("keydown", cancel, true);
   const attempt = () => {
-    if (useArtifactStore.getState().selectedArtifactId !== id) return cancel(); // a newer selection
+    const now = useArtifactStore.getState();
+    if (now.selectedArtifactId !== target || (now.navigationEpoch !== epoch && !awaitingLoad)) return cancel(); // a newer navigation
     const active = document.activeElement;
     if (active && active !== document.body && active !== startFocus && active.isConnected) return cancel(); // the user moved focus
-    const pane = document.querySelector<HTMLElement>(`[data-dp-pane][data-artifact-id="${CSS.escape(id)}"]:not([inert])`);
-    const target = pane?.querySelector<HTMLElement>("h2") ?? pane;
-    if (target) {
+    const pane = document.querySelector<HTMLElement>(`[data-dp-pane][data-artifact-id="${CSS.escape(target)}"]:not([inert])`);
+    const heading = pane?.querySelector<HTMLElement>("h2") ?? pane;
+    if (heading) {
       cancel();
-      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
-      target.focus();
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus();
       return;
     }
-    if (performance.now() < deadline) frame = requestAnimationFrame(attempt);
-    else cancel();
+    if (performance.now() < deadline) { frame = requestAnimationFrame(attempt); return; }
+    cancel();
+    if (focusLost()) recoverFocus(false);
   };
   frame = requestAnimationFrame(attempt);
 }
@@ -168,6 +196,16 @@ const PILL = "px-1.5 rounded text-2xs font-semibold shrink-0";
 export function NextActionCard({ visibleSelectedArtifactId }: { visibleSelectedArtifactId?: string | null }) {
   const { next, copy, inView, hidden } = usePendingModel(visibleSelectedArtifactId);
   const openArtifact = useOpenArtifact();
+  // Focus recovery above the card's visibility: a focused Why/Details/Open can
+  // unmount with the whole card (J2b: the other item resolved, the lead is the
+  // sole draft in view). Land on the surviving artifact's heading.
+  const cardRef = useRef<HTMLElement>(null);
+  const focusWasInCard = !!cardRef.current && cardRef.current.contains(document.activeElement);
+  useLayoutEffect(() => {
+    if (!focusWasInCard || !focusLost()) return;
+    if (usePreflightBlockStore.getState().focusRequest || cancelHandoff) return;
+    recoverFocus(false);
+  });
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
   const nextId = next?.id;
@@ -204,7 +242,7 @@ export function NextActionCard({ visibleSelectedArtifactId }: { visibleSelectedA
 
   if (inView) {
     return (
-      <section aria-label="Needs you now" data-testid="next-action-card" data-lead-state="in-view" className={shell}>
+      <section ref={cardRef} aria-label="Needs you now" data-testid="next-action-card" data-lead-state="in-view" className={shell}>
         <div data-testid="pending-next" data-next-copy={copyLineText(next.title, copy)} className="flex items-center gap-x-2 min-w-0">
           <span className="text-[10px] font-bold uppercase tracking-wider text-accent-amber shrink-0">Needs you now</span>
           <span className={`${PILL} bg-accent-amber text-surface-primary`}>In view</span>
@@ -229,6 +267,7 @@ export function NextActionCard({ visibleSelectedArtifactId }: { visibleSelectedA
   const heldGroup = next.artifactId ? {} : { tabIndex: 0, role: "group", "aria-label": copyLineText(next.title, copy) };
   return (
     <section
+      ref={cardRef}
       aria-label="Needs you now"
       data-testid="next-action-card"
       data-lead-state={next.artifactId ? "elsewhere" : "held"}
@@ -295,19 +334,11 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
   const bannerRef = useRef<HTMLDivElement>(null);
   const focusWasInStrip = !!bannerRef.current && bannerRef.current.contains(document.activeElement);
   useLayoutEffect(() => {
-    if (!focusWasInStrip) return;
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
+    if (!focusWasInStrip || !focusLost()) return;
     if (usePreflightBlockStore.getState().focusRequest) return;
     if (cancelHandoff) return; // an explicit open is landing focus on its heading
     if (bannerRef.current) { bannerRef.current.focus(); return; }
-    const heading = document.querySelector<HTMLElement>("[data-dp-pane]:not([inert]) h2");
-    if (heading) {
-      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-      heading.focus();
-      return;
-    }
-    document.querySelector<HTMLElement>("[data-diagnostics-trigger]")?.focus();
+    recoverFocus(true);
   });
 
   if (hidden) return null;
@@ -502,17 +533,19 @@ export function WaitingDisclosure({ items, label, offline, onOpen, onDismiss, on
 /** ONE stable, visually hidden polite live region (App mounts it while the
  *  Next-up bar is off; the bar has its own announcer). It announces the SAME
  *  lead the card shows (agent-filter scoped), once, when it becomes the lead
- *  because it newly arrived or because the previous lead left. Selection and
- *  filter changes, disclosure toggles and arrivals that don't lead stay silent.
- *  Nothing is announced at load, before the current binding hydrates, or in
- *  replay and replay recovery (the baseline re-seeds silently afterwards). */
+ *  because it newly arrived or because the previous lead left. A filter change
+ *  re-baselines silently (it is not new work); selection changes, disclosure
+ *  toggles and arrivals that don't lead stay silent. Nothing is announced at
+ *  load, before the current binding hydrates, or in replay and replay recovery
+ *  (the baseline re-seeds silently afterwards). */
 export function NeedsYouAnnouncer() {
   const { next, actionableKey } = usePendingModel(null);
+  const agentFilter = useArtifactStore((s) => s.agentFilter);
   const ready = useConnectionStore(selectHydratedForBinding);
   const replayActive = useReplayStore((s) => s.active);
   const replayExiting = useReplayStore((s) => s.exiting);
   const live = ready && !replayActive && !replayExiting;
-  const base = useRef<{ lead: string | null; ids: Set<string>; announced: Set<string> } | null>(null);
+  const base = useRef<{ scope: string; lead: string | null; ids: Set<string>; announced: Set<string> } | null>(null);
   const count = useRef(0);
   const [message, setMessage] = useState("");
   const nextId = next?.id ?? null;
@@ -521,15 +554,18 @@ export function NeedsYouAnnouncer() {
     const ids = new Set(actionableKey ? actionableKey.split("\n") : []);
     if (!live) { base.current = null; return; }
     const prev = base.current;
-    base.current = { lead: nextId, ids, announced: prev?.announced ?? new Set(nextId ? [nextId] : []) };
-    if (!prev || !nextId || nextId === prev.lead || prev.announced.has(nextId)) return;
+    const announced = prev?.announced ?? new Set<string>();
+    base.current = { scope: agentFilter, lead: nextId, ids, announced };
+    // First pass, or a different filter: a silent baseline.
+    if (!prev || prev.scope !== agentFilter) return;
+    if (!nextId || nextId === prev.lead || announced.has(nextId)) return;
     const arrived = !prev.ids.has(nextId);
-    const leadLeft = prev.lead === null || !ids.has(prev.lead);
-    base.current.announced.add(nextId);
-    if (!arrived && !leadLeft) return; // a filter change, not new work
+    const leadLeft = prev.lead !== null && !ids.has(prev.lead);
+    if (!arrived && !leadLeft) return;
+    announced.add(nextId);
     // Two leads with the same title must still change the region's text.
     count.current += 1;
     setMessage(nextText + (count.current % 2 ? "" : "\u00a0"));
-  }, [nextId, nextText, actionableKey, live]);
+  }, [nextId, nextText, actionableKey, agentFilter, live]);
   return <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="needs-you-announcer">{message}</div>;
 }
