@@ -137,6 +137,9 @@ export function afterFor(item: AttentionItem, artifacts: Artifact[], reach: Agen
   const a = artifactOf(item, artifacts);
   const agentGone = reach === "gone";
   if (reach === "replay" && item.kind !== "flag") return "Replay is read-only — nothing you do here reaches Claude";
+  if (reach === "disconnected" && item.kind === "held" && item.terminal) {
+    return "This tab is offline — if the prompt is still open, answer it in the terminal";
+  }
   // #465 N3 — it is THIS TAB that lost the daemon, not Claude.
   if (reach === "disconnected" && item.kind !== "flag") return "This tab is offline — your response can be sent once it reconnects to deepPairing";
   switch (item.kind) {
