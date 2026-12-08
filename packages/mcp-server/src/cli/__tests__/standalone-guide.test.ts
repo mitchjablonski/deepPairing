@@ -142,9 +142,13 @@ describe("deeppairing guide (#681)", () => {
     expect(inline).toContain("(presented with --file)");
     expect(inline).toContain("deeppairing revise-page");
     expect(inline).toContain("--ack-comment-id");
-    // Both presents are shown, not just --path.
+    // Both presents are shown, including one-shot --file and explicit --session-id forms.
+    expect(guide).toContain("deeppairing present page --file page.html [--title \"Title\"]");
     expect(guide).toContain("deeppairing present page --session-id <sessionId> [--request-id <uuid>] --path page.html [--title \"Title\"]");
     expect(guide).toContain("deeppairing present page --session-id <sessionId> [--request-id <uuid>] --file page.html [--title \"Title\"]");
+    expect(guide).toContain("Ambiguous open");
+    expect(guide).toContain("Ambiguous publish");
+    expect(guide).toContain("Total output loss");
     expect(guide).toContain("Retrying without --request-id creates a new artifact.");
     expect(guide).toContain("revise-page and reply-comment still require an explicit --request-id <uuid>");
     expect(guide).toContain("inferred from <title>, then the");
@@ -195,7 +199,9 @@ describe("deeppairing guide (#681)", () => {
     }
     expect(section).toContain("deeppairing stop --session-id <sessionId>");
     expect(section).toMatch(/safe to repeat/);
-    expect(guide.slice(guide.indexOf("THE LOOP"))).toContain("deeppairing stop");
+    const loop = guide.slice(guide.indexOf("THE LOOP"));
+    expect(loop).toContain("deeppairing stop");
+    expect(loop).not.toContain("Then run deeppairing stop.");
   });
 
   it("names the clone CLI entry and never conflates it with the MCP server", () => {

@@ -1472,18 +1472,19 @@ ${helpInvocations}
                                            stopped, the review ends, or you interrupt it. Run it as a background
                                            process when your agent harness kills processes left by a shell call.
                                            Prints the resume JSON (plus "serving": true), then a final JSON line.
-    dp stop [--session-id ID]              Shut this project's daemon down cleanly when the review is done; prints JSON.
-                                           Safe to repeat. Leaves the daemon running while Claude Code sessions use it.
+    dp stop [--session-id ID]              Shut down this project's shared daemon (safe to repeat; affects other
+                                           active reviews). End review in the companion finishes one review cleanly.
     dp present options --session-id ID [--request-id UUID] --file options.json
                                            Present options from a JSON object (UUID auto-generated when omitted).
                                            Reuse the same request ID to retry unchanged input safely; a new call creates a new card.
-    dp present page --session-id ID [--request-id UUID] (--file page.html | --path page.html) [--title T]
+    dp present page [--session-id ID] [--request-id UUID] (--file page.html | --path page.html) [--title T]
                     [--summary S] [--concept C]
-                                           Present an HTML page for review. --title defaults to <title>, first <h1>,
-                                           or the filename. --file sends any file inline (not watched);
-                                           --path names a file inside the project (resolved from the current directory,
-                                           sent project-relative), watched while under review: each save records a new
-                                           version. Same request-ID rules as options.
+                                           Present an HTML page for review. Omit --session-id with --file to auto-open
+                                           a fresh standalone session (--path and --request-id require --session-id).
+                                           --title defaults to <title>, first <h1>, or the filename. --file sends any
+                                           file inline (not watched); --path names a file inside the project (resolved
+                                           from the current directory, sent project-relative), watched while under
+                                           review: each save records a new version. Same request-ID rules as options.
     dp read-decision --session-id ID --decision-id ID [--wait-ms MS]
                                            Read a saved choice and linked rejection reasons without consuming feedback.
                                            Optionally wait 1–30000 ms for the choice.

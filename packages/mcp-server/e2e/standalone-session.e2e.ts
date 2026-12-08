@@ -606,3 +606,75 @@ channel('undici:request:bodySent').subscribe(({ request }) => {
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test("standalone one-shot present page --file stays live for browser commenting after CLI exit (#819)", async ({ page }) => {
+  test.setTimeout(60_000);
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "dp-one-shot-review-")));
+  const home = path.join(root, "home");
+  const project = path.join(root, "project");
+  await Promise.all([home, project].map((dir) => fs.mkdir(dir)));
+  const manifest = JSON.parse(await fs.readFile(path.join(packageRoot, "package.json"), "utf8")) as {
+    bin: { deeppairing: string };
+  };
+  const entry = path.resolve(packageRoot, manifest.bin.deeppairing);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, HOME: home, USERPROFILE: home, DEEPPAIRING_NO_OPEN: "1", CLAUDE_CONFIG_DIR: home,
+    DEEPPAIRING_PROJECT_ROOT: project,
+  };
+  delete env.NODE_OPTIONS;
+  delete env.CLAUDE_PROJECT_DIR;
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.DEEPPAIRING_PING;
+  delete env.DEEPPAIRING_PING_URL;
+  delete env.XDG_CONFIG_HOME;
+  delete env.XDG_DATA_HOME;
+  delete env.XDG_STATE_HOME;
+  delete env.XDG_CACHE_HOME;
+
+  try {
+    const htmlFile = path.join(root, "one-shot.html");
+    await fs.writeFile(
+      htmlFile,
+      "<!doctype html><title>One-Shot Review</title><h1>One-Shot Review</h1><p>Verify browser feedback after CLI exit.</p>",
+      "utf8",
+    );
+    const presentRes = await exec(process.execPath, [entry, "present", "page", "--file", htmlFile], {
+      cwd: project, env, timeout: 25_000,
+    });
+    const presented = JSON.parse(presentRes.stdout) as {
+      sessionId: string; requestId: string; artifactId: string; companionUrl: string;
+    };
+    expect(presented.sessionId).toMatch(/^review_/);
+    expect(presented.artifactId).toMatch(/^art_/);
+    expect(new URL(presented.companionUrl).searchParams.get("session")).toBe(presented.sessionId);
+    expect(await fs.readdir(project)).not.toContain(".claude");
+    expect(await fs.readdir(project)).not.toContain(".mcp.json");
+
+    const companionHydrated = () => page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/companion-presence/${presented.sessionId}/hydrated` &&
+      response.request().method() === "POST" && response.ok());
+    await Promise.all([companionHydrated(), page.goto(presented.companionUrl)]);
+
+    const pagePane = page.locator(`[data-dp-pane][data-artifact-id="${presented.artifactId}"]:not([inert])`);
+    const frame = pagePane.getByTestId("page-artifact").frameLocator("iframe");
+    const composer = pagePane.getByTestId("page-anchor-composer");
+    await expect(frame.getByRole("heading", { name: "One-Shot Review" })).toBeVisible({ timeout: 15_000 });
+    await frame.getByRole("heading", { name: "One-Shot Review" }).click();
+    const question = "Does one-shot stay open for comments after CLI exit?";
+    await composer.getByLabel("Comment on the selected spot").fill(question);
+    await composer.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(composer.getByText(question, { exact: true }).and(page.locator(":not(textarea)"))).toBeVisible();
+
+    const feedbackRes = await exec(
+      process.execPath,
+      [entry, "read-page-feedback", "--session-id", presented.sessionId, "--artifact-id", presented.artifactId],
+      { cwd: project, env, timeout: 15_000 },
+    );
+    const feedback = JSON.parse(feedbackRes.stdout) as { comments: Array<{ content: string; intent?: string }> };
+    expect(feedback.comments).toContainEqual(expect.objectContaining({ content: question, intent: "question" }));
+  } finally {
+    await page.close();
+    await stopProjectDaemon(project);
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
