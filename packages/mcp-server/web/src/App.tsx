@@ -800,11 +800,17 @@ function LiveApp() {
               </span>
             )}
           </button>
-          <TurnIndicator
-            pendingBannerVisible={pendingBannerVisible}
-            pendingCardInView={singlePendingInView}
-            agentStateOnly={nextUpBar}
-          />
+          {/* #430 prototype — the waiting banner is THE needs-you surface, so
+              while it is up the header pill (a second "Your turn" jump) steps
+              aside. Agent reach (exited/offline) is already in the banner's
+              "Why" copy (attentionCopy reach). */}
+          {(nextUpBar || !pendingBannerVisible) && (
+            <TurnIndicator
+              pendingBannerVisible={pendingBannerVisible}
+              pendingCardInView={singlePendingInView}
+              agentStateOnly={nextUpBar}
+            />
+          )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {/* #430 PR 5 (design §5) — bar ON: the request composer row collapses

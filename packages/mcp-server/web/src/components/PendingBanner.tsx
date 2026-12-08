@@ -33,9 +33,6 @@ import { DemoTag } from "./ProvenanceMarker";
  * revises PR 3's "OFF exactly as before" for the lead item only (Astra's scope
  * review, condition 4).
  */
-/** Focus expansion is BOUNDED (≈4 lines, then the row scrolls) so a long
- *  why/after can never push the composer or the content off screen. */
-const EXPANDED_LEAD = "whitespace-normal break-words max-h-16 overflow-y-auto";
 const CHIP_LIMIT = 3;
 
 export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedArtifactId?: string | null } = {}) {
@@ -139,7 +136,6 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
   };
   const leadLineId = useId();
   const [focusedChipId, setFocusedChipId] = useState<string | null>(null);
-  const leadExpanded = !!lead && focusedChipId === lead.id;
   const bannerHidden = !isPendingBannerVisible(artifacts, selectedArtifactId, heldLead);
   const confirmingChipHidden = confirmingId != null && !shown.some((draft) => draft.id === confirmingId);
   const focusedChipHidden = focusedChipId != null && !shown.some((draft) => draft.id === focusedChipId);
@@ -191,65 +187,58 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
           a readable 15rem; whenever it would be narrower it wraps to the next
           row (flex-wrap + min-width), decided by the AVAILABLE width — not a
           viewport breakpoint, so 200% zoom at exactly 640px wraps too (e2e). */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-      {/* #430 slice 1 — no pulse: the lead line beside says what waits, in words. */}
-      {total > 0 && (
-        <span className="text-2xs text-accent-amber font-medium shrink-0">
-          {total} item{total > 1 ? "s" : ""} waiting for you
-        </span>
-      )}
-      {/* #430 slice 1 — the lead item's line: what, if you leave it, after, why.
-          ONE row, truncated (round-14 "chrome before code" budget, e2e S2):
-          the full text is the row's hover title, stays in the accessibility
-          tree, and the row unwraps while its title control has focus. The
-          title opens the lead artifact (a held hook ask has none — plain text,
-          focusable so keyboard users can unwrap it too). Existing contrast
-          tokens only, no opacity on text. Full text is also announced: the
-          lead chip's aria-describedby names this row; a held row is a named
-          group. */}
+      {/* #430 prototype — ONE primary next-action surface. Row 1 names what
+          needs you now (In view / Next, lane, title, session); row 2 says why
+          it waits and what happens after you respond, always unwrapped. The
+          count and the other chips move to a quieter "Also waiting" group on
+          the right; nothing is removed and every control keeps its action. */}
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1 min-w-0">
       {next && copy && (
         <div
           data-testid="pending-next"
           data-next-copy={copyLineText(next.title, copy)}
           title={copy.why ? `${copyLineText(next.title, copy)} · Why ${copy.why}` : copyLineText(next.title, copy)}
           id={leadLineId}
-          // A held hook ask has no chip: the row itself is the keyboard stop,
-          // a named group so its full text (the terminal instruction) is read.
           {...(next.artifactId ? {} : { tabIndex: 0, role: "group", "aria-label": copy.why ? `${copyLineText(next.title, copy)} · Why ${copy.why}` : copyLineText(next.title, copy) })}
-          className={`basis-0 grow min-w-[min(15rem,100%)] text-2xs text-text-primary focus:whitespace-normal focus:break-words focus:max-h-16 focus:overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-accent-amber rounded ${leadExpanded ? EXPANDED_LEAD : "truncate"}`}
+          className="basis-0 grow min-w-[min(18rem,100%)] text-xs text-text-primary outline-none focus-visible:ring-1 focus-visible:ring-accent-amber rounded"
         >
-          {next.artifactId && (
-            <><span className="font-medium">{next.artifactId === visibleSelectedArtifactId ? "In view" : "Next"}</span>{" · "}</>
-          )}
-          {copy.lane && <><span className="font-semibold tracking-wide text-accent-amber">{copy.lane}</span>{" "}</>}
-          {next.artifactId ? (
-            // Mouse convenience: the lead CHIP is the keyboard stop for the
-            // same artifact, so this redundant control stays out of tab order.
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={() => selectArtifact(next.artifactId!)}
-              className="enabled:cursor-pointer font-medium text-text-primary hover:underline focus-visible:underline outline-none"
-            >
-              {next.title}
-            </button>
-          ) : (
-            <span className="font-medium text-text-primary">{next.title}</span>
-          )}
-          {copy.tags.map((t) => (
-            <span key={t}>
-              {" "}
-              {t === "Demo"
-                ? <DemoTag />
-                : <span className={`px-1 rounded font-semibold ${t === "HIGH" ? "bg-accent-red-dim text-accent-red" : "bg-surface-elevated text-text-secondary"}`}>{t}</span>}
-            </span>
-          ))}
-          {next.sessionLabel && <span> in {next.sessionLabel}</span>}
-          {copy.ifIgnored && <>{" "}<span data-testid="pending-if-ignored">· {copy.ifIgnored}</span></>}
-          {copy.after && <>{" "}<span data-testid="pending-after">· {copy.after}</span></>}
-          {copy.why && (
-            <>{" "}<span data-testid="pending-why">· <span className="font-medium">Why </span>{copy.why}</span></>
-          )}
+          <div className="flex flex-wrap items-baseline gap-x-1.5 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-accent-amber shrink-0">Needs you now</span>
+            {next.artifactId && (
+              <span className={`px-1.5 rounded text-2xs font-semibold shrink-0 ${next.artifactId === visibleSelectedArtifactId ? "bg-accent-amber text-surface-primary" : "bg-accent-amber-dim text-accent-amber"}`}>
+                {next.artifactId === visibleSelectedArtifactId ? "In view" : "Next"}
+              </span>
+            )}
+            {copy.lane && <span className="text-2xs font-semibold tracking-wide text-accent-amber shrink-0">{copy.lane}</span>}
+            {next.artifactId ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => selectArtifact(next.artifactId!)}
+                className="enabled:cursor-pointer font-semibold text-text-primary hover:underline focus-visible:underline outline-none text-left min-w-0 break-words"
+              >
+                {next.title}
+              </button>
+            ) : (
+              <span className="font-semibold text-text-primary">{next.title}</span>
+            )}
+            {copy.tags.map((t) => (
+              <span key={t}>
+                {t === "Demo"
+                  ? <DemoTag />
+                  : <span className={`px-1 rounded text-2xs font-semibold ${t === "HIGH" ? "bg-accent-red-dim text-accent-red" : "bg-surface-elevated text-text-secondary"}`}>{t}</span>}
+              </span>
+            ))}
+            {next.sessionLabel && <span className="text-2xs text-text-secondary">in {next.sessionLabel}</span>}
+          </div>
+          <div className="mt-0.5 text-2xs text-text-secondary whitespace-normal break-words">
+            {copy.ifIgnored && <span data-testid="pending-if-ignored"><span className="font-medium text-text-primary">Why: </span>{copy.ifIgnored}</span>}
+            {copy.why && <span data-testid="pending-why"> · {copy.why}</span>}
+            {copy.after && <>{copy.ifIgnored ? " · " : ""}<span data-testid="pending-after"><span className="font-medium text-text-primary">After you respond: </span>{copy.after}</span></>}
+            {next.artifactId && next.artifactId === visibleSelectedArtifactId && (
+              <span className="text-accent-amber font-medium"> · Respond below ↓</span>
+            )}
+          </div>
         </div>
       )}
       {canAskWhy && (
@@ -267,7 +256,12 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
           Why
         </button>
       )}
-      <div className="flex gap-1 ml-auto items-center min-w-0 max-w-[50%] shrink-0 overflow-x-auto">
+      <div className="flex gap-1 ml-auto items-center min-w-0 max-w-full sm:max-w-[45%] shrink-0 overflow-x-auto self-center" aria-label="Also waiting">
+        {total > 0 && (
+          <span className="text-2xs text-text-muted shrink-0 mr-0.5">
+            {total} waiting{shown.length ? ":" : ""}
+          </span>
+        )}
         {highHidden.length > 0 && (
           <button
             type="button"
@@ -282,13 +276,13 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
           </button>
         )}
         {shown.map((a) => (
-          <span key={a.id} data-pending-chip className="flex items-center bg-accent-amber-dim rounded shrink-0">
+          <span key={a.id} data-pending-chip className="flex items-center bg-surface-elevated border border-border-default rounded shrink-0">
             <button
               onClick={() => selectArtifact(a.id)}
               {...(a === lead && next && copy ? { "aria-describedby": leadLineId } : {})}
               onFocus={() => setFocusedChipId(a.id)}
               onBlur={() => setFocusedChipId((id) => (id === a.id ? null : id))}
-              className="enabled:cursor-pointer px-2 py-0.5 text-accent-amber rounded-l text-2xs hover:bg-accent-amber-dim/80 transition-colors"
+              className="enabled:cursor-pointer px-2 py-0.5 text-text-secondary rounded-l text-2xs hover:text-text-primary hover:bg-surface-hover transition-colors"
               title={a.title}
             >
               {a.title.slice(0, 28)}{a.title.length > 28 ? "…" : ""}
@@ -316,10 +310,10 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
               // draft. The /70 only bought a rest-vs-hover distinction the
               // hover BACKGROUND already carries — drop it and the same chip
               // reads 5.85:1 light / 5.61:1 dark.
-              className={`enabled:cursor-pointer px-1.5 py-0.5 rounded-r text-2xs border-l border-accent-amber/20 transition-colors ${
+              className={`enabled:cursor-pointer px-1.5 py-0.5 rounded-r text-2xs border-l border-border-default transition-colors ${
                 confirmingId === a.id
                   ? "text-accent-amber font-semibold bg-accent-amber-dim"
-                  : "text-accent-amber hover:bg-accent-amber-dim/80"
+                  : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
               }`}
               title={offline ?? (confirmingId === a.id ? "Click again to dismiss (can't be undone)" : "Dismiss — overcome by new information")}
               aria-label={confirmingId === a.id ? `Confirm dismiss ${a.title}` : `Dismiss ${a.title}`}
@@ -338,7 +332,7 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
             // Sits on the chip background (like the sibling chips) rather than the
             // darker banner surface so the small text keeps AA contrast (a bare
             // text-accent-amber/70 on the banner bg fails 4.5:1 — caught by axe).
-            className="enabled:cursor-pointer px-2 py-0.5 text-2xs text-accent-amber bg-accent-amber-dim rounded shrink-0 hover:bg-accent-amber-dim/80 transition-colors"
+            className="enabled:cursor-pointer px-2 py-0.5 text-2xs text-text-secondary bg-surface-elevated border border-border-default rounded shrink-0 hover:text-text-primary transition-colors"
             title={`${hidden.length} more waiting: ${hidden.map((d) => d.title).join(", ")}`}
             aria-label={`${hidden.length} more waiting — jump to the next`}
           >
