@@ -816,6 +816,9 @@ describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
       const untitled = f.writeFile("notes.txt", "<p>Body only</p>");
       const oversized = path.join(f.root, "oversized.html");
       fs.writeFileSync(oversized, `<title>Big</title><p>${"x".repeat(PAGE_HTML_MAX_BYTES)}</p>`, "utf8");
+      const nearCapHtml = path.join(f.root, "near-cap.html");
+      fs.writeFileSync(nearCapHtml, `<title>Near Cap</title><p>${"a".repeat(PAGE_HTML_MAX_BYTES - 1024)}</p>`, "utf8");
+      const escapingSummary = '"'.repeat(160 * 1024);
       const badUtf8Expanding = path.join(f.root, "bad-utf8.html");
       fs.writeFileSync(badUtf8Expanding, Buffer.alloc(Math.floor(PAGE_HTML_MAX_BYTES / 2), 0xff));
       const noExtFile = f.writeFile("page.html", "<title>Valid</title>");
@@ -823,6 +826,9 @@ describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
       await expect(standalonePresent(f.root, ["page", "--file", path.join(f.root, "missing.html")], deps)).rejects.toThrow();
       await expect(standalonePresent(f.root, ["page", "--file", emptyFile], deps)).rejects.toThrow("The page file is empty");
       await expect(standalonePresent(f.root, ["page", "--file", oversized], deps)).rejects.toThrow("over the");
+      await expect(
+        standalonePresent(f.root, ["page", "--file", nearCapHtml, "--summary", escapingSummary], deps),
+      ).rejects.toThrow("standalone page cap");
       await expect(standalonePresent(f.root, ["page", "--file", badUtf8Expanding], deps)).rejects.toThrow("PAYLOAD_TOO_LARGE");
       await expect(standalonePresent(f.root, ["page", "--file", noExtFile, "--concept", ""], deps)).rejects.toThrow("INPUT_VALIDATION_FAILED");
       await expect(standalonePresent(f.root, ["page", "--file", noExtFile, "--title", "   "], deps)).rejects.toThrow("--title must not be empty");
@@ -837,6 +843,28 @@ describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
 
       expect(connectCalls).toBe(0);
       expect(openCalls).toBe(0);
+      expect(daemon.sessions.size).toBe(0);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("surfaces connect failures on auto-open without a resume hint", async () => {
+    const f = createPresentFixture();
+    try {
+      const daemon = f.start();
+      const htmlPath = f.writeFile("connect-fail.html", "<title>Connect Fail</title><p>Body</p>");
+      let connectErrMsg = "";
+      try {
+        await standalonePresent(f.root, ["page", "--file", htmlPath], {
+          connect: async () => { throw new Error("daemon failed to start"); },
+        });
+      } catch (err) {
+        connectErrMsg = (err as Error).message;
+      }
+      expect(connectErrMsg).toBe("daemon failed to start");
+      expect(connectErrMsg).not.toMatch(/resume/i);
+      expect(connectErrMsg).not.toContain("--session-id");
       expect(daemon.sessions.size).toBe(0);
     } finally {
       f.dispose();

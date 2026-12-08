@@ -99,13 +99,8 @@ QUICK START (self-contained first page review; no --help or pre-read needed)
   2. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
        -> repeat while waitStatus is "timed_out" (timeout != approval; step 4).
        -> for revisions run: deeppairing revise-page --help (step 5).
-  3. Continue or finish: reuse the returned sessionId (--session-id <sessionId>) for
-     follow-up presents while the review is open, or start explicitly with
-     deeppairing open. A review finishes when the human clicks End review in the
-     companion (waitStatus: "session_ended", step 9); after End, start a fresh review
-     with a new implicit present page or open. Project-wide daemon shutdown (interrupts
-     other active reviews on this project): deeppairing stop --session-id <sessionId> (step 1a).
-     Every command accepts --help.
+  3. Finish: the human clicks End review (waitStatus "session_ended"). Reuse
+     --session-id <sessionId> for more presents until then. Details: step 9.
 
 OUTPUT
   On success, and on a refusal, a command prints one JSON object on stdout.
@@ -412,7 +407,10 @@ ${renderPageAuthoringGuide()}
     still returns its receipt.
   When you see session_ended, stop: don't present again, don't keep polling,
   and don't resume the session to carry on. Tell the human what you finished
-  and what is left. New work needs a new session (deeppairing open).
+  and what is left. New work needs a fresh implicit present page --file or
+  deeppairing open. End review finishes only that review; deeppairing stop
+  --session-id <sessionId> shuts down the project-wide daemon and interrupts
+  other active reviews on this project (step 1a).
 
 THE LOOP
   present page --file (or open / resume; plus serve in the background if your harness kills

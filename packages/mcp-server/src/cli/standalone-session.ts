@@ -6,6 +6,7 @@ import { errorMessage, isClosedArtifactStatus, PAGE_HTML_MAX_BYTES } from "@deep
 import { z } from "zod";
 import { DaemonClient } from "../daemon/client.js";
 import { daemonAuthHeaders, ensureDaemon, isDaemonRunning, probeDaemonIdentity } from "../daemon/lifecycle.js";
+import { STANDALONE_PAGE_MAX_BODY_BYTES } from "../http/guards.js";
 import { ERROR_CODES } from "../error-codes.js";
 import { MAX_DECISION_WAIT_MS } from "../mcp/tools/decision-feedback.js";
 import { createStandaloneSessionId, isStandaloneSessionForProject, isStandaloneSessionId } from "../standalone-session-id.js";
@@ -592,6 +593,19 @@ async function standalonePresentPage(
   const sessionId = autoOpen ? (deps.generateSessionId ?? createStandaloneSessionId)(projectRoot) : rawSessionId!;
   const retrySessionId = autoOpen ? sessionId : undefined;
   const meta = { ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}), ...optionalMeta };
+  const pageArgsPayload = { ...meta, ...page };
+  if (autoOpen) {
+    const wireBytes = Buffer.byteLength(
+      JSON.stringify({ expectedProjectRoot: projectRoot, operationId: requestId, args: pageArgsPayload }),
+      "utf8",
+    );
+    if (wireBytes > STANDALONE_PAGE_MAX_BODY_BYTES) {
+      throw new Error(
+        `Request body exceeds the ${STANDALONE_PAGE_MAX_BODY_BYTES}-byte standalone page cap ` +
+        `(a ${PAGE_HTML_MAX_BYTES}-byte page plus its metadata). Trim the page or metadata before presenting.`,
+      );
+    }
+  }
   const { client, companionUrl } = await (deps.connect ?? connectStandaloneSession)(projectRoot, sessionId);
   if (autoOpen) {
     if (typeof client.openStandaloneReview !== "function") {
@@ -610,7 +624,7 @@ async function standalonePresentPage(
   const receipt = { sessionId, requestId };
   let result;
   try {
-    result = await client.presentStandalonePage(projectRoot, requestId, { ...meta, ...page }, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+    result = await client.presentStandalonePage(projectRoot, requestId, pageArgsPayload, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
   } catch (err) {
     if (err instanceof Error && "status" in err && err.status === 413) {
       return { ...receipt, isError: true, code: ERROR_CODES.body_too_large, message: errorMessage(err).replace(/^\[deepPairing\] /, "") };

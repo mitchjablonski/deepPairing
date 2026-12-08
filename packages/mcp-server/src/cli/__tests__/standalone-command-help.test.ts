@@ -73,7 +73,7 @@ describe("#819 guide quick start", () => {
 
   it("walks the one-command page loop in order and stays self-contained", () => {
     const quick = guide.slice(guide.indexOf("QUICK START"), guide.indexOf("OUTPUT"));
-    const order = ["deeppairing present page", "deeppairing serve", "deeppairing read-page-feedback", "deeppairing open", "deeppairing stop"]
+    const order = ["deeppairing present page", "deeppairing serve", "deeppairing read-page-feedback"]
       .map((c) => quick.indexOf(c));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -83,9 +83,14 @@ describe("#819 guide quick start", () => {
     expect(quick).toContain("passing --request-id requires the returned --session-id <sessionId>");
     expect(quick).toContain("fresh companionUrl that serve prints");
     expect(quick).toContain("End review");
+    expect(quick).toContain("step 9");
     expect(quick).toContain("--help");
-    // Runnable through cleanup: the stop line carries its required flag.
-    expect(quick).toContain("deeppairing stop --session-id <sessionId>");
+    const step3Lines = quick.slice(quick.indexOf("  3. ")).trim().split("\n");
+    expect(step3Lines.length).toBeLessThanOrEqual(2);
+    const step9 = guide.slice(guide.indexOf("9. WHEN THE HUMAN ENDS THE REVIEW"), guide.indexOf("THE LOOP"));
+    expect(step9).toContain("present page --file");
+    expect(step9).toContain("deeppairing open");
+    expect(step9).toContain("deeppairing stop --session-id <sessionId>");
     expect(initSource).toContain("dp present page [--session-id ID]");
   });
 });
