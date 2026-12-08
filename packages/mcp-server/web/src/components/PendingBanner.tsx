@@ -103,19 +103,35 @@ function usePendingModel(visibleSelectedArtifactId: string | null | undefined) {
   return { total, next, copy, inView, waitingItems, highOthers, hidden, heldLead, canOpenGateLog, replayActive, replayExiting, actionableKey };
 }
 
-/** Where focus goes when a focused control on these surfaces unmounts and
- *  focus falls to <body>: the strip (when `stripFirst` and it survives), the
- *  visible artifact's heading, the strip, then ⋯. */
-function recoverFocus(stripFirst: boolean): void {
-  const strip = document.querySelector<HTMLElement>('[data-testid="pending-banner"]');
-  const heading = document.querySelector<HTMLElement>("[data-dp-pane]:not([inert]) h2");
-  for (const target of stripFirst ? [strip, heading] : [heading, strip]) {
-    if (!target) continue;
-    if (target === heading && !target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
-    target.focus();
-    return;
+/** True when `el` can take focus as far as its ancestry goes: no hidden or
+ *  inert ancestor, and nothing on the way up is display:none or
+ *  visibility:hidden (a pane can stay mounted under a hidden wrapper, e.g.
+ *  App's hydration guard). */
+function canTakeFocus(el: HTMLElement): boolean {
+  if (!el.isConnected || el.closest("[hidden],[inert]")) return false;
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
   }
-  document.querySelector<HTMLElement>("[data-diagnostics-trigger]")?.focus();
+  return true;
+}
+/** Focus `el` and report whether focus actually landed there. */
+function tryFocus(el: HTMLElement | null | undefined, makeFocusable = false): boolean {
+  if (!el || !canTakeFocus(el)) return false;
+  if (makeFocusable && !el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+  el.focus();
+  return document.activeElement === el;
+}
+
+/** Where focus goes when a focused control on these surfaces unmounts and
+ *  focus falls to <body>: the strip (when `stripFirst` and it survives), a
+ *  visible artifact heading, the strip, then ⋯. Each step must actually take
+ *  focus, or the chain moves on. */
+function recoverFocus(stripFirst: boolean): void {
+  const strip = () => tryFocus(document.querySelector<HTMLElement>('[data-testid="pending-banner"]'));
+  const heading = () => Array.from(document.querySelectorAll<HTMLElement>("[data-dp-pane]:not([inert]) h2")).some((h) => tryFocus(h, true));
+  for (const step of stripFirst ? [strip, heading] : [heading, strip]) if (step()) return;
+  tryFocus(document.querySelector<HTMLElement>("[data-diagnostics-trigger]"));
 }
 const focusLost = () => {
   const active = document.activeElement;
@@ -154,13 +170,11 @@ export function focusOpenedArtifact(id: string): void {
     if (now.selectedArtifactId !== target || (now.navigationEpoch !== epoch && !awaitingLoad)) return cancel(); // a newer navigation
     const active = document.activeElement;
     if (active && active !== document.body && active !== startFocus && active.isConnected) return cancel(); // the user moved focus
-    const pane = document.querySelector<HTMLElement>(`[data-dp-pane][data-artifact-id="${CSS.escape(target)}"]:not([inert])`);
-    const heading = pane?.querySelector<HTMLElement>("h2") ?? pane;
-    if (heading) {
-      cancel();
-      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-      heading.focus();
-      return;
+    // Any matching pane whose heading really takes focus (a mounted pane can
+    // sit under a hidden wrapper: keep waiting for it to become focusable).
+    const panes = document.querySelectorAll<HTMLElement>(`[data-dp-pane][data-artifact-id="${CSS.escape(target)}"]:not([inert])`);
+    for (const pane of Array.from(panes)) {
+      if (tryFocus(pane.querySelector<HTMLElement>("h2") ?? pane, true)) { cancel(); return; }
     }
     if (performance.now() < deadline) { frame = requestAnimationFrame(attempt); return; }
     cancel();
@@ -337,7 +351,6 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
     if (!focusWasInStrip || !focusLost()) return;
     if (usePreflightBlockStore.getState().focusRequest) return;
     if (cancelHandoff) return; // an explicit open is landing focus on its heading
-    if (bannerRef.current) { bannerRef.current.focus(); return; }
     recoverFocus(true);
   });
 

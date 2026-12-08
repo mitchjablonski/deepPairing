@@ -245,6 +245,20 @@ describe("#430 — the waiting disclosure (not a menu)", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Item A heading" }));
   });
 
+  it("Sol #832 — recovery skips a heading under a hidden wrapper and moves on down the chain (here, to ⋯)", () => {
+    seed(decision("a", "Item A"), decision("b", "Item B", { createdAt: "2026-01-02T00:00:00.000Z" }));
+    act(() => { useArtifactStore.getState().selectArtifact("a"); });
+    render(<>
+      <button type="button" data-diagnostics-trigger>Diagnostics</button>
+      <Surfaces inView="a" />
+      <div style={{ visibility: "hidden" }}><div data-dp-pane data-artifact-id="a"><h2>Hidden A heading</h2></div></div>
+    </>);
+    within(card()).getByTestId("card-details-toggle").focus();
+    act(() => { useArtifactStore.setState((st) => ({ artifacts: st.artifacts.filter((x) => x.id !== "b") })); });
+    expect(screen.queryByTestId("next-action-card")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Diagnostics" }));
+  });
+
   it("Sol B4 — an async removal while the disclosure toggle is focused hands focus to the surviving strip", () => {
     seed(decision("a", "Item A"), decision("b", "Item B", { createdAt: "2026-01-02T00:00:00.000Z" }), decision("c", "Item C", { createdAt: "2026-01-03T00:00:00.000Z" }));
     render(<Surfaces />);
@@ -492,6 +506,31 @@ describe("#430 — focus handoff after an explicit open", () => {
   it("Sol #832 — when the pane never becomes focusable, focus falls back (here, to the strip)", async () => {
     seed(art({ id: "x" }), art({ id: "y" }), art({ id: "z" }));
     render(<Surfaces />);
+    act(() => useArtifactStore.getState().openArtifact("x"));
+    focusOpenedArtifact("x");
+    await vi.waitFor(() => expect(document.activeElement).toBe(strip()), { timeout: 3500 });
+  });
+
+  it("Sol #832 — a matching pane mounted under a hidden wrapper is not a landing: the handoff waits, then lands once it shows", async () => {
+    act(() => useArtifactStore.getState().openArtifact("x"));
+    const wrapper = document.createElement("div");
+    wrapper.hidden = true;
+    wrapper.append(pane("x"));
+    document.body.append(wrapper);
+    focusOpenedArtifact("x");
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+    wrapper.hidden = false;
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("x heading"));
+  });
+
+  it("Sol #832 — a pane that stays display:none falls back at the deadline (here, to the strip)", async () => {
+    seed(art({ id: "x" }), art({ id: "y" }), art({ id: "z" }));
+    render(<Surfaces />);
+    const wrapper = document.createElement("div");
+    wrapper.style.display = "none";
+    wrapper.append(pane("x"));
+    document.body.append(wrapper);
     act(() => useArtifactStore.getState().openArtifact("x"));
     focusOpenedArtifact("x");
     await vi.waitFor(() => expect(document.activeElement).toBe(strip()), { timeout: 3500 });
