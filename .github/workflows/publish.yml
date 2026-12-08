@@ -152,6 +152,9 @@ jobs:
     needs: verify
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
+    # Each package waits at most 20 minutes to become visible; three of them
+    # plus setup fit well inside this.
+    timeout-minutes: 75
     environment: npm-publish
     permissions:
       contents: read
