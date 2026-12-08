@@ -20,6 +20,7 @@ import { useReplayStore } from "../stores/replay";
 import { useConnectionStore, selectHydratedForBinding } from "../stores/connection";
 import { reviewLifecycle } from "../lib/reviewLifecycle";
 import { isDraftAwaitingReview } from "../lib/pending";
+import { NextActionCard } from "./PendingBanner";
 import { useIsNarrowViewport, useMediaQuery } from "../hooks/useMediaQuery";
 // D6 (P2) — the artifact renderers are LAZY: statically importing all seven
 // kept them (and, via their coerce*Content imports, the whole Zod runtime)
@@ -1427,6 +1428,7 @@ export function ArtifactPanel({ onAgentFilterChange }: { onAgentFilterChange?: (
   const sidebarWidth = usePreferencesStore((s) => s.sidebarWidth);
   const isNarrow = useIsNarrowViewport();
   const effectiveCollapsed = sidebarCollapsed || isNarrow;
+  const nextUpBarOn = usePreferencesStore((s) => s.nextUpBar);
   const chosenFilter = useArtifactStore((s) => s.agentFilter);
   const setSessionFilter = useArtifactStore((s) => s.chooseAgentFilter);
   const chooseFilter = (id: string) => {
@@ -1692,6 +1694,8 @@ export function ArtifactPanel({ onAgentFilterChange }: { onAgentFilterChange?: (
 
       {/* Detail pane */}
       <div className="relative flex-1 flex flex-col min-h-0 min-w-0">
+        {/* #430 — the next-action card, pinned above the open artifact (bar OFF). */}
+        {!nextUpBarOn && <NextActionCard visibleSelectedArtifactId={selectedArtifact?.id ?? null} />}
         <AnimatePresence mode="popLayout">
           {selectedArtifact ? (
             // Per-artifact boundary: a renderer crash on malformed content is

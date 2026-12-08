@@ -127,31 +127,33 @@ const NARROW = [
 ] as const;
 
 for (const v of NARROW) {
-  test(`compact lead line stays legible, bounded and clear of the composer (${v.name})`, async ({ browser }) => {
+  test(`next-action card stays legible, bounded and clear of the composer (${v.name})`, async ({ browser }) => {
     const { context, page } = await open(browser, v.width, v.height, v.scale);
+    // #430 — the strip is one thin row; the card pinned over the detail pane carries the lead.
     const banner = await box(page, '[data-testid="pending-banner"]');
+    const card = await box(page, '[data-testid="next-action-card"]');
     const lead = await box(page, '[data-testid="pending-next"]');
-    // Legible: the lead copy gets a readable width (its own row when narrow), never a sliver.
-    expect(lead.width).toBeGreaterThanOrEqual(Math.min(240, banner.width * 0.6));
     expect(lead.height).toBeGreaterThan(8);
-    // The banner never pushes the page sideways.
+    // Neither pushes the page sideways.
     expect(banner.x + banner.width).toBeLessThanOrEqual(v.width + 0.5);
+    expect(card.x + card.width).toBeLessThanOrEqual(v.width + 0.5);
     await expectComposerClear(page);
 
-    // Focus the lead chip: the line unwraps, but within a bounded height.
-    const chip = page.getByTestId("pending-banner").locator(`button[title="${BRIEF_TITLE}"]`);
-    await chip.focus();
-    await expect(page.getByTestId("pending-next")).not.toHaveClass(/\btruncate\b/);
-    await expect(chip).toHaveAccessibleDescription(/Approval required before this work proceeds/);
-    const expanded = await box(page, '[data-testid="pending-next"]');
-    expect(expanded.height).toBeGreaterThan(lead.height);
-    expect(expanded.height).toBeLessThanOrEqual(64 + 1); // max-h-16
+    // Details: a real disclosure holding the full title and Why, bounded in height.
+    const toggle = page.getByTestId("card-details-toggle").filter({ visible: true }).first();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const details = page.getByTestId("card-details").filter({ visible: true }).first();
+    await expect(details).toContainText(BRIEF_TITLE);
+    await expect(details).toContainText("Approval required before this work proceeds");
+    const expanded = await box(page, '[data-testid="next-action-card"]');
+    expect(expanded.height).toBeGreaterThan(card.height);
+    expect(expanded.x + expanded.width).toBeLessThanOrEqual(v.width + 0.5);
     await expectComposerClear(page);
-
-    // Tab away: the line returns to one row.
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    await expect(page.getByTestId("pending-next")).toHaveClass(/\btruncate\b/);
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await context.close();
   });
 }
@@ -163,10 +165,10 @@ for (const width of [1440, 900] as const) {
     const pct = (main.y / 900) * 100;
     console.log(`[430] app-shell chrome (main top) with long lead copy (${width}): ${pct.toFixed(1)}%`);
     expect(pct).toBeLessThan(15.0);
-    // Shares the chip row at S2 widths: one row of banner.
-    const lead = await box(page, '[data-testid="pending-next"]');
-    const count = await box(page, '[data-testid="pending-banner"] >> text=/items? waiting for you/');
-    expect(Math.abs(lead.y - count.y)).toBeLessThan(8);
+    // The queue strip is one row at S2 widths: the count and the disclosure share it.
+    const count = await box(page, '[data-testid="pending-count"]');
+    const more = await box(page, '[data-testid="waiting-disclosure"]');
+    expect(Math.abs((count.y + count.height / 2) - (more.y + more.height / 2))).toBeLessThan(8);
     await context.close();
   });
 }
@@ -203,16 +205,18 @@ test.describe("#430 slice 2 — a held terminal ask, and a second session", () =
     page.on("request", (r) => { if (!["GET", "HEAD", "OPTIONS"].includes(r.method())) mutations.push(`${r.method()} ${r.url()}`); });
     await page.goto(`${baseURL}/?session=nb`);
     await expect(page.getByTestId("pending-next")).toHaveAttribute("data-next-copy", /^HELD IN TERMINAL/, { timeout: 20000 });
-    return { context, page, mutations, why: page.getByRole("button", { name: "Why this is held" }) };
+    // #430 — the hold's log door is "Gate log" in the queue strip (viewed, never answered).
+    return { context, page, mutations, why: page.getByRole("button", { name: "Open the gate log at this hold" }) };
   }
 
   for (const v of NARROW) {
-    test(`Why wraps, stays reachable, and returns focus (${v.name})`, async ({ browser }) => {
+    test(`Gate log wraps, stays reachable, and returns focus (${v.name})`, async ({ browser }) => {
       const { context, page, mutations, why } = await openHeld(browser, v.width, v.height, v.scale);
       const banner = await box(page, '[data-testid="pending-banner"]');
       expect(banner.x + banner.width).toBeLessThanOrEqual(v.width + 0.5);
-      const lead = await box(page, '[data-testid="pending-next"]');
-      expect(lead.width).toBeGreaterThanOrEqual(Math.min(240, banner.width * 0.6));
+      const card = await box(page, '[data-testid="next-action-card"]');
+      expect(card.x + card.width).toBeLessThanOrEqual(v.width + 0.5);
+      await expect(page.getByTestId("next-action-card")).toHaveAttribute("data-lead-state", "held");
       await expect(why).toBeVisible();
       const whyBox = await why.boundingBox();
       expect(whyBox!.x).toBeGreaterThanOrEqual(0);
@@ -220,8 +224,8 @@ test.describe("#430 slice 2 — a held terminal ask, and a second session", () =
       expect(whyBox!.y + whyBox!.height).toBeLessThanOrEqual(v.height + 0.5);
       await expectComposerClear(page);
 
-      // One Tab past the held row, with the keyboard only.
-      await page.getByTestId("pending-next").focus();
+      // One Tab past the queue disclosure, with the keyboard only.
+      await page.getByTestId("waiting-disclosure").focus();
       await page.keyboard.press("Tab");
       await expect(why).toBeFocused();
       await expectComposerClear(page);
@@ -253,17 +257,18 @@ test.describe("#430 slice 2 — a held terminal ask, and a second session", () =
       await expect(why).toBeVisible();
       const main = await box(page, "main");
       const pct = (main.y / 900) * 100;
-      console.log(`[430 D2] app-shell chrome (main top) with held lead and Why (${width}): ${pct.toFixed(1)}%`);
+      console.log(`[430 D2] app-shell chrome (main top) with held lead and Gate log (${width}): ${pct.toFixed(1)}%`);
       expect(pct).toBeLessThan(15.0);
-      // One row: the Why shares the lead's row at the S2 widths.
-      const lead = await box(page, '[data-testid="pending-next"]');
+      // One row: Gate log shares the queue strip's row at the S2 widths.
+      const count = await box(page, '[data-testid="pending-count"]');
       const whyBox = await why.boundingBox();
-      expect(Math.abs((whyBox!.y + whyBox!.height / 2) - (lead.y + lead.height / 2))).toBeLessThan(8);
+      expect(Math.abs((whyBox!.y + whyBox!.height / 2) - (count.y + count.height / 2))).toBeLessThan(8);
 
       // The filter proves sibling hydration. This measures layout, so select the known brief, not chip ordering.
       const filter = width === 1440 ? page.getByTestId("agents-filter-menu") : page.getByText("Agents:");
       await expect(filter).toBeVisible({ timeout: 20000 });
-      await page.getByTestId("pending-banner").locator(`button[title="${BRIEF_TITLE}"]`).click();
+      await page.getByTestId("waiting-disclosure").click();
+      await page.getByRole("list", { name: "Also waiting for you" }).getByRole("button", { name: new RegExp(`^${BRIEF_TITLE}`) }).click();
       const paneSelector = '[data-dp-pane][data-artifact-id="nb_brief"]';
       const tops = async () => {
         const pane = page.locator(paneSelector);

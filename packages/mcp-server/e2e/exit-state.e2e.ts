@@ -137,14 +137,14 @@ test("item 5 (M4) — banner-soup dedup: header pills collapse to counts, both t
   await page.goto(`${soup.baseURL}/?session=s`);
   await page.waitForSelector("[data-artifact-id]", { timeout: 15000 });
   await page.waitForTimeout(1200);
-  // S2 (round-14) — the dedup deepened: the header pending pill drops the number
-  // entirely (the waiting banner OWNS the one authoritative count) and collapses
-  // to a bare "Your turn" jump affordance — NOT the verbatim breakdown, NOT a
-  // count.
-  await expect(page.getByRole("button", { name: /your turn/i })).toBeVisible();
+  // #430 — the dedup is complete: while the queue strip and next-action card are
+  // up they own "your turn" and the one count; the header pill keeps agent
+  // state only (no "Your turn" button, no breakdown).
+  await expect(page.getByRole("button", { name: /your turn/i })).toHaveCount(0);
   await expect(page.getByText(/Your turn — /i)).toHaveCount(0);
-  // The acting banners carry the labels (and the count) once each.
-  await expect(page.getByText(/waiting for you/i)).toBeVisible();
+  // The acting surfaces carry the labels (and the count) once each.
+  await expect(page.getByTestId("pending-count")).toHaveText(/\d+ waiting/);
+  await expect(page.getByTestId("next-action-card")).toBeVisible();
   await expect(page.getByText(/waiting for Claude/i)).toBeVisible();
 });
 
