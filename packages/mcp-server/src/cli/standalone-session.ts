@@ -22,7 +22,7 @@ import { pageRevisionFeedbackIdsSchema } from "../store/page-revision-feedback.j
 
 const SESSION_REQUEST_TIMEOUT_MS = 5_000;
 const PRESENT_OPTIONS_USAGE = "Usage: deeppairing present options --session-id ID [--request-id UUID] --file options.json";
-const PRESENT_PAGE_USAGE = "Usage: deeppairing present page --session-id ID [--request-id UUID] (--file page.html | --path page-inside-project.html) [--title T] [--summary S] [--concept C]";
+const PRESENT_PAGE_USAGE = "Usage: deeppairing present page [--session-id ID] [--request-id UUID] (--file page.html | --path page-inside-project.html) [--title T] [--summary S] [--concept C]";
 const PRESENT_USAGE = `${PRESENT_OPTIONS_USAGE}\n       ${PRESENT_PAGE_USAGE.replace(/^Usage: /, "")}`;
 const READ_DECISION_USAGE = "Usage: deeppairing read-decision --session-id ID --decision-id ID [--wait-ms MS]";
 const READ_PAGE_FEEDBACK_USAGE = "Usage: deeppairing read-page-feedback --session-id ID --artifact-id ID [--wait-ms MS]";
@@ -51,11 +51,13 @@ type PresentOptionsReceipt = { sessionId: string; requestId: string } & (
 
 export interface StandalonePresentDeps {
   connect?: (projectRoot: string, sessionId: string) => Promise<{
-    client: Pick<DaemonClient, "presentStandaloneOptions" | "presentStandalonePage">;
+    client: Pick<DaemonClient, "presentStandaloneOptions" | "presentStandalonePage">
+      & Partial<Pick<DaemonClient, "openStandaloneReview">>;
     companionUrl: string;
   }>;
   requireSession?: (projectRoot: string, sessionId: string) => void;
   generateRequestId?: () => string;
+  generateSessionId?: (projectRoot: string) => string;
 }
 
 function resolvePresentRequestId(rawRequestId: string | undefined, generateRequestId: () => string = randomUUID): string {
@@ -65,15 +67,18 @@ function resolvePresentRequestId(rawRequestId: string | undefined, generateReque
   return parsed.data;
 }
 
-function presentRetryHint(requestId: string, kind: "options" | "page"): string {
+function presentRetryHint(requestId: string, kind: "options" | "page", sessionId?: string): string {
+  if (sessionId !== undefined) {
+    return `If retrying unchanged ${kind} input, pass --session-id ${sessionId} --request-id ${requestId} to avoid creating a duplicate session or artifact.`;
+  }
   return `If retrying unchanged ${kind} input, pass --request-id ${requestId} to avoid creating a duplicate.`;
 }
 
 /** HTTP success alone cannot confirm a presentation or retire its retry identity. */
-function confirmedPresentEnvelope(value: unknown, requestId: string, kind: "options" | "page"): ToolResult {
+function confirmedPresentEnvelope(value: unknown, requestId: string, kind: "options" | "page", sessionId?: string): ToolResult {
   const record = (input: unknown): input is Record<string, unknown> =>
     input !== null && typeof input === "object" && !Array.isArray(input);
-  const unconfirmed = () => new Error(`The daemon did not confirm the ${kind} presentation. ${presentRetryHint(requestId, kind)}`);
+  const unconfirmed = () => new Error(`The daemon did not confirm the ${kind} presentation. ${presentRetryHint(requestId, kind, sessionId)}`);
   if (!record(value)) throw unconfirmed();
   const { content, isError, structuredContent, _meta } = value;
   const textEntry = (item: unknown): item is ToolResult["content"][number] =>
@@ -524,26 +529,40 @@ async function standalonePresentPage(
       title: { type: "string" }, summary: { type: "string" }, concept: { type: "string" },
     },
   });
-  const { "session-id": sessionId, "request-id": rawRequestId, file, path: pagePath, title, summary, concept } = values;
-  if (!sessionId || (file === undefined) === (pagePath === undefined)) {
+  const { "session-id": rawSessionId, "request-id": rawRequestId, file, path: pagePath, title, summary, concept } = values;
+  if ((file === undefined) === (pagePath === undefined)) {
     throw new Error(PRESENT_PAGE_USAGE);
+  }
+  const autoOpen = rawSessionId === undefined;
+  if (autoOpen) {
+    if (pagePath !== undefined) {
+      throw new Error(`--session-id is required with --path. ${PRESENT_PAGE_USAGE}`);
+    }
+    if (rawRequestId !== undefined) {
+      throw new Error("--session-id is required when --request-id is supplied. Pass the sessionId from the original receipt or error to retry safely.");
+    }
+  } else {
+    if (!rawSessionId) throw new Error(PRESENT_PAGE_USAGE);
+    (deps.requireSession ?? requireStandaloneSession)(projectRoot, rawSessionId);
   }
   if (title !== undefined && !title.trim()) {
     throw new Error("--title must not be empty.");
   }
-  (deps.requireSession ?? requireStandaloneSession)(projectRoot, sessionId);
   const requestId = resolvePresentRequestId(rawRequestId, deps.generateRequestId);
 
-  const receipt = { sessionId, requestId };
   const optionalMeta = { ...(summary !== undefined ? { summary } : {}), ...(concept !== undefined ? { concept } : {}) };
   let resolvedTitle = title;
   let page: { htmlBase64: string } | { path: string };
   if (file !== undefined) {
     const read = readBoundedPageFile(file, PAGE_HTML_MAX_BYTES);
     if (!read.ok) {
+      const capMsg = `The page file is at least ${read.size} bytes, over the ${PAGE_HTML_MAX_BYTES}-byte page cap.`;
+      if (autoOpen) {
+        throw new Error(`${capMsg} Trim it before presenting.`);
+      }
       return {
-        ...receipt, isError: true, code: ERROR_CODES.body_too_large,
-        message: `The page file is at least ${read.size} bytes, over the ${PAGE_HTML_MAX_BYTES}-byte page cap. Trim it, and use a new request ID for the changed input.`,
+        sessionId: rawSessionId!, requestId, isError: true, code: ERROR_CODES.body_too_large,
+        message: `${capMsg} Trim it, and use a new request ID for the changed input.`,
       };
     }
     const htmlText = read.bytes.toString("utf8");
@@ -559,8 +578,25 @@ async function standalonePresentPage(
     page = { path: projectRelativePath(projectRoot, pagePath ?? "") };
   }
 
+  const sessionId = autoOpen ? (deps.generateSessionId ?? createStandaloneSessionId)(projectRoot) : rawSessionId!;
+  const retrySessionId = autoOpen ? sessionId : undefined;
   const meta = { ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}), ...optionalMeta };
   const { client, companionUrl } = await (deps.connect ?? connectStandaloneSession)(projectRoot, sessionId);
+  if (autoOpen) {
+    if (typeof client.openStandaloneReview !== "function") {
+      throw new Error(`Could not open a standalone session for ${sessionId}.`);
+    }
+    try {
+      const opened = await client.openStandaloneReview("open", projectRoot, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
+      if (opened.endedAt) {
+        throw new Error(`Opened standalone session ${sessionId} is already ended.`);
+      }
+    } catch (err) {
+      throw new Error(`${errorMessage(err)} If the request reached the daemon, recover with 'deeppairing resume ${sessionId}'.`);
+    }
+  }
+
+  const receipt = { sessionId, requestId };
   let result;
   try {
     result = await client.presentStandalonePage(projectRoot, requestId, { ...meta, ...page }, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
@@ -568,9 +604,9 @@ async function standalonePresentPage(
     if (err instanceof Error && "status" in err && err.status === 413) {
       return { ...receipt, isError: true, code: ERROR_CODES.body_too_large, message: errorMessage(err).replace(/^\[deepPairing\] /, "") };
     }
-    throw new Error(`${errorMessage(err)} ${presentRetryHint(requestId, "page")}`);
+    throw new Error(`${errorMessage(err)} ${presentRetryHint(requestId, "page", retrySessionId)}`);
   }
-  return pageReceiptFromResult(receipt, companionUrl, result);
+  return pageReceiptFromResult(receipt, companionUrl, result, retrySessionId);
 }
 
 /**
@@ -581,8 +617,9 @@ export function pageReceiptFromResult(
   receipt: { sessionId: string; requestId: string },
   companionUrl: string,
   rawResult: unknown,
+  retrySessionId?: string,
 ): PresentPageReceipt {
-  const result = confirmedPresentEnvelope(rawResult, receipt.requestId, "page");
+  const result = confirmedPresentEnvelope(rawResult, receipt.requestId, "page", retrySessionId);
   if (result.isError) {
     const { code: structuredCode, reason } = result.structuredContent ?? {};
     const metaCode = result._meta?.code;
@@ -598,7 +635,7 @@ export function pageReceiptFromResult(
   }
   const { artifactId, sourcePath, replayed, status, currentArtifactId, currentVersion, currentStatus, warnings } = result.structuredContent ?? {};
   if (typeof artifactId !== "string") {
-    throw new Error(`The daemon did not confirm the page presentation. ${presentRetryHint(receipt.requestId, "page")}`);
+    throw new Error(`The daemon did not confirm the page presentation. ${presentRetryHint(receipt.requestId, "page", retrySessionId)}`);
   }
   const moved = typeof currentArtifactId === "string" && typeof currentVersion === "number";
   return {

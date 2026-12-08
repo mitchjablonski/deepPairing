@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
+import { PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
 import { DaemonClient } from "../../daemon/client.js";
 import { ensureDaemon } from "../../daemon/lifecycle.js";
 import { createDaemonRoutes } from "../../daemon/routes.js";
+import { createHttpRoutes } from "../../http/routes.js";
 import type { ToolResult } from "../../mcp/tools/types.js";
 import { projectHashOf } from "../../project-root.js";
 import { createStandaloneSessionId } from "../../standalone-session-id.js";
@@ -300,13 +302,17 @@ function createPresentFixture() {
       undefined,
       () => 42000,
     );
-    return { app, sessions };
+    return {
+      app,
+      publicApp: createHttpRoutes((sid) => sessions.get(sid ?? ""), root, () => {}),
+      sessions,
+    };
   };
 
   type FakeRoutesDaemon = ReturnType<typeof start>;
 
-  const request = (daemon: FakeRoutesDaemon, route: string, body: object) =>
-    daemon.app.request(`http://localhost/api/internal/sessions/${sessionId}/${route}`, {
+  const request = (daemon: FakeRoutesDaemon, route: string, body: object, sid = sessionId) =>
+    daemon.app.request(`http://localhost/api/internal/sessions/${sid}/${route}`, {
       method: "POST",
       headers: {
         Host: "localhost",
@@ -317,17 +323,20 @@ function createPresentFixture() {
       body: JSON.stringify({ expectedProjectRoot: root, ...body }),
     });
 
-  const open = async (daemon: FakeRoutesDaemon) => {
-    const res = await request(daemon, "open-review", { mode: "open" });
+  const open = async (daemon: FakeRoutesDaemon, sid = sessionId) => {
+    const res = await request(daemon, "open-review", { mode: "open" }, sid);
     expect(res.status).toBe(200);
   };
 
   const depsFor = (
     daemon: FakeRoutesDaemon,
     hooks?: {
+      afterOpenThrow?: Error;
       afterCommitThrow?: Error;
       overrideReply?: unknown;
       generateRequestId?: () => string;
+      generateSessionId?: (projectRoot: string) => string;
+      onOpenCall?: (sid: string) => void;
     },
   ): StandalonePresentDeps => ({
     requireSession: (projectRoot, sid) => {
@@ -335,16 +344,24 @@ function createPresentFixture() {
       if (!fs.existsSync(sessionDir)) throw new Error("No standalone session with that ID exists in this project.");
     },
     ...(hooks?.generateRequestId ? { generateRequestId: hooks.generateRequestId } : {}),
+    ...(hooks?.generateSessionId ? { generateSessionId: hooks.generateSessionId } : {}),
     connect: async (_projectRoot, sid) => {
-      const fakeClient: Pick<DaemonClient, "presentStandaloneOptions" | "presentStandalonePage"> = {
+      const fakeClient: NonNullable<StandalonePresentDeps["connect"]> extends (...args: never[]) => Promise<{ client: infer C }> ? C : never = {
+        openStandaloneReview: async (_mode, _expectedProjectRoot) => {
+          hooks?.onOpenCall?.(sid);
+          const res = await request(daemon, "open-review", { mode: "open" }, sid);
+          if (hooks?.afterOpenThrow) throw hooks.afterOpenThrow;
+          const body = (await res.json()) as { structuredContent?: { endedAt?: string }; endedAt?: string };
+          return { endedAt: body.structuredContent?.endedAt ?? body.endedAt };
+        },
         presentStandaloneOptions: async (_expectedProjectRoot, operationId, args) => {
-          const res = await request(daemon, "present-options", { operationId, args });
+          const res = await request(daemon, "present-options", { operationId, args }, sid);
           const body = (await res.json()) as ToolResult;
           if (hooks?.afterCommitThrow) throw hooks.afterCommitThrow;
           return (hooks && "overrideReply" in hooks ? hooks.overrideReply : body) as ToolResult;
         },
         presentStandalonePage: async (_expectedProjectRoot, operationId, args) => {
-          const res = await request(daemon, "present-page", { operationId, args });
+          const res = await request(daemon, "present-page", { operationId, args }, sid);
           const body = (await res.json()) as ToolResult;
           if (hooks?.afterCommitThrow) throw hooks.afterCommitThrow;
           return (hooks && "overrideReply" in hooks ? hooks.overrideReply : body) as ToolResult;
@@ -689,6 +706,200 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
       await expect(
         standaloneReplyComment(f.root, ["--session-id", f.sessionId, "--artifact-id", "art_1", "--comment-id", "cmt_1", "--answer", "Done"]),
       ).rejects.toThrow("Usage: deeppairing reply-comment --session-id ID --artifact-id ID --comment-id ID --request-id UUID");
+    } finally {
+      f.dispose();
+    }
+  });
+});
+
+describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  it("auto-opens a project-scoped standalone session, returns all IDs + URL, creates no .claude dir, and accepts companion comments", async () => {
+    const f = createPresentFixture();
+    try {
+      const daemon = f.start();
+      const pagePath = f.writeFile("plan.html", "<title>One-Command Review</title><p>Hello world</p>");
+      const res = await standalonePresent(f.root, ["page", "--file", pagePath], f.depsFor(daemon));
+
+      expect(res.isError).toBeUndefined();
+      expect(res.sessionId).toMatch(/^review_/);
+      expect(res.requestId).toMatch(UUID_RE);
+      expect(res).toMatchObject({
+        artifactId: expect.stringMatching(/^art_/),
+        companionUrl: `http://localhost:42000/?session=${encodeURIComponent(res.sessionId)}`,
+      });
+      expect(fs.existsSync(path.join(f.root, ".claude"))).toBe(false);
+
+      const store = daemon.sessions.get(res.sessionId)!;
+      expect(store).toBeDefined();
+      expect(store.getArtifacts()).toMatchObject([{ id: (res as { artifactId: string }).artifactId, title: "One-Command Review" }]);
+
+      // Reviewer opens the returned companionUrl session and leaves a comment after one-shot returns.
+      const stateRes = await daemon.publicApp.request(
+        `http://localhost/api/state?session=${encodeURIComponent(res.sessionId)}`,
+        { headers: { Host: "localhost", "X-Project-Hash": projectHashOf(f.root) } },
+      );
+      expect(stateRes.status).toBe(200);
+      const stateJson = (await stateRes.json()) as { artifacts: Array<{ id: string }> };
+      expect(stateJson.artifacts.some((a) => a.id === (res as { artifactId: string }).artifactId)).toBe(true);
+
+      const commentRes = await daemon.publicApp.request("http://localhost/api/comments", {
+        method: "POST",
+        headers: {
+          Host: "localhost",
+          "Content-Type": "application/json",
+          "X-Project-Hash": projectHashOf(f.root),
+          "X-Session-Id": res.sessionId,
+        },
+        body: JSON.stringify({
+          artifactId: (res as { artifactId: string }).artifactId,
+          content: "Looks good, one question.",
+          target: { artifactId: (res as { artifactId: string }).artifactId },
+        }),
+      });
+      expect(commentRes.status).toBe(200);
+
+      const fbRes = await request(
+        daemon,
+        "read-page-feedback",
+        { artifactId: (res as { artifactId: string }).artifactId },
+        res.sessionId,
+      );
+      expect(fbRes.status).toBe(200);
+      const fbJson = (await fbRes.json()) as { comments: Array<{ content: string }> };
+      expect(fbJson.comments.map((c) => c.content)).toContain("Looks good, one question.");
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("rejects invalid implicit inputs before connecting or creating any session", async () => {
+    const f = createPresentFixture();
+    try {
+      const daemon = f.start();
+      let openCalls = 0;
+      const deps = f.depsFor(daemon, { onOpenCall: () => { openCalls++; } });
+      const emptyFile = f.writeFile("empty.html", "   \n");
+      const untitled = f.writeFile("notes.txt", "<p>Body only</p>");
+      const oversized = path.join(f.root, "oversized.html");
+      fs.writeFileSync(oversized, `<title>Big</title><p>${"x".repeat(PAGE_HTML_MAX_BYTES)}</p>`, "utf8");
+      const noExtFile = f.writeFile("page.html", "<title>Valid</title>");
+
+      await expect(standalonePresent(f.root, ["page", "--file", path.join(f.root, "missing.html")], deps)).rejects.toThrow();
+      await expect(standalonePresent(f.root, ["page", "--file", emptyFile], deps)).rejects.toThrow("The page file is empty");
+      await expect(standalonePresent(f.root, ["page", "--file", oversized], deps)).rejects.toThrow("over the");
+      await expect(standalonePresent(f.root, ["page", "--file", noExtFile, "--title", "   "], deps)).rejects.toThrow("--title must not be empty");
+      await expect(standalonePresent(f.root, ["page", "--file", untitled, "--title", ""], deps)).rejects.toThrow("--title must not be empty");
+      await expect(standalonePresent(f.root, ["page", "--path", noExtFile], deps)).rejects.toThrow("--session-id is required with --path");
+      await expect(
+        standalonePresent(f.root, ["page", "--request-id", randomUUID(), "--file", noExtFile], deps),
+      ).rejects.toThrow("--session-id is required when --request-id is supplied");
+      await expect(standalonePresent(f.root, ["options", "--file", noExtFile], deps)).rejects.toThrow(
+        "Usage: deeppairing present options --session-id ID",
+      );
+
+      expect(openCalls).toBe(0);
+      expect(daemon.sessions.size).toBe(0);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("keeps competing standalone reviews intact and preserves explicit-session rejection", async () => {
+    const f = createPresentFixture();
+    try {
+      const daemon = f.start();
+      await f.open(daemon);
+      const firstPage = f.writeFile("first.html", "<title>Existing Review</title><p>First</p>");
+      const explicitRes = await standalonePresent(
+        f.root,
+        ["page", "--session-id", f.sessionId, "--file", firstPage],
+        f.depsFor(daemon),
+      );
+      expect(explicitRes.sessionId).toBe(f.sessionId);
+
+      const secondPage = f.writeFile("second.html", "<title>Second Review</title><p>Second</p>");
+      const implicitRes = await standalonePresent(f.root, ["page", "--file", secondPage], f.depsFor(daemon));
+      expect(implicitRes.sessionId).not.toBe(f.sessionId);
+      expect(daemon.sessions.size).toBe(2);
+      expect(daemon.sessions.get(f.sessionId)!.getArtifacts()).toHaveLength(1);
+      expect(daemon.sessions.get(implicitRes.sessionId)!.getArtifacts()).toHaveLength(1);
+
+      await expect(
+        standalonePresent(
+          f.root,
+          ["page", "--session-id", "review_deadbeef_00000000-0000-4000-8000-000000000000", "--file", secondPage],
+          f.depsFor(daemon),
+        ),
+      ).rejects.toThrow("No standalone session with that ID exists in this project.");
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("reports allocated sessionId on lost open and reports both IDs for safe replay on lost present", async () => {
+    const f = createPresentFixture();
+    try {
+      const daemon = f.start();
+      const htmlPath = f.writeFile("recover.html", "<title>Auto-Open Recover</title><p>Body</p>");
+      const allocatedSid = createStandaloneSessionId(f.root);
+      const fixedReqId = "22222222-3333-4444-8555-666666666666";
+
+      await expect(
+        standalonePresent(
+          f.root,
+          ["page", "--file", htmlPath],
+          f.depsFor(daemon, {
+            generateSessionId: () => allocatedSid,
+            afterOpenThrow: new Error("open socket reset"),
+          }),
+        ),
+      ).rejects.toThrow(`deeppairing resume ${allocatedSid}`);
+
+      const sid2 = createStandaloneSessionId(f.root);
+      let throwMsg = "";
+      try {
+        await standalonePresent(
+          f.root,
+          ["page", "--file", htmlPath],
+          f.depsFor(daemon, {
+            generateSessionId: () => sid2,
+            generateRequestId: () => fixedReqId,
+            afterCommitThrow: new Error("present socket reset"),
+          }),
+        );
+      } catch (err) {
+        throwMsg = (err as Error).message;
+      }
+      expect(throwMsg).toContain(`--session-id ${sid2} --request-id ${fixedReqId}`);
+
+      const recovered = await standalonePresent(
+        f.root,
+        ["page", "--session-id", sid2, "--request-id", fixedReqId, "--file", htmlPath],
+        f.depsFor(daemon),
+      );
+      expect(recovered).toMatchObject({
+        sessionId: sid2,
+        requestId: fixedReqId,
+        replayed: true,
+        artifactId: expect.stringMatching(/^art_/),
+      });
+      expect(daemon.sessions.get(sid2)!.getArtifacts()).toHaveLength(1);
+
+      const sid3 = createStandaloneSessionId(f.root);
+      const req3 = "33333333-4444-4555-8666-777777777777";
+      await expect(
+        standalonePresent(
+          f.root,
+          ["page", "--file", htmlPath],
+          f.depsFor(daemon, {
+            generateSessionId: () => sid3,
+            generateRequestId: () => req3,
+            overrideReply: { isError: true, content: [null] },
+          }),
+        ),
+      ).rejects.toThrow(`--session-id ${sid3} --request-id ${req3}`);
     } finally {
       f.dispose();
     }

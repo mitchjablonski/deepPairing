@@ -84,18 +84,20 @@ You are pairing with a human who reviews your proposals in a browser companion.
 You present a decision or a page, the human decides there, you read the result
 and carry on.
 
-QUICK START (a page review; the numbered steps below have the details)
-  1. deeppairing open
-       -> save the sessionId; give the human the companionUrl
-  2. deeppairing serve --session-id <sessionId>
-       only if your harness kills leftover processes: run it in the background (1a)
-  3. deeppairing present page --session-id <sessionId> --file page.html
-       -> keep the artifactId (--title and --request-id are optional; steps 3, 7)
-  4. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
-       repeat while waitStatus is "timed_out"; act on the verdict and comments (4)
-  5. new version: deeppairing revise-page --help (5)
-  6. when done: deeppairing stop --session-id <sessionId>
-  Every command accepts --help for its flags.
+QUICK START (self-contained first page review; no --help or pre-read needed)
+  1. deeppairing present page --file page.html
+       -> prints {"sessionId","requestId","artifactId","companionUrl"}
+       -> opens a session automatically (--session-id, --title, --request-id are optional;
+          title infers from <title>, <h1>, or filename). Give the human the companionUrl.
+       -> optional background hold (ONLY if your harness kills child processes on exit):
+          deeppairing serve --session-id <sessionId> (step 1a)
+  2. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
+       -> repeat while waitStatus is "timed_out" (timeout != approval; step 4).
+       -> for revisions run: deeppairing revise-page --help (step 5)
+  3. Finish: the human ends one review with End review in the companion (waitStatus
+     becomes "session_ended", step 9). Reuse sessionId for more presents, or call
+     deeppairing open explicitly first. Project-wide daemon shutdown (affects other
+     reviews on this project): deeppairing stop --session-id <sessionId>. Every command accepts --help.
 
 OUTPUT
   On success, and on a refusal, a command prints one JSON object on stdout.
@@ -147,7 +149,8 @@ WHEN TO PRESENT
   serve keeps the daemon up while it runs. It exits when the daemon is
   stopped ("daemon_stopped"), the human ends the review ("session_ended"),
   or it is interrupted ("interrupted").
-  When the task is done, shut the daemon down:
+  Use End review in the companion to finish a single review cleanly (step 9). To shut
+  down this project's shared daemon explicitly (interrupts other active reviews on it):
   deeppairing stop --session-id <sessionId>
     -> {"sessionId","stopped","status",...}: status "stopped", or
        "not_running" when nothing was running (stop is safe to repeat), or
@@ -171,8 +174,11 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
   Keep the decisionId: you read the human's choice with it.
 
 3. PRESENT A PAGE
+  deeppairing present page [--session-id <sessionId>] [--request-id <uuid>] --file page.html [--title "Title"] [--summary S] [--concept C]
   deeppairing present page --session-id <sessionId> [--request-id <uuid>] --path page.html [--title "Title"] [--summary S] [--concept C]
-  deeppairing present page --session-id <sessionId> [--request-id <uuid>] --file page.html [--title "Title"] [--summary S] [--concept C]
+  --session-id is optional with --file: omitting it opens a fresh standalone session
+  and returns sessionId + companionUrl alongside artifactId and requestId (passing
+  --request-id or --path still requires --session-id).
   --title is optional: when omitted, it is inferred from <title>, then the
   first <h1>, then the filename. --request-id is optional (step 7).
   Use exactly one of --path or --file. They start two different flows
@@ -340,7 +346,10 @@ ${renderPageAuthoringGuide()}
   --request-id is optional on present page and present options: when omitted,
   the CLI generates a UUID for that call and echoes it as requestId in stdout
   JSON (or in the stderr retry hint if a transport error leaves the result
-  uncertain). Retrying without --request-id creates a new artifact.
+  uncertain). Passing --request-id requires an explicit --session-id; on an
+  auto-opened present page, an ambiguous failure reports both --session-id and
+  --request-id so retrying does not open a second review. Retrying without
+  --request-id creates a new artifact.
   revise-page and reply-comment still require an explicit --request-id <uuid>
   (for example \`node -e "console.log(crypto.randomUUID())"\`).
   - Retrying unchanged input (a timeout, a crash, output you never saw): reuse
