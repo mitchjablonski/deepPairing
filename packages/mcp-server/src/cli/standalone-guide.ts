@@ -408,9 +408,9 @@ ${renderPageAuthoringGuide()}
   When you see session_ended, stop: don't present again, don't keep polling,
   and don't resume the session to carry on. Tell the human what you finished
   and what is left. New work needs a fresh implicit present page --file or
-  deeppairing open. End review finishes only that review; deeppairing stop
-  --session-id <sessionId> shuts down the project-wide daemon and interrupts
-  other active reviews on this project (step 1a).
+  deeppairing open. End review finishes only that review;
+  deeppairing stop --session-id <sessionId> shuts down the project-wide daemon
+  and interrupts other active reviews on this project (step 1a).
 
 THE LOOP
   present page --file (or open / resume; plus serve in the background if your harness kills
