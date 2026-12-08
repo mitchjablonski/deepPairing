@@ -136,7 +136,7 @@ node "<that path>"
 
 ## Status
 
-Pre-1.0. The latest release is [v0.1.82](https://github.com/mitchjablonski/deepPairing/releases/tag/v0.1.82). Install the plugin from this repo, or the CLI from npm. Live testing of the standalone agent setups is tracked in [#681](https://github.com/mitchjablonski/deepPairing/issues/681) and [#682](https://github.com/mitchjablonski/deepPairing/issues/682).
+Pre-1.0. See the [latest release](https://github.com/mitchjablonski/deepPairing/releases/latest). Install the plugin from this repo, or the CLI from npm. The standalone agent setups were tested live in [#681](https://github.com/mitchjablonski/deepPairing/issues/681) and [#682](https://github.com/mitchjablonski/deepPairing/issues/682).
 
 ## License
 
