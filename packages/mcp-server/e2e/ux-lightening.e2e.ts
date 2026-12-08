@@ -137,11 +137,15 @@ async function gotoSession(page: Page): Promise<void> {
   await page.waitForSelector("[data-artifact-id]", { timeout: 15000 });
 }
 
-test("#189/#4 — at 900px the 'Your turn' pill does not overlap the nav cluster", async ({ page }) => {
+test("#189/#4 — at 900px the header's left group does not overlap the nav cluster", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   await gotoSession(page);
-  const pill = page.getByRole("button", { name: /your turn/i });
-  await pill.waitFor({ timeout: 15000 });
+  // #430: while the next-action card shows what needs you, the header's
+  // "Your turn" pill is hidden (the card carries it). The left group's
+  // rightmost always-present control is Threads; bound the check on it.
+  await page.getByTestId("next-action-card").waitFor({ timeout: 15000 });
+  await expect(page.getByRole("button", { name: /your turn/i })).toHaveCount(0);
+  const pill = page.getByRole("button", { name: /open my active threads/i });
   // The nav labels collapse below 1100px; the buttons stay reachable by aria.
   // #212 (J4) — the header Ledger button is gone, so the leftmost nav button is
   // now Comment threads; use it (and help, the rightmost) to bound the cluster.
@@ -151,7 +155,7 @@ test("#189/#4 — at 900px the 'Your turn' pill does not overlap the nav cluster
   const firstNavBox = await firstNav.boundingBox();
   const helpBox = await help.boundingBox();
   if (!pillBox || !firstNavBox || !helpBox) throw new Error("missing header geometry");
-  // The pill (left group) must sit entirely left of the nav cluster — no garble.
+  // The left group must sit entirely left of the nav cluster — no garble.
   expect(rectsOverlap(pillBox, firstNavBox), "pill overlaps the first nav button").toBe(false);
   expect(rectsOverlap(pillBox, helpBox), "pill overlaps the help nav button").toBe(false);
   expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(firstNavBox.x + 1);
@@ -161,7 +165,8 @@ test("#189/#4 — at 900px the 'Your turn' pill does not overlap the nav cluster
 test("#212 (J4) — the header slims: no standalone Ledger button; ⌘K Search is the single palette affordance", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoSession(page);
-  await page.getByRole("button", { name: /your turn/i }).waitFor({ timeout: 15000 });
+  // #430: the next-action card (not a header pill) marks the session as ready.
+  await page.getByTestId("next-action-card").waitFor({ timeout: 15000 });
   // The top-level Ledger button is cut — nothing in the header (menu closed)
   // carries "Open the Ledger" (the Diagnostics entry only mounts when opened).
   await expect(page.getByRole("button", { name: /open the ledger/i })).toHaveCount(0);

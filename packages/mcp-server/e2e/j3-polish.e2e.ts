@@ -163,7 +163,8 @@ async function captureSkeleton(page: Page, file: string): Promise<void> {
   });
   // Select a research artifact — a distinct renderer chunk that isn't loaded yet,
   // so its lazy import suspends behind the delayed route and the skeleton paints.
-  await page.getByText("Milestone 6 — middleware audit").click();
+  // Scoped to the sidebar list: #430's next-action strip can show the same title.
+  await page.locator("[data-artifact-item]").filter({ hasText: "Milestone 6 — middleware audit" }).first().click();
   // .first() — during the AnimatePresence(popLayout) cross-fade the outgoing +
   // incoming ArtifactDetail are both briefly mounted, so two skeletons can match;
   // one visible is enough to prove the fallback paints.
