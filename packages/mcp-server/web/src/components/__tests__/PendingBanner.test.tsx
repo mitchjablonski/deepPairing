@@ -220,6 +220,28 @@ describe("#430 — the waiting disclosure (not a menu)", () => {
     expect(document.activeElement).toBe(screen.getByTestId("waiting-disclosure"));
   });
 
+  it("Sol B4 — when dismissing the last other item unmounts the WHOLE strip, focus lands on the visible artifact's heading", async () => {
+    seed(decision("a", "Item A"), decision("b", "Item B", { createdAt: "2026-01-02T00:00:00.000Z" }));
+    act(() => { useArtifactStore.getState().selectArtifact("a"); });
+    const user = userEvent.setup();
+    render(<><Surfaces inView="a" /><div data-dp-pane data-artifact-id="a"><h2>Item A heading</h2></div></>);
+    const list = await openWaiting(user);
+    list.getByRole("button", { name: "Dismiss Item B" }).focus();
+    // B goes (as a confirmed dismiss's obsolete write lands): one draft, in view → J2b steps down.
+    act(() => { useArtifactStore.setState((st) => ({ artifacts: st.artifacts.filter((x) => x.id !== "b") })); });
+    expect(screen.queryByRole("region", { name: "Waiting for you" })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Item A heading" }));
+  });
+
+  it("Sol B4 — an async removal while the disclosure toggle is focused hands focus to the surviving strip", () => {
+    seed(decision("a", "Item A"), decision("b", "Item B", { createdAt: "2026-01-02T00:00:00.000Z" }), decision("c", "Item C", { createdAt: "2026-01-03T00:00:00.000Z" }));
+    render(<Surfaces />);
+    screen.getByTestId("waiting-disclosure").focus();
+    act(() => { useArtifactStore.setState((st) => ({ artifacts: st.artifacts.filter((x) => x.id === "a") })); });
+    expect(screen.queryByTestId("waiting-disclosure")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(strip());
+  });
+
   describe("scroll cue", () => {
     // happy-dom has no layout: give list rows a fixed 20px geometry and the list
     // a 100px viewport so the cue's arithmetic is exercised.
@@ -560,7 +582,7 @@ describe("#430 — NeedsYouAnnouncer", () => {
     expect(region()).toHaveTextContent(/^Held in terminal: /);
   });
 
-  it("a lead seen before is not re-announced when it returns", () => {
+  it("announces the next lead when the previous one is answered, but never one it already announced", () => {
     seed(f, d);
     render(<NeedsYouAnnouncer />);
     act(() => { seed(f); }); // the decision goes; the finding now leads → announced
@@ -569,14 +591,57 @@ describe("#430 — NeedsYouAnnouncer", () => {
     expect(region()).toHaveTextContent("Needs you: Old finding");
   });
 
-  it("waits for hydration, and replay is silent", () => {
-    useConnectionStore.setState({ hydrated: false } as any);
+  it("Sol B4 — announces the card's (filter-scoped) lead: a new item that leads only another agent is silent; filter changes are silent", () => {
+    useConnectionStore.setState({ activeSessions: [{ sessionId: "s1", live: true }, { sessionId: "s2", live: true }] } as any);
+    const mine = art({ id: "m1", title: "Mine", sessionId: "s1" });
+    seed(mine);
+    act(() => { useArtifactStore.setState({ agentFilter: "s1" } as any); });
+    render(<><NeedsYouAnnouncer /><NextActionCard /></>);
+    // A blocking decision arrives in s2: it would lead globally, not the s1 card.
+    act(() => { useArtifactStore.setState({ artifacts: [{ ...mine }, { ...decision("x", "Theirs", { createdAt: "2026-01-04T00:00:00.000Z" }), sessionId: "s2" }] } as any); });
+    expect(screen.getByTestId("pending-next")).toHaveTextContent("Mine");
+    expect(region()).toBeEmptyDOMElement();
+    // Switching the filter changes the card's lead, but nothing new arrived.
+    act(() => { useArtifactStore.setState({ agentFilter: "all" } as any); });
+    expect(screen.getByTestId("pending-next")).toHaveTextContent("Theirs");
+    expect(region()).toBeEmptyDOMElement();
+  });
+
+  it("Sol B4 — two consecutive leads with the same title both change the region's text", () => {
+    const one = decision("t1", "Same title", { createdAt: "2026-01-03T00:00:00.000Z" });
+    const two = decision("t2", "Same title", { createdAt: "2026-01-04T00:00:00.000Z" });
     seed(f);
     render(<NeedsYouAnnouncer />);
-    act(() => useConnectionStore.setState({ hydrated: true } as any)); // seeds; silent
+    act(() => { seed(f, one); });
+    const first = region().textContent;
+    expect(first).toContain("Needs you: Same title");
+    act(() => { seed(f, two); }); // t1 answered, t2 arrives and leads
+    expect(region().textContent).toContain("Needs you: Same title");
+    expect(region().textContent).not.toBe(first);
+  });
+
+  it("waits for hydration of the CURRENT binding", () => {
+    useConnectionStore.setState({ hydrated: true, hydratedBinding: "other@/elsewhere", projectRoot: "/p" } as any);
+    seed(f);
+    render(<NeedsYouAnnouncer />);
+    act(() => { seed(f, d); }); // not yet hydrated for this binding → baseline only
     expect(region()).toBeEmptyDOMElement();
-    act(() => useReplayStore.setState({ active: true } as any));
-    act(() => { seed(f, decision("d9", "Replayed decision", { createdAt: "2026-01-03T00:00:00.000Z" })); });
+    act(() => useConnectionStore.setState({ hydratedBinding: "s1@/p" } as any)); // seeds; silent
+    expect(region()).toBeEmptyDOMElement();
+    act(() => { seed(f, d, decision("d2", "Later", { createdAt: "2026-01-04T00:00:00.000Z" })); seed(f, decision("d2", "Later", { createdAt: "2026-01-04T00:00:00.000Z" })); });
+    expect(region()).toHaveTextContent("Needs you: Later");
+  });
+
+  it.each([
+    ["replay", { active: true, exiting: false }],
+    ["replay-exit recovery", { active: false, exiting: true }],
+  ])("is silent in %s, and re-seeds silently afterwards", (_name, replay) => {
+    seed(f);
+    render(<NeedsYouAnnouncer />);
+    act(() => useReplayStore.setState(replay as any));
+    act(() => { seed(f, d); });
+    expect(region()).toBeEmptyDOMElement();
+    act(() => useReplayStore.setState({ active: false, exiting: false } as any));
     expect(region()).toBeEmptyDOMElement();
   });
 

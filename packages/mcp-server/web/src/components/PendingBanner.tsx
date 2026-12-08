@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { scopedVisibleArtifacts, useArtifactStore } from "../stores/artifact";
-import { useConnectionStore } from "../stores/connection";
+import { useConnectionStore, selectHydratedForBinding } from "../stores/connection";
 import { useReplayStore } from "../stores/replay";
 import { usePreflightBlockStore } from "../stores/preflightBlocks";
 import { computePending, isPendingBannerVisible } from "../lib/pending";
@@ -97,7 +97,10 @@ function usePendingModel(visibleSelectedArtifactId: string | null | undefined) {
   // boundary and exposes its live actions).
   const canOpenGateLog = heldLead && !replayActive && !replayExiting;
   const inView = !!next?.artifactId && next.artifactId === visibleSelectedArtifactId;
-  return { total, next, copy, inView, waitingItems, highOthers, hidden, heldLead, canOpenGateLog, replayActive, replayExiting };
+  // Everything actionable right now (drafts + the held lead): the announcer's
+  // "is this new?" baseline.
+  const actionableKey = [...drafts.map((d) => d.id), ...(heldLead && next ? [next.id] : [])].join("\n");
+  return { total, next, copy, inView, waitingItems, highOthers, hidden, heldLead, canOpenGateLog, replayActive, replayExiting, actionableKey };
 }
 
 /** After an explicit open (Open it, or a waiting-list row), land focus on the
@@ -281,22 +284,30 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
     openGateLogEntry(block?.serverId ?? next.id);
   };
 
-  // A focused Gate log / high token can unmount without being pressed (a grant
-  // writes seenAt, the decision is answered elsewhere). If focus falls to
-  // <body>, hand it to the strip, or to ⋯ when the strip is gone. A pending log
-  // request means Gate log was pressed: the log takes focus itself.
+  // Focus recovery that lives ABOVE the strip's visibility. A focused strip
+  // control can unmount without being pressed (a grant writes seenAt, the
+  // decision is answered elsewhere, the last queued item goes) — and the whole
+  // strip can go with it (J2b: the one remaining draft is the card in view).
+  // If focus fell to <body>: the strip when it survives, else the visible
+  // artifact's heading, else ⋯. Row removals inside a surviving list are the
+  // disclosure's own (next → previous → toggle). A pending log request means
+  // Gate log was pressed: the log takes focus itself.
   const bannerRef = useRef<HTMLDivElement>(null);
-  const gateLogRef = useRef<HTMLButtonElement>(null);
-  const highTokenRef = useRef<HTMLButtonElement>(null);
-  const gateLogHeldFocus = !!gateLogRef.current && gateLogRef.current === document.activeElement;
-  const highTokenHeldFocus = !!highTokenRef.current && highTokenRef.current === document.activeElement;
-  useEffect(() => {
-    const removed = (gateLogHeldFocus && !gateLogRef.current) || (highTokenHeldFocus && !highTokenRef.current);
-    if (!removed) return;
-    if (usePreflightBlockStore.getState().focusRequest) return;
+  const focusWasInStrip = !!bannerRef.current && bannerRef.current.contains(document.activeElement);
+  useLayoutEffect(() => {
+    if (!focusWasInStrip) return;
     const active = document.activeElement;
-    if (active && active !== document.body) return;
-    (bannerRef.current ?? document.querySelector<HTMLElement>("[data-diagnostics-trigger]"))?.focus();
+    if (active && active !== document.body && active.isConnected) return;
+    if (usePreflightBlockStore.getState().focusRequest) return;
+    if (cancelHandoff) return; // an explicit open is landing focus on its heading
+    if (bannerRef.current) { bannerRef.current.focus(); return; }
+    const heading = document.querySelector<HTMLElement>("[data-dp-pane]:not([inert]) h2");
+    if (heading) {
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus();
+      return;
+    }
+    document.querySelector<HTMLElement>("[data-diagnostics-trigger]")?.focus();
   });
 
   if (hidden) return null;
@@ -315,7 +326,6 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
       {highOthers.length > 0 && (
         <button
           type="button"
-          ref={highTokenRef}
           data-high-decision-token
           onClick={() => selectArtifact(highOthers[0]!.artifactId!)}
           className="enabled:cursor-pointer px-2 py-0.5 text-2xs font-semibold text-accent-red bg-accent-red-dim rounded shrink-0 hover:bg-accent-red-dim/80 transition-colors"
@@ -337,7 +347,6 @@ export function PendingBanner({ visibleSelectedArtifactId }: { visibleSelectedAr
       {canOpenGateLog && (
         <button
           type="button"
-          ref={gateLogRef}
           onClick={openGateLog}
           aria-label="Open the gate log at this hold"
           title="Open the gate log at this hold. It doesn't answer the terminal."
@@ -491,35 +500,36 @@ export function WaitingDisclosure({ items, label, offline, onOpen, onDismiss, on
 }
 
 /** ONE stable, visually hidden polite live region (App mounts it while the
- *  Next-up bar is off; the bar has its own announcer). It speaks once when a NEW
- *  lead or terminal hold becomes actionable. Selection changes and disclosure
- *  toggles never touch it, replay is silent, and the lead present at load is
- *  not announced (a live region announces changes, as the header's old "Your
- *  turn" did). */
+ *  Next-up bar is off; the bar has its own announcer). It announces the SAME
+ *  lead the card shows (agent-filter scoped), once, when it becomes the lead
+ *  because it newly arrived or because the previous lead left. Selection and
+ *  filter changes, disclosure toggles and arrivals that don't lead stay silent.
+ *  Nothing is announced at load, before the current binding hydrates, or in
+ *  replay and replay recovery (the baseline re-seeds silently afterwards). */
 export function NeedsYouAnnouncer() {
-  const artifacts = useArtifactStore((s) => s.artifacts);
-  const sampleContent = useArtifactStore((s) => s.sampleContent);
-  const sampleSessionIds = useArtifactStore((s) => s.sampleSessionIds);
-  const activeSessions = useConnectionStore((s) => s.activeSessions);
-  const boundSessionId = useConnectionStore((s) => s.sessionId);
-  const hydrated = useConnectionStore((s) => s.hydrated);
+  const { next, actionableKey } = usePendingModel(null);
+  const ready = useConnectionStore(selectHydratedForBinding);
   const replayActive = useReplayStore((s) => s.active);
-  const blocks = usePreflightBlockStore((s) => s.blocks);
-  const lastSeenAt = usePreflightBlockStore((s) => s.lastSeenAt);
-  const sessionLabels = useMemo(() => sessionLabelsFrom(activeSessions), [activeSessions]);
-  const next = useMemo(() => computeAttention({
-    artifacts, sessionLabels, boundSessionId, sample: { content: sampleContent, sessionIds: sampleSessionIds },
-    system: { holds: attentionHolds(blocks, lastSeenAt) },
-  }).next, [artifacts, sessionLabels, boundSessionId, sampleContent, sampleSessionIds, blocks, lastSeenAt]);
-  const seen = useRef<Set<string> | null>(null);
+  const replayExiting = useReplayStore((s) => s.exiting);
+  const live = ready && !replayActive && !replayExiting;
+  const base = useRef<{ lead: string | null; ids: Set<string>; announced: Set<string> } | null>(null);
+  const count = useRef(0);
   const [message, setMessage] = useState("");
+  const nextId = next?.id ?? null;
+  const nextText = next ? (next.kind === "held" && next.terminal ? `Held in terminal: ${next.title}` : `Needs you: ${next.title}`) : "";
   useEffect(() => {
-    if (!hydrated) return;
-    if (seen.current === null) { seen.current = new Set(next ? [next.id] : []); return; }
-    if (!next || seen.current.has(next.id)) return;
-    seen.current.add(next.id);
-    if (replayActive) return; // replay is history, not new work
-    setMessage(next.kind === "held" && next.terminal ? `Held in terminal: ${next.title}` : `Needs you: ${next.title}`);
-  }, [next, hydrated, replayActive]);
+    const ids = new Set(actionableKey ? actionableKey.split("\n") : []);
+    if (!live) { base.current = null; return; }
+    const prev = base.current;
+    base.current = { lead: nextId, ids, announced: prev?.announced ?? new Set(nextId ? [nextId] : []) };
+    if (!prev || !nextId || nextId === prev.lead || prev.announced.has(nextId)) return;
+    const arrived = !prev.ids.has(nextId);
+    const leadLeft = prev.lead === null || !ids.has(prev.lead);
+    base.current.announced.add(nextId);
+    if (!arrived && !leadLeft) return; // a filter change, not new work
+    // Two leads with the same title must still change the region's text.
+    count.current += 1;
+    setMessage(nextText + (count.current % 2 ? "" : "\u00a0"));
+  }, [nextId, nextText, actionableKey, live]);
   return <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="needs-you-announcer">{message}</div>;
 }
