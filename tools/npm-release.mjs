@@ -190,12 +190,12 @@ export async function plan(dir, fetchImpl = fetch) {
 
 /**
  * Wait until <name>@version is on npm with the expected integrity and is latest,
- * for at most `deadlineMs` of wall-clock time (default 20 minutes), counting the
+ * for at most `deadlineMs` of monotonic time (default 20 minutes), counting the
  * registry requests as well as the pauses: each request is aborted when the
  * deadline passes. A never-published name first shows a 0.0.0-stage placeholder,
  * and the v0.1.82 server package took about 8 minutes to appear.
  */
-export async function visible(dir, name, fetchImpl = fetch, { deadlineMs = 20 * 60_000, delayMs = 10_000, now = Date.now } = {}) {
+export async function visible(dir, name, fetchImpl = fetch, { deadlineMs = 20 * 60_000, delayMs = 10_000, now = () => performance.now() } = {}) {
   const release = loadRelease(dir);
   const p = release.packages.find((x) => x.name === name) ?? fail(`unknown package ${name}`);
   const end = now() + deadlineMs;
@@ -218,6 +218,8 @@ export async function visible(dir, name, fetchImpl = fetch, { deadlineMs = 20 * 
       clearTimeout(timer);
     }
     if (last.integrity !== null && last.integrity !== p.integrity) fail(`${name}@${release.version} is on npm with a different tarball`);
+    // A response that finished after the deadline does not count, even if it matches.
+    if (now() >= end) break;
     if (last.integrity === p.integrity && last.latest === release.version) return;
     const pause = Math.min(delayMs, end - now());
     if (pause <= 0) break;
