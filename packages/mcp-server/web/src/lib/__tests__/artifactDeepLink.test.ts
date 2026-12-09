@@ -103,4 +103,44 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
       body: "Showing the session view instead.",
     });
   });
+
+  it("ignores foreign aggregate artifacts when a stale session replay is active", () => {
+    expect(
+      resolveArtifactDeepLink({
+        requestedSessionId: "sess_stale",
+        requestedArtifactId: "art_foreign",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: true,
+        replaySessionId: "sess_stale",
+        replayFailed: false,
+        artifacts: [{ id: "art_foreign", sessionId: "sess_live", status: "draft" }],
+      }),
+    ).toEqual({
+      action: "fallback",
+      reason: "not_found",
+      title: "Artifact not found in this session",
+      body: "Showing the session view instead.",
+    });
+  });
+
+  it("ignores foreign aggregate artifacts on bare ?artifact= when bound to a session", () => {
+    expect(
+      resolveArtifactDeepLink({
+        requestedSessionId: null,
+        requestedArtifactId: "art_foreign",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: false,
+        replaySessionId: null,
+        replayFailed: false,
+        artifacts: [{ id: "art_foreign", sessionId: "sess_other", status: "draft" }],
+      }),
+    ).toEqual({
+      action: "fallback",
+      reason: "not_found",
+      title: "Artifact not found in this session",
+      body: "Showing the session view instead.",
+    });
+  });
 });

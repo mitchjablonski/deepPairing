@@ -449,6 +449,7 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
         expect(connected).toBe(false);
       }
 
+      const expectedCompanion = `http://localhost:42000/?session=${encodeURIComponent(f.sessionId)}`;
       const pageOp = randomUUID().toUpperCase();
       const firstPage = await standalonePresent(
         f.root,
@@ -459,6 +460,8 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
         sessionId: f.sessionId,
         requestId: pageOp.toLowerCase(),
         artifactId: expect.stringMatching(/^art_/),
+        companionUrl: expectedCompanion,
+        artifactUrl: `${expectedCompanion}&artifact=${(firstPage as { artifactId: string }).artifactId}`,
       });
       const replayPage = await standalonePresent(
         f.root,
@@ -468,6 +471,8 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
       expect(replayPage).toMatchObject({
         requestId: pageOp.toLowerCase(),
         artifactId: (firstPage as { artifactId: string }).artifactId,
+        companionUrl: expectedCompanion,
+        artifactUrl: (firstPage as { artifactUrl: string }).artifactUrl,
         replayed: true,
       });
 
@@ -489,6 +494,10 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
         ["options", "--session-id", f.sessionId, "--request-id", optOp, "--file", optPath],
         f.depsFor(daemon),
       );
+      expect(firstOpt).toMatchObject({
+        companionUrl: expectedCompanion,
+        artifactUrl: `${expectedCompanion}&artifact=${(firstOpt as { artifactId: string }).artifactId}`,
+      });
       const replayOpt = await standalonePresent(
         f.root,
         ["options", "--session-id", f.sessionId, "--request-id", optOp, "--file", optPath],
@@ -498,6 +507,8 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
         requestId: optOp,
         artifactId: (firstOpt as { artifactId: string }).artifactId,
         decisionId: (firstOpt as { decisionId: string }).decisionId,
+        companionUrl: expectedCompanion,
+        artifactUrl: (firstOpt as { artifactUrl: string }).artifactUrl,
         replayed: true,
       });
 
@@ -569,6 +580,7 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
       expect(pageIdMatch?.[1]).toBeDefined();
       expect(pageErrMsg).toContain("socket reset by peer");
 
+      const expectedCompanion = `http://localhost:42000/?session=${encodeURIComponent(f.sessionId)}`;
       const pageRecovered = await standalonePresent(
         f.root,
         ["page", "--session-id", f.sessionId, "--request-id", pageIdMatch![1]!, "--file", htmlPath],
@@ -578,6 +590,8 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
         requestId: pageIdMatch![1]!,
         replayed: true,
         artifactId: expect.stringMatching(/^art_/),
+        companionUrl: expectedCompanion,
+        artifactUrl: `${expectedCompanion}&artifact=${(pageRecovered as { artifactId: string }).artifactId}`,
       });
 
       let optErrMsg = "";
@@ -604,6 +618,8 @@ describe("standalone present --request-id & inferred --title (#819 sts-ex75)", (
         replayed: true,
         artifactId: expect.stringMatching(/^art_/),
         decisionId: expect.stringMatching(/^dec_/),
+        companionUrl: expectedCompanion,
+        artifactUrl: `${expectedCompanion}&artifact=${(optRecovered as { artifactId: string }).artifactId}`,
       });
 
       const store = daemon.sessions.get(f.sessionId)!;

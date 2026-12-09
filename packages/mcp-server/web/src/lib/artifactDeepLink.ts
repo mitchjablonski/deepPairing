@@ -91,10 +91,12 @@ export function resolveArtifactDeepLink(input: ResolveArtifactDeepLinkInput): Ar
     return { action: "wait" };
   }
 
+  const effectiveSessionId =
+    requestedSessionId ?? (replayActive ? replaySessionId : currentSessionId);
   const target = artifacts.find(
     (artifact) =>
       artifact.id === requestedArtifactId &&
-      (requestedSessionId === null || artifact.sessionId === requestedSessionId),
+      (effectiveSessionId === null || artifact.sessionId === effectiveSessionId),
   );
 
   if (!target) {

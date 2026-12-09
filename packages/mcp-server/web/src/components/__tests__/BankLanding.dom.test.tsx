@@ -12,7 +12,10 @@ import App from "../../App";
 import { useContextBankStore } from "../../stores/contextBank";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
-import { enterSessionReplay } from "../../lib/session-replay";
+import { enterSessionReplay, openSessionReplay } from "../../lib/session-replay";
+import { useReplayStore } from "../../stores/replay";
+import { useToastStore } from "../../stores/toast";
+import type { Artifact } from "@deeppairing/shared";
 import type { BankProject, BankSession, ContextBank } from "../../lib/bank";
 import { resetLedgerStoreForTests } from "../../stores/ledger";
 
@@ -20,6 +23,7 @@ import { resetLedgerStoreForTests } from "../../stores/ledger";
 // (a fake, not a mock of the whole fetch layer).
 vi.mock("../../lib/session-replay", () => ({
   enterSessionReplay: vi.fn().mockResolvedValue(true),
+  openSessionReplay: vi.fn().mockResolvedValue({ status: "opened" }),
 }));
 
 const CURRENT = "/p/alpha";
@@ -82,15 +86,44 @@ beforeEach(() => {
   resetLedgerStoreForTests();
   vi.spyOn(console, "error");
   vi.mocked(enterSessionReplay).mockClear();
+  vi.mocked(openSessionReplay).mockClear();
   useContextBankStore.getState().reset();
   useArtifactStore.getState().reset();
-  useConnectionStore.setState({ connected: true, hydrated: true, projectRoot: CURRENT, activeSessions: [] } as never);
+  useToastStore.getState().dismissAll();
+  useReplayStore.setState({
+    active: false,
+    exiting: false,
+    sessionId: null,
+    events: [],
+    cursor: "",
+    playing: false,
+    annotations: [],
+    decisions: [],
+  } as never);
+  useConnectionStore.setState({
+    connected: true,
+    hydrated: true,
+    sessionId: null,
+    projectRoot: CURRENT,
+    activeSessions: [],
+  } as never);
   window.history.replaceState({}, "", "/");
 });
 afterEach(() => {
   expect(console.error).not.toHaveBeenCalled();
   vi.restoreAllMocks();
   resetLedgerStoreForTests();
+  useToastStore.getState().dismissAll();
+  useReplayStore.setState({
+    active: false,
+    exiting: false,
+    sessionId: null,
+    events: [],
+    cursor: "",
+    playing: false,
+    annotations: [],
+    decisions: [],
+  } as never);
   vi.unstubAllGlobals();
   window.history.replaceState({}, "", "/");
 });
@@ -184,5 +217,124 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     render(<App />);
     await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
     expect(enterSessionReplay).not.toHaveBeenCalled();
+  });
+});
+
+function makeArtifact(id: string, sessionId: string, status: Artifact["status"] = "draft"): Artifact {
+  return {
+    id,
+    sessionId,
+    type: "page",
+    version: 1,
+    title: id,
+    status,
+    statusHistory: [],
+    content: { html: "<p>hi</p>", title: id },
+    createdAt: "2026-08-01T00:00:00.000Z",
+    updatedAt: "2026-08-01T00:00:00.000Z",
+  } as Artifact;
+}
+
+describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
+  it("falls back with toast when a stale session is paired with a foreign artifact and replay fails", async () => {
+    window.history.replaceState({}, "", "/?session=s_stale&artifact=art_foreign");
+    stubDaemon(oneProject, [{ sessionId: "s_live" }]);
+    useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+    useArtifactStore.setState({
+      artifacts: [makeArtifact("art_foreign", "s_live")],
+      selectedArtifactId: "art_other",
+    } as never);
+    vi.mocked(enterSessionReplay).mockResolvedValueOnce(false);
+
+    render(<App />);
+
+    await waitFor(() => expect(enterSessionReplay).toHaveBeenCalledWith("s_stale"));
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "info",
+            title: "Artifact not found in this session",
+            body: "Showing the session view instead.",
+          }),
+        ]),
+      ),
+    );
+    expect(useArtifactStore.getState().selectedArtifactId).not.toBe("art_foreign");
+  });
+
+  it("ignores foreign artifacts when stale-session replay succeeds and falls back with toast", async () => {
+    window.history.replaceState({}, "", "/?session=s_stale&artifact=art_foreign");
+    stubDaemon(oneProject, [{ sessionId: "s_live" }]);
+    useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+    vi.mocked(enterSessionReplay).mockImplementationOnce(async (sid) => {
+      useReplayStore.setState({ active: true, sessionId: sid } as never);
+      useArtifactStore.setState({
+        artifacts: [makeArtifact("art_foreign", "s_other"), makeArtifact("art_stale", "s_stale")],
+        selectedArtifactId: "art_stale",
+      } as never);
+      return true;
+    });
+
+    render(<App />);
+
+    await waitFor(() => expect(enterSessionReplay).toHaveBeenCalledWith("s_stale"));
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "info",
+            title: "Artifact not found in this session",
+            body: "Showing the session view instead.",
+          }),
+        ]),
+      ),
+    );
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_stale");
+  });
+
+  it("rejects foreign aggregate artifacts on a hydrated live session", async () => {
+    window.history.replaceState({}, "", "/?session=s_live&artifact=art_foreign");
+    stubDaemon(oneProject, [{ sessionId: "s_live" }]);
+    useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+    useArtifactStore.setState({
+      artifacts: [makeArtifact("art_live", "s_live"), makeArtifact("art_foreign", "s_other")],
+      selectedArtifactId: "art_live",
+    } as never);
+
+    render(<App />);
+
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "info",
+            title: "Artifact not found in this session",
+            body: "Showing the session view instead.",
+          }),
+        ]),
+      ),
+    );
+    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live");
+  });
+
+  it("preserves explicit ?history= behavior without starting live bootstrap or bank checks", async () => {
+    window.history.replaceState({}, "", "/?history=s_ended&artifact=art_1");
+    stubDaemon(twoProjects, [{ sessionId: "s_live" }]);
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Review history" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(openSessionReplay).toHaveBeenCalledWith(
+        "s_ended",
+        undefined,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
+    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 });
