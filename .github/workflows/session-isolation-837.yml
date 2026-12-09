@@ -1,0 +1,44 @@
+name: Session isolation diagnostic (#837)
+
+on:
+  push:
+    branches: [codex/837-session-diagnostic]
+
+permissions:
+  contents: read
+
+jobs:
+  session-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Verify hosted runtime and control environment
+        run: |
+          git rev-parse HEAD
+          git rev-parse HEAD^
+          uname -srm
+          node --version
+          pnpm --version
+          test "$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager.split("@")[1]')"
+          if [[ -v CLAUDE_CODE_SESSION_ID ]]; then
+            echo "Hosted job environment has CLAUDE_CODE_SESSION_ID set (value withheld)."
+          else
+            echo "Hosted job environment has no CLAUDE_CODE_SESSION_ID."
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: pnpm --filter @deeppairing/mcp-server exec playwright install --with-deps chromium
+      - name: Exercise same-root session isolation
+        timeout-minutes: 3
+        run: pnpm --filter @deeppairing/mcp-server exec playwright test session-isolation-837.e2e.ts --retries=0
