@@ -546,18 +546,17 @@ function LiveApp() {
   // the user directly on the demo session).
   useEffect(() => {
     const init = async () => {
-      const mountTransition = captureSessionTransition(null);
       // #760 — the VS Code webview has no injected project hash; learn it
       // before the first gated read (no-op on daemon-served pages).
       const seeding = seedWebviewProjectHash();
       if (seeding) await seeding;
-      if (!isCurrentSessionTransition(mountTransition)) return;
+      if (useReplayStore.getState().active) return;
       refreshSessions();
       const requested = initialDeepLink.sessionId;
       try {
         const res = await apiGet(`${apiBase()}/api/active-sessions`);
         const data = await res.json();
-        if (!isCurrentSessionTransition(mountTransition)) return;
+        if (useReplayStore.getState().active) return;
         const sessions = data.sessions ?? [];
         if (requested && sessions.some((s: any) => s.sessionId === requested)) {
           connect(requested);
@@ -593,7 +592,7 @@ function LiveApp() {
           }
         }
       } catch {
-        if (isCurrentSessionTransition(mountTransition)) connect();
+        if (!useReplayStore.getState().active) connect();
       }
     };
     init();
