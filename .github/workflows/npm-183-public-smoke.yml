@@ -1,0 +1,58 @@
+name: "v0.1.83 public npm smoke"
+on:
+  push:
+    branches: [codex/819-hosted-benchmark]
+    paths: [.github/workflows/npm-183-public-smoke.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  registry-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release-v0.1.83
+          github-token: ${{ github.token }}
+          run-id: 47990435072
+          path: ${{ runner.temp }}/published-release
+      - name: Verify public registry versions and cold npm commands
+        shell: bash
+        run: |
+          manifest="$RUNNER_TEMP/published-release"
+          grep -Fx 'tag=v0.1.83' "$manifest/SOURCE"
+          grep -Fx 'sha=328c1e2d247758e279220b79fa02d55cfb779ade' "$manifest/SOURCE"
+          grep -Fx 'dispatch=328c1e2d247758e279220b79fa02d55cfb779ade' "$manifest/SOURCE"
+          grep -Fx 'run=47990435072' "$manifest/SOURCE"
+          node tools/npm-release.mjs digests "$manifest"
+          node tools/npm-release.mjs final "$manifest"
+          root="$(mktemp -d "$RUNNER_TEMP/dp-npm-smoke.XXXXXX")"
+          fresh_npx() (
+            local case_dir="$root/$1"
+            shift
+            mkdir -p "$case_dir/home" "$case_dir/cache" "$case_dir/tmp"
+            cd "$case_dir"
+            export HOME="$case_dir/home" TMPDIR="$case_dir/tmp"
+            export npm_config_cache="$case_dir/cache"
+            export npm_config_userconfig="$case_dir/home/.npmrc"
+            export npm_config_registry=https://registry.npmjs.org
+            unset NODE_AUTH_TOKEN NPM_TOKEN
+            timeout 180s npx -y "$@"
+          )
+          fresh_npx wrapper deeppairing@0.1.83 guide > "$root/wrapper.txt"
+          fresh_npx scoped -p @deeppairing/mcp-server@0.1.83 deeppairing guide > "$root/scoped.txt"
+          cmp "$root/wrapper.txt" "$root/scoped.txt"
+          grep -F 'QUICK START (self-contained first page review; no --help or pre-read needed)' "$root/wrapper.txt"
+          grep -F 'deeppairing present page --file' "$root/wrapper.txt" > /dev/null
+          sha256sum "$root/wrapper.txt"
+          printf '%s\n' 'All three registry versions match the release artifact. Both pinned commands succeeded from separate empty caches and returned identical one-command guide output.' >> "$GITHUB_STEP_SUMMARY"
