@@ -5,7 +5,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { ExportMenu, filenameFromDisposition } from "../ExportMenu";
+import { ExportMenu, filenameFromDisposition, setExportRendererForTests } from "../ExportMenu";
+import { useArtifactStore } from "../../stores/artifact";
+import { diagramSnapshotKey } from "@deeppairing/shared";
 
 const fetchMock = vi.fn();
 
@@ -145,5 +147,53 @@ describe("ExportMenu — share as page", () => {
     fireEvent.click(screen.getByText("Full Report"));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("# md"));
     expect(String(fetchMock.mock.calls[0]![0])).toContain("/api/export?format=full");
+  });
+});
+
+describe("ExportMenu — share as page carries diagram snapshots (#836)", () => {
+  const SOURCE = "flowchart TD\n  A --> B";
+  beforeEach(() => {
+    useArtifactStore.getState().reset();
+    useArtifactStore.setState({
+      artifacts: [{ id: "a1", type: "plan", title: "P", content: { steps: [], visuals: [{ id: "v1", kind: "diagram", source: SOURCE }] } }] as any,
+    });
+  });
+
+  it("POSTs the rendered SVGs keyed by artifact + visual + source", async () => {
+    const seen: string[] = [];
+    setExportRendererForTests((id, source, theme) => {
+      seen.push(theme);
+      return Promise.resolve(`<svg id="${id}"><text>${source.length}</text></svg>`);
+    });
+    openMenu();
+    fireEvent.click(screen.getByText("Share as page (.html)"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toContain("/api/export.html?includeCode=1");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(init.body);
+    expect(body.includeCode).toBe(true);
+    expect(Object.keys(body.renderedDiagrams)).toEqual([diagramSnapshotKey("a1", "v1", SOURCE)]);
+    expect(seen).toEqual(["light"]);
+  });
+
+  it("sends no snapshots when code is excluded", async () => {
+    const seen: string[] = [];
+    setExportRendererForTests((id) => { seen.push(id); return Promise.resolve("<svg></svg>"); });
+    openMenu();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByText("Share as page (.html)"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ includeCode: false, renderedDiagrams: {} });
+    expect(seen).toEqual([]);
+  });
+
+  it("still downloads, without snapshots, when the renderer fails", async () => {
+    setExportRendererForTests(() => Promise.reject(new Error("renderer unavailable")));
+    openMenu();
+    fireEvent.click(screen.getByText("Share as page (.html)"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ includeCode: true, renderedDiagrams: {} });
+    await waitFor(() => expect((URL as any).createObjectURL).toHaveBeenCalled());
   });
 });

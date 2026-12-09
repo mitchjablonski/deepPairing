@@ -59,6 +59,14 @@ import {
   coercePageContent,
 } from "@deeppairing/shared";
 import { isNeverApprovedStatus, isNotShippedStatus } from "@deeppairing/shared";
+import {
+  DIAGRAM_SNAPSHOT_MAX_COUNT,
+  DIAGRAM_SNAPSHOT_MAX_KEY_CHARS,
+  DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
+  DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS,
+  diagramSnapshotKey,
+} from "@deeppairing/shared";
+import { sanitizeSnapshotSvg } from "./svg-sanitize.js";
 import { DEFAULT_SCAN_DEPTH } from "../secret-scan.js";
 import { buildTimeline, type TimelineEvent } from "../replay/timeline.js";
 import type { DecisionRecord, PlanReviewRecord } from "../store/store-interface.js";
@@ -151,6 +159,16 @@ export interface HtmlExportOptions {
    *  place a secret appears), distinct from the deduped `secretLabels` list.
    *  Defaults to `secretLabels.length` when absent. */
   secretCount?: number;
+  /**
+   * #836 — SVG snapshots of the session's diagrams, rendered by the companion
+   * at export time and keyed by `diagramSnapshotKey(artifactId, visualId,
+   * source)`. UNTRUSTED: each is size-capped here and run through the strict
+   * allowlist sanitizer (svg-sanitize.ts) before it is inlined; a missing,
+   * oversized, mismatched or refused snapshot leaves that diagram's source note
+   * exactly as before. Ignored entirely when `includeCode` is false (the
+   * picture carries the same labels the redacted source would).
+   */
+  renderedDiagrams?: Record<string, string>;
 }
 
 // --- Size sanity ------------------------------------------------------------
@@ -902,6 +920,36 @@ function diffBlock(file: ChangesetFile, includeCode: boolean, projectRoot?: stri
 }
 
 // --- Visuals ----------------------------------------------------------------
+
+/** #836 — keep the snapshots that fit the caps (per SVG, total, count), in the
+ *  order given. Not yet sanitized: that happens only for a snapshot whose key
+ *  matches a diagram on this page (diagramSnapshotFor). */
+function acceptDiagramSnapshots(raw: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  let total = 0;
+  for (const [key, svg] of Object.entries(raw as Record<string, unknown>)) {
+    if (out.size >= DIAGRAM_SNAPSHOT_MAX_COUNT) break;
+    if (typeof svg !== "string" || !svg) continue;
+    if (key.length > DIAGRAM_SNAPSHOT_MAX_KEY_CHARS) continue;
+    if (svg.length > DIAGRAM_SNAPSHOT_MAX_SVG_CHARS) continue; // that diagram keeps its note
+    if (total + svg.length > DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS) continue;
+    total += svg.length;
+    out.set(key, svg);
+  }
+  return out;
+}
+
+/** #836 — the sanitized snapshot for one diagram, or null (keep the note). */
+function diagramSnapshotFor(ctx: RenderCtx, artifactId: string | undefined, visualId: string | undefined, source: string): string | null {
+  if (!artifactId || !visualId || ctx.diagramSnapshots.size === 0) return null;
+  const raw = ctx.diagramSnapshots.get(diagramSnapshotKey(artifactId, visualId, source));
+  if (!raw) return null;
+  return sanitizeSnapshotSvg(raw, {
+    idPrefix: `dps${++ctx.snapshotSeq.n}-`,
+    maxInputChars: DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
+  });
+}
 //
 // R3 (the round-13 rider) — format-html rendered NO visuals for ANY type. A
 // pair spends a session drawing a diagram, comments on regions of it, decides
@@ -932,13 +980,31 @@ function diffBlock(file: ChangesetFile, includeCode: boolean, projectRoot?: stri
 // carry and hiding it behind a click serves no one). The page keeps its promise:
 // zero requests, no scripts, CSP default-src 'none' intact, XSS-safe — escText
 // escapes the source so a hostile diagram is inert text, never markup.
-function visualsBlock(visuals: unknown, ctx: RenderCtx): string {
+//
+// #836 — THE PICTURE, WHEN THE COMPANION CAN SUPPLY IT. The server still can't
+// draw Mermaid, but when the export starts from the companion's Export menu the
+// browser can: it renders every diagram in the isolated renderer frame (with
+// `htmlLabels: false`, so labels are SVG <text>, not foreignObject HTML) and
+// sends the SVGs with the request (POST /api/export.html, `renderedDiagrams`),
+// keyed by diagramSnapshotKey(artifactId, visualId, source). The key carries a
+// fingerprint of the exact source, so a snapshot of an older revision never
+// lands above newer source, and a snapshot under any key this page doesn't
+// derive from its own session is ignored. The markup is untrusted: it is
+// size-capped (acceptDiagramSnapshots) and rebuilt through the strict allowlist
+// sanitizer in svg-sanitize.ts (no script/foreignObject/handlers/external
+// refs, ids namespaced, CSS scoped to the snapshot), and anything refused falls
+// back to the source note below, unchanged. With a snapshot the picture sits
+// above the SAME labelled source collapsible (closed, since the picture now
+// carries the meaning). Without one (the agent's export_session, the CLI, a
+// browser that couldn't render it) the page is byte-identical to before. The
+// page's promises all hold: zero requests, no scripts, the CSP untouched.
+function visualsBlock(visuals: unknown, ctx: RenderCtx, artifactId?: string): string {
   if (!Array.isArray(visuals) || visuals.length === 0) return "";
   const parts: string[] = [];
   for (const raw of visuals) {
     if (!raw || typeof raw !== "object") continue;
     const v = raw as {
-      kind?: string; title?: string; caption?: string; source?: string;
+      id?: string; kind?: string; title?: string; caption?: string; source?: string;
       files?: Array<{ path?: string; change?: string; note?: string }>;
       code?: string; filePath?: string; language?: string; lineStart?: number;
       annotations?: Array<{ line?: number; note?: string }>;
@@ -958,7 +1024,15 @@ function visualsBlock(visuals: unknown, ctx: RenderCtx): string {
         // code isn't shown here"). Keep the diagram PRESENT and named — its
         // title/caption already render above — but drop the source, mirroring
         // the annotated_code branch's redaction note.
-        body = src
+        const snapshot = src && ctx.includeCode ? diagramSnapshotFor(ctx, artifactId, v.id, src) : null;
+        body = snapshot
+          ? `<div class="visual-snapshot" role="img" aria-label="${esc(v.title || "Diagram")}">${snapshot}</div>` +
+            `<p class="visual-note">A diagram, rendered in deepPairing. The picture is a snapshot ` +
+            `of how it was drawn when this page was exported; the Mermaid source it was rendered ` +
+            `from is below.</p>` +
+            `<details class="visual-source"><summary>Diagram source (Mermaid)</summary>` +
+            `<pre class="code" data-language="mermaid"><code>${escText(src)}</code></pre></details>`
+          : src
           ? ctx.includeCode
             ? `<p class="visual-note">A diagram, rendered in deepPairing. This page is fully ` +
               `self-contained — it runs no scripts and makes no network requests — so the picture ` +
@@ -1138,6 +1212,11 @@ interface RenderCtx {
   projectRoot?: string;
   /** artifactId → comments, minus any already rendered under a diff file. */
   commentsByArtifact: Map<string, Comment[]>;
+  /** #836 — browser-rendered diagram snapshots (untrusted, size-capped but NOT
+   *  yet sanitized), keyed by diagramSnapshotKey. See visualsBlock. */
+  diagramSnapshots: Map<string, string>;
+  /** Monotonic counter for per-snapshot id namespaces. */
+  snapshotSeq: { n: number };
 }
 
 function researchBody(a: Artifact, ctx: RenderCtx): string {
@@ -1145,7 +1224,7 @@ function researchBody(a: Artifact, ctx: RenderCtx): string {
   const parts: string[] = [];
   if (content.summary) parts.push(renderMarkdown(content.summary, 4, ctx.includeCode));
   // R4 P-B (#284) — the visuals the research was framed by (see visualsBlock).
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   for (const f of content.findings ?? []) {
     // significance (note-worthiness) and severity (risk) are DIFFERENT axes
     // that often carry the same word — name each so two "HIGH" chips beside
@@ -1196,7 +1275,7 @@ function specBody(a: Artifact, ctx: RenderCtx): string {
     parts.push(`</ul>`);
   }
   // R3 — the visuals the spec was framed by (see visualsBlock).
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   if (content.design) parts.push(`<h4>Design</h4>${renderMarkdown(content.design, 5, ctx.includeCode)}`);
   if (content.tasks?.length) {
     parts.push(`<h4>Tasks</h4><ul>${content.tasks.map((t) => `<li>${renderInline(t.description)}</li>`).join("")}</ul>`);
@@ -1214,7 +1293,7 @@ function planBody(a: Artifact, ctx: RenderCtx): string {
     parts.push(`<p class="kv"><span class="k">Estimated size</span> ${escText(content.estimatedChanges)}</p>`);
   }
   // R3 — the visuals the plan was framed by, before the step list they explain.
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   parts.push(`<ol class="steps">`);
   for (const step of content.steps ?? []) {
     const files = Array.isArray(step.files)
@@ -1272,7 +1351,7 @@ function decisionBody(a: Artifact, ctx: RenderCtx): string {
       `<div class="option-head"><h4>${escText(o.title ?? o.id)}</h4>${badge}${rec}</div>` +
       `<div class="chips"><span class="chip">effort: ${esc(o.effort ?? "?")}</span><span class="chip">risk: ${esc(o.risk ?? "?")}</span></div>` +
       (o.description ? `<p>${renderInline(o.description)}</p>` : "") + concept +
-      visualsBlock((o as { visuals?: unknown }).visuals, ctx) +
+      visualsBlock((o as { visuals?: unknown }).visuals, ctx, a.id) +
       (pros ? `<p class="k">Pros</p><ul class="pros">${pros}</ul>` : "") +
       (cons ? `<p class="k">Cons</p><ul class="cons">${cons}</ul>` : "") +
       `</div>`,
@@ -1346,7 +1425,7 @@ function changesetBody(a: Artifact, ctx: RenderCtx, ownComments: Comment[]): str
   }
   // R4 P-B (#284) — a changeset-level visual ("the shape of what this PR
   // touches"), before the per-file diffs it frames.
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   for (const file of content.files ?? []) {
     const disposition = content.reviewState?.[file.path];
     const reason = content.reviewReasons?.[file.path];
@@ -1373,7 +1452,7 @@ function debriefBody(a: Artifact, ctx: RenderCtx): string {
   const parts: string[] = [];
   if (content.summary) parts.push(renderMarkdown(content.summary, 4, ctx.includeCode));
   // R4 P-B (#284) — visuals framing the debrief ("the shape of what we built").
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   for (const s of content.sections ?? []) {
     parts.push(
       `<div class="walk-section"><h4>${escText(s.title)}</h4>` +
@@ -1425,7 +1504,7 @@ function explainerBody(a: Artifact, ctx: RenderCtx): string {
   }
   // R4 P-B (#284) — the walk-through's visuals (the round-13 headline: these were
   // silently stripped before R4). Present on the shared page, named + collapsible.
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   (content.sections ?? []).forEach((s, i) => {
     parts.push(
       `<div class="walk-section"><h4>${i + 1}. ${escText(s.heading ?? "")}</h4>` +
@@ -2001,6 +2080,8 @@ code { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, mo
 .visual-head { margin: 0 0 .25rem; font-size: .92rem; font-weight: 600; }
 .visual-kind { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em;
   color: var(--muted); font-weight: 600; margin-right: .35rem; }
+.visual-snapshot { background: #fff; border-radius: 6px; padding: .5rem; margin: .4rem 0; overflow-x: auto; }
+.visual-snapshot svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .visual-caption, .visual-note { font-size: .85rem; color: var(--muted); }
 .visual-files, .visual-annotations { font-size: .88rem; padding-left: 1.1rem; margin: .3rem 0; }
 .quote-deep { color: var(--muted); }
@@ -2120,7 +2201,11 @@ function renderSessionPage(state: HtmlSessionState, options: HtmlExportOptions):
     }
   }
 
-  const ctx: RenderCtx = { state, includeCode, projectRoot, commentsByArtifact };
+  const ctx: RenderCtx = {
+    state, includeCode, projectRoot, commentsByArtifact,
+    diagramSnapshots: includeCode ? acceptDiagramSnapshots(options.renderedDiagrams) : new Map(),
+    snapshotSeq: { n: 0 },
+  };
 
   const events = buildTimeline({
     artifacts: state.artifacts,

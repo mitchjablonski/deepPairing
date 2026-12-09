@@ -1,4 +1,15 @@
 export {
+  DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
+  DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS,
+  DIAGRAM_SNAPSHOT_MAX_COUNT,
+  DIAGRAM_SNAPSHOT_MAX_KEY_CHARS,
+  diagramSourceFingerprint,
+  diagramSnapshotKey,
+  ExportHtmlBodySchema,
+  type ExportHtmlBody,
+} from "./schemas/diagram-snapshot.js";
+
+export {
   SessionStatusSchema,
   SessionSchema,
   CreateSessionRequestSchema,

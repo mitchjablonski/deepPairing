@@ -1,5 +1,30 @@
 import { useState } from "react";
 import { apiGet, apiBase } from "../lib/api";
+import { useArtifactStore } from "../stores/artifact";
+import { collectExportDiagrams, renderExportSnapshots } from "../lib/exportDiagramSnapshots";
+import { sharedMermaidFrameRenderer } from "../lib/mermaidFrameRenderer";
+import type { MermaidRenderer } from "../lib/pageMermaid";
+import { repairMermaidSource } from "./MermaidDiagram";
+
+/** #836 — test seam: the renderer used for export snapshots. Production
+ *  leaves it null and uses the shared isolated frame renderer. */
+let exportRendererForTests: MermaidRenderer | null = null;
+export function setExportRendererForTests(renderer: MermaidRenderer | null): void {
+  exportRendererForTests = renderer;
+}
+
+/** #836 — render the session's diagrams for the page. Best-effort: any
+ *  failure just means fewer pictures (those diagrams keep the source note). */
+async function exportSnapshots(): Promise<Record<string, string>> {
+  try {
+    const diagrams = collectExportDiagrams(useArtifactStore.getState().artifacts);
+    if (diagrams.length === 0) return {};
+    const renderer = exportRendererForTests ?? sharedMermaidFrameRenderer().render;
+    return await renderExportSnapshots(diagrams, { renderer, repair: repairMermaidSource });
+  } catch {
+    return {};
+  }
+}
 
 
 /**
@@ -51,6 +76,8 @@ export function ExportMenu() {
   // Q5 — code is INCLUDED by default (the diffs are the point of a shared
   // page); the checkbox is the opt-out for a repo whose code shouldn't leave.
   const [includeCode, setIncludeCode] = useState(true);
+  // #836 — true while the diagrams are being drawn for the page.
+  const [preparing, setPreparing] = useState(false);
 
   const handleExport = async (format: string) => {
     setError(null);
@@ -77,7 +104,15 @@ export function ExportMenu() {
     setWarning(null);
     const url = `${apiBase()}/api/export.html?includeCode=${includeCode ? "1" : "0"}`;
     try {
-      const res = await apiGet(url);
+      // #836 — send the pictures this browser can draw. Not when code is
+      // redacted: a diagram's labels are its source, and the server would drop
+      // them anyway.
+      setPreparing(true);
+      const renderedDiagrams = includeCode ? await exportSnapshots() : {};
+      const res = await apiGet(url, {
+        method: "POST",
+        body: JSON.stringify({ includeCode, renderedDiagrams }),
+      });
       if (!res.ok) throw new Error(String(res.status));
       const blob = await res.blob();
       const objectUrl = URL.createObjectURL(blob);
@@ -104,6 +139,7 @@ export function ExportMenu() {
       setError("Couldn't build the page — is the daemon still running?");
       setTimeout(() => setError(null), 4000);
     }
+    setPreparing(false);
     setOpen(false);
   };
 
@@ -117,7 +153,7 @@ export function ExportMenu() {
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
           <path d="M6 1v7M3 5l3 3 3-3M2 10h8" />
         </svg>
-        {copied ? (copied === "html" ? "Downloaded!" : "Copied!") : "Export"}
+        {preparing ? "Preparing…" : copied ? (copied === "html" ? "Downloaded!" : "Copied!") : "Export"}
       </button>
 
       {error && (
@@ -153,6 +189,7 @@ export function ExportMenu() {
           <div className="absolute right-0 top-full mt-1 z-50 w-64 bg-surface-elevated border border-border-default rounded-lg shadow-xl overflow-hidden">
             <button
               onClick={handleShareAsPage}
+              disabled={preparing}
               className="w-full text-left px-3 py-2 hover:bg-surface-hover transition-colors border-b border-border-default"
             >
               <div className="text-xs font-medium text-text-primary">Share as page (.html)</div>

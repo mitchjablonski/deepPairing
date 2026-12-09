@@ -54,6 +54,7 @@ import { corsAllowedOrigin } from "./origin-policy.js";
 import { createReviewRoutes } from "./review-routes.js";
 import { withDecisionResolveLock } from "../store/decision-resolve-guard.js";
 import { getSessionId, NO_SESSION_RESPONSE, readJsonValue } from "./route-helpers.js";
+import { EXPORT_SNAPSHOT_MAX_BODY_BYTES, isExportSnapshotRoute } from "./guards.js";
 import { isStandaloneSessionForProject } from "../standalone-session-id.js";
 import { StandaloneCloseoutError, type StandaloneCloseout } from "../daemon/standalone-closeout.js";
 import { CommentBodySchema,
@@ -62,6 +63,7 @@ import { CommentBodySchema,
   FeatureOverrideBodySchema,
   PreferenceBodySchema,
   RenderFailureBodySchema,
+  ExportHtmlBodySchema,
   PAGE_RENDER_ISSUES_VISUAL_ID,
   CreateRequestBodySchema,
   DecisionCloseOutBodySchema,
@@ -296,11 +298,13 @@ export function createHttpRoutes(
       return next();
     }
     const lenHeader = c.req.header("content-length");
+    // #836 — the export snapshot POST has its own (larger, memory-only) cap.
+    const cap = isExportSnapshotRoute(c.req.method, c.req.path) ? EXPORT_SNAPSHOT_MAX_BODY_BYTES : MAX_BODY_BYTES;
     if (lenHeader) {
       const len = parseInt(lenHeader, 10);
-      if (Number.isFinite(len) && len > MAX_BODY_BYTES) {
+      if (Number.isFinite(len) && len > cap) {
         return c.json(
-          { error: `Request body exceeds ${MAX_BODY_BYTES}-byte cap.`, code: ERROR_CODES.body_too_large },
+          { error: `Request body exceeds ${cap}-byte cap.`, code: ERROR_CODES.body_too_large },
           413,
         );
       }
@@ -1756,11 +1760,23 @@ export function createHttpRoutes(
   // No `narrative` here — the composed story comes from the AGENT via the
   // export_session tool (/deeppairing:share). A UI download renders the
   // auto-generated summary, honestly labelled as such.
-  app.get("/api/export.html", async (c) => {
+  //
+  // #836 — POST is the same export plus the companion's diagram snapshots
+  // (`renderedDiagrams`, see ExportHtmlBodySchema): the browser renders each
+  // Mermaid diagram and sends the SVGs, and the page inlines them after the
+  // strict sanitizer in export/svg-sanitize.ts. GET stays for any caller without
+  // snapshots and produces exactly the pre-#836 page. The POST body gets its own
+  // raised ceiling (EXPORT_SNAPSHOT_MAX_BODY_BYTES in guards.ts): nothing it
+  // carries is persisted, so the disk-flood reason for the 64 KiB cap doesn't
+  // apply, and it is bearer-gated like every mutation route.
+  const exportHtml = async (
+    c: Context,
+    body: { includeCode?: boolean; renderedDiagrams?: Record<string, string> } = {},
+  ) => {
     const store = getStore(getSessionId(c));
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
     const includeCodeParam = c.req.query("includeCode");
-    const includeCode = includeCodeParam !== "0" && includeCodeParam !== "false";
+    const includeCode = body.includeCode ?? (includeCodeParam !== "0" && includeCodeParam !== "false");
     const sessionId = store.getSessionId();
     const state: any = await store.getFullState(standaloneCloseout?.readOptions(sessionId));
     const generatedAt = new Date().toISOString();
@@ -1781,6 +1797,7 @@ export function createHttpRoutes(
       generatedAt,
       secretLabels: secretLabelsOf(secretMatches),
       secretCount: secretCountOf(secretMatches),
+      renderedDiagrams: body.renderedDiagrams,
     });
     const warningHeader = secretWarningHeader(secretMatches);
     return c.body(html, 200, {
@@ -1791,6 +1808,14 @@ export function createHttpRoutes(
       "Access-Control-Expose-Headers": "Content-Disposition, X-DeepPairing-Secret-Warning",
       ...(warningHeader ? { "X-DeepPairing-Secret-Warning": warningHeader } : {}),
     });
+  };
+  app.get("/api/export.html", (c) => exportHtml(c));
+  app.post("/api/export.html", async (c) => {
+    const bodyVal = await readJsonValue(c);
+    if (!bodyVal.ok) return bodyVal.res;
+    const parsed = ExportHtmlBodySchema.safeParse(bodyVal.value);
+    if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
+    return exportHtml(c, parsed.data);
   });
   // ---- end Q5 MERGE SEAM ----
 

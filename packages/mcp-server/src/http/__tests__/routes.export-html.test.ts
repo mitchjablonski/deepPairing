@@ -12,6 +12,7 @@ import { createHttpRoutes } from "../routes.js";
 import { SERVER_VERSION } from "../../version.js";
 import { createRoutesTestContext, destroyRoutesTestContext, type RoutesApp } from "./routes.harness.js";
 import { assembleSessionHtml, readGuardrailFires, htmlExportFileName } from "../../export/html-export.js";
+import { diagramSnapshotKey } from "@deeppairing/shared";
 
 let tmpDir: string;
 let store: FileStore;
@@ -307,6 +308,68 @@ describe("readGuardrailFires", () => {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "hooks-state.json"), JSON.stringify({ fires: [{ hook: "preflight" }, "junk", null] }));
     expect(readGuardrailFires(tmpDir)).toEqual([]);
+  });
+});
+
+describe("POST /api/export.html (#836 — companion diagram snapshots)", () => {
+  const SOURCE = "flowchart TD\n  A[Client] --> B[Auth]";
+  const SVG =
+    '<svg id="dpexport1" viewBox="0 0 10 10" onload="alert(1)"><script>alert(2)</script>' +
+    '<g><rect width="5" height="5"/><text x="1" y="1">Client</text></g></svg>';
+
+  beforeEach(() => {
+    store.createArtifact({
+      id: "art_d",
+      type: "plan",
+      title: "Refresh plan",
+      content: { steps: [], visuals: [{ id: "v1", kind: "diagram", title: "Flow", source: SOURCE }] },
+    });
+    store.forceFlush();
+  });
+
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    app.request("/api/export.html", {
+      method: "POST",
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  it("inlines a matching snapshot, sanitized, above the source", async () => {
+    const res = await post({ renderedDiagrams: { [diagramSnapshotKey("art_d", "v1", SOURCE)]: SVG } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename=/);
+    const html = await res.text();
+    expect(html).toContain('<div class="visual-snapshot" role="img" aria-label="Flow"><svg id="dps1-dpexport1"');
+    expect(html).toContain(">Client</text>");
+    expect(html).toContain("Diagram source (Mermaid)");
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toContain("onload");
+  });
+
+  it("an empty body exports the same page as GET", async () => {
+    const viaPost = await (await post({})).text();
+    const viaGet = await (await app.request("/api/export.html")).text();
+    // generatedAt differs per call; compare everything else.
+    const strip = (h: string) => h.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "T").replace(/data-generated="[^"]*"/g, "");
+    expect(strip(viaPost)).toBe(strip(viaGet));
+    expect(viaPost).not.toContain("visual-snapshot\"");
+    expect(viaPost).toContain("mermaid.live");
+  });
+
+  it("includeCode:false in the body redacts and ignores snapshots", async () => {
+    const html = await (await post({ includeCode: false, renderedDiagrams: { [diagramSnapshotKey("art_d", "v1", SOURCE)]: SVG } })).text();
+    expect(html).not.toContain("visual-snapshot\"");
+    expect(html).toContain("Diagram source omitted from this export.");
+  });
+
+  it("accepts a body past the 64 KiB mutation cap (snapshots are big) but refuses a malformed one", async () => {
+    const big = SVG.replace("</svg>", `<desc>${"x".repeat(100 * 1024)}</desc></svg>`);
+    const body = JSON.stringify({ renderedDiagrams: { [diagramSnapshotKey("art_d", "v1", SOURCE)]: big } });
+    const res = await post(body, { "Content-Length": String(body.length) });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("visual-snapshot");
+    expect((await post("{nope")).status).toBe(400);
+    expect((await post({ renderedDiagrams: ["not", "a", "record"] })).status).toBe(400);
   });
 });
 

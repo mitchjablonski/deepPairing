@@ -1,6 +1,6 @@
 import type { Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
+import { DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS, PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
 import { ERROR_CODES } from "../error-codes.js";
 
 /**
@@ -21,6 +21,21 @@ export const ARTIFACT_CREATE_MAX_BODY_BYTES = 512 * 1024;
  * what is buffered before that check runs.
  */
 export const STANDALONE_PAGE_MAX_BODY_BYTES = 4 * Math.ceil(PAGE_HTML_MAX_BYTES / 3) + 256 * 1024;
+
+/**
+ * #836 — the companion's "Share as page" POST carries browser-rendered diagram
+ * snapshots: up to DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS of SVG, JSON-encoded (quotes
+ * and backslashes escape, so allow for growth), plus the envelope. Nothing in
+ * it is persisted — the route renders a page and returns it — so the disk-flood
+ * reason for the 64 KiB default doesn't apply; this cap bounds what is buffered
+ * in memory. The route is bearer-gated like every public mutation.
+ */
+export const EXPORT_SNAPSHOT_MAX_BODY_BYTES = Math.ceil(DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS * 1.5) + 256 * 1024;
+
+/** The one public route that gets the export snapshot ceiling. */
+export function isExportSnapshotRoute(method: string, pathname: string): boolean {
+  return method === "POST" && pathname === "/api/export.html";
+}
 
 const STANDALONE_PAGE_ROUTE = /^\/api\/internal\/sessions\/[^/]+\/(?:present-page|revise-page)$/;
 
@@ -155,7 +170,16 @@ export function applyTopLevelGuards(app: Hono, opts: { maxBodyBytes: number }): 
         413,
       ),
   });
+  const exportSnapshotLimit = bodyLimit({
+    maxSize: EXPORT_SNAPSHOT_MAX_BODY_BYTES,
+    onError: (c) =>
+      c.json(
+        { error: `Request body exceeds the ${EXPORT_SNAPSHOT_MAX_BODY_BYTES}-byte export cap.`, code: ERROR_CODES.body_too_large },
+        413,
+      ),
+  });
   app.use("*", (c, next) => {
+    if (isExportSnapshotRoute(c.req.method, c.req.path)) return exportSnapshotLimit(c, next);
     if (!isArtifactCreateRoute(c.req.method, c.req.path)) return defaultLimit(c, next);
     return (STANDALONE_PAGE_ROUTE.test(c.req.path) ? standalonePageLimit : artifactCreateLimit)(c, next);
   });
