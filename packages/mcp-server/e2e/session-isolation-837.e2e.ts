@@ -206,6 +206,13 @@ test("#837 same-root MCP split, MCP fallback and implicit CLI review route indep
     const frame = pane.getByTestId("page-artifact").frameLocator("iframe");
     await expect(frame.getByRole("heading", { name: cliTitle })).toBeVisible({ timeout: 15_000 });
 
+    // Binding the transport to the requested session and filtering the queue are separate.
+    const boundFilter = page.getByTestId("agents-filter-menu");
+    await expect(boundFilter.locator('option[value="all"]')).toHaveText("All (4)", { timeout: 15_000 });
+    await expect(boundFilter).toHaveValue("all");
+    await expect(page.locator(`[data-artifact-item="${fallbackFirst.id}"]`)).toBeVisible();
+    console.log("An explicit session link bound to the CLI review while its default queue still showed all four project items.");
+
     const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     try {
       const unbound = await fresh.newPage();
