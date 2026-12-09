@@ -30,8 +30,10 @@ __dpBeforeEach(() => {
 import { __resetDraftSendingForTests } from "../hooks/useDraft";
 import { setAdapterFactoryForTests } from "../lib/connection-adapter";
 import { setMermaidEngineForTests } from "../components/MermaidDiagram";
+import { setExportRendererForTests } from "../components/ExportMenu";
 afterEach(() => {
   __resetDraftSendingForTests();
   setAdapterFactoryForTests(null);
   setMermaidEngineForTests(null);
+  setExportRendererForTests(null);
 });

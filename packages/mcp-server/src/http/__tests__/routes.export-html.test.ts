@@ -12,6 +12,8 @@ import { createHttpRoutes } from "../routes.js";
 import { SERVER_VERSION } from "../../version.js";
 import { createRoutesTestContext, destroyRoutesTestContext, type RoutesApp } from "./routes.harness.js";
 import { assembleSessionHtml, readGuardrailFires, htmlExportFileName } from "../../export/html-export.js";
+import { DIAGRAM_SNAPSHOT_MAX_KEY_CHARS, diagramSnapshotKey } from "@deeppairing/shared";
+import { buildExportBody, collectExportDiagrams } from "../../../web/src/lib/exportDiagramSnapshots.js";
 
 let tmpDir: string;
 let store: FileStore;
@@ -307,6 +309,110 @@ describe("readGuardrailFires", () => {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "hooks-state.json"), JSON.stringify({ fires: [{ hook: "preflight" }, "junk", null] }));
     expect(readGuardrailFires(tmpDir)).toEqual([]);
+  });
+});
+
+describe("POST /api/export.html (#836 — companion diagram snapshots)", () => {
+  const SOURCE = "flowchart TD\n  A[Client] --> B[Auth]";
+  const SVG =
+    '<svg id="dpexport1" viewBox="0 0 10 10" onload="alert(1)"><script>alert(2)</script>' +
+    '<g><rect width="5" height="5"/><text x="1" y="1">Client</text></g></svg>';
+
+  beforeEach(() => {
+    store.createArtifact({
+      id: "art_d",
+      type: "plan",
+      title: "Refresh plan",
+      content: { steps: [], visuals: [{ id: "v1", kind: "diagram", title: "Flow", source: SOURCE }] },
+    });
+    store.forceFlush();
+  });
+
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    app.request("/api/export.html", {
+      method: "POST",
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  it("inlines a matching snapshot, sanitized, above the source", async () => {
+    const res = await post({ renderedDiagrams: { [diagramSnapshotKey("art_d", "v1", SOURCE)]: SVG } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename=/);
+    const html = await res.text();
+    const img = /<div class="visual-snapshot"><img class="visual-snapshot-img" alt="Flow" width="10" height="10" src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)">/.exec(html);
+    expect(img).not.toBeNull();
+    const svg = Buffer.from(img![1]!, "base64").toString("utf8");
+    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" id="dps1-dpexport1"')).toBe(true);
+    expect(svg).toContain(">Client</text>");
+    expect(svg).not.toMatch(/<script|onload/);
+    expect(html).toContain("Diagram source (Mermaid)");
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toContain("onload");
+  });
+
+  it("an empty body exports the same page as GET", async () => {
+    const viaPost = await (await post({})).text();
+    const viaGet = await (await app.request("/api/export.html")).text();
+    // generatedAt differs per call; compare everything else.
+    const strip = (h: string) => h.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "T").replace(/data-generated="[^"]*"/g, "");
+    expect(strip(viaPost)).toBe(strip(viaGet));
+    expect(viaPost).not.toContain("visual-snapshot\"");
+    expect(viaPost).toContain("mermaid.live");
+    expect(viaGet).toContain("export from the companion with Share as page.");
+  });
+
+  it("includeCode:false in the body redacts and ignores snapshots", async () => {
+    const html = await (await post({ includeCode: false, renderedDiagrams: { [diagramSnapshotKey("art_d", "v1", SOURCE)]: SVG } })).text();
+    expect(html).not.toContain("visual-snapshot\"");
+    expect(html).toContain("Diagram source omitted from this export.");
+    expect(html).not.toContain("export from the companion with Share as page.");
+  });
+
+  it("a supplied snapshot that doesn't match gets the plain note, no hint", async () => {
+    const html = await (await post({ renderedDiagrams: { "other-key": SVG } })).text();
+    expect(html).toContain("mermaid.live");
+    expect(html).not.toContain("export from the companion with Share as page.");
+  });
+
+  it("accepts a body past the 64 KiB mutation cap (snapshots are big) but refuses a malformed one", async () => {
+    const big = SVG.replace("</svg>", `<desc>${"x".repeat(100 * 1024)}</desc></svg>`);
+    const body = JSON.stringify({ renderedDiagrams: { [diagramSnapshotKey("art_d", "v1", SOURCE)]: big } });
+    const res = await post(body, { "Content-Length": String(body.length) });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("visual-snapshot");
+    expect((await post("{nope")).status).toBe(400);
+    expect((await post({ renderedDiagrams: ["not", "a", "record"] })).status).toBe(400);
+  });
+});
+
+describe("POST /api/export.html — a long visual id (#836 review)", () => {
+  it("the companion's request for a session with an overlong-key diagram downloads, and that diagram shows its source", async () => {
+    const longId = "v".repeat(DIAGRAM_SNAPSHOT_MAX_KEY_CHARS);
+    const source = "flowchart TD\n  L1 --> L2";
+    store.createArtifact({
+      id: "art_long",
+      type: "plan",
+      title: "Long id plan",
+      content: { steps: [], visuals: [{ id: longId, kind: "diagram", title: "Long", source }] },
+    });
+    store.forceFlush();
+    // What the companion builds: the overlong key is skipped before rendering.
+    const diagrams = collectExportDiagrams([{ id: "art_long", content: { visuals: [{ id: longId, kind: "diagram", source }] } } as never]);
+    expect(diagrams).toEqual([]);
+    const { body } = buildExportBody(true, {});
+    const res = await app.request("/api/export.html", { method: "POST", body, headers: { "Content-Type": "application/json" } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("L1 --&gt; L2");
+    expect(html).toContain("mermaid.live");
+    // Sending the overlong key anyway is what used to cancel the export.
+    const bad = await app.request("/api/export.html", {
+      method: "POST",
+      body: JSON.stringify({ renderedDiagrams: { [diagramSnapshotKey("art_long", longId, source)]: "<svg/>" } }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(bad.status).toBe(400);
   });
 });
 
