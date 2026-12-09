@@ -233,7 +233,6 @@ export async function presentPage(
       dedup.duplicate.artifactId,
     );
   }
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   const id = opts.standalone?.artifactId ?? `art_${nanoid(10)}`;
   let artifact: Awaited<ReturnType<typeof ctx.store.createArtifact>>;
@@ -287,13 +286,15 @@ export async function presentPage(
   const watchNote = sourcePath
     ? ` While it is under review, saving ${sourcePath} records a new version automatically (after ~2s of quiet, at most one per 10s); check_feedback tells you when, and which page comments lost their spot.`
     : "";
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
     content: [{
       type: "text",
       text:
         `Page "${artifact.title}" presented for review (${id})${from}. ` +
         `Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. ` +
-        `Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${await ctx.helpers.getPassiveFeedback()}`,
+        `Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`,
     }],
     ...(warnings.length > 0 ? { structuredContent: { warnings } } : {}),
   }, reviewPort, ctx.store.getSessionId?.(), id);

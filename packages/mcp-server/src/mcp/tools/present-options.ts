@@ -142,17 +142,16 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
   if (dedup.duplicate) {
     const dupArt = (await ctx.store.getArtifacts()).find((a) => a.id === dedup.duplicate!.artifactId);
     const dupDecisionId = (dupArt?.content as { decisionId?: unknown } | undefined)?.decisionId;
-    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
     // #572 — dedup serves the saved card: a current advisory from its pin.
-    return withPresentUrls(withSuffix(buildDedupResponse(
+    const advisory = await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args);
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = buildDedupResponse(
       dedup.duplicate,
       dupPort,
       typeof dupDecisionId === "string" ? { decisionId: dupDecisionId } : undefined,
-    ), await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args)), dupPort, ctx.store.getSessionId?.(), dedup.duplicate.artifactId);
+    );
+    return withPresentUrls(withSuffix(response, advisory), dupPort, ctx.store.getSessionId?.(), dedup.duplicate.artifactId);
   }
-  // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
-  // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   // #572 slice A — normalize the brief ref ONCE, for this write.
   const brief = await normalizeBrief(ctx, args);
@@ -241,8 +240,10 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
   // fork-naming title. Use the SAME label the artifact stores (`artifactTitle`
   // = title ?? context): byte-identical for a title-less call, short and
   // quotable when a title exists.
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
-    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
+    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
     structuredContent: { artifactId: id, decisionId },
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }

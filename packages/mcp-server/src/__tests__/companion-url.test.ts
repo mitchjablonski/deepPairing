@@ -11,12 +11,13 @@ import { handlePresentDebrief } from "../mcp/tools/present-debrief.js";
 import { handlePresentExplainer } from "../mcp/tools/present-explainer.js";
 import { handlePresentPage } from "../mcp/tools/present-page.js";
 
-function createFakeContext(port = 4312, sessionId = "session_test_838"): ToolContext {
+function createFakeContext(port = 4312, sessionId = "session_test_838"): ToolContext & { setLivePort: (port: number) => void } {
+  let livePort = port;
   const artifacts: any[] = [];
   let dupHit = false;
   const store: any = {
     getSessionId: () => sessionId,
-    getLivePort: () => port,
+    getLivePort: () => livePort,
     getArtifacts: async () => artifacts,
     getRejectedApproaches: async () => [],
     getPreferences: async () => ({ avoid: [], require: [] }),
@@ -44,6 +45,7 @@ function createFakeContext(port = 4312, sessionId = "session_test_838"): ToolCon
     store,
     broadcast: vi.fn(),
     port,
+    setLivePort: (nextPort) => { livePort = nextPort; },
     state: {
       checkFeedbackPollCount: 0,
       reportedRejectedVerdicts: new Set(),
@@ -119,6 +121,7 @@ describe("#838 slice 1 companionUrl and artifactUrl receipts", () => {
         run: (ctx) => handlePresentOptions(ctx, {
           title: "Storage backend",
           context: "Choose the primary storage engine for invoice records.",
+          briefRef: { artifactId: "art_brief" },
           options: [
             { id: "sqlite", title: "SQLite", description: "Embedded single-file database.", pros: ["zero ops"], cons: ["single writer"], effort: "low", risk: "low", recommendation: true },
             { id: "pg", title: "PostgreSQL", description: "Managed relational server.", pros: ["concurrent writes"], cons: ["extra service"], effort: "medium", risk: "low" },
@@ -212,20 +215,66 @@ describe("#838 slice 1 companionUrl and artifactUrl receipts", () => {
 
     for (const tc of cases) {
       const ctx = createFakeContext(4510, "sess_deep_link");
+      ctx.helpers.getPassiveFeedback = async () => {
+        // A daemon RPC near the end of the call can recover onto another port.
+        ctx.setLivePort(4520);
+        return "";
+      };
       const res = await tc.run(ctx);
       expect(res.isError, `${tc.name}: ${res.content?.[0]?.text ?? ""}`).toBeUndefined();
       expect(res.structuredContent, tc.name).toMatchObject({
         artifactId: expect.stringMatching(/^art_/),
-        companionUrl: "http://localhost:4510/?session=sess_deep_link",
-        artifactUrl: expect.stringMatching(/^http:\/\/localhost:4510\/\?session=sess_deep_link&artifact=art_/),
+        companionUrl: "http://localhost:4520/?session=sess_deep_link",
+        artifactUrl: `http://localhost:4520/?session=sess_deep_link&artifact=${res.structuredContent?.artifactId}`,
       });
+      expect(res.content[0].text, tc.name).toContain("localhost:4520");
+      expect(res.content[0].text, tc.name).not.toContain("localhost:4510");
+
+      const duplicatePort = tc.name === "present_options" ? 4530 : 4520;
+      if (tc.name === "present_options") {
+        const getArtifacts = ctx.store.getArtifacts.bind(ctx.store);
+        vi.spyOn(ctx.store, "getArtifacts")
+          .mockImplementationOnce(getArtifacts) // Look up the decision ID on port 4520.
+          .mockImplementationOnce(async () => { // The saved brief advisory recovers.
+            ctx.setLivePort(4530);
+            return await getArtifacts();
+          });
+      }
       const dup = await tc.run(ctx);
       expect(dup.structuredContent, `${tc.name} dedup`).toMatchObject({
         deduplicated: true,
         artifactId: res.structuredContent.artifactId,
-        companionUrl: res.structuredContent.companionUrl,
-        artifactUrl: res.structuredContent.artifactUrl,
+        companionUrl: `http://localhost:${duplicatePort}/?session=sess_deep_link`,
+        artifactUrl: `http://localhost:${duplicatePort}/?session=sess_deep_link&artifact=${res.structuredContent.artifactId}`,
       });
+      expect(dup.content[0].text, tc.name).toContain(`localhost:${duplicatePort}`);
+      if (tc.name === "present_options") {
+        expect(dup.content[0].text).not.toContain("localhost:4520");
+        expect(dup.structuredContent.decisionId).toBe(res.structuredContent.decisionId);
+      }
     }
+
+    const codeChange = cases.find((tc) => tc.name === "present_code_change")!;
+    const ctx = createFakeContext(4510, "sess_deep_link");
+    const createArtifact = ctx.store.createArtifact.bind(ctx.store);
+    vi.spyOn(ctx.store, "createArtifact").mockImplementation(async (input) => {
+      ctx.setLivePort(4520);
+      return await createArtifact(input);
+    });
+    const tryElicit = vi.fn(async () => "approve" as const);
+    ctx.helpers.tryElicit = tryElicit;
+    ctx.helpers.getPassiveFeedback = async () => {
+      ctx.setLivePort(4530);
+      return "";
+    };
+
+    const approved = await codeChange.run(ctx);
+    expect(tryElicit).toHaveBeenCalledWith(expect.stringContaining("http://localhost:4520"));
+    expect(approved.content[0].text).toContain("Code change approved");
+    expect(approved.structuredContent).toMatchObject({
+      artifactId: expect.stringMatching(/^art_/),
+      companionUrl: "http://localhost:4530/?session=sess_deep_link",
+      artifactUrl: `http://localhost:4530/?session=sess_deep_link&artifact=${approved.structuredContent?.artifactId}`,
+    });
   });
 });
