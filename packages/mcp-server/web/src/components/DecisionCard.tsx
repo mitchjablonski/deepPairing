@@ -16,7 +16,7 @@ import { useConnectionStore } from "../stores/connection";
 import { useWriteLock } from "../hooks/useWriteLock";
 import { OptionCard } from "./decision/OptionCard";
 import { ResolvedDecisionView } from "./decision/ResolvedDecisionView";
-import { useFocusMode } from "../lib/focusMode";
+import { jumpToFocusComments, useFocusMode } from "../lib/focusMode";
 import { DecisionFooter } from "./decision/DecisionFooter";
 import { DecisionWorkbench, isGrainComment } from "./decision/DecisionWorkbench";
 import { useChainComments } from "../hooks/useChainComments";
@@ -661,11 +661,27 @@ export function DecisionCard({ event, decisionId, artifactId, stakes, initialRes
             {/* #838 (focus view) — on a phone Discuss is icon-only (the
                 aria-label above names it) so it stays inline in the header row. */}
             <span aria-hidden="true" className="inline-flex items-center"><SpeechIcon className="w-3 h-3" /></span>{refined ? <span className="hidden sm:inline">Discuss</span> : " Discuss"}
-            {discussCount > 0 && (
+            {discussCount > 0 && !refined && (
               <span className="bg-accent-blue-strong text-white rounded-full text-[9px] font-bold px-1.5 py-px">
                 {discussCount}
               </span>
             )}
+          </button>
+        )}
+        {/* #838 (focus view) — the count is its own control: it jumps to the
+            threads in the Comments section, so on a long page the link between
+            the badge and its comments isn't lost. Discuss still opens the
+            workbench. */}
+        {refined && artifactId && !writeLocked && discussCount > 0 && (
+          <button
+            type="button"
+            onClick={() => jumpToFocusComments()}
+            aria-label={`Go to ${discussCount} comment${discussCount === 1 ? "" : "s"} on the options`}
+            title="Go to these comments"
+            data-testid="focus-discuss-count"
+            className="inline-flex items-center bg-accent-blue-strong text-white rounded-full text-[10px] font-bold px-2 py-0.5 hover:brightness-110 press-scale"
+          >
+            {discussCount}
           </button>
         )}
         {/* #207 (I2) — the nav hint promises keyboard SELECTION; on a read-only

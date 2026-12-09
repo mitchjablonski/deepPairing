@@ -112,7 +112,7 @@ for (const w of WIDTHS) {
     await openFocus(page, `plan_${w.name}`);
     await expect(page.getByRole("heading", { level: 1, name: `Refactor the auth flow (${w.name})` })).toBeVisible();
     await expect(page.getByTestId("focus-worker")).toHaveText("worker: api-agent");
-    await expect(page.getByTestId("focus-needed")).toContainText("Claude picks this up at its next check-in");
+    await expect(page.getByTestId("focus-needed")).toContainText("api-agent picks this up at its next check-in");
     await expect(page.getByTestId("focus-open-full")).toHaveAttribute("href", `?session=${SID}&artifact=plan_${w.name}`);
 
     await page.getByRole("button", { name: "Approve", exact: true }).click();
@@ -136,7 +136,7 @@ for (const w of WIDTHS) {
 
     await page.getByRole("button", { name: "Select Per route", exact: true }).click();
     await expect(page.getByTestId("focus-settled")).toContainText("You picked “Per route”.", { timeout: 15_000 });
-    await expect(page.getByTestId("focus-settled")).toContainText("Claude picks this up at its next check-in.");
+    await expect(page.getByTestId("focus-settled")).toContainText("The agent picks this up at its next check-in.");
     await expect.poll(() => storedStatus(`dec_${w.name}`), { timeout: 10_000 }).toBe("approved");
   });
 }

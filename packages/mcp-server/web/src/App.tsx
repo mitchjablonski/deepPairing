@@ -67,6 +67,7 @@ import { useIsStandaloneSession } from "./lib/standaloneSession";
 import { ProvenanceChip, DemoTag } from "./components/ProvenanceMarker";
 import { FocusView } from "./components/FocusView";
 import { readFocusViewParams } from "./lib/focusViewParams";
+import { handleFocusViewKey } from "./lib/focusViewKeys";
 
 function App() {
   const history = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("history");
@@ -122,6 +123,12 @@ function EndedReviewHistory({ sessionId }: { sessionId: string }) {
 function LiveApp() {
   useSessionVisits();
   // #838 — read once: a focus link is a page load, and "Open v2 →" is another.
+  // Shared with the full companion: session bootstrap (?session= connect /
+  // deep-link replay) and the historical snapshot fetch. Gated OFF before
+  // their effects run (not just hidden): bank landing (below) and the global
+  // shortcuts. When #841 lands, its `?artifact=` resolver, fallback toast,
+  // deferred `[data-dp-pane]` scroll and initial session-filter selection get
+  // the same `if (focusParams) return;` guard at the top of their effects.
   const [focusParams] = useState(() => (typeof window === "undefined" ? null : readFocusViewParams(window.location.search)));
   const connected = useConnectionStore((s) => s.connected);
   const everConnected = useConnectionGraceStore((s) => s.everConnected);
@@ -321,6 +328,8 @@ function LiveApp() {
 
   const bankLandingDecidedRef = useRef(false);
   useEffect(() => {
+    // #838 — the focus view never lands on the bank (it renders no bank).
+    if (focusParams) return;
     if (bankLandingDecidedRef.current || !bank || !hydrated) return;
     bankLandingDecidedRef.current = true;
     const deepLinkedSession =
@@ -330,7 +339,7 @@ function LiveApp() {
     if (shouldLandOnBank(bank, { deepLinkedSession, currentProjectRoot: projectRoot })) {
       setBankOpen(true);
     }
-  }, [bank, hydrated, projectRoot, setBankOpen]);
+  }, [bank, hydrated, projectRoot, setBankOpen, focusParams]);
   const [showHelp, setShowHelp] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -533,6 +542,16 @@ function LiveApp() {
         target?.isContentEditable === true
       ) return;
 
+      // #838 — the focus view renders one item and none of the full
+      // companion's surfaces (queue, palette, settings, help, ask, replay
+      // scrubber), so only its own shortcuts apply: a/r on the visible item.
+      // Esc is left to the dialogs that are mounted (they handle their own).
+      // Navigation never moves the selection off the focused item.
+      if (focusParams) {
+        handleFocusViewKey(e, focusParams.artifactId);
+        return;
+      }
+
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
         // H1 — palette results select behind the open rail otherwise.
         setShowConversation(false);
@@ -652,7 +671,7 @@ function LiveApp() {
 
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, []);
+  }, [focusParams]);
 
   // O2: the PreflightBlockToast action dispatches this event to open the
   // Ledger drawer. Decoupled so the toast doesn't need a ref to App state.
@@ -720,6 +739,11 @@ function LiveApp() {
         artifactId={focusParams.artifactId}
         requestedSessionId={focusParams.sessionId}
         hydrated={hydrated}
+        // The full app's own failure points: past the hydration grace with no
+        // connection (where it stops showing the skeleton), or connected with
+        // a first snapshot that never applied (#477).
+        connectionFailed={!hydrated && !connected && !hydrationGrace}
+        stalled={hydrationStalled && !hydrated}
         banner={tabOffline ? <DisconnectBanner /> : null}
       >
         <ReloadConfirmDialog />

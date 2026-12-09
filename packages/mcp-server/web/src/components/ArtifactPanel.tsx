@@ -65,7 +65,7 @@ import { WAITING_TONE } from "../lib/waitingTone";
 import { computeAttention } from "../lib/attention";
 import { laneMarksFrom, laneMarkFor, type LaneMark } from "../lib/laneMarks";
 import { GoverningBriefStrip } from "./GoverningBriefStrip";
-import { useInFocusView } from "../lib/focusMode";
+import { FOCUS_COMMENTS_ATTRS, useInFocusView } from "../lib/focusMode";
 
 const statusDots: Record<string, string> = {
   // B1 — draft is the one status that NEEDS the human, yet it was styled as the
@@ -537,7 +537,7 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
           keeps this thread byte-for-byte unchanged. */}
       {artifact.type !== "debrief" && artifact.type !== "explainer" &&
         !(respondOwnsComposer && generalComments.length === 0) && (
-      <div className="pt-3 border-t border-border-default">
+      <div className="pt-3 border-t border-border-default" {...(hideHeader ? FOCUS_COMMENTS_ATTRS : {})}>
         {/* Q4 — artifact section headings step to h3 under the h2 title. */}
         <h3 className="text-2xs font-semibold text-text-muted uppercase tracking-wide mb-2">
           Comments

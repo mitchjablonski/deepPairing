@@ -5,7 +5,8 @@ import { useConnectionStore } from "../stores/connection";
 import { useReplayStore } from "../stores/replay";
 import { orderedPendingArtifacts } from "../lib/attention";
 import { sessionLabelsFrom } from "../lib/sessionLabel";
-import { FocusModeContext } from "../lib/focusMode";
+import { HYDRATION_STALLED_TEXT, RELOAD_TITLE, reloadPage } from "../lib/connectionGrace";
+import { FocusModeContext, checkInPhrase } from "../lib/focusMode";
 import { companionArtifactHref, companionSessionHref, focusViewHref } from "../lib/focusViewParams";
 import { ArtifactDetail, statusColors, statusLabelFor } from "./ArtifactPanel";
 import { ArtifactIcon } from "./icons/ArtifactIcons";
@@ -21,6 +22,11 @@ import { ErrorBoundary } from "./ErrorBoundary";
  * the same useOfflineReason as the full companion. The few shared renderers
  * the context adapts are unchanged outside this view.
  *
+ * The artifact is shown only once it is bound to the requested session: that
+ * session is the hydrated live binding, or the active replay. An item with the
+ * same id in a session the app fell back to is never shown. Until then (and on
+ * failure) the page always offers "Open in full companion".
+ *
  * Layout: a doc sheet lifted off the canvas, ~1140px wide; prose sits on a
  * 720px measure while diagrams, the options row and the sticky review bar
  * break out to the sheet's width.
@@ -34,11 +40,8 @@ const TYPE_WORD: Record<string, string> = {
 /** Statuses that end an artifact without a newer version to follow. */
 const CLOSED = new Set(["retracted", "rejected", "obsolete"]);
 
-/** How long to wait for a cross-session link's replay before saying "not found". */
+/** How long the page waits for its session to bind before it stops saying "Opening…". */
 export const FOCUS_NOT_FOUND_GRACE_MS = 8000;
-
-/** The pending cue: the handoff happens at Claude's next check-in. */
-export const CHECK_IN = "Claude picks this up at its next check-in";
 
 /** What you're being asked to do, in one imperative phrase. */
 function askFor(a: Artifact): string {
@@ -55,13 +58,13 @@ function askFor(a: Artifact): string {
   }
 }
 
-function afterCue(a: Artifact): string {
-  if (a.type === "decision") return `${CHECK_IN}, then builds the option you pick`;
+function afterCue(a: Artifact, checkIn: string): string {
+  if (a.type === "decision") return `${checkIn}, then builds the option you pick`;
   if (a.type === "plan") {
     const n = ((a.content as { steps?: unknown[] })?.steps ?? []).length;
-    return `${CHECK_IN} · Approve → it runs the ${n} ${n === 1 ? "step" : "steps"} · Request changes → it revises the plan`;
+    return `${checkIn} · Approve → it runs the ${n} ${n === 1 ? "step" : "steps"} · Request changes → it revises the plan`;
   }
-  return CHECK_IN;
+  return checkIn;
 }
 
 /** The newest version in this artifact's chain (follows parentId forward). */
@@ -133,7 +136,8 @@ function OthersWaitingLink({ sessionId, count }: { sessionId: string; count: num
       className="shrink-0 inline-flex items-center gap-1 rounded-full border border-border-default px-2 py-0.5 text-2xs text-text-secondary hover:text-accent-blue hover:border-accent-blue/50 transition-colors whitespace-nowrap"
       title="Open the full companion to see the other items waiting for you"
     >
-      <span className="sm:hidden">+{count} waiting</span>
+      {/* Phones: "N other items", never "+N" (reads as unread comments). */}
+      <span className="sm:hidden">{count} other {count === 1 ? "item" : "items"}</span>
       <span className="hidden sm:inline">{items}</span>
       <span aria-hidden>→</span>
     </a>
@@ -141,7 +145,9 @@ function OthersWaitingLink({ sessionId, count }: { sessionId: string; count: num
 }
 
 /** Once the artifact stops waiting on you: name the outcome, or follow the newer version. */
-function SettledBanner({ artifact, newer, othersWaiting }: { artifact: Artifact; newer: Artifact | null; othersWaiting: number }) {
+function SettledBanner({ artifact, newer, othersWaiting, checkIn, replay }: {
+  artifact: Artifact; newer: Artifact | null; othersWaiting: number; checkIn: string; replay: boolean;
+}) {
   const decisionId = (artifact.content as { decisionId?: string })?.decisionId ?? "";
   const chosenId = useArtifactStore((s) => (decisionId ? s.resolvedDecisions[decisionId]?.optionId ?? null : null));
   if (artifact.status === "draft" || artifact.status === "reviewing") return null;
@@ -155,8 +161,9 @@ function SettledBanner({ artifact, newer, othersWaiting }: { artifact: Artifact;
   let headline: ReactNode;
   let sub: string | null = null;
   if (superseded) {
-    headline = <>Claude replaced this with v{superseded.version}.</>;
-    sub = superseded.status === "draft"
+    headline = <>Replaced with v{superseded.version}.</>;
+    // Replay: no "waiting for you" — that is a live claim.
+    sub = replay ? null : superseded.status === "draft"
       ? `v${superseded.version} is waiting for you. Your comments carried over.`
       : `v${superseded.version} is ${statusLabelFor(superseded).toLowerCase()}.`;
   } else if (artifact.status === "approved") {
@@ -165,10 +172,10 @@ function SettledBanner({ artifact, newer, othersWaiting }: { artifact: Artifact;
       : artifact.type === "explainer" || artifact.type === "debrief"
         ? <>✓ You marked this read.</>
         : <>✓ You approved this.</>;
-    sub = `${CHECK_IN}.`;
+    sub = replay ? null : `${checkIn}.`;
   } else if (artifact.status === "revised") {
     headline = <>You asked for changes.</>;
-    sub = `${CHECK_IN} and revises it.`;
+    sub = replay ? null : `${checkIn} and revises it.`;
   } else {
     headline = <>{statusLabelFor(artifact)}.</>;
   }
@@ -185,7 +192,7 @@ function SettledBanner({ artifact, newer, othersWaiting }: { artifact: Artifact;
         >
           Open v{superseded.version} →
         </a>
-      ) : othersWaiting > 0 ? (
+      ) : replay ? null : othersWaiting > 0 ? (
         <OthersWaitingLink sessionId={artifact.sessionId} count={othersWaiting} />
       ) : (
         <span className="text-2xs text-text-secondary">Nothing else is waiting for you.</span>
@@ -194,27 +201,39 @@ function SettledBanner({ artifact, newer, othersWaiting }: { artifact: Artifact;
   );
 }
 
-/** Loading, unknown id, or a closed item: a calm full-page note. */
-function FocusNotice({ testId, title, body, sessionId, artifactId, banner }: {
-  testId: string; title: string; body?: string; sessionId: string | null; artifactId: string | null; banner?: ReactNode;
+/** Loading, failure, unknown id, or a closed item: a calm full-page note. The
+ *  way out to the full companion is always there. */
+function FocusNotice({ testId, title, body, sessionId, artifactId, banner, reload = false }: {
+  testId: string; title: string; body?: string; sessionId: string | null; artifactId: string;
+  banner?: ReactNode; reload?: boolean;
 }) {
   return (
     <div className="dp-focus h-screen text-text-primary flex flex-col" data-testid={testId}>
       <style>{FOCUS_CSS}</style>
       {banner}
       <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-        <div className="dp-focus-sheet rounded-xl max-w-md w-full p-6 text-center">
+        <div role="status" className="dp-focus-sheet rounded-xl max-w-md w-full p-6 text-center">
           <p className="text-sm font-semibold">{title}</p>
           {body && <p className="mt-2 text-xs text-text-secondary leading-relaxed">{body}</p>}
-          {artifactId && (
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {reload && (
+              <button
+                type="button"
+                onClick={reloadPage}
+                title={RELOAD_TITLE}
+                className="px-3 py-1.5 rounded border border-border-default text-xs font-semibold text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+              >
+                Reload
+              </button>
+            )}
             <a
               href={companionArtifactHref(sessionId, artifactId)}
               data-testid="focus-open-full"
-              className="mt-4 inline-block px-3 py-1.5 rounded border border-accent-blue/50 text-xs font-semibold text-accent-blue hover:bg-accent-blue-dim"
+              className="inline-block px-3 py-1.5 rounded border border-accent-blue/50 text-xs font-semibold text-accent-blue hover:bg-accent-blue-dim"
             >
               Open in full companion ↗
             </a>
-          )}
+          </div>
         </div>
       </div>
     </div>
@@ -227,75 +246,179 @@ export interface FocusViewProps {
   requestedSessionId: string | null;
   /** The current binding's first snapshot has applied (selectHydratedForBinding). */
   hydrated: boolean;
+  /** The first connection failed: not connected, never hydrated, past the
+   *  full app's hydration grace (the same point it stops showing a skeleton). */
+  connectionFailed?: boolean;
+  /** Connected, but the first snapshot never applied (useHydrationStalled). */
+  stalled?: boolean;
   /** A top-of-page banner (the offline notice), above the sheet. */
   banner?: ReactNode;
-  /** App-level overlays that must stay reachable (toasts, dialogs, offline banner). */
+  /** App-level overlays that must stay reachable (toasts, dialogs). */
   children?: ReactNode;
 }
 
-export function FocusView({ artifactId, requestedSessionId, hydrated, banner, children }: FocusViewProps) {
-  const artifacts = useArtifactStore((s) => s.artifacts);
-  const openArtifact = useArtifactStore((s) => s.openArtifact);
-  const activeSessions = useConnectionStore((s) => s.activeSessions);
-  const boundSessionId = useConnectionStore((s) => s.sessionId);
-  const replaySessionId = useReplayStore((s) => (s.active ? s.sessionId : null));
-  const artifact = artifacts.find((a) => a.id === artifactId) ?? null;
+type Resolution =
+  | { kind: "ready"; artifact: Artifact; replay: boolean }
+  | { kind: "not-found" }
+  | { kind: "not-in-frame" }
+  | { kind: "failed" }
+  | { kind: "stalled" }
+  | { kind: "timeout" }
+  | { kind: "loading" };
 
-  // Not found is only said once the store could have it: the bound session has
-  // hydrated and, for a link into another session, its replay has loaded (or
-  // the grace ran out — the session may not exist at all).
-  const crossSession = !!requestedSessionId && requestedSessionId !== boundSessionId && requestedSessionId !== replaySessionId;
-  const [graceOver, setGraceOver] = useState(false);
-  useEffect(() => {
-    if (artifact || !hydrated || !crossSession) return;
-    const t = setTimeout(() => setGraceOver(true), FOCUS_NOT_FOUND_GRACE_MS);
-    return () => clearTimeout(t);
-  }, [artifact, hydrated, crossSession]);
-
-  // Select it once, so selection-keyed behaviour (keyboard, sibling sync) agrees.
-  const opened = useRef(false);
-  useEffect(() => {
-    if (!artifact || opened.current) return;
-    opened.current = true;
-    if (useArtifactStore.getState().selectedArtifactId !== artifact.id) openArtifact(artifact.id);
-  }, [artifact, openArtifact]);
-
-  if (!artifact) {
-    const searching = !hydrated || (crossSession && !graceOver);
-    return (
-      <>
-        {searching ? (
-          <FocusNotice testId="focus-loading" title="Opening this item…" sessionId={null} artifactId={null} banner={banner} />
-        ) : (
-          <FocusNotice
-            testId="focus-not-found"
-            title="We couldn't find this item"
-            body="It may belong to a session this companion isn't showing, or the link may be out of date. The full companion has every session."
-            sessionId={requestedSessionId}
-            artifactId={artifactId}
-            banner={banner}
-          />
-        )}
-        {children}
-      </>
-    );
+/** Which artifact (if any) the page may show, and why not otherwise. */
+export function resolveFocus(input: {
+  artifactId: string;
+  requestedSessionId: string | null;
+  hydrated: boolean;
+  boundSessionId: string | null;
+  replay: { active: boolean; exiting: boolean; sessionId: string | null; cursor: string };
+  artifacts: Artifact[];
+  connectionFailed: boolean;
+  stalled: boolean;
+  graceOver: boolean;
+}): Resolution {
+  const { replay } = input;
+  const target = input.requestedSessionId ?? input.boundSessionId;
+  // Authoritative binding for the requested session: its replay (never while
+  // exiting), or the hydrated live binding with no replay in front of it.
+  const replayBound = !!target && replay.active && !replay.exiting && replay.sessionId === target;
+  const liveBound = !!target && !replay.active && input.hydrated && input.boundSessionId === target;
+  if (replayBound || liveBound) {
+    const artifact = input.artifacts.find((a) => a.id === input.artifactId && a.sessionId === target) ?? null;
+    if (!artifact) return { kind: "not-found" };
+    if (replayBound && replay.cursor && artifact.createdAt > replay.cursor) return { kind: "not-in-frame" };
+    return { kind: "ready", artifact, replay: replayBound };
   }
-  return (
-    <>
-      <FocusDoc artifact={artifact} artifacts={artifacts} sessionLabel={sessionLabelsFrom(activeSessions)[artifact.sessionId] ?? null} banner={banner} />
-      {children}
-    </>
-  );
+  if (input.connectionFailed) return { kind: "failed" };
+  if (input.graceOver) return input.stalled ? { kind: "stalled" } : { kind: "timeout" };
+  return { kind: "loading" };
 }
 
-function FocusDoc({ artifact, artifacts, sessionLabel, banner }: { artifact: Artifact; artifacts: Artifact[]; sessionLabel: string | null; banner?: ReactNode }) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const newer = useMemo(() => newestDescendant(artifacts, artifact.id), [artifacts, artifact.id]);
-  const othersWaiting = useMemo(
-    () => orderedPendingArtifacts(artifacts.filter((a) => a.sessionId === artifact.sessionId)).filter((a) => a.id !== artifact.id).length,
-    [artifacts, artifact.sessionId, artifact.id],
+export function FocusView({ artifactId, requestedSessionId, hydrated, connectionFailed = false, stalled = false, banner, children }: FocusViewProps) {
+  const artifacts = useArtifactStore((s) => s.artifacts);
+  const boundSessionId = useConnectionStore((s) => s.sessionId);
+  const activeSessions = useConnectionStore((s) => s.activeSessions);
+  const replayActive = useReplayStore((s) => s.active);
+  const replayExiting = useReplayStore((s) => s.exiting);
+  const replaySessionId = useReplayStore((s) => s.sessionId);
+  const replayCursor = useReplayStore((s) => s.cursor);
+
+  // One grace from page load, hydrated or not: past it, "Opening…" becomes an
+  // honest "couldn't open" (the requested session may not exist).
+  const [graceOver, setGraceOver] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setGraceOver(true), FOCUS_NOT_FOUND_GRACE_MS);
+    return () => clearTimeout(t);
+  }, []);
+
+  const replay = useMemo(
+    () => ({ active: replayActive, exiting: replayExiting, sessionId: replaySessionId, cursor: replayCursor }),
+    [replayActive, replayExiting, replaySessionId, replayCursor],
   );
-  const focusMode = useMemo(() => ({ pageTitle: artifact.title }), [artifact.title]);
+  const res = resolveFocus({
+    artifactId, requestedSessionId, hydrated, boundSessionId, replay, artifacts, connectionFailed, stalled, graceOver,
+  });
+
+  // Replay starts at the session's first event; a focus link means "this
+  // item", so move the cursor once to the moment it was created (what the
+  // full companion's own focused replay does). Never moves it backwards.
+  const replayTarget = requestedSessionId ?? boundSessionId;
+  const cursorMoved = useRef(false);
+  const pending = replayActive && !replayExiting && replaySessionId === replayTarget
+    ? artifacts.find((a) => a.id === artifactId && a.sessionId === replayTarget) ?? null
+    : null;
+  useEffect(() => {
+    if (!pending || cursorMoved.current) return;
+    cursorMoved.current = true;
+    const { cursor, setCursor } = useReplayStore.getState();
+    if (pending.createdAt && (!cursor || pending.createdAt > cursor)) setCursor(pending.createdAt);
+  }, [pending]);
+
+  // Keep the selection on the focused item, so selection-keyed behaviour
+  // (keyboard a/r, sibling sync) always targets what is on screen.
+  const shownId = res.kind === "ready" ? res.artifact.id : null;
+  const selectedId = useArtifactStore((s) => s.selectedArtifactId);
+  const openArtifact = useArtifactStore((s) => s.openArtifact);
+  useEffect(() => {
+    if (shownId && selectedId !== shownId) openArtifact(shownId);
+  }, [shownId, selectedId, openArtifact]);
+
+  const sid = requestedSessionId ?? boundSessionId;
+  let page: ReactNode;
+  switch (res.kind) {
+    case "ready":
+      page = (
+        <FocusDoc
+          artifact={res.artifact}
+          artifacts={artifacts}
+          replay={res.replay ? replayCursor : null}
+          sessionLabel={sessionLabelsFrom(activeSessions)[res.artifact.sessionId] ?? null}
+          banner={banner}
+        />
+      );
+      break;
+    case "loading":
+      page = <FocusNotice testId="focus-loading" title="Opening this item…" sessionId={sid} artifactId={artifactId} banner={banner} />;
+      break;
+    case "failed":
+      page = (
+        <FocusNotice
+          testId="focus-failed"
+          title="Can't reach the deepPairing daemon"
+          body="This tab couldn't connect, so the item can't load yet. Check the daemon is running (deeppairing doctor --fix), then reload."
+          sessionId={sid} artifactId={artifactId} banner={banner} reload
+        />
+      );
+      break;
+    case "stalled":
+      page = <FocusNotice testId="focus-stalled" title="Still loading" body={HYDRATION_STALLED_TEXT} sessionId={sid} artifactId={artifactId} banner={banner} reload />;
+      break;
+    case "timeout":
+    case "not-found":
+      page = (
+        <FocusNotice
+          testId="focus-not-found"
+          title="We couldn't find this item"
+          body="It may belong to a session this companion can't open, or the link may be out of date. The full companion has every session."
+          sessionId={sid} artifactId={artifactId} banner={banner} reload={res.kind === "timeout"}
+        />
+      );
+      break;
+    case "not-in-frame":
+      page = (
+        <FocusNotice
+          testId="focus-not-in-frame"
+          title="Not in this replay yet"
+          body="The replay is at a moment before this item existed. The full companion's replay scrubber can move forward to it."
+          sessionId={sid} artifactId={artifactId} banner={banner}
+        />
+      );
+      break;
+  }
+  return <>{page}{children}</>;
+}
+
+function FocusDoc({ artifact, artifacts, sessionLabel, banner, replay }: {
+  artifact: Artifact; artifacts: Artifact[]; sessionLabel: string | null; banner?: ReactNode;
+  /** The confirmed replay cursor while replaying; null when live. */
+  replay: string | null;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const replaying = replay !== null;
+  // In replay, related versions exist only up to the cursor.
+  const frame = useMemo(
+    () => (replaying && replay ? artifacts.filter((a) => a.sessionId === artifact.sessionId && a.createdAt <= replay) : artifacts),
+    [artifacts, artifact.sessionId, replaying, replay],
+  );
+  const newer = useMemo(() => newestDescendant(frame, artifact.id), [frame, artifact.id]);
+  const othersWaiting = useMemo(
+    () => replaying ? 0 : orderedPendingArtifacts(artifacts.filter((a) => a.sessionId === artifact.sessionId)).filter((a) => a.id !== artifact.id).length,
+    [artifacts, artifact.sessionId, artifact.id, replaying],
+  );
+  const worker = artifact.presentedBy ?? null;
+  const focusMode = useMemo(() => ({ pageTitle: artifact.title, agentName: worker }), [artifact.title, worker]);
+  const checkIn = checkInPhrase(worker);
 
   // Reaching the end expands the review footer in place; the taller sticky
   // footer would then sit over the last step. Keep a reader who was at the
@@ -327,9 +450,8 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner }: { artifact: Art
     );
   }
 
-  const waiting = artifact.status === "draft" || artifact.status === "reviewing";
+  const waiting = !replaying && (artifact.status === "draft" || artifact.status === "reviewing");
   const typeWord = TYPE_WORD[artifact.type] ?? artifact.type;
-  const worker = artifact.presentedBy ?? null;
 
   return (
     <FocusModeContext.Provider value={focusMode}>
@@ -351,12 +473,26 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner }: { artifact: Art
               </span>
               <span className="ml-auto" />
               <span className="inline-flex items-center gap-3">
-                <OthersWaitingLink sessionId={artifact.sessionId} count={othersWaiting} />
+                {!replaying && <OthersWaitingLink sessionId={artifact.sessionId} count={othersWaiting} />}
                 <OpenFull sessionId={artifact.sessionId} artifactId={artifact.id} />
               </span>
             </nav>
             <article className="dp-focus-sheet sm:rounded-xl w-full min-w-0 mx-auto max-w-[1140px]">
-              <SettledBanner artifact={artifact} newer={newer} othersWaiting={othersWaiting} />
+              {replaying && (
+                <div role="status" data-testid="focus-replay" className="mx-3 sm:mx-4 mt-3 mb-1 rounded-md border border-border-default bg-surface-elevated px-3 py-2 text-xs flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <span className="font-semibold text-text-primary">Replay · read-only</span>
+                  <span className="text-text-secondary">You're viewing this session's history as it was. Nothing here can be changed.</span>
+                  <span className="ml-auto" />
+                  <a
+                    href={companionArtifactHref(artifact.sessionId, artifact.id)}
+                    data-testid="focus-replay-return"
+                    className="text-2xs text-accent-blue hover:underline whitespace-nowrap"
+                  >
+                    Open in full companion ↗
+                  </a>
+                </div>
+              )}
+              <SettledBanner artifact={artifact} newer={newer} othersWaiting={othersWaiting} checkIn={checkIn} replay={replaying} />
               <div className="px-5 sm:px-10 pt-6 sm:pt-10">
                 <div className="dp-focus-measure">
                   <p className="flex items-center gap-1.5 text-2xs uppercase tracking-wider text-text-muted">
@@ -373,7 +509,7 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner }: { artifact: Art
                     <div data-testid="focus-needed" className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border-l-2 border-accent-amber bg-accent-amber-dim/30 px-3 py-1.5 text-xs">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-accent-amber">Needs you</span>
                       <span className="font-semibold text-text-primary">{askFor(artifact)}</span>
-                      <span className="text-2xs text-text-secondary"><span className="font-medium text-text-primary">After: </span>{afterCue(artifact)}</span>
+                      <span className="text-2xs text-text-secondary"><span className="font-medium text-text-primary">After: </span>{afterCue(artifact, checkIn)}</span>
                     </div>
                   )}
                 </div>

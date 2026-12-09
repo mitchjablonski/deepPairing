@@ -147,7 +147,7 @@ describe("FocusView — pending", () => {
     const needed = screen.getByTestId("focus-needed");
     expect(needed).toHaveTextContent("Needs you");
     expect(needed).toHaveTextContent("Approve the plan or ask for changes");
-    expect(needed).toHaveTextContent("Claude picks this up at its next check-in · Approve → it runs the 4 steps · Request changes → it revises the plan");
+    expect(needed).toHaveTextContent("api-agent picks this up at its next check-in · Approve → it runs the 4 steps · Request changes → it revises the plan");
     expect(screen.getByTestId("focus-status")).toHaveTextContent("Draft, awaiting review");
     expect(screen.queryByTestId("focus-settled")).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Request changes" })).toBeInTheDocument();
@@ -159,7 +159,7 @@ describe("FocusView — pending", () => {
     seed(decision());
     renderFocus("dec1");
     expect(screen.getByTestId("focus-needed")).toHaveTextContent("Pick one of 3 options");
-    expect(screen.getByTestId("focus-needed")).toHaveTextContent("Claude picks this up at its next check-in, then builds the option you pick");
+    expect(screen.getByTestId("focus-needed")).toHaveTextContent("The agent picks this up at its next check-in, then builds the option you pick");
     await screen.findByRole("button", { name: "Select In the auth middleware" });
     expect(screen.getAllByText("Where should the auth check live?")).toHaveLength(1);
     expect(screen.getByText("We need one home for it.")).toBeInTheDocument();
@@ -180,23 +180,25 @@ describe("FocusView — settled", () => {
     renderFocus("dec1");
     const banner = screen.getByTestId("focus-settled");
     expect(banner).toHaveTextContent("✓ You picked “Per route”.");
-    expect(banner).toHaveTextContent("Claude picks this up at its next check-in.");
+    expect(banner).toHaveTextContent("The agent picks this up at its next check-in.");
     expect(banner).toHaveTextContent("Nothing else is waiting for you.");
     expect(screen.queryByTestId("focus-needed")).not.toBeInTheDocument();
-    expect(await screen.findByText(/Delivered — Claude picks this up at its next check-in/)).toBeInTheDocument();
+    expect(await screen.findByText(/Delivered — the agent picks this up at its next check-in/)).toBeInTheDocument();
   });
 
-  it("approved plan names the approval", () => {
+  it("approved plan names the approval and the named worker's check-in", () => {
     seed(plan({ status: "approved" }));
     renderFocus("plan1");
     expect(screen.getByTestId("focus-settled")).toHaveTextContent("✓ You approved this.");
+    expect(screen.getByTestId("focus-settled")).toHaveTextContent("api-agent picks this up at its next check-in.");
+    expect(document.body.textContent).not.toMatch(/Claude/);
   });
 
-  it("superseded: Claude replaced this with v2, and Open v2 → opens v2 in focus view", () => {
+  it("superseded: replaced with v2, and Open v2 → opens v2 in focus view", () => {
     seed(plan({ status: "superseded" }), plan({ id: "plan2", parentId: "plan1", version: 2, status: "draft" }));
     renderFocus("plan1");
     const banner = screen.getByTestId("focus-settled");
-    expect(banner).toHaveTextContent("Claude replaced this with v2.");
+    expect(banner).toHaveTextContent("Replaced with v2.");
     expect(banner).toHaveTextContent("v2 is waiting for you. Your comments carried over.");
     const open = within(banner).getByRole("link", { name: "Open v2 →" });
     expect(open).toHaveAttribute("href", "?session=s1&artifact=plan2&view=focus");
@@ -254,6 +256,9 @@ describe("FocusView — links", () => {
     const others = screen.getByTestId("focus-others-waiting");
     // Same-session drafts only (the link lands on that session).
     expect(others).toHaveAccessibleName("2 other items waiting");
+    // Phones read "2 other items", never "+2" (it reads as unread comments).
+    expect(within(others).getByText("2 other items").className).toContain("sm:hidden");
+    expect(others.textContent).not.toMatch(/\+/);
     expect(others).toHaveAttribute("href", "?session=s1");
   });
 
@@ -289,5 +294,146 @@ describe("FocusView — phone Discuss + offline", () => {
     for (const el of screen.getAllByTitle(OFFLINE_ACT_REASON)) expect(el).toBeDisabled();
     act(() => { useConnectionStore.setState({ connected: true, disconnectedSince: null } as any); });
     expect(screen.getByRole("button", { name: "Request changes" })).toBeEnabled();
+  });
+});
+
+describe("FocusView — bound to the requested session (Sol P2 1/2)", () => {
+  it("never shows an item from the default session the app fell back to", () => {
+    vi.useFakeTimers();
+    // Bound + hydrated on the default s1, which holds an artifact with the same id.
+    seed(plan());
+    renderFocus("plan1", { requestedSessionId: "s-gone" });
+    expect(screen.queryByTestId("focus-view")).not.toBeInTheDocument();
+    expect(screen.getByTestId("focus-loading")).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(FOCUS_NOT_FOUND_GRACE_MS + 10); });
+    expect(screen.queryByTestId("focus-view")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open in full companion/ })).toHaveAttribute("href", "?session=s-gone&artifact=plan1");
+  });
+
+  it("an item in the store under the requested session still waits for that session's binding", () => {
+    seed(plan({ sessionId: "s2" }));
+    renderFocus("plan1", { requestedSessionId: "s2" }); // bound to s1, no replay of s2
+    expect(screen.queryByTestId("focus-view")).not.toBeInTheDocument();
+    expect(screen.getByTestId("focus-loading")).toBeInTheDocument();
+  });
+
+  it("an artifact present before hydration is not shown until the binding hydrates", () => {
+    seed(plan());
+    const { rerender } = renderFocus("plan1", { hydrated: false });
+    expect(screen.queryByTestId("focus-view")).not.toBeInTheDocument();
+    // The way out is there from the first frame.
+    expect(screen.getByRole("link", { name: /Open in full companion/ })).toHaveAttribute("href", "?session=s1&artifact=plan1");
+    rerender(<FocusView artifactId="plan1" requestedSessionId="s1" hydrated />);
+    expect(screen.getByTestId("focus-view")).toBeInTheDocument();
+  });
+
+  it("the grace also covers a binding that never hydrates", () => {
+    vi.useFakeTimers();
+    renderFocus("plan1", { hydrated: false });
+    act(() => { vi.advanceTimersByTime(FOCUS_NOT_FOUND_GRACE_MS + 10); });
+    expect(screen.getByTestId("focus-not-found")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  });
+
+  it("initial connection failure: a message, Reload, and the full-companion link", () => {
+    render(<FocusView artifactId="plan1" requestedSessionId="s1" hydrated={false} connectionFailed />);
+    const page = screen.getByTestId("focus-failed");
+    expect(page).toHaveTextContent("Can't reach the deepPairing daemon");
+    expect(within(page).getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(within(page).getByRole("link", { name: /Open in full companion/ })).toHaveAttribute("href", "?session=s1&artifact=plan1");
+  });
+
+  it("connected but the snapshot never applied: the stalled notice after the grace", () => {
+    vi.useFakeTimers();
+    render(<FocusView artifactId="plan1" requestedSessionId="s1" hydrated={false} stalled />);
+    act(() => { vi.advanceTimersByTime(FOCUS_NOT_FOUND_GRACE_MS + 10); });
+    expect(screen.getByTestId("focus-stalled")).toHaveTextContent("Still loading");
+  });
+});
+
+describe("FocusView — replay (Sol P2 3)", () => {
+  const replayOf = (sessionId: string, cursor: string) =>
+    useReplayStore.setState({ active: true, exiting: false, sessionId, cursor } as any);
+
+  it("read-only note + exit link; no live queue chip, Needs-you cue or check-in promise", () => {
+    seed(plan(), research("r1"));
+    replayOf("s1", "2026-12-01T00:00:00.000Z");
+    renderFocus("plan1");
+    const note = screen.getByTestId("focus-replay");
+    expect(note).toHaveTextContent("Replay · read-only");
+    expect(within(note).getByRole("link", { name: /Open in full companion/ })).toHaveAttribute("href", "?session=s1&artifact=plan1");
+    expect(screen.queryByTestId("focus-needed")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("focus-others-waiting")).not.toBeInTheDocument();
+    expect(screen.queryByText(/picks this up/)).not.toBeInTheDocument();
+  });
+
+  it("a settled item in replay names the outcome without promising a handoff", () => {
+    seed(plan({ status: "approved" }));
+    replayOf("s1", "2026-12-01T00:00:00.000Z");
+    renderFocus("plan1");
+    const banner = screen.getByTestId("focus-settled");
+    expect(banner).toHaveTextContent("✓ You approved this.");
+    expect(banner).not.toHaveTextContent(/check-in|waiting/);
+  });
+
+  it("related versions follow the cursor: a v2 created after it is not offered", () => {
+    seed(plan({ status: "superseded" }), plan({ id: "plan2", parentId: "plan1", version: 2, createdAt: "2026-06-03T00:00:00.000Z" }));
+    replayOf("s1", "2026-06-02T00:00:00.000Z");
+    renderFocus("plan1");
+    expect(screen.queryByRole("link", { name: /Open v2/ })).not.toBeInTheDocument();
+  });
+
+  it("cold historical link: two artifacts, the target created later — the cursor advances to it, then it is shown and selected", () => {
+    seed(
+      research("first", "s-old"),
+      { ...plan({ id: "later", sessionId: "s-old", createdAt: "2026-06-05T00:00:00.000Z" }) },
+    );
+    // Replay installed for the requested session, cursor at its FIRST event.
+    replayOf("s-old", T);
+    renderFocus("later", { requestedSessionId: "s-old" });
+    expect(useReplayStore.getState().cursor).toBe("2026-06-05T00:00:00.000Z");
+    expect(screen.getByTestId("focus-view")).toBeInTheDocument();
+    expect(screen.getByTestId("focus-replay")).toBeInTheDocument();
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("later");
+  });
+
+  it("a replay of a different session than requested never binds", () => {
+    seed(plan({ sessionId: "s-old" }));
+    replayOf("s-other", "2026-12-01T00:00:00.000Z");
+    renderFocus("plan1", { requestedSessionId: "s-old" });
+    expect(screen.queryByTestId("focus-view")).not.toBeInTheDocument();
+    expect(useReplayStore.getState().cursor).toBe("2026-12-01T00:00:00.000Z");
+  });
+});
+
+describe("FocusView — selection stays on the focused item (Sol P3 4)", () => {
+  it("re-pins the selection if something else moves it", () => {
+    seed(plan(), research("r1"));
+    renderFocus("plan1");
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("plan1");
+    act(() => { useArtifactStore.getState().openArtifact("r1"); });
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("plan1");
+  });
+});
+
+describe("FocusView — the decision's comment count jumps to its threads (Gemini #839)", () => {
+  it("the count is its own control, separate from Discuss, and focuses the Comments section", async () => {
+    seed(decision());
+    useArtifactStore.setState({ comments: { dec1: [
+      { id: "c1", artifactId: "dec1", author: "human", content: "Middleware worries me", createdAt: T, target: { artifactId: "dec1", optionId: "o1" } },
+      { id: "c2", artifactId: "dec1", author: "agent", content: "Fair", createdAt: T, target: { artifactId: "dec1", optionId: "o2" } },
+    ] } } as any);
+    renderFocus("dec1");
+    const count = await screen.findByTestId("focus-discuss-count");
+    expect(count).toHaveTextContent("2");
+    expect(count).toHaveAccessibleName("Go to 2 comments on the options");
+    // Discuss keeps opening the workbench and no longer carries the number.
+    const discuss = screen.getByRole("button", { name: /Expand to discuss/ });
+    expect(discuss.textContent).not.toMatch(/2/);
+    const section = document.querySelector<HTMLElement>("[data-dp-focus-comments]");
+    expect(section).not.toBeNull();
+    fireEvent.click(count);
+    expect(document.activeElement).toBe(section);
+    expect(section!.textContent).toContain("Middleware worries me");
   });
 });
