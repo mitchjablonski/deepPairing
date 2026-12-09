@@ -65,6 +65,8 @@ import { isDemoSessionId } from "@deeppairing/shared";
 import { useProvenance } from "./lib/provenance";
 import { useIsStandaloneSession } from "./lib/standaloneSession";
 import { ProvenanceChip, DemoTag } from "./components/ProvenanceMarker";
+import { FocusView } from "./components/FocusView";
+import { readFocusViewParams } from "./lib/focusViewParams";
 
 function App() {
   const history = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("history");
@@ -119,6 +121,8 @@ function EndedReviewHistory({ sessionId }: { sessionId: string }) {
 
 function LiveApp() {
   useSessionVisits();
+  // #838 — read once: a focus link is a page load, and "Open v2 →" is another.
+  const [focusParams] = useState(() => (typeof window === "undefined" ? null : readFocusViewParams(window.location.search)));
   const connected = useConnectionStore((s) => s.connected);
   const everConnected = useConnectionGraceStore((s) => s.everConnected);
   const connect = useConnectionStore((s) => s.connect);
@@ -706,6 +710,24 @@ function LiveApp() {
     window.addEventListener("dp:focus-artifact", focus);
     return () => window.removeEventListener("dp:focus-artifact", focus);
   }, []);
+
+  // #838 — `?view=focus`: one artifact, no sidebar. Every hook above still runs
+  // (connection, hydration, deep-link replay, sibling sync); only the shell is
+  // swapped. Toasts, dialogs and the offline banner stay reachable.
+  if (focusParams) {
+    return (
+      <FocusView
+        artifactId={focusParams.artifactId}
+        requestedSessionId={focusParams.sessionId}
+        hydrated={hydrated}
+        banner={tabOffline ? <DisconnectBanner /> : null}
+      >
+        <ReloadConfirmDialog />
+        <ToastLayer />
+        <AllowOnceDialogHost />
+      </FocusView>
+    );
+  }
 
   return (
     <div className="h-screen bg-surface-primary text-text-primary flex flex-col">
