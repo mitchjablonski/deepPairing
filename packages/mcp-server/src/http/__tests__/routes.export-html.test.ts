@@ -354,12 +354,20 @@ describe("POST /api/export.html (#836 — companion diagram snapshots)", () => {
     expect(strip(viaPost)).toBe(strip(viaGet));
     expect(viaPost).not.toContain("visual-snapshot\"");
     expect(viaPost).toContain("mermaid.live");
+    expect(viaGet).toContain("export from the companion with Share as page.");
   });
 
   it("includeCode:false in the body redacts and ignores snapshots", async () => {
     const html = await (await post({ includeCode: false, renderedDiagrams: { [diagramSnapshotKey("art_d", "v1", SOURCE)]: SVG } })).text();
     expect(html).not.toContain("visual-snapshot\"");
     expect(html).toContain("Diagram source omitted from this export.");
+    expect(html).not.toContain("export from the companion with Share as page.");
+  });
+
+  it("a supplied snapshot that doesn't match gets the plain note, no hint", async () => {
+    const html = await (await post({ renderedDiagrams: { "other-key": SVG } })).text();
+    expect(html).toContain("mermaid.live");
+    expect(html).not.toContain("export from the companion with Share as page.");
   });
 
   it("accepts a body past the 64 KiB mutation cap (snapshots are big) but refuses a malformed one", async () => {

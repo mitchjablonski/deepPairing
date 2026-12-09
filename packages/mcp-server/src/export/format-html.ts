@@ -995,8 +995,11 @@ function diagramSnapshotFor(ctx: RenderCtx, artifactId: string | undefined, visu
 // refs, ids namespaced, CSS scoped to the snapshot), and anything refused falls
 // back to the source note below, unchanged. With a snapshot the picture sits
 // above the SAME labelled source collapsible (closed, since the picture now
-// carries the meaning). Without one (the agent's export_session, the CLI, a
-// browser that couldn't render it) the page is byte-identical to before. The
+// carries the meaning). Without one the source note stays as it was; an export
+// that carried no snapshots at all (the agent's export_session, the CLI, a
+// plain GET) adds one hint sentence pointing at the companion's Share as page,
+// while a companion export whose snapshot for this diagram was refused gets the
+// plain note. The
 // page's promises all hold: zero requests, no scripts, the CSP untouched.
 function visualsBlock(visuals: unknown, ctx: RenderCtx, artifactId?: string): string {
   if (!Array.isArray(visuals) || visuals.length === 0) return "";
@@ -1037,7 +1040,13 @@ function visualsBlock(visuals: unknown, ctx: RenderCtx, artifactId?: string): st
             ? `<p class="visual-note">A diagram, rendered in deepPairing. This page is fully ` +
               `self-contained — it runs no scripts and makes no network requests — so the picture ` +
               `isn't drawn inline; the Mermaid source it was rendered from is below. Open it in ` +
-              `deepPairing, or paste it into any Mermaid viewer (e.g. mermaid.live), to see the diagram.</p>` +
+              `deepPairing, or paste it into any Mermaid viewer (e.g. mermaid.live), to see the diagram.` +
+              // #836 — the hint, only for an export that carried no snapshots at
+              // all (the agent's export_session, the CLI, a plain GET). A
+              // companion export whose snapshot for THIS diagram was refused
+              // gets the plain note: the hint would be advice already taken.
+              (ctx.snapshotsSupplied ? "" : ` To include the drawn diagram, export from the companion with Share as page.`) +
+              `</p>` +
               `<details class="visual-source" open><summary>Diagram source (Mermaid)</summary>` +
               `<pre class="code" data-language="mermaid"><code>${escText(src)}</code></pre></details>`
             : `<p class="visual-note">A diagram the pair drew and discussed. It is drawn in deepPairing.</p>` +
@@ -1217,6 +1226,9 @@ interface RenderCtx {
   diagramSnapshots: Map<string, string>;
   /** Monotonic counter for per-snapshot id namespaces. */
   snapshotSeq: { n: number };
+  /** #836 — true when the caller passed `renderedDiagrams` at all (the
+   *  companion's export). Only an export WITHOUT them gets the hint line. */
+  snapshotsSupplied: boolean;
 }
 
 function researchBody(a: Artifact, ctx: RenderCtx): string {
@@ -2205,6 +2217,7 @@ function renderSessionPage(state: HtmlSessionState, options: HtmlExportOptions):
     state, includeCode, projectRoot, commentsByArtifact,
     diagramSnapshots: includeCode ? acceptDiagramSnapshots(options.renderedDiagrams) : new Map(),
     snapshotSeq: { n: 0 },
+    snapshotsSupplied: options.renderedDiagrams !== undefined,
   };
 
   const events = buildTimeline({

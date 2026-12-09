@@ -56,7 +56,11 @@ function block(html: string): string {
   return html.slice(start, end + "</details>".length);
 }
 
-const NOTE_ONLY = formatSessionHtml(state(), OPTS);
+const HINT = "To include the drawn diagram, export from the companion with Share as page.";
+/** No snapshots supplied at all (agent / CLI / GET): the note plus the hint. */
+const NOTE_WITH_HINT = formatSessionHtml(state(), OPTS);
+/** Snapshots supplied, none usable for this diagram: the plain note. */
+const NOTE_ONLY = formatSessionHtml(state(), { ...OPTS, renderedDiagrams: {} });
 
 describe("#836 — a companion snapshot is inlined above the source", () => {
   it("inlines the sanitized picture and keeps the labelled source collapsible", () => {
@@ -118,8 +122,17 @@ describe("#836 — a companion snapshot is inlined above the source", () => {
     }
   });
 
-  it("no snapshots (the agent's export_session) leaves the page exactly as before", () => {
-    expect(formatSessionHtml(state(), { ...OPTS, renderedDiagrams: {} })).toBe(NOTE_ONLY);
+  it("no snapshots supplied (the agent's export_session) keeps the note and adds the hint", () => {
+    const b = block(NOTE_WITH_HINT);
+    expect(b).toContain(HINT);
+    expect(b).toContain("mermaid.live");
+    expect(b).toContain('<details class="visual-source" open>');
+    // The hint is the ONLY difference from the plain note.
+    expect(NOTE_WITH_HINT.replace(` ${HINT}`, "")).toBe(NOTE_ONLY);
+  });
+
+  it("snapshots supplied but none usable gets the plain note, no hint", () => {
+    expect(NOTE_ONLY).not.toContain(HINT);
     expect(formatSessionHtml(state(), { ...OPTS, renderedDiagrams: { [KEY]: 42 as unknown as string } })).toBe(NOTE_ONLY);
   });
 
@@ -127,6 +140,7 @@ describe("#836 — a companion snapshot is inlined above the source", () => {
     const redacted = formatSessionHtml(state(), { ...OPTS, includeCode: false });
     const withSnapshot = formatSessionHtml(state(), { ...OPTS, includeCode: false, renderedDiagrams: { [KEY]: FLOWCHART_SVG } });
     expect(withSnapshot).toBe(redacted);
+    expect(redacted).not.toContain(HINT);
     expect(withSnapshot).not.toContain("visual-snapshot\"");
   });
 
