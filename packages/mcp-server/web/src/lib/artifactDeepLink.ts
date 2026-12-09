@@ -7,6 +7,7 @@ export interface DeepLinkArtifactCandidate {
   id: string;
   sessionId: string;
   status: string;
+  createdAt?: string;
 }
 
 export interface ResolveArtifactDeepLinkInput {
@@ -20,11 +21,30 @@ export interface ResolveArtifactDeepLinkInput {
   artifacts: readonly DeepLinkArtifactCandidate[];
 }
 
+export interface ResolveInitialSessionFilterInput {
+  requestedSessionId: string | null;
+  hydrated: boolean;
+  currentSessionId: string | null;
+  replayActive: boolean;
+  replaySessionId: string | null;
+}
+
 export type ArtifactDeepLinkOutcome =
   | { action: "none" }
   | { action: "wait" }
-  | { action: "open"; artifactId: string }
+  | { action: "open"; artifactId: string; replayCursor?: string }
   | { action: "fallback"; reason: "not_found" | "closed"; title: string; body: string };
+
+/** Decide when a session-bound deep link should pre-select that session's sidebar filter. */
+export function resolveInitialSessionFilter(input: ResolveInitialSessionFilterInput): string | null {
+  const { requestedSessionId, hydrated, currentSessionId, replayActive, replaySessionId } = input;
+  if (!requestedSessionId) return null;
+  if (replayActive) {
+    return replaySessionId === requestedSessionId ? requestedSessionId : null;
+  }
+  if (!hydrated || currentSessionId !== requestedSessionId) return null;
+  return requestedSessionId;
+}
 
 /**
  * Mirrors `@deeppairing/shared`'s `CLOSED_ARTIFACT_STATUSES` without pulling
@@ -117,5 +137,9 @@ export function resolveArtifactDeepLink(input: ResolveArtifactDeepLinkInput): Ar
     };
   }
 
-  return { action: "open", artifactId: target.id };
+  return {
+    action: "open",
+    artifactId: target.id,
+    ...(replayActive && target.createdAt ? { replayCursor: target.createdAt } : {}),
+  };
 }

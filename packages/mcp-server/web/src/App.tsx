@@ -54,7 +54,11 @@ import { usePreflightBlockStore } from "./stores/preflightBlocks";
 import { useCrossProjectStore } from "./stores/crossProject";
 import { useContextBankStore } from "./stores/contextBank";
 import { useToastStore } from "./stores/toast";
-import { parseArtifactDeepLink, resolveArtifactDeepLink } from "./lib/artifactDeepLink";
+import {
+  parseArtifactDeepLink,
+  resolveArtifactDeepLink,
+  resolveInitialSessionFilter,
+} from "./lib/artifactDeepLink";
 import { displayCounts, shouldLandOnBank } from "./lib/bank";
 import { scrollToAnchor } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
@@ -323,14 +327,37 @@ function LiveApp() {
     setPendingDeepLinkReplay(null);
     // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
     // the normal landing already in place simply stands.
-    enterSessionReplay(target)
-      .then((ok) => {
-        if (!ok && pendingArtifactDeepLink !== null) setDeepLinkReplayFailed(true);
+    if (pendingArtifactDeepLink === null) {
+      void enterSessionReplay(target);
+      return;
+    }
+    openSessionReplay(target)
+      .then((result) => {
+        if (result.status === "superseded" || result.status === "cancelled") {
+          setPendingArtifactDeepLink(null);
+        } else if (result.status === "failed") {
+          setDeepLinkReplayFailed(true);
+        }
       })
       .catch(() => {
-        if (pendingArtifactDeepLink !== null) setDeepLinkReplayFailed(true);
+        setDeepLinkReplayFailed(true);
       });
   }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink]);
+
+  const initialSessionFilterAppliedRef = useRef(false);
+  useEffect(() => {
+    if (initialSessionFilterAppliedRef.current) return;
+    const filterOwner = resolveInitialSessionFilter({
+      requestedSessionId: initialDeepLink.sessionId,
+      hydrated,
+      currentSessionId: sessionId,
+      replayActive: replayOn,
+      replaySessionId,
+    });
+    if (!filterOwner) return;
+    initialSessionFilterAppliedRef.current = true;
+    useArtifactStore.getState().chooseAgentFilter(filterOwner);
+  }, [initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId]);
 
   useEffect(() => {
     if (!pendingArtifactDeepLink) return;
@@ -347,6 +374,12 @@ function LiveApp() {
     if (outcome.action === "wait" || outcome.action === "none") return;
     setPendingArtifactDeepLink(null);
     if (outcome.action === "open") {
+      if (outcome.replayCursor) {
+        const replay = useReplayStore.getState();
+        if (!replay.cursor || replay.cursor < outcome.replayCursor) {
+          replay.setCursor(outcome.replayCursor);
+        }
+      }
       useArtifactStore.getState().openArtifact(outcome.artifactId);
       setDeepLinkScrollTarget(outcome.artifactId);
       return;
@@ -394,17 +427,14 @@ function LiveApp() {
   useEffect(() => {
     if (bankLandingDecidedRef.current || !bank || !hydrated) return;
     bankLandingDecidedRef.current = true;
-    const deepLinkedSession =
-      typeof window === "undefined"
-        ? null
-        : new URLSearchParams(window.location.search).get("session");
+    const deepLinkedSession = initialDeepLink.sessionId;
     if (
       initialDeepLink.artifactId === null &&
       shouldLandOnBank(bank, { deepLinkedSession, currentProjectRoot: projectRoot })
     ) {
       setBankOpen(true);
     }
-  }, [bank, hydrated, projectRoot, setBankOpen, initialDeepLink.artifactId]);
+  }, [bank, hydrated, projectRoot, setBankOpen, initialDeepLink.sessionId, initialDeepLink.artifactId]);
   const [showHelp, setShowHelp] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -488,7 +518,7 @@ function LiveApp() {
       const seeding = seedWebviewProjectHash();
       if (seeding) await seeding;
       refreshSessions();
-      const requested = new URLSearchParams(window.location.search).get("session");
+      const requested = initialDeepLink.sessionId;
       try {
         const res = await apiGet(`${apiBase()}/api/active-sessions`);
         const data = await res.json();

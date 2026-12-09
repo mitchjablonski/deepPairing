@@ -4,6 +4,7 @@ import {
   isClosedDeepLinkStatus,
   parseArtifactDeepLink,
   resolveArtifactDeepLink,
+  resolveInitialSessionFilter,
 } from "../artifactDeepLink";
 
 describe("#838 slice 1 artifactDeepLink helper", () => {
@@ -142,5 +143,95 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
       title: "Artifact not found in this session",
       body: "Showing the session view instead.",
     });
+  });
+
+  it("includes target createdAt as replayCursor for a later artifact in cold replay and omits it on closed fallback", () => {
+    const artifacts = [
+      { id: "art_1", sessionId: "sess_hist", status: "draft", createdAt: "2026-08-01T00:00:00.000Z" },
+      { id: "art_2", sessionId: "sess_hist", status: "draft", createdAt: "2026-08-01T00:05:00.000Z" },
+      { id: "art_closed", sessionId: "sess_hist", status: "approved", createdAt: "2026-08-01T00:10:00.000Z" },
+    ];
+    expect(
+      resolveArtifactDeepLink({
+        requestedSessionId: "sess_hist",
+        requestedArtifactId: "art_2",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: true,
+        replaySessionId: "sess_hist",
+        replayFailed: false,
+        artifacts,
+      }),
+    ).toEqual({
+      action: "open",
+      artifactId: "art_2",
+      replayCursor: "2026-08-01T00:05:00.000Z",
+    });
+
+    expect(
+      resolveArtifactDeepLink({
+        requestedSessionId: "sess_hist",
+        requestedArtifactId: "art_closed",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: true,
+        replaySessionId: "sess_hist",
+        replayFailed: false,
+        artifacts,
+      }),
+    ).toEqual({
+      action: "fallback",
+      reason: "closed",
+      title: "That artifact is closed",
+      body: "Showing the session view instead.",
+    });
+  });
+
+  it("resolves initial sidebar filter only for a hydrated or replayed bound ?session= link", () => {
+    expect(
+      resolveInitialSessionFilter({
+        requestedSessionId: null,
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: false,
+        replaySessionId: null,
+      }),
+    ).toBeNull();
+    expect(
+      resolveInitialSessionFilter({
+        requestedSessionId: "sess_live",
+        hydrated: false,
+        currentSessionId: "sess_live",
+        replayActive: false,
+        replaySessionId: null,
+      }),
+    ).toBeNull();
+    expect(
+      resolveInitialSessionFilter({
+        requestedSessionId: "sess_live",
+        hydrated: true,
+        currentSessionId: "sess_other",
+        replayActive: false,
+        replaySessionId: null,
+      }),
+    ).toBeNull();
+    expect(
+      resolveInitialSessionFilter({
+        requestedSessionId: "sess_live",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: false,
+        replaySessionId: null,
+      }),
+    ).toBe("sess_live");
+    expect(
+      resolveInitialSessionFilter({
+        requestedSessionId: "sess_hist",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: true,
+        replaySessionId: "sess_hist",
+      }),
+    ).toBe("sess_hist");
   });
 });

@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildArtifactUrl, buildCompanionUrl, withPresentUrls } from "../companion-url.js";
+import { buildFirstCallHint, refreshFirstCallHintPort } from "../mcp/first-call-hint.js";
+import { createMcpServer } from "../mcp/server.js";
+import { FileStore } from "../store/file-store.js";
+import { withGlobalStore } from "./global-store-fixture.js";
 import type { ToolContext } from "../mcp/tools/types.js";
 import { handlePresentFindings } from "../mcp/tools/present-findings.js";
 import { handlePresentOptions } from "../mcp/tools/present-options.js";
@@ -276,5 +282,78 @@ describe("#838 slice 1 companionUrl and artifactUrl receipts", () => {
       companionUrl: "http://localhost:4530/?session=sess_deep_link",
       artifactUrl: `http://localhost:4530/?session=sess_deep_link&artifact=${approved.structuredContent?.artifactId}`,
     });
+  });
+
+  it("refreshes the first-call onboarding hint port after a recovered MCP write", async () => {
+    const fx = withGlobalStore("dp-first-hint-port-");
+    try {
+      const store = fx.track(new FileStore(fx.dir, "sess_hint_recovery"));
+      let livePort = 4100;
+      store.getLivePort = () => livePort;
+
+      const builtHint = await buildFirstCallHint(store, livePort);
+      expect(builtHint).toContain("http://localhost:4100");
+      expect(refreshFirstCallHintPort(builtHint, 4100, 4250)).toContain("http://localhost:4250");
+      expect(refreshFirstCallHintPort(builtHint, 4100, 4250)).not.toContain("http://localhost:4100");
+
+      const unsetHint = await buildFirstCallHint(store, 0);
+      expect(unsetHint).toContain("hasn't reported its port yet");
+      expect(refreshFirstCallHintPort(unsetHint, 0, 4250)).toContain("http://localhost:4250");
+
+      const origCreate = store.createArtifact.bind(store);
+      store.createArtifact = async (input) => {
+        livePort = 4250;
+        return origCreate(input);
+      };
+
+      const { server } = createMcpServer(store, () => {}, 4100);
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await server.connect(serverTransport);
+      const client = new Client({ name: "hint-port-test", version: "1.0" });
+      await client.connect(clientTransport);
+
+      // Malformed first call keeps the first-success latch armed.
+      const invalid = await client.callTool({ name: "present_findings", arguments: { title: "Bad" } });
+      expect(invalid.isError).toBe(true);
+      expect((invalid as any)._meta?.code).toBe("INPUT_VALIDATION_FAILED");
+
+      // Next valid call recovers the daemon live port mid-flight; both receipt and hint use 4250.
+      const res = await client.callTool({
+        name: "present_findings",
+        arguments: {
+          title: "Recovered port check",
+          summary: "Verifies receipt and onboarding hint share the recovered live port.",
+          findings: [{
+            category: "correctness",
+            title: "Port drift",
+            detail: "Onboarding hint previously kept startup port.",
+            evidence: [{
+              filePath: "src/mcp/server.ts",
+              lineStart: 1,
+              lineEnd: 2,
+              snippet: "firstCallHint",
+              explanation: "Rewrites header port before delivery.",
+            }],
+            significance: "medium",
+            recommendation: "Refresh header port on delivery.",
+          }],
+        },
+      });
+      expect(res.isError).toBeUndefined();
+      const blocks = (res.content as Array<{ type: string; text: string }>) ?? [];
+      expect(blocks[0]?.text).toContain("localhost:4250");
+      expect(blocks[0]?.text).not.toContain("localhost:4100");
+      expect(blocks[1]?.text).toContain("http://localhost:4250");
+      expect(blocks[1]?.text).not.toContain("http://localhost:4100");
+      expect((res as any).structuredContent).toMatchObject({
+        companionUrl: "http://localhost:4250/?session=sess_hint_recovery",
+        artifactUrl: `http://localhost:4250/?session=sess_hint_recovery&artifact=${(res as any).structuredContent?.artifactId}`,
+      });
+
+      const onboarding = await client.readResource({ uri: "deeppairing://onboarding" });
+      expect((onboarding.contents[0] as { text?: string })?.text).toContain("http://localhost:4250");
+    } finally {
+      fx.dispose();
+    }
   });
 });
