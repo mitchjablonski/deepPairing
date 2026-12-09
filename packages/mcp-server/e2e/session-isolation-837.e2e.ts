@@ -17,7 +17,7 @@ const claudeId = "12345678-1234-4000-8000-123456789abc";
 const html = (title: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><h1>${title}</h1></html>`;
 
 type ArtifactReceipt = { id: string; title: string };
-type CatalogEntry = { sessionId: string; artifactCount: number; lastActivity?: string; live?: boolean };
+type CatalogEntry = { sessionId: string; artifactCount: number; label?: string; lastActivity?: string; live?: boolean };
 type CliReceipt = { sessionId: string; artifactId: string; companionUrl: string };
 
 function artifactKeys(artifacts: ArtifactReceipt[]): ArtifactReceipt[] {
@@ -64,14 +64,18 @@ test("#837 same-root MCP split, MCP fallback and implicit CLI review route indep
   });
   const clients = new Set<Client>();
 
-  async function connect(name: string, sessionId?: string) {
+  async function connect(name: string, sessionId?: string, label?: string) {
     const client = new Client({ name, version: "1" });
     clients.add(client);
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [path.join(dist, "standalone.js")],
       cwd: project,
-      env: { ...env, ...(sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}) },
+      env: {
+        ...env,
+        ...(sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}),
+        ...(label ? { DEEPPAIRING_SESSION_LABEL: label } : {}),
+      },
       stderr: "pipe",
     });
     // Keep wrapper stderr drained without logging any daemon credentials.
@@ -127,7 +131,7 @@ test("#837 same-root MCP split, MCP fallback and implicit CLI review route indep
     expect(port).toBeGreaterThanOrEqual(Number(env.DEEPPAIRING_PORT_BASE));
     expect(port).toBeLessThan(Number(env.DEEPPAIRING_PORT_BASE) + Number(env.DEEPPAIRING_PORT_SPAN));
 
-    const [claude, anonymous] = await settled([connect("synthetic-claude", claudeId), connect("anonymous-first")] as const);
+    const [claude, anonymous] = await settled([connect("synthetic-claude", claudeId, "  Review   worker  "), connect("anonymous-first")] as const);
     const cliTitle = "Standalone page marker";
     const cliFile = path.join(project, "standalone.html");
     await fs.writeFile(cliFile, html(cliTitle), "utf8");
@@ -157,6 +161,9 @@ test("#837 same-root MCP split, MCP fallback and implicit CLI review route indep
         [cli.sessionId, [{ id: cli.artifactId, title: cliTitle }]],
       ]);
       const catalog = await http<{ sessions: CatalogEntry[] }>("/api/active-sessions");
+      expect(catalog.sessions.find((session) => session.sessionId === split)?.label).toBe("Review worker");
+      expect(catalog.sessions.find((session) => session.sessionId === fallback)?.label).toBeUndefined();
+      expect(catalog.sessions.find((session) => session.sessionId === cli.sessionId)?.label).toBeUndefined();
       expect(catalog.sessions.filter(({ artifactCount }) => artifactCount > 0)
         .map(({ sessionId, artifactCount }) => [sessionId, artifactCount]).sort())
         .toEqual([...expected].map(([sessionId, artifacts]) => [sessionId, artifacts.length]).sort());
@@ -220,7 +227,7 @@ test("#837 same-root MCP split, MCP fallback and implicit CLI review route indep
       const filter = unbound.getByTestId("agents-filter-menu");
       await expect(filter.locator('option[value="all"]')).toHaveText("All (4)", { timeout: 15_000 });
       await expect(filter).toHaveValue("all");
-      await expect(filter.locator(`option[value="${split}"]`)).toHaveText(/\(1\)$/);
+      await expect(filter.locator(`option[value="${split}"]`)).toHaveText("Review worker (1)");
       await expect(filter.locator(`option[value="${fallback}"]`)).toHaveText(/\(2\)$/);
       await expect(filter.locator(`option[value="${cli.sessionId}"]`)).toHaveText(/\(1\)$/);
       const row = (id: string) => unbound.locator(`[data-artifact-item="${id}"]`);
@@ -232,6 +239,7 @@ test("#837 same-root MCP split, MCP fallback and implicit CLI review route indep
     } finally {
       await fresh.close();
     }
+    console.log("Verified the normalized MCP wrapper label in the daemon catalog and Chromium agent filter.");
     console.log("Verified 3 companion buckets and 4 persisted receipts, a second anonymous wrapper append, the bound CLI page and unbound grouped browsing in Chromium.");
   } finally {
     try {
