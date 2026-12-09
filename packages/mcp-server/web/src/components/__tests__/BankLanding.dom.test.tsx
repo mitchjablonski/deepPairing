@@ -231,6 +231,7 @@ function makeArtifact(id: string, sessionId: string, status: Artifact["status"] 
     status,
     statusHistory: [],
     content: { html: "<p>hi</p>", title: id },
+    agentReasoning: null,
     createdAt: "2026-08-01T00:00:00.000Z",
     updatedAt: "2026-08-01T00:00:00.000Z",
   };
