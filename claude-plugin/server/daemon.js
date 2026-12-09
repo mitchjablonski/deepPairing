@@ -45196,6 +45196,13 @@ function applyTopLevelGuards(app, opts) {
   });
 }
 
+// src/session-id.ts
+function normalizeSessionLabel(value) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  return Array.from(trimmed).slice(0, 80).join("").trimEnd() || void 0;
+}
+
 // src/mcp/tools/page-watch-feedback.ts
 function formatRefusedWatchLine(a, r, ended = false) {
   const visible = ended ? `The saved page stayed at v${a.version}.` : `Your pair still sees v${a.version}.`;
@@ -45684,6 +45691,7 @@ function createActiveSessionRoutes(sessions, sessionMeta, daemonHash, activeSess
       return [{
         sessionId: id,
         title: meta3?.title ?? id,
+        ...meta3?.label ? { label: meta3.label } : {},
         project: meta3?.project ?? "",
         artifactCount: store.getArtifacts().length,
         // D8 (M8) — honest liveness. The data map deliberately retains
@@ -45839,8 +45847,10 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       store = createSession(sessionId);
       sessions.set(sessionId, store);
     }
+    const label = normalizeSessionLabel(meta3.label);
     sessionMeta.set(sessionId, {
       title: meta3.title ?? sessionId,
+      ...label ? { label } : {},
       project: meta3.project ?? "",
       registeredAt: (/* @__PURE__ */ new Date()).toISOString(),
       lastActivity: (/* @__PURE__ */ new Date()).toISOString()
@@ -47115,6 +47125,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       return [{
         sessionId: id,
         title: meta3?.title ?? id,
+        ...meta3?.label ? { label: meta3.label } : {},
         project: meta3?.project ?? "",
         artifactCount: store.getArtifacts().length,
         registeredAt: meta3?.registeredAt

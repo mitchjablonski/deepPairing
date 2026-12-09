@@ -93,6 +93,8 @@ You need Claude Code and Node on your `PATH`. Node 22 or 24 is recommended. Node
 
 If something is stuck, run `/deeppairing:doctor` (or `deeppairing doctor`) — it checks daemon, hook, ledger, clock, and standalone end-marker health — and see [docs/troubleshooting.md](docs/troubleshooting.md).
 
+If you launch the MCP wrapper from a harness, set `DEEPPAIRING_SESSION_LABEL` in the wrapper environment to name the current session in the Companion. It accepts up to 80 characters after whitespace normalization. The latest wrapper registration for the session determines its label. Supply the same label when launching a fresh wrapper. Standalone CLI reviews use their existing labels.
+
 ## Standalone CLI
 
 Other agents drive the same review loop through the `deeppairing` CLI with no MCP setup. `deeppairing guide` prints the protocol, so the instructions always match the version you run. Connecting and authenticating each agent stays with that agent and your setup of it.
