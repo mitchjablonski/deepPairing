@@ -1,0 +1,231 @@
+import { describe, it, expect, vi } from "vitest";
+import { buildArtifactUrl, buildCompanionUrl, withPresentUrls } from "../companion-url.js";
+import type { ToolContext } from "../mcp/tools/types.js";
+import { handlePresentFindings } from "../mcp/tools/present-findings.js";
+import { handlePresentOptions } from "../mcp/tools/present-options.js";
+import { handlePresentSpec } from "../mcp/tools/present-spec.js";
+import { handlePresentPlan } from "../mcp/tools/present-plan.js";
+import { handlePresentCodeChange } from "../mcp/tools/present-code-change.js";
+import { handlePresentChangeset } from "../mcp/tools/present-changeset.js";
+import { handlePresentDebrief } from "../mcp/tools/present-debrief.js";
+import { handlePresentExplainer } from "../mcp/tools/present-explainer.js";
+import { handlePresentPage } from "../mcp/tools/present-page.js";
+
+function createFakeContext(port = 4312, sessionId = "session_test_838"): ToolContext {
+  const artifacts: any[] = [];
+  let dupHit = false;
+  const store: any = {
+    getSessionId: () => sessionId,
+    getLivePort: () => port,
+    getArtifacts: async () => artifacts,
+    getRejectedApproaches: async () => [],
+    getPreferences: async () => ({ avoid: [], require: [] }),
+    createArtifact: async (input: any) => {
+      const artifact = {
+        ...input,
+        version: 1,
+        status: "draft",
+        createdAt: "2026-12-09T00:00:00.000Z",
+        updatedAt: "2026-12-09T00:00:00.000Z",
+      };
+      artifacts.push(artifact);
+      return artifact;
+    },
+    recordPreflightTrace: async () => {},
+    recordDecisionRequest: async () => {},
+    recordPlanReview: async () => {},
+    updateArtifactStatus: async () => {},
+    resolvePlanReview: async () => {},
+    markRequestServed: async () => false,
+    runStanceOperation: async () => ({ status: "none" }),
+  };
+  return {
+    server: { notification: vi.fn() } as any,
+    store,
+    broadcast: vi.fn(),
+    port,
+    state: {
+      checkFeedbackPollCount: 0,
+      reportedRejectedVerdicts: new Set(),
+      reportedPlanVerdicts: new Set(),
+    },
+    helpers: {
+      tryElicit: async () => null,
+      preflightRejectedApproaches: async () => ({
+        ok: true,
+        trace: {
+          checkedCount: 0,
+          blockedCount: 0,
+          matchedIds: [],
+          teamAvoidCount: 0,
+          teamRequireCount: 0,
+          matchedTeamPrefs: [],
+        } as any,
+      }),
+      autoNameSession: async () => {},
+      getPassiveFeedback: async () => "",
+      beginPresentIdempotency: async () =>
+        dupHit
+          ? { duplicate: { artifactId: artifacts[0]!.id, type: artifacts[0]!.type } }
+          : { commit: () => { dupHit = true; }, abort: () => {} },
+    },
+  };
+}
+
+describe("#838 slice 1 companionUrl and artifactUrl receipts", () => {
+  it("builds companionUrl and artifactUrl cleanly with and without session", () => {
+    expect(buildCompanionUrl(3847)).toBe("http://localhost:3847/");
+    expect(buildCompanionUrl(3847, "sess_1")).toBe("http://localhost:3847/?session=sess_1");
+    expect(buildArtifactUrl("http://localhost:3847/?session=sess_1", "art_abc")).toBe(
+      "http://localhost:3847/?session=sess_1&artifact=art_abc",
+    );
+    expect(buildArtifactUrl("http://localhost:3847/", "art_abc")).toBe(
+      "http://localhost:3847/?artifact=art_abc",
+    );
+  });
+
+  it("leaves error results and invalid ports unchanged in withPresentUrls", () => {
+    const errRes = { content: [{ type: "text" as const, text: "bad" }], isError: true };
+    expect(withPresentUrls(errRes, 3847, "s1", "art_1")).toBe(errRes);
+    const okRes = { content: [{ type: "text" as const, text: "ok" }] };
+    expect(withPresentUrls(okRes, 0, "s1", "art_1")).toBe(okRes);
+  });
+
+  it("returns artifactUrl next to companionUrl across all 9 MCP present_* tools", async () => {
+    const cases: Array<{ name: string; run: (ctx: ToolContext) => Promise<any> }> = [
+      {
+        name: "present_findings",
+        run: (ctx) => handlePresentFindings(ctx, {
+          title: "Billing audit",
+          summary: "One bounded issue in ledger calculations.",
+          findings: [{
+            category: "correctness",
+            title: "Rounding drift",
+            detail: "Floating-point cents lose precision across totals.",
+            evidence: [{
+              filePath: "src/billing/ledger.ts",
+              lineStart: 10,
+              lineEnd: 12,
+              snippet: "const total = a + b;",
+              explanation: "Uses binary floats for currency.",
+            }],
+            significance: "medium",
+            recommendation: "Store integer cents.",
+          }],
+        }),
+      },
+      {
+        name: "present_options",
+        run: (ctx) => handlePresentOptions(ctx, {
+          title: "Storage backend",
+          context: "Choose the primary storage engine for invoice records.",
+          options: [
+            { id: "sqlite", title: "SQLite", description: "Embedded single-file database.", pros: ["zero ops"], cons: ["single writer"], effort: "low", risk: "low", recommendation: true },
+            { id: "pg", title: "PostgreSQL", description: "Managed relational server.", pros: ["concurrent writes"], cons: ["extra service"], effort: "medium", risk: "low" },
+          ],
+        }),
+      },
+      {
+        name: "present_spec",
+        run: (ctx) => handlePresentSpec(ctx, {
+          title: "Invoice Rounding Spec",
+          objective: "Use exact integer cents across billing.",
+          context: "Float math drifts on multi-line invoices.",
+          requirements: [{
+            id: "REQ-1",
+            statement: "Store every line item amount as integer cents.",
+            rationale: "Prevents penny drift.",
+            acceptanceCriteria: ["Sum of 3x $0.10 equals 30 cents"],
+          }],
+          design: "Convert amounts at API ingress.",
+        }),
+      },
+      {
+        name: "present_plan",
+        run: (ctx) => handlePresentPlan(ctx, {
+          title: "Invoice Rounding Plan",
+          estimatedChanges: 2,
+          steps: [{ description: "Switch ledger math to integer cents", reasoning: "Eliminates float rounding errors", files: ["src/billing/ledger.ts"] }],
+        }),
+      },
+      {
+        name: "present_code_change",
+        run: (ctx) => handlePresentCodeChange(ctx, {
+          filePath: "src/billing/ledger.ts",
+          changeType: "modify",
+          before: "const cents = dollars * 100;",
+          after: "const cents = Math.round(dollars * 100);",
+          reasoning: "Avoid float drift on fractional dollars",
+        }),
+      },
+      {
+        name: "present_changeset",
+        run: (ctx) => handlePresentChangeset(ctx, {
+          title: "Billing rounding changeset",
+          summary: "Use rounded integer cents in ledger.ts",
+          files: [{
+            path: "src/billing/ledger.ts",
+            changeType: "modified",
+            hunks: [{
+              lines: [
+                { kind: "del", content: "const cents = dollars * 100;", oldLine: 4 },
+                { kind: "add", content: "const cents = Math.round(dollars * 100);", newLine: 4 },
+              ],
+            }],
+          }],
+        }),
+      },
+      {
+        name: "present_debrief",
+        run: (ctx) => handlePresentDebrief(ctx, {
+          title: "Billing rounding debrief",
+          summary: "Converted invoice totals to integer cents across the billing ledger.",
+          sections: [{ title: "Ledger math updated", body: "All line-item sums now operate on integer cents." }],
+        }),
+      },
+      {
+        name: "present_explainer",
+        run: (ctx) => handlePresentExplainer(ctx, {
+          title: "How invoice totals are calculated",
+          overview: "Walks through line-item normalization and subtotal aggregation in the billing ledger.",
+          sections: [{
+            heading: "1. Normalize to cents",
+            body: "Incoming decimal amounts are converted to integer cents before summation.",
+            evidence: [{
+              filePath: "src/billing/ledger.ts",
+              lineStart: 4,
+              lineEnd: 6,
+              snippet: "const cents = Math.round(dollars * 100);",
+              explanation: "Single normalization point.",
+            }],
+          }],
+        }),
+      },
+      {
+        name: "present_page",
+        run: (ctx) => handlePresentPage(ctx, {
+          title: "Billing Review Page",
+          html: "<!doctype html><title>Billing Review Page</title><h1>Billing Review Page</h1><p>Summary.</p>",
+        }),
+      },
+    ];
+
+    for (const tc of cases) {
+      const ctx = createFakeContext(4510, "sess_deep_link");
+      const res = await tc.run(ctx);
+      expect(res.isError, `${tc.name}: ${res.content?.[0]?.text ?? ""}`).toBeUndefined();
+      expect(res.structuredContent, tc.name).toMatchObject({
+        artifactId: expect.stringMatching(/^art_/),
+        companionUrl: "http://localhost:4510/?session=sess_deep_link",
+        artifactUrl: expect.stringMatching(/^http:\/\/localhost:4510\/\?session=sess_deep_link&artifact=art_/),
+      });
+      const dup = await tc.run(ctx);
+      expect(dup.structuredContent, `${tc.name} dedup`).toMatchObject({
+        deduplicated: true,
+        artifactId: res.structuredContent.artifactId,
+        companionUrl: res.structuredContent.companionUrl,
+        artifactUrl: res.structuredContent.artifactUrl,
+      });
+    }
+  });
+});

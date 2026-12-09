@@ -1,0 +1,119 @@
+export interface ArtifactDeepLinkQuery {
+  sessionId: string | null;
+  artifactId: string | null;
+}
+
+export interface DeepLinkArtifactCandidate {
+  id: string;
+  sessionId: string;
+  status: string;
+}
+
+export interface ResolveArtifactDeepLinkInput {
+  requestedSessionId: string | null;
+  requestedArtifactId: string | null;
+  hydrated: boolean;
+  currentSessionId: string | null;
+  replayActive: boolean;
+  replaySessionId: string | null;
+  replayFailed: boolean;
+  artifacts: readonly DeepLinkArtifactCandidate[];
+}
+
+export type ArtifactDeepLinkOutcome =
+  | { action: "none" }
+  | { action: "wait" }
+  | { action: "open"; artifactId: string }
+  | { action: "fallback"; reason: "not_found" | "closed"; title: string; body: string };
+
+/**
+ * Mirrors `@deeppairing/shared`'s `CLOSED_ARTIFACT_STATUSES` without pulling
+ * Zod / `@deeppairing/shared` runtime into the entry chunk (pinned by parity test).
+ */
+export const CLOSED_DEEP_LINK_STATUSES: ReadonlySet<string> = new Set([
+  "superseded",
+  "retracted",
+  "rejected",
+  "obsolete",
+  "approved",
+]);
+
+export function isClosedDeepLinkStatus(status: string | undefined): boolean {
+  return status !== undefined && CLOSED_DEEP_LINK_STATUSES.has(status);
+}
+
+/** Parse `?session=` and `?artifact=` from `window.location.search`. */
+export function parseArtifactDeepLink(search: string): ArtifactDeepLinkQuery {
+  const params = new URLSearchParams(search);
+  const rawSession = params.get("session")?.trim();
+  const rawArtifact = params.get("artifact")?.trim();
+  return {
+    sessionId: rawSession ? rawSession : null,
+    artifactId: rawArtifact ? rawArtifact : null,
+  };
+}
+
+/**
+ * #838 slice 1 — decide when an `?artifact=<id>` deep link can select its
+ * target or fall back to the session view with a toast. When `?session=` is
+ * present, waits until that exact session (live or replay) has hydrated so an
+ * earlier default/other session's frame never satisfies or fails the lookup.
+ */
+export function resolveArtifactDeepLink(input: ResolveArtifactDeepLinkInput): ArtifactDeepLinkOutcome {
+  const {
+    requestedSessionId,
+    requestedArtifactId,
+    hydrated,
+    currentSessionId,
+    replayActive,
+    replaySessionId,
+    replayFailed,
+    artifacts,
+  } = input;
+
+  if (!requestedArtifactId) return { action: "none" };
+
+  if (requestedSessionId !== null) {
+    if (replayFailed) {
+      return {
+        action: "fallback",
+        reason: "not_found",
+        title: "Artifact not found in this session",
+        body: "Showing the session view instead.",
+      };
+    }
+    if (replayActive) {
+      if (replaySessionId !== requestedSessionId) return { action: "wait" };
+    } else if (!hydrated || currentSessionId !== requestedSessionId) {
+      return { action: "wait" };
+    }
+  } else if (!hydrated) {
+    return { action: "wait" };
+  }
+
+  const target = artifacts.find(
+    (artifact) =>
+      artifact.id === requestedArtifactId &&
+      (requestedSessionId === null || artifact.sessionId === requestedSessionId),
+  );
+
+  if (!target) {
+    return {
+      action: "fallback",
+      reason: "not_found",
+      title: "Artifact not found in this session",
+      body: "Showing the session view instead.",
+    };
+  }
+
+  if (isClosedDeepLinkStatus(target.status)) {
+    return {
+      action: "fallback",
+      reason: "closed",
+      title: "That artifact is closed",
+      body: "Showing the session view instead.",
+    };
+  }
+
+  return { action: "open", artifactId: target.id };
+}

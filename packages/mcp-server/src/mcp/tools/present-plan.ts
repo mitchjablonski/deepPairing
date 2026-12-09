@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentPlanInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle, maybeUpdateTaskStatus } from "../tasks-probe.js";
@@ -56,7 +57,13 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
   // N2 (#226) — short-window de-dup for an identical, still-draft present_plan.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_plan", hashPresentArgs(args));
   if (dedup.duplicate) {
-    const response = buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId,
+    );
     if (coexistenceNote) response.content.push({ type: "text", text: coexistenceNote });
     return response;
   }
@@ -131,12 +138,12 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
     await ctx.store.updateArtifactStatus(id, "approved", "elicit_accept");
     await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
     await ctx.store.resolvePlanReview(id, "approved");
-    return {
+    return withPresentUrls({
       content: [{ type: "text", text: `Plan "${args?.title}" approved (${id}). Proceed with implementation.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${await ctx.helpers.getPassiveFeedback()}` }],
-    };
+    }, reviewPort, ctx.store.getSessionId?.(), id);
   }
 
-  return {
+  return withPresentUrls({
     content: [{ type: "text", text: `Plan "${args?.title}" presented for review (${id}). Human can approve/revise/reject at localhost:${reviewPort}. Call check_feedback for their verdict.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${await ctx.helpers.getPassiveFeedback()}` }],
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }

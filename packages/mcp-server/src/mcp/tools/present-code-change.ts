@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentCodeChangeInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle, maybeUpdateTaskStatus } from "../tasks-probe.js";
@@ -17,7 +18,14 @@ export async function handlePresentCodeChange(ctx: ToolContext, args: any): Prom
   // tool-level early return (N2's dedup included).
   const op = await beginStanceOperation(ctx, "present_code_change", args);
   if (op.refusal) return op.refusal;
-  if (op.replay) return admittedResult(op.replay);
+  if (op.replay) {
+    return withPresentUrls(
+      admittedResult(op.replay),
+      ctx.store.getLivePort?.() ?? ctx.port,
+      ctx.store.getSessionId?.(),
+      String(op.replay.artifactId),
+    );
+  }
 
   // #3 — when `before` is omitted, reconstruct it from the most recent prior
   // code_change for the same file so the UI renders a focused diff instead of
@@ -54,7 +62,13 @@ export async function handlePresentCodeChange(ctx: ToolContext, args: any): Prom
     notifyResourcesListChanged(ctx.server);
     if (admittedArtifact) await maybeEmitTaskHandle(ctx.server, admittedArtifact, ctx.store);
     const notes = codeChangeNotes(all, admittedId, filePath);
-    return admittedResult(outcome.admitted, ` Human can review at localhost:${ctx.store.getLivePort?.() ?? ctx.port}.${notes.closeNote}${notes.changesetNudge}`);
+    const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      admittedResult(outcome.admitted, ` Human can review at localhost:${reviewPort}.${notes.closeNote}${notes.changesetNudge}`),
+      reviewPort,
+      ctx.store.getSessionId?.(),
+      admittedId,
+    );
   }
 
   // N2 (#226) — short-window de-dup: an identical present_code_change still in
@@ -62,7 +76,15 @@ export async function handlePresentCodeChange(ctx: ToolContext, args: any): Prom
   // the raw args, so the history-based `before` reconstruction (which differs
   // once the first twin lands) can't defeat the match.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_code_change", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId,
+    );
+  }
   // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
   // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
   const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
@@ -146,15 +168,15 @@ export async function handlePresentCodeChange(ctx: ToolContext, args: any): Prom
     if (elicitAction === "approve") {
       await ctx.store.updateArtifactStatus(id, "approved");
       await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
-      return {
+      return withPresentUrls({
         content: [{ type: "text", text: `Code change approved (${id}): ${effectiveChangeType} ${filePath}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
-      };
+      }, reviewPort, ctx.store.getSessionId?.(), id);
     }
   }
 
-  return {
+  return withPresentUrls({
     content: [{ type: "text", text: `Code change presented for review (${id}): ${effectiveChangeType} ${filePath}. Human can review at localhost:${reviewPort}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 /** #215 K1 / #252 — the changeset nudge and the trivial-fix close-note, shared

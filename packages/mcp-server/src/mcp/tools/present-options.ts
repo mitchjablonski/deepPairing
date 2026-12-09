@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentOptionsInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle } from "../tasks-probe.js";
@@ -57,7 +58,15 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
   if (op.refusal) return op.refusal;
   // #572 — a replay serves the SAVED result: no re-normalization; any brief
   // line is a current advisory derived from the saved card's pin.
-  if (op.replay) return withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, String(op.replay.artifactId), args));
+  if (op.replay) {
+    const replayId = String(op.replay.artifactId);
+    return withPresentUrls(
+      withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, replayId, args)),
+      ctx.store.getLivePort?.() ?? ctx.port,
+      ctx.store.getSessionId?.(),
+      replayId,
+    );
+  }
   const { context, options: validatedOptions, stakes } = validated.data;
   // M1.1 — the short fork-naming title (already trimmed/capped by the input
   // schema). When present it becomes the artifact/session title, the card
@@ -115,7 +124,14 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
     const briefLine = outcome.admitted.status === "admitted" && !outcome.rebound
       ? formatBriefNotes(brief)
       : savedBriefAdvisory(admitted, args, arts);
-    return admittedResult(outcome.admitted, ` They can select at localhost:${ctx.store.getLivePort?.() ?? ctx.port}.${briefLine}`);
+    const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const admittedId = String(outcome.admitted.artifactId);
+    return withPresentUrls(
+      admittedResult(outcome.admitted, ` They can select at localhost:${reviewPort}.${briefLine}`),
+      reviewPort,
+      ctx.store.getSessionId?.(),
+      admittedId,
+    );
   }
 
   // N2 (#226) — short-window de-dup: an identical present_options still in
@@ -126,12 +142,13 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
   if (dedup.duplicate) {
     const dupArt = (await ctx.store.getArtifacts()).find((a) => a.id === dedup.duplicate!.artifactId);
     const dupDecisionId = (dupArt?.content as { decisionId?: unknown } | undefined)?.decisionId;
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
     // #572 — dedup serves the saved card: a current advisory from its pin.
-    return withSuffix(buildDedupResponse(
+    return withPresentUrls(withSuffix(buildDedupResponse(
       dedup.duplicate,
-      ctx.store.getLivePort?.() ?? ctx.port,
+      dupPort,
       typeof dupDecisionId === "string" ? { decisionId: dupDecisionId } : undefined,
-    ), await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args));
+    ), await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args)), dupPort, ctx.store.getSessionId?.(), dedup.duplicate.artifactId);
   }
   // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
   // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
@@ -224,8 +241,8 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
   // fork-naming title. Use the SAME label the artifact stores (`artifactTitle`
   // = title ?? context): byte-identical for a title-less call, short and
   // quotable when a title exists.
-  return {
+  return withPresentUrls({
     content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
     structuredContent: { artifactId: id, decisionId },
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }

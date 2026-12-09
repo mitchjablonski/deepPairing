@@ -53,6 +53,8 @@ import { useConnectionStore, selectHydratedForBinding, seedWebviewProjectHash } 
 import { usePreflightBlockStore } from "./stores/preflightBlocks";
 import { useCrossProjectStore } from "./stores/crossProject";
 import { useContextBankStore } from "./stores/contextBank";
+import { useToastStore } from "./stores/toast";
+import { parseArtifactDeepLink, resolveArtifactDeepLink } from "./lib/artifactDeepLink";
 import { displayCounts, shouldLandOnBank } from "./lib/bank";
 import { scrollToAnchor } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
@@ -306,14 +308,87 @@ function LiveApp() {
    */
   /** A `?session=` id this daemon hasn't registered, awaiting hydration (M2). */
   const [pendingDeepLinkReplay, setPendingDeepLinkReplay] = useState<string | null>(null);
+  const initialDeepLink = useMemo(
+    () => parseArtifactDeepLink(typeof window === "undefined" ? "" : window.location.search),
+    [],
+  );
+  const [pendingArtifactDeepLink, setPendingArtifactDeepLink] = useState<string | null>(initialDeepLink.artifactId);
+  const [deepLinkReplayFailed, setDeepLinkReplayFailed] = useState(false);
+  const [deepLinkScrollTarget, setDeepLinkScrollTarget] = useState<string | null>(null);
+  const replaySessionId = useReplayStore((s) => s.sessionId);
+
   useEffect(() => {
     if (!pendingDeepLinkReplay || !hydrated) return;
     const target = pendingDeepLinkReplay;
     setPendingDeepLinkReplay(null);
     // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
     // the normal landing already in place simply stands.
-    enterSessionReplay(target).catch(() => {});
-  }, [pendingDeepLinkReplay, hydrated]);
+    enterSessionReplay(target, pendingArtifactDeepLink ?? undefined)
+      .then((ok) => {
+        if (!ok && pendingArtifactDeepLink !== null) setDeepLinkReplayFailed(true);
+      })
+      .catch(() => {
+        if (pendingArtifactDeepLink !== null) setDeepLinkReplayFailed(true);
+      });
+  }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink]);
+
+  useEffect(() => {
+    if (!pendingArtifactDeepLink) return;
+    const outcome = resolveArtifactDeepLink({
+      requestedSessionId: initialDeepLink.sessionId,
+      requestedArtifactId: pendingArtifactDeepLink,
+      hydrated,
+      currentSessionId: sessionId,
+      replayActive: replayOn,
+      replaySessionId,
+      replayFailed: deepLinkReplayFailed,
+      artifacts: allArtifacts,
+    });
+    if (outcome.action === "wait" || outcome.action === "none") return;
+    setPendingArtifactDeepLink(null);
+    if (outcome.action === "open") {
+      useArtifactStore.getState().openArtifact(outcome.artifactId);
+      setDeepLinkScrollTarget(outcome.artifactId);
+      return;
+    }
+    useToastStore.getState().push({
+      kind: "info",
+      title: outcome.title,
+      body: outcome.body,
+    });
+  }, [
+    pendingArtifactDeepLink,
+    initialDeepLink.sessionId,
+    hydrated,
+    sessionId,
+    replayOn,
+    replaySessionId,
+    deepLinkReplayFailed,
+    allArtifacts,
+  ]);
+
+  useEffect(() => {
+    if (!deepLinkScrollTarget || typeof window === "undefined") return;
+    let innerRaf = 0;
+    const outerRaf = window.requestAnimationFrame(() => {
+      innerRaf = window.requestAnimationFrame(() => {
+        const sidebarItem = Array.from(document.querySelectorAll<HTMLElement>("[data-artifact-item]"))
+          .find((el) => el.getAttribute("data-artifact-item") === deepLinkScrollTarget);
+        sidebarItem?.scrollIntoView?.({ block: "nearest" });
+        const pane = Array.from(document.querySelectorAll<HTMLElement>("[data-dp-pane]"))
+          .find((el) => el.getAttribute("data-artifact-id") === deepLinkScrollTarget && !el.hasAttribute("inert"));
+        if (pane) {
+          pane.scrollTop = 0;
+          pane.scrollIntoView?.({ block: "nearest" });
+        }
+        setDeepLinkScrollTarget(null);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outerRaf);
+      if (innerRaf) window.cancelAnimationFrame(innerRaf);
+    };
+  }, [deepLinkScrollTarget]);
 
   const bankLandingDecidedRef = useRef(false);
   useEffect(() => {
@@ -323,10 +398,13 @@ function LiveApp() {
       typeof window === "undefined"
         ? null
         : new URLSearchParams(window.location.search).get("session");
-    if (shouldLandOnBank(bank, { deepLinkedSession, currentProjectRoot: projectRoot })) {
+    if (
+      initialDeepLink.artifactId === null &&
+      shouldLandOnBank(bank, { deepLinkedSession, currentProjectRoot: projectRoot })
+    ) {
       setBankOpen(true);
     }
-  }, [bank, hydrated, projectRoot, setBankOpen]);
+  }, [bank, hydrated, projectRoot, setBankOpen, initialDeepLink.artifactId]);
   const [showHelp, setShowHelp] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showSettings, setShowSettings] = useState(false);

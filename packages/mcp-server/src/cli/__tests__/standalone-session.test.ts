@@ -184,18 +184,19 @@ describe("standalone wait CLI fixture", () => {
 describe("standalone page receipt mapping", () => {
   const receipt = { sessionId: "review_x", requestId: "11111111-1111-4111-8111-111111111111" };
   const url = "http://localhost:20001/?session=review_x";
+  const artifactUrl = `${url}&artifact=art_1`;
   const ok = (structuredContent: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: "ok" }], structuredContent });
 
   describe("pageReceiptFromResult", () => {
     it("passes a fresh file-backed present through", () => {
       expect(pageReceiptFromResult(receipt, url, ok({ artifactId: "art_1", sourcePath: "docs/p.html" })))
-        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, sourcePath: "docs/p.html" });
+        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, artifactUrl, sourcePath: "docs/p.html" });
     });
 
     it("carries non-blocking lint warnings into the CLI JSON (#714 gap 6)", () => {
       const warnings = [{ code: "no_headings", message: "The page has no headings." }];
       expect(pageReceiptFromResult(receipt, url, ok({ artifactId: "art_1", warnings })))
-        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, warnings });
+        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, artifactUrl, warnings });
       expect(pageReceiptFromResult(receipt, url, ok({ artifactId: "art_1", warnings: [] }))).not.toHaveProperty("warnings");
     });
 
@@ -204,7 +205,7 @@ describe("standalone page receipt mapping", () => {
         artifactId: "art_1", sourcePath: "docs/p.html", replayed: true, status: "superseded",
         currentArtifactId: "art_2", currentVersion: 2, currentStatus: "draft",
       }))).toEqual({
-        ...receipt, artifactId: "art_1", companionUrl: url, sourcePath: "docs/p.html", replayed: true, status: "superseded",
+        ...receipt, artifactId: "art_1", companionUrl: url, artifactUrl, sourcePath: "docs/p.html", replayed: true, status: "superseded",
         currentArtifactId: "art_2", currentVersion: 2, currentStatus: "draft",
         note: "replayed; the page has since moved to v2 (art_2)",
       });
@@ -213,11 +214,11 @@ describe("standalone page receipt mapping", () => {
     it("keeps a still-approved parent's real status beside its successor, and notes a closed page without one", () => {
       expect(pageReceiptFromResult(receipt, url, ok({
         artifactId: "art_1", replayed: true, status: "approved", currentArtifactId: "art_2", currentVersion: 2, currentStatus: "draft",
-      }))).toMatchObject({ status: "approved", currentArtifactId: "art_2", currentStatus: "draft", note: "replayed; the page has since moved to v2 (art_2)" });
+      }))).toMatchObject({ artifactUrl, status: "approved", currentArtifactId: "art_2", currentStatus: "draft", note: "replayed; the page has since moved to v2 (art_2)" });
       expect(pageReceiptFromResult(receipt, url, ok({ artifactId: "art_1", replayed: true, status: "rejected" })))
-        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, replayed: true, status: "rejected", note: "replayed; the page is rejected" });
+        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, artifactUrl, replayed: true, status: "rejected", note: "replayed; the page is rejected" });
       expect(pageReceiptFromResult(receipt, url, ok({ artifactId: "art_1", replayed: true, status: "draft" })))
-        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, replayed: true, status: "draft" });
+        .toEqual({ ...receipt, artifactId: "art_1", companionUrl: url, artifactUrl, replayed: true, status: "draft" });
     });
 
     it("maps a gate refusal to the typed receipt with the verbatim reason", () => {
@@ -728,9 +729,11 @@ describe("standalone one-command present page --file (#819 sts-xf4o)", () => {
       expect(res.isError).toBeUndefined();
       expect(res.sessionId).toMatch(/^review_/);
       expect(res.requestId).toMatch(UUID_RE);
+      const expectedCompanion = `http://localhost:42000/?session=${encodeURIComponent(res.sessionId)}`;
       expect(res).toMatchObject({
         artifactId: expect.stringMatching(/^art_/),
-        companionUrl: `http://localhost:42000/?session=${encodeURIComponent(res.sessionId)}`,
+        companionUrl: expectedCompanion,
+        artifactUrl: `${expectedCompanion}&artifact=${(res as { artifactId: string }).artifactId}`,
       });
       expect(fs.existsSync(path.join(f.root, ".claude"))).toBe(false);
 

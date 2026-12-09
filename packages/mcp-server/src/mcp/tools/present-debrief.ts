@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { finalizeCheckNote } from "../skeleton-finalize.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentDebriefInput } from "../validate-tool-input.js";
@@ -36,7 +37,15 @@ export async function handlePresentDebrief(ctx: ToolContext, args: any): Promise
   // N2 (#226, F5) — short-window de-dup for an identical, still-draft debrief
   // (same begin/commit/abort pattern as the other 7 present_* tools).
   const dedup = await ctx.helpers.beginPresentIdempotency("present_debrief", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId,
+    );
+  }
   // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
   // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
   const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
@@ -172,7 +181,7 @@ export async function handlePresentDebrief(ctx: ToolContext, args: any): Promise
   ];
   const claimNotesText = claimNotes.length > 0 ? `\n\n${claimNotes.join("\n")}` : "";
 
-  return {
+  return withPresentUrls({
     content: [{
       type: "text",
       text:
@@ -181,5 +190,5 @@ export async function handlePresentDebrief(ctx: ToolContext, args: any): Promise
         `This is the primary comprehension surface: the human reads the walk-through and can ask ANYTHING in the thread at localhost:${reviewPort}. ` +
         `Call check_feedback for their questions, comments, and verdict.${claimNotesText}${danglingNote}${skeletonFinalize}${servedNote}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}`,
     }],
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }

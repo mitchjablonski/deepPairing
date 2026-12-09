@@ -90,11 +90,12 @@ QUICK START (self-contained first page review; no --help or pre-read needed)
   Minimal page.html (self-contained HTML, no external scripts/fonts, <= ${pageCapMiB} MiB):
     <!doctype html><title>Plan</title><h1>Plan</h1><p>Summary.</p>
   1. deeppairing present page --file page.html
-       -> prints {"sessionId","requestId","artifactId","companionUrl"}
+       -> prints {"sessionId","requestId","artifactId","companionUrl","artifactUrl"}
        -> opens a fresh session automatically (--title infers from <title>, <h1>, or
           filename; passing --request-id requires the returned --session-id <sessionId>).
-       -> give the human companionUrl. Optional background hold (ONLY if your harness
-          kills child processes on exit): deeppairing serve --session-id <sessionId>
+       -> give the human companionUrl (or hand the user artifactUrl for a targeted ask).
+       -> optional background hold (ONLY if your harness kills child processes on exit):
+          deeppairing serve --session-id <sessionId>
           (if the daemon had to restart, give the human the fresh companionUrl that serve prints; step 1a).
   2. deeppairing read-page-feedback --session-id <sessionId> --artifact-id <artifactId> --wait-ms 30000
        -> repeat while waitStatus is "timed_out" (timeout != approval; step 4).
@@ -173,7 +174,7 @@ WHEN TO PRESENT
                 recommendation (optional boolean: the one you'd pick)
   Minimal example:
 ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
-    -> {"sessionId","requestId","artifactId","decisionId","companionUrl"}
+    -> {"sessionId","requestId","artifactId","decisionId","companionUrl","artifactUrl"}
   Keep the decisionId: you read the human's choice with it.
 
 3. PRESENT A PAGE
@@ -189,16 +190,16 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
   (step 5): --path names a file inside the project and the page is WATCHED;
   --file sends any readable file once, inline, and is not watched. Pages are
   capped at ${pageCapMiB} MiB.
-    -> {"sessionId","requestId","artifactId","companionUrl",...,"warnings"?}
+    -> {"sessionId","requestId","artifactId","companionUrl","artifactUrl",...,"warnings"?}
   Keep the artifactId: you read the human's comments with it. A rejection in
   the companion becomes rejection memory and is enforced when you next
   present (see REFUSALS). "warnings" lists authoring problems (step 3a);
   they never refuse the page, and appear on the first present only (a
   same-UUID replay returns the receipt without them).
   The receipt only confirms the page was created. Give the human the
-  companionUrl and tell them the page is ready, then wait for them to
-  review it. Don't read an empty read-page-feedback result as "no feedback"
-  (see step 4).
+  companionUrl (or hand the user artifactUrl for a targeted ask) and tell them
+  the page is ready, then wait for them to review it. Don't read an empty
+  read-page-feedback result as "no feedback" (see step 4).
 
 3a. WRITE A REVIEWABLE PAGE
 ${renderPageAuthoringGuide()}

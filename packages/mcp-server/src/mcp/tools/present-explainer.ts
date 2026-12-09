@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentExplainerInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle } from "../tasks-probe.js";
@@ -32,7 +33,15 @@ export async function handlePresentExplainer(ctx: ToolContext, args: Record<stri
 
   // N2 (#226) — short-window de-dup for an identical, still-draft explainer.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_explainer", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId,
+    );
+  }
   // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
   // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
   const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
@@ -101,7 +110,7 @@ export async function handlePresentExplainer(ctx: ToolContext, args: Record<stri
     (suggestedQuestions?.length ?? 0) === 0
       ? ` ⚠ No suggestedQuestions — if you initiated this explainer yourself (not on an explicit "explain X" ask), add 2–3 so it has a call to action; a no-CTA agent-pushed explainer is the reasoning-card 1%-engagement trap.`
       : "";
-  return {
+  return withPresentUrls({
     content: [{
       type: "text",
       text:
@@ -109,5 +118,5 @@ export async function handlePresentExplainer(ctx: ToolContext, args: Record<stri
         `The human reads it in order and can ask ANYTHING in the thread at localhost:${reviewPort}. ` +
         `Call check_feedback for their questions and comments.${servedNote}${ctaNudge}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}`,
     }],
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }

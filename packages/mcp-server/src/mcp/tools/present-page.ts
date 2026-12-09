@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { PAGE_HTML_MAX_BYTES, type Artifact, type PageContent } from "@deeppairing/shared";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { inferPageTitle } from "../page-title.js";
@@ -223,7 +224,15 @@ export async function presentPage(
   // RESOLVED html, not just the args: re-presenting an edited file under the
   // same `path` is a new page, not a duplicate.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_page", hashPresentArgs({ ...(args ?? {}), html }));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId,
+    );
+  }
   const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   const id = opts.standalone?.artifactId ?? `art_${nanoid(10)}`;
@@ -278,7 +287,7 @@ export async function presentPage(
   const watchNote = sourcePath
     ? ` While it is under review, saving ${sourcePath} records a new version automatically (after ~2s of quiet, at most one per 10s); check_feedback tells you when, and which page comments lost their spot.`
     : "";
-  return {
+  return withPresentUrls({
     content: [{
       type: "text",
       text:
@@ -287,7 +296,7 @@ export async function presentPage(
         `Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${await ctx.helpers.getPassiveFeedback()}`,
     }],
     ...(warnings.length > 0 ? { structuredContent: { warnings } } : {}),
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 /** MCP entry point — `handle(ctx, args)` like every other tool. */
