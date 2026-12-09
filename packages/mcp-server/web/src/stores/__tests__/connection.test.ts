@@ -79,6 +79,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("refreshes the displayed worker label when only the catalog label changes (#837)", async () => {
+  const { sessionLabelOf } = await import("../../lib/sessionLabel");
+  const session = { sessionId: "worker-a", title: "Review auth flow", project: "App", artifactCount: 1 };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ sessions: [session] }))
+    .mockResolvedValueOnce(Response.json({ sessions: [{ ...session, label: "Reviewer" }] }));
+  vi.stubGlobal("fetch", fetcher);
+
+  expect(await useConnectionStore.getState().refreshSessions()).toBe(true);
+  expect(sessionLabelOf(useConnectionStore.getState().activeSessions[0]!, 0)).toBe("Review auth flow");
+  expect(await useConnectionStore.getState().refreshSessions()).toBe(true);
+  expect(sessionLabelOf(useConnectionStore.getState().activeSessions[0]!, 0)).toBe("Reviewer");
+});
+
 describe("#712 applied Companion snapshot acknowledgement", () => {
   const snapshot = (sessionId = "A") => ({ sessionId, artifacts: [], comments: [], requests: [], decisions: [] });
   it("acknowledges the exact nonce only after installing a complete live snapshot", async () => {
