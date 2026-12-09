@@ -177,6 +177,19 @@ function LiveApp() {
   // grace still lets a DEAD daemon fall through to the real routing.
   const showHydrationSkeleton = !hydrated && (hydrationGrace || connected);
 
+  const initialDeepLink = useMemo(
+    () => parseArtifactDeepLink(typeof window === "undefined" ? "" : window.location.search),
+    [],
+  );
+  /** A `?session=` id this daemon hasn't registered, awaiting hydration (M2). */
+  const [pendingDeepLinkReplay, setPendingDeepLinkReplay] = useState<{
+    sessionId: string;
+    transition: SessionTransitionToken;
+  } | null>(null);
+  const [deepLinkBootstrapPending, setDeepLinkBootstrapPending] = useState(
+    () => initialDeepLink.sessionId !== null,
+  );
+
   // C2 review — auto-bind an unbound tab when there's EXACTLY ONE active
   // session: an unbound composer posts to the daemon's default store (map
   // insertion order — possibly a dead session) while claiming Sent ✓.
@@ -184,10 +197,17 @@ function LiveApp() {
   // their aggregate view.
   useEffect(() => {
     const [onlySession] = activeSessions;
-    if (connected && sessionId == null && activeSessions.length === 1 && onlySession) {
+    if (
+      !deepLinkBootstrapPending &&
+      !pendingDeepLinkReplay &&
+      connected &&
+      sessionId == null &&
+      activeSessions.length === 1 &&
+      onlySession
+    ) {
       switchSession(onlySession.sessionId);
     }
-  }, [connected, sessionId, activeSessions, switchSession]);
+  }, [deepLinkBootstrapPending, pendingDeepLinkReplay, connected, sessionId, activeSessions, switchSession]);
   const hasArtifacts = useArtifactStore((s) => s.artifacts.length > 0);
   // #642 item 8 (Sol P2 x2) — does the queue have a row to skip to? Mirrors
   // ArtifactPanel's own visibility rule: superseded rows never show, and
@@ -320,15 +340,6 @@ function LiveApp() {
    * app, never a replacement route. Fires ONCE per page load — re-landing on a
    * refetch would yank the surface back over whatever the human opened.
    */
-  /** A `?session=` id this daemon hasn't registered, awaiting hydration (M2). */
-  const [pendingDeepLinkReplay, setPendingDeepLinkReplay] = useState<{
-    sessionId: string;
-    transition: SessionTransitionToken;
-  } | null>(null);
-  const initialDeepLink = useMemo(
-    () => parseArtifactDeepLink(typeof window === "undefined" ? "" : window.location.search),
-    [],
-  );
   const [pendingArtifactDeepLink, setPendingArtifactDeepLink] = useState<string | null>(initialDeepLink.artifactId);
   const [deepLinkReplayFailed, setDeepLinkReplayFailed] = useState(false);
   const [deepLinkScrollTarget, setDeepLinkScrollTarget] = useState<{
@@ -546,53 +557,57 @@ function LiveApp() {
   // the user directly on the demo session).
   useEffect(() => {
     const init = async () => {
-      // #760 — the VS Code webview has no injected project hash; learn it
-      // before the first gated read (no-op on daemon-served pages).
-      const seeding = seedWebviewProjectHash();
-      if (seeding) await seeding;
-      if (useReplayStore.getState().active) return;
-      refreshSessions();
-      const requested = initialDeepLink.sessionId;
       try {
-        const res = await apiGet(`${apiBase()}/api/active-sessions`);
-        const data = await res.json();
+        // #760 — the VS Code webview has no injected project hash; learn it
+        // before the first gated read (no-op on daemon-served pages).
+        const seeding = seedWebviewProjectHash();
+        if (seeding) await seeding;
         if (useReplayStore.getState().active) return;
-        const sessions = data.sessions ?? [];
-        if (requested && sessions.some((s: any) => s.sessionId === requested)) {
-          connect(requested);
-        } else {
-          if (sessions.length > 0) {
-            const chosen = selectDefaultSession(sessions);
-            connect((chosen ?? sessions[0]).sessionId);
+        refreshSessions();
+        const requested = initialDeepLink.sessionId;
+        try {
+          const res = await apiGet(`${apiBase()}/api/active-sessions`);
+          const data = await res.json();
+          if (useReplayStore.getState().active) return;
+          const sessions = data.sessions ?? [];
+          if (requested && sessions.some((s: any) => s.sessionId === requested)) {
+            connect(requested);
           } else {
-            connect(); // Fallback: global connection
+            if (sessions.length > 0) {
+              const chosen = selectDefaultSession(sessions);
+              connect((chosen ?? sessions[0]).sessionId);
+            } else {
+              connect(); // Fallback: global connection
+            }
+            /**
+             * `?session=` names a session this daemon has NOT registered.
+             *
+             * Pre-bank that meant "bad link", and the id was silently dropped in
+             * favour of the default session. The bank made it the COMMON case:
+             * its headline population is dead, on-disk sessions (one rolling
+             * session per project, long since unregistered), and the
+             * cross-project "switch to that project to act" affordance sends
+             * exactly this URL. Landing on the right project and the wrong thread
+             * is the whole failure the bank exists to prevent.
+             *
+             * So an unregistered id is handed to the SAME read-only replay route
+             * the in-project row click uses (enterSessionReplay) rather than
+             * dropped — deferred until after hydration, because the connected
+             * payload resets and refills the artifact store and would otherwise
+             * clobber the replay it raced.
+             */
+            if (requested) {
+              setPendingDeepLinkReplay({
+                sessionId: requested,
+                transition: captureSessionTransition(requested),
+              });
+            }
           }
-          /**
-           * `?session=` names a session this daemon has NOT registered.
-           *
-           * Pre-bank that meant "bad link", and the id was silently dropped in
-           * favour of the default session. The bank made it the COMMON case:
-           * its headline population is dead, on-disk sessions (one rolling
-           * session per project, long since unregistered), and the
-           * cross-project "switch to that project to act" affordance sends
-           * exactly this URL. Landing on the right project and the wrong thread
-           * is the whole failure the bank exists to prevent.
-           *
-           * So an unregistered id is handed to the SAME read-only replay route
-           * the in-project row click uses (enterSessionReplay) rather than
-           * dropped — deferred until after hydration, because the connected
-           * payload resets and refills the artifact store and would otherwise
-           * clobber the replay it raced.
-           */
-          if (requested) {
-            setPendingDeepLinkReplay({
-              sessionId: requested,
-              transition: captureSessionTransition(requested),
-            });
-          }
+        } catch {
+          if (!useReplayStore.getState().active) connect();
         }
-      } catch {
-        if (!useReplayStore.getState().active) connect();
+      } finally {
+        setDeepLinkBootstrapPending(false);
       }
     };
     init();
