@@ -5,11 +5,12 @@
  * ask don't consume keys.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, fireEvent, screen } from "@testing-library/react";
+import { render, fireEvent, screen, act } from "@testing-library/react";
 import App from "../../App";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useReplayStore } from "../../stores/replay";
+import { useOverlayStore } from "../../stores/overlay";
 
 const art = (id: string, type = "research", content: Record<string, unknown> = { summary: "s", findings: [] }) =>
   ({
@@ -25,8 +26,9 @@ beforeEach(() => {
     new Response(JSON.stringify({ sessions: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
   useArtifactStore.getState().reset();
   useReplayStore.setState({ active: false, sessionId: null } as any);
+  useOverlayStore.setState({ count: 0 });
   useArtifactStore.setState({ artifacts: [art("a1"), art("a2"), art("a3")], selectedArtifactId: null });
-  useConnectionStore.setState({ connected: true, hydrated: true, hydratedBinding: null, sessionId: "s1" } as any);
+  useConnectionStore.setState({ connected: true, hydrated: true, hydratedBinding: null, sessionId: "s1", reviewEnded: null } as any);
 });
 afterEach(() => {
   window.history.replaceState(null, "", before);
@@ -66,6 +68,25 @@ describe("#838 — focus view keyboard", () => {
       fireEvent.keyDown(document, { key: "a" });
       fireEvent.keyDown(document, { key: "r" });
       expect(seen).toEqual([{ artifactId: "a2", action: "approve" }, { artifactId: "a2", action: "revise" }]);
+    } finally {
+      window.removeEventListener("dp:artifact-shortcut", listener);
+    }
+  });
+
+  it("an open dialog owns the keys: a / r never reach the review controls behind it", async () => {
+    const seen: unknown[] = [];
+    const listener = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener("dp:artifact-shortcut", listener);
+    try {
+      render(<App />);
+      await screen.findByTestId("focus-view");
+      act(() => { useOverlayStore.getState().inc(); }); // a dialog is open (useModal / useOverlayPresence)
+      fireEvent.keyDown(document, { key: "a" });
+      fireEvent.keyDown(document, { key: "r" });
+      expect(seen).toEqual([]);
+      act(() => { useOverlayStore.getState().dec(); });
+      fireEvent.keyDown(document, { key: "a" });
+      expect(seen).toEqual([{ artifactId: "a2", action: "approve" }]);
     } finally {
       window.removeEventListener("dp:artifact-shortcut", listener);
     }

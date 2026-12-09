@@ -84,7 +84,7 @@ beforeEach(() => {
   useArtifactStore.getState().reset();
   useReplayStore.setState({ active: false, sessionId: null } as any);
   useConnectionStore.setState({
-    connected: true, hydrated: true, sessionId: "s1",
+    connected: true, hydrated: true, sessionId: "s1", reviewEnded: null,
     activeSessions: [{ sessionId: "s1", live: true, title: "Auth refactor" }],
     staleDaemon: false, snapshotUnavailable: false, sessionConflict: false, agentActivityAt: null, disconnectedSince: null,
   } as any);
@@ -435,5 +435,49 @@ describe("FocusView — the decision's comment count jumps to its threads (Gemin
     fireEvent.click(count);
     expect(document.activeElement).toBe(section);
     expect(section!.textContent).toContain("Middleware worries me");
+  });
+});
+
+describe("FocusView — a bound standalone review that ended (#711, Sol P2)", () => {
+  const end = (code: "session_ended" | "session_marker_invalid" = "session_ended") =>
+    useConnectionStore.setState({ reviewEnded: { endedAt: "2026-06-02T10:00:00.000Z", code } } as any);
+
+  it("cold: a valid End frame with no live snapshot shows the ended state, the history link and the full companion", () => {
+    end();
+    renderFocus("plan1", { hydrated: false });
+    const page = screen.getByTestId("focus-review-ended");
+    expect(page).toHaveTextContent("This review has ended");
+    expect(within(page).getByTestId("focus-review-history")).toHaveAttribute("href", "?history=s1");
+    expect(within(page).getByRole("link", { name: /Open in full companion/ })).toHaveAttribute("href", "?session=s1&artifact=plan1");
+    expect(screen.queryByTestId("focus-loading")).not.toBeInTheDocument();
+  });
+
+  it("warm: ending the review in another tab drops Needs you and every control", async () => {
+    seed(plan());
+    renderFocus("plan1");
+    expect(screen.getByTestId("focus-needed")).toBeInTheDocument();
+    await screen.findByTitle(/approve as-is/i);
+    act(() => { end(); });
+    expect(screen.getByTestId("focus-review-ended")).toBeInTheDocument();
+    expect(screen.queryByTestId("focus-needed")).not.toBeInTheDocument();
+    expect(screen.queryByTitle(/approve as-is/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request changes" })).not.toBeInTheDocument();
+  });
+
+  it("an End marker that can't be verified keeps the read-only discrepancy message (warm and cold)", () => {
+    seed(plan());
+    const { unmount } = renderFocus("plan1");
+    act(() => { end("session_marker_invalid"); });
+    expect(screen.getByTestId("focus-review-invalid")).toHaveTextContent("End marker can't be verified, so it is read-only");
+    expect(screen.queryByTestId("focus-review-history")).not.toBeInTheDocument();
+    unmount();
+    renderFocus("plan1", { hydrated: false });
+    expect(screen.getByTestId("focus-review-invalid")).toBeInTheDocument();
+  });
+
+  it("an End for a different bound session doesn't capture this link", () => {
+    end();
+    renderFocus("plan1", { requestedSessionId: "s-other" });
+    expect(screen.queryByTestId("focus-review-ended")).not.toBeInTheDocument();
   });
 });

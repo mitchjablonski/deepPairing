@@ -34,3 +34,8 @@ export function companionArtifactHref(sessionId: string | null, artifactId: stri
 export function companionSessionHref(sessionId: string): string {
   return `?session=${encodeURIComponent(sessionId)}`;
 }
+
+/** A standalone review's read-only history page (#711). */
+export function historyHref(sessionId: string): string {
+  return `?history=${encodeURIComponent(sessionId)}`;
+}

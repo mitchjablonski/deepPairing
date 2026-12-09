@@ -7,10 +7,11 @@ import { orderedPendingArtifacts } from "../lib/attention";
 import { sessionLabelsFrom } from "../lib/sessionLabel";
 import { HYDRATION_STALLED_TEXT, RELOAD_TITLE, reloadPage } from "../lib/connectionGrace";
 import { FocusModeContext, checkInPhrase } from "../lib/focusMode";
-import { companionArtifactHref, companionSessionHref, focusViewHref } from "../lib/focusViewParams";
+import { companionArtifactHref, companionSessionHref, focusViewHref, historyHref } from "../lib/focusViewParams";
 import { ArtifactDetail, statusColors, statusLabelFor } from "./ArtifactPanel";
 import { ArtifactIcon } from "./icons/ArtifactIcons";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { REVIEW_MARKER_INVALID_TEXT } from "./ReviewEndedBanner";
 
 /**
  * #838 — the focus view: ONE artifact, no sidebar.
@@ -203,9 +204,9 @@ function SettledBanner({ artifact, newer, othersWaiting, checkIn, replay }: {
 
 /** Loading, failure, unknown id, or a closed item: a calm full-page note. The
  *  way out to the full companion is always there. */
-function FocusNotice({ testId, title, body, sessionId, artifactId, banner, reload = false }: {
+function FocusNotice({ testId, title, body, sessionId, artifactId, banner, reload = false, extraLink }: {
   testId: string; title: string; body?: string; sessionId: string | null; artifactId: string;
-  banner?: ReactNode; reload?: boolean;
+  banner?: ReactNode; reload?: boolean; extraLink?: { href: string; label: string; testId: string };
 }) {
   return (
     <div className="dp-focus h-screen text-text-primary flex flex-col" data-testid={testId}>
@@ -225,6 +226,15 @@ function FocusNotice({ testId, title, body, sessionId, artifactId, banner, reloa
               >
                 Reload
               </button>
+            )}
+            {extraLink && (
+              <a
+                href={extraLink.href}
+                data-testid={extraLink.testId}
+                className="inline-block px-3 py-1.5 rounded bg-accent-blue text-surface-primary text-xs font-semibold hover:brightness-110"
+              >
+                {extraLink.label}
+              </a>
             )}
             <a
               href={companionArtifactHref(sessionId, artifactId)}
@@ -259,6 +269,8 @@ export interface FocusViewProps {
 
 type Resolution =
   | { kind: "ready"; artifact: Artifact; replay: boolean }
+  | { kind: "ended"; sessionId: string; endedAt: string | null }
+  | { kind: "marker-invalid"; sessionId: string }
   | { kind: "not-found" }
   | { kind: "not-in-frame" }
   | { kind: "failed" }
@@ -277,12 +289,22 @@ export function resolveFocus(input: {
   connectionFailed: boolean;
   stalled: boolean;
   graceOver: boolean;
+  /** The bound session's standalone End receipt (#711), if any. */
+  reviewEnded?: { endedAt?: string; code: "session_ended" | "session_marker_invalid" } | null;
 }): Resolution {
   const { replay } = input;
   const target = input.requestedSessionId ?? input.boundSessionId;
   // Authoritative binding for the requested session: its replay (never while
   // exiting), or the hydrated live binding with no replay in front of it.
   const replayBound = !!target && replay.active && !replay.exiting && replay.sessionId === target;
+  // #711 — an End frame for the bound session wins over the live request, warm
+  // or cold (the daemon can send a valid End without a live snapshot). It is
+  // applied only for the session this tab is bound to.
+  if (input.reviewEnded && target && input.boundSessionId === target && !replayBound) {
+    return input.reviewEnded.code === "session_marker_invalid"
+      ? { kind: "marker-invalid", sessionId: target }
+      : { kind: "ended", sessionId: target, endedAt: input.reviewEnded.endedAt ?? null };
+  }
   const liveBound = !!target && !replay.active && input.hydrated && input.boundSessionId === target;
   if (replayBound || liveBound) {
     const artifact = input.artifacts.find((a) => a.id === input.artifactId && a.sessionId === target) ?? null;
@@ -303,6 +325,7 @@ export function FocusView({ artifactId, requestedSessionId, hydrated, connection
   const replayExiting = useReplayStore((s) => s.exiting);
   const replaySessionId = useReplayStore((s) => s.sessionId);
   const replayCursor = useReplayStore((s) => s.cursor);
+  const reviewEnded = useConnectionStore((s) => s.reviewEnded);
 
   // One grace from page load, hydrated or not: past it, "Opening…" becomes an
   // honest "couldn't open" (the requested session may not exist).
@@ -317,7 +340,7 @@ export function FocusView({ artifactId, requestedSessionId, hydrated, connection
     [replayActive, replayExiting, replaySessionId, replayCursor],
   );
   const res = resolveFocus({
-    artifactId, requestedSessionId, hydrated, boundSessionId, replay, artifacts, connectionFailed, stalled, graceOver,
+    artifactId, requestedSessionId, hydrated, boundSessionId, replay, artifacts, connectionFailed, stalled, graceOver, reviewEnded,
   });
 
   // Replay starts at the session's first event; a focus link means "this
@@ -355,6 +378,30 @@ export function FocusView({ artifactId, requestedSessionId, hydrated, connection
           replay={res.replay ? replayCursor : null}
           sessionLabel={sessionLabelsFrom(activeSessions)[res.artifact.sessionId] ?? null}
           banner={banner}
+        />
+      );
+      break;
+    case "ended": {
+      const at = res.endedAt ? new Date(res.endedAt) : null;
+      const when = at && !Number.isNaN(at.getTime()) ? ` at ${at.toLocaleString()}` : "";
+      page = (
+        <FocusNotice
+          testId="focus-review-ended"
+          title="This review has ended"
+          body={`It ended${when} and is read-only now: comments, verdicts and choices are no longer accepted. Its history is still readable.`}
+          sessionId={res.sessionId} artifactId={artifactId} banner={banner}
+          extraLink={{ href: historyHref(res.sessionId), label: "View review history", testId: "focus-review-history" }}
+        />
+      );
+      break;
+    }
+    case "marker-invalid":
+      page = (
+        <FocusNotice
+          testId="focus-review-invalid"
+          title="This review is read-only"
+          body={REVIEW_MARKER_INVALID_TEXT}
+          sessionId={res.sessionId} artifactId={artifactId} banner={banner}
         />
       );
       break;

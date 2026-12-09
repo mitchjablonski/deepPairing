@@ -547,8 +547,10 @@ function LiveApp() {
       // scrubber), so only its own shortcuts apply: a/r on the visible item.
       // Esc is left to the dialogs that are mounted (they handle their own).
       // Navigation never moves the selection off the focused item.
+      // UX4's overlay guard applies here too: an open dialog owns the keys,
+      // never the review controls behind it.
       if (focusParams) {
-        handleFocusViewKey(e, focusParams.artifactId);
+        if (!overlayOpenRef.current) handleFocusViewKey(e, focusParams.artifactId);
         return;
       }
 
