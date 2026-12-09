@@ -660,6 +660,44 @@ it("End lets a held decision resolution settle before an admitted close-out insp
   }
 });
 
+it("keeps the optional worker label separate from the session title across registration and rename", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const headers = {
+    Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "Content-Type": "application/json",
+  };
+  const post = (sessionId: string, action: string, body: object, registrationToken?: string) =>
+    daemon.app.request(`/api/internal/sessions/${sessionId}/${action}`, {
+      method: "POST",
+      headers: { ...headers, ...(registrationToken ? { "X-DeepPairing-Registration": registrationToken } : {}) },
+      body: JSON.stringify(body),
+    });
+  const register = (sessionId: string, label?: unknown) =>
+    post(sessionId, "register", { expectedProjectRoot: tmpDir, title: "Project", label });
+  const catalog = async () => {
+    const response = await daemon.app.request("/api/active-sessions", { headers });
+    expect(response.status).toBe(200);
+    return (await response.json()).sessions;
+  };
+
+  const registered = await register("worker-a", "  Review\n worker  ");
+  expect(registered.status).toBe(200);
+  const { registrationToken } = await registered.json();
+  expect((await post("worker-a", "rename", { title: "First artifact" }, registrationToken)).status).toBe(200);
+  expect((await register("worker-b", 42)).status).toBe(200);
+
+  const sessions = await catalog();
+  expect(sessions).toEqual(expect.arrayContaining([
+    expect.objectContaining({ sessionId: "worker-a", title: "First artifact", label: "Review worker" }),
+    expect.objectContaining({ sessionId: "worker-b", title: "Project" }),
+  ]));
+  expect(sessions.find((session: { sessionId: string }) => session.sessionId === "worker-b")).not.toHaveProperty("label");
+
+  expect((await register("worker-a", " ")).status).toBe(200);
+  expect((await catalog()).find((session: { sessionId: string }) => session.sessionId === "worker-a")).not.toHaveProperty("label");
+  expect((await register("worker-a", "🔎".repeat(90))).status).toBe(200);
+  expect(await catalog()).toContainEqual(expect.objectContaining({ sessionId: "worker-a", label: "🔎".repeat(80) }));
+});
+
 it("internal register never warms or creates a standalone review", async () => {
   const { tmpDir, daemon } = makeDaemon();
   const sessionId = createStandaloneSessionId(tmpDir);
