@@ -323,7 +323,11 @@ function LiveApp() {
     setPendingDeepLinkReplay(null);
     // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
     // the normal landing already in place simply stands.
-    enterSessionReplay(target, pendingArtifactDeepLink ?? undefined)
+    const replayCall =
+      pendingArtifactDeepLink !== null
+        ? enterSessionReplay(target, pendingArtifactDeepLink)
+        : enterSessionReplay(target);
+    replayCall
       .then((ok) => {
         if (!ok && pendingArtifactDeepLink !== null) setDeepLinkReplayFailed(true);
       })

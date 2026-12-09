@@ -198,8 +198,8 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
   same-UUID replay returns the receipt without them).
   The receipt only confirms the page was created. Give the human the
   companionUrl (or hand the user artifactUrl for a targeted ask) and tell them
-  the page is ready, then wait for them to review it. Don't read an empty
-  read-page-feedback result as "no feedback" (see step 4).
+  the page is ready, then wait for them to review it.
+  Don't read an empty read-page-feedback result as "no feedback" (see step 4).
 
 3a. WRITE A REVIEWABLE PAGE
 ${renderPageAuthoringGuide()}
