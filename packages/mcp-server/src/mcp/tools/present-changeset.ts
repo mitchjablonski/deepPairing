@@ -60,9 +60,6 @@ export async function handlePresentChangeset(ctx: ToolContext, args: any): Promi
       dedup.duplicate.artifactId,
     );
   }
-  // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
-  // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   const id = `art_${nanoid(10)}`;
   const content = {
@@ -156,6 +153,8 @@ export async function handlePresentChangeset(ctx: ToolContext, args: any): Promi
   // Skeleton plans, parity PR 4 — the finalize check: a finished skeleton
   // plan's files must not still carry SKEL markers or SKEL_TODO. Own work only.
   const skeletonFinalize = isExternal ? "" : finalizeCheckNote(await ctx.store.getArtifacts());
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
     content: [{
       type: "text",
@@ -163,7 +162,7 @@ export async function handlePresentChangeset(ctx: ToolContext, args: any): Promi
         `Changeset "${artifact.title}" presented for review (${id}) — ${fileCount} file${fileCount === 1 ? "" : "s"}. ` +
         `The human reviews each file (and can comment across files) at localhost:${reviewPort}. ` +
         `Call check_feedback for their per-file review state, comments, and verdict. ` +
-        `${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}`,
+        `${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}`,
     }],
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }

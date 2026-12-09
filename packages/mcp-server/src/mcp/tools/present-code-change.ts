@@ -85,9 +85,6 @@ export async function handlePresentCodeChange(ctx: ToolContext, args: any): Prom
       dedup.duplicate.artifactId,
     );
   }
-  // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
-  // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   // V4 — code-change before/after snippets are the highest-risk
   // surface for leaked vendor-prefixed API keys; a refactor near
@@ -160,22 +157,27 @@ export async function handlePresentCodeChange(ctx: ToolContext, args: any): Prom
   const isSmallEdit = changedLines <= 20;
   const isConfident = (confidence ?? "").toLowerCase() !== "low";
   if (isSmallEdit && isConfident) {
+    const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
     const elicitAction = await ctx.helpers.tryElicit(
       `Apply ${changeType} to ${filePath}?\n\n` +
       `Accept to approve this change.\n` +
-      `Decline to review the diff at http://localhost:${reviewPort}`,
+      `Decline to review the diff at http://localhost:${elicitPort}`,
     );
     if (elicitAction === "approve") {
       await ctx.store.updateArtifactStatus(id, "approved");
       await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
+      const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+      const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
       return withPresentUrls({
-        content: [{ type: "text", text: `Code change approved (${id}): ${effectiveChangeType} ${filePath}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
+        content: [{ type: "text", text: `Code change approved (${id}): ${effectiveChangeType} ${filePath}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
       }, reviewPort, ctx.store.getSessionId?.(), id);
     }
   }
 
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
-    content: [{ type: "text", text: `Code change presented for review (${id}): ${effectiveChangeType} ${filePath}. Human can review at localhost:${reviewPort}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
+    content: [{ type: "text", text: `Code change presented for review (${id}): ${effectiveChangeType} ${filePath}. Human can review at localhost:${reviewPort}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 

@@ -42,9 +42,6 @@ export async function handlePresentExplainer(ctx: ToolContext, args: Record<stri
       dedup.duplicate.artifactId,
     );
   }
-  // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
-  // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   const id = `art_${nanoid(10)}`;
   const content = {
@@ -110,13 +107,15 @@ export async function handlePresentExplainer(ctx: ToolContext, args: Record<stri
     (suggestedQuestions?.length ?? 0) === 0
       ? ` ⚠ No suggestedQuestions — if you initiated this explainer yourself (not on an explicit "explain X" ask), add 2–3 so it has a call to action; a no-CTA agent-pushed explainer is the reasoning-card 1%-engagement trap.`
       : "";
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
     content: [{
       type: "text",
       text:
         `Explainer "${artifact.title}" presented for review (${id}) — a read-only walk-through of ${sectionCount} section${sectionCount === 1 ? "" : "s"}. ` +
         `The human reads it in order and can ask ANYTHING in the thread at localhost:${reviewPort}. ` +
-        `Call check_feedback for their questions and comments.${servedNote}${ctaNudge}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}`,
+        `Call check_feedback for their questions and comments.${servedNote}${ctaNudge}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}`,
     }],
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }

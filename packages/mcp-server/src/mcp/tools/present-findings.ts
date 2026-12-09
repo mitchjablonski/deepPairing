@@ -18,16 +18,14 @@ export async function handlePresentFindings(ctx: ToolContext, args: any): Promis
   // draft returns the existing artifact instead of minting a twin.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_findings", hashPresentArgs(args));
   if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
     return withPresentUrls(
-      buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port),
-      ctx.store.getLivePort?.() ?? ctx.port,
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
       ctx.store.getSessionId?.(),
       dedup.duplicate.artifactId,
     );
   }
-  // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
-  // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   // V4 — non-blocking secret-shape scan. Flags vendor-prefixed API
   // keys + PEM blocks the agent may have pasted into evidence
@@ -100,21 +98,26 @@ export async function handlePresentFindings(ctx: ToolContext, args: any): Promis
     : "";
 
   // Try elicitation for quick approval
+  const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
   const elicitAction = await ctx.helpers.tryElicit(
     `Findings: "${artifact.title}"\n\n` +
     `Accept to approve these findings.\n` +
-    `Decline to review in detail at http://localhost:${reviewPort}`,
+    `Decline to review in detail at http://localhost:${elicitPort}`,
   );
   const traceSummary = formatPreflightTraceSummary(pre.trace);
   if (elicitAction === "approve") {
     await ctx.store.updateArtifactStatus(id, "approved", "elicit_accept");
     await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
+    const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+    const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
     return withPresentUrls({
-      content: [{ type: "text", text: `Findings recorded and approved (${id}).${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
+      content: [{ type: "text", text: `Findings recorded and approved (${id}).${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
     }, reviewPort, ctx.store.getSessionId?.(), id);
   }
 
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
-    content: [{ type: "text", text: `Findings recorded (${id}). Human can review at localhost:${reviewPort}. Call check_feedback for their response.${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
+    content: [{ type: "text", text: `Findings recorded (${id}). Human can review at localhost:${reviewPort}. Call check_feedback for their response.${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }
