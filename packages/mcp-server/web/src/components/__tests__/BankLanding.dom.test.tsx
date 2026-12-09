@@ -226,13 +226,14 @@ function makeArtifact(id: string, sessionId: string, status: Artifact["status"] 
     sessionId,
     type: "page",
     version: 1,
+    parentId: null,
     title: id,
     status,
     statusHistory: [],
     content: { html: "<p>hi</p>", title: id },
     createdAt: "2026-08-01T00:00:00.000Z",
     updatedAt: "2026-08-01T00:00:00.000Z",
-  } as Artifact;
+  };
 }
 
 describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
