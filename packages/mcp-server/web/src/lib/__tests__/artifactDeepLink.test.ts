@@ -201,7 +201,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         replaySessionId: null,
         artifacts: owned,
       }),
-    ).toBeNull();
+    ).toEqual({ action: "keep" });
     expect(
       resolveInitialSessionFilter({
         requestedSessionId: "sess_live",
@@ -211,7 +211,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         replaySessionId: null,
         artifacts: owned,
       }),
-    ).toBeNull();
+    ).toEqual({ action: "wait" });
     expect(
       resolveInitialSessionFilter({
         requestedSessionId: "sess_live",
@@ -221,7 +221,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         replaySessionId: null,
         artifacts: owned,
       }),
-    ).toBeNull();
+    ).toEqual({ action: "wait" });
     expect(
       resolveInitialSessionFilter({
         requestedSessionId: "sess_live",
@@ -231,7 +231,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         replaySessionId: null,
         artifacts: siblingOnly,
       }),
-    ).toBeNull();
+    ).toEqual({ action: "keep" });
     expect(
       resolveInitialSessionFilter({
         requestedSessionId: "sess_live",
@@ -242,7 +242,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         artifacts: owned,
         currentAgentFilter: "sess_other",
       }),
-    ).toBeNull();
+    ).toEqual({ action: "keep" });
     expect(
       resolveInitialSessionFilter({
         requestedSessionId: "sess_live",
@@ -252,7 +252,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         replaySessionId: null,
         artifacts: owned,
       }),
-    ).toBe("sess_live");
+    ).toEqual({ action: "select", sessionId: "sess_live" });
     expect(
       resolveInitialSessionFilter({
         requestedSessionId: "sess_hist",
@@ -262,6 +262,6 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         replaySessionId: "sess_hist",
         artifacts: histOwned,
       }),
-    ).toBe("sess_hist");
+    ).toEqual({ action: "select", sessionId: "sess_hist" });
   });
 });

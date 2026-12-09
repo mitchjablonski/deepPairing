@@ -13,6 +13,7 @@ import { useContextBankStore } from "../../stores/contextBank";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
 import { enterSessionReplay, openSessionReplay } from "../../lib/session-replay";
+import { beginSessionTransition } from "../../lib/session-transition";
 import { useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
 import type { Artifact } from "@deeppairing/shared";
@@ -449,5 +450,102 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     expect(enterSessionReplay).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     expect(useToastStore.getState().toasts).toHaveLength(0);
+  });
+
+  it("consumes the initial session filter latch when empty so manual All is kept on late arrivals", async () => {
+    window.history.replaceState({}, "", "/?session=s_live");
+    stubDaemon(oneProject, [{ sessionId: "s_live" }, { sessionId: "s_other" }]);
+    useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+    useArtifactStore.setState({
+      artifacts: [makeArtifact("art_sib", "s_other")],
+      selectedArtifactId: "art_sib",
+      agentFilter: "all",
+    } as never);
+
+    render(<App />);
+
+    await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
+    expect(useArtifactStore.getState().agentFilter).toBe("all");
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_sib");
+
+    useArtifactStore.getState().chooseAgentFilter("s_other");
+    useArtifactStore.getState().chooseAgentFilter("all");
+    useArtifactStore.getState().addArtifact(makeArtifact("art_late", "s_live"));
+
+    await waitFor(() => expect(useArtifactStore.getState().artifacts).toHaveLength(2));
+    expect(useArtifactStore.getState().agentFilter).toBe("all");
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_sib");
+  });
+
+  it("does not run pending cold replay after newer manual navigation", async () => {
+    window.history.replaceState({}, "", "/?session=s_stale&artifact=art_1");
+    stubDaemon(oneProject, [{ sessionId: "s_live" }]);
+    useConnectionStore.setState({ sessionId: "s_live", hydrated: false, connected: true } as never);
+
+    render(<App />);
+
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/api/active-sessions"))).toBe(true),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    beginSessionTransition("s_manual");
+    useConnectionStore.setState({ hydrated: true } as never);
+
+    await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
+    expect(openSessionReplay).not.toHaveBeenCalled();
+    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+  });
+
+  it("cancels delayed deep-link scroll when selection changes before rAF fires", async () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const origScrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const scrollSpy = vi.fn();
+
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame;
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollSpy,
+    });
+
+    try {
+      window.history.replaceState({}, "", "/?session=s_live&artifact=art_2");
+      stubDaemon(oneProject, [{ sessionId: "s_live" }]);
+      useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+      useArtifactStore.setState({
+        artifacts: [makeArtifact("art_1", "s_live"), makeArtifact("art_2", "s_live")],
+        selectedArtifactId: "art_1",
+      } as never);
+
+      render(<App />);
+
+      await waitFor(() => expect(useArtifactStore.getState().selectedArtifactId).toBe("art_2"));
+      await waitFor(() => expect(rafCallbacks.length).toBeGreaterThan(0));
+
+      useArtifactStore.getState().openArtifact("art_1");
+      expect(useArtifactStore.getState().selectedArtifactId).toBe("art_1");
+
+      while (rafCallbacks.length > 0) {
+        rafCallbacks.shift()!(16);
+      }
+      expect(scrollSpy).not.toHaveBeenCalled();
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      if (origScrollDescriptor) {
+        Object.defineProperty(Element.prototype, "scrollIntoView", origScrollDescriptor);
+      } else {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+    }
   });
 });

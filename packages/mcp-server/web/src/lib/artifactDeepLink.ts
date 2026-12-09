@@ -37,8 +37,13 @@ export type ArtifactDeepLinkOutcome =
   | { action: "open"; artifactId: string; replayCursor?: string }
   | { action: "fallback"; reason: "not_found" | "closed"; title: string; body: string };
 
+export type InitialSessionFilterOutcome =
+  | { action: "wait" }
+  | { action: "keep" }
+  | { action: "select"; sessionId: string };
+
 /** Decide when a session-bound deep link should pre-select that session's sidebar filter. */
-export function resolveInitialSessionFilter(input: ResolveInitialSessionFilterInput): string | null {
+export function resolveInitialSessionFilter(input: ResolveInitialSessionFilterInput): InitialSessionFilterOutcome {
   const {
     requestedSessionId,
     hydrated,
@@ -48,16 +53,19 @@ export function resolveInitialSessionFilter(input: ResolveInitialSessionFilterIn
     artifacts,
     currentAgentFilter = "all",
   } = input;
-  if (!requestedSessionId || currentAgentFilter !== "all") return null;
+  if (!requestedSessionId || currentAgentFilter !== "all") return { action: "keep" };
   if (replayActive) {
-    if (replaySessionId !== requestedSessionId) return null;
+    if (replaySessionId !== requestedSessionId) return { action: "wait" };
   } else if (!hydrated || currentSessionId !== requestedSessionId) {
-    return null;
+    return { action: "wait" };
   }
-  // Preserve #457 D6: an empty bound session must not hide sibling work
-  // behind an empty-agent filter before its own artifacts exist.
-  if (!artifacts.some((artifact) => artifact.sessionId === requestedSessionId)) return null;
-  return requestedSessionId;
+  // Exact requested session is authoritative now. Consume the one-shot latch
+  // either way so an empty visit keeps All and later arrivals never hijack
+  // a reader's filter choice (#457 D6 + #841 P2).
+  if (!artifacts.some((artifact) => artifact.sessionId === requestedSessionId)) {
+    return { action: "keep" };
+  }
+  return { action: "select", sessionId: requestedSessionId };
 }
 
 /**

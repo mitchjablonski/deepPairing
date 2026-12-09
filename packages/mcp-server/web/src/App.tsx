@@ -11,6 +11,11 @@ import { attentionHolds } from "./lib/attentionCopy";
 import { selectDefaultSession } from "./lib/selectDefaultSession";
 import { vscodeWebviewDaemonHost } from "./lib/daemonOrigin";
 import { enterSessionReplay, openSessionReplay } from "./lib/session-replay";
+import {
+  captureSessionTransition,
+  isCurrentSessionTransition,
+  type SessionTransitionToken,
+} from "./lib/session-transition";
 import { useAgentRecentlyActive } from "./hooks/useAgentRecentlyActive";
 import { useSessionVisits } from "./hooks/useSessionVisits";
 import { useAgentWorking } from "./hooks/useAgentWorking";
@@ -316,20 +321,30 @@ function LiveApp() {
    * refetch would yank the surface back over whatever the human opened.
    */
   /** A `?session=` id this daemon hasn't registered, awaiting hydration (M2). */
-  const [pendingDeepLinkReplay, setPendingDeepLinkReplay] = useState<string | null>(null);
+  const [pendingDeepLinkReplay, setPendingDeepLinkReplay] = useState<{
+    sessionId: string;
+    transition: SessionTransitionToken;
+  } | null>(null);
   const initialDeepLink = useMemo(
     () => parseArtifactDeepLink(typeof window === "undefined" ? "" : window.location.search),
     [],
   );
   const [pendingArtifactDeepLink, setPendingArtifactDeepLink] = useState<string | null>(initialDeepLink.artifactId);
   const [deepLinkReplayFailed, setDeepLinkReplayFailed] = useState(false);
-  const [deepLinkScrollTarget, setDeepLinkScrollTarget] = useState<string | null>(null);
+  const [deepLinkScrollTarget, setDeepLinkScrollTarget] = useState<{
+    artifactId: string;
+    navigationEpoch: number;
+  } | null>(null);
   const replaySessionId = useReplayStore((s) => s.sessionId);
 
   useEffect(() => {
     if (!pendingDeepLinkReplay || !hydrated) return;
-    const target = pendingDeepLinkReplay;
+    const { sessionId: target, transition } = pendingDeepLinkReplay;
     setPendingDeepLinkReplay(null);
+    if (!isCurrentSessionTransition(transition) || useReplayStore.getState().active) {
+      setPendingArtifactDeepLink(null);
+      return;
+    }
     // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
     // the normal landing already in place simply stands.
     if (pendingArtifactDeepLink === null) {
@@ -352,7 +367,7 @@ function LiveApp() {
   const initialSessionFilterAppliedRef = useRef(false);
   useEffect(() => {
     if (initialSessionFilterAppliedRef.current) return;
-    const filterOwner = resolveInitialSessionFilter({
+    const outcome = resolveInitialSessionFilter({
       requestedSessionId: initialDeepLink.sessionId,
       hydrated,
       currentSessionId: sessionId,
@@ -361,9 +376,11 @@ function LiveApp() {
       artifacts: allArtifacts,
       currentAgentFilter: agentFilter,
     });
-    if (!filterOwner) return;
+    if (outcome.action === "wait") return;
     initialSessionFilterAppliedRef.current = true;
-    useArtifactStore.getState().chooseAgentFilter(filterOwner);
+    if (outcome.action === "select") {
+      useArtifactStore.getState().chooseAgentFilter(outcome.sessionId);
+    }
   }, [initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
 
   useEffect(() => {
@@ -388,7 +405,10 @@ function LiveApp() {
         }
       }
       useArtifactStore.getState().openArtifact(outcome.artifactId);
-      setDeepLinkScrollTarget(outcome.artifactId);
+      setDeepLinkScrollTarget({
+        artifactId: outcome.artifactId,
+        navigationEpoch: useArtifactStore.getState().navigationEpoch,
+      });
       return;
     }
     useToastStore.getState().push({
@@ -409,14 +429,20 @@ function LiveApp() {
 
   useEffect(() => {
     if (!deepLinkScrollTarget || typeof window === "undefined") return;
+    const { artifactId: targetArtifactId, navigationEpoch: targetEpoch } = deepLinkScrollTarget;
     let innerRaf = 0;
     const outerRaf = window.requestAnimationFrame(() => {
       innerRaf = window.requestAnimationFrame(() => {
+        const current = useArtifactStore.getState();
+        if (current.selectedArtifactId !== targetArtifactId || current.navigationEpoch !== targetEpoch) {
+          setDeepLinkScrollTarget(null);
+          return;
+        }
         const sidebarItem = Array.from(document.querySelectorAll<HTMLElement>("[data-artifact-item]"))
-          .find((el) => el.getAttribute("data-artifact-item") === deepLinkScrollTarget);
+          .find((el) => el.getAttribute("data-artifact-item") === targetArtifactId);
         sidebarItem?.scrollIntoView?.({ block: "nearest" });
         const pane = Array.from(document.querySelectorAll<HTMLElement>("[data-dp-pane]"))
-          .find((el) => el.getAttribute("data-artifact-id") === deepLinkScrollTarget && !el.hasAttribute("inert"));
+          .find((el) => el.getAttribute("data-artifact-id") === targetArtifactId && !el.hasAttribute("inert"));
         if (pane) {
           pane.scrollTop = 0;
           pane.scrollIntoView?.({ block: "nearest" });
@@ -520,19 +546,28 @@ function LiveApp() {
   // the user directly on the demo session).
   useEffect(() => {
     const init = async () => {
+      const mountTransition = captureSessionTransition(null);
       // #760 — the VS Code webview has no injected project hash; learn it
       // before the first gated read (no-op on daemon-served pages).
       const seeding = seedWebviewProjectHash();
       if (seeding) await seeding;
+      if (!isCurrentSessionTransition(mountTransition)) return;
       refreshSessions();
       const requested = initialDeepLink.sessionId;
       try {
         const res = await apiGet(`${apiBase()}/api/active-sessions`);
         const data = await res.json();
+        if (!isCurrentSessionTransition(mountTransition)) return;
         const sessions = data.sessions ?? [];
         if (requested && sessions.some((s: any) => s.sessionId === requested)) {
           connect(requested);
         } else {
+          if (sessions.length > 0) {
+            const chosen = selectDefaultSession(sessions);
+            connect((chosen ?? sessions[0]).sessionId);
+          } else {
+            connect(); // Fallback: global connection
+          }
           /**
            * `?session=` names a session this daemon has NOT registered.
            *
@@ -550,28 +585,15 @@ function LiveApp() {
            * payload resets and refills the artifact store and would otherwise
            * clobber the replay it raced.
            */
-          if (requested) setPendingDeepLinkReplay(requested);
-          if (sessions.length > 0) {
-            // F6 (M1) — prefer a LIVE session: the daemon retains dead sessions
-            // in insertion order (oldest first), so after any Claude restart a
-            // plain sessions[0] bound the tab to a corpse — making the
-            // cross-session no-op path the DEFAULT state, with composer
-            // directives flowing into a store no agent reads.
-            //
-            // Per-session-split — with the per-Claude-session split a project
-            // can hold MANY live buckets at once (concurrent conversations).
-            // Bind to the MOST-RECENTLY-ACTIVE live one so the human lands on
-            // the conversation they're actually in, not the oldest by insertion
-            // order. Single-session projects are unchanged (one live candidate
-            // is trivially the most-recent). See selectDefaultSession + its test.
-            const chosen = selectDefaultSession(sessions);
-            connect((chosen ?? sessions[0]).sessionId);
-          } else {
-            connect(); // Fallback: global connection
+          if (requested) {
+            setPendingDeepLinkReplay({
+              sessionId: requested,
+              transition: captureSessionTransition(requested),
+            });
           }
         }
       } catch {
-        connect();
+        if (isCurrentSessionTransition(mountTransition)) connect();
       }
     };
     init();
