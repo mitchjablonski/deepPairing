@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import type { Artifact } from "@deeppairing/shared";
-import { DIAGRAM_SNAPSHOT_MAX_BODY_BYTES, DIAGRAM_SNAPSHOT_MAX_SVG_CHARS, diagramSnapshotKey } from "@deeppairing/shared";
+import { DIAGRAM_SNAPSHOT_MAX_BODY_BYTES, DIAGRAM_SNAPSHOT_MAX_KEY_CHARS, DIAGRAM_SNAPSHOT_MAX_SVG_CHARS, diagramSnapshotKey } from "@deeppairing/shared";
 import { buildExportBody, collectExportDiagrams, renderExportSnapshots } from "../exportDiagramSnapshots";
 import type { MermaidRenderer } from "../pageMermaid";
 
@@ -125,5 +125,17 @@ describe("buildExportBody — the wire budget is UTF-8 bytes of the real JSON bo
 
   it("nothing to send is a source-only body", () => {
     expect(buildExportBody(false, {})).toEqual({ body: '{"includeCode":false,"renderedDiagrams":{}}', kept: 0 });
+  });
+});
+
+describe("collectExportDiagrams — keys the route can't accept", () => {
+  it("skips a diagram whose (valid, long) visual id makes the key overlong, keeps the rest", () => {
+    const longId = "v".repeat(DIAGRAM_SNAPSHOT_MAX_KEY_CHARS);
+    const got = collectExportDiagrams([art("a1", { visuals: [
+      { id: longId, kind: "diagram", source: "graph LONG" },
+      { id: "v2", kind: "diagram", source: "graph OK" },
+    ] })]);
+    expect(got.map((d) => d.source)).toEqual(["graph OK"]);
+    for (const d of got) expect(d.key.length).toBeLessThanOrEqual(DIAGRAM_SNAPSHOT_MAX_KEY_CHARS);
   });
 });

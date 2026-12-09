@@ -11,7 +11,7 @@ import { useConnectionStore } from "../../stores/connection";
 import { useConnectionGraceStore } from "../../lib/connectionGrace";
 import { OFFLINE_ACT_REASON } from "../../hooks/useOfflineReason";
 import { getCurrentHost, setCurrentHost } from "../../lib/api";
-import { diagramSnapshotKey } from "@deeppairing/shared";
+import { DIAGRAM_SNAPSHOT_MAX_KEY_CHARS, diagramSnapshotKey } from "@deeppairing/shared";
 
 const fetchMock = vi.fn();
 
@@ -321,6 +321,24 @@ describe("ExportMenu — the export is pinned to the binding at the click (#836 
     pending[0]!.resolve("");
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expectPinnedToA(fetchMock.mock.calls[0]!);
+  });
+
+  it("a diagram with a valid but overlong visual id is skipped; the page still downloads", async () => {
+    const longId = "v".repeat(DIAGRAM_SNAPSHOT_MAX_KEY_CHARS);
+    useArtifactStore.setState({
+      artifacts: [
+        { id: "a1", sessionId: "sA", type: "plan", title: "A", content: { steps: [], visuals: [
+          { id: longId, kind: "diagram", source: "flowchart TD\n  L --> M" },
+          { id: "v1", kind: "diagram", source: SRC_A },
+        ] } },
+      ] as any,
+    });
+    const pending = await startExport();
+    expect(pending.map((p) => p.source)).toEqual([SRC_A]);
+    pending[0]!.resolve("");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expectPinnedToA(fetchMock.mock.calls[0]!);
+    await waitFor(() => expect((URL as any).createObjectURL).toHaveBeenCalled());
   });
 
   it("a 413 still downloads: the export is retried source-only", async () => {

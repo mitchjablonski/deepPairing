@@ -15,6 +15,7 @@ import type { Artifact } from "@deeppairing/shared";
 import {
   DIAGRAM_SNAPSHOT_MAX_BODY_BYTES,
   DIAGRAM_SNAPSHOT_MAX_COUNT,
+  DIAGRAM_SNAPSHOT_MAX_KEY_CHARS,
   DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
   DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS,
   diagramSnapshotKey,
@@ -36,6 +37,10 @@ function diagramsIn(visuals: unknown, artifactId: string, out: Map<string, Expor
     const src = source.trim();
     if (!src || src.length > MERMAID_PROTOCOL_MAX_SOURCE) continue;
     const key = diagramSnapshotKey(artifactId, id, src);
+    // A key the route can't accept (a very long artifact or visual id) would
+    // 400 the whole export: skip it before rendering, so that diagram just
+    // keeps its source note.
+    if (key.length > DIAGRAM_SNAPSHOT_MAX_KEY_CHARS) continue;
     if (!out.has(key)) out.set(key, { key, source: src });
   }
 }

@@ -12,7 +12,8 @@ import { createHttpRoutes } from "../routes.js";
 import { SERVER_VERSION } from "../../version.js";
 import { createRoutesTestContext, destroyRoutesTestContext, type RoutesApp } from "./routes.harness.js";
 import { assembleSessionHtml, readGuardrailFires, htmlExportFileName } from "../../export/html-export.js";
-import { diagramSnapshotKey } from "@deeppairing/shared";
+import { DIAGRAM_SNAPSHOT_MAX_KEY_CHARS, diagramSnapshotKey } from "@deeppairing/shared";
+import { buildExportBody, collectExportDiagrams } from "../../../web/src/lib/exportDiagramSnapshots.js";
 
 let tmpDir: string;
 let store: FileStore;
@@ -382,6 +383,36 @@ describe("POST /api/export.html (#836 — companion diagram snapshots)", () => {
     expect(await res.text()).toContain("visual-snapshot");
     expect((await post("{nope")).status).toBe(400);
     expect((await post({ renderedDiagrams: ["not", "a", "record"] })).status).toBe(400);
+  });
+});
+
+describe("POST /api/export.html — a long visual id (#836 review)", () => {
+  it("the companion's request for a session with an overlong-key diagram downloads, and that diagram shows its source", async () => {
+    const longId = "v".repeat(DIAGRAM_SNAPSHOT_MAX_KEY_CHARS);
+    const source = "flowchart TD\n  L1 --> L2";
+    store.createArtifact({
+      id: "art_long",
+      type: "plan",
+      title: "Long id plan",
+      content: { steps: [], visuals: [{ id: longId, kind: "diagram", title: "Long", source }] },
+    });
+    store.forceFlush();
+    // What the companion builds: the overlong key is skipped before rendering.
+    const diagrams = collectExportDiagrams([{ id: "art_long", content: { visuals: [{ id: longId, kind: "diagram", source }] } } as never]);
+    expect(diagrams).toEqual([]);
+    const { body } = buildExportBody(true, {});
+    const res = await app.request("/api/export.html", { method: "POST", body, headers: { "Content-Type": "application/json" } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("L1 --&gt; L2");
+    expect(html).toContain("mermaid.live");
+    // Sending the overlong key anyway is what used to cancel the export.
+    const bad = await app.request("/api/export.html", {
+      method: "POST",
+      body: JSON.stringify({ renderedDiagrams: { [diagramSnapshotKey("art_long", longId, source)]: "<svg/>" } }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(bad.status).toBe(400);
   });
 });
 
