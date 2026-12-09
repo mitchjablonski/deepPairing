@@ -65,6 +65,9 @@ import { isDemoSessionId } from "@deeppairing/shared";
 import { useProvenance } from "./lib/provenance";
 import { useIsStandaloneSession } from "./lib/standaloneSession";
 import { ProvenanceChip, DemoTag } from "./components/ProvenanceMarker";
+import { FocusView, readFocusParams } from "./components/FocusView";
+
+const focusParams = readFocusParams();
 
 function App() {
   const history = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("history");
@@ -706,6 +709,10 @@ function LiveApp() {
     window.addEventListener("dp:focus-artifact", focus);
     return () => window.removeEventListener("dp:focus-artifact", focus);
   }, []);
+
+  // #838 PROTOTYPE — chromeless focus view of one artifact. Every hook above
+  // still runs (connection, hydration, sibling sync); only the shell is skipped.
+  if (focusParams) return <FocusView artifactId={focusParams.artifactId} variant={focusParams.variant} />;
 
   return (
     <div className="h-screen bg-surface-primary text-text-primary flex flex-col">

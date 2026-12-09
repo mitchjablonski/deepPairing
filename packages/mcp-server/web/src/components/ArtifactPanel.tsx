@@ -86,7 +86,7 @@ const statusDots: Record<string, string> = {
   obsolete: "bg-text-muted opacity-40",
 };
 
-const statusColors: Record<string, string> = {
+export const statusColors: Record<string, string> = {
   // B1 — amber to match the sidebar dot + the Your-turn pill (draft = needs
   // you; it was the quietest badge while being the loudest call to action).
   draft: "bg-accent-amber-dim text-accent-amber",
@@ -396,7 +396,7 @@ export const ArtifactPane = forwardRef<HTMLDivElement, { artifact: Artifact; chi
   );
 });
 
-export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
+export function ArtifactDetail({ artifact, hideHeader = false }: { artifact: Artifact; hideHeader?: boolean }) {
   const headerGlyph = laneMarkFor(artifact)?.glyph ?? statusGlyph[artifact.status];
   // #569 review — every card names its own provenance in its header, keyed on
   // the artifact's OWN session: "● Live · <project>" on real work, "Demo" on
@@ -442,7 +442,8 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
     <>
       {/* Header */}
       <div>
-        <div className="flex items-center gap-2 mb-1">
+        {/* #838 prototype — the focus view draws its own title + status chrome. */}
+        {!hideHeader && <div className="flex items-center gap-2 mb-1">
           <ArtifactIcon type={artifact.type} className="text-text-secondary" />
           <EditableTitle artifact={artifact} />
           <span className={`px-1.5 py-0.5 text-2xs font-medium rounded ${statusColors[artifact.status]}`}>
@@ -463,7 +464,7 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
             <ClarityChip artifact={artifact} />
           </Suspense>
           <NextPendingLink artifact={artifact} />
-        </div>
+        </div>}
         {/* #714 gap 2 — a revised page shows its reason prominently in its own
             header (beside the file-watch notice), so it isn't repeated here. */}
         {artifact.agentReasoning && !(artifact.type === "page" && artifact.version > 1) && (
