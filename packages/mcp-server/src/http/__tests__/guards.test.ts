@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Hono } from "hono";
-import { applyTopLevelGuards, isLoopbackHost, projectHashGate } from "../guards.js";
+import { applyTopLevelGuards, EXPORT_SNAPSHOT_MAX_BODY_BYTES, isExportSnapshotRoute, isLoopbackHost, projectHashGate } from "../guards.js";
 
 /**
  * The top-level guards are what make the DNS-rebinding Host check and the body
@@ -111,5 +111,39 @@ describe("projectHashGate (S1 — gates root-app reads that bypass the publicRou
   it("no-ops when the daemon has no hash (test fixtures without a projectRoot)", async () => {
     const res = await gatedApp(undefined).request("/api/live-session/s1");
     expect(res.status).toBe(200);
+  });
+});
+
+describe("#836 — the export snapshot POST gets its own ceiling", () => {
+  function exportApp(): Hono {
+    const app = new Hono();
+    applyTopLevelGuards(app, { maxBodyBytes: 64 });
+    app.post("/api/export.html", async (c) => c.json({ len: (await c.req.text()).length }));
+    app.post("/api/export", async (c) => c.json({ len: (await c.req.text()).length }));
+    return app;
+  }
+
+  it("only POST /api/export.html matches", () => {
+    expect(isExportSnapshotRoute("POST", "/api/export.html")).toBe(true);
+    expect(isExportSnapshotRoute("GET", "/api/export.html")).toBe(false);
+    expect(isExportSnapshotRoute("POST", "/api/export")).toBe(false);
+    expect(isExportSnapshotRoute("POST", "/api/export.html/x")).toBe(false);
+  });
+
+  it("accepts a body past the default cap on that route, and nowhere else", async () => {
+    const body = "x".repeat(1000);
+    const ok = await exportApp().request("/api/export.html", { method: "POST", body, headers: { host: "localhost" } });
+    expect(ok.status).toBe(200);
+    const other = await exportApp().request("/api/export", { method: "POST", body, headers: { host: "localhost" } });
+    expect(other.status).toBe(413);
+  });
+
+  it("still 413s past the export cap", async () => {
+    const res = await exportApp().request("/api/export.html", {
+      method: "POST",
+      body: "x".repeat(EXPORT_SNAPSHOT_MAX_BODY_BYTES + 1),
+      headers: { host: "localhost" },
+    });
+    expect(res.status).toBe(413);
   });
 });
