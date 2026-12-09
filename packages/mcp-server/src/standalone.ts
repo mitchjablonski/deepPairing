@@ -17,7 +17,7 @@ import { DaemonClient } from "./daemon/client.js";
 import { resolveProjectRoot } from "./project-root.js";
 import { upsertProject } from "./store/project-registry.js";
 import { cliInvocation } from "./cli-invocation.js";
-import { deriveSessionId } from "./session-id.js";
+import { deriveSessionId, normalizeSessionLabel } from "./session-id.js";
 import { ensureCheckpointHook, isPluginManaged } from "./cli/setup-tasks.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -130,8 +130,10 @@ async function main() {
   // Y3' — pass expectedProjectRoot so the daemon refuses (403) if we
   // accidentally adopted a daemon serving a different project (port
   // collision / failed spawn fallback).
+  const label = normalizeSessionLabel(process.env.DEEPPAIRING_SESSION_LABEL);
   await client.register({
     title: projectName,
+    ...(label ? { label } : {}),
     project: projectName,
     expectedProjectRoot: projectRoot,
     // #470 (§5) — a newer split-mode registration ends the older one.

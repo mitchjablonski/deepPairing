@@ -1087,6 +1087,7 @@ describe("DaemonClient", () => {
         token: string;
         port: number;
         stores: Map<string, FileStore>;
+        meta: Map<string, SessionMeta>;
         events: Array<{ sessionId: string; event: any }>;
         calls: Array<{ path: string; auth: string | undefined; hash: string | undefined }>;
       }) => Promise<void>,
@@ -1095,12 +1096,13 @@ describe("DaemonClient", () => {
       const authRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dp-auth-recovery-"));
       const authToken = "recovery-test-token";
       const authSessions = new Map<string, FileStore>();
+      const authMeta = new Map<string, SessionMeta>();
       const allStores = new Set<FileStore>();
       const authBroadcasts: Array<{ sessionId: string; event: any }> = [];
       const calls: Array<{ path: string; auth: string | undefined; hash: string | undefined }> = [];
       const authRoutes = createDaemonRoutes(
         authSessions,
-        new Map(),
+        authMeta,
         (id) => {
           const store = new FileStore(authRoot, id);
           authSessions.set(id, store);
@@ -1131,7 +1133,7 @@ describe("DaemonClient", () => {
       });
 
       try {
-        await run({ root: authRoot, token: authToken, port: authPort, stores: authSessions, events: authBroadcasts, calls });
+        await run({ root: authRoot, token: authToken, port: authPort, stores: authSessions, meta: authMeta, events: authBroadcasts, calls });
       } finally {
         await new Promise<void>((resolve, reject) => authServer.close((err?: Error) => err ? reject(err) : resolve()));
         for (const store of allStores) store.dispose();
@@ -1140,15 +1142,17 @@ describe("DaemonClient", () => {
     }
 
     it("AA2: authenticated, project-bound auto-recovery retries and broadcasts daemon_resumed", async () => {
-      await withAuthenticatedRecovery(async ({ root, token, port, stores, events, calls }) => {
+      await withAuthenticatedRecovery(async ({ root, token, port, stores, meta, events, calls }) => {
         const sessionId = "aa2_auth_recover_session";
         const authClient = new DaemonClient(port, sessionId, root, token);
-        await authClient.register({ expectedProjectRoot: root });
+        await authClient.register({ expectedProjectRoot: root, label: "Review worker" });
         stores.get(sessionId)?.dispose();
         stores.delete(sessionId); // daemon restart: live process, empty session map
+        meta.delete(sessionId);
 
         const artifacts = await authClient.getArtifacts();
         expect(artifacts).toEqual([]); // original request retried successfully
+        expect(meta.get(sessionId)?.label).toBe("Review worker");
 
         await expect.poll(() => events).toContainEqual({
           sessionId,
