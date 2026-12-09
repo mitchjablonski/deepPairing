@@ -16,6 +16,7 @@ import { useConnectionStore } from "../stores/connection";
 import { useWriteLock } from "../hooks/useWriteLock";
 import { OptionCard } from "./decision/OptionCard";
 import { ResolvedDecisionView } from "./decision/ResolvedDecisionView";
+import { useFocusMode } from "../lib/focusMode";
 import { DecisionFooter } from "./decision/DecisionFooter";
 import { DecisionWorkbench, isGrainComment } from "./decision/DecisionWorkbench";
 import { useChainComments } from "../hooks/useChainComments";
@@ -92,6 +93,7 @@ type DecisionPhase =
   | { kind: "sentBack" };
 
 export function DecisionCard({ event, decisionId, artifactId, stakes, initialResolved, sessionId, writeLocked = false, retractReason, onResolved, closed }: DecisionCardProps) {
+  const focusMode = useFocusMode();
   // #465 (state G rule 1) — Select / send-back / reject disable while disconnected.
   const offline = useOfflineReason();
   const resolveDecision = useArtifactStore((s) => s.resolveDecision);
@@ -569,6 +571,9 @@ export function DecisionCard({ event, decisionId, artifactId, stakes, initialRes
   // Grid layout: 2 options → 2 cols, 3+ → 3 cols (max 4). Below the narrow
   // breakpoint (900px) everything stacks to a single column so split-screen
   // with Claude Code stays usable.
+  const refined = !!focusMode?.refined;
+  const hideRepeatedQuestion = refined && !!event.title && !!focusMode?.pageTitle &&
+    event.title.trim().toLowerCase() === focusMode.pageTitle.trim().toLowerCase();
   const gridCols =
     event.options.length === 2
       ? "grid-cols-1 min-[900px]:grid-cols-2"
@@ -613,14 +618,16 @@ export function DecisionCard({ event, decisionId, artifactId, stakes, initialRes
     <div
       ref={containerRef}
       tabIndex={0}
-      className="mx-3 my-3 p-4 bg-accent-violet-dim/25 border border-accent-violet/20 rounded-lg focus:outline-none"
+      className={`${refined ? "mx-0 sm:mx-3" : "mx-3"} my-3 p-4 bg-accent-violet-dim/25 border border-accent-violet/20 rounded-lg focus:outline-none`}
     >
-      <div className="flex items-center gap-2 mb-3">
+      {/* #838 prototype (refined focus) — the header wraps as whole chips on a
+          phone instead of breaking "Let's think this through" word by word. */}
+      <div className={`flex items-center gap-2 mb-3 ${refined ? "flex-wrap gap-y-1.5" : ""}`}>
         <span className="inline-block w-2 h-2 rounded-full bg-accent-violet-strong animate-pulse" />
-        <span className="text-sm font-semibold text-accent-violet">Let's think this through</span>
+        <span className={`text-sm font-semibold text-accent-violet ${refined ? "whitespace-nowrap" : ""}`}>Let's think this through</span>
         {stakes && stakes !== "low" && (
           <span
-            className={`text-2xs font-medium uppercase tracking-wide px-1.5 py-0.5 rounded ${
+            className={`${refined ? "whitespace-nowrap " : ""}text-2xs font-medium uppercase tracking-wide px-1.5 py-0.5 rounded ${
               stakes === "high"
                 ? "bg-accent-red-dim text-accent-red"
                 : "bg-accent-amber-dim text-accent-amber"
@@ -671,7 +678,7 @@ export function DecisionCard({ event, decisionId, artifactId, stakes, initialRes
             Read-only
           </span>
         ) : (
-          <span className={`text-2xs text-text-muted ${artifactId ? "" : "ml-auto"}`}>↑↓ navigate · Enter selects highlighted (3s, Esc cancels)</span>
+          <span className={`text-2xs text-text-muted ${artifactId ? "" : "ml-auto"} ${refined ? "hidden lg:inline" : ""}`}>↑↓ navigate · Enter selects highlighted (3s, Esc cancels)</span>
         )}
       </div>
       {/* M1.1 — when the agent named the fork with a short `title`, lead with it
@@ -680,7 +687,8 @@ export function DecisionCard({ event, decisionId, artifactId, stakes, initialRes
           primary text exactly as before. */}
       {event.title ? (
         <>
-          <h3 className="text-base font-semibold text-text-primary mb-2">{event.title}</h3>
+          {/* #838 prototype — in focus view the page title already asks it. */}
+          {!hideRepeatedQuestion && <h3 className="text-base font-semibold text-text-primary mb-2">{event.title}</h3>}
           <SimpleMarkdown text={event.context} className="text-sm text-text-secondary mb-4 space-y-2" />
         </>
       ) : (

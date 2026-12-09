@@ -67,6 +67,7 @@ const DIAGRAM = [
 
 const plan = (id, version, extra = {}) => ({
   id, type: "plan", title: "Move the session-TTL refresh into the auth middleware",
+  presentedBy: "api-agent", // round 3: the breadcrumb names the originating worker
   agentReasoning: "Three routes refresh the TTL by hand and two forget to. One choke point fixes the drift for good.",
   content: {
     estimatedChanges: version === 1 ? 4 : 5,
@@ -109,7 +110,7 @@ async function seed() {
   await post("register", { title: "Auth refactor" });
   await post("artifacts", plan("plan_ttl", 1));
   await post("artifacts", {
-    id: "dec_ttl", type: "decision", title: "Where should the session-TTL refresh live?",
+    id: "dec_ttl", type: "decision", title: "Where should the session-TTL refresh live?", presentedBy: "api-agent",
     content: { title: "Where should the session-TTL refresh live?", context: "Today three routes refresh the TTL by hand and two forget, so sessions expire mid-checkout. Pick where the one refresh lives; the plan follows from it.", decisionId: "dec_ttl_record", stakes: "high", stakesReason: "Changes the auth path for every route at once.", options },
   });
   await post("decisions", { decisionId: "dec_ttl_record", artifactId: "dec_ttl", context: "Where should the session-TTL refresh live?", stakes: "high", options });
@@ -125,7 +126,7 @@ const VIEWPORTS = [
 ];
 const shots = [];
 
-async function capture(browser, { variant, artifact, label, theme = "dark", viewports = VIEWPORTS }) {
+async function capture(browser, { variant, artifact, label, theme = "dark", viewports = VIEWPORTS, bottom = false }) {
   for (const vp of viewports) {
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr, colorScheme: theme, reducedMotion: "reduce", isMobile: vp.name === "phone", hasTouch: vp.name === "phone" });
     const page = await ctx.newPage();
@@ -143,7 +144,11 @@ async function capture(browser, { variant, artifact, label, theme = "dark", view
       await page.locator("[data-dp-inline-notes]").first().evaluate((el) => el.closest("[data-comment-anchor]")?.scrollIntoView({ block: "center" })).catch(() => console.warn("no inline note"));
       await page.waitForTimeout(400);
     }
-    const file = path.join(OUT, `${variant}-${label}-${vp.name}${theme === "light" ? "-light" : ""}.png`);
+    if (bottom) {
+      await page.locator("[data-dp-pane]").first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await page.waitForTimeout(700);
+    }
+    const file = path.join(OUT, `${variant}-${label}-${vp.name}${theme === "light" ? "-light" : ""}${bottom ? "-bottom" : ""}.png`);
     await page.screenshot({ path: file });
     shots.push(file);
     await ctx.close();
@@ -153,16 +158,19 @@ async function capture(browser, { variant, artifact, label, theme = "dark", view
 try {
   ({ base, token: headers } = await waitForDaemon().then((d) => ({ base: d.base, token: { "Content-Type": "application/json", Authorization: `Bearer ${d.token}` } })));
   await seed();
-  // ROUND=1 reproduces the round-1 shots (a/b/c, no comments). The default is
-  // round 2: the anchored threads, then c2/c3/c4 (+ light desktop for c2/c3).
+  // ROUND=1 reproduces the round-1 shots (a/b/c, no comments); ROUND=2 the
+  // round-2 shots (anchored threads, c2/c3/c4 + light desktop for c2/c3).
   const round1 = process.env.ROUND === "1";
+  const round2 = process.env.ROUND === "2";
   if (!round1) await seedComments();
-  const variants = round1 ? ["a", "b", "c"] : ["c2", "c3", "c4"];
+  // Default is round 3: c3r (refined C3). ROUND=2 → c2/c3/c4.
+  const variants = round1 ? ["a", "b", "c"] : round2 ? ["c2", "c3", "c4"] : ["c3r"];
   const browser = await chromium.launch({ headless: true });
   for (const variant of variants) {
     await capture(browser, { variant, artifact: "plan_ttl", label: "plan" });
     await capture(browser, { variant, artifact: "dec_ttl", label: "decision" });
-    if (variant === "c2" || variant === "c3") {
+    if (variant === "c3r") await capture(browser, { variant, artifact: "plan_ttl", label: "plan", viewports: [VIEWPORTS[1]], bottom: true });
+    if (variant === "c2" || variant === "c3" || variant === "c3r") {
       await capture(browser, { variant, artifact: "plan_ttl", label: "plan", theme: "light", viewports: [VIEWPORTS[0]] });
       await capture(browser, { variant, artifact: "dec_ttl", label: "decision", theme: "light", viewports: [VIEWPORTS[0]] });
     }

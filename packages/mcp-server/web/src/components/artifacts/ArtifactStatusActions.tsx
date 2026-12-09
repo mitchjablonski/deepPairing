@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useFocusMode } from "../../lib/focusMode";
 import { RESPOND_COMPOSER_TYPES } from "../../lib/respondComposer";
 import { useIsPresent } from "motion/react";
 import type { Artifact } from "@deeppairing/shared";
@@ -336,6 +337,7 @@ export function ArtifactStatusActions({
   // render). atEnd defaults TRUE so test envs without IntersectionObserver
   // (and short artifacts) keep the full footer.
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const refinedFocus = !!useFocusMode()?.refined;
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
@@ -1033,6 +1035,29 @@ export function ArtifactStatusActions({
               {informationalReport ? "Got it" : "Approve"}
             </button>
           )}
+          {/* #838 prototype (refined focus) — Request changes is its own
+              button on the slim bar; Respond… covers the rest. */}
+          {refinedFocus && !hideApprove && !informationalReport && (
+            <button
+              onClick={() => askForReason("revise")}
+              disabled={submitting || !!offline}
+              className="enabled:cursor-pointer px-2.5 py-1 text-2xs font-medium text-accent-amber rounded border border-accent-amber/40
+                         hover:bg-accent-amber-dim disabled:opacity-50 transition-all duration-[180ms] ease-out press-scale"
+              title={offline ?? "Ask for changes — opens the review box to say what"}
+            >
+              Request changes
+            </button>
+          )}
+          {refinedFocus ? (
+            <button
+              onClick={expandAndFocus}
+              className="px-2.5 py-1 text-2xs font-medium text-text-secondary rounded border border-border-default
+                         hover:text-text-primary hover:bg-surface-hover transition-all duration-[180ms] ease-out press-scale"
+              title="Respond, ask, or reject — opens the full review panel"
+            >
+              Respond…
+            </button>
+          ) : (
           <button
             onClick={expandAndFocus}
             className="px-2.5 py-1 text-2xs font-medium text-text-secondary rounded border border-border-default
@@ -1045,7 +1070,8 @@ export function ArtifactStatusActions({
                 different verb sets. */}
             Respond / Request changes / Reject…
           </button>
-          <span className="text-2xs text-text-muted ml-auto" aria-hidden>
+          )}
+          <span className={`text-2xs text-text-muted ml-auto ${refinedFocus ? "hidden sm:inline" : ""}`} aria-hidden>
             ▼ full review at the end
           </span>
         </div>

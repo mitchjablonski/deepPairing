@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Comment } from "@deeppairing/shared";
 import { useChainComments } from "../hooks/useChainComments";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { FocusModeContext } from "../lib/focusMode";
 import type { Artifact } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
 import { useConnectionStore } from "../stores/connection";
@@ -29,8 +30,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
  *  - c: document — a centered reading column, like a shared doc; the review
  *                  footer is pinned to the bottom of the viewport.
  */
-export type FocusVariant = "a" | "b" | "c" | "c2" | "c3" | "c4";
-const DOC_VARIANTS = new Set<FocusVariant>(["c2", "c3", "c4"]);
+export type FocusVariant = "a" | "b" | "c" | "c2" | "c3" | "c4" | "c3r";
+const DOC_VARIANTS = new Set<FocusVariant>(["c2", "c3", "c4", "c3r"]);
 
 export function readFocusParams(): { artifactId: string; variant: FocusVariant } | null {
   if (typeof window === "undefined") return null;
@@ -38,7 +39,7 @@ export function readFocusParams(): { artifactId: string; variant: FocusVariant }
   const artifactId = q.get("artifact");
   if (q.get("view") !== "focus" || !artifactId) return null;
   const v = q.get("variant");
-  return { artifactId, variant: v === "a" || v === "c" || v === "c2" || v === "c3" || v === "c4" ? v : "b" };
+  return { artifactId, variant: v === "a" || v === "c" || v === "c2" || v === "c3" || v === "c4" || v === "c3r" ? v : "b" };
 }
 
 const TYPE_WORD: Record<string, string> = {
@@ -128,8 +129,24 @@ function OpenFull({ artifact, compact = false }: { artifact: Artifact; compact?:
   );
 }
 
-function OthersWaitingLink({ artifact, count }: { artifact: Artifact; count: number }) {
+function OthersWaitingLink({ artifact, count, chip = false }: { artifact: Artifact; count: number; chip?: boolean }) {
   if (count <= 0) return null;
+  if (chip) {
+    // c3r (Sol r2 #3) — clearly a link, still secondary: a quiet outlined chip
+    // with an arrow, never the amber "needs you" tone.
+    return (
+      <a
+        href={companionHref(artifact.sessionId, artifact.id)}
+        data-testid="focus-others-waiting"
+        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-border-default px-2 py-0.5 text-2xs text-text-secondary hover:text-accent-blue hover:border-accent-blue/50 transition-colors whitespace-nowrap"
+        title="Open the full companion to see the other items waiting for you"
+      >
+        <span className="sm:hidden">+{count} waiting</span>
+        <span className="hidden sm:inline">{count} other {count === 1 ? "item" : "items"} waiting</span>
+        <span aria-hidden>→</span>
+      </a>
+    );
+  }
   return (
     <a
       href={companionHref(artifact.sessionId, artifact.id)}
@@ -146,7 +163,10 @@ function OthersWaitingLink({ artifact, count }: { artifact: Artifact; count: num
 function SettledBanner({ artifact, newer, othersWaiting, variant }: {
   artifact: Artifact; newer: Artifact | null; othersWaiting: number; variant: FocusVariant;
 }) {
+  const decisionId = (artifact.content as { decisionId?: string })?.decisionId ?? "";
+  const resolved = useArtifactStore((s) => (decisionId ? s.resolvedDecisions[decisionId] : undefined));
   if (artifact.status === "draft" || artifact.status === "reviewing") return null;
+  if (variant === "c3r") return <RefinedSettledBanner artifact={artifact} newer={newer} othersWaiting={othersWaiting} chosenId={resolved?.optionId ?? null} />;
   const superseded = artifact.status === "superseded" && newer;
   const tone = superseded
     ? "border-accent-blue/40 bg-accent-blue-dim/40"
@@ -184,6 +204,63 @@ function SettledBanner({ artifact, newer, othersWaiting, variant }: {
       )}
     </div>
   );
+}
+
+/** c3r (Sol r2 #6) — one handoff vocabulary: "Claude picks this up at its
+ *  next check-in", the selected outcome named, and Open v2 for a replacement. */
+function RefinedSettledBanner({ artifact, newer, othersWaiting, chosenId }: {
+  artifact: Artifact; newer: Artifact | null; othersWaiting: number; chosenId: string | null;
+}) {
+  const superseded = artifact.status === "superseded" && newer;
+  const chosen = chosenId
+    ? (artifact.content as { options?: Array<{ id: string; title: string }> })?.options?.find((o) => o.id === chosenId)?.title ?? null
+    : null;
+  const tone = superseded
+    ? "border-accent-blue/40 bg-accent-blue-dim/40"
+    : artifact.status === "approved" ? "border-accent-green/40 bg-accent-green-dim/40" : "border-border-default bg-surface-elevated";
+  let headline: ReactNode;
+  let sub: string | null;
+  if (superseded) {
+    headline = <>Claude replaced this with v{newer.version}.</>;
+    sub = newer.status === "draft" ? `v${newer.version} is waiting for you. Your comments carried over.` : `v${newer.version} is ${statusLabelFor(newer).toLowerCase()}.`;
+  } else if (artifact.status === "approved") {
+    headline = artifact.type === "decision"
+      ? <>✓ You picked {chosen ? <>“{chosen}”</> : "an option"}.</>
+      : <>✓ You approved this.</>;
+    sub = "Claude picks this up at its next check-in.";
+  } else if (artifact.status === "revised") {
+    headline = <>You asked for changes.</>;
+    sub = "Claude picks this up at its next check-in and revises it.";
+  } else {
+    headline = <>{statusLabelFor(artifact)}.</>;
+    sub = null;
+  }
+  return (
+    <div role="status" data-testid="focus-settled" className={`mx-3 sm:mx-4 mt-3 mb-1 rounded-md border px-3 py-2 text-xs flex flex-wrap items-center gap-x-3 gap-y-1.5 ${tone}`}>
+      <span className="font-semibold text-text-primary">{headline}</span>
+      {sub && <span className="text-text-secondary">{sub}</span>}
+      <span className="ml-auto" />
+      {superseded && (
+        <a href={focusHref(newer.sessionId, newer.id, "c3r")} data-testid="focus-open-newer"
+          className="px-2.5 py-1 rounded bg-accent-blue text-surface-primary font-semibold text-2xs hover:brightness-110 whitespace-nowrap">
+          Open v{newer.version} →
+        </a>
+      )}
+      {!superseded && <OthersWaitingLink artifact={artifact} count={othersWaiting} chip />}
+      {!superseded && othersWaiting === 0 && <span className="text-2xs text-text-secondary">Nothing else is waiting for you.</span>}
+    </div>
+  );
+}
+
+/** c3r (Sol r2 #6) — the pending cue: the handoff happens at Claude's next
+ *  check-in; nothing has started yet. */
+function refinedAfter(artifact: Artifact): string {
+  if (artifact.type === "decision") return "Claude picks this up at its next check-in, then builds the option you pick";
+  if (artifact.type === "plan") {
+    const n = ((artifact.content as { steps?: unknown[] })?.steps ?? []).length;
+    return `Claude picks this up at its next check-in · Approve → it runs the ${n} steps · Request changes → it revises the plan`;
+  }
+  return "Claude picks this up at its next check-in";
 }
 
 function Body({ artifact, className, hideAnchoredInThread = false }: { artifact: Artifact; className: string; hideAnchoredInThread?: boolean }) {
@@ -328,6 +405,16 @@ const DOC_CSS = `
 .dp-c3-body > :has([data-comment-anchor^="visual:"], [data-dp-decision-options], [data-dp-sticky-chrome]),
 .dp-c3-body > .space-y-4 > :has([data-comment-anchor^="visual:"], [data-dp-sticky-chrome]),
 .dp-c3-body > .space-y-4 > [data-dp-sticky-chrome] { max-width: none; }
+/* c3r — round 3 refinements on C3. */
+.dp-c3r .dp-c3-body > .space-y-4 > :has([data-comment-anchor^="visual:"]) > h3 { max-width: 720px; margin-inline: auto; }
+.dp-c3r .dp-mermaid-controls > button:first-child { color: var(--color-accent-blue); background: var(--color-accent-blue-dim); border-color: color-mix(in srgb, var(--color-accent-blue) 45%, transparent); padding: 0.3rem 0.65rem; font-weight: 600; }
+.dp-c3r .dp-c3-body > .space-y-4 > :has(> [data-comment-anchor^="step:"]) { padding-bottom: 1rem; }
+.dp-c3r [data-comment-anchor^="step:"] { scroll-margin-bottom: 7rem; }
+[data-theme="light"] .dp-c3r [data-comment-anchor^="option:"]:not([data-recommended]) { border-color: rgba(15,17,23,0.18); }
+[data-theme="light"] .dp-c3r :is(.border-border-default, .border-white\\/10, .border-white\\/\\[0\\.06\\]) { border-color: rgba(15,17,23,0.18); }
+[data-theme="light"] .dp-c3r [data-select-option] { border-color: rgba(15,17,23,0.22); }
+[data-theme="light"] .dp-c3r [data-comment-anchor^="visual:"] button:not(.dp-mermaid-controls button), [data-theme="light"] .dp-c3r [data-comment-anchor^="step:"] button { border: 1px solid rgba(15,17,23,0.16); }
+@media (max-width: 639px) { .dp-c3r [data-dp-sticky-chrome] .flex.items-center { flex-wrap: wrap; row-gap: 0.5rem; } }
 `;
 
 function anchorLabel(c: Comment, artifact: Artifact): { key: string; label: string } | null {
@@ -507,7 +594,8 @@ function DocView({ artifact, variant, copy, othersWaiting, newer, sessionLabel }
   const scrollRef = useRef<HTMLDivElement>(null);
   const desktop = useMediaQuery("(min-width: 1024px)");
   const groups = useNoteGroups(artifact);
-  const c3 = variant === "c3";
+  const refined = variant === "c3r";
+  const c3 = variant === "c3" || refined;
   const c4 = variant === "c4";
   const showRail = c4 && desktop && groups.length > 0;
   const sheetMax = c3 ? "max-w-[1140px]" : "max-w-[800px]";
@@ -518,7 +606,7 @@ function DocView({ artifact, variant, copy, othersWaiting, newer, sessionLabel }
     <div data-testid="focus-needed" className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border-l-2 border-accent-amber bg-accent-amber-dim/30 px-3 py-1.5 text-xs">
       <span className="text-[10px] font-bold uppercase tracking-wider text-accent-amber">Needs you</span>
       <span className="font-semibold text-text-primary">{askFor(artifact)}</span>
-      {copy?.after && <span className="text-2xs text-text-secondary"><span className="font-medium text-text-primary">After: </span>{copy.after}</span>}
+      {(refined || copy?.after) && <span className="text-2xs text-text-secondary"><span className="font-medium text-text-primary">After: </span>{refined ? refinedAfter(artifact) : copy?.after}</span>}
     </div>
   ) : null;
 
@@ -540,17 +628,40 @@ function DocView({ artifact, variant, copy, othersWaiting, newer, sessionLabel }
     </article>
   );
 
-  return (
-    <div className={`dp-doc h-screen text-text-primary flex flex-col`} data-focus-variant={variant} data-testid="focus-view">
+  const worker = artifact.presentedBy ?? null;
+  // c3r (Sol r2 #2) — reaching the end expands the review footer in place; a
+  // taller sticky footer would then sit over the last step until you scroll
+  // again. Keep a reader who was at the bottom pinned to the bottom.
+  useEffect(() => {
+    const pane = scrollRef.current;
+    if (!refined || !pane) return;
+    let atBottom = false;
+    const onScroll = () => { atBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 48; };
+    pane.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(() => { if (atBottom) pane.scrollTop = pane.scrollHeight; });
+    const watch = () => pane.querySelectorAll("[data-dp-sticky-chrome]").forEach((el) => ro.observe(el));
+    watch();
+    const mo = new MutationObserver(watch);
+    mo.observe(pane, { childList: true, subtree: true });
+    return () => { pane.removeEventListener("scroll", onScroll); ro.disconnect(); mo.disconnect(); };
+  }, [refined]);
+  const view = (
+    <div className={`dp-doc ${refined ? "dp-c3r" : ""} h-screen text-text-primary flex flex-col`} data-focus-variant={variant} data-testid="focus-view">
       <style>{DOC_CSS}</style>
       <div ref={scrollRef} data-dp-pane="" data-artifact-id={artifact.id} className="flex-1 min-h-0 overflow-y-auto">
         <div className={`mx-auto px-0 sm:px-6 pt-0 sm:pt-6 ${showRail ? "max-w-[1160px]" : c3 ? "max-w-[1188px]" : "max-w-[848px]"}`}>
-          <div className={`flex items-center gap-3 px-5 sm:px-1 py-2 text-2xs text-text-muted ${showRail ? "max-w-[800px]" : ""}`}>
-            <span className="font-semibold text-text-secondary">deepPairing</span>
-            {sessionLabel && <><span aria-hidden>·</span><span className="truncate">{sessionLabel}</span></>}
+          <div className={`flex items-center gap-3 px-5 sm:px-1 py-2 text-2xs text-text-muted ${showRail ? "max-w-[800px]" : ""} ${refined ? "flex-wrap gap-y-1.5" : ""}`}>
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-text-secondary">deepPairing</span>
+              {sessionLabel && <><span aria-hidden>·</span><span className="truncate">{sessionLabel}</span></>}
+              {/* c3r (Sol r2 #4) — the originating worker, when the artifact names one. */}
+              {refined && worker && <><span aria-hidden>·</span><span data-testid="focus-worker" className="whitespace-nowrap">worker: <span className="font-mono text-text-secondary">{worker}</span></span></>}
+            </span>
             <span className="ml-auto" />
-            <OthersWaitingLink artifact={artifact} count={othersWaiting} />
-            <OpenFull artifact={artifact} compact />
+            <span className="inline-flex items-center gap-3">
+              <OthersWaitingLink artifact={artifact} count={othersWaiting} chip={refined} />
+              <OpenFull artifact={artifact} compact />
+            </span>
           </div>
           {showRail ? (
             <div className="flex items-start gap-8">
@@ -564,4 +675,7 @@ function DocView({ artifact, variant, copy, othersWaiting, newer, sessionLabel }
       {c4 && !desktop && <InlineNotes groups={groups} scrollRoot={scrollRef} />}
     </div>
   );
+  return refined
+    ? <FocusModeContext.Provider value={{ refined: true, pageTitle: artifact.title }}>{view}</FocusModeContext.Provider>
+    : view;
 }

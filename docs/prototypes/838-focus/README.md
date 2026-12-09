@@ -2,7 +2,7 @@
 
 This is a visuals-only proposal for #838: a chromeless page that shows one artifact. The page has the artifact, its comments and its real review controls. It has no sidebar, queue strip, project switcher or session bar.
 
-Prototype URL: `/?session=<sid>&artifact=<id>&view=focus&variant=a|b|c|c2|c3|c4`
+Prototype URL: `/?session=<sid>&artifact=<id>&view=focus&variant=a|b|c|c2|c3|c4|c3r`
 
 The code is one new component, `web/src/components/FocusView.tsx`, plus two small edits:
 
@@ -82,6 +82,31 @@ Round-2 prototype edits:
 - The decision options grid gets `data-dp-decision-options`.
 - `ArtifactDetail` gains `hideAnchoredInThread`.
 - C3's breakout is scoped CSS (`:has()` on the visual, options and sticky-bar markers).
+
+## Round 3: c3r (refined C3, approved direction)
+
+`variant=c3r` is C3 with every round-2 review item addressed. A `FocusModeContext` (`web/src/lib/focusMode.ts`) is set only by this variant, so the shared renderers it changes stay unchanged everywhere else.
+
+| # | Item | How it was addressed |
+|---|---|---|
+| 1 | Repeated question; Recommended vs your selection | `DecisionCard` drops its `<h3>` question when it matches the page title (case-insensitive); the reasoning line stays. The recommended card keeps its violet border and "★ Recommended" badge. `OptionCard` no longer paints the roving keyboard cursor (blue ring and blue Select) on load. The cursor shows only as a `focus-within` ring while keyboard focus is inside a card, so blue never reads as a choice you didn't make. |
+| 2 | Phone plan footer, padding, Expand, keyboard hints | The slim sticky footer reads **Approve · Request changes · Respond…**. Request changes opens the review box asking for a reason. "▼ full review at the end" is hidden on phones. The steps section gets bottom padding and a scroll margin. A pane hook keeps a reader at the bottom pinned there when the footer expands, so the last step stays clear (`c3r-plan-phone-bottom.png`). The expanded footer's buttons wrap on phones. Expand is styled as a blue outlined button. The decision's keyboard hint shows only at ≥1024px. |
+| 3 | "2 other items waiting" actionable but secondary | An outlined neutral chip with "→" ("+2 waiting →" on phones) that turns blue on hover. It is never amber. |
+| 4 | Originating worker | The breadcrumb reads "deepPairing · Auth refactor · worker: `api-agent`", from the artifact's existing `presentedBy` field. The fixture now sets `presentedBy: "api-agent"`. |
+| 5 | Light-theme borders | Unselected option cards, Select buttons, `border-border-default` and `white/10` controls, the diagram's Comment and Ask why buttons, and the step action buttons all get a visible 16-22% ink border in light mode. |
+| 6 | Handoff timing | The pending cue reads "After: Claude picks this up at its next check-in, then builds the option you pick". For plans it reads "… next check-in · Approve → it runs the 4 steps · Request changes → it revises the plan". The settled banners name the outcome and reuse the same phrase: "✓ You picked “In the auth middleware”. Claude picks this up at its next check-in." The resolved card says "Delivered — Claude picks this up at its next check-in". The superseded banner reads "Claude replaced this with v2. v2 is waiting for you. Your comments carried over." with **Open v2 →**. |
+| 7 | Breakout headings | The breakout section's own heading ("VISUALS (1)") goes back on the 720px measure; only the diagram card goes wide. |
+| 8 | Decision header on phones | The header row wraps as whole chips: "Let's think this through" and HIGH STAKES stay unbroken, and Discuss drops to the next line instead of breaking words. On phones the card also loses its side margin inside the sheet. |
+| 9 | Full title on phones | The title is the sheet's `h1` with `break-words`. It wraps and is never truncated (see the plan phone shots). |
+
+| Shot | Desktop | Phone | Desktop, light |
+|---|---|---|---|
+| Plan | `c3r-plan-desktop.png` | `c3r-plan-phone.png`, `c3r-plan-phone-bottom.png` | `c3r-plan-desktop-light.png` |
+| Decision | `c3r-decision-desktop.png` | `c3r-decision-phone.png` | `c3r-decision-desktop-light.png` |
+| Settled: superseded | `c3r-settled-superseded-desktop.png` | `c3r-settled-superseded-phone.png` | |
+| Settled: approved | `c3r-settled-approved-desktop.png` | `c3r-settled-approved-phone.png` | |
+
+The capture script now produces round 3 by default; `ROUND=1` and `ROUND=2` reproduce the earlier rounds.
 
 ## Known limits
 

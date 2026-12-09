@@ -2,6 +2,7 @@
 // `motion` component: drops ~40kB gzip of animation features nothing uses
 // from the ENTRY bundle. Same animations.
 import { m } from "motion/react";
+import { useFocusMode } from "../../lib/focusMode";
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { AskTrigger } from "../CommentThread";
 import { ConceptBadge } from "../ConceptBadge";
@@ -37,6 +38,11 @@ interface OptionCardProps {
 
 export function OptionCard({ option, index, focused, submitting, locked = false, artifactId, onSelect, onFocus, selectButtonRef, offlineReason = null, hideSelect = false }: OptionCardProps) {
   const offline = offlineReason;
+  // #838 prototype (refined focus) — the roving keyboard cursor must not read as
+  // a selection: the recommended card keeps its violet look and badge; the
+  // cursor shows only while keyboard focus is actually inside the card.
+  const refined = !!useFocusMode()?.refined;
+  const cursor = focused && !refined;
   // #180 — the inline card is a DEFAULT decision surface: a comment you left on
   // this option carries onto the tuned version here too (useChainComments), so
   // show the SAME carryover signal the workbench does instead of leaving it
@@ -53,6 +59,7 @@ export function OptionCard({ option, index, focused, submitting, locked = false,
       layout
       // #838 prototype — the focus view's margin notes anchor to this.
       data-comment-anchor={`option:${option.id}`}
+      data-recommended={option.recommendation ? "" : undefined}
       // D3 — AT restructure. The card was a role="button" DIV with
       // focusable children (concept badges, AskTrigger, ledger links)
       // — the axe nested-interactive violation, and a misclick hazard
@@ -77,12 +84,12 @@ export function OptionCard({ option, index, focused, submitting, locked = false,
           ? option.recommendation
             ? "border-accent-violet/20 bg-accent-violet-dim/[0.06]"
             : "border-white/[0.06] bg-surface-elevated"
-          : focused
+          : cursor
             ? "border-accent-blue bg-accent-blue-dim/40 ring-1 ring-accent-blue/50"
             : option.recommendation
               ? "border-accent-violet/50 bg-accent-violet-dim/15 hover:border-accent-violet/70 shadow-[0_0_0_1px_rgba(124,92,252,0.08)]"
               : "border-white/[0.06] bg-surface-elevated hover:border-white/[0.1]"
-      }`}
+      }${refined ? " focus-within:ring-2 focus-within:ring-accent-blue/60" : ""}`}
       onMouseEnter={() => onFocus(index)}
       // U4 — keep the visual highlight (focusedIndex) in lockstep with
       // real DOM focus. Without this, Tab moves :focus into an option
@@ -213,9 +220,9 @@ export function OptionCard({ option, index, focused, submitting, locked = false,
                   // recommended primary blue fill (it read as clickable); flatten
                   // it to the muted, hover-less resting style like the others.
                   "bg-surface-secondary text-text-muted"
-                : focused
+                : cursor
                   ? "bg-accent-blue-strong text-white"
-                  : "bg-surface-secondary text-text-secondary hover:bg-accent-blue-strong hover:text-white"
+                  : `bg-surface-secondary text-text-secondary hover:bg-accent-blue-strong hover:text-white${refined ? " border border-border-default" : ""}`
             } disabled:opacity-50 disabled:cursor-not-allowed`}
           >
             Select

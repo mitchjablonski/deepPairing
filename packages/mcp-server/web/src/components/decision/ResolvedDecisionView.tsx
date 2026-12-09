@@ -7,6 +7,7 @@ import type { DecisionRequestEvent } from "@deeppairing/shared";
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { ConceptBadge } from "../ConceptBadge";
 import { badgeColors } from "./types";
+import { useFocusMode } from "../../lib/focusMode";
 import { useConnectionStore } from "../../stores/connection";
 import { NeverSuggestControl, isOptionRemembered, useRememberedRejections } from "./NeverSuggestControl";
 
@@ -51,6 +52,7 @@ export function ResolvedDecisionView({
   onRequestHorizon,
   onOpenRepair,
 }: ResolvedDecisionViewProps) {
+  const refinedFocus = !!useFocusMode()?.refined;
   // H1 — receipts stop promising pickups from dead agents (F8 idiom).
   const ownerLive = useConnectionStore(
     (st) => st.activeSessions.find((x) => x.sessionId === sessionId)?.live !== false,
@@ -96,7 +98,7 @@ export function ResolvedDecisionView({
         ) : (
           <span className="text-text-muted">
             {ownerLive
-              ? "Delivered — Claude will pick it up next time it checks in"
+              ? (refinedFocus ? "Delivered — Claude picks this up at its next check-in" : "Delivered — Claude will pick it up next time it checks in")
               : "Delivered — the agent exited; it'll be picked up if the session resumes"}
           </span>
         )}
