@@ -1,0 +1,85 @@
+name: '#819 matched hosted benchmark'
+
+on:
+  push:
+    branches: [codex/819-hosted-benchmark]
+    paths:
+      - .github/workflows/benchmark-819.yml
+      - .github/scripts/benchmark-819.mjs
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify hosted artifact provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/dp819"
+          mkdir -p "$scratch"
+          baseline=f1d33fc45e12ef7bdc0615cf0a9725744f9fe40d
+          candidate=b550fd7184fc5a9719c763836b6b585f4bc4e94c
+          verify() {
+            local label="$1" run="$2" id="$3" head="$4" artifact dir built
+            artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            dir="$scratch/$label"
+            mkdir "$dir"
+            gh api "$artifact" > "$dir/metadata.json"
+            jq -e --argjson run "$run" --arg head "$head" '
+              .expired == false and .workflow_run.id == $run and
+              .workflow_run.head_sha == $head and .name == ("install-tarballs-" + $head)
+            ' "$dir/metadata.json" >/dev/null
+            gh api "$artifact/zip" > "$dir/artifact.zip"
+            local archive_digest
+            archive_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$dir/metadata.json")"
+            (cd "$dir" && printf '%s  artifact.zip\n' "${archive_digest#sha256:}" | sha256sum -c -)
+            unzip -q "$dir/artifact.zip" -d "$dir"
+            built="$(sed -n 's/^built=//p' "$dir/COMMIT")"
+            [[ "$built" =~ ^[a-f0-9]{40}$ ]]
+            printf 'built=%s\nhead=%s\n' "$built" "$head" | cmp - "$dir/COMMIT"
+            if [[ "$label" == baseline ]]; then
+              test "$built" = "$baseline"
+            else
+              gh api "repos/$GITHUB_REPOSITORY/git/commits/$built" |
+                jq -e --arg base "$baseline" --arg head "$candidate" '
+                  .tree.sha == "8594e9586b1b6efbdf985739865364f4047b20fc" and
+                  [.parents[].sha] == [$base, $head]
+                ' >/dev/null
+            fi
+            (cd "$dir" && sha256sum --strict -c SHA256SUMS)
+            printf '%s %s %s %s %s\n' "$label" "$run" "$id" "$head" "$built" >> "$scratch/provenance.txt"
+            cat "$dir/SHA256SUMS" >> "$scratch/provenance.txt"
+          }
+          verify baseline 47985690699 16134103286 "$baseline"
+          verify candidate 47985779026 16135235776 "$candidate"
+          cat "$scratch/provenance.txt"
+      - name: Install repository-pinned Playwright and Chromium
+        run: |
+          mkdir "$RUNNER_TEMP/dp819/browser"
+          cd "$RUNNER_TEMP/dp819/browser"
+          npm install --no-audit --no-fund --save-exact playwright@1.60.0
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/dp819/chromium" ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Run matched cold trials
+        run: node .github/scripts/benchmark-819.mjs "$RUNNER_TEMP/dp819"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-819-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/dp819/provenance.txt
+            ${{ runner.temp }}/dp819/results.json
+          if-no-files-found: ignore
+          retention-days: 14
