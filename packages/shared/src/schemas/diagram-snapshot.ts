@@ -19,6 +19,14 @@ export const DIAGRAM_SNAPSHOT_MAX_SVG_CHARS = 512 * 1024;
 export const DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS = 3 * 1024 * 1024;
 /** Most snapshots considered per export. */
 export const DIAGRAM_SNAPSHOT_MAX_COUNT = 64;
+/** The wire ceiling for POST /api/export.html, in BYTES of the UTF-8 JSON
+ *  body. The browser measures its actual encoded body against this before
+ *  sending (dropping the largest snapshots until it fits); the daemon enforces
+ *  it on that one authenticated route. Character caps above don't bound bytes:
+ *  CJK is 3 bytes a char, an emoji 4 per pair, and JSON escapes grow quotes. */
+export const DIAGRAM_SNAPSHOT_MAX_BODY_BYTES = Math.ceil(DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS * 1.5) + 256 * 1024;
+/** Total sanitized snapshot markup one page will inline (bytes). */
+export const DIAGRAM_SNAPSHOT_MAX_OUTPUT_BYTES = DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS;
 /** Longest accepted key (the key embeds two ids and a fingerprint). */
 export const DIAGRAM_SNAPSHOT_MAX_KEY_CHARS = 1024;
 

@@ -1,6 +1,6 @@
 import type { Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS, PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
+import { DIAGRAM_SNAPSHOT_MAX_BODY_BYTES, PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
 import { ERROR_CODES } from "../error-codes.js";
 
 /**
@@ -24,13 +24,14 @@ export const STANDALONE_PAGE_MAX_BODY_BYTES = 4 * Math.ceil(PAGE_HTML_MAX_BYTES 
 
 /**
  * #836 — the companion's "Share as page" POST carries browser-rendered diagram
- * snapshots: up to DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS of SVG, JSON-encoded (quotes
- * and backslashes escape, so allow for growth), plus the envelope. Nothing in
+ * snapshots. The ceiling is DIAGRAM_SNAPSHOT_MAX_BODY_BYTES, shared with the
+ * browser, which measures its actual UTF-8 JSON body against it and drops the
+ * largest snapshots until it fits (falling back to a source-only export). Nothing in
  * it is persisted — the route renders a page and returns it — so the disk-flood
  * reason for the 64 KiB default doesn't apply; this cap bounds what is buffered
  * in memory. The route is bearer-gated like every public mutation.
  */
-export const EXPORT_SNAPSHOT_MAX_BODY_BYTES = Math.ceil(DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS * 1.5) + 256 * 1024;
+export const EXPORT_SNAPSHOT_MAX_BODY_BYTES = DIAGRAM_SNAPSHOT_MAX_BODY_BYTES;
 
 /** The one public route that gets the export snapshot ceiling. */
 export function isExportSnapshotRoute(method: string, pathname: string): boolean {

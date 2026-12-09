@@ -64,8 +64,13 @@ import {
   DIAGRAM_SNAPSHOT_MAX_KEY_CHARS,
   DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
   DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS,
+  DIAGRAM_SNAPSHOT_MAX_OUTPUT_BYTES,
   diagramSnapshotKey,
 } from "@deeppairing/shared";
+
+/** #836 — emitted snapshot <img> markup per page: the sanitized bytes, base64
+ *  (4/3), with headroom. */
+const DIAGRAM_SNAPSHOT_MAX_OUTPUT_CHARS = Math.ceil(DIAGRAM_SNAPSHOT_MAX_OUTPUT_BYTES * 4 / 3) + 64 * 1024;
 import { sanitizeSnapshotSvg } from "./svg-sanitize.js";
 import { DEFAULT_SCAN_DEPTH } from "../secret-scan.js";
 import { buildTimeline, type TimelineEvent } from "../replay/timeline.js";
@@ -940,15 +945,57 @@ function acceptDiagramSnapshots(raw: unknown): Map<string, string> {
   return out;
 }
 
-/** #836 — the sanitized snapshot for one diagram, or null (keep the note). */
-function diagramSnapshotFor(ctx: RenderCtx, artifactId: string | undefined, visualId: string | undefined, source: string): string | null {
+/**
+ * #836 — the picture for one diagram as an `<img>` element, or null (keep the
+ * source note).
+ *
+ * The sanitized SVG is embedded as `<img src="data:image/svg+xml;base64,…">`,
+ * not inline markup. An SVG loaded as an image is its own document: it runs no
+ * script, fetches nothing, and its <style> (selectors, ids, animation names)
+ * can't reach the page or another snapshot, whatever the sanitizer missed. The
+ * page CSP already allows `img-src data:`. The textual sanitizer still runs
+ * first, as defense in depth.
+ *
+ * Sanitized once per key (a repeated slot reuses the result), and charged
+ * against a page-wide output budget every time it is emitted.
+ */
+function diagramSnapshotFor(
+  ctx: RenderCtx, artifactId: string | undefined, visualId: string | undefined, source: string, title: string,
+): string | null {
   if (!artifactId || !visualId || ctx.diagramSnapshots.size === 0) return null;
-  const raw = ctx.diagramSnapshots.get(diagramSnapshotKey(artifactId, visualId, source));
-  if (!raw) return null;
-  return sanitizeSnapshotSvg(raw, {
-    idPrefix: `dps${++ctx.snapshotSeq.n}-`,
-    maxInputChars: DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
-  });
+  const key = diagramSnapshotKey(artifactId, visualId, source);
+  let img = ctx.snapshotCache.get(key);
+  if (img === undefined) {
+    const raw = ctx.diagramSnapshots.get(key);
+    const svg = raw
+      ? sanitizeSnapshotSvg(raw, {
+          idPrefix: `dps${++ctx.snapshotSeq.n}-`,
+          maxInputChars: DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
+          standalone: true,
+          // Each snapshot gets at most 1 s, and all of them together 3 s; past
+          // that the rest keep their source note (a backstop, not a budget a
+          // real diagram comes near).
+          deadline: Math.min(Date.now() + 1000, ctx.snapshotDeadline),
+        })
+      : null;
+    img = svg ? snapshotImg(svg, title) : null;
+    ctx.snapshotCache.set(key, img);
+  }
+  if (!img) return null;
+  if (img.length > ctx.snapshotBudget.remaining) return null;
+  ctx.snapshotBudget.remaining -= img.length;
+  return img;
+}
+
+function snapshotImg(svg: string, title: string): string {
+  const b64 = Buffer.from(svg, "utf8").toString("base64");
+  // Intrinsic size from the viewBox, so the picture keeps its proportions;
+  // CSS caps it at the panel width.
+  const vb = /^<svg\b[^>]*\sviewBox="([^"]*)"/.exec(svg)?.[1]?.trim().split(/[\s,]+/).map(Number);
+  const dims = vb && vb.length === 4 && vb.every(Number.isFinite) && vb[2]! > 0 && vb[3]! > 0
+    ? ` width="${Math.ceil(vb[2]!)}" height="${Math.ceil(vb[3]!)}"`
+    : "";
+  return `<img class="visual-snapshot-img" alt="${esc(title)}"${dims} src="data:image/svg+xml;base64,${b64}">`;
 }
 //
 // R3 (the round-13 rider) — format-html rendered NO visuals for ANY type. A
@@ -992,8 +1039,11 @@ function diagramSnapshotFor(ctx: RenderCtx, artifactId: string | undefined, visu
 // derive from its own session is ignored. The markup is untrusted: it is
 // size-capped (acceptDiagramSnapshots) and rebuilt through the strict allowlist
 // sanitizer in svg-sanitize.ts (no script/foreignObject/handlers/external
-// refs, ids namespaced, CSS scoped to the snapshot), and anything refused falls
-// back to the source note below, unchanged. With a snapshot the picture sits
+// refs, ids namespaced, CSS scoped to the snapshot, nothing left to draw =
+// refused), then embedded as an `<img>` data: URL so its styles are isolated
+// from the page and from other snapshots (diagramSnapshotFor). Anything
+// refused, or past the page's snapshot budget, falls back to the source note
+// below. With a snapshot the picture sits
 // above the SAME labelled source collapsible (closed, since the picture now
 // carries the meaning). Without one the source note stays as it was; an export
 // that carried no snapshots at all (the agent's export_session, the CLI, a
@@ -1027,9 +1077,9 @@ function visualsBlock(visuals: unknown, ctx: RenderCtx, artifactId?: string): st
         // code isn't shown here"). Keep the diagram PRESENT and named — its
         // title/caption already render above — but drop the source, mirroring
         // the annotated_code branch's redaction note.
-        const snapshot = src && ctx.includeCode ? diagramSnapshotFor(ctx, artifactId, v.id, src) : null;
+        const snapshot = src && ctx.includeCode ? diagramSnapshotFor(ctx, artifactId, v.id, src, v.title || "Diagram") : null;
         body = snapshot
-          ? `<div class="visual-snapshot" role="img" aria-label="${esc(v.title || "Diagram")}">${snapshot}</div>` +
+          ? `<div class="visual-snapshot">${snapshot}</div>` +
             `<p class="visual-note">A diagram, rendered in deepPairing. The picture is a snapshot ` +
             `of how it was drawn when this page was exported; the Mermaid source it was rendered ` +
             `from is below.</p>` +
@@ -1226,6 +1276,13 @@ interface RenderCtx {
   diagramSnapshots: Map<string, string>;
   /** Monotonic counter for per-snapshot id namespaces. */
   snapshotSeq: { n: number };
+  /** key → the finished <img> (or null when refused), so a repeated slot is
+   *  sanitized once. */
+  snapshotCache: Map<string, string | null>;
+  /** Page-wide budget for emitted snapshot markup (chars of <img> HTML). */
+  snapshotBudget: { remaining: number };
+  /** Date.now() past which no more snapshots are sanitized for this page. */
+  snapshotDeadline: number;
   /** #836 — true when the caller passed `renderedDiagrams` at all (the
    *  companion's export). Only an export WITHOUT them gets the hint line. */
   snapshotsSupplied: boolean;
@@ -2093,7 +2150,7 @@ code { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, mo
 .visual-kind { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em;
   color: var(--muted); font-weight: 600; margin-right: .35rem; }
 .visual-snapshot { background: #fff; border-radius: 6px; padding: .5rem; margin: .4rem 0; overflow-x: auto; }
-.visual-snapshot svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.visual-snapshot-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .visual-caption, .visual-note { font-size: .85rem; color: var(--muted); }
 .visual-files, .visual-annotations { font-size: .88rem; padding-left: 1.1rem; margin: .3rem 0; }
 .quote-deep { color: var(--muted); }
@@ -2217,6 +2274,9 @@ function renderSessionPage(state: HtmlSessionState, options: HtmlExportOptions):
     state, includeCode, projectRoot, commentsByArtifact,
     diagramSnapshots: includeCode ? acceptDiagramSnapshots(options.renderedDiagrams) : new Map(),
     snapshotSeq: { n: 0 },
+    snapshotCache: new Map(),
+    snapshotBudget: { remaining: DIAGRAM_SNAPSHOT_MAX_OUTPUT_CHARS },
+    snapshotDeadline: Date.now() + 3000,
     snapshotsSupplied: options.renderedDiagrams !== undefined,
   };
 

@@ -169,8 +169,16 @@ describe("#836 sanitizeStylesheet", () => {
       "@media print{#r .a{fill:blue}}#r .c{fill:url(#g);stroke:url(http://e/x)}#r .d{position:fixed;top:0}" +
       "@keyframes dash{to{stroke-dashoffset:0}}";
     expect(sanitizeStylesheet(css, "r", "p-")).toBe(
-      "#p-r .a{fill:red}#p-r .b{stroke:blue}#p-r .c{fill:url(#p-g)}#p-r .d{top:0}@keyframes dash{to{stroke-dashoffset:0}}",
+      "#p-r .a{fill:red}#p-r .b{stroke:blue}#p-r .c{fill:url(#p-g)}",
     );
+  });
+
+  it("keeps only visual properties: animations, keyframes, custom properties and layout escapes are dropped", () => {
+    const css =
+      "@keyframes dash{to{stroke-dashoffset:0}}" +
+      "#r .e{stroke-dasharray:9,5;animation:dash 50s linear infinite;animation-name:dash;transition:all 1s}" +
+      "#r .f{--x:red;content:'hi';cursor:pointer;position:fixed;z-index:9;fill:var(--x)}";
+    expect(sanitizeStylesheet(css, "r", "p-")).toBe("#p-r .e{stroke-dasharray:9,5}#p-r .f{fill:var(--x)}");
   });
 
   it("refuses a sheet with escapes, a closing tag, @import or an unclosed comment", () => {
@@ -178,5 +186,89 @@ describe("#836 sanitizeStylesheet", () => {
     expect(sanitizeStylesheet("#r .a{fill:red}</style><script>", "r", "p-")).toBeNull();
     expect(sanitizeStylesheet("@import 'x';#r{fill:red}", "r", "p-")).toBeNull();
     expect(sanitizeStylesheet("#r{fill:red}/* open", "r", "p-")).toBeNull();
+  });
+});
+
+describe("#836 sanitizeSnapshotSvg — allowlists are own-key lookups", () => {
+  it("prototype names never match an element, attribute or entity", () => {
+    const out = sanitizeSnapshotSvg(
+      '<svg id="m"><constructor><rect width="1" height="1"/></constructor><valueOf/><toString/>' +
+        '<rect width="2" height="2" constructor="x" __proto__="y" hasOwnProperty="z"/>' +
+        "<text>&constructor;&__proto__;&toString;&amp;</text></svg>",
+      OPTS,
+    )!;
+    expect(out).toBe('<svg id="dps1-m"><rect width="2" height="2"></rect><text>&amp;constructor;&amp;__proto__;&amp;toString;&amp;</text></svg>');
+    expect(out).not.toMatch(/function|native code/);
+  });
+});
+
+describe("#836 sanitizeSnapshotSvg — a snapshot must still draw something", () => {
+  it("refuses an empty SVG, a defs-only SVG and one whose content was all filtered", () => {
+    expect(sanitizeSnapshotSvg('<svg id="m"></svg>', OPTS)).toBeNull();
+    expect(sanitizeSnapshotSvg('<svg id="m"><title>t</title><desc>d</desc><text>   </text></svg>', OPTS)).toBeNull();
+    expect(sanitizeSnapshotSvg('<svg id="m"><defs><marker id="k"><path d="M0 0"/></marker></defs></svg>', OPTS)).toBeNull();
+    expect(
+      sanitizeSnapshotSvg(
+        '<svg id="m"><script>alert(1)</script><iframe src="x"></iframe><use href="https://e/x.svg#a"/>' +
+          '<image href="https://e/p.png"/><foreignObject width="1" height="1"></foreignObject><g><g></g></g></svg>',
+        OPTS,
+      ),
+    ).toBeNull();
+    // One visible label is enough.
+    expect(sanitizeSnapshotSvg('<svg id="m"><text><tspan>Client</tspan></text></svg>', OPTS)).not.toBeNull();
+  });
+
+  it("standalone output carries the SVG namespace (for an <img> data: URL)", () => {
+    const out = sanitizeSnapshotSvg('<svg id="m" xmlns="http://evil"><rect width="1" height="1"/></svg>', { ...OPTS, standalone: true })!;
+    expect(out).toBe('<svg xmlns="http://www.w3.org/2000/svg" id="dps1-m"><rect width="1" height="1"></rect></svg>');
+  });
+});
+
+// The adversarial review's bypasses against c21c1de2 (each confirmed in
+// headless Chromium; the browser-level regressions are in
+// e2e/export-diagram-snapshot.e2e.ts). Here: the sanitizer's own output.
+describe("#836 review — sanitizer bypasses stay closed", () => {
+  const S = (inner: string) => `<svg id="r" viewBox="0 0 100 100">${inner}<rect width="9" height="9"/></svg>`;
+  const styleOf = (out: string | null) => /<style>([\s\S]*?)<\/style>/.exec(out ?? "")?.[1] ?? "";
+
+  it("double-encoded entities in <style> are refused (the browser would decode them again)", () => {
+    for (const css of [
+      "#r{color:red&amp;#125;body *&amp;#123;visibility:hidden&amp;#125;",
+      "#r{&amp;#92;70osition:fixed;inset:0}",
+      "#r rect{fill:u&amp;#92;72l(http://e.x/a)}",
+      "#r{color:red&amp;#125 #dps1-r&amp;#123 p&amp;#92osition:fixed;inset:0}",
+      "#r{color:red}&amp;lt;/style&amp;gt;&amp;lt;img src=x onerror=alert(1)&amp;gt;",
+    ]) {
+      const out = sanitizeSnapshotSvg(S(`<style>${css}</style>`), OPTS);
+      expect(out).not.toBeNull();
+      expect(styleOf(out)).toBe("");
+      expect(out).not.toMatch(/&amp;#|position|e\.x|onerror/);
+    }
+  });
+
+  it("an unbalanced quote can't splice selectors into a global rule", () => {
+    for (const css of [
+      '#r [a="x]{color:red}#r .q"] , html, body *{background:red !important;color:lime}',
+      '#r .q"] , body *{visibility:hidden}',
+      "#r .a{font-family:'x}body{display:none}",
+    ]) {
+      const out = sanitizeSnapshotSvg(S(`<style>${css}</style>`), OPTS);
+      expect(styleOf(out)).not.toMatch(/html|body|visibility|lime/);
+    }
+    // A ']' inside a quoted attribute value doesn't desync the bracket count.
+    expect(sanitizeStylesheet('#r[x="]"] #a{fill:red}', "r", "p-")).toBe('#p-r[x="]"] #p-a{fill:red}');
+    expect(sanitizeStylesheet('#r[x="]"] , body{fill:red}', "r", "p-")).toBe('#p-r[x="]"]{fill:red}');
+  });
+
+  it("CSS escapes and fetching functions in presentation attributes drop the attribute", () => {
+    const out = sanitizeSnapshotSvg(
+      S('<rect width="9" height="9" fill="\\75rl(http://e.x/f)" filter="u\\72 l(http://e.x/g)" mask="\\000075rl(http://e.x/m)" ' +
+        'clip-path="u\\rl(http://e.x/c)" marker-end="u\\rl(http://e.x/k)" stroke="image-set(&quot;http://e.x/i&quot; 1x)"/>'),
+      OPTS,
+    )!;
+    expect(out).not.toMatch(/\\|e\.x|image-set/);
+    expect(out).toContain('<rect width="9" height="9"></rect>');
+    const styled = sanitizeSnapshotSvg(S('<rect style="fill:u&amp;#92rl(http://e.x/s)" width="1"/>'), OPTS)!;
+    expect(styled).not.toMatch(/style=|e\.x/);
   });
 });

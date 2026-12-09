@@ -339,8 +339,12 @@ describe("POST /api/export.html (#836 — companion diagram snapshots)", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename=/);
     const html = await res.text();
-    expect(html).toContain('<div class="visual-snapshot" role="img" aria-label="Flow"><svg id="dps1-dpexport1"');
-    expect(html).toContain(">Client</text>");
+    const img = /<div class="visual-snapshot"><img class="visual-snapshot-img" alt="Flow" width="10" height="10" src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)">/.exec(html);
+    expect(img).not.toBeNull();
+    const svg = Buffer.from(img![1]!, "base64").toString("utf8");
+    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" id="dps1-dpexport1"')).toBe(true);
+    expect(svg).toContain(">Client</text>");
+    expect(svg).not.toMatch(/<script|onload/);
     expect(html).toContain("Diagram source (Mermaid)");
     expect(html).not.toMatch(/<script/i);
     expect(html).not.toContain("onload");

@@ -62,21 +62,35 @@ const NOTE_WITH_HINT = formatSessionHtml(state(), OPTS);
 /** Snapshots supplied, none usable for this diagram: the plain note. */
 const NOTE_ONLY = formatSessionHtml(state(), { ...OPTS, renderedDiagrams: {} });
 
+/** Every snapshot <img> in the markup, with its decoded SVG document. */
+function snapshots(html: string): Array<{ tag: string; svg: string }> {
+  return [...html.matchAll(/<img class="visual-snapshot-img"[^>]*src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)">/g)].map((m) => ({
+    tag: m[0],
+    svg: Buffer.from(m[1]!, "base64").toString("utf8"),
+  }));
+}
+const drawnText = (svg: string) => svg.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, "");
+
 describe("#836 — a companion snapshot is inlined above the source", () => {
-  it("inlines the sanitized picture and keeps the labelled source collapsible", () => {
+  it("embeds the sanitized picture as an isolated <img> and keeps the labelled source collapsible", () => {
     const html = formatSessionHtml(state(), { ...OPTS, renderedDiagrams: { [KEY]: FLOWCHART_SVG } });
     const b = block(html);
-    expect(b).toContain('<div class="visual-snapshot" role="img" aria-label="Token refresh"><svg id="dps1-dpexport1"');
+    const [snap, ...rest] = snapshots(b);
+    expect(rest).toHaveLength(0);
+    expect(snap!.tag).toMatch(/^<img class="visual-snapshot-img" alt="Token refresh" width="330" height="399" src="data:image\/svg\+xml;base64,/);
+    expect(snap!.svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" id="dps1-dpexport1"')).toBe(true);
     // Labels are SVG text and survive.
-    expect(b.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, "")).toContain("Auth ok?");
+    expect(drawnText(snap!.svg)).toContain("Auth ok?");
     // The picture comes first, then the same source collapsible (closed now).
     expect(b.indexOf("visual-snapshot")).toBeLessThan(b.indexOf("Diagram source (Mermaid)"));
     expect(b).toContain('<details class="visual-source"><summary>Diagram source (Mermaid)</summary>');
     expect(b).toContain("flowchart TD");
     expect(b).toContain("snapshot of how it was drawn");
-    // Still zero requests, still no script: the page's CSP is untouched.
+    // No inline SVG reaches the page document: the picture is a data: image,
+    // which the page CSP (img-src data:) allows and which fetches nothing.
+    expect(b).not.toMatch(/<svg\b/i);
     expect(b).not.toMatch(/(?:src|href)\s*=\s*["']https?:/i);
-    expect(b).not.toMatch(/<(?:script|iframe|img|link|object|embed|foreignObject)\b/i);
+    expect(b).not.toMatch(/<(?:script|iframe|link|object|embed|foreignObject)\b/i);
     expect(html).toContain(`content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;`);
     expect(html).not.toMatch(/<script/i);
   });
@@ -90,12 +104,15 @@ describe("#836 — a companion snapshot is inlined above the source", () => {
       '<use href="https://evil.example/s.svg#x"/><image href="https://evil.example/t.png"/></svg>';
     const html = formatSessionHtml(state(), { ...OPTS, renderedDiagrams: { [KEY]: hostile } });
     const b = block(html);
-    expect(b).toContain("visual-snapshot");
-    expect(b).not.toMatch(/<(?:script|foreignObject|a|use|image|style)\b/i);
-    expect(b).not.toMatch(/\son[a-z]+="/i);
-    expect(b).not.toMatch(/javascript:|https?:\/\/evil/i);
-    expect(b).not.toContain("@import");
-    expect(b).toContain(">Client</text>");
+    const [snap] = snapshots(b);
+    expect(snap).toBeDefined();
+    for (const doc of [b, snap!.svg]) {
+      expect(doc).not.toMatch(/<(?:script|foreignObject|a|use|image|style)\b/i);
+      expect(doc).not.toMatch(/\son[a-z]+="/i);
+      expect(doc).not.toMatch(/javascript:|https?:\/\/evil/i);
+      expect(doc).not.toContain("@import");
+    }
+    expect(snap!.svg).toContain(">Client</text>");
   });
 
   it("a snapshot that can't be made safe without losing labels falls back to the note", () => {
@@ -141,16 +158,52 @@ describe("#836 — a companion snapshot is inlined above the source", () => {
     const withSnapshot = formatSessionHtml(state(), { ...OPTS, includeCode: false, renderedDiagrams: { [KEY]: FLOWCHART_SVG } });
     expect(withSnapshot).toBe(redacted);
     expect(redacted).not.toContain(HINT);
-    expect(withSnapshot).not.toContain("visual-snapshot\"");
+    expect(snapshots(withSnapshot)).toHaveLength(0);
   });
 
-  it("two diagrams get distinct id namespaces", () => {
+  it("two diagrams on one page are two separate image documents", () => {
     const second = { ...diagram, id: "v2", title: "Again" };
     const html = formatSessionHtml(state([diagram, second]), {
       ...OPTS,
       renderedDiagrams: { [KEY]: FLOWCHART_SVG, [diagramSnapshotKey("a1", "v2", SOURCE)]: FLOWCHART_SVG },
     });
-    expect(html).toContain('<svg id="dps1-dpexport1"');
-    expect(html).toContain('<svg id="dps2-dpexport1"');
+    const snaps = snapshots(html);
+    expect(snaps).toHaveLength(2);
+    expect(snaps[0]!.svg).toContain('id="dps1-dpexport1"');
+    expect(snaps[1]!.svg).toContain('id="dps2-dpexport1"');
+    // Neither snapshot's stylesheet is in the page document.
+    expect(html).not.toContain("dpexport1");
+  });
+
+  it("a snapshot that draws nothing after filtering falls back to the source note, open", () => {
+    for (const svg of [
+      '<svg id="m"></svg>',
+      '<svg id="m"><defs><marker id="k"><path d="M0 0"/></marker></defs><title>t</title></svg>',
+      '<svg id="m"><script>alert(1)</script><use href="https://e/x.svg#a"/><g></g></svg>',
+    ]) {
+      const html = formatSessionHtml(state(), { ...OPTS, renderedDiagrams: { [KEY]: svg } });
+      expect(html).toBe(NOTE_ONLY);
+      expect(block(html)).toContain('<details class="visual-source" open>');
+    }
+  });
+
+  it("a repeated slot is sanitized once and charged against the page budget each time it shows", () => {
+    // A decision whose options all carry the same visual: one key, many slots.
+    const big = FLOWCHART_SVG.replace("</svg>", `<desc>${"d".repeat(480 * 1024)}</desc></svg>`);
+    const options = Array.from({ length: 9 }, (_, i) => ({ id: `o${i}`, title: `Option ${i}`, visuals: [diagram] }));
+    const st: HtmlSessionState = {
+      ...state(),
+      artifacts: [{ ...state().artifacts[0]!, id: "d1", type: "decision", title: "Pick", content: { question: "Which?", options } } as unknown as Artifact],
+    };
+    const html = formatSessionHtml(st, { ...OPTS, renderedDiagrams: { [diagramSnapshotKey("d1", "v1", SOURCE)]: big } });
+    const snaps = snapshots(html);
+    // Sanitized once: every copy carries the first namespace.
+    expect(snaps.length).toBeGreaterThan(1);
+    expect(new Set(snaps.map((x) => x.tag)).size).toBe(1);
+    expect(snaps[0]!.svg).toContain('id="dps1-dpexport1"');
+    expect(html).not.toContain("dps2-");
+    // The output budget stops it short of all nine; the rest keep the source note.
+    expect(snaps.length).toBeLessThan(9);
+    expect(html.split("mermaid.live").length - 1).toBe(9 - snaps.length);
   });
 });

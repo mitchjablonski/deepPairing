@@ -5,8 +5,8 @@
  */
 import { describe, it, expect } from "vitest";
 import type { Artifact } from "@deeppairing/shared";
-import { DIAGRAM_SNAPSHOT_MAX_SVG_CHARS, diagramSnapshotKey } from "@deeppairing/shared";
-import { collectExportDiagrams, renderExportSnapshots } from "../exportDiagramSnapshots";
+import { DIAGRAM_SNAPSHOT_MAX_BODY_BYTES, DIAGRAM_SNAPSHOT_MAX_SVG_CHARS, diagramSnapshotKey } from "@deeppairing/shared";
+import { buildExportBody, collectExportDiagrams, renderExportSnapshots } from "../exportDiagramSnapshots";
 import type { MermaidRenderer } from "../pageMermaid";
 
 const art = (id: string, content: unknown) => ({ id, type: "plan", title: id, content }) as unknown as Artifact;
@@ -72,5 +72,58 @@ describe("renderExportSnapshots", () => {
       { renderer: render, timeoutMs: 20, totalTimeoutMs: 2000 },
     );
     expect(Object.keys(out)).toEqual(["k3"]);
+  });
+});
+
+describe("collectExportDiagrams — one session's page", () => {
+  it("with a session id, skips other sessions' artifacts (the All view)", () => {
+    const mine = { ...art("a1", { visuals: [{ id: "v1", kind: "diagram", source: "graph A" }] }), sessionId: "sA" } as Artifact;
+    const theirs = { ...art("b1", { visuals: [{ id: "v1", kind: "diagram", source: "graph B" }] }), sessionId: "sB" } as Artifact;
+    expect(collectExportDiagrams([mine, theirs], "sA").map((d) => d.source)).toEqual(["graph A"]);
+    expect(collectExportDiagrams([mine, theirs]).map((d) => d.source)).toEqual(["graph A", "graph B"]);
+  });
+});
+
+describe("buildExportBody — the wire budget is UTF-8 bytes of the real JSON body", () => {
+  const CAP = DIAGRAM_SNAPSHOT_MAX_BODY_BYTES;
+  const svgOf = (unit: string, chars: number) => `<svg id="x"><text>${unit.repeat(Math.floor(chars / unit.length))}</text></svg>`;
+
+  it("multilingual snapshots that fit by characters but not by bytes are trimmed largest-first to fit", () => {
+    // CJK: 3 bytes per char. Emoji: 4 bytes per (2-unit) pair. Each is well
+    // under the per-SVG CHARACTER cap; together they are far over the BYTE cap.
+    const snaps = {
+      cjk1: svgOf("图", 500_000), // ~1.5 MB
+      cjk2: svgOf("表", 490_000), // ~1.47 MB
+      cjk3: svgOf("의", 400_000), // ~1.2 MB (Hangul, also 3 bytes)
+      emoji: svgOf("🙂", 500_000), // 250k emoji ≈ 1.0 MB
+      quotes: svgOf('"', 450_000), // JSON-escaped: 2 bytes per char ≈ 0.9 MB
+      small: svgOf("a", 1_000),
+    };
+    const chars = Object.values(snaps).reduce((n, s) => n + s.length, 0);
+    expect(chars).toBeLessThan(3 * 1024 * 1024); // the character caps would have accepted all of it
+    const { body, kept } = buildExportBody(true, snaps);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(CAP);
+    const sent = JSON.parse(body).renderedDiagrams as Record<string, string>;
+    expect(kept).toBe(Object.keys(sent).length);
+    // The largest (cjk1) went first, and only it: the rest fit.
+    expect(Object.keys(sent).sort()).toEqual(["cjk2", "cjk3", "emoji", "quotes", "small"]);
+    expect(sent.small).toBe(snaps.small);
+  });
+
+  it("right at the boundary: one byte over drops the snapshot, at the cap keeps it", () => {
+    const envelope = JSON.stringify({ includeCode: true, renderedDiagrams: { k: "" } });
+    const room = CAP - new TextEncoder().encode(envelope).length;
+    // Fill exactly with 4-byte emoji plus ASCII padding.
+    const fill = "🙂".repeat(Math.floor(room / 4)) + "a".repeat(room % 4);
+    const exact = buildExportBody(true, { k: fill });
+    expect(new TextEncoder().encode(exact.body).length).toBe(CAP);
+    expect(exact.kept).toBe(1);
+    const over = buildExportBody(true, { k: fill + "a" });
+    expect(over.kept).toBe(0);
+    expect(JSON.parse(over.body)).toEqual({ includeCode: true, renderedDiagrams: {} });
+  });
+
+  it("nothing to send is a source-only body", () => {
+    expect(buildExportBody(false, {})).toEqual({ body: '{"includeCode":false,"renderedDiagrams":{}}', kept: 0 });
   });
 });

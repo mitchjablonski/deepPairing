@@ -13,6 +13,7 @@
  */
 import type { Artifact } from "@deeppairing/shared";
 import {
+  DIAGRAM_SNAPSHOT_MAX_BODY_BYTES,
   DIAGRAM_SNAPSHOT_MAX_COUNT,
   DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
   DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS,
@@ -41,10 +42,13 @@ function diagramsIn(visuals: unknown, artifactId: string, out: Map<string, Expor
 
 /** Every diagram the export page can show: `content.visuals` of any artifact
  *  and the visuals on a decision's options. Deduped, capped at the server's
- *  count limit. */
-export function collectExportDiagrams(artifacts: readonly Artifact[]): ExportDiagram[] {
+ *  count limit. With `sessionId`, only that session's artifacts count (the
+ *  All view holds other sessions' artifacts too, and the export is one
+ *  session's page: their diagrams must not spend its render budget). */
+export function collectExportDiagrams(artifacts: readonly Artifact[], sessionId?: string | null): ExportDiagram[] {
   const out = new Map<string, ExportDiagram>();
   for (const a of artifacts) {
+    if (sessionId && a?.sessionId && a.sessionId !== sessionId) continue;
     const content = (a?.content ?? {}) as { visuals?: unknown; options?: unknown };
     diagramsIn(content.visuals, a.id, out);
     if (Array.isArray(content.options)) {
@@ -113,4 +117,41 @@ export async function renderExportSnapshots(
     out[d.key] = svg;
   }
   return out;
+}
+
+/** UTF-8 bytes of a string, as the wire will carry it. */
+export function utf8Bytes(s: string): number {
+  return new TextEncoder().encode(s).length;
+}
+
+/**
+ * The export request body, measured in actual UTF-8 bytes of its JSON (not
+ * characters: CJK is 3 bytes a char, an emoji 4, and JSON escapes grow every
+ * quote). Over the cap, snapshots are dropped largest first until it fits;
+ * if none can fit, the body carries none and the export is source-only.
+ * Returns the body and how many snapshots it kept.
+ */
+export function buildExportBody(
+  includeCode: boolean,
+  snapshots: Record<string, string>,
+  capBytes: number = DIAGRAM_SNAPSHOT_MAX_BODY_BYTES,
+): { body: string; kept: number } {
+  // Each entry costs `"key":"value"` (+1 for the colon); entries after the
+  // first add a comma.
+  const entries = Object.entries(snapshots).map(([k, v]) => ({ k, v, bytes: utf8Bytes(JSON.stringify(k)) + utf8Bytes(JSON.stringify(v)) + 1 }));
+  // Largest last, so dropping pops from the end.
+  entries.sort((a, b) => a.bytes - b.bytes);
+  const envelope = utf8Bytes(JSON.stringify({ includeCode, renderedDiagrams: {} }));
+  const size = () => envelope + entries.reduce((n, e) => n + e.bytes, 0) + Math.max(0, entries.length - 1);
+  while (entries.length && size() > capBytes) entries.pop();
+  const renderedDiagrams = Object.fromEntries(entries.map((e) => [e.k, e.v]));
+  let body = JSON.stringify({ includeCode, renderedDiagrams });
+  // The estimate above is exact for JSON.stringify, but measure the real
+  // body anyway: what is sent is what is checked.
+  while (utf8Bytes(body) > capBytes && Object.keys(renderedDiagrams).length) {
+    const largest = Object.keys(renderedDiagrams).reduce((a, b) => (utf8Bytes(renderedDiagrams[a]!) >= utf8Bytes(renderedDiagrams[b]!) ? a : b));
+    delete renderedDiagrams[largest];
+    body = JSON.stringify({ includeCode, renderedDiagrams });
+  }
+  return { body, kept: Object.keys(renderedDiagrams).length };
 }

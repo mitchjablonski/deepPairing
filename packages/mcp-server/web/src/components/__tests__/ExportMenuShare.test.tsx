@@ -3,13 +3,14 @@
  * than copying markdown to the clipboard (a page is a document you send, not
  * text you paste), and the include-code checkbox rides the request.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { ExportMenu, filenameFromDisposition, setExportRendererForTests } from "../ExportMenu";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useConnectionGraceStore } from "../../lib/connectionGrace";
 import { OFFLINE_ACT_REASON } from "../../hooks/useOfflineReason";
+import { getCurrentHost, setCurrentHost } from "../../lib/api";
 import { diagramSnapshotKey } from "@deeppairing/shared";
 
 const fetchMock = vi.fn();
@@ -227,5 +228,112 @@ describe("ExportMenu — share as page is offline-gated (#836)", () => {
         useConnectionStore.setState(connBefore as never);
       });
     }
+  });
+});
+
+describe("ExportMenu — the export is pinned to the binding at the click (#836 review)", () => {
+  const SRC_A = "flowchart TD\n  A1 --> A2";
+  const SRC_B = "flowchart TD\n  B1 --> B2";
+  const KEY_A = diagramSnapshotKey("a1", "v1", SRC_A);
+  let hostBefore: string;
+  let connBefore: ReturnType<typeof useConnectionStore.getState>;
+
+  /** A renderer whose renders resolve only when the test says so. */
+  function deferredRenderer() {
+    const pending: Array<{ source: string; resolve: (svg: string) => void }> = [];
+    setExportRendererForTests((id, source) => new Promise<string>((resolve) => pending.push({ source, resolve: () => resolve(`<svg id="${id}"><text>x</text></svg>`) })));
+    return pending;
+  }
+
+  beforeEach(() => {
+    hostBefore = getCurrentHost();
+    connBefore = useConnectionStore.getState();
+    setCurrentHost("127.0.0.1:4101");
+    // sessionHeaders() reads the binding through this window seam, which the
+    // test setup clears after every test.
+    (window as any).__dpConnectionStore = { getState: () => useConnectionStore.getState() };
+    useConnectionStore.setState({ sessionId: "sA", projectHash: "hashA" } as never);
+    useArtifactStore.getState().reset();
+    useArtifactStore.setState({
+      artifacts: [
+        { id: "a1", sessionId: "sA", type: "plan", title: "A", content: { steps: [], visuals: [{ id: "v1", kind: "diagram", source: SRC_A }] } },
+        { id: "b1", sessionId: "sB", type: "plan", title: "B", content: { steps: [], visuals: [{ id: "v1", kind: "diagram", source: SRC_B }] } },
+      ] as any,
+    });
+  });
+
+  afterEach(() => {
+    setCurrentHost(hostBefore);
+    useConnectionStore.setState(connBefore as never);
+  });
+
+  async function startExport() {
+    const pending = deferredRenderer();
+    openMenu();
+    fireEvent.click(screen.getByText("Share as page (.html)"));
+    await waitFor(() => expect(pending.length).toBe(1));
+    return pending;
+  }
+
+  function expectPinnedToA(call: unknown[]) {
+    const [url, init] = call as [string, { method: string; headers: Record<string, string>; body: string }];
+    expect(String(url).startsWith("http://127.0.0.1:4101/api/export.html")).toBe(true);
+    expect(init.method).toBe("POST");
+    expect(init.headers["X-Session-Id"]).toBe("sA");
+    expect(init.headers["X-Project-Hash"]).toBe("hashA");
+    expect(Object.keys(JSON.parse(init.body).renderedDiagrams)).toEqual([KEY_A]);
+  }
+
+  it("collects only the exported session's diagrams (All view)", async () => {
+    const pending = await startExport();
+    expect(pending.map((p) => p.source)).toEqual([SRC_A]);
+    pending[0]!.resolve("");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expectPinnedToA(fetchMock.mock.calls[0]!);
+  });
+
+  it("a same-daemon session switch A → B mid-render still exports A, with A's headers and A's snapshot", async () => {
+    const pending = await startExport();
+    act(() => {
+      useConnectionStore.setState({ sessionId: "sB" } as never);
+      useArtifactStore.setState({ artifacts: [] });
+    });
+    pending[0]!.resolve("");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expectPinnedToA(fetchMock.mock.calls[0]!);
+  });
+
+  it("an away-and-back switch (A → B → A) is still one export of A", async () => {
+    const pending = await startExport();
+    act(() => useConnectionStore.setState({ sessionId: "sB" } as never));
+    act(() => useConnectionStore.setState({ sessionId: "sA" } as never));
+    pending[0]!.resolve("");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expectPinnedToA(fetchMock.mock.calls[0]!);
+  });
+
+  it("a project switch mid-render still exports to the original daemon with its credentials", async () => {
+    const pending = await startExport();
+    act(() => {
+      setCurrentHost("127.0.0.1:4202");
+      useConnectionStore.setState({ sessionId: "sOther", projectHash: "hashOther" } as never);
+    });
+    pending[0]!.resolve("");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expectPinnedToA(fetchMock.mock.calls[0]!);
+  });
+
+  it("a 413 still downloads: the export is retried source-only", async () => {
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce(fakeResponse({}, { ok: false, status: 413 }))
+      .mockResolvedValueOnce(fakeResponse({ "Content-Disposition": 'attachment; filename="p.html"' }));
+    const pending = await startExport();
+    pending[0]!.resolve("");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const retry = fetchMock.mock.calls[1]! as [string, { headers: Record<string, string>; body: string }];
+    expect(retry[1].headers["X-Session-Id"]).toBe("sA");
+    expect(JSON.parse(retry[1].body)).toEqual({ includeCode: true, renderedDiagrams: {} });
+    await waitFor(() => expect((URL as any).createObjectURL).toHaveBeenCalled());
   });
 });

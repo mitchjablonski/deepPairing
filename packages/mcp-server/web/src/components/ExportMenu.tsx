@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { apiGet, apiBase } from "../lib/api";
+import { apiGet, apiBase, sessionHeaders } from "../lib/api";
 import { useArtifactStore } from "../stores/artifact";
 import { useOfflineReason } from "../hooks/useOfflineReason";
-import { collectExportDiagrams, renderExportSnapshots } from "../lib/exportDiagramSnapshots";
+import { buildExportBody, collectExportDiagrams, renderExportSnapshots } from "../lib/exportDiagramSnapshots";
 import { sharedMermaidFrameRenderer } from "../lib/mermaidFrameRenderer";
 import type { MermaidRenderer } from "../lib/pageMermaid";
 import { repairMermaidSource } from "./MermaidDiagram";
@@ -16,9 +16,9 @@ export function setExportRendererForTests(renderer: MermaidRenderer | null): voi
 
 /** #836 — render the session's diagrams for the page. Best-effort: any
  *  failure just means fewer pictures (those diagrams keep the source note). */
-async function exportSnapshots(): Promise<Record<string, string>> {
+async function exportSnapshots(sessionId: string | undefined): Promise<Record<string, string>> {
   try {
-    const diagrams = collectExportDiagrams(useArtifactStore.getState().artifacts);
+    const diagrams = collectExportDiagrams(useArtifactStore.getState().artifacts, sessionId);
     if (diagrams.length === 0) return {};
     const renderer = exportRendererForTests ?? sharedMermaidFrameRenderer().render;
     return await renderExportSnapshots(diagrams, { renderer, repair: repairMermaidSource });
@@ -107,17 +107,28 @@ export function ExportMenu() {
     if (offline) return;
     setError(null);
     setWarning(null);
+    // #836 review — PIN the export to the project + session bound at the
+    // click. Drawing the diagrams can take seconds; if the tab switches
+    // session or project meanwhile (even away and back), the request must
+    // still go to the daemon and session this click meant, with the headers
+    // captured now — apiGet would rebuild them from the binding at dispatch.
     const url = `${apiBase()}/api/export.html?includeCode=${includeCode ? "1" : "0"}`;
+    const headers = sessionHeaders();
+    const sessionId = headers["X-Session-Id"];
     try {
       // #836 — send the pictures this browser can draw. Not when code is
       // redacted: a diagram's labels are its source, and the server would drop
       // them anyway.
       setPreparing(true);
-      const renderedDiagrams = includeCode ? await exportSnapshots() : {};
-      const res = await apiGet(url, {
-        method: "POST",
-        body: JSON.stringify({ includeCode, renderedDiagrams }),
-      });
+      const rendered = includeCode ? await exportSnapshots(sessionId) : {};
+      // The body is measured in real UTF-8 bytes against the route's cap; past
+      // it, the largest snapshots are dropped (a source-only page at worst).
+      const { body, kept } = buildExportBody(includeCode, rendered);
+      let res = await fetch(url, { method: "POST", headers, body });
+      if (res.status === 413 && kept > 0) {
+        // Still refused for size: never lose the download over pictures.
+        res = await fetch(url, { method: "POST", headers, body: JSON.stringify({ includeCode, renderedDiagrams: {} }) });
+      }
       if (!res.ok) throw new Error(String(res.status));
       const blob = await res.blob();
       const objectUrl = URL.createObjectURL(blob);
