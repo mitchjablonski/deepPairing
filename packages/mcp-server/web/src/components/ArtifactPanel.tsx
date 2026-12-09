@@ -396,7 +396,7 @@ export const ArtifactPane = forwardRef<HTMLDivElement, { artifact: Artifact; chi
   );
 });
 
-export function ArtifactDetail({ artifact, hideHeader = false }: { artifact: Artifact; hideHeader?: boolean }) {
+export function ArtifactDetail({ artifact, hideHeader = false, hideAnchoredInThread = false }: { artifact: Artifact; hideHeader?: boolean; hideAnchoredInThread?: boolean }) {
   const headerGlyph = laneMarkFor(artifact)?.glyph ?? statusGlyph[artifact.status];
   // #569 review — every card names its own provenance in its header, keyed on
   // the artifact's OWN session: "● Live · <project>" on real work, "Demo" on
@@ -432,6 +432,8 @@ export function ArtifactDetail({ artifact, hideHeader = false }: { artifact: Art
       // this bottom thread). `== null` (not falsy!) — questionIndex 0 is a
       // valid target on the first question.
       c.target.questionIndex == null &&
+      // #838 prototype — the focus view's margin notes already show option threads.
+      !(hideAnchoredInThread && c.target.optionId != null) &&
       // #680 slice 2 — comments the page renderer lists in its numbered "On
       // the page" list (with pins) are not repeated here. Anything it does NOT
       // show (an anchor on a non-page artifact, a malformed one) stays here.

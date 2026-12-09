@@ -737,7 +737,7 @@ export function DecisionCard({ event, decisionId, artifactId, stakes, initialRes
       )}
 
       {/* Options grid */}
-      <div className={`grid gap-2 ${gridCols}`}>
+      <div data-dp-decision-options="" className={`grid gap-2 ${gridCols}`}>
         <AnimatePresence>
           {event.options.map((option, idx) => (
             <OptionCard

@@ -51,6 +51,8 @@ export function OptionCard({ option, index, focused, submitting, locked = false,
   return (
     <m.div
       layout
+      // #838 prototype — the focus view's margin notes anchor to this.
+      data-comment-anchor={`option:${option.id}`}
       // D3 — AT restructure. The card was a role="button" DIV with
       // focusable children (concept badges, AskTrigger, ledger links)
       // — the axe nested-interactive violation, and a misclick hazard

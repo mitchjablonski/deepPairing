@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { Comment } from "@deeppairing/shared";
+import { useChainComments } from "../hooks/useChainComments";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import type { Artifact } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
 import { useConnectionStore } from "../stores/connection";
@@ -25,7 +29,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
  *  - c: document — a centered reading column, like a shared doc; the review
  *                  footer is pinned to the bottom of the viewport.
  */
-export type FocusVariant = "a" | "b" | "c";
+export type FocusVariant = "a" | "b" | "c" | "c2" | "c3" | "c4";
+const DOC_VARIANTS = new Set<FocusVariant>(["c2", "c3", "c4"]);
 
 export function readFocusParams(): { artifactId: string; variant: FocusVariant } | null {
   if (typeof window === "undefined") return null;
@@ -33,7 +38,7 @@ export function readFocusParams(): { artifactId: string; variant: FocusVariant }
   const artifactId = q.get("artifact");
   if (q.get("view") !== "focus" || !artifactId) return null;
   const v = q.get("variant");
-  return { artifactId, variant: v === "a" || v === "c" ? v : "b" };
+  return { artifactId, variant: v === "a" || v === "c" || v === "c2" || v === "c3" || v === "c4" ? v : "b" };
 }
 
 const TYPE_WORD: Record<string, string> = {
@@ -181,11 +186,11 @@ function SettledBanner({ artifact, newer, othersWaiting, variant }: {
   );
 }
 
-function Body({ artifact, className }: { artifact: Artifact; className: string }) {
+function Body({ artifact, className, hideAnchoredInThread = false }: { artifact: Artifact; className: string; hideAnchoredInThread?: boolean }) {
   return (
     <ErrorBoundary fallback={<p className="p-6 text-sm text-accent-red">This artifact failed to render.</p>}>
       <div className={className}>
-        <ArtifactDetail artifact={artifact} hideHeader />
+        <ArtifactDetail artifact={artifact} hideHeader hideAnchoredInThread={hideAnchoredInThread} />
       </div>
     </ErrorBoundary>
   );
@@ -220,6 +225,10 @@ export function FocusView({ artifactId, variant }: { artifactId: string; variant
 
   const waiting = artifact.status === "draft" || artifact.status === "reviewing";
   const typeWord = TYPE_WORD[artifact.type] ?? artifact.type;
+
+  if (DOC_VARIANTS.has(variant)) {
+    return <DocView artifact={artifact} variant={variant} copy={copy} othersWaiting={othersWaiting} newer={newer} sessionLabel={sessionLabel} />;
+  }
 
   if (variant === "c") {
     return (
@@ -291,6 +300,268 @@ export function FocusView({ artifactId, variant }: { artifactId: string; variant
       >
         <Body artifact={artifact} className="max-w-4xl mx-auto p-4 space-y-4" />
       </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* Round 2 (#838): document variants c2 / c3 / c4, building on C.            */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Scoped styles for the doc variants. The sheet gets its own surface tone so it
+ * lifts off the canvas in dark mode (C's sheet was the app background on a
+ * barely lighter canvas). C3's editorial measure: prose children sit on a
+ * 720px measure; visuals, the options grid and the sticky review bar break out
+ * to the sheet's full ~1100px.
+ */
+const DOC_CSS = `
+.dp-doc { --doc-canvas: #0a0b10; --doc-sheet: #1a1d28; --doc-edge: rgba(255,255,255,0.10); --doc-shadow: 0 1px 0 rgba(255,255,255,0.04) inset, 0 18px 48px rgba(0,0,0,0.55), 0 2px 6px rgba(0,0,0,0.4); --doc-note: #1e2230; }
+[data-theme="light"] .dp-doc { --doc-canvas: #e9ebf0; --doc-sheet: #ffffff; --doc-edge: rgba(15,17,23,0.10); --doc-shadow: 0 12px 36px rgba(15,17,23,0.10), 0 1px 3px rgba(15,17,23,0.08); --doc-note: #ffffff; }
+.dp-doc { background: var(--doc-canvas); }
+.dp-doc-sheet { background: var(--doc-sheet); border: 1px solid var(--doc-edge); box-shadow: var(--doc-shadow); }
+.dp-doc-sheet [data-dp-sticky-chrome] { background: var(--doc-sheet); }
+.dp-doc-note { background: var(--doc-note); border: 1px solid var(--doc-edge); }
+@media (max-width: 639px) { .dp-doc-sheet { border-left: 0; border-right: 0; box-shadow: none; } }
+.dp-c3-measure { max-width: 720px; margin-inline: auto; }
+.dp-c3-body > *, .dp-c3-body > .space-y-4 > * { max-width: 720px; margin-inline: auto; }
+.dp-c3-body > :has([data-comment-anchor^="visual:"], [data-dp-decision-options], [data-dp-sticky-chrome]),
+.dp-c3-body > .space-y-4 > :has([data-comment-anchor^="visual:"], [data-dp-sticky-chrome]),
+.dp-c3-body > .space-y-4 > [data-dp-sticky-chrome] { max-width: none; }
+`;
+
+function anchorLabel(c: Comment, artifact: Artifact): { key: string; label: string } | null {
+  const t = c.target as { stepIndex?: number | null; optionId?: string | null };
+  if (t.stepIndex != null) {
+    const step = (artifact.content as { steps?: Array<{ description: string }> })?.steps?.[t.stepIndex];
+    return { key: `step:${t.stepIndex}`, label: `Step ${t.stepIndex + 1}${step ? ` · ${step.description}` : ""}` };
+  }
+  if (t.optionId) {
+    const opt = (artifact.content as { options?: Array<{ id: string; title: string }> })?.options?.find((o) => o.id === t.optionId);
+    return { key: `option:${t.optionId}`, label: `Option · ${opt?.title ?? t.optionId}` };
+  }
+  return null;
+}
+
+interface NoteGroup { key: string; label: string; roots: Comment[]; replies: Record<string, Comment[]> }
+
+function useNoteGroups(artifact: Artifact): NoteGroup[] {
+  const comments = useChainComments(artifact.id);
+  return useMemo(() => {
+    const groups: Record<string, NoteGroup> = {};
+    const order: string[] = [];
+    const byId: Record<string, Comment> = {};
+    for (const c of comments) byId[c.id] = c;
+    for (const c of comments) {
+      if (c.parentCommentId) continue;
+      const a = anchorLabel(c, artifact);
+      if (!a) continue;
+      if (!groups[a.key]) { groups[a.key] = { key: a.key, label: a.label, roots: [], replies: {} }; order.push(a.key); }
+      groups[a.key]!.roots.push(c);
+    }
+    for (const c of comments) {
+      if (!c.parentCommentId) continue;
+      const parent = byId[c.parentCommentId];
+      if (!parent) continue;
+      const a = anchorLabel(parent, artifact);
+      if (!a || !groups[a.key]) continue;
+      (groups[a.key]!.replies[parent.id] ??= []).push(c);
+    }
+    return order.map((k) => groups[k]!);
+  }, [comments, artifact]);
+}
+
+function NoteBubble({ c, reply = false }: { c: Comment; reply?: boolean }) {
+  const human = c.author === "human";
+  return (
+    <div className={reply ? "mt-2 pl-2 border-l-2 border-accent-violet/40" : ""}>
+      <div className="flex items-center gap-1.5 text-2xs">
+        <span className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[9px] font-bold ${human ? "bg-accent-blue text-surface-primary" : "bg-accent-violet text-surface-primary"}`}>{human ? "Y" : "C"}</span>
+        <span className="font-semibold text-text-primary">{human ? "You" : "Claude"}</span>
+        {c.intent === "question" && <span className="px-1 rounded bg-accent-amber-dim text-accent-amber text-[10px]">Question</span>}
+      </div>
+      <p className="mt-1 text-xs text-text-secondary leading-snug break-words">{c.content}</p>
+    </div>
+  );
+}
+
+function NoteCard({ g, compact = false }: { g: NoteGroup; compact?: boolean }) {
+  return (
+    <div data-testid="focus-margin-note" className={`dp-doc-note rounded-md ${compact ? "mt-3 p-2.5" : "p-3 shadow-md"} text-left`}>
+      {!compact && <p className="text-[10px] uppercase tracking-wider text-text-muted truncate mb-1.5">{g.label}</p>}
+      <div className="space-y-3">
+        {g.roots.map((r) => (
+          <div key={r.id}>
+            <NoteBubble c={r} />
+            {(g.replies[r.id] ?? []).map((rep) => <NoteBubble key={rep.id} c={rep} reply />)}
+          </div>
+        ))}
+      </div>
+      <button type="button" className="mt-2 text-2xs text-accent-blue hover:underline">Reply</button>
+    </div>
+  );
+}
+
+/** Desktop: notes absolutely placed beside their anchor (step / option),
+ *  pushed down to avoid overlap, like Google Docs' comment margin. */
+function MarginNotes({ groups, scrollRoot }: { groups: NoteGroup[]; scrollRoot: React.RefObject<HTMLDivElement | null> }) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [tops, setTops] = useState<Record<string, number>>({});
+  useLayoutEffect(() => {
+    const rail = railRef.current;
+    // A child's layout effect runs before the parent's ref is attached, so
+    // find the scroll root from the rail instead of trusting scrollRoot here.
+    const root = scrollRoot.current ?? rail?.closest<HTMLDivElement>("[data-dp-pane]") ?? null;
+    if (!root || !rail) return;
+    let raf = 0;
+    const measure = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const railTop = rail.getBoundingClientRect().top;
+        const next: Record<string, number> = {};
+        let floor = 0;
+        const desired = groups
+          .map((g) => {
+            const el = root.querySelector<HTMLElement>(`[data-comment-anchor="${CSS.escape(g.key)}"]`);
+            return { key: g.key, top: el ? el.getBoundingClientRect().top - railTop : Number.POSITIVE_INFINITY };
+          })
+          .sort((a, b) => a.top - b.top);
+        for (const d of desired) {
+          if (!Number.isFinite(d.top)) continue;
+          const top = Math.max(d.top, floor);
+          next[d.key] = top;
+          floor = top + (cardRefs.current[d.key]?.offsetHeight ?? 80) + 10;
+        }
+        setTops((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      });
+    };
+    measure();
+    const mo = new MutationObserver(measure);
+    mo.observe(root, { childList: true, subtree: true });
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    return () => { cancelAnimationFrame(raf); mo.disconnect(); ro.disconnect(); };
+  }, [groups, scrollRoot]);
+  return (
+    <div ref={railRef} className="relative w-[300px] shrink-0" aria-label="Comments in the margin">
+      {groups.map((g) => (
+        <div
+          key={g.key}
+          ref={(el) => { cardRefs.current[g.key] = el; }}
+          className="absolute left-0 right-0 transition-[top] duration-150"
+          style={{ top: tops[g.key] ?? 0, visibility: tops[g.key] == null ? "hidden" : "visible" }}
+        >
+          <div className="absolute -left-4 top-4 w-4 border-t border-dashed border-accent-amber/50" aria-hidden />
+          <NoteCard g={g} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Phone: each note collapses inline under the item it targets (a portal into
+ *  the anchor element). */
+function InlineNotes({ groups, scrollRoot }: { groups: NoteGroup[]; scrollRoot: React.RefObject<HTMLDivElement | null> }) {
+  const [hosts, setHosts] = useState<Record<string, HTMLElement>>({});
+  useEffect(() => {
+    const root = scrollRoot.current;
+    if (!root) return;
+    const made: HTMLElement[] = [];
+    const sync = () => {
+      const next: Record<string, HTMLElement> = {};
+      for (const g of groups) {
+        const anchor = root.querySelector<HTMLElement>(`[data-comment-anchor="${CSS.escape(g.key)}"]`);
+        if (!anchor) continue;
+        let host = anchor.querySelector<HTMLElement>(":scope > [data-dp-inline-notes]");
+        if (!host) {
+          host = document.createElement("div");
+          host.setAttribute("data-dp-inline-notes", "");
+          anchor.appendChild(host);
+          made.push(host);
+        }
+        next[g.key] = host;
+      }
+      setHosts((prev) => {
+        const same = Object.keys(next).length === Object.keys(prev).length && Object.keys(next).every((k) => prev[k] === next[k]);
+        return same ? prev : next;
+      });
+    };
+    sync();
+    const mo = new MutationObserver(sync);
+    mo.observe(root, { childList: true, subtree: true });
+    return () => { mo.disconnect(); for (const h of made) h.remove(); };
+  }, [groups, scrollRoot]);
+  return (
+    <>
+      {groups.map((g) => { const host = hosts[g.key]; return host ? createPortal(<NoteCard g={g} compact />, host, g.key) : null; })}
+    </>
+  );
+}
+
+function DocView({ artifact, variant, copy, othersWaiting, newer, sessionLabel }: {
+  artifact: Artifact; variant: FocusVariant; copy: ItemCopy | null; othersWaiting: number; newer: Artifact | null; sessionLabel: string | null;
+}) {
+  const waiting = artifact.status === "draft" || artifact.status === "reviewing";
+  const typeWord = TYPE_WORD[artifact.type] ?? artifact.type;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const desktop = useMediaQuery("(min-width: 1024px)");
+  const groups = useNoteGroups(artifact);
+  const c3 = variant === "c3";
+  const c4 = variant === "c4";
+  const showRail = c4 && desktop && groups.length > 0;
+  const sheetMax = c3 ? "max-w-[1140px]" : "max-w-[800px]";
+  const measure = c3 ? "dp-c3-measure" : "";
+  const pad = c3 ? "px-5 sm:px-10" : "px-5 sm:px-12";
+
+  const ask = waiting ? (
+    <div data-testid="focus-needed" className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border-l-2 border-accent-amber bg-accent-amber-dim/30 px-3 py-1.5 text-xs">
+      <span className="text-[10px] font-bold uppercase tracking-wider text-accent-amber">Needs you</span>
+      <span className="font-semibold text-text-primary">{askFor(artifact)}</span>
+      {copy?.after && <span className="text-2xs text-text-secondary"><span className="font-medium text-text-primary">After: </span>{copy.after}</span>}
+    </div>
+  ) : null;
+
+  const sheet = (
+    <article className={`dp-doc-sheet sm:rounded-xl w-full min-w-0 ${showRail ? "" : "mx-auto"} ${sheetMax}`}>
+      <SettledBanner artifact={artifact} newer={newer} othersWaiting={othersWaiting} variant={variant} />
+      <div className={`${pad} pt-6 sm:pt-10`}>
+        <div className={measure}>
+          <p className="flex items-center gap-1.5 text-2xs uppercase tracking-wider text-text-muted">
+            <ArtifactIcon type={artifact.type} className="text-text-muted" />
+            {typeWord}{artifact.version > 1 ? ` · v${artifact.version}` : ""}
+            <span className="ml-auto normal-case tracking-normal"><StatusPill artifact={artifact} /></span>
+          </p>
+          <h1 className="mt-2 text-xl sm:text-[28px] font-semibold leading-tight break-words">{artifact.title}</h1>
+          {ask}
+        </div>
+      </div>
+      <Body artifact={artifact} className={`${pad} pt-5 pb-2 space-y-4 text-[15px] leading-relaxed ${c3 ? "dp-c3-body" : ""}`} hideAnchoredInThread={c4} />
+    </article>
+  );
+
+  return (
+    <div className={`dp-doc h-screen text-text-primary flex flex-col`} data-focus-variant={variant} data-testid="focus-view">
+      <style>{DOC_CSS}</style>
+      <div ref={scrollRef} data-dp-pane="" data-artifact-id={artifact.id} className="flex-1 min-h-0 overflow-y-auto">
+        <div className={`mx-auto px-0 sm:px-6 pt-0 sm:pt-6 ${showRail ? "max-w-[1160px]" : c3 ? "max-w-[1188px]" : "max-w-[848px]"}`}>
+          <div className={`flex items-center gap-3 px-5 sm:px-1 py-2 text-2xs text-text-muted ${showRail ? "max-w-[800px]" : ""}`}>
+            <span className="font-semibold text-text-secondary">deepPairing</span>
+            {sessionLabel && <><span aria-hidden>·</span><span className="truncate">{sessionLabel}</span></>}
+            <span className="ml-auto" />
+            <OthersWaitingLink artifact={artifact} count={othersWaiting} />
+            <OpenFull artifact={artifact} compact />
+          </div>
+          {showRail ? (
+            <div className="flex items-start gap-8">
+              {sheet}
+              <MarginNotes groups={groups} scrollRoot={scrollRef} />
+            </div>
+          ) : sheet}
+          <div className="h-6" />
+        </div>
+      </div>
+      {c4 && !desktop && <InlineNotes groups={groups} scrollRoot={scrollRef} />}
     </div>
   );
 }

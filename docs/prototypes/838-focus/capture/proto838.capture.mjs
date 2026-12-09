@@ -88,6 +88,23 @@ const options = [
   { id: "opt_store", title: "Inside the session store", description: "store.get() always extends the expiry.", pros: ["No call-site changes"], cons: ["Admin reads would keep sessions alive", "Hidden side effect on a getter"], effort: "low", risk: "high", recommendation: false },
 ];
 
+const comment = (id, artifactId, target, content, extra = {}) =>
+  post("comments", { id, artifactId, author: "human", content, target: { artifactId, ...target }, ...extra });
+const reply = (id, artifactId, parentCommentId, target, content) =>
+  post("comments", { id, artifactId, author: "agent", content, parentCommentId, target: { artifactId, ...target } });
+
+// Round 2: anchored threads, so the margin-notes variant (c4) has something to
+// place beside steps and options. Every variant shows them the way it shows
+// comments.
+async function seedComments() {
+  await comment("cm_step1", "plan_ttl", { stepIndex: 1 }, "Failing closed is right. Can we log the expired-session 401 so support can see it?");
+  await reply("cm_step1_r", "plan_ttl", "cm_step1", { stepIndex: 1 }, "Yes: one info line with a hashed session id, no PII. I'll add it as a step if you approve.");
+  await comment("cm_step2", "plan_ttl", { stepIndex: 2 }, "Do any of these touch() calls do more than refresh? billing.ts looked odd to me.", { intent: "question" });
+  await comment("cm_opt_mw", "dec_ttl", { optionId: "opt_mw" }, "Health checks should skip this. /healthz runs every 5s.");
+  await reply("cm_opt_mw_r", "dec_ttl", "cm_opt_mw", { optionId: "opt_mw" }, "Agreed. requireSession isn't on /healthz today, so nothing changes there.");
+  await comment("cm_opt_store", "dec_ttl", { optionId: "opt_store" }, "Ruled out for me: admin reads must never extend a session.");
+}
+
 async function seed() {
   await post("register", { title: "Auth refactor" });
   await post("artifacts", plan("plan_ttl", 1));
@@ -108,11 +125,11 @@ const VIEWPORTS = [
 ];
 const shots = [];
 
-async function capture(browser, { variant, artifact, label }) {
-  for (const vp of VIEWPORTS) {
-    const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr, colorScheme: "dark", reducedMotion: "reduce", isMobile: vp.name === "phone", hasTouch: vp.name === "phone" });
+async function capture(browser, { variant, artifact, label, theme = "dark", viewports = VIEWPORTS }) {
+  for (const vp of viewports) {
+    const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr, colorScheme: theme, reducedMotion: "reduce", isMobile: vp.name === "phone", hasTouch: vp.name === "phone" });
     const page = await ctx.newPage();
-    await page.addInitScript(() => { localStorage.setItem("dp-theme", "dark"); localStorage.setItem("dp-next-up-bar", "0"); });
+    await page.addInitScript((t) => { localStorage.setItem("dp-theme", t); localStorage.setItem("dp-next-up-bar", "0"); }, theme);
     await page.goto(`${base}/?session=${S}&artifact=${artifact}&view=focus&variant=${variant}`);
     await page.locator('[data-testid="focus-view"]').waitFor({ timeout: 20_000 });
     await page.getByLabel("Loading artifact view").waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
@@ -120,7 +137,13 @@ async function capture(browser, { variant, artifact, label }) {
       await page.locator("svg g.node").first().waitFor({ timeout: 15_000 }).catch(() => console.warn("mermaid did not render", variant, vp.name));
     }
     await page.waitForTimeout(900);
-    const file = path.join(OUT, `${variant}-${label}-${vp.name}.png`);
+    // c4 on a phone: notes collapse inline under their item, below the fold.
+    // Scroll the first one into view so the shot shows the pattern.
+    if (variant === "c4" && vp.name === "phone" && !label.startsWith("settled")) {
+      await page.locator("[data-dp-inline-notes]").first().evaluate((el) => el.closest("[data-comment-anchor]")?.scrollIntoView({ block: "center" })).catch(() => console.warn("no inline note"));
+      await page.waitForTimeout(400);
+    }
+    const file = path.join(OUT, `${variant}-${label}-${vp.name}${theme === "light" ? "-light" : ""}.png`);
     await page.screenshot({ path: file });
     shots.push(file);
     await ctx.close();
@@ -130,17 +153,26 @@ async function capture(browser, { variant, artifact, label }) {
 try {
   ({ base, token: headers } = await waitForDaemon().then((d) => ({ base: d.base, token: { "Content-Type": "application/json", Authorization: `Bearer ${d.token}` } })));
   await seed();
+  // ROUND=1 reproduces the round-1 shots (a/b/c, no comments). The default is
+  // round 2: the anchored threads, then c2/c3/c4 (+ light desktop for c2/c3).
+  const round1 = process.env.ROUND === "1";
+  if (!round1) await seedComments();
+  const variants = round1 ? ["a", "b", "c"] : ["c2", "c3", "c4"];
   const browser = await chromium.launch({ headless: true });
-  for (const variant of ["a", "b", "c"]) {
+  for (const variant of variants) {
     await capture(browser, { variant, artifact: "plan_ttl", label: "plan" });
     await capture(browser, { variant, artifact: "dec_ttl", label: "decision" });
+    if (variant === "c2" || variant === "c3") {
+      await capture(browser, { variant, artifact: "plan_ttl", label: "plan", theme: "light", viewports: [VIEWPORTS[0]] });
+      await capture(browser, { variant, artifact: "dec_ttl", label: "decision", theme: "light", viewports: [VIEWPORTS[0]] });
+    }
   }
   // Settled states: the decision is picked, then the plan is superseded by v2.
   await post("decisions/dec_ttl_record/resolve", { optionId: "opt_mw", reasoning: "One choke point; health checks can opt out later." });
   // revise_artifact's shape: v2 names its parent, then the parent is superseded.
   await post("artifacts", plan("plan_ttl_v2", 2, { parentId: "plan_ttl", version: 2 }));
   await post("artifacts/plan_ttl/status", { status: "superseded" });
-  for (const variant of ["a", "b", "c"]) {
+  for (const variant of (process.env.SETTLED ?? variants.join(",")).split(",")) {
     await capture(browser, { variant, artifact: "dec_ttl", label: "settled-approved" });
     await capture(browser, { variant, artifact: "plan_ttl", label: "settled-superseded" });
   }
