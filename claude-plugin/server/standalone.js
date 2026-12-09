@@ -46131,6 +46131,11 @@ function upsertProject(projectRoot2, now = /* @__PURE__ */ new Date()) {
 // src/session-id.ts
 import crypto4 from "node:crypto";
 import path22 from "node:path";
+function normalizeSessionLabel(value) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  return Array.from(trimmed).slice(0, 80).join("").trimEnd() || void 0;
+}
 function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
   const projectName = path22.basename(projectRoot2);
   const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);
@@ -46192,8 +46197,10 @@ async function main() {
     );
   }
   const client = new DaemonClient(port, sessionId, projectRoot, daemonInfo.authToken);
+  const label = normalizeSessionLabel(process.env.DEEPPAIRING_SESSION_LABEL);
   await client.register({
     title: projectName,
+    ...label ? { label } : {},
     project: projectName,
     expectedProjectRoot: projectRoot,
     // #470 (§5) — a newer split-mode registration ends the older one.

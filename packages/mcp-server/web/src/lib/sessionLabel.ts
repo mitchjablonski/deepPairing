@@ -1,16 +1,19 @@
 /**
  * #457 D2 — one name for a session, shared by the session bar (App) and the
  * Next-up bar's session label, so "which session is blocked?" reads the same
- * word in both places: its title (when it isn't just the id), else its
+ * word in both places: its harness label when supplied, else its title
+ * (when it isn't just the id), else its
  * project, else "Session N" by position.
  */
 export interface SessionLike {
   sessionId: string;
   title?: string | null;
+  label?: string | null;
   project?: string | null;
 }
 
 export function sessionLabelOf(s: SessionLike, index: number): string {
+  if (s.label) return s.label;
   return s.title && s.title !== s.sessionId ? s.title : s.project ? s.project : `Session ${index + 1}`;
 }
 
