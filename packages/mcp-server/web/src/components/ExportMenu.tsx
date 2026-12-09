@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { apiGet, apiBase } from "../lib/api";
 import { useArtifactStore } from "../stores/artifact";
+import { useOfflineReason } from "../hooks/useOfflineReason";
 import { collectExportDiagrams, renderExportSnapshots } from "../lib/exportDiagramSnapshots";
 import { sharedMermaidFrameRenderer } from "../lib/mermaidFrameRenderer";
 import type { MermaidRenderer } from "../lib/pageMermaid";
@@ -78,6 +79,9 @@ export function ExportMenu() {
   const [includeCode, setIncludeCode] = useState(true);
   // #836 — true while the diagrams are being drawn for the page.
   const [preparing, setPreparing] = useState(false);
+  // #836 — "Share as page" POSTs to the daemon, so it is an act: disabled
+  // while this tab is offline, with the shared reason as its tooltip (#467).
+  const offline = useOfflineReason();
 
   const handleExport = async (format: string) => {
     setError(null);
@@ -100,6 +104,7 @@ export function ExportMenu() {
   // clipboard) this one DOWNLOADS a self-contained .html file: it's a document
   // you send to someone, not text you paste.
   const handleShareAsPage = async () => {
+    if (offline) return;
     setError(null);
     setWarning(null);
     const url = `${apiBase()}/api/export.html?includeCode=${includeCode ? "1" : "0"}`;
@@ -189,7 +194,8 @@ export function ExportMenu() {
           <div className="absolute right-0 top-full mt-1 z-50 w-64 bg-surface-elevated border border-border-default rounded-lg shadow-xl overflow-hidden">
             <button
               onClick={handleShareAsPage}
-              disabled={preparing}
+              disabled={preparing || !!offline}
+              title={offline ?? undefined}
               className="w-full text-left px-3 py-2 hover:bg-surface-hover transition-colors border-b border-border-default"
             >
               <div className="text-xs font-medium text-text-primary">Share as page (.html)</div>

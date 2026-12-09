@@ -4,9 +4,12 @@
  * text you paste), and the include-code checkbox rides the request.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { ExportMenu, filenameFromDisposition, setExportRendererForTests } from "../ExportMenu";
 import { useArtifactStore } from "../../stores/artifact";
+import { useConnectionStore } from "../../stores/connection";
+import { useConnectionGraceStore } from "../../lib/connectionGrace";
+import { OFFLINE_ACT_REASON } from "../../hooks/useOfflineReason";
 import { diagramSnapshotKey } from "@deeppairing/shared";
 
 const fetchMock = vi.fn();
@@ -195,5 +198,34 @@ describe("ExportMenu — share as page carries diagram snapshots (#836)", () => 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ includeCode: true, renderedDiagrams: {} });
     await waitFor(() => expect((URL as any).createObjectURL).toHaveBeenCalled());
+  });
+});
+
+describe("ExportMenu — share as page is offline-gated (#836)", () => {
+  it("disables Share as page with the offline reason while the tab is disconnected, and re-enables on reconnect", async () => {
+    const graceBefore = useConnectionGraceStore.getState();
+    const connBefore = useConnectionStore.getState();
+    try {
+      openMenu();
+      act(() => {
+        useConnectionGraceStore.setState({ everConnected: true } as never);
+        useConnectionStore.setState({ connected: false } as never);
+      });
+      const share = screen.getByText("Share as page (.html)").closest("button")!;
+      expect(share).toBeDisabled();
+      expect(share.getAttribute("title")).toBe(OFFLINE_ACT_REASON);
+      fireEvent.click(share);
+      await Promise.resolve();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      act(() => useConnectionStore.setState({ connected: true } as never));
+      expect(share).not.toBeDisabled();
+      expect(share.getAttribute("title")).toBeNull();
+    } finally {
+      act(() => {
+        useConnectionGraceStore.setState(graceBefore as never);
+        useConnectionStore.setState(connBefore as never);
+      });
+    }
   });
 });
