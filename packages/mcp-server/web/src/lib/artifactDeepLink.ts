@@ -27,6 +27,8 @@ export interface ResolveInitialSessionFilterInput {
   currentSessionId: string | null;
   replayActive: boolean;
   replaySessionId: string | null;
+  artifacts: readonly DeepLinkArtifactCandidate[];
+  currentAgentFilter?: string;
 }
 
 export type ArtifactDeepLinkOutcome =
@@ -37,12 +39,24 @@ export type ArtifactDeepLinkOutcome =
 
 /** Decide when a session-bound deep link should pre-select that session's sidebar filter. */
 export function resolveInitialSessionFilter(input: ResolveInitialSessionFilterInput): string | null {
-  const { requestedSessionId, hydrated, currentSessionId, replayActive, replaySessionId } = input;
-  if (!requestedSessionId) return null;
+  const {
+    requestedSessionId,
+    hydrated,
+    currentSessionId,
+    replayActive,
+    replaySessionId,
+    artifacts,
+    currentAgentFilter = "all",
+  } = input;
+  if (!requestedSessionId || currentAgentFilter !== "all") return null;
   if (replayActive) {
-    return replaySessionId === requestedSessionId ? requestedSessionId : null;
+    if (replaySessionId !== requestedSessionId) return null;
+  } else if (!hydrated || currentSessionId !== requestedSessionId) {
+    return null;
   }
-  if (!hydrated || currentSessionId !== requestedSessionId) return null;
+  // Preserve #457 D6: an empty bound session must not hide sibling work
+  // behind an empty-agent filter before its own artifacts exist.
+  if (!artifacts.some((artifact) => artifact.sessionId === requestedSessionId)) return null;
   return requestedSessionId;
 }
 

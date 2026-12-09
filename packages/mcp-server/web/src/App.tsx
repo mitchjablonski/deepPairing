@@ -229,7 +229,12 @@ function LiveApp() {
     });
     const stopReplay = useReplayStore.subscribe((next, previous) => {
       if (next.active !== previous.active || next.exiting !== previous.exiting || next.cursor !== previous.cursor) {
-        useArtifactStore.setState((state) => ({ navigationEpoch: state.navigationEpoch + 1 }));
+        useArtifactStore.setState((state) => ({
+          navigationEpoch: state.navigationEpoch + 1,
+          ...(previous.active && !next.active && previous.sessionId && state.agentFilter === previous.sessionId
+            ? { agentFilter: "all" }
+            : {}),
+        }));
       }
     });
     return () => { stopBinding(); stopReplay(); stopPendingOpen(); };
@@ -353,11 +358,13 @@ function LiveApp() {
       currentSessionId: sessionId,
       replayActive: replayOn,
       replaySessionId,
+      artifacts: allArtifacts,
+      currentAgentFilter: agentFilter,
     });
     if (!filterOwner) return;
     initialSessionFilterAppliedRef.current = true;
     useArtifactStore.getState().chooseAgentFilter(filterOwner);
-  }, [initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId]);
+  }, [initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
 
   useEffect(() => {
     if (!pendingArtifactDeepLink) return;

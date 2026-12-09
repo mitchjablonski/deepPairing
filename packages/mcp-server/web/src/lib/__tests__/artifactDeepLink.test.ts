@@ -187,7 +187,11 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
     });
   });
 
-  it("resolves initial sidebar filter only for a hydrated or replayed bound ?session= link", () => {
+  it("resolves initial sidebar filter only for a non-empty hydrated or replayed bound ?session= link", () => {
+    const owned = [{ id: "art_1", sessionId: "sess_live", status: "draft" }];
+    const siblingOnly = [{ id: "art_sib", sessionId: "sess_bill", status: "draft" }];
+    const histOwned = [{ id: "art_h", sessionId: "sess_hist", status: "draft" }];
+
     expect(
       resolveInitialSessionFilter({
         requestedSessionId: null,
@@ -195,6 +199,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         currentSessionId: "sess_live",
         replayActive: false,
         replaySessionId: null,
+        artifacts: owned,
       }),
     ).toBeNull();
     expect(
@@ -204,6 +209,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         currentSessionId: "sess_live",
         replayActive: false,
         replaySessionId: null,
+        artifacts: owned,
       }),
     ).toBeNull();
     expect(
@@ -213,6 +219,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         currentSessionId: "sess_other",
         replayActive: false,
         replaySessionId: null,
+        artifacts: owned,
       }),
     ).toBeNull();
     expect(
@@ -222,6 +229,28 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         currentSessionId: "sess_live",
         replayActive: false,
         replaySessionId: null,
+        artifacts: siblingOnly,
+      }),
+    ).toBeNull();
+    expect(
+      resolveInitialSessionFilter({
+        requestedSessionId: "sess_live",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: false,
+        replaySessionId: null,
+        artifacts: owned,
+        currentAgentFilter: "sess_other",
+      }),
+    ).toBeNull();
+    expect(
+      resolveInitialSessionFilter({
+        requestedSessionId: "sess_live",
+        hydrated: true,
+        currentSessionId: "sess_live",
+        replayActive: false,
+        replaySessionId: null,
+        artifacts: owned,
       }),
     ).toBe("sess_live");
     expect(
@@ -231,6 +260,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
         currentSessionId: "sess_live",
         replayActive: true,
         replaySessionId: "sess_hist",
+        artifacts: histOwned,
       }),
     ).toBe("sess_hist");
   });

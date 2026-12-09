@@ -322,6 +322,10 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     expect(useReplayStore.getState().cursor).toBe("2026-08-01T00:05:00.000Z");
     expect(useArtifactStore.getState().agentFilter).toBe("s_stale");
     expect(useToastStore.getState().toasts).toHaveLength(0);
+
+    useReplayStore.setState({ exiting: true } as never);
+    useReplayStore.getState().completeExit();
+    expect(useArtifactStore.getState().agentFilter).toBe("all");
   });
 
   it("leaves cursor and initial selection untouched when cold replay target is closed", async () => {
