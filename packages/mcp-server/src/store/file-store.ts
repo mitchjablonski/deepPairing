@@ -88,6 +88,11 @@ interface PendingLedgerMirror {
   concept: string;
   /** The local row it mirrors (rejected / approved), for the no-resurrect check. */
   description?: string;
+  /** #620 — deterministic stanceIdOf(row) of the local stance row that produced
+   *  this rejected mirror, so deferred eligibility and retirement match the
+   *  exact row (preserving verified human reason_added updates on mcp rows)
+   *  while legacy queue entries without rowId fall back to publishability + row match. */
+  rowId?: string;
   instance: { project: string; sessionId: string; verdict: "rejected" | "approved"; reason?: string; at: string };
   /** The ledger's monotonic removal sequence seen BEFORE the first attempt;
    *  a removal of this concept after it wins over the replay. */
@@ -2867,6 +2872,7 @@ export class FileStore implements IStore {
     // lock is busy this throws before anything is written anywhere, so a
     // failed rejection never leaves a cross-project instance behind without
     // the local row the preflight gate actually reads.
+    let savedRow: RejectedApproach | null = null;
     this.mutatePreferences((prefs) => {
       const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
       // Dedupe on the EXACT description. P3 note (deliberate, not an oversight):
@@ -2899,9 +2905,10 @@ export class FileStore implements IStore {
           existing.rejectedAt = existing.rejectedAt ?? new Date().toISOString();
           prefs.rejectedApproaches = rejected;
         }
+        savedRow = { ...existing };
         return changed;
       }
-      rejected.push({
+      const row: RejectedApproach = {
         description,
         reason: reason || undefined,
         concept: concept || undefined,
@@ -2909,8 +2916,10 @@ export class FileStore implements IStore {
         sourceArtifactId,
         ...(sourceAnchor ? { sourceAnchor } : {}),
         ...(origin ? { origin } : {}),
-      });
+      };
+      rejected.push(row);
       prefs.rejectedApproaches = rejected;
+      savedRow = { ...row };
       return true;
     });
 
@@ -2956,7 +2965,8 @@ export class FileStore implements IStore {
         // say out loud, and an unbounded one published into a shared file is
         // both a storage and a disclosure hazard. Applied at EVERY publish site
         // or an approval and its rejection would bucket under different keys.
-        this.mirrorToLedger("rejected", conceptKey, description, reason);
+        const rowRef = savedRow as RejectedApproach | null;
+        this.mirrorToLedger("rejected", conceptKey, description, reason, rowRef ? stanceIdOf(rowRef) : undefined);
       } catch (err) {
         // Non-fatal — a failed mirror doesn't break the session — but never
         // silent (#406). A busy lock is queued and retried (#486).
@@ -3039,7 +3049,7 @@ export class FileStore implements IStore {
     }
     if (mirror) {
       try {
-        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason);
+        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason, stanceIdOf(out.row));
       } catch (err) {
         FileStore.logLedgerMirrorFailure("rejected", err);
       }
@@ -3259,8 +3269,10 @@ export class FileStore implements IStore {
     const targetId = id.trim().toLowerCase();
     let matchedRow: RejectedApproach | null = null;
     let retired = 0;
+    let onlyPageRuleOuts = false;
     let retiredPublishable: RejectedApproach[] = [];
     let survivingPublishable: RejectedApproach[] = [];
+    let queueCleanupError: unknown = null;
     const retireLocal = () => this.mutatePreferences((prefs) => {
       const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
       const gone = rejected.filter((r) => stanceIdOf(r) === targetId);
@@ -3268,6 +3280,7 @@ export class FileStore implements IStore {
       const keep = rejected.filter((r) => stanceIdOf(r) !== targetId);
       retired = gone.length;
       matchedRow = { ...gone[0]! };
+      onlyPageRuleOuts = gone.every((r) => r.origin === "page_rule_out");
       retiredPublishable = gone.filter(FileStore.isPublishableRow);
       survivingPublishable = keep.filter(FileStore.isPublishableRow);
       prefs.rejectedApproaches = keep;
@@ -3276,19 +3289,33 @@ export class FileStore implements IStore {
     if (!this.isDemoSession) {
       this.cancelQueuedRejections(
         () => {
-          if (retiredPublishable.length === 0) return null;
-          return (e) =>
-            retiredPublishable.some((r) => FileStore.rowMatchesQueuedRejection(r, e)) &&
-            !survivingPublishable.some((s) => FileStore.rowMatchesQueuedRejection(s, e));
+          if (retired === 0 || onlyPageRuleOuts) return null;
+          return (e) => {
+            if (e.rowId !== undefined) return e.rowId === targetId;
+            if (retiredPublishable.length === 0) return false;
+            return (
+              retiredPublishable.some((r) => FileStore.rowMatchesQueuedRejection(r, e)) &&
+              !survivingPublishable.some((s) => FileStore.rowMatchesQueuedRejection(s, e))
+            );
+          };
         },
         retireLocal,
+        (err) => { queueCleanupError = err; },
       );
     } else {
       retireLocal();
     }
     const row = matchedRow as RejectedApproach | null;
     if (!row || retired === 0) return { status: "not_found", id: targetId };
-    return { status: "retired", row, retired, id: targetId };
+    return {
+      status: "retired",
+      row,
+      retired,
+      id: targetId,
+      ...(queueCleanupError && !onlyPageRuleOuts
+        ? { queueCleanupWarning: errorMessage(queueCleanupError, "pending ledger mirror queue cleanup failed") }
+        : {}),
+    };
   }
 
   /**
@@ -3396,13 +3423,16 @@ export class FileStore implements IStore {
    * withdrawal or retire that completed while a writer waited for the lock
    * always wins.
    */
-  private mirrorStillEligible(entry: Pick<PendingLedgerMirror, "kind" | "concept" | "description">): boolean {
+  private mirrorStillEligible(entry: Pick<PendingLedgerMirror, "kind" | "concept" | "description" | "rowId">): boolean {
     const prefs = FileStore.salvageRecord(
       "preferences.json", this.loadJsonFile<unknown>(path.join(this.basePath, "preferences.json"), {}), {} as Record<string, unknown>);
     if (prefs.globalLedgerPublish !== true) return false;
     if (entry.kind === "rejected") {
-      return this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []).some((r) =>
-        FileStore.isPublishableRow(r) && FileStore.rowMatchesQueuedRejection(r, entry));
+      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
+      if (entry.rowId) {
+        return rejected.some((r) => r.origin !== "page_rule_out" && stanceIdOf(r) === entry.rowId);
+      }
+      return rejected.some((r) => FileStore.isPublishableRow(r) && FileStore.rowMatchesQueuedRejection(r, entry));
     }
     if (entry.kind === "approved" && entry.description !== undefined) {
       return Array.isArray(prefs.approvedPatterns) && (prefs.approvedPatterns as unknown[]).includes(entry.description);
@@ -3419,7 +3449,7 @@ export class FileStore implements IStore {
     };
   }
 
-  private mirrorToLedger(kind: "rejected" | "approved" | "override", conceptKey: string, description: string | undefined, reason?: string): void {
+  private mirrorToLedger(kind: "rejected" | "approved" | "override", conceptKey: string, description: string | undefined, reason?: string, rowId?: string): void {
     const concept = capConceptLength(conceptKey);
     // Captured BEFORE the attempt: a removal that lands after this point must
     // win over a later replay of this mirror (monotonic, not a clock).
@@ -3431,7 +3461,7 @@ export class FileStore implements IStore {
       ...(reason ? { reason } : {}),
       at: new Date().toISOString(),
     };
-    const entry: PendingLedgerMirror = { kind, concept, ...(description ? { description } : {}), instance, removalSeq };
+    const entry: PendingLedgerMirror = { kind, concept, ...(description ? { description } : {}), ...(rowId ? { rowId } : {}), instance, removalSeq };
     let outcome: string;
     try {
       outcome = getGlobalStore().recordInstance(concept, instance, this.mirrorOptions(entry, false));
@@ -3478,7 +3508,9 @@ export class FileStore implements IStore {
   private writePendingMirrors(entries: PendingLedgerMirror[]): void {
     const file = this.ledgerMirrorPendingPath();
     if (entries.length === 0) {
-      try { fs.unlinkSync(file); } catch { /* already gone */ }
+      try { fs.unlinkSync(file); } catch (err) {
+        if (errorCode(err) !== "ENOENT") throw err;
+      }
       return;
     }
     writeJsonAtomic(file, entries);
@@ -3574,12 +3606,15 @@ export class FileStore implements IStore {
   private cancelQueuedRejections(
     matcher: { concept: string; description?: string } | (() => ((entry: PendingLedgerMirror) => boolean) | null),
     retireLocal: () => void,
+    onCleanupError?: (err: unknown) => void,
   ): number | "unknown" {
     if (!fs.existsSync(this.ledgerMirrorPendingPath())) { retireLocal(); return 0; }
     let cancelled: number | "unknown" = "unknown";
+    let localCommitted = false;
+    const commitLocal = () => { retireLocal(); localCommitted = true; };
     try {
       this.withMirrorQueue(() => {
-        retireLocal(); // first: a busy preferences lock must not cancel anything
+        commitLocal(); // first: a busy preferences lock must not cancel anything
         const matches = typeof matcher === "function"
           ? matcher()
           : (e: PendingLedgerMirror) =>
@@ -3592,11 +3627,17 @@ export class FileStore implements IStore {
         cancelled = entries.length - keep.length;
       });
     } catch (err) {
-      // Only a busy QUEUE lock is "couldn't tell"; anything else (a busy
-      // preferences lock → 503) propagates unchanged.
+      if (localCommitted) {
+        onCleanupError?.(err);
+        console.error("[deepPairing] retired locally, but could not clean up the ledger mirror queue:", err);
+        return "unknown";
+      }
+      // Only a busy QUEUE lock before local retire lets us still commit local;
+      // anything else (a busy preferences lock → 503) propagates unchanged.
       if (!isFileLockError(err) || err.path !== `${this.ledgerMirrorPendingPath()}.lock`) throw err;
-      console.error(`[deepPairing] could not check the ledger mirror queue (busy) — the retire's cross-project counter is skipped:`, err);
-      retireLocal();
+      onCleanupError?.(err);
+      console.error("[deepPairing] could not check the ledger mirror queue (busy) — the retire's cross-project counter is skipped:", err);
+      commitLocal();
     }
     return cancelled;
   }

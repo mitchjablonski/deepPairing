@@ -4,7 +4,7 @@
  * GlobalStore via withGlobalStore, real preflight validator, and the real CLI
  * runners with recording StanceListIo / StanceRetireIo / StanceAddIo.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -38,6 +38,7 @@ const distCli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const fixtures: GlobalStoreFixture[] = [];
 const plainDirs: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const f of fixtures.splice(0)) f.dispose();
   for (const d of plainDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -468,7 +469,10 @@ describe("#620 `deeppairing stance retire <id>`", () => {
       JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "q" }),
     );
     try {
-      expect(await runStanceRetireCommand([singletonId], retireIo(root, fx))).toBe(0);
+      const rLock = retireIo(root, fx);
+      expect(await runStanceRetireCommand([singletonId], rLock)).toBe(0);
+      expect(rLock.out.join("")).toContain("Stance retired.");
+      expect(rLock.err.join("")).toContain("pending cross-project mirror queue cleanup failed");
     } finally {
       try { fs.unlinkSync(queueLock); } catch { /* released */ }
     }
@@ -486,6 +490,240 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     expect(entries[0]!.instances.map((i) => ({ sessionId: i.sessionId, verdict: i.verdict }))).toEqual([
       { sessionId: "s_sibling", verdict: "rejected" },
     ]);
+  }, 15_000);
+
+  it("preserves verified human reason_added publication on mcp rows while blocking retired replay", async () => {
+    const { fx, root, store } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    const ledgerLock = `${fx.ledgerPath}.lock`;
+    const queueLock = `${pendingPath}.lock`;
+
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        globalLedgerPublish: true,
+        rejectedApproaches: [
+          { description: "immediate mcp row", concept: "immediate mcp row", addedVia: "mcp", requestedBy: "user" },
+          { description: "queued mcp row", concept: "queued mcp row", addedVia: "mcp", requestedBy: "user" },
+          { description: "retired mcp row", concept: "retired mcp row", addedVia: "mcp", requestedBy: "user" },
+        ],
+      }),
+    );
+
+    // 1. Immediate publication on verified human reason_added (row keeps addedVia: "mcp").
+    const imm = await recordStance(store, { what: "immediate mcp row", why: REASON, addedVia: "cli", requestedBy: "user" });
+    expect(imm.status).toBe("reason_added");
+    if (imm.status === "reason_added") expect(imm.row.addedVia).toBe("mcp");
+    expect(getGlobalStore().query({ concept: "immediate mcp row", limit: 10 })[0]?.instances).toHaveLength(1);
+
+    // 2. Queued replay under ledger lock publishes for surviving row, never for retired row under queue-lock contention.
+    fs.writeFileSync(
+      ledgerLock,
+      JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "l" }),
+    );
+    try {
+      expect((await recordStance(store, { what: "queued mcp row", why: REASON, addedVia: "cli", requestedBy: "user" })).status).toBe("reason_added");
+      expect((await recordStance(store, { what: "retired mcp row", why: REASON, addedVia: "cli", requestedBy: "user" })).status).toBe("reason_added");
+    } finally {
+      try { fs.unlinkSync(ledgerLock); } catch { /* released */ }
+    }
+    expect(JSON.parse(fs.readFileSync(pendingPath, "utf-8"))).toHaveLength(2);
+
+    const retiredId = stanceIdOf({ description: "retired mcp row", concept: "retired mcp row" });
+    fs.writeFileSync(
+      queueLock,
+      JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "q" }),
+    );
+    try {
+      const rCont = retireIo(root, fx);
+      expect(await runStanceRetireCommand([retiredId], rCont)).toBe(0);
+      expect(rCont.out.join("")).toContain("Stance retired.");
+      expect(rCont.err.join("")).toContain("pending cross-project mirror queue cleanup failed");
+    } finally {
+      try { fs.unlinkSync(queueLock); } catch { /* released */ }
+    }
+
+    expect(store.replayLedgerMirrors()).toBe(0);
+    expect(fs.existsSync(pendingPath)).toBe(false);
+    expect(getGlobalStore().query({ concept: "queued mcp row", limit: 10 })[0]?.instances).toHaveLength(1);
+    expect(getGlobalStore().query({ concept: "retired mcp row", limit: 10 })).toEqual([]);
+  }, 15_000);
+
+  it("preserves deferred replay for legacy main preference formats and pre-rowId queued entries", () => {
+    const { fx, root, store } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        globalLedgerPublish: true,
+        rejectedApproaches: [
+          "legacy string approach",
+          { description: "legacy object approach", sourceArtifactId: "art_old" },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      pendingPath,
+      JSON.stringify([
+        {
+          kind: "rejected",
+          concept: "legacy string approach",
+          description: "legacy string approach",
+          instance: { project: path.basename(root), sessionId: "s_leg1", verdict: "rejected", at: new Date().toISOString() },
+        },
+        {
+          kind: "rejected",
+          concept: "legacy object approach",
+          description: "legacy object approach",
+          instance: { project: path.basename(root), sessionId: "s_leg2", verdict: "rejected", at: new Date().toISOString() },
+        },
+      ]),
+    );
+
+    expect(store.replayLedgerMirrors()).toBe(0);
+    expect(fs.existsSync(pendingPath)).toBe(false);
+    expect(getGlobalStore().query({ concept: "legacy string approach", limit: 10 })[0]?.instances).toHaveLength(1);
+    expect(getGlobalStore().query({ concept: "legacy object approach", limit: 10 })[0]?.instances).toHaveLength(1);
+  });
+
+  it("reports truthful local retirement with a separate warning when post-commit queue cleanup fails, while failing pre-commit preference errors", async () => {
+    // A. Nonempty queue write error after preferences.json commit
+    {
+      const { fx, root, store } = project("dp-620-wfail-");
+      const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+      const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+      fs.writeFileSync(
+        prefsPath,
+        JSON.stringify({
+          globalLedgerPublish: true,
+          rejectedApproaches: [
+            { description: "redis cache singleton", concept: "redis cache", reason: REASON, addedVia: "cli", requestedBy: "user" },
+            { description: "redis cache cluster", concept: "redis cache", reason: REASON, addedVia: "cli", requestedBy: "user" },
+          ],
+        }),
+      );
+      const singletonId = stanceIdOf({ description: "redis cache singleton", concept: "redis cache" });
+      const clusterId = stanceIdOf({ description: "redis cache cluster", concept: "redis cache" });
+      fs.writeFileSync(
+        pendingPath,
+        JSON.stringify([
+          {
+            kind: "rejected",
+            concept: "redis cache",
+            description: "redis cache singleton",
+            rowId: singletonId,
+            instance: { project: path.basename(root), sessionId: "s_ret", verdict: "rejected", at: new Date().toISOString() },
+          },
+          {
+            kind: "rejected",
+            concept: "redis cache",
+            description: "redis cache cluster",
+            rowId: clusterId,
+            instance: { project: path.basename(root), sessionId: "s_sib", verdict: "rejected", at: new Date().toISOString() },
+          },
+        ]),
+      );
+
+      const origRename = fs.renameSync.bind(fs);
+      vi.spyOn(fs, "renameSync").mockImplementation((oldP, newP) => {
+        if (String(newP) === pendingPath) throw Object.assign(new Error("EACCES: queue write denied"), { code: "EACCES" });
+        return origRename(oldP, newP);
+      });
+      const rNonempty = retireIo(root, fx);
+      expect(await runStanceRetireCommand([singletonId], rNonempty)).toBe(0);
+      expect(rNonempty.out.join("")).toContain("Stance retired.");
+      expect(rNonempty.err.join("")).toContain("pending cross-project mirror queue cleanup failed");
+      vi.restoreAllMocks();
+
+      expect(prefsOf(root).rejectedApproaches?.map((x) => x.description)).toEqual(["redis cache cluster"]);
+      expect(store.replayLedgerMirrors()).toBe(0);
+      expect(getGlobalStore().query({ concept: "redis cache", limit: 10 })[0]?.instances.map((i) => i.sessionId)).toEqual(["s_sib"]);
+    }
+
+    // B. Empty-queue non-ENOENT unlink error after preferences.json commit
+    {
+      const { fx, root, store } = project("dp-620-ufail-");
+      const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+      const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+      fs.writeFileSync(
+        prefsPath,
+        JSON.stringify({
+          globalLedgerPublish: true,
+          rejectedApproaches: [
+            { description: CONCEPT, concept: CONCEPT, reason: REASON, addedVia: "cli", requestedBy: "user" },
+          ],
+        }),
+      );
+      const id = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
+      fs.writeFileSync(
+        pendingPath,
+        JSON.stringify([
+          {
+            kind: "rejected",
+            concept: CONCEPT,
+            description: CONCEPT,
+            rowId: id,
+            instance: { project: path.basename(root), sessionId: "s_ret2", verdict: "rejected", at: new Date().toISOString() },
+          },
+        ]),
+      );
+
+      const origUnlink = fs.unlinkSync.bind(fs);
+      vi.spyOn(fs, "unlinkSync").mockImplementation((target) => {
+        if (String(target) === pendingPath) throw Object.assign(new Error("EACCES: unlink denied"), { code: "EACCES" });
+        return origUnlink(target);
+      });
+      const rEmpty = retireIo(root, fx);
+      expect(await runStanceRetireCommand([id], rEmpty)).toBe(0);
+      expect(rEmpty.out.join("")).toContain("Stance retired.");
+      expect(rEmpty.err.join("")).toContain("pending cross-project mirror queue cleanup failed");
+      vi.restoreAllMocks();
+
+      expect(prefsOf(root).rejectedApproaches ?? []).toEqual([]);
+      expect(store.replayLedgerMirrors()).toBe(0);
+      expect(getGlobalStore().query({ concept: CONCEPT, limit: 10 })).toEqual([]);
+    }
+
+    // C. Pre-commit preference lock contention still fails before touching preferences or pending queue
+    {
+      const { fx, root } = project("dp-620-pfail-");
+      const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+      const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+      const prefsLock = `${prefsPath}.lock`;
+      fs.writeFileSync(
+        prefsPath,
+        JSON.stringify({
+          globalLedgerPublish: true,
+          rejectedApproaches: [
+            { description: CONCEPT, concept: CONCEPT, reason: REASON, addedVia: "cli", requestedBy: "user" },
+          ],
+        }),
+      );
+      const id = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
+      const pendingBody = JSON.stringify([
+        {
+          kind: "rejected",
+          concept: CONCEPT,
+          description: CONCEPT,
+          rowId: id,
+          instance: { project: path.basename(root), sessionId: "s_keep", verdict: "rejected", at: new Date().toISOString() },
+        },
+      ]);
+      fs.writeFileSync(pendingPath, pendingBody);
+      fs.writeFileSync(
+        prefsLock,
+        JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "p" }),
+      );
+      try {
+        await expect(runStanceRetireCommand([id], retireIo(root, fx))).rejects.toThrow(/lock/i);
+      } finally {
+        try { fs.unlinkSync(prefsLock); } catch { /* released */ }
+      }
+      expect(prefsOf(root).rejectedApproaches).toHaveLength(1);
+      expect(fs.readFileSync(pendingPath, "utf-8")).toBe(pendingBody);
+    }
   }, 15_000);
 
   it("exits 1 without mutating when ID is missing or unknown", async () => {

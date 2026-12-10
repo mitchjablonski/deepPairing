@@ -340,7 +340,7 @@ export type AddStanceResult =
   | { status: "widened"; row: RejectedApproach }
   | { status: "cap_reached"; count: number };
 export type RetireStanceResult =
-  | { status: "retired"; row: RejectedApproach; retired: number; id: string }
+  | { status: "retired"; row: RejectedApproach; retired: number; id: string; queueCleanupWarning?: string }
   | { status: "not_found"; id: string };
 
 /** `user` = the door says a human asked (the MCP tool accepts nothing else; the

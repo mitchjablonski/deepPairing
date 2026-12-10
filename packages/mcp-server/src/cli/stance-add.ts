@@ -238,8 +238,16 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
   try {
     const outcome = await store.retireStance(args[0].trim().toLowerCase());
     const { ok, text } = formatRetireStanceOutcome(outcome, `Project ${safeText(path.basename(root))} (${safeText(root)})`, safeText);
-    if (ok) io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
-    else io.writeErr(`  ✗ ${text}\n`);
+    if (ok) {
+      io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
+      if (outcome.status === "retired" && outcome.queueCleanupWarning) {
+        io.writeErr(
+          `  ! Retired locally, but pending cross-project mirror queue cleanup failed (${safeText(outcome.queueCleanupWarning)}). Deferred replay will skip the retired stance.\n`,
+        );
+      }
+    } else {
+      io.writeErr(`  ✗ ${text}\n`);
+    }
     return ok ? 0 : 1;
   } finally {
     store.dispose?.();
