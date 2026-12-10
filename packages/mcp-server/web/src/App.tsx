@@ -1,5 +1,5 @@
 import { AllowOnceDialogHost } from "./components/AllowOnceDialog";
-import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet, apiBase } from "./lib/api";
 import { ArtifactPanel, MultiAgentSync } from "./components/ArtifactPanel";
 import { IdleHome } from "./components/IdleHome";
@@ -77,7 +77,14 @@ import { useProvenance } from "./lib/provenance";
 import { useIsStandaloneSession } from "./lib/standaloneSession";
 import { ProvenanceChip, DemoTag } from "./components/ProvenanceMarker";
 
+// PROTOTYPE (cross-project inbox, visuals only, do not merge) — `?proto=inbox`
+// renders fake data before LiveApp mounts; lazy so the normal bundle is unchanged.
+const InboxPrototype = lazy(() => import("./components/InboxPrototype"));
+
 function App() {
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("proto") === "inbox") {
+    return <Suspense fallback={null}><InboxPrototype /></Suspense>;
+  }
   const history = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("history");
   return history === null ? <LiveApp /> : <EndedReviewHistory key={history} sessionId={history} />;
 }
