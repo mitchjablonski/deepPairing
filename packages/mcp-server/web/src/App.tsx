@@ -76,6 +76,9 @@ import { isDemoSessionId } from "@deeppairing/shared";
 import { useProvenance } from "./lib/provenance";
 import { useIsStandaloneSession } from "./lib/standaloneSession";
 import { ProvenanceChip, DemoTag } from "./components/ProvenanceMarker";
+import { FocusView } from "./components/FocusView";
+import { readFocusViewParams } from "./lib/focusViewParams";
+import { handleFocusViewKey } from "./lib/focusViewKeys";
 
 function App() {
   const history = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("history");
@@ -130,6 +133,14 @@ function EndedReviewHistory({ sessionId }: { sessionId: string }) {
 
 function LiveApp() {
   useSessionVisits();
+  // #838 — read once: a focus link is a page load, and "Open v2 →" is another.
+  // Shared with the full companion: session bootstrap (?session= connect /
+  // deep-link replay) and the historical snapshot fetch. Gated OFF before
+  // their effects run (not just hidden): bank landing, the global shortcuts,
+  // and #841's sidebar session-filter preselect, `?artifact=` resolver +
+  // fallback toast, and deferred `[data-dp-pane]` scroll. FocusView validates
+  // the owner session and advances its own replay cursor.
+  const [focusParams] = useState(() => (typeof window === "undefined" ? null : readFocusViewParams(window.location.search)));
   const connected = useConnectionStore((s) => s.connected);
   const everConnected = useConnectionGraceStore((s) => s.everConnected);
   const connect = useConnectionStore((s) => s.connect);
@@ -361,12 +372,19 @@ function LiveApp() {
       setPendingArtifactDeepLink(null);
       return;
     }
-
     automaticReplayStarted.current = true;
     // Capture ownership once the fallback snapshot is installed. Defer implicit
     // binding only until replay commits or the reader navigates in that frame.
+    // #838 — in the focus view the reader cannot navigate a fallback pane:
+    // FocusView pins the selection itself (openArtifact bumps navigationEpoch),
+    // so an epoch watcher would cancel the very replay FocusView resolves
+    // against. Focus mode owns navigation for the whole replay and never feeds
+    // the resolver/fallback bookkeeping; FocusView alone moves the cursor (no
+    // focusArtifactId is passed here).
     const { navigationEpoch } = useArtifactStore.getState();
-    const ownsNavigation = () => useArtifactStore.getState().navigationEpoch === navigationEpoch;
+    const ownsNavigation = focusParams
+      ? () => true
+      : () => useArtifactStore.getState().navigationEpoch === navigationEpoch;
     const stopWatching = () => {
       stopWatchingAutomaticReplay.current = null;
       unwatchNavigation();
@@ -375,16 +393,19 @@ function LiveApp() {
       stopWatching();
       setPendingDeepLinkReplay(null);
     };
-    const unwatchNavigation = useArtifactStore.subscribe(() => {
-      if (ownsNavigation()) return;
-      releasePending();
-      setPendingArtifactDeepLink(null);
-    });
+    const unwatchNavigation = focusParams
+      ? () => {}
+      : useArtifactStore.subscribe(() => {
+          if (ownsNavigation()) return;
+          releasePending();
+          setPendingArtifactDeepLink(null);
+        });
 
     stopWatchingAutomaticReplay.current = stopWatching;
     // Drop the watcher before replay changes the artifact binding itself.
     void openSessionReplay(target, undefined, { ownsNavigation, onCommit: releasePending }).then((result) => {
       releasePending();
+      if (focusParams) return;
       if (result.status === "superseded" || result.status === "cancelled") {
         setPendingArtifactDeepLink(null);
       } else if (result.status === "failed" && pendingArtifactDeepLink !== null) {
@@ -392,10 +413,11 @@ function LiveApp() {
         else setPendingArtifactDeepLink(null);
       }
     });
-  }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink]);
+  }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink, focusParams]);
 
   const initialSessionFilterAppliedRef = useRef(false);
   useEffect(() => {
+    if (focusParams) return; // #838 — the focus view has no sidebar filter.
     if (pendingDeepLinkReplay || initialSessionFilterAppliedRef.current) return;
     const outcome = resolveInitialSessionFilter({
       requestedSessionId: initialDeepLink.sessionId,
@@ -411,9 +433,12 @@ function LiveApp() {
     if (outcome.action === "select") {
       useArtifactStore.getState().chooseAgentFilter(outcome.sessionId);
     }
-  }, [pendingDeepLinkReplay, initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
+  }, [focusParams, pendingDeepLinkReplay, initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
 
   useEffect(() => {
+    // #838 — FocusView resolves its own artifact (owner-checked) and renders
+    // its own not-found state; no sidebar select, no fallback toast.
+    if (focusParams) return;
     if (pendingDeepLinkReplay || !pendingArtifactDeepLink) return;
     const outcome = resolveArtifactDeepLink({
       requestedSessionId: initialDeepLink.sessionId,
@@ -447,6 +472,7 @@ function LiveApp() {
       body: outcome.body,
     });
   }, [
+    focusParams,
     pendingDeepLinkReplay,
     pendingArtifactDeepLink,
     initialDeepLink.sessionId,
@@ -459,6 +485,7 @@ function LiveApp() {
   ]);
 
   useEffect(() => {
+    if (focusParams) return; // #838 — no sidebar or pane stack to scroll.
     if (!deepLinkScrollTarget || typeof window === "undefined") return;
     const { artifactId: targetArtifactId, navigationEpoch: targetEpoch } = deepLinkScrollTarget;
     let innerRaf = 0;
@@ -485,10 +512,12 @@ function LiveApp() {
       window.cancelAnimationFrame(outerRaf);
       if (innerRaf) window.cancelAnimationFrame(innerRaf);
     };
-  }, [deepLinkScrollTarget]);
+  }, [deepLinkScrollTarget, focusParams]);
 
   const bankLandingDecidedRef = useRef(false);
   useEffect(() => {
+    // #838 — the focus view never lands on the bank (it renders no bank).
+    if (focusParams) return;
     if (bankLandingDecidedRef.current || !bank || !hydrated) return;
     bankLandingDecidedRef.current = true;
     const deepLinkedSession = initialDeepLink.sessionId;
@@ -498,7 +527,7 @@ function LiveApp() {
     ) {
       setBankOpen(true);
     }
-  }, [bank, hydrated, projectRoot, setBankOpen, initialDeepLink.sessionId, initialDeepLink.artifactId]);
+  }, [bank, hydrated, projectRoot, setBankOpen, focusParams, initialDeepLink.sessionId, initialDeepLink.artifactId]);
   const [showHelp, setShowHelp] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -700,6 +729,18 @@ function LiveApp() {
         target?.isContentEditable === true
       ) return;
 
+      // #838 — the focus view renders one item and none of the full
+      // companion's surfaces (queue, palette, settings, help, ask, replay
+      // scrubber), so only its own shortcuts apply: a/r on the visible item.
+      // Esc is left to the dialogs that are mounted (they handle their own).
+      // Navigation never moves the selection off the focused item.
+      // UX4's overlay guard applies here too: an open dialog owns the keys,
+      // never the review controls behind it.
+      if (focusParams) {
+        if (!overlayOpenRef.current) handleFocusViewKey(e, focusParams.artifactId);
+        return;
+      }
+
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
         // H1 — palette results select behind the open rail otherwise.
         setShowConversation(false);
@@ -819,7 +860,7 @@ function LiveApp() {
 
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, []);
+  }, [focusParams]);
 
   // O2: the PreflightBlockToast action dispatches this event to open the
   // Ledger drawer. Decoupled so the toast doesn't need a ref to App state.
@@ -877,6 +918,29 @@ function LiveApp() {
     window.addEventListener("dp:focus-artifact", focus);
     return () => window.removeEventListener("dp:focus-artifact", focus);
   }, []);
+
+  // #838 — `?view=focus`: one artifact, no sidebar. Every hook above still runs
+  // (connection, hydration, deep-link replay, sibling sync); only the shell is
+  // swapped. Toasts, dialogs and the offline banner stay reachable.
+  if (focusParams) {
+    return (
+      <FocusView
+        artifactId={focusParams.artifactId}
+        requestedSessionId={focusParams.sessionId}
+        hydrated={hydrated}
+        // The full app's own failure points: past the hydration grace with no
+        // connection (where it stops showing the skeleton), or connected with
+        // a first snapshot that never applied (#477).
+        connectionFailed={!hydrated && !connected && !hydrationGrace}
+        stalled={hydrationStalled && !hydrated}
+        banner={tabOffline ? <DisconnectBanner /> : null}
+      >
+        <ReloadConfirmDialog />
+        <ToastLayer />
+        <AllowOnceDialogHost />
+      </FocusView>
+    );
+  }
 
   return (
     <div className="h-screen bg-surface-primary text-text-primary flex flex-col">
