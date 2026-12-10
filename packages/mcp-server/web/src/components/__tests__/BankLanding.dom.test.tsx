@@ -14,7 +14,7 @@ import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
 import { openSessionReplay } from "../../lib/session-replay";
 import { beginSessionTransition } from "../../lib/session-transition";
-import { useReplayStore } from "../../stores/replay";
+import { replayRehydrateSettled, useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
 import type { Artifact } from "@deeppairing/shared";
 import type { BankProject, BankSession, ContextBank } from "../../lib/bank";
@@ -217,7 +217,8 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     let finishAnnotations!: (response: Response) => void;
     const pendingAnnotations = new Promise<Response>((resolve) => { finishAnnotations = resolve; });
     const annotationsRequest = vi.fn(() => pendingAnnotations);
-    stubDaemon(oneProject, [], (url) => {
+    const catalog: Array<{ sessionId: string }> = [];
+    stubDaemon(oneProject, catalog, (url) => {
       if (url.endsWith("/api/sessions/s_dead")) return historyRequest();
       if (url.endsWith("/api/sessions/s_dead/annotations")) return annotationsRequest();
       return undefined;
@@ -240,8 +241,10 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     await waitFor(() => expect(historyRequest).toHaveBeenCalledTimes(1));
 
     await act(async () => {
-      useConnectionStore.setState({ activeSessions: [{ sessionId: "s_live" }] } as never);
+      catalog.push({ sessionId: "s_live" });
+      expect(await useConnectionStore.getState().refreshSessions()).toBe(true);
     });
+    expect(useConnectionStore.getState().activeSessions).toEqual(catalog);
     expect(implicitBind).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -259,9 +262,12 @@ describe("?session= pointing at a session this daemon has not registered", () =>
       expect(useReplayStore.getState().cursor).toBe("2026-08-01T00:05:00.000Z");
     }
 
-    await act(async () => { useReplayStore.getState().exitReplay(); });
-    await waitFor(() => expect(implicitBind).toHaveBeenCalledWith("s_live"));
+    await act(async () => {
+      useReplayStore.getState().exitReplay();
+      await replayRehydrateSettled();
+    });
     expect(useReplayStore.getState().active).toBe(false);
+    expect(implicitBind).toHaveBeenCalledWith("s_live");
 
     await act(async () => {
       finishAnnotations(Response.json({ annotations: [] }));
