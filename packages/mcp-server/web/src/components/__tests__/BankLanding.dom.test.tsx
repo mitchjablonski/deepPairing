@@ -6,9 +6,10 @@
  * recurring death class — and its inverse (a triage index in front of someone
  * with one project and one thread) is the over-correction.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
+import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
 import { useContextBankStore } from "../../stores/contextBank";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
@@ -89,53 +90,66 @@ function stubDaemon(
   );
 }
 
-let restoreConnectionActions: (() => void) | undefined;
+function blockUnstubbedFetch(): void {
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    throw new Error("BankLanding requires a daemon fetch fixture");
+  }));
+}
 
 beforeEach(() => {
+  blockUnstubbedFetch();
+  useConnectionStore.getState().disconnect();
+  // These tests seed connection snapshots explicitly. No test should create
+  // a real WebSocket or schedule an adapter reconnect on the test server.
+  setAdapterFactoryForTests(() => ({
+    connect() {},
+    disconnect() {},
+    onMessage() {},
+    onConnect() {},
+    onDisconnect() {},
+    switchSession() {},
+  }));
   resetLedgerStoreForTests();
   vi.spyOn(console, "error");
-  vi.mocked(openSessionReplay).mockClear();
+  vi.mocked(openSessionReplay).mockReset().mockResolvedValue({ status: "opened" });
   useContextBankStore.getState().reset();
   useArtifactStore.getState().reset();
+  useArtifactStore.setState(useArtifactStore.getInitialState(), true);
   useToastStore.getState().dismissAll();
-  useReplayStore.setState({
-    active: false,
-    exiting: false,
-    sessionId: null,
-    events: [],
-    cursor: "",
-    playing: false,
-    annotations: [],
-    decisions: [],
-  } as never);
+  useReplayStore.setState(useReplayStore.getInitialState(), true);
   useConnectionStore.setState({
+    ...useConnectionStore.getInitialState(),
     connected: true,
     hydrated: true,
-    sessionId: null,
     projectRoot: CURRENT,
-    activeSessions: [],
-  } as never);
+  }, true);
   window.history.replaceState({}, "", "/");
 });
-afterEach(() => {
-  restoreConnectionActions?.();
-  restoreConnectionActions = undefined;
-  expect(console.error).not.toHaveBeenCalled();
-  vi.restoreAllMocks();
-  resetLedgerStoreForTests();
-  useToastStore.getState().dismissAll();
-  useReplayStore.setState({
-    active: false,
-    exiting: false,
-    sessionId: null,
-    events: [],
-    cursor: "",
-    playing: false,
-    annotations: [],
-    decisions: [],
-  } as never);
+
+afterEach(async () => {
+  try {
+    cleanup();
+    useConnectionStore.getState().disconnect();
+    useReplayStore.getState().exitReplay();
+    await replayRehydrateSettled();
+    beginSessionTransition(null);
+    useConnectionStore.setState(useConnectionStore.getInitialState(), true);
+    useReplayStore.setState(useReplayStore.getInitialState(), true);
+    resetLedgerStoreForTests();
+    useToastStore.getState().dismissAll();
+    expect(console.error).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    // Late callbacks between cases reach a closed fake, never the real daemon.
+    blockUnstubbedFetch();
+    window.history.replaceState({}, "", "/");
+  }
+});
+
+afterAll(() => {
+  useConnectionStore.getState().disconnect();
+  setAdapterFactoryForTests(null);
   vi.unstubAllGlobals();
-  window.history.replaceState({}, "", "/");
 });
 
 describe("bank landing heuristic", () => {
@@ -223,10 +237,8 @@ describe("?session= pointing at a session this daemon has not registered", () =>
       if (url.endsWith("/api/sessions/s_dead/annotations")) return annotationsRequest();
       return undefined;
     });
-    const { connect, switchSession, adapter } = useConnectionStore.getState();
     const connectFallback = vi.fn();
     const implicitBind = vi.fn();
-    restoreConnectionActions = () => useConnectionStore.setState({ connect, switchSession, adapter });
     useConnectionStore.setState({
       adapter: null,
       connect: connectFallback,
