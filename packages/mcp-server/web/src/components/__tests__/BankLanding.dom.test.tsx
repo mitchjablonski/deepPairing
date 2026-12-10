@@ -7,12 +7,12 @@
  * with one project and one thread) is the over-correction.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
 import { useContextBankStore } from "../../stores/contextBank";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
-import { enterSessionReplay, openSessionReplay } from "../../lib/session-replay";
+import { openSessionReplay } from "../../lib/session-replay";
 import { beginSessionTransition } from "../../lib/session-transition";
 import { useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
@@ -65,11 +65,17 @@ const twoProjects = bankOf([
   { projectRoot: "/p/beta", name: "beta", lastSeen: "2026-08-01T00:00:00.000Z", stale: false, sessions: [session({ sessionId: "s2", projectRoot: "/p/beta", projectName: "beta" })], openDecisionCount: 0, needsYouCount: 0, waitingOnAgentCount: 0 },
 ]);
 
-function stubDaemon(bank: ContextBank, activeSessions: Array<{ sessionId: string }> = []) {
+function stubDaemon(
+  bank: ContextBank,
+  activeSessions: Array<{ sessionId: string }> = [],
+  history?: (url: string) => Promise<Response> | Response | undefined,
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo) => {
       const url = String(input);
+      const historical = history?.(url);
+      if (historical) return historical;
       if (url.includes("/api/context-bank")) return new Response(JSON.stringify(bank), { status: 200 });
       if (url.includes("/api/projects")) return new Response(JSON.stringify({ projects: [] }), { status: 200 });
       if (url.includes("/api/ledger/digest")) return Response.json({
@@ -86,7 +92,6 @@ function stubDaemon(bank: ContextBank, activeSessions: Array<{ sessionId: string
 beforeEach(() => {
   resetLedgerStoreForTests();
   vi.spyOn(console, "error");
-  vi.mocked(enterSessionReplay).mockClear();
   vi.mocked(openSessionReplay).mockClear();
   useContextBankStore.getState().reset();
   useArtifactStore.getState().reset();
@@ -200,9 +205,34 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     // The bank's headline population is DEAD on-disk sessions, and the
     // cross-project "switch to act" affordance sends exactly this URL.
     window.history.replaceState({}, "", "/?session=s_dead");
-    stubDaemon(oneProject, [{ sessionId: "s_live" }]);
-    render(<App />);
-    await waitFor(() => expect(enterSessionReplay).toHaveBeenCalledWith("s_dead"));
+    const { openSessionReplay: realOpen } = await vi.importActual<typeof import("../../lib/session-replay")>("../../lib/session-replay");
+    vi.mocked(openSessionReplay).mockImplementationOnce(realOpen);
+    let finishHistory!: (response: Response) => void;
+    const pendingHistory = new Promise<Response>((resolve) => { finishHistory = resolve; });
+    const historyRequest = vi.fn(() => pendingHistory);
+    stubDaemon(oneProject, [], (url) =>
+      url.endsWith("/api/sessions/s_dead") ? historyRequest() : undefined,
+    );
+    useConnectionStore.setState({ hydrated: false } as never);
+    const implicitBind = vi.spyOn(useConnectionStore.getState(), "switchSession");
+    await act(async () => { render(<App />); });
+    expect(historyRequest).not.toHaveBeenCalled();
+
+    await act(async () => { useConnectionStore.setState({ hydrated: true } as never); });
+    await waitFor(() => expect(historyRequest).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      useConnectionStore.setState({ activeSessions: [{ sessionId: "s_live" }] } as never);
+    });
+    expect(implicitBind).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishHistory(Response.json({ sessionId: "s_dead", artifacts: [makeArtifact("art_dead", "s_dead")] }));
+      await expect(vi.mocked(openSessionReplay).mock.results[0]!.value).resolves.toEqual({ status: "opened" });
+    });
+    expect(implicitBind).not.toHaveBeenCalled();
+    expect(useReplayStore.getState()).toMatchObject({ active: true, sessionId: "s_dead" });
+    expect(useArtifactStore.getState().artifacts.map((a) => a.id)).toEqual(["art_dead"]);
   });
 
   it("leaves a LIVE deep-linked session on the normal binding path (no replay)", async () => {
@@ -210,14 +240,14 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     render(<App />);
     await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
-    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(openSessionReplay).not.toHaveBeenCalled();
   });
 
   it("does nothing extra when there is no deep link at all", async () => {
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     render(<App />);
     await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
-    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(openSessionReplay).not.toHaveBeenCalled();
   });
 });
 
@@ -256,7 +286,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale"));
+    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function) }));
     await waitFor(() =>
       expect(useToastStore.getState().toasts).toEqual(
         expect.arrayContaining([
@@ -286,7 +316,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale"));
+    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function) }));
     await waitFor(() =>
       expect(useToastStore.getState().toasts).toEqual(
         expect.arrayContaining([
@@ -370,7 +400,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale"));
+    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function) }));
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 
@@ -429,7 +459,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
         ]),
       ),
     );
-    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(openSessionReplay).not.toHaveBeenCalled();
     expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live");
   });
 
@@ -447,7 +477,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
-    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(openSessionReplay).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
@@ -495,7 +525,40 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
     await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
     expect(openSessionReplay).not.toHaveBeenCalled();
-    expect(enterSessionReplay).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+  });
+
+  it.each([200, 404])("keeps a newer same-session selection when automatic replay returns HTTP %i", async (status) => {
+    window.history.replaceState({}, "", "/?session=s_stale&artifact=art_history");
+    const { openSessionReplay: realOpen } = await vi.importActual<typeof import("../../lib/session-replay")>("../../lib/session-replay");
+    vi.mocked(openSessionReplay).mockImplementationOnce(realOpen);
+    let finishHistory!: (response: Response) => void;
+    const pendingHistory = new Promise<Response>((resolve) => { finishHistory = resolve; });
+    const historyRequest = vi.fn(() => pendingHistory);
+    stubDaemon(oneProject, [{ sessionId: "s_live" }], (url) =>
+      url.endsWith("/api/sessions/s_stale") ? historyRequest() : undefined,
+    );
+    useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+    useArtifactStore.setState({
+      artifacts: [makeArtifact("art_live_1", "s_live"), makeArtifact("art_live_2", "s_live")],
+      selectedArtifactId: "art_live_1",
+    });
+
+    render(<App />);
+    await waitFor(() => expect(historyRequest).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      useArtifactStore.getState().selectArtifact("art_live_2");
+      finishHistory(Response.json({
+        sessionId: "s_stale",
+        artifacts: [makeArtifact("art_history", "s_stale")],
+      }, { status }));
+      await expect(vi.mocked(openSessionReplay).mock.results[0]!.value).resolves.toEqual({ status: "cancelled" });
+    });
+
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live_2");
+    expect(useArtifactStore.getState().artifacts.map((a) => a.id)).toEqual(["art_live_1", "art_live_2"]);
+    expect(useReplayStore.getState()).toMatchObject({ active: false, cursor: "" });
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 

@@ -25,6 +25,8 @@ export type SessionReplayResult =
 export interface OpenSessionReplayOptions {
   /** Aborting before the replay is committed cancels the open (and its fetch). */
   signal?: AbortSignal;
+  /** Automatic replay can lose ownership to navigation within the live session. */
+  ownsNavigation?: () => boolean;
 }
 
 /**
@@ -92,20 +94,21 @@ function isReplaySessionState(value: unknown, sessionId: string): boolean {
  *
  * Never rejects: HTTP failures, network rejections and unusable payloads come
  * back as `failed`; losing to newer navigation is `superseded`; an aborted
- * `signal` before the replay commits is `cancelled`.
+ * `signal` or loss of automatic navigation ownership before the replay
+ * commits is `cancelled`.
  */
 export async function openSessionReplay(
   sessionId: string,
   focusArtifactId?: string,
   options: OpenSessionReplayOptions = {},
 ): Promise<SessionReplayResult> {
-  const { signal } = options;
-  if (signal?.aborted) return { status: "cancelled" };
+  const { signal, ownsNavigation } = options;
+  if (signal?.aborted || ownsNavigation?.() === false) return { status: "cancelled" };
   const transition = beginSessionTransition(sessionId);
   // Superseded wins over cancelled/failed: newer navigation owns the screen.
   const settle = (fallback: SessionReplayResult): SessionReplayResult => {
     if (!isCurrentSessionTransition(transition)) return { status: "superseded" };
-    if (signal?.aborted) return { status: "cancelled" };
+    if (signal?.aborted || ownsNavigation?.() === false) return { status: "cancelled" };
     return fallback;
   };
 

@@ -10,7 +10,7 @@ import { computeAttention, orderedPendingArtifacts } from "./lib/attention";
 import { attentionHolds } from "./lib/attentionCopy";
 import { selectDefaultSession } from "./lib/selectDefaultSession";
 import { vscodeWebviewDaemonHost } from "./lib/daemonOrigin";
-import { enterSessionReplay, openSessionReplay } from "./lib/session-replay";
+import { openSessionReplay } from "./lib/session-replay";
 import {
   captureSessionTransition,
   isCurrentSessionTransition,
@@ -190,6 +190,8 @@ function LiveApp() {
     () => initialDeepLink.sessionId !== null,
   );
 
+  const replayOn = useReplayStore((s) => s.active);
+
   // C2 review — auto-bind an unbound tab when there's EXACTLY ONE active
   // session: an unbound composer posts to the daemon's default store (map
   // insertion order — possibly a dead session) while claiming Sent ✓.
@@ -200,6 +202,7 @@ function LiveApp() {
     if (
       !deepLinkBootstrapPending &&
       !pendingDeepLinkReplay &&
+      !replayOn &&
       connected &&
       sessionId == null &&
       activeSessions.length === 1 &&
@@ -207,14 +210,13 @@ function LiveApp() {
     ) {
       switchSession(onlySession.sessionId);
     }
-  }, [deepLinkBootstrapPending, pendingDeepLinkReplay, connected, sessionId, activeSessions, switchSession]);
+  }, [deepLinkBootstrapPending, pendingDeepLinkReplay, replayOn, connected, sessionId, activeSessions, switchSession]);
   const hasArtifacts = useArtifactStore((s) => s.artifacts.length > 0);
   // #642 item 8 (Sol P2 x2) — does the queue have a row to skip to? Mirrors
   // ArtifactPanel's own visibility rule: superseded rows never show, and
   // replay hides rows created after the cursor (an all-future replay renders
   // the walkthrough, which has no Artifacts nav).
   const allArtifacts = useArtifactStore((s) => s.artifacts);
-  const replayOn = useReplayStore((s) => s.active);
   const replayAt = useReplayStore((s) => s.cursor);
   const queueHasRows = useMemo(() => allArtifacts.some((a) => a.status !== "superseded" &&
     !(replayOn && replayAt && a.createdAt > replayAt)), [allArtifacts, replayOn, replayAt]);
@@ -348,31 +350,30 @@ function LiveApp() {
   } | null>(null);
   const replaySessionId = useReplayStore((s) => s.sessionId);
 
+  const automaticReplayStarted = useRef(false);
   useEffect(() => {
-    if (!pendingDeepLinkReplay || !hydrated) return;
+    if (!pendingDeepLinkReplay || !hydrated || automaticReplayStarted.current) return;
     const { sessionId: target, transition } = pendingDeepLinkReplay;
-    setPendingDeepLinkReplay(null);
     if (!isCurrentSessionTransition(transition) || useReplayStore.getState().active) {
+      setPendingDeepLinkReplay(null);
       setPendingArtifactDeepLink(null);
       return;
     }
-    // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
-    // the normal landing already in place simply stands.
-    if (pendingArtifactDeepLink === null) {
-      void enterSessionReplay(target);
-      return;
-    }
-    openSessionReplay(target)
-      .then((result) => {
-        if (result.status === "superseded" || result.status === "cancelled") {
-          setPendingArtifactDeepLink(null);
-        } else if (result.status === "failed") {
-          setDeepLinkReplayFailed(true);
-        }
-      })
-      .catch(() => {
-        setDeepLinkReplayFailed(true);
-      });
+
+    automaticReplayStarted.current = true;
+    // Start ownership after the fallback snapshot is installed. Keep the replay
+    // pending so implicit single-session binding can't interrupt its request.
+    const { navigationEpoch } = useArtifactStore.getState();
+    const ownsNavigation = () => useArtifactStore.getState().navigationEpoch === navigationEpoch;
+    void openSessionReplay(target, undefined, { ownsNavigation }).then((result) => {
+      setPendingDeepLinkReplay(null);
+      if (result.status === "superseded" || result.status === "cancelled") {
+        setPendingArtifactDeepLink(null);
+      } else if (result.status === "failed" && pendingArtifactDeepLink !== null) {
+        if (ownsNavigation()) setDeepLinkReplayFailed(true);
+        else setPendingArtifactDeepLink(null);
+      }
+    });
   }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink]);
 
   const initialSessionFilterAppliedRef = useRef(false);
@@ -591,7 +592,7 @@ function LiveApp() {
              * is the whole failure the bank exists to prevent.
              *
              * So an unregistered id is handed to the SAME read-only replay route
-             * the in-project row click uses (enterSessionReplay) rather than
+             * the in-project row click uses rather than
              * dropped — deferred until after hydration, because the connected
              * payload resets and refills the artifact store and would otherwise
              * clobber the replay it raced.
