@@ -31084,14 +31084,25 @@ function renderPageRuleOutBlock(rows) {
   if (shown < rows.length) lines.push(`  \u2026 ${rows.length - shown} more (see the companion's Ledger)`);
   return lines.join("\n");
 }
+function formatFirstCallHeaderLine(port) {
+  const companionUrl = Number.isFinite(port) && port > 0 ? `http://localhost:${port}` : null;
+  return companionUrl ? `[First use this session] The companion UI is LIVE at ${companionUrl} \u2014 this is the daemon's REAL, server-provided port (not a guess). The human reviews artifacts, comments, and makes decisions there. When they ask for the URL, give them this exact one; NEVER guess a default \u2014 it is NOT Vite's 5173 or any other made-up port.` : `[First use this session] The companion UI daemon hasn't reported its port yet. Do NOT invent a URL (it is NOT 5173 or any default) \u2014 read the deeppairing://onboarding resource for the live URL once the daemon is up.`;
+}
+function refreshFirstCallHintPort(hint, builtPort, deliveryPort) {
+  if (!hint || builtPort === deliveryPort) return hint;
+  const oldPrefix = `
+${formatFirstCallHeaderLine(builtPort)}`;
+  const newPrefix = `
+${formatFirstCallHeaderLine(deliveryPort)}`;
+  return hint.startsWith(oldPrefix) ? `${newPrefix}${hint.slice(oldPrefix.length)}` : hint;
+}
 async function buildFirstCallHint(store, port, answeredCommentIds = [], env = {}) {
   const answeringCommentIds = new Set(answeredCommentIds.filter((id) => typeof id === "string" && id.length > 0));
   const obligationsParts = [];
   const policyParts = [];
   const contextualParts = [];
   const blockingParts = obligationsParts;
-  const companionUrl = Number.isFinite(port) && port > 0 ? `http://localhost:${port}` : null;
-  const headerLine = companionUrl ? `[First use this session] The companion UI is LIVE at ${companionUrl} \u2014 this is the daemon's REAL, server-provided port (not a guess). The human reviews artifacts, comments, and makes decisions there. When they ask for the URL, give them this exact one; NEVER guess a default \u2014 it is NOT Vite's 5173 or any other made-up port.` : `[First use this session] The companion UI daemon hasn't reported its port yet. Do NOT invent a URL (it is NOT 5173 or any default) \u2014 read the deeppairing://onboarding resource for the live URL once the daemon is up.`;
+  const headerLine = formatFirstCallHeaderLine(port);
   const memory = await store.getSessionMemory();
   const memoryParts = [];
   const ordinaryRejections = memory.rejectedApproaches.filter((a) => a.origin !== "page_rule_out");
@@ -38453,6 +38464,34 @@ Tell the human this before they send it.
   };
 }
 
+// src/companion-url.ts
+function buildCompanionUrl(port, sessionId) {
+  const url2 = new URL(`http://localhost:${port}/`);
+  if (sessionId) url2.searchParams.set("session", sessionId);
+  return url2.href;
+}
+function buildArtifactUrl(companionUrl, artifactId) {
+  const url2 = new URL(companionUrl);
+  url2.searchParams.set("artifact", artifactId);
+  return url2.href;
+}
+function withPresentUrls(result, port, sessionId, artifactId) {
+  if (result.isError || !Number.isFinite(port) || port <= 0 || !artifactId) {
+    return result;
+  }
+  const companionUrl = buildCompanionUrl(port, sessionId);
+  const artifactUrl = buildArtifactUrl(companionUrl, artifactId);
+  return {
+    ...result,
+    structuredContent: {
+      ...result.structuredContent ?? {},
+      artifactId,
+      companionUrl,
+      artifactUrl
+    }
+  };
+}
+
 // src/mcp/page-text.ts
 var DROP_ELEMENTS = ["script", "style", "template", "title"];
 var TEXT_ELEMENTS = ["textarea", "xmp"];
@@ -38704,8 +38743,15 @@ async function handlePresentFindings(ctx, args) {
   const pre = await preflightArtifact(ctx, "present_findings", "research", args?.title ?? "", validated.data);
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_findings", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const content = {
     summary: validated.data.summary,
     findings: validated.data.findings,
@@ -38751,23 +38797,28 @@ async function handlePresentFindings(ctx, args) {
     (a) => a.type === "changeset" && a.content?.reviewIntent === "external"
   );
   const outwardNote = externalReview ? ` These are findings on someone else's PR: once your pair approves them they MAY be posted to it on their word \u2014 and nothing posts without it. Anything drawn from their own ledger or private history goes in with audience: "internal" and never leaves the machine.` : "";
+  const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
   const elicitAction = await ctx.helpers.tryElicit(
     `Findings: "${artifact.title}"
 
 Accept to approve these findings.
-Decline to review in detail at http://localhost:${reviewPort}`
+Decline to review in detail at http://localhost:${elicitPort}`
   );
   const traceSummary = formatPreflightTraceSummary(pre.trace);
   if (elicitAction === "approve") {
     await ctx.store.updateArtifactStatus(id, "approved", "elicit_accept");
     await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
-    return {
-      content: [{ type: "text", text: `Findings recorded and approved (${id}).${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }]
-    };
+    const passiveFeedback2 = await ctx.helpers.getPassiveFeedback();
+    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls({
+      content: [{ type: "text", text: `Findings recorded and approved (${id}).${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback2}` }]
+    }, reviewPort2, ctx.store.getSessionId?.(), id);
   }
-  return {
-    content: [{ type: "text", text: `Findings recorded (${id}). Human can review at localhost:${reviewPort}. Call check_feedback for their response.${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }]
-  };
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Findings recorded (${id}). Human can review at localhost:${reviewPort}. Call check_feedback for their response.${outwardNote}${traceSummary}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }]
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/mcp/brief-ref.ts
@@ -39055,7 +39106,15 @@ async function handlePresentOptions(ctx, args, standalone) {
   if (!validated.ok) return validated.error;
   const op = await beginStanceOperation(ctx, "present_options", args);
   if (op.refusal) return op.refusal;
-  if (op.replay) return withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, String(op.replay.artifactId), args));
+  if (op.replay) {
+    const replayId = String(op.replay.artifactId);
+    return withPresentUrls(
+      withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, replayId, args)),
+      ctx.store.getLivePort?.() ?? ctx.port,
+      ctx.store.getSessionId?.(),
+      replayId
+    );
+  }
   const { context, options: validatedOptions, stakes } = validated.data;
   const title = validated.data.title;
   const artifactTitle = title ?? context;
@@ -39096,19 +39155,28 @@ async function handlePresentOptions(ctx, args, standalone) {
     notifyResourcesListChanged(ctx.server);
     if (admitted && ctx.server) await maybeEmitTaskHandle(ctx.server, admitted, ctx.store);
     const briefLine = outcome.admitted.status === "admitted" && !outcome.rebound ? formatBriefNotes(brief2) : savedBriefAdvisory(admitted, args, arts);
-    return admittedResult(outcome.admitted, ` They can select at localhost:${ctx.store.getLivePort?.() ?? ctx.port}.${briefLine}`);
+    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+    const admittedId = String(outcome.admitted.artifactId);
+    return withPresentUrls(
+      admittedResult(outcome.admitted, ` They can select at localhost:${reviewPort2}.${briefLine}`),
+      reviewPort2,
+      ctx.store.getSessionId?.(),
+      admittedId
+    );
   }
   const dedup = await ctx.helpers.beginPresentIdempotency("present_options", hashPresentArgs(args));
   if (dedup.duplicate) {
     const dupArt = (await ctx.store.getArtifacts()).find((a) => a.id === dedup.duplicate.artifactId);
     const dupDecisionId = dupArt?.content?.decisionId;
-    return withSuffix(buildDedupResponse(
+    const advisory = await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args);
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = buildDedupResponse(
       dedup.duplicate,
-      ctx.store.getLivePort?.() ?? ctx.port,
+      dupPort,
       typeof dupDecisionId === "string" ? { decisionId: dupDecisionId } : void 0
-    ), await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args));
+    );
+    return withPresentUrls(withSuffix(response, advisory), dupPort, ctx.store.getSessionId?.(), dedup.duplicate.artifactId);
   }
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   const brief = await normalizeBrief(ctx, args);
   const id = standalone?.artifactId ?? `art_${nanoid3(10)}`;
   const decisionId = standalone?.decisionId ?? `dec_${nanoid3(10)}`;
@@ -39172,10 +39240,12 @@ async function handlePresentOptions(ctx, args, standalone) {
     options: proposedOptions,
     stakes
   });
-  return {
-    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
     structuredContent: { artifactId: id, decisionId }
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/mcp/tools/decision-feedback.ts
@@ -43177,8 +43247,15 @@ async function handlePresentSpec(ctx, args) {
   const pre = await preflightArtifact(ctx, "present_spec", "spec", title, validated.data);
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_spec", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const id = `art_${nanoid3(10)}`;
   const content = {
     objective,
@@ -43222,11 +43299,12 @@ async function handlePresentSpec(ctx, args) {
   notifyResourcesListChanged(ctx.server);
   await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
   await ctx.helpers.autoNameSession(artifact.title);
+  const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
   const elicitAction = await ctx.helpers.tryElicit(
     `Spec: "${artifact.title}"
 
 Accept to approve these requirements as-is.
-Decline to review requirements and acceptance criteria in the companion UI at http://localhost:${reviewPort}`
+Decline to review requirements and acceptance criteria in the companion UI at http://localhost:${elicitPort}`
   );
   const traceSummary = formatPreflightTraceSummary(pre.trace);
   const nudge = await revisionNudge(ctx.store, "spec", title, id);
@@ -43234,13 +43312,17 @@ Decline to review requirements and acceptance criteria in the companion UI at ht
   if (elicitAction === "approve") {
     await ctx.store.updateArtifactStatus(id, "approved", "elicit_accept");
     await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
-    return {
-      content: [{ type: "text", text: `Spec "${artifact.title}" recorded and approved (${id}). Proceed with present_plan.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }]
-    };
+    const passiveFeedback2 = await ctx.helpers.getPassiveFeedback();
+    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls({
+      content: [{ type: "text", text: `Spec "${artifact.title}" recorded and approved (${id}). Proceed with present_plan.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback2}` }]
+    }, reviewPort2, ctx.store.getSessionId?.(), id);
   }
-  return {
-    content: [{ type: "text", text: `Spec "${artifact.title}" presented for review (${id}). The human can challenge each requirement and acceptance criterion at localhost:${reviewPort}. Call check_feedback for their response.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }]
-  };
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Spec "${artifact.title}" presented for review (${id}). The human can challenge each requirement and acceptance criterion at localhost:${reviewPort}. Call check_feedback for their response.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }]
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/skeleton-coexistence.ts
@@ -43356,11 +43438,16 @@ async function handlePresentPlan(ctx, args) {
   const coexistenceNote = skeletonCoexistenceNote();
   const dedup = await ctx.helpers.beginPresentIdempotency("present_plan", hashPresentArgs(args));
   if (dedup.duplicate) {
-    const response = buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
     if (coexistenceNote) response.content.push({ type: "text", text: coexistenceNote });
     return response;
   }
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   const id = `art_${nanoid3(10)}`;
   const agentContent = { steps: planSteps, estimatedChanges, ...visuals ? { visuals } : {} };
   const skeleton = attachSkeletonSnapshot(agentContent);
@@ -43398,13 +43485,14 @@ async function handlePresentPlan(ctx, args) {
   notifyResourcesListChanged(ctx.server);
   await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
   ctx.broadcast({ type: "plan_review_request", artifactId: id, title });
+  const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
   const elicitAction = await ctx.helpers.tryElicit(
     `Plan: "${args?.title}" (${args?.steps?.length ?? 0} steps)
 
 ` + (coexistenceNote ? `${coexistenceNote.trim()}
 
 ` : "") + `Accept to approve this plan.
-Decline to review steps in detail at http://localhost:${reviewPort}`
+Decline to review steps in detail at http://localhost:${elicitPort}`
   );
   const traceSummary = formatPreflightTraceSummary(pre.trace);
   const nudge = await revisionNudge(ctx.store, "plan", title, id);
@@ -43413,13 +43501,17 @@ Decline to review steps in detail at http://localhost:${reviewPort}`
     await ctx.store.updateArtifactStatus(id, "approved", "elicit_accept");
     await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
     await ctx.store.resolvePlanReview(id, "approved");
-    return {
-      content: [{ type: "text", text: `Plan "${args?.title}" approved (${id}). Proceed with implementation.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${await ctx.helpers.getPassiveFeedback()}` }]
-    };
+    const passiveFeedback2 = await ctx.helpers.getPassiveFeedback();
+    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls({
+      content: [{ type: "text", text: `Plan "${args?.title}" approved (${id}). Proceed with implementation.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${passiveFeedback2}` }]
+    }, reviewPort2, ctx.store.getSessionId?.(), id);
   }
-  return {
-    content: [{ type: "text", text: `Plan "${args?.title}" presented for review (${id}). Human can approve/revise/reject at localhost:${reviewPort}. Call check_feedback for their verdict.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${await ctx.helpers.getPassiveFeedback()}` }]
-  };
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Plan "${args?.title}" presented for review (${id}). Human can approve/revise/reject at localhost:${reviewPort}. Call check_feedback for their verdict.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${passiveFeedback}` }]
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/mcp/tools/present-code-change.ts
@@ -43429,7 +43521,14 @@ async function handlePresentCodeChange(ctx, args) {
   const { filePath, changeType, before, after, reasoning, confidence, concept } = validated.data;
   const op = await beginStanceOperation(ctx, "present_code_change", args);
   if (op.refusal) return op.refusal;
-  if (op.replay) return admittedResult(op.replay);
+  if (op.replay) {
+    return withPresentUrls(
+      admittedResult(op.replay),
+      ctx.store.getLivePort?.() ?? ctx.port,
+      ctx.store.getSessionId?.(),
+      String(op.replay.artifactId)
+    );
+  }
   const resolution = await resolveCodeChange(ctx.store, { filePath, before, changeType });
   const effectiveBefore = resolution.before;
   const effectiveChangeType = resolution.changeType;
@@ -43458,11 +43557,24 @@ async function handlePresentCodeChange(ctx, args) {
     notifyResourcesListChanged(ctx.server);
     if (admittedArtifact) await maybeEmitTaskHandle(ctx.server, admittedArtifact, ctx.store);
     const notes = codeChangeNotes(all, admittedId, filePath);
-    return admittedResult(outcome.admitted, ` Human can review at localhost:${ctx.store.getLivePort?.() ?? ctx.port}.${notes.closeNote}${notes.changesetNudge}`);
+    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      admittedResult(outcome.admitted, ` Human can review at localhost:${reviewPort2}.${notes.closeNote}${notes.changesetNudge}`),
+      reviewPort2,
+      ctx.store.getSessionId?.(),
+      admittedId
+    );
   }
   const dedup = await ctx.helpers.beginPresentIdempotency("present_code_change", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const content = { filePath, changeType: effectiveChangeType, before: effectiveBefore, after, reasoning, confidence, concept };
   const id = `art_${nanoid3(10)}`;
   let artifact;
@@ -43502,23 +43614,28 @@ async function handlePresentCodeChange(ctx, args) {
   const isSmallEdit = changedLines2 <= 20;
   const isConfident = (confidence ?? "").toLowerCase() !== "low";
   if (isSmallEdit && isConfident) {
+    const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
     const elicitAction = await ctx.helpers.tryElicit(
       `Apply ${changeType} to ${filePath}?
 
 Accept to approve this change.
-Decline to review the diff at http://localhost:${reviewPort}`
+Decline to review the diff at http://localhost:${elicitPort}`
     );
     if (elicitAction === "approve") {
       await ctx.store.updateArtifactStatus(id, "approved");
       await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
-      return {
-        content: [{ type: "text", text: `Code change approved (${id}): ${effectiveChangeType} ${filePath}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }]
-      };
+      const passiveFeedback2 = await ctx.helpers.getPassiveFeedback();
+      const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+      return withPresentUrls({
+        content: [{ type: "text", text: `Code change approved (${id}): ${effectiveChangeType} ${filePath}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback2}` }]
+      }, reviewPort2, ctx.store.getSessionId?.(), id);
     }
   }
-  return {
-    content: [{ type: "text", text: `Code change presented for review (${id}): ${effectiveChangeType} ${filePath}. Human can review at localhost:${reviewPort}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }]
-  };
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Code change presented for review (${id}): ${effectiveChangeType} ${filePath}. Human can review at localhost:${reviewPort}.${closeNote}${changesetNudge}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }]
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 function codeChangeNotes(allArtifacts, id, filePath) {
   const CODE_CLOSED = ["superseded", "retracted", "obsolete"];
@@ -43540,8 +43657,15 @@ async function handlePresentChangeset(ctx, args) {
   const pre = await preflightArtifact(ctx, "present_changeset", "changeset", title, validated.data);
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_changeset", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const id = `art_${nanoid3(10)}`;
   const content = {
     ...summary ? { summary } : {},
@@ -43599,12 +43723,14 @@ Raise it WITH THEM, not on the PR: one present_findings entry with audience: "in
   const reviewedCommit = source?.headSha ? ` at immutable commit ${source.headSha.slice(0, 12)}` : ` with NO immutable head SHA recorded (legacy-readable, but APPROVE will be refused until the current headRefOid is presented and reviewed)`;
   const closing = isExternal2 ? `This is an EXTERNAL review \u2014 ${prLabel2}${source?.author ? ` by ${source.author}` : ""}${reviewedCommit} is someone else's code. Their per-file verdicts are their REVIEW OPINION and stay LOCAL: nothing is posted and nothing lands until they say to post it. Do NOT apply, revise, or "fix" these files. Keep polling check_feedback and answer what they ask \u2014 trace callers, read the surrounding code, run a safe test \u2014 and when they say to post it, call post_pr_review (REQUEST_CHANGES only if a surviving finding is high/critical \u2014 the tool CHECKS this now and refuses otherwise \u2014 else COMMENT). No present_debrief is owed for a review of code you did not write.` : `When the feature wraps, end with present_debrief.`;
   const skeletonFinalize = isExternal2 ? "" : finalizeCheckNote(await ctx.store.getArtifacts());
-  return {
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
     content: [{
       type: "text",
-      text: `Changeset "${artifact.title}" presented for review (${id}) \u2014 ${fileCount} file${fileCount === 1 ? "" : "s"}. The human reviews each file (and can comment across files) at localhost:${reviewPort}. Call check_feedback for their per-file review state, comments, and verdict. ${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}`
+      text: `Changeset "${artifact.title}" presented for review (${id}) \u2014 ${fileCount} file${fileCount === 1 ? "" : "s"}. The human reviews each file (and can comment across files) at localhost:${reviewPort}. Call check_feedback for their per-file review state, comments, and verdict. ${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}`
     }]
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/mcp/tools/present-debrief.ts
@@ -43615,8 +43741,15 @@ async function handlePresentDebrief(ctx, args) {
   const pre = await preflightArtifact(ctx, "present_debrief", "debrief", title, validated.data);
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_debrief", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const id = `art_${nanoid3(10)}`;
   let sessionArtifacts = null;
   let brief = { notes: [] };
@@ -43703,12 +43836,14 @@ Do not leave that unsaid. Name the stance in the debrief itself \u2014 revise_ar
   const claimNotesText = claimNotes.length > 0 ? `
 
 ${claimNotes.join("\n")}` : "";
-  return {
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
     content: [{
       type: "text",
-      text: `Debrief "${artifact.title}" presented for review (${id}) \u2014 ${sectionCount} section${sectionCount === 1 ? "" : "s"}${eyesCount > 0 ? `, ${eyesCount} item${eyesCount === 1 ? "" : "s"} flagged for your eyes` : ""}. This is the primary comprehension surface: the human reads the walk-through and can ask ANYTHING in the thread at localhost:${reviewPort}. Call check_feedback for their questions, comments, and verdict.${claimNotesText}${danglingNote}${skeletonFinalize}${servedNote}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}`
+      text: `Debrief "${artifact.title}" presented for review (${id}) \u2014 ${sectionCount} section${sectionCount === 1 ? "" : "s"}${eyesCount > 0 ? `, ${eyesCount} item${eyesCount === 1 ? "" : "s"} flagged for your eyes` : ""}. This is the primary comprehension surface: the human reads the walk-through and can ask ANYTHING in the thread at localhost:${reviewPort}. Call check_feedback for their questions, comments, and verdict.${claimNotesText}${danglingNote}${skeletonFinalize}${servedNote}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}`
     }]
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/mcp/tools/present-explainer.ts
@@ -43719,8 +43854,15 @@ async function handlePresentExplainer(ctx, args) {
   const pre = await preflightArtifact(ctx, "present_explainer", "explainer", title, validated.data);
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_explainer", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const id = `art_${nanoid3(10)}`;
   const content = {
     title,
@@ -43770,12 +43912,14 @@ async function handlePresentExplainer(ctx, args) {
   const nudge = await revisionNudge(ctx.store, "explainer", title, id);
   const sectionCount = sections?.length ?? 0;
   const ctaNudge = (suggestedQuestions?.length ?? 0) === 0 ? ` \u26A0 No suggestedQuestions \u2014 if you initiated this explainer yourself (not on an explicit "explain X" ask), add 2\u20133 so it has a call to action; a no-CTA agent-pushed explainer is the reasoning-card 1%-engagement trap.` : "";
-  return {
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
     content: [{
       type: "text",
-      text: `Explainer "${artifact.title}" presented for review (${id}) \u2014 a read-only walk-through of ${sectionCount} section${sectionCount === 1 ? "" : "s"}. The human reads it in order and can ask ANYTHING in the thread at localhost:${reviewPort}. Call check_feedback for their questions and comments.${servedNote}${ctaNudge}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}`
+      text: `Explainer "${artifact.title}" presented for review (${id}) \u2014 a read-only walk-through of ${sectionCount} section${sectionCount === 1 ? "" : "s"}. The human reads it in order and can ask ANYTHING in the thread at localhost:${reviewPort}. Call check_feedback for their questions and comments.${servedNote}${ctaNudge}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}`
     }]
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/mcp/tools/present-page.ts
@@ -44149,8 +44293,15 @@ async function presentPage(ctx, args, opts = {}) {
   const pre = await preflightArtifact(ctx, "present_page", "page", title, content, opts.standalone ? { standalone: true } : {});
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_page", hashPresentArgs({ ...args ?? {}, html }));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const id = opts.standalone?.artifactId ?? `art_${nanoid3(10)}`;
   let artifact;
   try {
@@ -44194,13 +44345,15 @@ async function presentPage(ctx, args, opts = {}) {
   const warnings = safeLintPage(html);
   const from = sourcePath ? ` from ${sourcePath}` : "";
   const watchNote = sourcePath ? ` While it is under review, saving ${sourcePath} records a new version automatically (after ~2s of quiet, at most one per 10s); check_feedback tells you when, and which page comments lost their spot.` : "";
-  return {
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
     content: [{
       type: "text",
-      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${await ctx.helpers.getPassiveFeedback()}`
+      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`
     }],
     ...warnings.length > 0 ? { structuredContent: { warnings } } : {}
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 function handlePresentPage(ctx, args) {
   return presentPage(ctx, args);
@@ -45163,7 +45316,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const uri = request.params.uri;
     if (uri === "deeppairing://onboarding") {
-      const text = await buildFirstCallHint(store, port, [], hintEnv);
+      const text = await buildFirstCallHint(store, store.getLivePort?.() ?? port, [], hintEnv);
       return {
         contents: [{ uri, mimeType: "text/plain", text: text || "(no onboarding context available yet)" }]
       };
@@ -45315,9 +45468,11 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
     const { name, arguments: rawArgs } = request.params;
     const args = rawArgs ?? {};
     let firstCallHint = "";
+    let firstCallHintPort = port;
     if (firstToolCall && carriesFirstCallHint(name)) {
       const answeringCommentIds = name === "answer_question" && typeof args?.commentId === "string" && args.commentId.trim() ? [args.commentId.trim()] : [];
-      firstCallHint = await buildFirstCallHint(store, port, answeringCommentIds, hintEnv);
+      firstCallHintPort = store.getLivePort?.() ?? port;
+      firstCallHint = await buildFirstCallHint(store, firstCallHintPort, answeringCommentIds, hintEnv);
     }
     const tryElicit2 = (message) => tryElicit(server, message);
     const preflightRejectedApproaches2 = (toolName, proposalStrings, proposalPaths = [], proposalConcepts = [], opts = {}) => preflightRejectedApproaches(store, broadcast, toolName, proposalStrings, proposalPaths, proposalConcepts, opts);
@@ -45424,7 +45579,12 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
     }
     if (firstCallHint && carriesFirstCallHint(name) && result?.content && Array.isArray(result.content)) {
       if (!result.isError) {
-        result.content.push({ type: "text", text: firstCallHint });
+        const deliveryHint = refreshFirstCallHintPort(
+          firstCallHint,
+          firstCallHintPort,
+          store.getLivePort?.() ?? port
+        );
+        result.content.push({ type: "text", text: deliveryHint });
         firstToolCall = false;
       } else if (result?._meta?.code === "INPUT_VALIDATION_FAILED") {
         result.content.push({
