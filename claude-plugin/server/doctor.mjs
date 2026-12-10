@@ -7,7 +7,7 @@ var __export = (target, all) => {
 };
 
 // src/cli/doctor.ts
-import fs14 from "node:fs";
+import fs15 from "node:fs";
 import path13 from "node:path";
 import readline from "node:readline";
 
@@ -258,7 +258,7 @@ function readTokenSidecar(projectRoot) {
 }
 
 // src/version.ts
-var SERVER_VERSION = "0.1.83";
+var SERVER_VERSION = "0.1.84";
 function parseSemver(v) {
   const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v);
   if (!m) return null;
@@ -313,6 +313,16 @@ function formatCliInvocation(args) {
   }
   if (args.cliPath) return `node "${args.cliPath}"${suffix}`;
   return `node packages/mcp-server/dist/cli/init.js${suffix}`;
+}
+function installedMcpServerConfig() {
+  return { command: "npx", args: ["-y", "-p", PACKAGE_NAME, "deeppairing-server"] };
+}
+function migrateLegacyMcpServerConfig(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entry2 = value;
+  const { command, args } = entry2;
+  if (command !== "npx" || !Array.isArray(args) || args.length !== 2 || args[0] !== "-y" || args[1] !== PACKAGE_NAME) return null;
+  return { ...entry2, ...installedMcpServerConfig() };
 }
 
 // ../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
@@ -16841,6 +16851,10 @@ function daemonAuthHeaders(projectRoot) {
   if (info?.authToken) headers.Authorization = `Bearer ${info.authToken}`;
   return headers;
 }
+var MAX_PEER_COUNT = 1e6;
+function parsePeerCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
+}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
   try {
     const controller = new AbortController();
@@ -16850,12 +16864,17 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
-    return {
+    const identity = {
       pid: data.pid,
       projectRoot: data.projectRoot,
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    const pendingCount = parsePeerCount(data.pendingCount);
+    if (pendingCount !== void 0) identity.pendingCount = pendingCount;
+    const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
+    if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    return identity;
   } catch {
     return null;
   }
@@ -17864,8 +17883,55 @@ function buildLedgerHealthReport(store, opts = {}) {
   };
 }
 
-// src/cli/clock-check.ts
+// src/cli/mcp-launcher-config.ts
 import fs10 from "node:fs";
+function writeMcpConfigAtomic(file2, content) {
+  const target = fs10.realpathSync(file2);
+  writeStringAtomic(target, content, { mode: fs10.statSync(target).mode & 511 });
+}
+var executable = (command) => command.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
+var npxName = /^npx(?:\.cmd|\.exe)?$/;
+var legacyName = /^mcp-server(?:\.cmd|\.exe)?$/;
+function classifyMcpLauncher(value) {
+  if (migrateLegacyMcpServerConfig(value)) return "exact";
+  if (!value || typeof value !== "object" || !("command" in value) || typeof value.command !== "string") return null;
+  const { command } = value;
+  const args = "args" in value && Array.isArray(value.args) ? value.args.filter((arg) => typeof arg === "string") : [];
+  if (legacyName.test(executable(command))) return "legacy";
+  const words = [command, ...args].join(" ").split(/\s+/).map((word) => word.replace(/^["']|["']$/g, ""));
+  const shell = /^cmd(?:\.exe)?$/i.test(executable(command)) || /^cmd(?:\.exe)?$/i.test(executable(words[0] ?? ""));
+  const wrapped = shell && words.some((word) => word.toLowerCase() === "/c");
+  if (wrapped && words.some((word) => legacyName.test(executable(word)))) return "legacy";
+  const usesNpx = npxName.test(executable(command)) || wrapped && words.some((word) => npxName.test(executable(word)));
+  if (usesNpx && !words.includes("deeppairing-server") && !words.includes("deeppairing") && words.some((word) => word === PACKAGE_NAME || word === PACKAGE_NAME + "@latest")) return "legacy";
+  return null;
+}
+function readMcpConfig(file2) {
+  return JSON.parse(fs10.readFileSync(file2, "utf8"));
+}
+function inspectMcpLauncher(file2) {
+  try {
+    return classifyMcpLauncher(readMcpConfig(file2)?.mcpServers?.deeppairing);
+  } catch {
+    return null;
+  }
+}
+function repairMcpLauncher(file2) {
+  try {
+    const config2 = readMcpConfig(file2);
+    const servers = config2?.mcpServers;
+    const migrated = migrateLegacyMcpServerConfig(servers?.deeppairing);
+    if (!servers || !migrated) return { ok: true, message: "The exact legacy launcher is no longer present." };
+    servers.deeppairing = migrated;
+    writeMcpConfigAtomic(file2, JSON.stringify(config2, null, 2) + "\n");
+    return { ok: true, message: "Updated the launcher." };
+  } catch (error51) {
+    return { ok: false, message: errorMessage(error51) };
+  }
+}
+
+// src/cli/clock-check.ts
+import fs11 from "node:fs";
 var realSources = {
   now: () => Date.now(),
   mono: () => performance.now(),
@@ -17873,7 +17939,7 @@ var realSources = {
 };
 function defaultReadProcVersion() {
   try {
-    return fs10.readFileSync("/proc/version", "utf-8");
+    return fs11.readFileSync("/proc/version", "utf-8");
   } catch {
     return null;
   }
@@ -17918,7 +17984,7 @@ async function checkClock(opts = {}) {
 }
 
 // src/worktree-hooks.ts
-import fs12 from "node:fs";
+import fs13 from "node:fs";
 import path10 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
@@ -17990,7 +18056,7 @@ exit 0
 `;
 
 // src/cli/setup-tasks.ts
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import { randomUUID } from "node:crypto";
 import os4 from "node:os";
 import path9 from "node:path";
@@ -18007,20 +18073,20 @@ function writeHookSettings(settingsPath, settings, opts) {
     try {
       let original;
       try {
-        original = fs11.readFileSync(settingsPath);
+        original = fs12.readFileSync(settingsPath);
       } catch (err) {
         if (err.code !== "ENOENT") throw err;
       }
       if (original?.equals(Buffer.from(next))) return;
       if (original) {
         const backupPath = `${settingsPath}.deeppairing-backup-${randomUUID()}`;
-        const mode = fs11.statSync(settingsPath).mode & 384;
-        const fd = fs11.openSync(backupPath, "wx", mode);
+        const mode = fs12.statSync(settingsPath).mode & 384;
+        const fd = fs12.openSync(backupPath, "wx", mode);
         try {
-          fs11.writeFileSync(fd, original);
-          fs11.fsyncSync(fd);
+          fs12.writeFileSync(fd, original);
+          fs12.fsyncSync(fd);
         } finally {
-          fs11.closeSync(fd);
+          fs12.closeSync(fd);
         }
         console.error(`[deepPairing] Settings backup: ${backupPath}`);
       }
@@ -18028,7 +18094,7 @@ function writeHookSettings(settingsPath, settings, opts) {
       throw new Error(`Settings backup failed; original settings were not overwritten: ${errorMessage(err)}`);
     }
   }
-  fs11.writeFileSync(settingsPath, next);
+  fs12.writeFileSync(settingsPath, next);
 }
 function scopeFiles(projectRoot) {
   return [
@@ -18039,8 +18105,8 @@ function scopeFiles(projectRoot) {
 }
 function readJsonOrNull(filePath) {
   try {
-    if (!fs11.existsSync(filePath)) return null;
-    return JSON.parse(fs11.readFileSync(filePath, "utf-8"));
+    if (!fs12.existsSync(filePath)) return null;
+    return JSON.parse(fs12.readFileSync(filePath, "utf-8"));
   } catch {
     return null;
   }
@@ -18131,15 +18197,15 @@ function diagnoseLocalHooks(projectRoot, pluginManaged) {
 function ensureGitignoreEntry(projectRoot) {
   const gitignorePath = path9.join(projectRoot, ".gitignore");
   try {
-    if (!fs11.existsSync(gitignorePath)) {
+    if (!fs12.existsSync(gitignorePath)) {
       return { ok: true, changed: false, message: "No .gitignore present (skipped)" };
     }
-    const content = fs11.readFileSync(gitignorePath, "utf-8");
+    const content = fs12.readFileSync(gitignorePath, "utf-8");
     if (content.includes(".deeppairing/") || content.includes(".deeppairing")) {
       return { ok: true, changed: false, message: ".gitignore already lists .deeppairing/" };
     }
     const sep = content.endsWith("\n") ? "" : "\n";
-    fs11.appendFileSync(gitignorePath, `${sep}.deeppairing/
+    fs12.appendFileSync(gitignorePath, `${sep}.deeppairing/
 `);
     return { ok: true, changed: true, message: "Added .deeppairing/ to .gitignore" };
   } catch (err) {
@@ -18153,13 +18219,13 @@ function ensureStopHook(projectRoot, opts = {}) {
   const settingsPath = path9.join(claudeDir, "settings.local.json");
   const scriptPath = path9.join(projectRoot, STOP_SCRIPT_REL_PATH);
   try {
-    fs11.mkdirSync(path9.dirname(scriptPath), { recursive: true });
-    fs11.writeFileSync(scriptPath, STOP_HOOK_SCRIPT);
-    fs11.chmodSync(scriptPath, 493);
+    fs12.mkdirSync(path9.dirname(scriptPath), { recursive: true });
+    fs12.writeFileSync(scriptPath, STOP_HOOK_SCRIPT);
+    fs12.chmodSync(scriptPath, 493);
     let settings = {};
-    if (fs11.existsSync(settingsPath)) {
+    if (fs12.existsSync(settingsPath)) {
       try {
-        settings = JSON.parse(fs11.readFileSync(settingsPath, "utf-8"));
+        settings = JSON.parse(fs12.readFileSync(settingsPath, "utf-8"));
       } catch {
         return { ok: false, message: ".claude/settings.local.json is malformed; refusing to overwrite" };
       }
@@ -18186,7 +18252,7 @@ function ensureStopHook(projectRoot, opts = {}) {
       matcher: "",
       hooks: [{ type: "command", command: STOP_HOOK_COMMAND }]
     });
-    fs11.mkdirSync(claudeDir, { recursive: true });
+    fs12.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     let msg = hadLegacy ? "Added Stop hook (replaced legacy flat-shape entry that triggered /doctor warnings)" : beforeDpCount > 1 ? `Added Stop hook (replaced ${beforeDpCount} stale deepPairing entries)` : beforeDpCount === 1 ? "Replaced stale Stop hook entry with the current canonical version" : "Added Stop hook to .claude/settings.local.json";
     const otherScopes = detectCrossScopeDpEntries(projectRoot, "Stop", HOOK_MARKERS.Stop).filter((s) => s.scope !== "project-local" && s.count > 0);
@@ -18206,13 +18272,13 @@ function ensureCheckpointHook(projectRoot, opts = {}) {
   const settingsPath = path9.join(claudeDir, "settings.local.json");
   const scriptPath = path9.join(projectRoot, CHECKPOINT_SCRIPT_REL_PATH);
   try {
-    fs11.mkdirSync(path9.dirname(scriptPath), { recursive: true });
-    fs11.writeFileSync(scriptPath, CHECKPOINT_HOOK_SCRIPT);
-    fs11.chmodSync(scriptPath, 493);
+    fs12.mkdirSync(path9.dirname(scriptPath), { recursive: true });
+    fs12.writeFileSync(scriptPath, CHECKPOINT_HOOK_SCRIPT);
+    fs12.chmodSync(scriptPath, 493);
     let settings = {};
-    if (fs11.existsSync(settingsPath)) {
+    if (fs12.existsSync(settingsPath)) {
       try {
-        settings = JSON.parse(fs11.readFileSync(settingsPath, "utf-8"));
+        settings = JSON.parse(fs12.readFileSync(settingsPath, "utf-8"));
       } catch {
         return { ok: false, message: ".claude/settings.local.json is malformed; refusing to overwrite" };
       }
@@ -18238,7 +18304,7 @@ function ensureCheckpointHook(projectRoot, opts = {}) {
       matcher: "Write|Edit|MultiEdit",
       hooks: [{ type: "command", command: CANONICAL_CMD }]
     });
-    fs11.mkdirSync(claudeDir, { recursive: true });
+    fs12.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     let msg = beforeDpCount > 1 ? `Added PostToolUse checkpoint hook (replaced ${beforeDpCount} stale entries)` : beforeDpCount === 1 ? "Replaced stale checkpoint hook entry with the current canonical version" : "Added PostToolUse checkpoint hook (.deeppairing/hooks/checkpoint.mjs)";
     const otherScopes = detectCrossScopeDpEntries(projectRoot, "PostToolUse", HOOK_MARKERS.PostToolUse).filter((s) => s.scope !== "project-local" && s.count > 0);
@@ -18271,7 +18337,7 @@ function resolvePreflightCoreUrl() {
     path9.join(here, "../../dist/cli/preflight-hook-core.js")
     // src/cli via tsx, after a build
   ];
-  const found = candidates.find((c) => fs11.existsSync(c));
+  const found = candidates.find((c) => fs12.existsSync(c));
   return { url: pathToFileURL(found ?? distCandidate).href, exists: Boolean(found) };
 }
 function resolveGuardrailRulesUrl() {
@@ -18284,7 +18350,7 @@ function resolveGuardrailRulesUrl() {
     path9.join(here, "../../dist/guardrail-rules.js")
     // src/cli via tsx, after a build
   ];
-  const found = candidates.find((c) => fs11.existsSync(c));
+  const found = candidates.find((c) => fs12.existsSync(c));
   return pathToFileURL(found ?? distCandidate).href;
 }
 function resolvePreflightDiagnosticsUrl() {
@@ -18297,7 +18363,7 @@ function resolvePreflightDiagnosticsUrl() {
     path9.join(here, "../../dist/hooks/preflight-diagnostics.js")
     // src/cli via tsx, after a build
   ];
-  const found = candidates.find((c) => fs11.existsSync(c));
+  const found = candidates.find((c) => fs12.existsSync(c));
   return pathToFileURL(found ?? distCandidate).href;
 }
 function preflightHookScript(coreUrl, rulesUrl, diagUrl) {
@@ -18484,9 +18550,9 @@ function ensurePreflightHook(projectRoot, opts = {}) {
   const scriptPath = path9.join(projectRoot, PREFLIGHT_SCRIPT_REL_PATH);
   try {
     const core = resolvePreflightCoreUrl();
-    fs11.mkdirSync(path9.dirname(scriptPath), { recursive: true });
-    fs11.writeFileSync(scriptPath, preflightHookScript(core.url, resolveGuardrailRulesUrl(), resolvePreflightDiagnosticsUrl()));
-    fs11.chmodSync(scriptPath, 493);
+    fs12.mkdirSync(path9.dirname(scriptPath), { recursive: true });
+    fs12.writeFileSync(scriptPath, preflightHookScript(core.url, resolveGuardrailRulesUrl(), resolvePreflightDiagnosticsUrl()));
+    fs12.chmodSync(scriptPath, 493);
     const inactiveNote = core.exists ? "" : " (matcher core not built yet \u2014 gate inactive until next build)";
     const read = readAskSettings(settingsPath);
     if (!read.ok) return { ok: false, message: read.message };
@@ -18502,7 +18568,7 @@ function ensurePreflightHook(projectRoot, opts = {}) {
       ...kept,
       { matcher: PREFLIGHT_MATCHER, hooks: [{ type: "command", command: PREFLIGHT_HOOK_COMMAND }] }
     ];
-    fs11.mkdirSync(claudeDir, { recursive: true });
+    fs12.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     return { ok: true, changed: true, message: `Installed PreToolUse preflight hook${inactiveNote}` };
   } catch (err) {
@@ -18511,10 +18577,10 @@ function ensurePreflightHook(projectRoot, opts = {}) {
 }
 var isPlainObject2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 function readAskSettings(settingsPath) {
-  if (!fs11.existsSync(settingsPath)) return { ok: true, settings: {} };
+  if (!fs12.existsSync(settingsPath)) return { ok: true, settings: {} };
   let settings;
   try {
-    settings = JSON.parse(fs11.readFileSync(settingsPath, "utf-8"));
+    settings = JSON.parse(fs12.readFileSync(settingsPath, "utf-8"));
   } catch {
     return { ok: false, message: ".claude/settings.local.json is malformed; refusing to overwrite" };
   }
@@ -18554,10 +18620,10 @@ function ensureStanceAllowAskHook(projectRoot, opts = {}) {
     if (!read.ok) return { ok: false, message: read.message };
     const settings = read.settings;
     const scriptPath = path9.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
-    fs11.mkdirSync(path9.dirname(scriptPath), { recursive: true });
-    const current = fs11.existsSync(scriptPath) ? fs11.readFileSync(scriptPath, "utf-8") : null;
+    fs12.mkdirSync(path9.dirname(scriptPath), { recursive: true });
+    const current = fs12.existsSync(scriptPath) ? fs12.readFileSync(scriptPath, "utf-8") : null;
     const scriptChanged = current !== STANCE_ALLOW_ASK_SCRIPT;
-    if (scriptChanged) fs11.writeFileSync(scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 493 });
+    if (scriptChanged) fs12.writeFileSync(scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 493 });
     const hooks = settings.hooks = settings.hooks ?? {};
     const rows = hooks.PreToolUse ?? [];
     const isCanonical = (entry2) => Array.isArray(entry2?.hooks) && entry2.hooks.length === 1 && entry2.hooks[0]?.type === "command" && entry2.hooks[0]?.command === STANCE_ALLOW_ASK_COMMAND && entry2?.matcher === STANCE_ALLOW_ASK_MATCHER;
@@ -18566,7 +18632,7 @@ function ensureStanceAllowAskHook(projectRoot, opts = {}) {
       return { ok: true, changed: scriptChanged, message: "Bash `stance allow` ask hook already configured" };
     }
     hooks.PreToolUse = [...kept, { matcher: STANCE_ALLOW_ASK_MATCHER, hooks: [{ type: "command", command: STANCE_ALLOW_ASK_COMMAND }] }];
-    fs11.mkdirSync(claudeDir, { recursive: true });
+    fs12.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     return { ok: true, changed: true, message: "Installed the Bash `stance allow` ask hook (.deeppairing/hooks/stance-allow-ask.sh)" };
   } catch (err) {
@@ -18593,7 +18659,7 @@ function diagnoseStanceAllowAskHook(projectRoot, pluginManaged) {
   const settings = readJsonOrNull(path9.join(projectRoot, ".claude", "settings.local.json"));
   const rows = Array.isArray(settings?.hooks?.PreToolUse) ? settings.hooks.PreToolUse : [];
   const present = withoutAskEntries(rows).removed > 0;
-  const scriptPresent = fs11.existsSync(path9.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH));
+  const scriptPresent = fs12.existsSync(path9.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH));
   if (pluginManaged) return present ? "redundant" : "ok";
   return present && scriptPresent ? "ok" : "missing";
 }
@@ -18601,7 +18667,7 @@ function isPluginManaged() {
   if (process.env.CLAUDE_PLUGIN_ROOT) return true;
   try {
     const here = path9.dirname(fileURLToPath3(import.meta.url));
-    return fs11.existsSync(path9.join(here, "..", ".claude-plugin", "plugin.json"));
+    return fs12.existsSync(path9.join(here, "..", ".claude-plugin", "plugin.json"));
   } catch {
     return false;
   }
@@ -18612,7 +18678,7 @@ function hasInitHookRows(dir) {
   for (const file2 of ["settings.local.json", "settings.json"]) {
     let settings;
     try {
-      settings = JSON.parse(fs12.readFileSync(path10.join(dir, ".claude", file2), "utf-8"));
+      settings = JSON.parse(fs13.readFileSync(path10.join(dir, ".claude", file2), "utf-8"));
     } catch {
       continue;
     }
@@ -18636,7 +18702,7 @@ function worktreeMissingHooksMessage(d, conditional = false) {
 }
 
 // src/cli/preflight-doctor.ts
-import fs13 from "node:fs";
+import fs14 from "node:fs";
 import os5 from "node:os";
 import path12 from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -18712,7 +18778,7 @@ function classifyModeValue(value) {
 function readSettingsMode(file2) {
   let raw;
   try {
-    raw = fs13.readFileSync(file2, "utf-8");
+    raw = fs14.readFileSync(file2, "utf-8");
   } catch (err) {
     const code = err?.code;
     return code === "ENOENT" || code === "ENOTDIR" ? { kind: "no-file" } : { kind: "unreadable" };
@@ -18771,7 +18837,7 @@ var PREFLIGHT_FAILURE_MEANING = {
 function missingPreflightStamps(cwd) {
   let src;
   try {
-    src = fs13.readFileSync(path12.join(cwd, ".deeppairing", "hooks", "preflight.mjs"), "utf-8");
+    src = fs14.readFileSync(path12.join(cwd, ".deeppairing", "hooks", "preflight.mjs"), "utf-8");
   } catch {
     return [];
   }
@@ -18781,7 +18847,7 @@ function missingPreflightStamps(cwd) {
     if (!m) continue;
     try {
       const p = fileURLToPath4(JSON.parse(m[1]));
-      if (!fs13.existsSync(p)) out.push({ name, path: p });
+      if (!fs14.existsSync(p)) out.push({ name, path: p });
     } catch {
       out.push({ name, path: "(unparseable URL)" });
     }
@@ -18791,7 +18857,7 @@ function missingPreflightStamps(cwd) {
 function buildPreflightDoctorReport(cwd, opts = {}) {
   let state = null;
   try {
-    state = JSON.parse(fs13.readFileSync(hookStatePath(cwd), "utf-8"));
+    state = JSON.parse(fs14.readFileSync(hookStatePath(cwd), "utf-8"));
   } catch {
     state = null;
   }
@@ -18890,9 +18956,9 @@ async function doctor(cwd, opts = {}) {
   const logFile = path13.join(dpDir, "daemon.log");
   const fixes = [];
   let info = null;
-  if (fs14.existsSync(infoFile)) {
+  if (fs15.existsSync(infoFile)) {
     try {
-      info = JSON.parse(fs14.readFileSync(infoFile, "utf-8"));
+      info = JSON.parse(fs15.readFileSync(infoFile, "utf-8"));
       console.log(`  ${green("\u2713")} .deeppairing/daemon.json present`);
       console.log(`    ${dim("pid:")}       ${info?.pid ?? "?"}`);
       console.log(`    ${dim("port:")}      ${info?.port ?? "?"}`);
@@ -18903,7 +18969,7 @@ async function doctor(cwd, opts = {}) {
         label: "Delete malformed .deeppairing/daemon.json",
         apply: () => {
           try {
-            fs14.unlinkSync(infoFile);
+            fs15.unlinkSync(infoFile);
             return { ok: true, message: "Deleted" };
           } catch (e) {
             return { ok: false, message: errorMessage(e) };
@@ -18927,7 +18993,7 @@ async function doctor(cwd, opts = {}) {
         label: `Remove stale daemon.json (PID ${info.pid} is dead)`,
         apply: () => {
           try {
-            fs14.unlinkSync(infoFile);
+            fs15.unlinkSync(infoFile);
             return { ok: true, message: "Removed" };
           } catch (e) {
             return { ok: false, message: errorMessage(e) };
@@ -19101,9 +19167,9 @@ async function doctor(cwd, opts = {}) {
     }
   }
   let daemonFatalHint = null;
-  if (fs14.existsSync(logFile)) {
+  if (fs15.existsSync(logFile)) {
     try {
-      const content = fs14.readFileSync(logFile, "utf-8");
+      const content = fs15.readFileSync(logFile, "utf-8");
       const allLines = content.trim().split("\n");
       const lines = allLines.slice(-10);
       console.log(`
@@ -19132,8 +19198,8 @@ async function doctor(cwd, opts = {}) {
     }
   }
   const gitignorePath = path13.join(cwd, ".gitignore");
-  if (fs14.existsSync(gitignorePath)) {
-    const content = fs14.readFileSync(gitignorePath, "utf-8");
+  if (fs15.existsSync(gitignorePath)) {
+    const content = fs15.readFileSync(gitignorePath, "utf-8");
     if (content.includes(".deeppairing/") || content.includes(".deeppairing")) {
       console.log(`  ${green("\u2713")} .gitignore lists .deeppairing/`);
     } else {
@@ -19148,6 +19214,20 @@ async function doctor(cwd, opts = {}) {
     }
   } else {
     console.log(`  ${dim("\xB7")} No .gitignore in this directory (skipping that check)`);
+  }
+  const mcpPath = path13.join(opts.workspaceDir ?? cwd, ".mcp.json");
+  const launcher = inspectMcpLauncher(mcpPath);
+  if (launcher) {
+    const replacement = installedMcpServerConfig();
+    const command = [replacement.command, ...replacement.args].join(" ");
+    console.log(`  ${yellow("!")} The deepPairing launcher in ${mcpPath} uses the deprecated npm entry. Use ${command} before the next release removes it.`);
+    console.log(`    In the MCP config, use ${JSON.stringify(replacement)} for command and args.`);
+    if (launcher === "exact") {
+      fixes.push({
+        label: "Migrate the legacy deepPairing launcher in .mcp.json",
+        apply: () => repairMcpLauncher(mcpPath)
+      });
+    }
   }
   const hookLocalPath = path13.join(cwd, ".claude", "settings.local.json");
   const pluginManaged = opts.pluginManaged ?? isPluginManaged();

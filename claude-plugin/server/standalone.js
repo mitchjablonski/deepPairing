@@ -29965,6 +29965,7 @@ var AUTONOMY_POLICY_LINE = {
 
 // src/mcp/tools/types.ts
 var PENDING_DRAFT_TYPES = ["research", "spec", "plan", "decision", "code_change", "changeset", "page"];
+var PENDING_DRAFT_TYPE_SET = new Set(PENDING_DRAFT_TYPES);
 var WAITING_DRAFT_TYPES = ["research", "spec", "plan", "code_change", "changeset", "page", "debrief", "explainer"];
 var ACKNOWLEDGE_ONLY_DRAFT_TYPES = ["explainer", "debrief"];
 
@@ -38368,7 +38369,7 @@ function skeletonDriftForExport(artifacts, roots) {
 }
 
 // src/version.ts
-var SERVER_VERSION = "0.1.83";
+var SERVER_VERSION = "0.1.84";
 function parseSemver(v2) {
   const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v2);
   if (!m) return null;
@@ -45688,6 +45689,10 @@ async function probeDaemon(port, projectRoot2, timeoutMs = 1500) {
     return false;
   }
 }
+var MAX_PEER_COUNT = 1e6;
+function parsePeerCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
+}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
   try {
     const controller = new AbortController();
@@ -45697,12 +45702,17 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
-    return {
+    const identity = {
       pid: data.pid,
       projectRoot: data.projectRoot,
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    const pendingCount = parsePeerCount(data.pendingCount);
+    if (pendingCount !== void 0) identity.pendingCount = pendingCount;
+    const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
+    if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    return identity;
   } catch {
     return null;
   }

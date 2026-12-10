@@ -33588,8 +33588,5459 @@ import fs27 from "node:fs";
 import path32 from "node:path";
 
 // src/store/context-bank.ts
+import fs24 from "node:fs";
+import path29 from "node:path";
+
+// src/mcp/tools/types.ts
+var PENDING_DRAFT_TYPES = ["research", "spec", "plan", "decision", "code_change", "changeset", "page"];
+var PENDING_DRAFT_TYPE_SET = new Set(PENDING_DRAFT_TYPES);
+function isDraftAwaitingReview(a) {
+  return a.status === "draft" && typeof a.type === "string" && PENDING_DRAFT_TYPE_SET.has(a.type);
+}
+
+// src/daemon/standalone-closeout.ts
+import fs23 from "node:fs";
+import path28 from "node:path";
+
+// src/standalone-session-id.ts
+var REVIEW_SESSION = /^review_[0-9a-f]{8}_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var prefixFor = (projectRoot2) => `review_${projectHashOf(projectRoot2)}_`;
+function isStandaloneSessionId(id) {
+  return REVIEW_SESSION.test(id);
+}
+function isStandaloneSessionForProject(id, projectRoot2) {
+  return isStandaloneSessionId(id) && id.startsWith(prefixFor(projectRoot2));
+}
+
+// src/daemon/standalone-options.ts
+import path20 from "node:path";
+
+// src/mcp/proposal-resolution.ts
+import { createHash as createHash4 } from "node:crypto";
+
+// src/mcp/skeleton-line.ts
+var skeletonVisualId = (relPath) => `${SKELETON_VISUAL_PREFIX}${relPath}`;
+var isSkeletonVisualId = (id) => isAnySkeletonVisualId(id);
+function stripSkeletonVisuals(visuals) {
+  if (!Array.isArray(visuals)) return void 0;
+  return visuals.filter((v2) => !(v2 && typeof v2 === "object" && isSkeletonVisualId(v2.id))).map((v2) => {
+    if (!v2 || typeof v2 !== "object" || !("skeleton" in v2)) return v2;
+    const { skeleton: _forged, ...rest } = v2;
+    return rest;
+  });
+}
+var hasForged = (visuals) => Array.isArray(visuals) && visuals.some((v2) => v2 && typeof v2 === "object" && (isSkeletonVisualId(v2.id) || "skeleton" in v2));
+function stripForgedSkeleton(content) {
+  if (!content || typeof content !== "object" || Array.isArray(content)) return content;
+  const c = content;
+  const topForged = hasForged(c.visuals);
+  const options = Array.isArray(c.options) ? c.options : null;
+  const optForged = !!options?.some((o) => o && typeof o === "object" && hasForged(o.visuals));
+  if (!topForged && !optForged) return content;
+  const out = { ...c };
+  if (topForged) out.visuals = stripSkeletonVisuals(c.visuals);
+  if (optForged && options) {
+    out.options = options.map(
+      (o) => o && typeof o === "object" && hasForged(o.visuals) ? { ...o, visuals: stripSkeletonVisuals(o.visuals) } : o
+    );
+  }
+  return out;
+}
+
+// src/mcp/proposal-resolution.ts
+function stableStringify(v2) {
+  if (v2 === null || typeof v2 !== "object") {
+    const s = JSON.stringify(v2);
+    return s === void 0 ? "null" : s;
+  }
+  if (Array.isArray(v2)) return `[${v2.map(stableStringify).join(",")}]`;
+  const obj2 = v2;
+  const keys = Object.keys(obj2).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj2[k])}`).join(",")}}`;
+}
+function sameStance(row, ref) {
+  return row.description === ref.description && (row.concept ?? void 0) === (ref.concept ?? void 0) && (row.rejectedAt ?? void 0) === (ref.rejectedAt ?? void 0);
+}
+var sha256Hex = (s) => createHash4("sha256").update(s).digest("hex");
+var EXCEPTION_TOOL_TYPES = {
+  present_code_change: "code_change",
+  present_options: "decision",
+  revise_artifact: null
+};
+var MAX_SNAPSHOT_BYTES = 48 * 1024;
+function withoutTransportMeta(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  if (!Object.prototype.hasOwnProperty.call(args, "_meta")) return args;
+  const { _meta: _transport, ...rest } = args;
+  return rest;
+}
+function callFingerprint(toolName, args) {
+  return sha256Hex(stableStringify({
+    v: 1,
+    toolName,
+    type: EXCEPTION_TOOL_TYPES[toolName] ?? null,
+    args: withoutTransportMeta(args) ?? null
+  }));
+}
+function effectiveDigest(snapshot, preconditions) {
+  return sha256Hex(stableStringify({ v: 1, snapshot, preconditions }));
+}
+function wireForm(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+function newestPriorCodeChange(artifacts, filePath) {
+  return artifacts.filter(
+    (a) => a.type === "code_change" && a.content?.filePath === filePath && typeof a.content?.after === "string" && a.content.after.length > 0
+  ).sort((a, b) => a.createdAt < b.createdAt ? 1 : -1)[0];
+}
+function codeChangePrecondition(artifacts, filePath) {
+  const prior = newestPriorCodeChange(artifacts, filePath);
+  return {
+    kind: "code_change_prior",
+    filePath,
+    priorCodeChangeId: prior?.id ?? null,
+    priorAfterHash: prior ? sha256Hex(prior.content.after) : null
+  };
+}
+var CLOSED_TARGET_STATUSES = /* @__PURE__ */ new Set(["superseded", "retracted", "rejected", "obsolete"]);
+function reviseInheritedHash(target) {
+  let provenance = null;
+  if (target.type === "changeset") {
+    const cs = coerceChangesetContent(target.content);
+    if (cs.reviewIntent === "external") {
+      const { headSha: _reviewedCommit, ...display } = cs.source ?? {};
+      provenance = { reviewIntent: "external", source: cs.source ? display : null };
+    }
+  }
+  return sha256Hex(stableStringify({
+    title: target.title,
+    type: target.type,
+    provenance,
+    stakes: target.content?.stakes ?? null,
+    relatedArtifactIds: target.relatedArtifactIds ?? null,
+    featureId: target.featureId ?? null,
+    // #572 slice A — the brief pin a revision carries. Hashed RAW (as stored),
+    // so any change to it between block and claim refuses the claim. Spread
+    // only when present, so a pin-less target hashes exactly as before.
+    ...target.briefRef !== void 0 ? { briefRef: target.briefRef } : {}
+  }));
+}
+function carriedBriefRef(target) {
+  return carryableBriefRef(target.briefRef);
+}
+function reviseTargetPrecondition(target) {
+  return {
+    kind: "revise_target",
+    targetId: target.id,
+    targetVersion: target.version,
+    targetStatus: target.status,
+    inheritedHash: reviseInheritedHash(target)
+  };
+}
+function deriveReviseContent(old, supplied) {
+  const content = { ...stripForgedSkeleton(supplied) };
+  if (old.type === "changeset") {
+    const oldChangeset = coerceChangesetContent(old.content);
+    if (oldChangeset.reviewIntent === "external") {
+      content.reviewIntent = "external";
+      if (content.source === void 0 && oldChangeset.source) {
+        const { headSha: _reviewedCommit, ...displayProvenance } = oldChangeset.source;
+        content.source = displayProvenance;
+      }
+    }
+  }
+  return content;
+}
+function finalizeReviseContent(old, content) {
+  if (old.type === "changeset") {
+    delete content.reviewState;
+    delete content.reviewReasons;
+  }
+  if (old.type === "decision" && Array.isArray(content.options)) {
+    delete content.decisionId;
+    const oldStakes = old.content?.stakes;
+    if (content.stakes === void 0 && oldStakes !== void 0) content.stakes = oldStakes;
+  }
+  return content;
+}
+function reviseSnapshot(old, title, reason, content) {
+  return wireForm({
+    kind: "revise",
+    type: old.type,
+    title,
+    content,
+    agentReasoning: reason,
+    parentId: old.id,
+    version: old.version + 1,
+    ...old.relatedArtifactIds ? { relatedArtifactIds: old.relatedArtifactIds } : {},
+    ...old.featureId ? { feature: old.featureId } : {},
+    ...carriedBriefRef(old) ? { briefRef: carriedBriefRef(old) } : {}
+  });
+}
+function checkPreconditions(artifacts, preconditions) {
+  for (const p of preconditions) {
+    if (p.kind === "code_change_prior") {
+      const now = codeChangePrecondition(artifacts, p.filePath);
+      if (now.priorCodeChangeId === p.priorCodeChangeId && now.priorAfterHash === p.priorAfterHash) continue;
+      const detail = p.priorCodeChangeId === null ? "prior_appeared" : now.priorCodeChangeId === null ? "prior_vanished" : now.priorCodeChangeId !== p.priorCodeChangeId ? "newer_prior" : "prior_edited";
+      return { ok: false, what: "prior", dependencyId: p.priorCodeChangeId, detail };
+    }
+    const target = artifacts.find((a) => a.id === p.targetId);
+    if (!target) return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_missing" };
+    const hasSuccessor = artifacts.some((a) => a.parentId === p.targetId);
+    if (hasSuccessor || target.version !== p.targetVersion || target.status === "superseded") {
+      return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_revised" };
+    }
+    if (target.status !== p.targetStatus || CLOSED_TARGET_STATUSES.has(target.status)) {
+      return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_status" };
+    }
+    if (reviseInheritedHash(target) !== p.inheritedHash) {
+      return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_changed" };
+    }
+  }
+  return { ok: true };
+}
+function currentPreconditions(artifacts, preconditions) {
+  return preconditions.map((p) => {
+    if (p.kind === "code_change_prior") return codeChangePrecondition(artifacts, p.filePath);
+    const target = artifacts.find((a) => a.id === p.targetId);
+    return target ? reviseTargetPrecondition(target) : p;
+  });
+}
+
+// src/mcp/tool-helpers.ts
+import { createHash as createHash5 } from "node:crypto";
+import { debuglog } from "node:util";
+
+// src/mcp/tools/feedback-ownership.ts
+var LIVE_POLL_GRACE_MS = 60 * 1e3;
+
+// src/mcp/advisory-recall.ts
+function tokenSetKey(s) {
+  const toks = meaningfulTokens(s);
+  return toks.length ? [...toks].sort().join(" ") : "";
+}
+var globalStoreAdvisoryRecall = {
+  conceptsFor(proposal) {
+    const hits = [];
+    try {
+      for (const entry of getGlobalStore().query({ stance: "avoid", limit: 200 })) {
+        const concept = entry.concept?.trim();
+        if (!concept) continue;
+        const k = tokenSetKey(concept);
+        if (k && proposal.localConceptKeys.has(k)) continue;
+        const nonManual = [...entry.instances].reverse().find((i) => i.project && i.project !== "manual");
+        hits.push({
+          concept,
+          project: nonManual?.project,
+          reason: nonManual?.reason
+        });
+      }
+    } catch {
+    }
+    return hits;
+  }
+};
+function getAdvisoryRecall() {
+  return globalStoreAdvisoryRecall;
+}
+
+// src/mcp/tool-helpers.ts
+var feedbackDebug = debuglog("deeppairing");
+var ADVISORY_EXEMPT_TOOLS = /* @__PURE__ */ new Set([
+  "present_explainer",
+  "present_debrief"
+]);
+function recordPreflightBlockEvent(store, broadcast, event, source) {
+  broadcast(event);
+  void store.recordPreflightBlock?.(event);
+  void store.recordMetric?.({ kind: "preflight_block", source });
+}
+async function preflightRejectedApproaches(store, broadcast, toolName, proposalStrings, proposalPaths = [], proposalConcepts = [], opts = {}) {
+  const fullMemory = await store.getSessionMemory();
+  const exclude = opts.excludeStances ?? [];
+  const memory = exclude.length === 0 ? fullMemory : {
+    ...fullMemory,
+    rejectedApproaches: fullMemory.rejectedApproaches.filter((r) => !exclude.some((ref) => sameStance(r, ref)))
+  };
+  const teamPrefs = await store.getTeamPreferences?.() ?? [];
+  const localKeys = /* @__PURE__ */ new Set();
+  for (const r of memory.rejectedApproaches) {
+    const k = tokenSetKey(coerceStanceConcept(r.concept).concept ?? r.description);
+    if (k) localKeys.add(k);
+  }
+  for (const a of memory.approvedPatterns) {
+    const k = tokenSetKey(a);
+    if (k) localKeys.add(k);
+  }
+  const globalAdvisoryConcepts = ADVISORY_EXEMPT_TOOLS.has(toolName) ? [] : getAdvisoryRecall().conceptsFor({ localConceptKeys: localKeys });
+  const guarded = runPreflightGuarded({
+    toolName,
+    proposalStrings,
+    proposalPaths,
+    proposalConcepts,
+    rejectedApproaches: memory.rejectedApproaches,
+    teamPreferences: teamPrefs,
+    globalAdvisoryConcepts,
+    ...opts.rawEditTextFrom !== void 0 ? { rawEditTextFrom: opts.rawEditTextFrom } : {},
+    ...opts.standalone ? { standalone: true } : {}
+  });
+  const result2 = guarded.result;
+  if (guarded.coerced.length > 0 || guarded.skipped.length > 0) {
+    const bad = (/* @__PURE__ */ new Set([...guarded.coerced, ...guarded.skipped])).size;
+    try {
+      process.stderr.write(`[deepPairing] preferences.json: ${bad} rejected-approach entr${bad === 1 ? "y has" : "ies have"} an unreadable concept; matched on what remained${guarded.skipped.length > 0 ? ` (${guarded.skipped.length} skipped)` : ""}. Check .deeppairing/preferences.json.
+`);
+    } catch {
+    }
+  }
+  if (!result2.blocked) {
+    for (const nm of opts.excludeStances?.length ? [] : result2.trace.nearMisses) {
+      if (nm.source === "session" || nm.source === "team") {
+        void store.recordMetric?.({ kind: "preflight_near_miss", source: nm.source });
+      }
+    }
+    return { ok: true, trace: result2.trace };
+  }
+  if (opts.advisory) {
+    return { ok: true, trace: result2.trace, advisory: result2.block.message };
+  }
+  const blockEvent = result2.block.broadcastEvent;
+  if (!opts.deferRecord) {
+    broadcast(blockEvent);
+    void store.recordPreflightBlock?.(blockEvent);
+    void store.recordMetric?.({ kind: "preflight_block", source: result2.block.source });
+  }
+  const blockSummary = formatPreflightTraceSummary(result2.trace);
+  return {
+    ok: false,
+    trace: result2.trace,
+    event: blockEvent,
+    source: result2.block.source,
+    response: {
+      content: [{ type: "text", text: result2.block.message + blockSummary }],
+      isError: true,
+      // IV10 — REJECTED_APPROACH_BLOCKED is the headline machine code
+      // the agent (and any downstream tooling) should branch on. The
+      // same string is in result.block.message text — _meta lifts it
+      // so strict clients can read it without prose-parsing. Not
+      // retryable: re-issuing the same call hits the same gate; the
+      // agent has to revise the approach.
+      _meta: { code: "REJECTED_APPROACH_BLOCKED", retryable: false }
+    }
+  };
+}
+async function persistPreflightTrace(store, broadcast, artifact, toolName, partial2) {
+  if (!store.recordPreflightTrace) return;
+  const trace = buildPreflightTrace(artifact.id, toolName, partial2);
+  await store.recordPreflightTrace(artifact.id, trace);
+  broadcast({ type: "preflight_trace_recorded", artifactId: artifact.id, trace });
+}
+function buildPreflightTrace(artifactId, toolName, partial2) {
+  return {
+    version: 1,
+    at: (/* @__PURE__ */ new Date()).toISOString(),
+    artifactId,
+    toolName,
+    decision: partial2.decision,
+    consideredCount: partial2.consideredCount,
+    consideredConcepts: partial2.consideredConcepts,
+    nearMisses: partial2.nearMisses,
+    block: partial2.block
+  };
+}
+function notifyResourcesListChanged(server) {
+  try {
+    server?.notification?.({ method: "notifications/resources/list_changed" });
+  } catch {
+  }
+}
+var MAX_NUDGES_SPELLED_OUT = 2;
+function formatPreflightTraceSummary(trace) {
+  if (!trace) return "";
+  const nm = trace.nearMisses ?? [];
+  if (trace.consideredCount === 0 && nm.length === 0) return "";
+  const clauses = [];
+  if (trace.consideredCount > 0) {
+    clauses.push(
+      `considered ${trace.consideredCount} past stance${trace.consideredCount === 1 ? "" : "s"}`
+    );
+  }
+  if (nm.length) {
+    clauses.push(
+      `near-miss${nm.length === 1 ? "" : "es"}: ${nm.map((n) => `"${n.concept}"`).join(", ")}`
+    );
+  }
+  let out = ` Preflight: ${clauses.join("; ")}.`;
+  const globals = nm.filter((n) => n.source === "global");
+  const shown = globals.slice(0, MAX_NUDGES_SPELLED_OUT);
+  const nudges = shown.map((n) => {
+    const where = n.project ? `in "${n.project}"` : "in another project";
+    const because = n.reason ? ` (your reason: "${n.reason}")` : "";
+    return `You avoided "${n.concept}" ${where}${because} \u2014 still want it here?`;
+  });
+  if (nudges.length) {
+    const noLocalStance = trace.block === void 0 && trace.consideredCount === 0;
+    const qualifier = noLocalStance ? "not a block, and you have no local stance on this here" : "not a block";
+    const more = globals.length > shown.length ? ` (and ${globals.length - shown.length} more)` : "";
+    out += ` Cross-project advisory (${qualifier}): ${nudges.join(" ")}${more}`;
+  }
+  return out;
+}
+var MAX_STYLE_LINES = 4;
+function topDistinctStyleLines(located, limit) {
+  const seen = /* @__PURE__ */ new Set();
+  const distinct = [];
+  for (const item of located) {
+    if (seen.has(item.v.ruleId)) continue;
+    seen.add(item.v.ruleId);
+    distinct.push(item);
+  }
+  return { shown: distinct.slice(0, limit), rest: Math.max(0, distinct.length - limit) };
+}
+function formatStyleWarnings(type, content) {
+  let result2;
+  try {
+    result2 = lintArtifactContent(type, content);
+  } catch {
+    return "";
+  }
+  if (result2.violations.length === 0) return "";
+  const located = result2.fields.flatMap((f) => f.violations.map((v2) => ({ path: f.path, v: v2 })));
+  located.sort((a, b) => bySeverity(a.v, b.v));
+  const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
+  const rest = located.length - shown.length;
+  const lines = shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`);
+  return styleBlock(result2.score, lines, rest);
+}
+function formatProseStyleWarnings(label, text, mode = "strict") {
+  let result2;
+  try {
+    result2 = lintProse(text, { mode });
+  } catch {
+    return "";
+  }
+  if (result2.violations.length === 0) return "";
+  const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
+  const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
+  const rest = located.length - shown.length;
+  return styleBlock(result2.score, shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`), rest);
+}
+function styleBlock(score, lines, rest) {
+  const tail = rest > 0 ? ` (+${rest} more)` : "";
+  return `
+
+STYLE (clarity ${score}/100) \u2014 house prose, warn only. Nothing was changed.${tail}
+` + lines.join("\n");
+}
+function hashPresentArgs(args) {
+  return createHash5("sha256").update(stableStringify(args)).digest("hex");
+}
+function buildDedupResponse(dup, port, extraStructured) {
+  const at = Number.isFinite(port) && port > 0 ? ` at localhost:${port}` : "";
+  return {
+    content: [
+      {
+        type: "text",
+        text: `Already presented \u2014 returning the existing ${dup.type} artifact (${dup.artifactId}). An identical ${dup.type} was presented moments ago and is still awaiting review${at}; no duplicate was created. Call check_feedback for the human's response, or revise_artifact / withdraw_artifact on ${dup.artifactId} if it needs changing.`
+      }
+    ],
+    structuredContent: { artifactId: dup.artifactId, deduplicated: true, ...extraStructured ?? {} }
+  };
+}
+async function linkServedRequest(store, args, artifactId) {
+  const servedRequestId = args?.servedRequestId;
+  if (typeof servedRequestId !== "string" || servedRequestId.length === 0) return "";
+  try {
+    const linked = await store.markRequestServed?.(servedRequestId, artifactId) ?? false;
+    return linked ? ` Linked to request ${servedRequestId}.` : ` (request ${servedRequestId} not found \u2014 not linked.)`;
+  } catch {
+    return "";
+  }
+}
+var LIVE_STATUSES = /* @__PURE__ */ new Set(["draft", "approved", "revised"]);
+function normalizeTitle(t) {
+  return t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean).join(" ");
+}
+function titlesSimilar(a, b) {
+  const na = normalizeTitle(a);
+  const nb = normalizeTitle(b);
+  if (!na || !nb) return false;
+  if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+  const ta = new Set(na.split(" "));
+  const tb = new Set(nb.split(" "));
+  const inter = [...ta].filter((w) => tb.has(w)).length;
+  const union2 = (/* @__PURE__ */ new Set([...ta, ...tb])).size;
+  return union2 > 0 && inter / union2 >= 0.5;
+}
+async function revisionNudge(store, type, title, excludeId) {
+  const all = await store.getArtifacts();
+  const prior = all.filter(
+    (a) => a.type === type && a.id !== excludeId && LIVE_STATUSES.has(a.status) && titlesSimilar(a.title ?? "", title)
+  ).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const match2 = prior.at(-1);
+  if (!match2) return "";
+  return `
+
+\u21BB This looks like a revision of a live ${type} you already presented (${match2.id}${match2.title ? ` "${match2.title}"` : ""}). Next time, call \`revise_artifact\` mode='supersede' artifactId='${match2.id}' with the new content \u2014 it links the versions and gives your pair a clean before/after diff, instead of a separate ${type} that orphans the thread. (This one was still created.)`;
+}
+
+// src/companion-url.ts
+function buildCompanionUrl(port, sessionId) {
+  const url2 = new URL(`http://localhost:${port}/`);
+  if (sessionId) url2.searchParams.set("session", sessionId);
+  return url2.href;
+}
+function buildArtifactUrl(companionUrl, artifactId) {
+  const url2 = new URL(companionUrl);
+  url2.searchParams.set("artifact", artifactId);
+  return url2.href;
+}
+function withPresentUrls(result2, port, sessionId, artifactId) {
+  if (result2.isError || !Number.isFinite(port) || port <= 0 || !artifactId) {
+    return result2;
+  }
+  const companionUrl = buildCompanionUrl(port, sessionId);
+  const artifactUrl = buildArtifactUrl(companionUrl, artifactId);
+  return {
+    ...result2,
+    structuredContent: {
+      ...result2.structuredContent ?? {},
+      artifactId,
+      companionUrl,
+      artifactUrl
+    }
+  };
+}
+
+// src/mcp/page-text.ts
+var DROP_ELEMENTS = ["script", "style", "template", "title"];
+var TEXT_ELEMENTS = ["textarea", "xmp"];
+var BLOCK_TAGS = /* @__PURE__ */ new Set([
+  "address",
+  "article",
+  "aside",
+  "blockquote",
+  "br",
+  "caption",
+  "dd",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "figcaption",
+  "figure",
+  "footer",
+  "form",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "li",
+  "main",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "summary",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "ul",
+  "body",
+  "html",
+  "label",
+  "button",
+  "option",
+  "legend",
+  "fieldset",
+  "head",
+  "noscript",
+  "textarea",
+  "xmp"
+]);
+var PAGE_TEXT_MAX_BLOCKS = 2e3;
+var NAMED_ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  hellip: "\u2026",
+  rsquo: "'",
+  lsquo: "'",
+  rdquo: '"',
+  ldquo: '"',
+  middot: "\xB7",
+  times: "\xD7",
+  rarr: "\u2192",
+  larr: "\u2190"
+};
+function decodeEntities(s) {
+  return s.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,8});/gi, (m, body) => {
+    if (body[0] === "#") {
+      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (!Number.isFinite(code) || code <= 0 || code > 1114111) return " ";
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return " ";
+      }
+    }
+    return NAMED_ENTITIES[body.toLowerCase()] ?? m;
+  });
+}
+function opensElement(lower, at, tag) {
+  if (!lower.startsWith(tag, at + 1)) return false;
+  const next = lower.charCodeAt(at + 1 + tag.length);
+  return Number.isNaN(next) || next === 62 || next === 47 || next <= 32;
+}
+function extractPageTextBlocks(html) {
+  const lower = html.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+  const lastAt = /* @__PURE__ */ new Map();
+  const memoIndexOf = (hay, needle, from) => {
+    const prev = lastAt.get(needle);
+    if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
+    const at = hay.indexOf(needle, from);
+    lastAt.set(needle, at);
+    return at;
+  };
+  const findClose = (tag, from) => memoIndexOf(lower, `</${tag}`, from);
+  const findMarker = (marker, from) => memoIndexOf(html, marker, from);
+  let text = "";
+  let i = 0;
+  const n = html.length;
+  while (i < n) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      text += html.slice(i);
+      break;
+    }
+    text += html.slice(i, lt);
+    if (lower.startsWith("<!--", lt)) {
+      if (lower.startsWith("<!-->", lt)) {
+        i = lt + 5;
+        continue;
+      }
+      if (lower.startsWith("<!--->", lt)) {
+        i = lt + 6;
+        continue;
+      }
+      const a = findMarker("-->", lt + 4);
+      const b = findMarker("--!>", lt + 4);
+      const end = a === -1 ? b === -1 ? -1 : b + 4 : b === -1 || a < b ? a + 3 : b + 4;
+      i = end === -1 ? n : end;
+      continue;
+    }
+    const gt = html.indexOf(">", lt + 1);
+    if (gt === -1) {
+      text += html.slice(lt);
+      break;
+    }
+    if (opensElement(lower, lt, "plaintext")) {
+      text += "\n" + html.slice(gt + 1);
+      break;
+    }
+    const drop = DROP_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
+    const literal2 = drop ? void 0 : TEXT_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
+    const raw2 = drop ?? literal2;
+    if (raw2) {
+      const close = findClose(raw2, gt + 1);
+      if (close === -1) {
+        text += "\n";
+        i = gt + 1;
+        continue;
+      }
+      if (literal2) text += "\n" + html.slice(gt + 1, close);
+      const closeEnd = html.indexOf(">", close);
+      text += "\n";
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    const m = /^<\/?\s*([a-z][a-z0-9-]*)/.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)));
+    if (m && BLOCK_TAGS.has(m[1])) text += "\n";
+    i = gt + 1;
+  }
+  const blocks = [];
+  for (const line of decodeEntities(text).split("\n")) {
+    const t = line.replace(/\s+/g, " ").trim();
+    if (t) blocks.push(t);
+    if (blocks.length >= PAGE_TEXT_MAX_BLOCKS) break;
+  }
+  return blocks;
+}
+
+// src/mcp/artifact-preflight.ts
+var record2 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+var list = (value) => Array.isArray(value) ? value : [];
+var strings = (values) => values.filter((v2) => typeof v2 === "string").map((v2) => v2.trim()).filter((v2) => v2.length > 0);
+var field = (values, key2) => list(values).map((v2) => record2(v2)[key2]);
+function artifactProposal(type, title, value) {
+  const c = record2(value);
+  let text = [];
+  let paths = [];
+  let concepts = [];
+  let body = [];
+  switch (type) {
+    case "research":
+      text = [title, c.summary, ...field(c.findings, "title"), ...field(c.findings, "recommendation")];
+      paths = list(c.findings).flatMap((f) => field(record2(f).evidence, "filePath"));
+      break;
+    case "decision":
+      text = [c.context, ...field(c.options, "title"), ...field(c.options, "description")];
+      concepts = field(c.options, "concept").map((v2) => record2(v2).name);
+      break;
+    case "spec":
+      text = [title, c.objective, ...field(c.requirements, "statement"), ...field(c.requirements, "rationale"), ...field(c.tasks, "description")];
+      break;
+    case "plan":
+      paths = list(c.steps).flatMap((s) => list(record2(s).files).map((f) => typeof f === "string" ? f : record2(f).filePath));
+      text = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths];
+      break;
+    case "code_change":
+      text = [c.filePath, c.reasoning];
+      paths = [c.filePath];
+      concepts = [record2(c.concept).name];
+      break;
+    case "changeset":
+      text = [title, c.summary, ...list(c.risks)];
+      paths = field(c.files, "path");
+      break;
+    case "debrief":
+      text = [title, c.summary, ...field(c.sections, "title"), ...field(c.decisionsMade, "what")];
+      concepts = list(c.sections).flatMap((s) => field(record2(s).concepts, "name"));
+      break;
+    case "explainer":
+      text = [title, c.overview, ...field(c.sections, "heading")];
+      break;
+    case "page":
+      text = [title, c.summary];
+      body = typeof c.html === "string" ? extractPageTextBlocks(c.html) : [];
+      concepts = [record2(c.concept).name];
+      break;
+    default:
+      return null;
+  }
+  const head = strings(text);
+  const bodyText = strings(body);
+  return {
+    text: [...head, ...bodyText],
+    paths: strings(paths),
+    concepts: strings(concepts),
+    // A debrief reports what already happened; it is not a fresh proposal.
+    // Recalled rejections still surface as advice, but cannot prevent the
+    // historical record from naming the rejected path.
+    advisory: type === "debrief" || type === "changeset" && c.reviewIntent === "external",
+    // #680 — page BODY text is free prose, not a named proposal: the matcher's
+    // #621 raw-text rule applies from the first body block on.
+    ...type === "page" ? { rawEditTextFrom: head.length } : {}
+  };
+}
+function preflightArtifact(ctx, toolName, type, title, content, opts = {}) {
+  const proposal = artifactProposal(type, title, content);
+  return proposal ? ctx.helpers.preflightRejectedApproaches(toolName, proposal.text, proposal.paths, proposal.concepts, {
+    ...opts,
+    advisory: proposal.advisory,
+    ...proposal.rawEditTextFrom !== void 0 ? { rawEditTextFrom: proposal.rawEditTextFrom } : {}
+  }) : null;
+}
+
+// src/mcp/spec-ids.ts
+var MAX_LISTED_PROBLEMS = 20;
+function show2(id) {
+  return JSON.stringify(id.length > 40 ? `${id.slice(0, 40)}\u2026` : id);
+}
+function checkIds(ids, label, field2, numericIsAmbiguous, problems) {
+  const firstAt = /* @__PURE__ */ new Map();
+  ids.forEach((id, i) => {
+    if (id === void 0) return;
+    const at = `${field2}[${i}].id`;
+    if (id.trim().length === 0) {
+      problems.push(`${at} is blank \u2014 give the ${label} a short, unique id`);
+      return;
+    }
+    if (id.length > MAX_SPEC_ID_LENGTH) {
+      problems.push(`${at} ${show2(id)} is ${id.length} chars \u2014 rename it to ${MAX_SPEC_ID_LENGTH} or fewer chars; comment threads on that row from earlier versions won't carry over`);
+    }
+    if (numericIsAmbiguous && /^\d+$/.test(id)) {
+      problems.push(`${at} ${show2(id)} is purely numeric, which collides with the position-based anchor \u2014 rename numeric edge-path id ${show2(id)} (e.g. to "ep-${id.slice(0, MAX_SPEC_ID_LENGTH - 3)}"); comment threads on that row from earlier versions won't carry over`);
+    }
+    const prev = firstAt.get(id);
+    if (prev !== void 0) {
+      problems.push(`${at} ${show2(id)} duplicates ${field2}[${prev}].id \u2014 rename one of them (every ${label} needs its own id); comment threads on the renamed row from earlier versions won't carry over`);
+    } else {
+      firstAt.set(id, i);
+    }
+  });
+}
+function specIdProblems(content) {
+  const problems = [];
+  checkIds(content.requirements.map((r) => r.id), "requirement", "requirements", false, problems);
+  if (content.edgePaths) {
+    checkIds(content.edgePaths.map((e) => e.id), "edge path", "edgePaths", true, problems);
+  }
+  const declared = new Set(content.requirements.map((r) => r.id));
+  (content.tasks ?? []).forEach((t, i) => {
+    (t.linkedRequirementIds ?? []).forEach((ref, j) => {
+      if (!declared.has(ref)) {
+        problems.push(`tasks[${i}].linkedRequirementIds[${j}] ${show2(ref)} names no requirement in this spec \u2014 link an existing requirements[].id or drop it`);
+      }
+    });
+  });
+  return problems;
+}
+function specIdError(content) {
+  const problems = specIdProblems(content);
+  if (problems.length === 0) return null;
+  const listed = problems.slice(0, MAX_LISTED_PROBLEMS);
+  const more = problems.length > listed.length ? `
+- \u2026and ${problems.length - listed.length} more` : "";
+  return {
+    content: [{
+      type: "text",
+      text: `INPUT_VALIDATION_FAILED: spec ids refused \u2014 comment threads anchor to these ids, so each must be unique, non-blank, at most ${MAX_SPEC_ID_LENGTH} chars, and (for edge paths) not purely numeric; task links must name a requirement in this spec:
+${listed.map((p) => `- ${p}`).join("\n")}${more}
+Fix the ids and send the spec again (present_spec, or revise_artifact for a revision). Keep an id that is still valid unchanged so its threads carry over; ids listed above must be renamed, and threads on a renamed id stay on the earlier version (nothing is migrated). The artifact was NOT created.`
+    }],
+    isError: true,
+    _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
+  };
+}
+
+// src/mcp/validate-tool-input.ts
+function isArrayLevelIssue(i) {
+  if ((i.code === "too_small" || i.code === "too_big") && i.origin === "array") return true;
+  if (i.code === "invalid_type" && i.expected === "array") return true;
+  return false;
+}
+function isTopLevelScalarIssue(i) {
+  if (i.path.length !== 1) return false;
+  if (isArrayLevelIssue(i)) return false;
+  if (i.code === "invalid_type" && (i.expected === "array" || i.expected === "object")) return false;
+  return true;
+}
+function scalarTypeTag(i) {
+  if (i.code === "invalid_type" && i.expected) return i.expected;
+  if (i.code === "invalid_value") return "enum";
+  if ((i.code === "too_small" || i.code === "too_big") && i.origin) return i.origin;
+  return "value";
+}
+function isScalarBoundIssue(i) {
+  return i.code === "too_big" || i.code === "too_small";
+}
+function receivedSize(input, path40) {
+  let cur = input;
+  for (const seg of path40) {
+    if (cur == null || typeof cur !== "object") return void 0;
+    cur = cur[seg];
+  }
+  if (typeof cur === "string" || Array.isArray(cur)) return cur.length;
+  if (typeof cur === "number") return cur;
+  return void 0;
+}
+function scalarIssueClause(i, input) {
+  const field2 = `\`${i.path.join(".") || "(root)"}\``;
+  if (isScalarBoundIssue(i)) {
+    const isString = i.origin === "string";
+    const isArray = i.origin === "array";
+    const unit = isString ? " chars" : isArray ? " items" : "";
+    const size = receivedSize(input, i.path);
+    const got = size !== void 0 ? `, got ${size}` : "";
+    if (i.code === "too_big") {
+      return `${field2}: too long (max ${i.maximum}${unit}${got})`;
+    }
+    return `${field2}: too short (min ${i.minimum}${unit}${got})`;
+  }
+  return `${field2} (${scalarTypeTag(i)})`;
+}
+function collapsePath(path40) {
+  return path40.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+}
+function formatValidationError(toolName, err, example, input) {
+  const raw2 = err.issues;
+  if (raw2.length > 0 && raw2.every(isTopLevelScalarIssue)) {
+    const clauses = raw2.map((i) => scalarIssueClause(i, input)).join(", ");
+    const hasBound = raw2.some(isScalarBoundIssue);
+    const text2 = hasBound ? `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw2.length === 1 ? "a field is invalid" : "fields are invalid"}: ${clauses}. Fix ${raw2.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.` : `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw2.length === 1 ? "a required field is" : "required fields are"} missing or the wrong type: ${clauses}. Add/fix ${raw2.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.`;
+    return {
+      content: [{ type: "text", text: text2 }],
+      isError: true,
+      _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
+    };
+  }
+  const cardinality = raw2.filter(isArrayLevelIssue);
+  const rest = raw2.filter((i) => !isArrayLevelIssue(i));
+  const ordered = [...cardinality, ...rest];
+  const groups = /* @__PURE__ */ new Map();
+  for (const i of ordered) {
+    const key2 = `${collapsePath(i.path)}||${i.message}`;
+    const g = groups.get(key2);
+    if (g) g.count++;
+    else groups.set(key2, { first: i, count: 1 });
+  }
+  const groupArr = [...groups.values()];
+  const issues = groupArr.slice(0, 5).map((g) => {
+    const path40 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
+    return `  \u2022 ${path40}: ${g.first.message}${suffix}`;
+  });
+  const more = groupArr.length > 5 ? `
+  \u2022 \u2026and ${groupArr.length - 5} more` : "";
+  const text = `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 your input doesn't match the schema:
+` + issues.join("\n") + more + `
+
+Expected shape (EXAMPLE \u2014 replace EVERY value with your real content):
+${example}
+
+Fix the input and call ${toolName} again. The artifact was NOT created.`;
+  return {
+    content: [{ type: "text", text }],
+    isError: true,
+    // IV10 — machine-readable code for future MCP clients. Same string
+    // INPUT_VALIDATION_FAILED that's in the text body, but lifted into
+    // _meta so clients can branch without parsing prose.
+    _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
+  };
+}
+var EXAMPLE_FINDINGS = `{
+  "title": "Auth audit",
+  "summary": "Two issues in auth.ts",
+  "findings": [
+    {
+      "category": "security",
+      "title": "Weak password hash",
+      "detail": "bcrypt rounds=4 is too low",
+      "evidence": [
+        { "filePath": "auth.ts", "lineStart": 23, "lineEnd": 23,
+          "snippet": "const hash = bcrypt.hash(pw, 4);",
+          "explanation": "Code path uses the weak cost factor." },
+        { "locator": { "kind": "quote", "value": "passwords are hashed with 4 rounds" },
+          "snippet": "passwords are hashed with 4 rounds",
+          "explanation": "The security policy doc mandates the weak factor \u2014 anchor a doc/message passage with locator (kind: quote | heading | charRange | url) and NO file:line when it isn't code." }
+      ],
+      "significance": "high",
+      "recommendation": "raise to 12+",
+      "concept": { "name": "password-hash work factor tuning",
+        "oneLineExplanation": "the cost should make brute-force impractical at today's hardware" }
+    }
+  ]
+}`;
+var EXAMPLE_OPTIONS = `{
+  "context": "Which cache layer?",
+  "options": [
+    { "id": "a", "title": "Redis", "description": "...", "pros": ["fast"],
+      "cons": ["another service"], "effort": "medium", "risk": "low",
+      "recommendation": true,
+      "concept": { "name": "external cache service",
+        "oneLineExplanation": "in-process is faster but loses on multi-instance" } },
+    { "id": "b", "title": "In-memory LRU", "description": "...", "pros": ["simple"],
+      "cons": ["per-instance"], "effort": "low", "risk": "medium",
+      "recommendation": false,
+      "concept": { "name": "in-process LRU",
+        "oneLineExplanation": "no network hop; each instance keeps its own copy" } }
+  ]
+}`;
+var EXAMPLE_SPEC = `{
+  "title": "Rate limit auth endpoints",
+  "objective": "Block credential stuffing",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "Limit /login to 5 attempts/min per IP",
+      "rationale": "Slows brute-force without harming real users",
+      "acceptanceCriteria": ["6th attempt within 60s returns 429"]
+    }
+  ]
+}`;
+var EXAMPLE_PLAN = `{
+  "title": "Add rate limiting",
+  "estimatedChanges": 3,
+  "steps": [
+    { "description": "Install limiter middleware", "reasoning": "...", "files": ["packages/api/middleware/limit.ts"] }
+  ]
+}`;
+var EXAMPLE_CODE_CHANGE = `{
+  "filePath": "packages/api/auth.ts",
+  "changeType": "modify",
+  "before": "bcrypt.hash(pw, 4)",
+  "after":  "bcrypt.hash(pw, 12)",
+  "reasoning": "Raise cost factor; rounds=4 is brute-forceable in <1 day",
+  "concept": { "name": "password-hash work factor tuning",
+    "oneLineExplanation": "the cost should make brute-force impractical at today's hardware" }
+}`;
+var EXAMPLE_REASONING = `{
+  "action": "extract DI for the cache",
+  "reasoning": "tests need to swap Redis for an in-memory fake",
+  "concept": { "name": "dependency inversion",
+    "oneLineExplanation": "depend on an interface, not a concrete impl" }
+}`;
+var EXAMPLE_CHANGESET = `{
+  "title": "Move session-TTL refresh into middleware",
+  "summary": "Centralize the sliding-window refresh so every route inherits it",
+  "risks": ["touches auth"],
+  "files": [
+    {
+      "path": "auth/middleware.ts",
+      "changeType": "modified",
+      "stats": { "additions": 4, "deletions": 2 },
+      "hunks": [
+        {
+          "header": "@@ -24,4 +24,6 @@",
+          "lines": [
+            { "kind": "ctx", "content": "  const sid = readSessionCookie(req);", "oldLine": 25, "newLine": 25 },
+            { "kind": "del", "content": "  const session = await store.get(sid);", "oldLine": 26 },
+            { "kind": "add", "content": "  const session = await store.getAndTouch(sid);", "newLine": 26 }
+          ]
+        }
+      ]
+    },
+    { "path": "auth/session.ts", "changeType": "modified",
+      "hunks": [ { "lines": [ { "kind": "add", "content": "  expiresAt: number;", "newLine": 12 } ] } ] }
+  ]
+}`;
+var EXAMPLE_DEBRIEF = `{
+  "title": "Debrief \u2014 rate limiting on the auth endpoints",
+  "summary": "We added IP-based rate limiting to /login and /reset so credential-stuffing is throttled without hurting real users. Here is the walk of what changed, the calls I made alone, and what I'd like your eyes on.",
+  "sections": [
+    {
+      "title": "Added a sliding-window limiter middleware",
+      "body": "Requests to the auth routes now pass through a limiter keyed on client IP.",
+      "concepts": [
+        { "name": "sliding-window rate limiting",
+          "oneLineExplanation": "counts requests in a moving time window instead of fixed buckets, so bursts at a boundary can't slip through" }
+      ],
+      "evidence": [
+        { "filePath": "api/middleware/limit.ts", "lineStart": 12, "lineEnd": 14,
+          "snippet": "if (window.count(ip) > MAX) return res.status(429).end();",
+          "explanation": "The choke point every auth route inherits." }
+      ],
+      "changesetRef": "art_xxxxxxxxxx"
+    }
+  ],
+  "decisionsMade": [
+    { "what": "Return 429 with a Retry-After rather than a silent drop.",
+      "why": "A silent drop makes the limit undebuggable for legitimate clients.",
+      "alternative": "Fail open on limiter errors \u2014 rejected as too permissive for auth." }
+  ],
+  "needsYourEyes": [
+    { "what": "The MAX threshold", "why": "Too low locks out real users; worth your call.",
+      "artifactRef": "art_xxxxxxxxxx" }
+  ],
+  "deferred": [
+    { "what": "Distributed limiter state", "why": "In-memory is fine single-instance; revisit when we scale out." }
+  ],
+  "openQuestions": ["Should the limit apply per-account as well as per-IP?"]
+}`;
+var EXAMPLE_EXPLAINER = `{
+  "title": "How session authentication works here",
+  "overview": "You're about to walk the request path for an authenticated route: how the cookie is read, where the session is looked up and its TTL refreshed, and what happens when it has expired. Read top to bottom \u2014 each step points at the exact code.",
+  "sections": [
+    {
+      "heading": "1. The cookie is read at the middleware edge",
+      "body": "Every authenticated route flows through requireSession, which first pulls the session id out of the signed cookie \u2014 no id, straight to 401.",
+      "evidence": [
+        { "filePath": "auth/middleware.ts", "lineStart": 22, "lineEnd": 24,
+          "snippet": "const sid = readSessionCookie(req);\\nif (!sid) return res.status(401).end();",
+          "explanation": "The gate before any lookup." }
+      ]
+    },
+    {
+      "heading": "2. The session is looked up and its TTL refreshed in one step",
+      "body": "store.getAndTouch(sid) fetches the session AND slides its expiry forward, so no route has to remember to refresh."
+    }
+  ],
+  "relatedArtifactIds": ["art_xxxxxxxxxx"],
+  "suggestedQuestions": ["Where does the session get created in the first place?"]
+}`;
+var prop = (v2, key2) => v2 && typeof v2 === "object" ? v2[key2] : void 0;
+var normEcho = (v2) => typeof v2 === "string" ? v2.trim().toLowerCase() : "";
+var pluckSet = (v2, listKey, field2) => {
+  const list2 = prop(v2, listKey);
+  const items = Array.isArray(list2) ? list2 : [];
+  return items.map((x) => normEcho(prop(x, field2))).filter((s) => s.length > 0).sort();
+};
+var echoSetEq = (a, b) => a.length > 0 && a.length === b.length && a.every((v2, i) => v2 === b[i]);
+var EX_OPTIONS = JSON.parse(EXAMPLE_OPTIONS);
+var EX_FINDINGS = JSON.parse(EXAMPLE_FINDINGS);
+var EX_SPEC = JSON.parse(EXAMPLE_SPEC);
+var EX_PLAN = JSON.parse(EXAMPLE_PLAN);
+var EX_CODE_CHANGE = JSON.parse(EXAMPLE_CODE_CHANGE);
+var EX_REASONING = JSON.parse(EXAMPLE_REASONING);
+var EX_CHANGESET = JSON.parse(EXAMPLE_CHANGESET);
+var EX_DEBRIEF = JSON.parse(EXAMPLE_DEBRIEF);
+var EX_EXPLAINER = JSON.parse(EXAMPLE_EXPLAINER);
+var findingTitles = (o) => pluckSet(o, "findings", "title");
+var reqStatements = (o) => pluckSet(o, "requirements", "statement");
+var stepDescriptions = (o) => pluckSet(o, "steps", "description");
+var ECHO_MATCHERS = {
+  present_options: (d) => normEcho(prop(d, "context")) === normEcho(prop(EX_OPTIONS, "context")),
+  present_findings: (d) => normEcho(prop(d, "summary")) === normEcho(prop(EX_FINDINGS, "summary")) && echoSetEq(findingTitles(d), findingTitles(EX_FINDINGS)),
+  present_spec: (d) => normEcho(prop(d, "title")) === normEcho(prop(EX_SPEC, "title")) && echoSetEq(reqStatements(d), reqStatements(EX_SPEC)),
+  present_plan: (d) => normEcho(prop(d, "title")) === normEcho(prop(EX_PLAN, "title")) && echoSetEq(stepDescriptions(d), stepDescriptions(EX_PLAN)),
+  present_code_change: (d) => normEcho(prop(d, "filePath")) === normEcho(prop(EX_CODE_CHANGE, "filePath")) && normEcho(prop(d, "before")) === normEcho(prop(EX_CODE_CHANGE, "before")) && normEcho(prop(d, "after")) === normEcho(prop(EX_CODE_CHANGE, "after")),
+  log_reasoning: (d) => normEcho(prop(d, "action")) === normEcho(prop(EX_REASONING, "action")) || normEcho(prop(d, "reasoning")) === normEcho(prop(EX_REASONING, "reasoning")),
+  present_changeset: (d) => normEcho(prop(d, "title")) === normEcho(prop(EX_CHANGESET, "title")),
+  present_debrief: (d) => normEcho(prop(d, "summary")) === normEcho(prop(EX_DEBRIEF, "summary")),
+  present_explainer: (d) => normEcho(prop(d, "overview")) === normEcho(prop(EX_EXPLAINER, "overview"))
+};
+function formatExampleEchoError(toolName) {
+  const code = TOOL_ERROR_CODES.EXAMPLE_ECHO_REJECTED;
+  const text = `${code}: ${toolName} refused \u2014 this is the EXAMPLE payload from the validation-error message, not your real content. That sample only shows the SHAPE. Replace every value with your actual content (your real decision/context, findings, plan, or change) and call ${toolName} again. The artifact was NOT created.`;
+  return {
+    content: [{ type: "text", text }],
+    isError: true,
+    _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
+  };
+}
+function checkExampleEcho(toolName, data) {
+  const matcher = ECHO_MATCHERS[toolName];
+  if (matcher && matcher(data)) return formatExampleEchoError(toolName);
+  return null;
+}
+function admit(toolName, data) {
+  const echo = checkExampleEcho(toolName, data);
+  if (echo) return { ok: false, error: echo };
+  return { ok: true, data };
+}
+var TRUNCATION_PLAUSIBLE_CHARS = 400;
+function formatTruncationError(toolName, missingArray, presentField, presentLength) {
+  const code = TOOL_ERROR_CODES.TOOL_CALL_TRUNCATED;
+  const head = `${code}: ${toolName} refused \u2014 \`${missingArray}\` is missing while \`${presentField}\` is present. `;
+  const diagnosis = presentLength >= TRUNCATION_PLAUSIBLE_CHARS ? `Your tool call appears to have been TRUNCATED in transit: \`${presentField}\` is ${presentLength} characters, so the arguments were most likely cut off mid-message before \`${missingArray}\` was written. Retry with a shorter \`${presentField}\` (move detail into the ${missingArray} themselves) or split the call. ` : `\`${presentField}\` is only ${presentLength} characters, so a mid-message cutoff is unlikely \u2014 you probably just left the required \`${missingArray}\` array out. Resend the same call WITH \`${missingArray}\` populated. If it fails the same way again, the call really is being truncated in transit: shorten \`${presentField}\` or split the call. `;
+  const text = head + diagnosis + `Do NOT resubmit any example payload as your content. The artifact was NOT created.`;
+  return {
+    content: [{ type: "text", text }],
+    isError: true,
+    _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
+  };
+}
+function detectTruncatedCall(toolName, args, presentField, missingArray) {
+  const present2 = prop(args, presentField);
+  const missing = prop(args, missingArray);
+  if (typeof present2 === "string" && present2.length > 0 && missing === void 0) {
+    return formatTruncationError(toolName, missingArray, presentField, present2.length);
+  }
+  return null;
+}
+var TO_CODE_FILE_KIND = {
+  added: "create",
+  modified: "modify",
+  deleted: "delete"
+};
+var TO_CHANGESET_FILE_KIND = {
+  create: "added",
+  modify: "modified",
+  delete: "deleted"
+};
+function aliasFileKind(v2, map2) {
+  return typeof v2 === "string" && map2[v2] ? map2[v2] : v2;
+}
+function aliasFileArray(files, map2) {
+  if (!Array.isArray(files)) return files;
+  return files.map(
+    (f) => f && typeof f === "object" && "changeType" in f ? { ...f, changeType: aliasFileKind(f.changeType, map2) } : f
+  );
+}
+function aliasPlanVisuals(visuals) {
+  if (!Array.isArray(visuals)) return visuals;
+  return visuals.map((v2) => {
+    if (!v2 || typeof v2 !== "object" || !Array.isArray(v2.files)) return v2;
+    const files = v2.files.map(
+      (f) => f && typeof f === "object" && "change" in f ? { ...f, change: aliasFileKind(f.change, TO_CODE_FILE_KIND) } : f
+    );
+    return { ...v2, files };
+  });
+}
+function aliasField(o, from, to) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return o;
+  const rec = o;
+  const toVal = rec[to];
+  const toEmpty = toVal === void 0 || toVal === null || typeof toVal === "string" && toVal.length === 0;
+  const fromVal = rec[from];
+  if (toEmpty && typeof fromVal === "string" && fromVal.length > 0) {
+    return { ...rec, [to]: fromVal };
+  }
+  return o;
+}
+function aliasSectionField(sections, from, to) {
+  if (!Array.isArray(sections)) return sections;
+  return sections.map((s) => aliasField(s, from, to));
+}
+function validatePresentFindingsInput(args) {
+  const result2 = ResearchContentSchema.safeParse({
+    summary: args?.summary,
+    // `findings` carries per-finding `concept` (R4 P-A) — passed whole, so the
+    // schema validates + preserves it; a malformed concept errors loudly here.
+    findings: args?.findings,
+    openQuestions: args?.openQuestions,
+    // R4 P-B — visuals must reach the schema to survive to disk. aliasPlanVisuals
+    // normalizes a file_map visual's cross-family change kind (added→create).
+    visuals: aliasPlanVisuals(args?.visuals)
+  });
+  if (result2.success) return admit("present_findings", result2.data);
+  const truncated = detectTruncatedCall("present_findings", args, "summary", "findings");
+  if (truncated) return { ok: false, error: truncated };
+  return { ok: false, error: formatValidationError("present_findings", result2.error, EXAMPLE_FINDINGS, args) };
+}
+var PresentOptionsInputSchema = external_exports.object({
+  context: external_exports.string().min(1),
+  // M1.1 — optional short question naming the fork. Trimmed + capped so it
+  // stays a header, not a paragraph (the full background lives in `context`).
+  title: external_exports.string().trim().min(1).max(80).optional().describe("A short question naming the fork, e.g. 'Which storage format for tags?' \u2014 the full background stays in context. Becomes the card header + the decision/session title."),
+  options: external_exports.array(DecisionOptionBaseSchema.extend({
+    id: external_exports.string().min(1).describe("Stable id \u2014 discussion threads anchor to it; KEEP IT ACROSS REVISIONS so a comment thread on an option survives a tune"),
+    title: external_exports.string().min(1),
+    visuals: external_exports.array(PlanVisualSchema.extend({ id: external_exports.string().optional() })).optional()
+  })).min(2).max(4),
+  stakes: external_exports.enum(["low", "medium", "high"]).optional()
+});
+function validatePresentOptionsInput(args) {
+  const aliased = aliasField(args, "question", "context");
+  const result2 = PresentOptionsInputSchema.safeParse(aliased);
+  if (result2.success) return admit("present_options", result2.data);
+  const truncated = detectTruncatedCall("present_options", aliased, "context", "options");
+  if (truncated) return { ok: false, error: truncated };
+  return { ok: false, error: formatValidationError("present_options", result2.error, EXAMPLE_OPTIONS, args) };
+}
+function validatePresentSpecInput(args) {
+  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
+  if (!titleParse.success) {
+    return { ok: false, error: formatValidationError("present_spec", titleParse.error, EXAMPLE_SPEC, args) };
+  }
+  const contentParse = SpecContentSchema.safeParse({
+    objective: args?.objective,
+    context: args?.context,
+    requirements: args?.requirements,
+    design: args?.design,
+    tasks: args?.tasks,
+    openQuestions: args?.openQuestions,
+    visuals: args?.visuals,
+    edgePaths: args?.edgePaths
+  });
+  if (!contentParse.success) {
+    return { ok: false, error: formatValidationError("present_spec", contentParse.error, EXAMPLE_SPEC, args) };
+  }
+  const idError = specIdError(contentParse.data);
+  if (idError) return { ok: false, error: idError };
+  return admit("present_spec", { title: titleParse.data.title, ...contentParse.data });
+}
+function validatePresentPlanInput(args) {
+  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
+  if (!titleParse.success) {
+    return { ok: false, error: formatValidationError("present_plan", titleParse.error, EXAMPLE_PLAN, args) };
+  }
+  const contentParse = PlanContentSchema.safeParse({
+    // M1.2 — a plan step's structured FileChange list uses the code family too;
+    // accept the changeset family and normalize both step files and file_map
+    // visuals to create/modify/delete.
+    steps: Array.isArray(args?.steps) ? args.steps.map(
+      (s) => s && typeof s === "object" && "files" in s ? { ...s, files: aliasFileArray(s.files, TO_CODE_FILE_KIND) } : s
+    ) : args?.steps,
+    estimatedChanges: args?.estimatedChanges,
+    visuals: aliasPlanVisuals(args?.visuals)
+  });
+  if (!contentParse.success) {
+    return { ok: false, error: formatValidationError("present_plan", contentParse.error, EXAMPLE_PLAN, args) };
+  }
+  return admit("present_plan", { title: titleParse.data.title, ...contentParse.data });
+}
+function validatePresentCodeChangeInput(args) {
+  const result2 = CodeChangeContentSchema.safeParse({
+    filePath: args?.filePath,
+    // M1.2 — accept the changeset family (added/modified/deleted) too.
+    changeType: aliasFileKind(args?.changeType, TO_CODE_FILE_KIND),
+    before: args?.before ?? "",
+    after: args?.after ?? "",
+    reasoning: args?.reasoning,
+    confidence: args?.confidence,
+    // Y5 — pass the agent-supplied concept through so the artifact carries it.
+    concept: args?.concept
+  });
+  if (result2.success) return admit("present_code_change", result2.data);
+  return { ok: false, error: formatValidationError("present_code_change", result2.error, EXAMPLE_CODE_CHANGE, args) };
+}
+function validatePresentChangesetInput(args) {
+  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
+  if (!titleParse.success) {
+    return { ok: false, error: formatValidationError("present_changeset", titleParse.error, EXAMPLE_CHANGESET, args) };
+  }
+  const contentParse = ChangesetContentSchema.safeParse({
+    summary: args?.summary,
+    // M1.2 — accept the code_change family (create/modify/delete) on each file.
+    files: aliasFileArray(args?.files, TO_CHANGESET_FILE_KIND),
+    risks: args?.risks,
+    // reviewState is HUMAN-driven (set via the review route), never taken from
+    // agent input — deliberately not read here.
+    // Q6 (#232) — reviewIntent/source ARE agent-supplied: only the agent knows
+    // whether it is proposing this diff or showing someone else's PR. Both
+    // optional; absent reviewIntent means "local", the pre-Q6 meaning.
+    reviewIntent: args?.reviewIntent,
+    source: args?.source,
+    // R4 P-B — changeset-level visuals ("the shape of what this PR touches").
+    visuals: aliasPlanVisuals(args?.visuals)
+  });
+  if (!contentParse.success) {
+    return { ok: false, error: formatValidationError("present_changeset", contentParse.error, EXAMPLE_CHANGESET, args) };
+  }
+  return admit("present_changeset", { title: titleParse.data.title, ...contentParse.data });
+}
+function validatePresentDebriefInput(args) {
+  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
+  if (!titleParse.success) {
+    return { ok: false, error: formatValidationError("present_debrief", titleParse.error, EXAMPLE_DEBRIEF, args) };
+  }
+  const forged = SERVER_SET_DEBRIEF_KEYS.filter((k) => args && typeof args === "object" && Object.prototype.hasOwnProperty.call(args, k));
+  if (forged.length > 0) {
+    return {
+      ok: false,
+      error: {
+        content: [{ type: "text", text: `INPUT_VALIDATION_FAILED: present_debrief refused \u2014 ${forged.map((k) => `\`${k}\``).join(", ")} ${forged.length === 1 ? "is" : "are"} set by the server, never by the caller. Remove ${forged.length === 1 ? "it" : "them"} (when revising, don't echo ${forged.length === 1 ? "it" : "them"} back from the earlier version) and call again. The artifact was NOT created.` }],
+        isError: true,
+        _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
+      }
+    };
+  }
+  if (args && typeof args === "object" && args.requirementClaims !== void 0) {
+    const claims = RequirementClaimsSchema.safeParse(args.requirementClaims);
+    if (!claims.success) {
+      const lines = claims.error.issues.slice(0, 6).map((i) => `  \u2022 requirementClaims${i.path.map((p) => typeof p === "number" ? `[${p}]` : `.${String(p)}`).join("")}: ${i.message}`);
+      const more = claims.error.issues.length > 6 ? `
+  \u2022 \u2026and ${claims.error.issues.length - 6} more` : "";
+      return {
+        ok: false,
+        error: {
+          content: [{ type: "text", text: `INPUT_VALIDATION_FAILED: present_debrief refused \u2014 requirementClaims is invalid, so nothing was saved (a claim list is accepted whole or not at all):
+${lines.join("\n")}${more}
+Each claim: {requirementId, claim: "met"|"unmet"|"unknown", evidence?, notRun?, explanation?}; met needs evidence; unmet/unknown need evidence, notRun or explanation; one claim per requirementId; no extra keys or nulls. Fix it and call again. The artifact was NOT created.` }],
+          isError: true,
+          _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
+        }
+      };
+    }
+  }
+  const contentParse = DebriefContentSchema.safeParse({
+    summary: args?.summary,
+    // S1 — accept the explainer's `heading` spelling on a debrief section and
+    // normalize it to this type's canonical `title` (fills title only when
+    // absent), so switching between the two walk-through types doesn't reject.
+    sections: aliasSectionField(args?.sections, "heading", "title"),
+    decisionsMade: args?.decisionsMade,
+    needsYourEyes: args?.needsYourEyes,
+    deferred: args?.deferred,
+    openQuestions: args?.openQuestions,
+    // R4 P-B — visuals framing the debrief.
+    visuals: aliasPlanVisuals(args?.visuals),
+    // #572 B1 — strict, whole-list admission (requirement-claims.ts): a
+    // malformed, duplicate or over-cap claim fails the call; nothing partial.
+    requirementClaims: args?.requirementClaims
+  });
+  if (!contentParse.success) {
+    return { ok: false, error: formatValidationError("present_debrief", contentParse.error, EXAMPLE_DEBRIEF, args) };
+  }
+  return admit("present_debrief", { title: titleParse.data.title, ...contentParse.data });
+}
+function validatePresentExplainerInput(args) {
+  const result2 = ExplainerContentSchema.safeParse({
+    title: args?.title,
+    overview: args?.overview,
+    // S1 — accept the debrief's `title` spelling on an explainer section and
+    // normalize it to this type's canonical `heading` (fills heading only when
+    // absent), so switching between the two walk-through types doesn't reject.
+    // The artifact-level `title` above is a separate top-level field, untouched.
+    sections: aliasSectionField(args?.sections, "title", "heading"),
+    relatedArtifactIds: args?.relatedArtifactIds,
+    suggestedQuestions: args?.suggestedQuestions,
+    // R4 P-B — the explainer's visuals (the round-13 headline: "draw me the
+    // shape"). Must reach the schema or they are silently stripped.
+    visuals: aliasPlanVisuals(args?.visuals),
+    // R4 P-C — the honest-gaps list.
+    unknowns: args?.unknowns
+  });
+  if (result2.success) return admit("present_explainer", result2.data);
+  const truncated = detectTruncatedCall("present_explainer", args, "overview", "sections");
+  if (truncated) return { ok: false, error: truncated };
+  return { ok: false, error: formatValidationError("present_explainer", result2.error, EXAMPLE_EXPLAINER, args) };
+}
+var EXAMPLE_PAGE = `{
+  "title": "Session cache: three invalidation strategies",
+  "summary": "The trade-offs side by side. Which one should I build?",
+  "path": "docs/review/cache-options.html"
+}`;
+var PresentPageInputSchema = external_exports.object({
+  title: external_exports.string().min(1).optional().describe("The page's title (optional: inferred from <title>, first <h1>, or filename when omitted)"),
+  summary: external_exports.string().optional().describe("One or two sentences TO your pair: what the page shows and what you want from them. Rendered above the page."),
+  html: external_exports.string().min(1).optional().describe("The page as inline, self-contained HTML (inline CSS/JS; no network: the frame blocks it). Give `html` OR `path`, not both."),
+  path: external_exports.string().min(1).optional().describe("A UTF-8 HTML file inside the project root (relative or absolute), read at present time and again on each save while the page is under review. Give `html` OR `path`, not both."),
+  concept: external_exports.union([external_exports.string().min(1), DecisionOptionConceptSchema]).optional().describe("The named pattern this page proposes, if any (e.g. 'write-through cache purge'). A reject records it, and the gate matches future proposals against it.")
+});
+function pageError(toolName, message, code = "INPUT_VALIDATION_FAILED") {
+  const c = TOOL_ERROR_CODES[code];
+  return {
+    content: [{ type: "text", text: `${c}: ${toolName} refused \u2014 ${message} The artifact was NOT created.` }],
+    isError: true,
+    _meta: { code: c, retryable: TOOL_ERROR_RETRYABLE[c] }
+  };
+}
+function utf8ByteLength(s) {
+  return Buffer.byteLength(s, "utf8");
+}
+function pageTooLargeError(toolName, bytes2) {
+  return pageError(
+    toolName,
+    `the page is ${Math.ceil(bytes2 / 1024)} KB, over the ${PAGE_HTML_MAX_BYTES / (1024 * 1024)} MB cap. Trim inline assets (large data: URIs, embedded fonts) and present it again.`,
+    "PAYLOAD_TOO_LARGE"
+  );
+}
+function validatePresentPageInput(args) {
+  const result2 = PresentPageInputSchema.safeParse({
+    title: args?.title,
+    summary: args?.summary,
+    html: args?.html,
+    path: args?.path,
+    concept: args?.concept
+  });
+  if (!result2.success) {
+    return { ok: false, error: formatValidationError("present_page", result2.error, EXAMPLE_PAGE, args) };
+  }
+  const d = result2.data;
+  if (d.html === void 0 === (d.path === void 0)) {
+    return {
+      ok: false,
+      error: pageError("present_page", "give exactly one of `html` (inline page) or `path` (an HTML file inside the project).")
+    };
+  }
+  if (d.html !== void 0) {
+    const bytes2 = utf8ByteLength(d.html);
+    if (bytes2 > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("present_page", bytes2) };
+  }
+  const concept = typeof d.concept === "string" ? { name: d.concept.trim() } : d.concept;
+  return admit("present_page", {
+    ...d.title !== void 0 ? { title: d.title } : {},
+    ...d.summary !== void 0 && d.summary.trim() ? { summary: d.summary } : {},
+    ...d.html !== void 0 ? { html: d.html } : {},
+    ...d.path !== void 0 ? { path: d.path } : {},
+    ...concept && concept.name ? { concept } : {}
+  });
+}
+function validateRevisePageInput(args) {
+  if (args && args.path !== void 0) {
+    return { ok: false, error: pageError("revise_artifact", "a page revision takes the new page as inline `html`; `path` is read only by present_page.") };
+  }
+  if (args && args.sourcePath !== void 0) {
+    return { ok: false, error: pageError("revise_artifact", "`sourcePath` is set by the server; leave it out of the revised content.") };
+  }
+  const result2 = PageContentSchema.safeParse({
+    title: args?.title,
+    summary: args?.summary,
+    html: args?.html,
+    concept: args?.concept
+  });
+  if (!result2.success) {
+    return { ok: false, error: formatValidationError("revise_artifact", result2.error, EXAMPLE_PAGE, args) };
+  }
+  const bytes2 = utf8ByteLength(result2.data.html);
+  if (bytes2 > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("revise_artifact", bytes2) };
+  return { ok: true, data: result2.data };
+}
+function validateLogReasoningInput(args) {
+  const result2 = ReasoningContentSchema.safeParse({
+    action: args?.action,
+    reasoning: args?.reasoning,
+    concept: args?.concept,
+    evidence: args?.evidence,
+    relatesTo: args?.relatesTo,
+    alternativesConsidered: args?.alternativesConsidered,
+    alternativeDetails: args?.alternativeDetails,
+    confidence: args?.confidence
+  });
+  if (result2.success) return admit("log_reasoning", result2.data);
+  return { ok: false, error: formatValidationError("log_reasoning", result2.error, EXAMPLE_REASONING, args) };
+}
+var ARTIFACT_TITLE = external_exports.string().min(1).describe("Descriptive title for this artifact (e.g. 'Authentication System Analysis')");
+var SERVED_REQUEST_ID = external_exports.string().optional().describe("If this artifact serves a human request (from check_feedback's 'Human requests' block), the request id (e.g. 'req_ab12cd34ef') \u2014 links it so the request clears");
+var FEATURE_TAG = external_exports.string().optional().describe("A short, STABLE tag for the feature/milestone this work belongs to (e.g. 'milestone-7', 'auth-rework'). Keep it IDENTICAL across every artifact of the same feature so they group together in the Features view \u2014 match the human's milestone naming if one exists; don't invent a new tag per run.");
+var PRESENTED_BY = external_exports.string().optional().describe("Optional label for WHO is presenting (e.g. 'coordinator', 'builder:auth-fix', 'reviewer'). Subagents: set it, then call check_feedback({presentedBy}) with the same label so you receive (and consume) only the feedback on your own artifacts.");
+var BRIEF_ID = external_exports.string().min(1).max(MAX_SPEC_ID_LENGTH);
+var BRIEF_REF = external_exports.object({
+  artifactId: external_exports.string().min(1).max(MAX_BRIEF_REF_ARTIFACT_ID_LENGTH).describe("The approved brief's EXACT artifact id (a present_spec art_ id; each revision has its own id, so this pins one version)"),
+  requirementIds: external_exports.array(BRIEF_ID).max(MAX_BRIEF_REF_IDS).optional().describe("The brief's requirements[].id values this card deviates from"),
+  edgePathIds: external_exports.array(BRIEF_ID).max(MAX_BRIEF_REF_IDS).optional().describe("The brief's edgePaths[].id values this card concerns")
+}).optional().describe("Exception to a brief: name the governing brief version and the requirement it deviates from. A declared link, not drift detection. A bad or unknown ref is dropped with a warning; the card is still presented. To re-brief, present a new card against the new brief's id.");
+var DEBRIEF_BRIEF_REF = external_exports.object({
+  artifactId: external_exports.string().min(1).max(MAX_BRIEF_REF_ARTIFACT_ID_LENGTH).describe("The brief's EXACT artifact id (a present_spec art_ id; each revision has its own id, so this pins one version)")
+}).strict().optional().describe("The brief this debrief accounts against. Pair it with requirementClaims. A bad or unknown ref is dropped with a warning (noted on the debrief); the debrief is still presented.");
+var TOOL_INPUT_SCHEMAS = {
+  // #206 (I1) — `feature` is advertised on EVERY artifact-creating tool (the
+  // whole point of slice 2: tag at the source so grouping recall stops leaking).
+  // Advertisement-only, like servedRequestId — the per-tool validators build
+  // their content from named fields and ignore it; the HANDLER reads args.feature
+  // and threads it to createArtifact, which normalizes + persists featureId.
+  present_findings: ResearchContentSchema.extend({
+    title: ARTIFACT_TITLE.optional(),
+    feature: FEATURE_TAG,
+    presentedBy: PRESENTED_BY
+  }),
+  present_options: PresentOptionsInputSchema.extend({
+    relatedFindings: external_exports.array(external_exports.string()).optional().describe("Artifact IDs of findings that motivated this decision"),
+    feature: FEATURE_TAG,
+    presentedBy: PRESENTED_BY,
+    briefRef: BRIEF_REF
+  }),
+  present_spec: SpecContentSchema.extend({ title: ARTIFACT_TITLE, servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY }),
+  present_plan: PlanContentSchema.extend({
+    title: ARTIFACT_TITLE,
+    relatedFindings: external_exports.array(external_exports.string()).optional().describe("Artifact IDs of findings that motivated this plan"),
+    servedRequestId: SERVED_REQUEST_ID,
+    feature: FEATURE_TAG,
+    presentedBy: PRESENTED_BY
+  }),
+  present_code_change: CodeChangeContentSchema.extend({
+    before: external_exports.string().optional().describe("Code before the change \u2014 omit for created files (server defaults to empty)"),
+    after: external_exports.string().describe("Code after the change \u2014 empty string for deletions"),
+    // D4 review — the handler consumes this (relatedArtifactIds) but the
+    // derived schema stopped advertising it: finding→code-change links died
+    // of undiscoverability.
+    relatedFindings: external_exports.array(external_exports.string()).optional().describe("Artifact IDs of findings that motivated this change"),
+    feature: FEATURE_TAG,
+    presentedBy: PRESENTED_BY
+  }),
+  log_reasoning: ReasoningContentSchema,
+  // #171/#175 — multi-file changeset. `reviewState` and `reviewReasons` are
+  // HUMAN-driven (set via the review route), so they're omitted from the
+  // advertised input — the agent never sends them.
+  present_changeset: ChangesetContentSchema.omit({ reviewState: true, reviewReasons: true }).extend({ title: ARTIFACT_TITLE, feature: FEATURE_TAG, presentedBy: PRESENTED_BY }),
+  // #190 — the end-of-feature debrief. `summary` is the only required content
+  // field (all others optional-tolerant); title is artifact-level.
+  present_debrief: DebriefContentSchema.extend({ title: ARTIFACT_TITLE, servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY, briefRef: DEBRIEF_BRIEF_REF }),
+  // #190 A2 — the read-only explainer walk-through. `title`, `overview`, and a
+  // non-empty `sections[]` are the required core; `title` lives IN the content
+  // schema (it doubles as the artifact title). G1 (#198b) adds the optional
+  // servedRequestId linkage (the validator ignores it — it builds its own
+  // content object from named fields — so it stays advertisement-only).
+  present_explainer: ExplainerContentSchema.extend({ servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY }),
+  // #680 — the HTML-first page. `html` XOR `path` is enforced by the validator
+  // (a JSON-Schema oneOf would be advertised but is poorly supported by clients).
+  present_page: PresentPageInputSchema.extend({ servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY })
+};
+
+// src/mcp/task-handles.ts
+function taskKindForArtifactType(type) {
+  switch (type) {
+    case "research":
+      return "findings";
+    case "decision":
+      return "options";
+    case "spec":
+      return "spec";
+    case "plan":
+      return "plan";
+    case "code_change":
+      return "code_change";
+    case "reasoning":
+      return "log_reasoning";
+    default:
+      return null;
+  }
+}
+async function taskHandleForArtifact(artifact, store) {
+  const taskKind = taskKindForArtifactType(artifact.type) ?? "log_reasoning";
+  const createdAt = artifact.createdAt;
+  const lastUpdatedAt = artifact.updatedAt ?? artifact.createdAt;
+  let status;
+  let response;
+  if (artifact.status === "retracted") {
+    status = "failed";
+  } else if (artifact.status === "superseded") {
+    status = "cancelled";
+  } else if (artifact.status === "obsolete") {
+    status = "cancelled";
+  } else if (artifact.type === "reasoning") {
+    status = "completed";
+  } else if (artifact.type === "decision") {
+    const decisionContent = artifact.content ?? {};
+    const decisionId = decisionContent.decisionId;
+    if (decisionId) {
+      const resolved = await store.getResolvedDecisions();
+      const match2 = resolved.find((d) => d.decisionId === decisionId);
+      if (match2?.response) {
+        status = "completed";
+        response = match2.response;
+      } else {
+        status = "input_required";
+      }
+    } else {
+      status = "input_required";
+    }
+  } else if (artifact.type === "plan") {
+    const verdict = await store.getPlanReviewVerdict(artifact.id);
+    if (verdict) {
+      status = "completed";
+      response = verdict;
+    } else {
+      status = "input_required";
+    }
+  } else if (artifact.status === "approved" || artifact.status === "rejected" || artifact.status === "revised") {
+    status = "completed";
+    response = { status: artifact.status };
+  } else {
+    status = "input_required";
+  }
+  return {
+    id: artifact.id,
+    taskKind,
+    status,
+    artifactId: artifact.id,
+    response,
+    createdAt,
+    lastUpdatedAt
+  };
+}
+
+// src/mcp/tasks-probe.ts
+var MCP_TASKS_ENABLED = false;
+async function maybeEmitTaskHandle(_server, _artifact, _store) {
+  if (!MCP_TASKS_ENABLED) return;
+  void taskHandleForArtifact;
+}
+async function maybeUpdateTaskStatus(_server, _artifactId, _store) {
+  if (!MCP_TASKS_ENABLED) return;
+  void taskHandleForArtifact;
+}
+
+// src/mcp/brief-ref.ts
+var DROPPED = "briefRef dropped, so this card has no brief link:";
+function hasRawBriefRef(args) {
+  return !!args && typeof args === "object" && args.briefRef !== void 0;
+}
+function normalizeNewBriefRef(raw2, artifacts, sessionId) {
+  if (raw2 === void 0) return { notes: [] };
+  const problems = briefRefProblems(raw2);
+  if (problems.length > 0) {
+    return { notes: [`${DROPPED} ${problems.join("; ")}. Nothing was truncated; the card itself was presented. Fix the ref and present a new card if it should name its brief.`] };
+  }
+  const parsed = BriefRefSchema.parse(raw2);
+  const ref = {
+    artifactId: parsed.artifactId,
+    ...parsed.requirementIds ? { requirementIds: [...parsed.requirementIds] } : {},
+    ...parsed.edgePathIds ? { edgePathIds: [...parsed.edgePathIds] } : {}
+  };
+  if (!artifacts) {
+    return { notes: [`${DROPPED} this session's artifacts couldn't be read to check ${ref.artifactId}. The card itself was presented.`] };
+  }
+  const target = artifacts.find((a) => a.id === ref.artifactId);
+  if (!target || target.sessionId !== sessionId) {
+    return { notes: [`${DROPPED} ${ref.artifactId} is not an artifact in this session. Other sessions aren't searched. The card itself was presented.`] };
+  }
+  if (target.type !== "spec") {
+    return { notes: [`${DROPPED} ${ref.artifactId} is a ${target.type}, not a brief (a present_spec artifact). The card itself was presented.`] };
+  }
+  const view = describeBriefPin(ref, artifacts, sessionId);
+  const notes = [`Linked: ${formatBriefPin(view)}. This is a declared link, not a check that the requirement is the right one.`];
+  if (view.closed) {
+    notes.push(`The pinned brief ${ref.artifactId} (v${view.version}) is ${view.status}. The link stays on that exact version and was not moved to a newer one. To raise this against the current brief, present a new card with its id.`);
+  }
+  for (const g of view.grains) {
+    const what = g.kind === "edgePath" ? "edge path" : "requirement";
+    if (g.match === "unknown") notes.push(`${what} ${JSON.stringify(g.id)} isn't in ${ref.artifactId} v${view.version}. It's kept and marked unknown.`);
+    if (g.match === "ambiguous") notes.push(`${what} ${JSON.stringify(g.id)} matches more than one row in ${ref.artifactId} v${view.version} (a legacy duplicate id). It's kept and marked ambiguous.`);
+  }
+  return { ref, notes };
+}
+function formatBriefNotes(n) {
+  return n.notes.length > 0 ? `
+
+${n.notes.join("\n")}` : "";
+}
+function savedBriefAdvisory(saved, args, artifacts) {
+  if (!saved) return "";
+  const read = readBriefRef(saved.briefRef);
+  if (read === void 0) {
+    return hasRawBriefRef(args) ? `
+
+No brief link was saved for ${saved.id}; the original reason is unavailable on replay. To link it, present a new card.` : "";
+  }
+  if (!read.ok) {
+    return `
+
+Brief link (current): the saved link${read.rawId ? ` to ${read.rawId}` : ""} is unreadable or out of policy, so it's shown raw and marked unavailable (version unknown).`;
+  }
+  const view = describeBriefPin(read.ref, artifacts, saved.sessionId);
+  return `
+
+Brief link (current, from the saved card): ${formatBriefPin(view)}.`;
+}
+function frozenBriefRefOf(candidates) {
+  if (candidates.length === 0) return { found: false };
+  let first;
+  let value;
+  for (const c of candidates) {
+    if (!Object.prototype.hasOwnProperty.call(c, "frozenBriefRef")) return { found: false };
+    const raw2 = c.frozenBriefRef;
+    let ref;
+    if (raw2 !== null) {
+      const parsed = BriefRefSchema.safeParse(raw2);
+      if (!parsed.success) return { found: false };
+      ref = parsed.data;
+    }
+    const key2 = stableStringify(ref ?? null);
+    if (first === void 0) {
+      first = key2;
+      value = ref;
+    } else if (key2 !== first) return { found: false };
+  }
+  return value ? { found: true, ref: value } : { found: true };
+}
+var DEBRIEF_DROPPED = "briefRef dropped, so this debrief has no brief link:";
+var DROP_TEXT = {
+  invalid_ref: () => "the ref is malformed",
+  grain_ids_not_allowed: () => "a debrief's briefRef is {artifactId} only. Report per-requirement status in requirementClaims instead of requirementIds/edgePathIds",
+  artifacts_unreadable: (id) => `this session's artifacts couldn't be read to check ${id}`,
+  not_in_session: (id) => `${id} is not an artifact in this session. Other sessions aren't searched`,
+  not_a_spec: (id) => `${id} is not a brief (a present_spec artifact)`,
+  ambiguous_target: (id) => `more than one artifact in this session has the id ${id}, so the link can't name one version`
+};
+function normalizeDebriefBriefRef(raw2, artifacts, sessionId) {
+  if (raw2 === void 0) return { notes: [] };
+  const drop = (reason, extra = "") => {
+    const diagnostic = briefRefDiagnosticFor(raw2, reason);
+    const id2 = diagnostic.attemptedArtifactId ?? "the given id";
+    return { diagnostic, notes: [`${DEBRIEF_DROPPED} ${DROP_TEXT[reason](id2)}${extra}. The debrief itself was presented; any requirement claims are kept as unattributed (no brief, so no coverage). The rejected link is noted on the debrief.`] };
+  };
+  const problems = briefRefProblems(raw2);
+  if (problems.length > 0) return drop("invalid_ref", ` (${problems.join("; ")})`);
+  const shape = raw2;
+  if (shape.requirementIds !== void 0 || shape.edgePathIds !== void 0) return drop("grain_ids_not_allowed");
+  const id = raw2.artifactId;
+  const sameSession = (artifacts ?? []).filter((a) => a.id === id && a.sessionId === sessionId);
+  if (sameSession.length > 1) return drop("ambiguous_target");
+  const canonical2 = normalizeNewBriefRef(raw2, artifacts, sessionId);
+  if (!canonical2.ref) {
+    if (!artifacts) return drop("artifacts_unreadable");
+    return drop(sameSession.length === 0 ? "not_in_session" : sameSession[0].type !== "spec" ? "not_a_spec" : "ambiguous_target");
+  }
+  const view = describeBriefPin(canonical2.ref, sameSession, sessionId);
+  const notes = [`Linked: ${formatBriefPin(view, "account")}. A declared link: your claims are your account, not acceptance.`];
+  if (view.closed) {
+    notes.push(`The pinned brief ${canonical2.ref.artifactId} (v${view.version}) is ${view.status}. The link stays on that exact version and was not moved to a newer one.`);
+  }
+  return { ref: canonical2.ref, notes };
+}
+
+// src/mcp/stance-admission.ts
+var STANCE_MESSAGES = {
+  blockHint: "If this is a false positive, ask your pair to choose **Allow this proposal once** on the block card. Then retry this **identical** call (every argument the same, not only the matched text). You cannot grant this yourself.",
+  admitted: (via, stances, reasons) => `Admitted once under an allowance your pair granted (${via.toUpperCase()}) for stance ${stances.map((s) => `"${s}"`).join(" and ")} (reason: ${reasons.map((r) => `"${r}"`).join("; ")}). It covered this exact version only. If you revise this artifact and the revision still matches the stance, your pair must allow it again. The stance still applies to everything else. A direct edit carrying this content will still prompt your pair.`,
+  replayed: (artifactId) => `Already admitted. Returning the original result for ${artifactId}. Nothing new was created.`,
+  dependencyChanged: (dep) => `The proposal your pair allowed depended on ${dep.what === "target" ? `the state of ${dep.id}` : dep.id ?? "there being no earlier change to this file"}, which changed. Ask your pair to allow the new version.`,
+  versionMismatch: "The allowance your pair granted covers a different version of this call than the one you sent now, so nothing was created. Retry the identical call you were blocked on, or ask your pair to allow this version.",
+  inactive: (state, artifactId, ceilingAt) => state === "used" ? `Your pair's allowance for this exact call was already used${artifactId ? ` (${artifactId})` : ""}.` : state === "revoked" ? "Your pair revoked the allowance for this exact call." : state === "ended" ? "Your pair's allowance for this exact call ended with its Claude session." : state === "expired" ? `Your pair's allowance for this exact call expired${ceilingAt ? ` at ${ceilingAt}` : ""}.` : state === "changed" ? "The allowance for this call was replaced after the proposal changed." : ""
+};
+async function beginStanceOperation(ctx, toolName, args) {
+  const handle = { operationId: `op_${nanoid3(16)}`, callFingerprint: callFingerprint(toolName, args) };
+  if (!ctx.store.runStanceOperation) return { handle };
+  try {
+    const result2 = await ctx.store.runStanceOperation(handle.operationId, { callFingerprint: handle.callFingerprint });
+    if (result2?.status === "replayed") return { handle, replay: result2 };
+    if (result2?.status === "none") return { handle };
+    return { handle, refusal: probeRefusal(false, `unexpected status ${String(result2?.status)}`) };
+  } catch (error51) {
+    const e = error51;
+    if (e.status === 404 && !e.code) return { handle };
+    if (e.code === "stance_exception_operation_inconsistent") return { handle, refusal: probeRefusal(true, e.message ?? "") };
+    return { handle, refusal: probeRefusal(false, e.message ?? String(error51)) };
+  }
+}
+function probeRefusal(inconsistent, detail) {
+  return {
+    content: [{
+      type: "text",
+      text: inconsistent ? `An earlier allowed version of this exact call left an operation record that doesn't match its own history, so deepPairing won't finish or repeat it. Nothing new was created. Tell your pair; don't retry this identical call. (${detail})` : `deepPairing couldn't confirm whether an earlier identical call already went through, so nothing new was created. Retry this identical call in a moment. (${detail})`
+    }],
+    isError: true,
+    _meta: { code: inconsistent ? "STANCE_OPERATION_INCONSISTENT" : "STANCE_OPERATION_UNCONFIRMED", retryable: !inconsistent }
+  };
+}
+function admittedResult(op, extra = "") {
+  const artifactId = String(op.artifactId);
+  const decisionId = typeof op.decisionId === "string" ? op.decisionId : void 0;
+  const ids = `${artifactId}${decisionId ? `, decision ${decisionId}` : ""}`;
+  const skipped = typeof op.supersedeSkipped === "string" ? ` (${String(op.parentId)} was left ${op.supersedeSkipped}: your pair closed it after the allowance, so it was not superseded.)` : "";
+  const text = op.status === "replayed" ? `${STANCE_MESSAGES.replayed(ids)}${skipped}` : `Presented for review (${ids}). ${STANCE_MESSAGES.admitted(String(op.grantedVia ?? "ui"), op.stances ?? [], op.reasons ?? [])}${skipped} Call check_feedback for your pair's response.`;
+  const fullText = `${text}${extra}`;
+  return {
+    content: [{ type: "text", text: fullText }],
+    structuredContent: {
+      artifactId,
+      ...decisionId ? { decisionId } : {},
+      admitted: true,
+      ...op.status === "replayed" ? { replayed: true } : {}
+    }
+  };
+}
+function withLine(response, line) {
+  if (!line) return response;
+  const [first, ...rest] = response.content;
+  return { ...response, content: [{ type: "text", text: `${first.text}
+
+${line}` }, ...rest] };
+}
+async function admitBlockedProposal(ctx, input) {
+  const { toolName, handle, pre } = input;
+  let resolved = input.resolved;
+  const fits = !!resolved && Buffer.byteLength(JSON.stringify(resolved.snapshot)) <= MAX_SNAPSHOT_BYTES;
+  const exceptionFields = { callFingerprint: handle.callFingerprint, ...fits ? { snapshot: resolved.snapshot, preconditions: resolved.preconditions } : {} };
+  const blockOf = (event) => ({ ...event, ...exceptionFields });
+  const refuse2 = (event, source, response, line2 = "") => {
+    recordPreflightBlockEvent(ctx.store, ctx.broadcast, blockOf(event), source);
+    const hint = source === "session" && ctx.store.runStanceOperation ? STANCE_MESSAGES.blockHint : "";
+    return { response: withLine(response, [line2, hint].filter(Boolean).join("\n")) };
+  };
+  if (pre.source !== "session" || !ctx.store.inspectStanceExceptions || !ctx.store.runStanceOperation) {
+    return refuse2(pre.event, pre.source, pre.response);
+  }
+  let candidates = [];
+  let inactiveLine = "";
+  let rebound = false;
+  try {
+    const seen = await ctx.store.inspectStanceExceptions(handle.callFingerprint);
+    candidates = seen.candidates ?? [];
+    const frozen = input.rebindFrozenBriefRef && resolved ? frozenBriefRefOf(seen.candidates ?? []) : { found: false };
+    if (frozen.found && input.rebindFrozenBriefRef && resolved) {
+      const next = input.rebindFrozenBriefRef(frozen.ref);
+      rebound = stableStringify(next.snapshot) !== stableStringify(resolved.snapshot);
+      resolved = next;
+    }
+    const first = (seen.inactive ?? [])[0];
+    if (first?.state) inactiveLine = STANCE_MESSAGES.inactive(first.state, first.artifactId, first.ceilingAt);
+  } catch {
+    candidates = [];
+  }
+  if (candidates.length === 0 || !resolved) return refuse2(pre.event, pre.source, pre.response, inactiveLine);
+  const regate = await input.regate(candidates.map((c) => c.stance));
+  if (regate && !regate.ok) return refuse2(regate.event, regate.source, regate.response);
+  const result2 = await ctx.store.runStanceOperation(handle.operationId, {
+    callFingerprint: handle.callFingerprint,
+    admission: {
+      exceptionIds: candidates.map((c) => c.id),
+      toolName,
+      snapshot: resolved.snapshot,
+      preconditions: resolved.preconditions,
+      ...regate?.ok ? { trace: { ...regate.trace } } : {},
+      // Without snapshot fields: the daemon re-attaches this request's.
+      block: { ...pre.event }
+    }
+  });
+  if (result2.status === "admitted" || result2.status === "replayed") return { admitted: result2, rebound };
+  const dep = result2.dependency;
+  if (result2.code === "stance_exception_dependencies_changed" && dep && typeof result2.newBlockId === "string") {
+    void ctx.store.recordMetric?.({ kind: "preflight_block", source: "session" });
+    return { response: withLine(pre.response, `${STANCE_MESSAGES.dependencyChanged(dep)}
+${STANCE_MESSAGES.blockHint}`) };
+  }
+  const line = dep ? STANCE_MESSAGES.dependencyChanged(dep) : result2.reason === "client_snapshot_mismatch" || result2.reason === "snapshot_mismatch" ? STANCE_MESSAGES.versionMismatch : STANCE_MESSAGES.inactive(String(result2.state ?? result2.reason ?? ""), result2.artifactId, result2.ceilingAt);
+  return refuse2(pre.event, pre.source, pre.response, line);
+}
+
+// src/mcp/tools/present-options.ts
+async function readArtifacts(ctx) {
+  try {
+    return await ctx.store.getArtifacts();
+  } catch {
+    return null;
+  }
+}
+function withSuffix(result2, suffix) {
+  if (!suffix) return result2;
+  const [first, ...rest] = result2.content;
+  return { ...result2, content: [{ type: "text", text: `${first.text}${suffix}` }, ...rest] };
+}
+async function normalizeBrief(ctx, args) {
+  if (!hasRawBriefRef(args)) return { notes: [] };
+  return normalizeNewBriefRef(args.briefRef, await readArtifacts(ctx), ctx.store.getSessionId());
+}
+async function savedAdvisoryFor(ctx, artifactId, args) {
+  if (!hasRawBriefRef(args)) return "";
+  const arts = await readArtifacts(ctx);
+  if (!arts) return "";
+  return savedBriefAdvisory(arts.find((a) => a.id === artifactId), args, arts);
+}
+async function handlePresentOptions(ctx, args, standalone) {
+  const validated = validatePresentOptionsInput(args);
+  if (!validated.ok) return validated.error;
+  const op = await beginStanceOperation(ctx, "present_options", args);
+  if (op.refusal) return op.refusal;
+  if (op.replay) {
+    const replayId = String(op.replay.artifactId);
+    return withPresentUrls(
+      withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, replayId, args)),
+      ctx.store.getLivePort?.() ?? ctx.port,
+      ctx.store.getSessionId?.(),
+      replayId
+    );
+  }
+  const { context, options: validatedOptions, stakes } = validated.data;
+  const title = validated.data.title;
+  const artifactTitle = title ?? context;
+  const proposedOptions = validatedOptions.map(
+    ({ visuals, ...option }) => visuals ? { ...option, visuals: visuals.map((v2, i) => ({ ...v2, id: v2.id ?? `${option.id}_visual_${i}` })) } : option
+  );
+  const pre = await preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
+    deferRecord: true,
+    ...standalone ? { standalone: true } : {}
+  });
+  if (!pre.ok) {
+    const brief2 = await normalizeBrief(ctx, args);
+    const snapshotWith = (briefRef) => wireForm({
+      kind: "create",
+      type: "decision",
+      title: artifactTitle,
+      content: { context, ...title ? { title } : {}, options: proposedOptions, stakes },
+      relatedArtifactIds: args?.relatedFindings,
+      feature: args?.feature,
+      ...briefRef ? { briefRef } : {}
+    });
+    const outcome = await admitBlockedProposal(ctx, {
+      toolName: "present_options",
+      handle: op.handle,
+      pre,
+      resolved: { snapshot: snapshotWith(brief2.ref), preconditions: [] },
+      regate: (exclude) => preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
+        deferRecord: true,
+        excludeStances: exclude,
+        ...standalone ? { standalone: true } : {}
+      }),
+      // The claim reuses the pin the human allowed, not this call's lookup.
+      rebindFrozenBriefRef: (frozen) => ({ snapshot: snapshotWith(frozen), preconditions: [] })
+    });
+    if ("response" in outcome) return outcome.response;
+    const arts = await ctx.store.getArtifacts();
+    const admitted = arts.find((a) => a.id === String(outcome.admitted.artifactId));
+    notifyResourcesListChanged(ctx.server);
+    if (admitted && ctx.server) await maybeEmitTaskHandle(ctx.server, admitted, ctx.store);
+    const briefLine = outcome.admitted.status === "admitted" && !outcome.rebound ? formatBriefNotes(brief2) : savedBriefAdvisory(admitted, args, arts);
+    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+    const admittedId = String(outcome.admitted.artifactId);
+    return withPresentUrls(
+      admittedResult(outcome.admitted, ` They can select at localhost:${reviewPort2}.${briefLine}`),
+      reviewPort2,
+      ctx.store.getSessionId?.(),
+      admittedId
+    );
+  }
+  const dedup = await ctx.helpers.beginPresentIdempotency("present_options", hashPresentArgs(args));
+  if (dedup.duplicate) {
+    const dupArt = (await ctx.store.getArtifacts()).find((a) => a.id === dedup.duplicate.artifactId);
+    const dupDecisionId = dupArt?.content?.decisionId;
+    const advisory = await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args);
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = buildDedupResponse(
+      dedup.duplicate,
+      dupPort,
+      typeof dupDecisionId === "string" ? { decisionId: dupDecisionId } : void 0
+    );
+    return withPresentUrls(withSuffix(response, advisory), dupPort, ctx.store.getSessionId?.(), dedup.duplicate.artifactId);
+  }
+  const brief = await normalizeBrief(ctx, args);
+  const id = standalone?.artifactId ?? `art_${nanoid3(10)}`;
+  const decisionId = standalone?.decisionId ?? `dec_${nanoid3(10)}`;
+  const content = { context, ...title ? { title } : {}, options: proposedOptions, decisionId, stakes };
+  let artifact;
+  const decision = {
+    decisionId,
+    artifactId: id,
+    context,
+    ...title ? { title } : {},
+    options: proposedOptions,
+    stakes
+  };
+  try {
+    const input = {
+      id,
+      type: "decision",
+      title: artifactTitle,
+      content,
+      relatedArtifactIds: args?.relatedFindings,
+      feature: args?.feature,
+      // #533 — the presenting agent's label (check_feedback ownership filter).
+      presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : void 0,
+      ...brief.ref ? { briefRef: brief.ref } : {}
+    };
+    if (standalone) {
+      const write = standalone.persist(input, decision);
+      if ("replay" in write) return write.replay;
+      artifact = write.artifact;
+    } else {
+      artifact = await ctx.store.createArtifact(input);
+    }
+  } catch (e) {
+    dedup.abort?.();
+    throw e;
+  }
+  dedup.commit?.(id);
+  const secretMatches = artifact.secretWarnings ?? [];
+  await persistPreflightTrace(ctx.store, ctx.broadcast, artifact, "present_options", pre.trace);
+  if (!standalone) await ctx.store.recordDecisionRequest(decision);
+  ctx.broadcast({ type: "artifact_created", artifact });
+  if (secretMatches.length > 0) {
+    ctx.broadcast({
+      type: "secret_warning",
+      artifactId: artifact.id,
+      patterns: secretMatches.map((m) => m.pattern),
+      labels: secretMatches.map((m) => m.label)
+    });
+  }
+  notifyResourcesListChanged(ctx.server);
+  if (ctx.server) await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
+  ctx.broadcast({
+    type: "decision_request",
+    decisionId,
+    artifactId: id,
+    context,
+    ...title ? { title } : {},
+    // DV1 — broadcast the validated+id-stamped options (was args?.options, the
+    // raw pre-validation input). This makes the live event match the stored
+    // artifact content and carries per-option visuals to the live DecisionCard.
+    options: proposedOptions,
+    stakes
+  });
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
+    structuredContent: { artifactId: id, decisionId }
+  }, reviewPort, ctx.store.getSessionId?.(), id);
+}
+
+// src/daemon/standalone-receipts.ts
 import fs19 from "node:fs";
 import path19 from "node:path";
+var receiptDigestSchema = external_exports.string().regex(/^[a-f0-9]{64}$/);
+function readJsonFile(file2) {
+  try {
+    return JSON.parse(fs19.readFileSync(file2, "utf8"));
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") return void 0;
+    throw err;
+  }
+}
+function readRegularJsonFile(file2) {
+  const expected = fs19.lstatSync(file2, { throwIfNoEntry: false });
+  if (!expected) return void 0;
+  if (!expected.isFile()) throw new Error("Standalone review record is not a regular file.");
+  const flags = fs19.constants.O_RDONLY | (fs19.constants.O_NOFOLLOW ?? 0) | (fs19.constants.O_NONBLOCK ?? 0);
+  const fd = fs19.openSync(file2, flags);
+  try {
+    const opened = fs19.fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
+      throw new Error("Standalone review record changed while it was opened.");
+    }
+    return JSON.parse(fs19.readFileSync(fd, "utf8"));
+  } finally {
+    fs19.closeSync(fd);
+  }
+}
+function readSessionRecord(dir, file2, key2, id) {
+  const raw2 = readJsonFile(path19.join(dir, file2));
+  if (raw2 === void 0) return void 0;
+  const rows = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(raw2).filter((row) => row[key2] === id);
+  if (rows.length > 1) throw new Error("Standalone review history has conflicting records.");
+  return rows[0];
+}
+function operationDigest(value) {
+  return sha256Hex(stableStringify(wireForm(value)));
+}
+function standaloneOperationKey(projectRoot2, sessionId, toolName, operationId) {
+  return operationDigest([projectRoot2, sessionId, toolName, operationId]).slice(0, 32);
+}
+function standaloneOperationConflict(inputNoun) {
+  return {
+    content: [{ type: "text", text: `This request ID is already bound to different ${inputNoun}. Retry with the original input or use a new UUID for changed input.` }],
+    isError: true,
+    structuredContent: { code: ERROR_CODES.standalone_operation_conflict }
+  };
+}
+
+// src/daemon/standalone-options.ts
+var receiptSchema = external_exports.object({
+  version: external_exports.literal(1),
+  fingerprint: receiptDigestSchema,
+  proposalDigest: receiptDigestSchema.optional(),
+  decisionDigest: receiptDigestSchema.optional(),
+  committed: external_exports.literal(true).optional()
+}).strict();
+function optionsIdentity(projectRoot2, sessionId, operationId) {
+  const dir = path20.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const key2 = standaloneOperationKey(projectRoot2, sessionId, "present_options", operationId);
+  return {
+    dir,
+    receiptPath: path20.join(dir, `present-options-${operationId}.json`),
+    artifactId: `art_${key2}`,
+    decisionId: `dec_${key2}`
+  };
+}
+function optionsFingerprint(args) {
+  return callFingerprint("present_options", args);
+}
+function optionsReplayReply(artifactId, decisionId) {
+  return {
+    content: [{ type: "text", text: `This operation already presented artifact ${artifactId} and decision ${decisionId}.` }],
+    structuredContent: { artifactId, decisionId, replayed: true }
+  };
+}
+function replayEndedStandaloneOptions(projectRoot2, sessionId, operationId, args, readSnapshot) {
+  const { artifactId, decisionId, receiptPath: receiptPath2 } = optionsIdentity(projectRoot2, sessionId, operationId);
+  const saved = readRegularJsonFile(receiptPath2);
+  if (saved === void 0) return null;
+  const receipt = receiptSchema.parse(saved);
+  if (!receipt.committed) return null;
+  if (receipt.fingerprint !== optionsFingerprint(args)) return standaloneOperationConflict("options input");
+  const snapshot = readSnapshot();
+  const artifact = snapshot.record("artifacts.json", "id", artifactId);
+  const decision = snapshot.record("decisions.json", "decisionId", decisionId);
+  if (!artifact || !decision || artifact.sessionId !== sessionId || artifact.type !== "decision" || decision.artifactId !== artifactId || !receipt.proposalDigest || !receipt.decisionDigest) {
+    throw new Error("Standalone operation has missing or conflicting durable links.");
+  }
+  const proposal = DecisionRequestSchema.parse(artifact.content);
+  if (proposal.decisionId !== decisionId || operationDigest(proposal) !== receipt.decisionDigest || operationDigest(DecisionRequestSchema.parse(decision)) !== receipt.decisionDigest) {
+    throw new Error("Durable standalone decision does not match its committed receipt.");
+  }
+  return optionsReplayReply(artifactId, decisionId);
+}
+function optionsOperation(projectRoot2, store, operationId, broadcast) {
+  const sessionId = store.getSessionId();
+  const { dir, receiptPath: receiptPath2, artifactId, decisionId } = optionsIdentity(projectRoot2, sessionId, operationId);
+  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
+  const lock = (run) => withFileLock(path20.join(dir, ".standalone-options.lock"), run);
+  const readReceipt = () => receiptSchema.parse(readJsonFile(receiptPath2));
+  function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
+    const diskArtifact = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
+    const diskDecision = snapshot ? snapshot.record("decisions.json", "decisionId", decisionId) : readSessionRecord(dir, "decisions.json", "decisionId", decisionId);
+    if (diskDecision && !diskArtifact) throw new Error("Standalone decision has no durable artifact.");
+    if (diskArtifact && diskDecision) {
+      const link = external_exports.object({ decisionId: external_exports.literal(decisionId) }).safeParse(diskArtifact.content);
+      if (!receipt.proposalDigest || !receipt.decisionDigest || diskArtifact.sessionId !== sessionId || diskArtifact.type !== "decision" || !link.success || diskDecision.artifactId !== artifactId) {
+        throw new Error("Standalone operation has missing or conflicting durable links.");
+      }
+      if (!receipt.committed) {
+        if (operationDigest(DecisionRequestSchema.parse(diskArtifact.content)) !== receipt.decisionDigest || operationDigest(DecisionRequestSchema.parse(diskDecision)) !== receipt.decisionDigest) {
+          throw new Error("Durable standalone decision does not match its prepared receipt.");
+        }
+        if (!snapshot) save2({ ...receipt, committed: true });
+      }
+      return optionsReplayReply(artifactId, decisionId);
+    }
+    if (receipt.committed || verifyOnly) throw new Error("Standalone operation is missing one or both durable records.");
+    const bufferedArtifact = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((row) => row.id === artifactId);
+    const bufferedDecision = store.getDecision(decisionId);
+    if (durableOnly && !diskArtifact && (bufferedArtifact || bufferedDecision)) {
+      throw new Error("Standalone decision has buffered effects without a durable artifact.");
+    }
+    const artifact = diskArtifact ?? bufferedArtifact;
+    if (!artifact) {
+      if (bufferedDecision) throw new Error("Standalone operation is missing its artifact.");
+      return null;
+    }
+    const proposal = { type: artifact.type, title: artifact.title, content: artifact.content };
+    if (artifact.sessionId !== sessionId || artifact.type !== "decision" || operationDigest(proposal) !== receipt.proposalDigest || bufferedArtifact && operationDigest({ type: bufferedArtifact.type, title: bufferedArtifact.title, content: bufferedArtifact.content }) !== receipt.proposalDigest) {
+      throw new Error("Standalone operation artifact does not match its receipt.");
+    }
+    const expected = { ...DecisionRequestSchema.parse(artifact.content), artifactId };
+    if (expected.decisionId !== decisionId || operationDigest(DecisionRequestSchema.parse(expected)) !== receipt.decisionDigest) {
+      throw new Error("Standalone operation decision does not match its receipt.");
+    }
+    if (bufferedDecision && (bufferedDecision.artifactId !== artifactId || operationDigest(DecisionRequestSchema.parse(bufferedDecision)) !== receipt.decisionDigest)) {
+      throw new Error("Standalone operation has a conflicting decision.");
+    }
+    if (!bufferedArtifact) throw new Error("Reload the daemon session before repairing its standalone operation.");
+    if (!bufferedDecision) {
+      if (artifact.status !== "draft" || bufferedArtifact.status !== "draft") {
+        throw new Error("Cannot recreate a missing decision for a reviewed standalone artifact.");
+      }
+      if (!snapshot) store.recordDecisionRequest(expected);
+    }
+    if (snapshot) return optionsReplayReply(artifactId, decisionId);
+    store.forceFlush();
+    const repaired = recover(receipt, true);
+    broadcast({ type: "daemon_resumed" });
+    return repaired;
+  }
+  return { artifactId, decisionId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover };
+}
+function planStandaloneOptionsRecovery(projectRoot2, store, operationId, broadcast, snapshot) {
+  const operation = optionsOperation(projectRoot2, store, operationId, broadcast);
+  const receipt = operation.readReceipt();
+  const found = operation.recover(receipt, false, true, snapshot);
+  if (!found || receipt.committed) return;
+  return () => {
+    operation.lock(() => operation.recover(operation.readReceipt(), false, true));
+  };
+}
+async function presentStandaloneOptions(projectRoot2, store, operationId, args, port, broadcast) {
+  const { artifactId, decisionId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover } = optionsOperation(projectRoot2, store, operationId, broadcast);
+  const fingerprint = optionsFingerprint(args);
+  const conflict = () => standaloneOperationConflict("options input");
+  const existing = lock(() => {
+    const saved = readJsonFile(receiptPath2);
+    if (saved === void 0) {
+      save2({ version: 1, fingerprint });
+      return null;
+    }
+    const receipt = receiptSchema.parse(saved);
+    return receipt.fingerprint === fingerprint ? recover(receipt) : conflict();
+  });
+  if (existing) return existing;
+  let refusalReason;
+  const result2 = await handlePresentOptions({
+    store,
+    port,
+    broadcast,
+    helpers: {
+      tryElicit: async () => null,
+      autoNameSession: async () => {
+      },
+      getPassiveFeedback: async () => "",
+      beginPresentIdempotency: async () => ({}),
+      preflightRejectedApproaches: async (...input) => {
+        const preflight = await preflightRejectedApproaches(store, broadcast, ...input);
+        if (!preflight.ok && typeof preflight.event.match.reason === "string") refusalReason = preflight.event.match.reason;
+        return preflight;
+      }
+    }
+  }, args, {
+    artifactId,
+    decisionId,
+    persist: (input, decision) => lock(() => {
+      const receipt = readReceipt();
+      if (receipt.fingerprint !== fingerprint) return { replay: conflict() };
+      const replay = recover(receipt);
+      if (replay) return { replay };
+      const prepared = {
+        ...receipt,
+        proposalDigest: operationDigest({ type: input.type, title: input.title, content: input.content }),
+        decisionDigest: operationDigest(DecisionRequestSchema.parse(decision))
+      };
+      save2(prepared);
+      const artifact = store.createArtifact(input);
+      store.recordDecisionRequest(decision);
+      store.forceFlush();
+      recover(prepared, true);
+      return { artifact };
+    })
+  });
+  if (result2.isError && refusalReason !== void 0) {
+    return { ...result2, structuredContent: { ...result2.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
+  }
+  return result2;
+}
+
+// src/daemon/standalone-page.ts
+import path22 from "node:path";
+
+// src/mcp/tools/present-page.ts
+import fs20 from "node:fs";
+import path21 from "node:path";
+
+// src/mcp/page-anchor-relocate.ts
+var LATIN1_NAMES = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" ");
+var NAMED = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  hellip: "\u2026",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  sbquo: "\u201A",
+  ldquo: "\u201C",
+  rdquo: "\u201D",
+  bdquo: "\u201E",
+  bull: "\u2022",
+  prime: "\u2032",
+  Prime: "\u2033",
+  trade: "\u2122",
+  euro: "\u20AC",
+  larr: "\u2190",
+  uarr: "\u2191",
+  rarr: "\u2192",
+  darr: "\u2193",
+  harr: "\u2194",
+  lArr: "\u21D0",
+  rArr: "\u21D2",
+  hArr: "\u21D4",
+  minus: "\u2212",
+  le: "\u2264",
+  ge: "\u2265",
+  ne: "\u2260",
+  asymp: "\u2248",
+  infin: "\u221E",
+  ensp: "\u2002",
+  emsp: "\u2003",
+  thinsp: "\u2009",
+  zwnj: "\u200C",
+  zwj: "\u200D",
+  OElig: "\u0152",
+  oelig: "\u0153",
+  Scaron: "\u0160",
+  scaron: "\u0161",
+  Yuml: "\u0178",
+  fnof: "\u0192",
+  circ: "\u02C6",
+  tilde: "\u02DC",
+  dagger: "\u2020",
+  Dagger: "\u2021",
+  permil: "\u2030",
+  lsaquo: "\u2039",
+  rsaquo: "\u203A",
+  check: "\u2713",
+  hearts: "\u2665",
+  star: "\u2606"
+};
+LATIN1_NAMES.forEach((n, i) => {
+  NAMED[n] = String.fromCharCode(160 + i);
+});
+function decodeHtmlEntities(s) {
+  let unknownEntity = false;
+  const text = s.replace(/&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});?/g, (m, body) => {
+    if (body[0] === "#") {
+      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (!Number.isFinite(code) || code <= 0 || code > 1114111) return "\uFFFD";
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return "\uFFFD";
+      }
+    }
+    const hit = NAMED[body] ?? NAMED[body.toLowerCase()];
+    if (hit !== void 0) return hit;
+    if (m.endsWith(";")) unknownEntity = true;
+    return m;
+  });
+  return { text, unknownEntity };
+}
+function core(s) {
+  return s.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "");
+}
+function norm(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function pageHaystack(html) {
+  const blocks = extractPageTextBlocks(html);
+  const decoded = decodeHtmlEntities(html);
+  const text = decodeHtmlEntities(blocks.join(" "));
+  return {
+    text: core(text.text),
+    raw: core(decoded.text),
+    html: decoded.text,
+    unknownEntity: decoded.unknownEntity || text.unknownEntity,
+    truncated: blocks.length >= PAGE_TEXT_MAX_BLOCKS
+  };
+}
+function present(hay, s) {
+  const c = core(s);
+  if (!c) return null;
+  return hay.text.includes(c) || hay.raw.includes(c);
+}
+function relocateHtmlAnchor(anchor, hay) {
+  const checks = [];
+  const quote = norm(anchor.quote ?? "");
+  checks.push(present(hay, anchor.kind === "text" ? quote : quote.slice(0, 60)));
+  if (anchor.kind === "cell" && anchor.table) {
+    if (anchor.table.row) checks.push(present(hay, anchor.table.row));
+    if (anchor.table.col) checks.push(present(hay, anchor.table.col));
+  }
+  if (anchor.kind === "link" && anchor.href) checks.push(hay.html.includes(anchor.href));
+  if (anchor.kind === "diagram-node" && anchor.nodeId) {
+    if (hay.html.includes(anchor.nodeId)) return "carried";
+  }
+  const known = checks.filter((c) => c !== null);
+  if (known.length === 0) return "unknown";
+  if (known.every(Boolean)) return "carried";
+  if (hay.truncated || hay.unknownEntity) return "unknown";
+  return "orphaned";
+}
+function relocatePageComments(html, comments) {
+  const hay = pageHaystack(html);
+  const out = { carried: [], orphaned: [], orphanedOverflow: 0, unknown: [] };
+  const roots = comments.filter((c) => c.author === "human" && !c.parentCommentId && effectivePageAnchor(c).htmlAnchor).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const c of roots) {
+    const a = effectivePageAnchor(c).htmlAnchor;
+    const v2 = relocateHtmlAnchor(a, hay);
+    if (v2 === "carried") out.carried.push(c.id);
+    else if (v2 === "unknown") out.unknown.push(c.id);
+    else if (out.orphaned.length >= PAGE_FILE_WATCH_LIMITS.orphans) out.orphanedOverflow++;
+    else {
+      out.orphaned.push({
+        commentId: c.id,
+        kind: a.kind,
+        quote: a.quote.slice(0, PAGE_FILE_WATCH_LIMITS.quote),
+        locator: a.locator.slice(0, PAGE_FILE_WATCH_LIMITS.locator),
+        ...a.version != null ? { version: a.version } : {}
+      });
+    }
+  }
+  return out;
+}
+
+// src/mcp/page-title.ts
+var INFERRED_TITLE_MAX_CHARS = 200;
+var SKIP_CONTAINERS = ["script", "style", "template", "textarea", "xmp", "svg", "noembed", "noframes"];
+function normalizeTitleText(raw2) {
+  const cleaned = raw2.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  if (cleaned.length <= INFERRED_TITLE_MAX_CHARS) return cleaned;
+  let end = INFERRED_TITLE_MAX_CHARS;
+  if (cleaned.charCodeAt(end - 1) >= 55296 && cleaned.charCodeAt(end - 1) <= 56319 && cleaned.charCodeAt(end) >= 56320 && cleaned.charCodeAt(end) <= 57343) end--;
+  return cleaned.slice(0, end).trim();
+}
+function tagEnd(html, from) {
+  let quote = 0;
+  for (let i = from; i < html.length; i++) {
+    const c = html.charCodeAt(i);
+    if (quote) {
+      if (c === quote) quote = 0;
+    } else if (c === 34 || c === 39) quote = c;
+    else if (c === 62) return i;
+  }
+  return -1;
+}
+function asciiLower(s) {
+  return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+}
+function startsTag(html, at) {
+  return /[a-z/!?]/.test(html[at + 1] ?? "");
+}
+function makeScanners(html, lower) {
+  const lastClose = /* @__PURE__ */ new Map();
+  const lastMarker = /* @__PURE__ */ new Map();
+  const findTagClose = (tag, from) => {
+    const prev = lastClose.get(tag);
+    if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
+    const needle = `</${tag}`;
+    let pos = from;
+    let found = -1;
+    while (pos < lower.length) {
+      const at = lower.indexOf(tag === "h1" ? "<" : needle, pos);
+      if (at === -1) break;
+      if (tag === "h1" && lower.startsWith("<!--", at)) {
+        if (lower.startsWith("<!-->", at)) {
+          pos = at + 5;
+          continue;
+        }
+        if (lower.startsWith("<!--->", at)) {
+          pos = at + 6;
+          continue;
+        }
+        const end = findCommentEnd(at + 4);
+        if (end === -1) break;
+        pos = end;
+        continue;
+      }
+      if (tag === "h1" && !lower.startsWith(needle, at)) {
+        if (!startsTag(lower, at)) {
+          pos = at + 1;
+          continue;
+        }
+        const end = tagEnd(html, at + 1);
+        if (end === -1) break;
+        const skip = SKIP_CONTAINERS.find((container) => opensElement(lower, at, container));
+        const close = skip ? findTagClose(skip, end + 1) : -1;
+        const closeEnd = close === -1 ? -1 : tagEnd(html, close + 1);
+        pos = closeEnd === -1 ? end + 1 : closeEnd + 1;
+        continue;
+      }
+      const next = lower.charCodeAt(at + needle.length);
+      if (Number.isNaN(next) || next === 62 || next === 47 || next <= 32) {
+        found = at;
+        break;
+      }
+      if (tag === "h1") {
+        const end = tagEnd(html, at + 1);
+        if (end === -1) break;
+        pos = end + 1;
+      } else pos = at + needle.length;
+    }
+    lastClose.set(tag, found);
+    return found;
+  };
+  const findCommentEnd = (from) => {
+    const memo = (marker) => {
+      const prev = lastMarker.get(marker);
+      if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
+      const at = html.indexOf(marker, from);
+      lastMarker.set(marker, at);
+      return at;
+    };
+    const a = memo("-->");
+    const b = memo("--!>");
+    return a === -1 ? b === -1 ? -1 : b + 4 : b === -1 || a < b ? a + 3 : b + 4;
+  };
+  return { findTagClose, findCommentEnd };
+}
+function extractHeadingRawText(inner) {
+  const lower = asciiLower(inner);
+  const { findTagClose, findCommentEnd } = makeScanners(inner, lower);
+  const dropTags = [...DROP_ELEMENTS, "svg", "noembed", "noframes"];
+  let text = "";
+  let i = 0;
+  const n = inner.length;
+  while (i < n) {
+    const lt = inner.indexOf("<", i);
+    if (lt === -1) {
+      text += inner.slice(i);
+      break;
+    }
+    text += inner.slice(i, lt);
+    if (!startsTag(lower, lt)) {
+      text += "<";
+      i = lt + 1;
+      continue;
+    }
+    if (lower.startsWith("<!--", lt)) {
+      if (lower.startsWith("<!-->", lt)) {
+        i = lt + 5;
+        continue;
+      }
+      if (lower.startsWith("<!--->", lt)) {
+        i = lt + 6;
+        continue;
+      }
+      const end = findCommentEnd(lt + 4);
+      i = end === -1 ? n : end;
+      continue;
+    }
+    const gt = tagEnd(inner, lt + 1);
+    if (gt === -1) {
+      text += inner.slice(lt);
+      break;
+    }
+    if (opensElement(lower, lt, "plaintext")) {
+      text += " " + inner.slice(gt + 1);
+      break;
+    }
+    const drop = dropTags.find((tag) => opensElement(lower, lt, tag));
+    const literal2 = drop ? void 0 : TEXT_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
+    const container = drop ?? literal2;
+    if (container) {
+      const close = findTagClose(container, gt + 1);
+      if (close === -1) {
+        text += " ";
+        i = gt + 1;
+        continue;
+      }
+      if (literal2) text += " " + inner.slice(gt + 1, close);
+      const closeEnd = tagEnd(inner, close + 1);
+      text += " ";
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    const m = /^<\/?\s*([a-z][a-z0-9-]*)/.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)));
+    if (m && BLOCK_TAGS.has(m[1])) text += " ";
+    i = gt + 1;
+  }
+  return text;
+}
+function filenameFallback(filenameSource) {
+  if (!filenameSource) return void 0;
+  const parts = filenameSource.split(/[\\/]/).filter(Boolean);
+  const base = parts[parts.length - 1];
+  if (!base || base === "." || base === "..") return void 0;
+  const normalized = normalizeTitleText(base);
+  return normalized || void 0;
+}
+function inferPageTitle(html, filenameSource) {
+  const lower = asciiLower(html);
+  const { findTagClose, findCommentEnd } = makeScanners(html, lower);
+  let firstH1;
+  let i = 0;
+  const n = html.length;
+  while (i < n) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+    if (!startsTag(lower, lt)) {
+      i = lt + 1;
+      continue;
+    }
+    if (lower.startsWith("<!--", lt)) {
+      if (lower.startsWith("<!-->", lt)) {
+        i = lt + 5;
+        continue;
+      }
+      if (lower.startsWith("<!--->", lt)) {
+        i = lt + 6;
+        continue;
+      }
+      const end = findCommentEnd(lt + 4);
+      if (end === -1) break;
+      i = end;
+      continue;
+    }
+    const gt = tagEnd(html, lt + 1);
+    if (gt === -1) break;
+    if (opensElement(lower, lt, "plaintext")) break;
+    const skip = SKIP_CONTAINERS.find((tag) => opensElement(lower, lt, tag));
+    if (skip) {
+      const close = findTagClose(skip, gt + 1);
+      if (close === -1) {
+        i = gt + 1;
+        continue;
+      }
+      const closeEnd = tagEnd(html, close + 1);
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    if (opensElement(lower, lt, "title")) {
+      const close = findTagClose("title", gt + 1);
+      if (close === -1) {
+        i = gt + 1;
+        continue;
+      }
+      const rawTitle = html.slice(gt + 1, close);
+      const decoded = decodeHtmlEntities(rawTitle).text;
+      const candidate = normalizeTitleText(decoded);
+      if (candidate) return candidate;
+      const closeEnd = tagEnd(html, close + 1);
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    if (firstH1 === void 0 && opensElement(lower, lt, "h1")) {
+      const close = findTagClose("h1", gt + 1);
+      if (close === -1) {
+        i = gt + 1;
+        continue;
+      }
+      const rawHeading = extractHeadingRawText(html.slice(gt + 1, close));
+      const candidate = normalizeTitleText(decodeHtmlEntities(rawHeading).text);
+      if (candidate) firstH1 = candidate;
+      const closeEnd = tagEnd(html, close + 1);
+      i = closeEnd === -1 ? n : closeEnd + 1;
+      continue;
+    }
+    i = gt + 1;
+  }
+  return firstH1 ?? filenameFallback(filenameSource);
+}
+
+// src/mcp/page-lint.ts
+var PAGE_LINT_LONG_PAGE_BYTES = 16 * 1024;
+var PAGE_LINT_CODES = {
+  external_asset: "external_asset",
+  relative_asset: "relative_asset",
+  no_headings: "no_headings",
+  no_section_ids: "no_section_ids"
+};
+var SKIPPED_BODY = ["script", "style", "textarea", "xmp", "title", "template", "noembed", "noframes", "noscript"];
+var RESOURCE_ATTRS = {
+  script: ["src"],
+  img: ["src", "srcset"],
+  iframe: ["src"],
+  frame: ["src"],
+  source: ["src", "srcset"],
+  video: ["src", "poster"],
+  audio: ["src"],
+  track: ["src"],
+  embed: ["src"],
+  object: ["data"],
+  input: ["src"],
+  image: ["href", "xlink:href"],
+  // SVG <image>
+  use: ["href", "xlink:href"]
+  // SVG <use> pointing at another document
+};
+var HEADINGS = /* @__PURE__ */ new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+function isSpace(c) {
+  return c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+}
+function isAlpha(c) {
+  return c >= 97 && c <= 122 || c >= 65 && c <= 90;
+}
+function externalAt(lower, at) {
+  let i = at;
+  while (i < lower.length && isSpace(lower.charCodeAt(i))) i++;
+  return lower.startsWith("http://", i) || lower.startsWith("https://", i) || lower.startsWith("//", i);
+}
+function isExternal(value) {
+  return externalAt(value.toLowerCase(), 0);
+}
+function isRelativeUrl(value) {
+  const v2 = value.trim();
+  if (!v2 || v2.startsWith("#") || isExternal(v2)) return false;
+  for (let i = 0; i < v2.length; i++) {
+    const c = v2[i];
+    if (c === ":") return i === 0;
+    if (c === "/" || c === "?" || c === "#") return true;
+  }
+  return true;
+}
+function relativeSrcsetCount(value) {
+  return srcsetUrls(value).filter(isRelativeUrl).length;
+}
+function srcsetUrls(value) {
+  const urls = [];
+  const n = value.length;
+  let i = 0;
+  while (i < n) {
+    while (i < n && (isSpace(value.charCodeAt(i)) || value[i] === ",")) i++;
+    if (i >= n) break;
+    const start = i;
+    while (i < n && !isSpace(value.charCodeAt(i))) i++;
+    let url2 = value.slice(start, i);
+    if (url2.endsWith(",")) {
+      url2 = url2.replace(/,+$/, "");
+    } else {
+      while (i < n && value[i] !== ",") i++;
+    }
+    if (url2) urls.push(url2);
+  }
+  return urls;
+}
+function externalSrcsetCount(value) {
+  return srcsetUrls(value).filter(isExternal).length;
+}
+function isCssNewline(c) {
+  return c === 10 || c === 13 || c === 12;
+}
+function isHexDigit(c) {
+  return c >= 48 && c <= 57 || c >= 97 && c <= 102 || c >= 65 && c <= 70;
+}
+function isNameChar(c) {
+  return isAlpha(c) || c >= 48 && c <= 57 || c === 95 || c === 45 || c >= 128;
+}
+function isEscapeAt(css, i) {
+  return css.charCodeAt(i) === 92 && i + 1 < css.length && !isCssNewline(css.charCodeAt(i + 1));
+}
+function consumeEscape(css, i) {
+  let j = i + 1;
+  if (isHexDigit(css.charCodeAt(j))) {
+    const hexStart = j;
+    while (j < css.length && j - hexStart < 6 && isHexDigit(css.charCodeAt(j))) j++;
+    const cp = parseInt(css.slice(hexStart, j), 16);
+    if (css.charCodeAt(j) === 13 && css.charCodeAt(j + 1) === 10) j += 2;
+    else if (isSpace(css.charCodeAt(j))) j++;
+    const ok = cp > 0 && cp <= 1114111 && !(cp >= 55296 && cp <= 57343);
+    return [ok ? String.fromCodePoint(cp) : "\uFFFD", j];
+  }
+  return [css[j] ?? "", j + 1];
+}
+function consumeName(css, i) {
+  let name = "";
+  while (i < css.length) {
+    const c = css.charCodeAt(i);
+    if (isNameChar(c)) {
+      name += css[i];
+      i++;
+    } else if (isEscapeAt(css, i)) {
+      const [d, j] = consumeEscape(css, i);
+      name += d;
+      i = j;
+    } else break;
+  }
+  return [name, i];
+}
+function consumeString(css, i) {
+  const quote = css.charCodeAt(i);
+  let value = "";
+  i++;
+  while (i < css.length) {
+    const d = css.charCodeAt(i);
+    if (d === quote) return [value, i + 1];
+    if (isCssNewline(d)) return [value, i];
+    if (d === 92) {
+      if (i + 1 >= css.length) return [value, i + 1];
+      const e = css.charCodeAt(i + 1);
+      if (e === 13 && css.charCodeAt(i + 2) === 10) {
+        i += 3;
+        continue;
+      }
+      if (isCssNewline(e)) {
+        i += 2;
+        continue;
+      }
+      const [dec, j] = consumeEscape(css, i);
+      value += dec;
+      i = j;
+      continue;
+    }
+    value += css[i];
+    i++;
+  }
+  return [value, i];
+}
+function scanCss(css, onToken) {
+  const n = css.length;
+  let i = 0;
+  while (i < n) {
+    const c = css.charCodeAt(i);
+    if (c === 47 && css.charCodeAt(i + 1) === 42) {
+      const close = css.indexOf("*/", i + 2);
+      const end = close === -1 ? n : close + 2;
+      onToken({ kind: "comment", start: i, end });
+      i = end;
+    } else if (c === 34 || c === 39) {
+      const [value, j] = consumeString(css, i);
+      onToken({ kind: "string", value });
+      i = j;
+    } else if (isSpace(c)) {
+      while (i < n && isSpace(css.charCodeAt(i))) i++;
+      onToken({ kind: "space" });
+    } else if (c === 64 || c === 35) {
+      const [name, j] = consumeName(css, i + 1);
+      onToken(name ? { kind: c === 64 ? "at" : "hash", name: name.toLowerCase() } : { kind: "other" });
+      i = name ? j : i + 1;
+    } else if (isNameChar(c) || isEscapeAt(css, i)) {
+      const [rawName, j] = consumeName(css, i);
+      const name = rawName.toLowerCase();
+      if (name === "url" && css.charCodeAt(j) === 40) {
+        let k = j + 1;
+        while (k < n && isSpace(css.charCodeAt(k))) k++;
+        const q = css.charCodeAt(k);
+        if (q === 34 || q === 39) {
+          const [value, m] = consumeString(css, k);
+          onToken({ kind: "url", value });
+          i = m;
+        } else {
+          let value = "";
+          while (k < n && css.charCodeAt(k) !== 41) {
+            if (isEscapeAt(css, k)) {
+              const [d, m] = consumeEscape(css, k);
+              value += d;
+              k = m;
+            } else {
+              value += css[k];
+              k++;
+            }
+          }
+          onToken({ kind: "url", value: value.trim() });
+          i = Math.min(k + 1, n);
+        }
+      } else {
+        onToken({ kind: "ident", name });
+        i = j;
+      }
+    } else if (c === 92) {
+      i += 2;
+    } else {
+      onToken({ kind: "other" });
+      i++;
+    }
+  }
+}
+function externalCssRefs(css) {
+  const counts = { url: 0, import: 0 };
+  let afterImport = false;
+  scanCss(css, (t) => {
+    if (t.kind === "space" || t.kind === "comment") return;
+    if (afterImport) {
+      afterImport = false;
+      if (t.kind === "string" || t.kind === "url") {
+        if (isExternal(t.value)) counts.import++;
+        return;
+      }
+    }
+    if (t.kind === "at" && t.name === "import") afterImport = true;
+    else if (t.kind === "url" && isExternal(t.value)) counts.url++;
+  });
+  return counts;
+}
+function readStartTag(html, lower, at) {
+  const n = html.length;
+  let i = at;
+  while (i < n && !isSpace(lower.charCodeAt(i)) && lower[i] !== "/" && lower[i] !== ">") i++;
+  const name = lower.slice(at, i);
+  const attrs = /* @__PURE__ */ Object.create(null);
+  while (i < n) {
+    while (i < n && (isSpace(lower.charCodeAt(i)) || lower[i] === "/")) i++;
+    if (i >= n) break;
+    if (lower[i] === ">") return { name, attrs, end: i + 1 };
+    const nameStart = i;
+    i++;
+    while (i < n && !isSpace(lower.charCodeAt(i)) && lower[i] !== "/" && lower[i] !== ">" && lower[i] !== "=") i++;
+    const attr = lower.slice(nameStart, i);
+    let j = i;
+    while (j < n && isSpace(lower.charCodeAt(j))) j++;
+    let value = "";
+    if (lower[j] === "=") {
+      j++;
+      while (j < n && isSpace(lower.charCodeAt(j))) j++;
+      const q = html[j];
+      if (q === '"' || q === "'") {
+        const close = html.indexOf(q, j + 1);
+        value = html.slice(j + 1, close === -1 ? n : close);
+        j = close === -1 ? n : close + 1;
+      } else {
+        const start = j;
+        while (j < n && !isSpace(lower.charCodeAt(j)) && lower[j] !== ">") j++;
+        value = html.slice(start, j);
+      }
+      i = j;
+    }
+    if (!(attr in attrs)) attrs[attr] = value;
+  }
+  return { name, attrs, end: n };
+}
+function lintPage(html) {
+  const lower = html.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+  const n = html.length;
+  const lastAt = /* @__PURE__ */ new Map();
+  const findClose = (tag, from) => {
+    const needle = `</${tag}`;
+    const prev = lastAt.get(needle);
+    if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
+    const at = lower.indexOf(needle, from);
+    lastAt.set(needle, at);
+    return at;
+  };
+  let commentEnd = -2;
+  const blocked = /* @__PURE__ */ new Map();
+  const add = (source, count2 = 1) => {
+    if (count2 > 0) blocked.set(source, (blocked.get(source) ?? 0) + count2);
+  };
+  const addCss = (css, where) => {
+    const refs = externalCssRefs(css);
+    add(`CSS url() in ${where}`, refs.url);
+    add(`CSS @import in ${where}`, refs.import);
+  };
+  const relative = /* @__PURE__ */ new Map();
+  const addRelative = (source, count2 = 1) => {
+    if (count2 > 0) relative.set(source, (relative.get(source) ?? 0) + count2);
+  };
+  let headings = 0;
+  let sectionIds = 0;
+  let i = 0;
+  while (i < n) {
+    const lt = lower.indexOf("<", i);
+    if (lt === -1) break;
+    if (lower.startsWith("<!--", lt)) {
+      if (commentEnd !== -1 && commentEnd < lt + 4) commentEnd = lower.indexOf("-->", lt + 4);
+      i = commentEnd === -1 ? n : commentEnd + 3;
+      continue;
+    }
+    const next = lower.charCodeAt(lt + 1);
+    if (next === 47 || next === 33 || next === 63) {
+      const gt = lower.indexOf(">", lt + 2);
+      i = gt === -1 ? n : gt + 1;
+      continue;
+    }
+    if (!isAlpha(next)) {
+      i = lt + 1;
+      continue;
+    }
+    const tag = readStartTag(html, lower, lt + 1);
+    i = tag.end;
+    if (tag.name === "plaintext") break;
+    if (HEADINGS.has(tag.name)) {
+      headings++;
+      if (tag.attrs.id?.trim()) sectionIds++;
+    } else if (tag.name === "section" && tag.attrs.id?.trim()) {
+      sectionIds++;
+    }
+    const resourceAttrs = RESOURCE_ATTRS[tag.name];
+    if (resourceAttrs) {
+      for (const attr of resourceAttrs) {
+        const value = tag.attrs[attr];
+        if (value === void 0) continue;
+        if (attr === "srcset") {
+          add(`${tag.name} srcset`, externalSrcsetCount(value));
+          addRelative(`${tag.name} srcset`, relativeSrcsetCount(value));
+        } else if (isExternal(value)) add(`${tag.name} ${attr}`);
+        else if (isRelativeUrl(value)) addRelative(`${tag.name} ${attr}`);
+      }
+    }
+    if (tag.name === "link" && tag.attrs.href !== void 0) {
+      const rels = (tag.attrs.rel ?? "").toLowerCase().split(/\s+/);
+      const kind = ["stylesheet", "modulepreload", "preload", "icon"].find((r) => rels.includes(r));
+      if (kind && isExternal(tag.attrs.href)) add(`link href (${kind})`);
+      else if (kind && isRelativeUrl(tag.attrs.href)) addRelative(`link href (${kind})`);
+    }
+    if (tag.attrs.style) addCss(tag.attrs.style, "a style attribute");
+    if (SKIPPED_BODY.includes(tag.name)) {
+      const close = findClose(tag.name, tag.end);
+      if (close === -1) continue;
+      if (tag.name === "style") addCss(html.slice(tag.end, close), "<style>");
+      const gt = lower.indexOf(">", close);
+      i = gt === -1 ? n : gt + 1;
+    }
+  }
+  const warnings = [];
+  if (blocked.size > 0) {
+    const sources = [...blocked].map(([source, count2]) => ({ source, count: count2 }));
+    const total = sources.reduce((sum, s) => sum + s.count, 0);
+    warnings.push({
+      code: PAGE_LINT_CODES.external_asset,
+      count: total,
+      sources,
+      message: `${total} external asset reference${total === 1 ? "" : "s"} will not load (the page has no network): ${sources.map((s) => `${s.source} x${s.count}`).join(", ")}. Inline images and fonts as data: URIs and styles and scripts as inline <style>/<script>; video, audio, iframes and objects won't load at all.`
+    });
+  }
+  if (relative.size > 0) {
+    const sources = [...relative].map(([source, count2]) => ({ source, count: count2 }));
+    const total = sources.reduce((sum, s) => sum + s.count, 0);
+    warnings.push({
+      code: PAGE_LINT_CODES.relative_asset,
+      count: total,
+      sources,
+      message: `${total} relative asset path${total === 1 ? "" : "s"} won't load in the review frame: ${sources.map((s) => `${s.source} x${s.count}`).join(", ")}. The page renders from a document with no base URL, so inline images and fonts as data: URIs and styles as inline <style>.`
+    });
+  }
+  if (headings === 0) {
+    warnings.push({
+      code: PAGE_LINT_CODES.no_headings,
+      message: "The page has no headings (<h1>-<h6>). Add an <h1> and an <h2> per section so your pair can skim it."
+    });
+  }
+  if (sectionIds === 0 && Buffer.byteLength(html, "utf8") > PAGE_LINT_LONG_PAGE_BYTES) {
+    warnings.push({
+      code: PAGE_LINT_CODES.no_section_ids,
+      message: `The page is over ${PAGE_LINT_LONG_PAGE_BYTES / 1024} KiB but no <section> or heading has an id. Wrap each part in <section id="..."> so your pair can navigate it and comments stay anchored across revisions.`
+    });
+  }
+  return warnings;
+}
+function formatPageLintWarnings(warnings) {
+  if (warnings.length === 0) return "";
+  return `
+
+Page warnings (non-blocking; the page was presented):
+${warnings.map((w) => `- ${w.message}`).join("\n")}`;
+}
+function safeLintPage(html) {
+  if (typeof html !== "string") return [];
+  try {
+    return lintPage(html);
+  } catch {
+    return [];
+  }
+}
+
+// src/mcp/tools/present-page.ts
+function refuse(message) {
+  const code = TOOL_ERROR_CODES.INPUT_VALIDATION_FAILED;
+  return {
+    ok: false,
+    error: {
+      content: [{ type: "text", text: `${code}: present_page refused \u2014 ${message} The artifact was NOT created.` }],
+      isError: true,
+      _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
+    }
+  };
+}
+function isWithin(root, target) {
+  const rel = path21.relative(root, target);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path21.sep}`) && !path21.isAbsolute(rel);
+}
+function nativeRealpath(p) {
+  try {
+    return fs20.realpathSync.native(p);
+  } catch {
+    try {
+      return fs20.realpathSync(p);
+    } catch {
+      return p;
+    }
+  }
+}
+function isInDaemonDir(root, target) {
+  const first = path21.relative(root, target).split(path21.sep)[0] ?? "";
+  return first.toLowerCase() === ".deeppairing";
+}
+function readPageSource(projectRoot2, requested) {
+  if (requested.includes("\0")) return refuse("`path` contains a NUL byte.");
+  let rootReal;
+  try {
+    rootReal = fs20.realpathSync(projectRoot2);
+  } catch {
+    return refuse("the project root could not be resolved, so `path` cannot be checked. Pass the page inline as `html`.");
+  }
+  const lexical = path21.resolve(projectRoot2, requested);
+  if (!isWithin(projectRoot2, lexical) && !isWithin(rootReal, lexical)) {
+    return refuse(`\`path\` "${requested}" is outside the project root. Write the page inside the project, or pass it inline as \`html\`.`);
+  }
+  if (isInDaemonDir(projectRoot2, lexical) || isInDaemonDir(rootReal, lexical)) {
+    return refuse(`\`path\` "${requested}" is inside .deeppairing/, deepPairing's own state directory. Write the page elsewhere in the project.`);
+  }
+  let real;
+  try {
+    real = fs20.realpathSync(lexical);
+  } catch {
+    return refuse(`no file at \`path\` "${requested}" (resolved inside the project root).`);
+  }
+  if (!isWithin(rootReal, real)) {
+    return refuse(`\`path\` "${requested}" resolves (through a symlink) outside the project root.`);
+  }
+  if (isInDaemonDir(nativeRealpath(rootReal), nativeRealpath(real))) {
+    return refuse(`\`path\` "${requested}" resolves (through a symlink) into .deeppairing/, deepPairing's own state directory.`);
+  }
+  const { O_RDONLY, O_NOFOLLOW: O_NOFOLLOW2, O_NONBLOCK: O_NONBLOCK2 } = fs20.constants;
+  let fd;
+  try {
+    fd = fs20.openSync(real, O_RDONLY | (O_NOFOLLOW2 ?? 0) | (O_NONBLOCK2 ?? 0));
+  } catch {
+    return refuse(`\`path\` "${requested}" could not be opened.`);
+  }
+  let html;
+  try {
+    let again;
+    try {
+      again = fs20.realpathSync(lexical);
+    } catch {
+      return refuse(`\`path\` "${requested}" changed while it was being read.`);
+    }
+    if (again !== real || !isWithin(rootReal, again)) {
+      return refuse(`\`path\` "${requested}" changed while it was being read.`);
+    }
+    const stat = fs20.fstatSync(fd);
+    if (!stat.isFile()) return refuse(`\`path\` "${requested}" is not a regular file.`);
+    if (stat.size > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("present_page", stat.size) };
+    const buf = Buffer.alloc(PAGE_HTML_MAX_BYTES + 1);
+    let total = 0;
+    while (total < buf.length) {
+      const got = fs20.readSync(fd, buf, total, buf.length - total, total);
+      if (got === 0) break;
+      total += got;
+    }
+    if (total > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("present_page", total) };
+    html = buf.subarray(0, total).toString("utf8");
+  } catch {
+    return refuse(`\`path\` "${requested}" could not be read.`);
+  } finally {
+    try {
+      fs20.closeSync(fd);
+    } catch {
+    }
+  }
+  if (!html.trim()) return refuse(`the file at \`path\` "${requested}" is empty.`);
+  const sourcePath = path21.relative(rootReal, real).split(path21.sep).join("/");
+  return { ok: true, html, sourcePath };
+}
+async function presentPage(ctx, args, opts = {}) {
+  const validated = validatePresentPageInput(args);
+  if (!validated.ok) return validated.error;
+  const input = validated.data;
+  let html;
+  let sourcePath;
+  if (input.path !== void 0) {
+    const source = readPageSource(opts.projectRoot ?? resolveProjectRoot().projectRoot, input.path);
+    if (!source.ok) return source.error;
+    html = source.html;
+    sourcePath = source.sourcePath;
+  } else {
+    html = input.html ?? "";
+  }
+  const title = input.title ?? inferPageTitle(html, sourcePath);
+  if (!title) {
+    return refuse("`title` was omitted and could not be inferred from `<title>`, `<h1>`, or a filename. Pass `title` explicitly.").error;
+  }
+  const content = {
+    title,
+    ...input.summary !== void 0 ? { summary: input.summary } : {},
+    html,
+    ...sourcePath !== void 0 ? { sourcePath } : {},
+    ...input.concept !== void 0 ? { concept: input.concept } : {}
+  };
+  const pre = await preflightArtifact(ctx, "present_page", "page", title, content, opts.standalone ? { standalone: true } : {});
+  if (!pre.ok) return pre.response;
+  const dedup = await ctx.helpers.beginPresentIdempotency("present_page", hashPresentArgs({ ...args ?? {}, html }));
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
+  const id = opts.standalone?.artifactId ?? `art_${nanoid3(10)}`;
+  let artifact;
+  try {
+    const createInput = {
+      id,
+      type: "page",
+      title,
+      content,
+      feature: typeof args?.feature === "string" ? args.feature : void 0,
+      presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : void 0
+    };
+    if (opts.standalone) {
+      const write = opts.standalone.persist(createInput);
+      if ("replay" in write) return write.replay;
+      artifact = write.artifact;
+    } else {
+      artifact = await ctx.store.createArtifact(createInput);
+    }
+  } catch (e) {
+    dedup.abort?.();
+    throw e;
+  }
+  dedup.commit?.(id);
+  const secretMatches = artifact.secretWarnings ?? [];
+  await persistPreflightTrace(ctx.store, ctx.broadcast, artifact, "present_page", pre.trace);
+  ctx.broadcast({ type: "artifact_created", artifact });
+  if (secretMatches.length > 0) {
+    ctx.broadcast({
+      type: "secret_warning",
+      artifactId: artifact.id,
+      patterns: secretMatches.map((m) => m.pattern),
+      labels: secretMatches.map((m) => m.label)
+    });
+  }
+  notifyResourcesListChanged(ctx.server);
+  if (ctx.server) await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
+  await ctx.helpers.autoNameSession(artifact.title);
+  const servedNote = await linkServedRequest(ctx.store, args, artifact.id);
+  const traceSummary = formatPreflightTraceSummary(pre.trace);
+  const nudge = await revisionNudge(ctx.store, "page", title, id);
+  const warnings = safeLintPage(html);
+  const from = sourcePath ? ` from ${sourcePath}` : "";
+  const watchNote = sourcePath ? ` While it is under review, saving ${sourcePath} records a new version automatically (after ~2s of quiet, at most one per 10s); check_feedback tells you when, and which page comments lost their spot.` : "";
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{
+      type: "text",
+      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`
+    }],
+    ...warnings.length > 0 ? { structuredContent: { warnings } } : {}
+  }, reviewPort, ctx.store.getSessionId?.(), id);
+}
+
+// src/daemon/standalone-page.ts
+var receiptSchema2 = external_exports.object({
+  version: external_exports.literal(1),
+  fingerprint: receiptDigestSchema,
+  /** Digest of the page payload about to be written (title excluded: it can be renamed). */
+  contentDigest: receiptDigestSchema.optional(),
+  committed: external_exports.literal(true).optional()
+}).strict();
+function isClientRelativePath(p) {
+  return !path22.isAbsolute(p) && !path22.win32.isAbsolute(p) && !/^[\\/]/.test(p) && !p.includes("\0");
+}
+function contentDigest(content) {
+  const { title: _title, ...payload } = PageContentSchema.parse(content);
+  return operationDigest(payload);
+}
+function inputRefusal(message) {
+  const code = TOOL_ERROR_CODES.INPUT_VALIDATION_FAILED;
+  return {
+    content: [{ type: "text", text: `${code}: present page refused \u2014 ${message} The artifact was NOT created.` }],
+    isError: true,
+    _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
+  };
+}
+function pageIdentity(projectRoot2, sessionId, operationId) {
+  const dir = path22.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  return {
+    dir,
+    receiptPath: path22.join(dir, `present-page-${operationId}.json`),
+    artifactId: `art_${standaloneOperationKey(projectRoot2, sessionId, "present_page", operationId)}`
+  };
+}
+function pageArgs(input) {
+  const args = {};
+  for (const key2 of ["title", "summary", "concept", "html", "path"]) {
+    if (input[key2] !== void 0) args[key2] = input[key2];
+  }
+  return args;
+}
+function pageReplayReply(artifactId, disk, artifacts) {
+  const saved = PageContentSchema.safeParse(disk.content);
+  const sourcePath = saved.success ? saved.data.sourcePath : void 0;
+  const backing = artifacts.find((a) => a.id === artifactId);
+  const latest = backing && findPageSuccessor(backing, artifacts);
+  const version2 = backing?.version ?? (typeof disk.version === "number" ? disk.version : 1);
+  const status = String(backing?.status ?? disk.status ?? "draft");
+  const current = latest ? { currentArtifactId: latest.id, currentVersion: latest.version, currentStatus: latest.status } : void 0;
+  const moved = current ? ` It is ${status}; the page has since moved to v${current.currentVersion} (${current.currentArtifactId}, ${current.currentStatus}).` : isClosedArtifactStatus(status) ? ` It is ${status}.` : "";
+  return {
+    content: [{ type: "text", text: `This operation already presented page artifact ${artifactId} (v${version2}).${moved}` }],
+    structuredContent: { artifactId, ...sourcePath ? { sourcePath } : {}, replayed: true, status, ...current ?? {} }
+  };
+}
+function replayEndedStandalonePage(projectRoot2, sessionId, operationId, input, readSnapshot) {
+  const { artifactId, receiptPath: receiptPath2 } = pageIdentity(projectRoot2, sessionId, operationId);
+  const saved = readRegularJsonFile(receiptPath2);
+  if (saved === void 0) return null;
+  const receipt = receiptSchema2.parse(saved);
+  if (!receipt.committed) return null;
+  if (input.path !== void 0 && !isClientRelativePath(input.path)) {
+    return inputRefusal("`path` must be relative to the project root; absolute paths are not accepted from the CLI.");
+  }
+  if (receipt.fingerprint !== callFingerprint("present_page", pageArgs(input))) return standaloneOperationConflict("page input");
+  const snapshot = readSnapshot();
+  const disk = snapshot.record("artifacts.json", "id", artifactId);
+  if (!disk || disk.sessionId !== sessionId || disk.type !== "page" || !receipt.contentDigest || contentDigest(disk.content) !== receipt.contentDigest) {
+    throw new Error("Durable standalone page does not match its committed receipt.");
+  }
+  return pageReplayReply(artifactId, disk, snapshot.getArtifacts());
+}
+function pageOperation(projectRoot2, store, operationId) {
+  const sessionId = store.getSessionId();
+  const { dir, receiptPath: receiptPath2, artifactId } = pageIdentity(projectRoot2, sessionId, operationId);
+  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
+  const lock = (run) => withFileLock(path22.join(dir, ".standalone-page.lock"), run);
+  const readReceipt = () => receiptSchema2.parse(readJsonFile(receiptPath2));
+  function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
+    const disk = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
+    if (disk) {
+      if (disk.sessionId !== sessionId || disk.type !== "page") {
+        throw new Error("Standalone page operation has a conflicting durable artifact.");
+      }
+      if (!receipt.committed) {
+        if (!receipt.contentDigest || contentDigest(disk.content) !== receipt.contentDigest) {
+          throw new Error("Durable standalone page does not match its prepared receipt.");
+        }
+        if (!snapshot) save2({ ...receipt, committed: true });
+      }
+      if (snapshot) return { content: [] };
+      return pageReplayReply(artifactId, disk, store.getArtifacts());
+    }
+    if (receipt.committed || verifyOnly) throw new Error("Standalone page operation is missing its durable artifact.");
+    const buffered = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((row) => row.id === artifactId);
+    if (!buffered) return null;
+    if (durableOnly) throw new Error("Standalone page has buffered effects without a durable artifact.");
+    if (buffered.sessionId !== sessionId || buffered.type !== "page" || !receipt.contentDigest || contentDigest(buffered.content) !== receipt.contentDigest) {
+      throw new Error("Standalone page artifact does not match its receipt.");
+    }
+    store.forceFlush();
+    return recover(receipt, true);
+  }
+  return { artifactId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover };
+}
+function planStandalonePageRecovery(projectRoot2, store, operationId, snapshot) {
+  const operation = pageOperation(projectRoot2, store, operationId);
+  const receipt = operation.readReceipt();
+  const found = operation.recover(receipt, false, true, snapshot);
+  if (!found || receipt.committed) return;
+  return () => {
+    operation.lock(() => operation.recover(operation.readReceipt(), false, true));
+  };
+}
+async function presentStandalonePage(projectRoot2, store, operationId, input, port, broadcast) {
+  if (input.path !== void 0 && !isClientRelativePath(input.path)) {
+    return inputRefusal("`path` must be relative to the project root; absolute paths are not accepted from the CLI.");
+  }
+  const args = pageArgs(input);
+  const fingerprint = callFingerprint("present_page", args);
+  const { artifactId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover } = pageOperation(projectRoot2, store, operationId);
+  const conflict = () => standaloneOperationConflict("page input");
+  const existing = lock(() => {
+    const saved = readJsonFile(receiptPath2);
+    if (saved === void 0) {
+      save2({ version: 1, fingerprint });
+      return null;
+    }
+    const receipt = receiptSchema2.parse(saved);
+    return receipt.fingerprint === fingerprint ? recover(receipt) : conflict();
+  });
+  if (existing) return existing;
+  let refusalReason;
+  let sourcePath;
+  const result2 = await presentPage({
+    store,
+    port,
+    broadcast,
+    helpers: {
+      tryElicit: async () => null,
+      autoNameSession: async () => {
+      },
+      getPassiveFeedback: async () => "",
+      beginPresentIdempotency: async () => ({}),
+      preflightRejectedApproaches: async (...gateInput) => {
+        const preflight = await preflightRejectedApproaches(store, broadcast, ...gateInput);
+        if (!preflight.ok && typeof preflight.event.match.reason === "string") refusalReason = preflight.event.match.reason;
+        return preflight;
+      }
+    }
+  }, args, {
+    projectRoot: projectRoot2,
+    standalone: {
+      artifactId,
+      persist: (createInput) => lock(() => {
+        const receipt = readReceipt();
+        if (receipt.fingerprint !== fingerprint) return { replay: conflict() };
+        const replay = recover(receipt);
+        if (replay) return { replay };
+        const prepared = { ...receipt, contentDigest: contentDigest(createInput.content) };
+        save2(prepared);
+        const artifact = store.createArtifact(createInput);
+        store.forceFlush();
+        recover(prepared, true);
+        sourcePath = PageContentSchema.parse(artifact.content).sourcePath;
+        return { artifact };
+      })
+    }
+  });
+  if (result2.isError && refusalReason !== void 0) {
+    return { ...result2, structuredContent: { ...result2.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
+  }
+  if (result2.isError || result2.structuredContent?.replayed === true) return result2;
+  return { ...result2, structuredContent: { ...result2.structuredContent, artifactId, ...sourcePath ? { sourcePath } : {} } };
+}
+
+// src/daemon/standalone-revise-page.ts
+import path26 from "node:path";
+
+// src/mcp/skeleton-snapshot.ts
+import path25 from "node:path";
+
+// src/skeleton-scope.ts
+import fs21 from "node:fs";
+import path23 from "node:path";
+var SKEL_TODO = "SKEL_TODO";
+var SKELETON_SCOPE_DIR = "skeleton-scopes";
+var SKELETON_SCOPE_MAX_AGE_MS = 8 * 60 * 60 * 1e3;
+function parseReshape(raw2) {
+  if (!raw2 || typeof raw2 !== "object") return void 0;
+  const r = raw2;
+  if (typeof r.fromId !== "string" || !r.fromId) return void 0;
+  const strs = (v2) => Array.isArray(v2) ? v2.filter((x) => typeof x === "string" && x.length > 0) : [];
+  return { fromId: r.fromId, files: strs(r.files), restoreApproved: r.restoreApproved === true, restoreSkelIds: strs(r.restoreSkelIds) };
+}
+var COMMENT = String.raw`(?:\/\/|#|--|;|\/\*|<!--|\{\/\*)`;
+var ID = String.raw`([A-Za-z0-9][\w.-]*)`;
+var OPEN_RE = new RegExp(String.raw`^\s*${COMMENT}\s*SKEL\[${ID}\]`);
+var CLOSE_RE = new RegExp(String.raw`^\s*${COMMENT}\s*\/SKEL\[${ID}\](?:\s*(?:\*\/\}?|-->))?\s*$`);
+function openMarker(line) {
+  const m = OPEN_RE.exec(line);
+  if (!m) return null;
+  let title = line.slice(m[0].length).trim();
+  if (title.endsWith("*/}")) title = title.slice(0, -3).trimEnd();
+  else if (title.endsWith("*/") || title.endsWith("-->")) title = title.slice(0, title.endsWith("-->") ? -3 : -2).trimEnd();
+  if (/[\r\n\u2028\u2029]/.test(title)) return null;
+  return [m[1], title];
+}
+function scanSkeletonText(text, file2) {
+  const lines = text.split("\n");
+  const fences = [];
+  let open = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNo = i + 1;
+    const close = CLOSE_RE.exec(line);
+    if (close) {
+      if (!open) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes nothing`);
+      if (open.id !== close[1]) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes SKEL[${open.id}] (opened line ${open.openLine})`);
+      const body = lines.slice(open.openLine, lineNo - 1).join("\n");
+      fences.push({ ...open, file: file2, closeLine: lineNo, status: body.includes(SKEL_TODO) ? "todo" : "filled" });
+      open = null;
+      continue;
+    }
+    const m = openMarker(line);
+    if (m) {
+      if (open) throw new Error(`${file2}:${lineNo}: SKEL[${m[0]}] opened inside SKEL[${open.id}] \u2014 fences don't nest`);
+      open = { id: m[0], title: m[1], openLine: lineNo };
+    }
+  }
+  if (open) throw new Error(`${file2}:${open.openLine}: SKEL[${open.id}] is never closed`);
+  return fences;
+}
+var SKIP_DIRS = /* @__PURE__ */ new Set([
+  "node_modules",
+  ".git",
+  ".skeleton",
+  ".claude",
+  ".deeppairing",
+  "dist",
+  "build",
+  "out",
+  ".next",
+  ".turbo",
+  "coverage",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "target"
+]);
+var PROSE_FILE = /\.(md|mdx|markdown|rst|txt)$/i;
+var BINARY_FILE = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|so|dylib|dll|exe|bin|o|a|wasm|woff2?|ttf|otf|eot|mp[34]|m4a|wav|ogg|flac|mov|avi|mkv|webm|sqlite|db|lock)$/i;
+function scanFile(root, abs, fences, errors) {
+  let text;
+  try {
+    if (fs21.statSync(abs).size > 1e6) return;
+    text = fs21.readFileSync(abs, "utf-8");
+  } catch {
+    return;
+  }
+  if (!text.includes("SKEL[")) return;
+  const rel = path23.relative(root, abs).split(path23.sep).join("/");
+  try {
+    fences.push(...scanSkeletonText(text, rel));
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+}
+function scanSkeletonFences(root, opts = {}) {
+  const fences = [];
+  const errors = [];
+  if (opts.files && opts.files.length > 0) {
+    for (const f of new Set(opts.files)) {
+      const abs = path23.resolve(root, f);
+      if (within(root, abs)) scanFile(root, abs, fences, errors);
+    }
+    return { fences, errors, truncated: false };
+  }
+  const maxFiles = opts.maxFiles ?? 2e4;
+  let seen = 0;
+  let truncated = false;
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = fs21.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (seen >= maxFiles) {
+        truncated = true;
+        return;
+      }
+      const abs = path23.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) walk(abs);
+        continue;
+      }
+      if (!e.isFile() || PROSE_FILE.test(e.name) || BINARY_FILE.test(e.name)) continue;
+      seen++;
+      scanFile(root, abs, fences, errors);
+    }
+  };
+  walk(root);
+  return { fences, errors, truncated };
+}
+function planDeclaredFiles(content) {
+  const out = [];
+  const take = (v2) => {
+    if (typeof v2 === "string" && v2) out.push(v2);
+    else if (v2 && typeof v2 === "object") {
+      const o = v2;
+      const p = typeof o.filePath === "string" ? o.filePath : typeof o.path === "string" ? o.path : "";
+      if (p) out.push(p);
+    }
+  };
+  for (const st of content.steps ?? []) if (Array.isArray(st.files)) st.files.forEach(take);
+  for (const v2 of content.visuals ?? []) if (v2.kind === "file_map" && Array.isArray(v2.files)) v2.files.forEach(take);
+  return [...new Set(out)];
+}
+function skeletonScopeDir(projectRoot2) {
+  return path23.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
+}
+function scopeFileName(artifactId) {
+  return /^[A-Za-z0-9_-]{1,80}$/.test(artifactId) ? `${artifactId}.json` : null;
+}
+function parseScope(raw2, now) {
+  if (!raw2 || typeof raw2 !== "object") return null;
+  const r = raw2;
+  const ids = Array.isArray(r.activeSkelIds) ? r.activeSkelIds.filter((x) => typeof x === "string" && x.length > 0) : [];
+  const reshape = parseReshape(r.reshape);
+  if (ids.length === 0 && !reshape || typeof r.artifactId !== "string") return null;
+  const at = Date.parse(String(r.updatedAt));
+  if (!Number.isFinite(at) || now - at > SKELETON_SCOPE_MAX_AGE_MS) return null;
+  return {
+    artifactId: r.artifactId,
+    activeSkelIds: ids,
+    updatedAt: String(r.updatedAt),
+    ...typeof r.planTitle === "string" ? { planTitle: r.planTitle } : {},
+    ...typeof r.sessionId === "string" && r.sessionId ? { sessionId: r.sessionId } : {},
+    ...typeof r.workspaceRoot === "string" && r.workspaceRoot ? { workspaceRoot: r.workspaceRoot } : {},
+    ...reshape ? { reshape } : {}
+  };
+}
+function readSkeletonScopes(projectRoot2, now = Date.now()) {
+  let names;
+  try {
+    names = fs21.readdirSync(skeletonScopeDir(projectRoot2)).filter((n) => n.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const n of names) {
+    try {
+      const scope = parseScope(JSON.parse(fs21.readFileSync(path23.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
+      if (scope) out.push(scope);
+    } catch {
+    }
+  }
+  return out;
+}
+function writeSkeletonScope(projectRoot2, scope) {
+  const name = scopeFileName(scope.artifactId);
+  if (!name) return;
+  const file2 = path23.join(skeletonScopeDir(projectRoot2), name);
+  try {
+    if (scope.activeSkelIds.length === 0 && !scope.reshape) {
+      fs21.rmSync(file2, { force: true });
+      return;
+    }
+    fs21.mkdirSync(path23.dirname(file2), { recursive: true });
+    const tmp = `${file2}.tmp.${process.pid}.${Date.now()}`;
+    fs21.writeFileSync(tmp, JSON.stringify(scope, null, 2));
+    fs21.renameSync(tmp, file2);
+  } catch {
+  }
+}
+function clearReshapeRestores(projectRoot2, fromId, exceptId, now = Date.now()) {
+  try {
+    for (const s of readSkeletonScopes(projectRoot2, now)) {
+      if (s.reshape?.fromId !== fromId || s.artifactId === exceptId || !s.reshape.restoreApproved) continue;
+      writeSkeletonScope(projectRoot2, { ...s, reshape: { ...s.reshape, restoreApproved: false, restoreSkelIds: [] } });
+    }
+  } catch {
+  }
+}
+function readSkeletonScopeFile(projectRoot2, artifactId, now = Date.now()) {
+  const name = scopeFileName(artifactId);
+  if (!name) return null;
+  try {
+    return parseScope(JSON.parse(fs21.readFileSync(path23.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
+  } catch {
+    return null;
+  }
+}
+function within(dir, abs) {
+  const rel = path23.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path23.isAbsolute(rel);
+}
+
+// src/mcp/skeleton-drift.ts
+import { createHash as createHash6 } from "node:crypto";
+var SKELETON_VISUAL_PREFIX2 = "skelcode:";
+var isSkeletonApprovedVisualId2 = (id) => typeof id === "string" && id.startsWith(SKELETON_VISUAL_PREFIX2);
+var MAX_LINES_LISTED = 5;
+var MAX_APPROX_MORE = 20;
+var MAX_LCS_CELLS = 4e6;
+var normalizeSkeletonText = (text) => text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+var key = (line) => line.trimEnd();
+function exteriorWithGaps(lines, fences, keep) {
+  const out = [];
+  let n = 1;
+  for (const f of fences) {
+    for (; n < f.openLine; n++) out.push({ text: key(lines[n - 1]), line: n });
+    if (keep(f)) {
+      out.push({ text: key(lines[f.openLine - 1]), line: f.openLine });
+      out.push({ text: key(lines[f.closeLine - 1]), line: f.closeLine });
+    } else {
+      out.push(null);
+    }
+    n = f.closeLine + 1;
+  }
+  for (; n <= lines.length; n++) out.push({ text: key(lines[n - 1]), line: n });
+  return out;
+}
+function skeletonExteriorDigest(text, file2) {
+  const norm2 = normalizeSkeletonText(text);
+  const fences = scanSkeletonText(norm2, file2);
+  const ext = exteriorWithGaps(norm2.split("\n"), fences, () => true);
+  return {
+    sha256: createHash6("sha256").update(ext.map((l) => l.text).join("\n")).digest("hex"),
+    lines: ext.length,
+    fenceIds: [...new Set(fences.map((f) => f.id))]
+  };
+}
+function chunkMisfit(chunks, live) {
+  const matchesAt = (chunk, at) => {
+    let k = 0;
+    while (k < chunk.length && at + k < live.length && live[at + k].text === chunk[k].text) k++;
+    return k;
+  };
+  const lineAt = (i) => live[Math.min(Math.max(i, 0), live.length - 1)]?.line ?? 1;
+  const last = chunks.length - 1;
+  const top = chunks[0];
+  const topLen = matchesAt(top, 0);
+  if (topLen < top.length) return [lineAt(topLen)];
+  if (last === 0) return live.length > top.length ? [lineAt(top.length)] : [];
+  const bottom = chunks[last];
+  const bottomStart = live.length - bottom.length;
+  let pos = top.length;
+  if (bottomStart < pos) return [lineAt(live.length - 1)];
+  for (let k = bottom.length - 1; k >= 0; k--) {
+    if (live[bottomStart + k].text !== bottom[k].text) return [lineAt(bottomStart + k)];
+  }
+  for (let c = 1; c < last; c++) {
+    const chunk = chunks[c];
+    if (chunk.length === 0) continue;
+    let found = -1;
+    let best = { at: pos, len: -1 };
+    for (let at = pos; at + chunk.length <= bottomStart; at++) {
+      const len = matchesAt(chunk, at);
+      if (len === chunk.length) {
+        found = at;
+        break;
+      }
+      if (len > best.len) best = { at, len };
+    }
+    if (found < 0) return [lineAt(best.len > 0 ? best.at + best.len : pos)];
+    pos = found + chunk.length;
+  }
+  return [];
+}
+function changedLines(a, b) {
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre].text === b[pre].text) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf].text === b[b.length - 1 - suf].text) suf++;
+  const am = a.slice(pre, a.length - suf);
+  const bm = b.slice(pre, b.length - suf);
+  const exact = (lines) => ({ lines, approximate: false });
+  if (am.length === 0 && bm.length === 0) return exact([]);
+  const removalAt = (bi) => b[bi]?.line ?? b[b.length - 1]?.line ?? 1;
+  if (bm.length === 0) return exact([removalAt(pre)]);
+  if (am.length === 0) return exact(bm.map((l) => l.line));
+  const out = /* @__PURE__ */ new Set();
+  if (am.length * bm.length > MAX_LCS_CELLS) {
+    for (let i2 = 0; i2 < bm.length; i2++) if (am[i2]?.text !== bm[i2].text) out.add(bm[i2].line);
+    if (out.size === 0) out.add(removalAt(pre + bm.length));
+    return { lines: [...out].sort((x, y) => x - y), approximate: true };
+  }
+  const n = am.length;
+  const m = bm.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i2 = n - 1; i2 >= 0; i2--) {
+    for (let j2 = m - 1; j2 >= 0; j2--) {
+      dp[i2][j2] = am[i2].text === bm[j2].text ? dp[i2 + 1][j2 + 1] + 1 : Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  let runInserted = false;
+  let runRemoved = false;
+  const closeRun = () => {
+    if (runRemoved && !runInserted) out.add(removalAt(pre + j));
+    runInserted = runRemoved = false;
+  };
+  while (i < n || j < m) {
+    if (i < n && j < m && am[i].text === bm[j].text) {
+      closeRun();
+      i++;
+      j++;
+    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
+      out.add(bm[j].line);
+      runInserted = true;
+      j++;
+    } else {
+      runRemoved = true;
+      i++;
+    }
+  }
+  closeRun();
+  return exact([...out].sort((x, y) => x - y));
+}
+function compareCode(file2, code, liveText) {
+  const aNorm = normalizeSkeletonText(code);
+  const aLines = aNorm.split("\n");
+  let aFences;
+  try {
+    aFences = scanSkeletonText(aNorm, file2);
+  } catch {
+    return "unparsable-approved";
+  }
+  const bNorm = normalizeSkeletonText(liveText);
+  let bFences;
+  try {
+    bFences = scanSkeletonText(bNorm, file2);
+  } catch (err) {
+    const why = err instanceof Error ? err.message.replace(`${file2}:`, "line ") : String(err);
+    return { file: file2, lines: [], more: 0, note: `SKEL markers no longer parse (${why})` };
+  }
+  const bLines = bNorm.split("\n");
+  const liveIds = new Set(bFences.map((f) => f.id));
+  const stripped = aFences.filter((f) => !liveIds.has(f.id));
+  const liveExt = exteriorWithGaps(bLines, bFences, () => true);
+  if (stripped.length === 0) {
+    const approvedExt = exteriorWithGaps(aLines, aFences, () => true);
+    const { lines, approximate } = changedLines(approvedExt, liveExt);
+    if (lines.length === 0) return null;
+    const more = Math.max(0, lines.length - MAX_LINES_LISTED);
+    return { file: file2, lines: lines.slice(0, MAX_LINES_LISTED), more: approximate ? Math.min(more, MAX_APPROX_MORE) : more, ...approximate ? { approximate } : {} };
+  }
+  const withGaps = exteriorWithGaps(aLines, aFences, (f) => liveIds.has(f.id));
+  const chunks = [[]];
+  for (const l of withGaps) {
+    if (l === null) chunks.push([]);
+    else chunks[chunks.length - 1].push(l);
+  }
+  const misfit = chunkMisfit(chunks, liveExt);
+  if (misfit.length === 0) return null;
+  const which = stripped.length === aFences.length ? "markers stripped" : `markers of ${stripped.map((f) => `SKEL[${f.id}]`).join(", ")} stripped`;
+  return { file: file2, lines: misfit, more: 0, note: `${which}; the approved structure no longer matches near line ${misfit[0]}` };
+}
+function approvedSkeletonFiles(approvedVisuals) {
+  const out = [];
+  for (const v2 of approvedVisuals ?? []) {
+    if (!v2 || v2.kind !== "annotated_code" || !isSkeletonApprovedVisualId2(v2.id) || !v2.skeleton) continue;
+    const file2 = typeof v2.filePath === "string" && v2.filePath ? v2.filePath : v2.id.slice(SKELETON_VISUAL_PREFIX2.length);
+    const digest = v2.skeleton.exterior;
+    const fenceIds = digest?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
+    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
+    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
+    else out.push({ file: file2, code: v2.code, ...digest ? { digest } : {} });
+    for (const o of v2.skeleton.omitted ?? []) {
+      if (out.some((f) => f.file === o.path)) continue;
+      out.push(o.exterior ? { file: o.path, digest: o.exterior, ...o.exterior.fenceIds ? { fenceIds: o.exterior.fenceIds } : {}, codeless: "past the snapshot cap" } : { file: o.path, codeless: "past the snapshot cap and its digest budget" });
+    }
+  }
+  return out;
+}
+function skeletonExteriorDrift(approvedVisuals, live) {
+  const result2 = { changed: [], deleted: [], notChecked: [] };
+  for (const a of approvedSkeletonFiles(approvedVisuals)) {
+    const { file: file2 } = a;
+    if (a.code === void 0 && !a.digest) {
+      result2.notChecked.push({ file: file2, reason: a.codeless ?? "no approved record" });
+      continue;
+    }
+    const now = live[file2];
+    if (!now) {
+      result2.notChecked.push({ file: file2, reason: "not read" });
+      continue;
+    }
+    if ("missing" in now) {
+      result2.deleted.push(file2);
+      continue;
+    }
+    if ("unchecked" in now) {
+      result2.notChecked.push({ file: file2, reason: now.unchecked });
+      continue;
+    }
+    if (a.code !== void 0) {
+      const c = compareCode(file2, a.code, now.text);
+      if (c === "unparsable-approved") result2.notChecked.push({ file: file2, reason: "the approved snapshot's markers don't parse" });
+      else if (c) result2.changed.push(c);
+      continue;
+    }
+    let liveDigest = null;
+    try {
+      liveDigest = skeletonExteriorDigest(now.text, file2);
+    } catch {
+      result2.changed.push({ file: file2, lines: [], more: 0, note: "SKEL markers no longer parse" });
+      continue;
+    }
+    const liveIds = new Set(liveDigest.fenceIds ?? []);
+    if (liveIds.size === 0) {
+      result2.notChecked.push({ file: file2, reason: `markers stripped; ${a.codeless}, so only a digest was kept` });
+      continue;
+    }
+    if (a.fenceIds && a.fenceIds.length > 0 && (a.fenceIds.some((id) => !liveIds.has(id)) || liveIds.size !== new Set(a.fenceIds).size)) {
+      result2.changed.push({ file: file2, lines: [], more: 0, note: `fence set differs from approval \u2014 ${a.codeless}, so no line numbers` });
+      continue;
+    }
+    if (liveDigest.sha256 !== a.digest.sha256) {
+      result2.changed.push({ file: file2, lines: [], more: 0, note: `changed \u2014 ${a.codeless}, so no line numbers` });
+    }
+  }
+  return result2;
+}
+function exteriorDriftParts(drift) {
+  const renamedTo = new Map((drift.renamed ?? []).map((r) => [r.from, r.to]));
+  const parts = [
+    ...drift.changed.map((c) => {
+      if (c.lines.length === 0) return `${c.file} (${c.note ?? "changed"})`;
+      if (c.note) return `${c.file} (${c.note})`;
+      const plural2 = c.lines.length + c.more === 1 ? "" : "s";
+      const more = c.more > 0 ? ` (+${c.more}${c.approximate && c.more >= MAX_APPROX_MORE ? "+" : ""} more)` : "";
+      return `${c.file} line${plural2} ${c.lines.join(", ")}${more}${c.approximate ? " (approximate: file too large for an exact diff)" : ""}`;
+    }),
+    ...drift.deleted.map((f) => renamedTo.has(f) ? `${f} (deleted; its fences are now in ${renamedTo.get(f)} \u2014 renamed?)` : `${f} (deleted)`)
+  ];
+  return parts;
+}
+
+// src/mcp/skeleton-read.ts
+import fs22 from "node:fs";
+import path24 from "node:path";
+var SKELETON_SNAPSHOT_LIMITS = {
+  maxFiles: 12,
+  maxFileBytes: 48 * 1024,
+  maxTotalBytes: 192 * 1024,
+  maxReadBytes: 1e6
+};
+var MAX_RENAME_FILE_BYTES = 256 * 1024;
+var MAX_RENAME_TOTAL_BYTES = 2 * 1024 * 1024;
+var MAX_RENAME_ENTRIES = 200;
+function within2(dir, abs) {
+  const rel = path24.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path24.isAbsolute(rel);
+}
+function normalizeSkeletonPath(root, raw2) {
+  if (typeof raw2 !== "string" || !raw2.trim() || raw2.includes("\0")) return null;
+  const spelled = raw2.trim().replace(/\\/g, "/");
+  const abs = path24.resolve(root, spelled);
+  if (!within2(root, abs) || abs === path24.resolve(root)) return null;
+  return path24.relative(root, abs).split(path24.sep).join("/");
+}
+function isDeniedSegment(segment) {
+  const s = segment.toLowerCase();
+  return s.startsWith(".env") || s === ".git" || s === ".ssh" || s === ".deeppairing" || s === ".npmrc" || s === ".netrc" || s === ".pypirc" || s.startsWith("id_rsa") || s.startsWith("id_ed25519") || s.startsWith("credentials") || s.endsWith(".pem") || s.endsWith(".key") || s.endsWith(".p12");
+}
+function isDeniedPath(rel) {
+  const segs = rel.split(/[\\/]+/).filter(Boolean);
+  if (segs.some(isDeniedSegment)) return true;
+  return ruleForRelPath(rel.toLowerCase())?.category === "secrets";
+}
+var O_NOFOLLOW = fs22.constants.O_NOFOLLOW ?? 0;
+var O_NONBLOCK = fs22.constants.O_NONBLOCK ?? 0;
+function readConfined(root, rel, limits) {
+  if (isDeniedPath(rel)) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
+  let realRoot;
+  let realAbs;
+  try {
+    realRoot = fs22.realpathSync(root);
+  } catch {
+    return { ok: false, reason: "the project root is unreadable" };
+  }
+  try {
+    realAbs = fs22.realpathSync(path24.resolve(root, rel));
+  } catch {
+    return { ok: false, reason: "not on disk" };
+  }
+  if (!within2(realRoot, realAbs)) return { ok: false, reason: "it resolves outside the project (symlink)" };
+  if (isDeniedPath(path24.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
+  let fd;
+  try {
+    fd = fs22.openSync(realAbs, fs22.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  }
+  try {
+    const st = fs22.fstatSync(fd);
+    if (!st.isFile()) return { ok: false, reason: "not a regular file" };
+    try {
+      const named = fs22.statSync(realAbs);
+      if (named.dev !== st.dev || named.ino !== st.ino) return { ok: false, reason: "it changed while being read" };
+    } catch {
+      return { ok: false, reason: "it changed while being read" };
+    }
+    if (st.size > limits.maxReadBytes) return { ok: false, reason: `too large to snapshot (${st.size} bytes)` };
+    const buf = Buffer.alloc(st.size);
+    let off = 0;
+    while (off < st.size) {
+      const n = fs22.readSync(fd, buf, off, st.size - off, off);
+      if (n <= 0) break;
+      off += n;
+    }
+    const data = buf.subarray(0, off);
+    if (data.subarray(0, 8192).includes(0)) return { ok: false, reason: "binary \u2014 not shown" };
+    return { ok: true, text: data.toString("utf-8") };
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  } finally {
+    try {
+      fs22.closeSync(fd);
+    } catch {
+    }
+  }
+}
+function checkSkeletonExteriorDrift(content, opts = {}) {
+  const empty = { changed: [], deleted: [], notChecked: [] };
+  try {
+    const visuals = (Array.isArray(content?.visuals) ? content.visuals : []).filter((v2) => v2 && typeof v2 === "object" && v2.kind === "annotated_code" && isSkeletonApprovedVisualId2(v2.id) && v2.skeleton);
+    if (visuals.length === 0) return empty;
+    const root = path24.resolve(opts.root ?? (() => {
+      const r = resolveProjectRoot();
+      return r.worktree?.workspaceRoot ?? r.projectRoot;
+    })());
+    const limits = opts.limits ?? SKELETON_SNAPSHOT_LIMITS;
+    const live = {};
+    const approved = approvedSkeletonFiles(visuals);
+    for (const a of approved) {
+      if (a.code === void 0 && !a.digest) continue;
+      const rel = normalizeSkeletonPath(root, a.file);
+      if (!rel) {
+        live[a.file] = { unchecked: "outside the project" };
+        continue;
+      }
+      const read = readConfined(root, rel, limits);
+      live[a.file] = read.ok ? { text: read.text } : read.reason === "not on disk" ? { missing: true } : { unchecked: read.reason };
+    }
+    const drift = skeletonExteriorDrift(visuals, live);
+    if (drift.deleted.length > 0) {
+      const known = new Set(approved.map((a) => a.file));
+      const renamed = [];
+      let budget = MAX_RENAME_TOTAL_BYTES;
+      for (const from of drift.deleted) {
+        const fences0 = visuals.find((v2) => (v2.filePath ?? v2.id.slice(SKELETON_VISUAL_PREFIX2.length)) === from)?.skeleton?.fences ?? [];
+        if (fences0.length === 0) continue;
+        const want = new Map(fences0.map((f) => [f.id, f.title]));
+        const dir = path24.posix.dirname(from);
+        let names;
+        try {
+          names = fs22.readdirSync(path24.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
+        } catch {
+          continue;
+        }
+        for (const name of names) {
+          if (budget <= 0) break;
+          const rel = dir === "." ? name : `${dir}/${name}`;
+          if (known.has(rel)) continue;
+          let size;
+          try {
+            const st = fs22.statSync(path24.resolve(root, rel));
+            if (!st.isFile()) continue;
+            size = st.size;
+          } catch {
+            continue;
+          }
+          if (size > MAX_RENAME_FILE_BYTES || size > budget) continue;
+          budget -= size;
+          const read = readConfined(root, rel, limits);
+          if (!read.ok || !read.text.includes("SKEL[")) continue;
+          let fences;
+          try {
+            fences = scanSkeletonText(read.text, rel);
+          } catch {
+            continue;
+          }
+          const ids = new Set(fences.map((f) => f.id));
+          const sameIds = ids.size === want.size && [...want.keys()].every((id) => ids.has(id));
+          const sameTitles = fences.every((f) => {
+            const t = want.get(f.id);
+            return t === void 0 || t === f.title;
+          });
+          if (sameIds && sameTitles) {
+            renamed.push({ from, to: rel });
+            break;
+          }
+        }
+      }
+      if (renamed.length > 0) drift.renamed = renamed;
+    }
+    return drift;
+  } catch {
+    return empty;
+  }
+}
+
+// src/mcp/skeleton-snapshot.ts
+var UNFENCED_VISUAL_ID = skeletonVisualId("unfenced");
+var MAX_OMITTED_DIGESTS = 64;
+var MAX_OMITTED_BYTES = 8 * 1024 * 1024;
+var MIN_USEFUL_BYTES = 512;
+function truncateToBytes(text, budget) {
+  const lines = text.split("\n");
+  const totalLines = lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+  if (Buffer.byteLength(text, "utf-8") <= budget) return null;
+  const kept = [];
+  let used = 0;
+  for (const line of lines) {
+    const cost = Buffer.byteLength(line, "utf-8") + 1;
+    if (used + cost > budget) break;
+    kept.push(line);
+    used += cost;
+  }
+  return { code: kept.join("\n"), shownLines: kept.length, totalLines };
+}
+function fenceViews(fences, shownLines) {
+  return fences.filter((f) => shownLines == null || f.openLine <= shownLines).map((f) => ({
+    id: f.id,
+    ...f.title ? { title: f.title } : {},
+    openLine: f.openLine,
+    closeLine: shownLines == null ? f.closeLine : Math.min(f.closeLine, shownLines),
+    status: f.status
+  }));
+}
+function buildSkeletonSnapshot(args) {
+  const limits = args.limits ?? SKELETON_SNAPSHOT_LIMITS;
+  const steps = Array.isArray(args.steps) ? args.steps : [];
+  const skelIds = [...new Set(steps.map((s) => s?.skelId).filter((id) => typeof id === "string" && id.length > 0))];
+  if (skelIds.length === 0) return { visuals: [], note: "" };
+  const root = path25.resolve(args.root);
+  const agentVisuals = Array.isArray(args.visuals) ? args.visuals : [];
+  const scan = scanSkeletonFences(root, {
+    files: planDeclaredFiles({
+      steps,
+      visuals: agentVisuals
+    })
+  });
+  const fenced = [];
+  for (const id of skelIds) {
+    for (const f of scan.fences) if (f.id === id && !fenced.includes(f.file)) fenced.push(f.file);
+  }
+  const unfenced = [];
+  const skipped = [];
+  for (const v2 of agentVisuals) {
+    const vis = v2;
+    if (vis?.kind !== "file_map" || !Array.isArray(vis.files)) continue;
+    for (const entry of vis.files) {
+      if (entry?.change !== "create" || typeof entry.path !== "string") continue;
+      const rel = normalizeSkeletonPath(root, entry.path);
+      if (!rel) {
+        skipped.push(`${entry.path} (outside the project)`);
+        continue;
+      }
+      if (!fenced.includes(rel) && !unfenced.includes(rel)) unfenced.push(rel);
+    }
+  }
+  const visuals = [];
+  const omitted = [];
+  const omittedDigests = [];
+  let omittedBytes = 0;
+  const digestOf = (text, rel) => {
+    if (!args.recordExterior) return void 0;
+    try {
+      return skeletonExteriorDigest(text, rel);
+    } catch {
+      return void 0;
+    }
+  };
+  const withheld = [];
+  let used = 0;
+  for (const rel of fenced) {
+    const remaining = limits.maxTotalBytes - used;
+    if (visuals.length >= limits.maxFiles || remaining < Math.min(MIN_USEFUL_BYTES, limits.maxTotalBytes)) {
+      omitted.push(rel);
+      if (args.recordExterior) {
+        let d;
+        if (omittedDigests.length < MAX_OMITTED_DIGESTS && omittedBytes < MAX_OMITTED_BYTES) {
+          const r = readConfined(root, rel, limits);
+          if (r.ok) {
+            omittedBytes += Buffer.byteLength(r.text, "utf-8");
+            d = digestOf(r.text, rel);
+          }
+        }
+        omittedDigests.push({ path: rel, ...d ? { exterior: d } : {} });
+      }
+      continue;
+    }
+    const read = readConfined(root, rel, limits);
+    if (!read.ok) {
+      skipped.push(`${rel} (${read.reason})`);
+      continue;
+    }
+    let fences;
+    try {
+      fences = scanSkeletonText(read.text, rel);
+    } catch (err) {
+      skipped.push(`${rel} (malformed SKEL markers: ${err instanceof Error ? err.message : String(err)})`);
+      continue;
+    }
+    if (!fences.some((f) => skelIds.includes(f.id))) {
+      skipped.push(`${rel} (no claimed fence)`);
+      continue;
+    }
+    const secrets = scanForSecrets(read.text);
+    if (secrets.length > 0) {
+      const what = secrets.map((m) => `${m.label}${m.line ? `, line ${m.line}` : ""}`).join("; ");
+      withheld.push(rel);
+      visuals.push({
+        id: skeletonVisualId(rel),
+        kind: "annotated_code",
+        title: rel,
+        filePath: rel,
+        caption: `Content withheld: possible secret detected (${what}).`,
+        // Fence status only (no titles: a marker line could hold the value),
+        // so the diagram and checklist still read progress from the code.
+        skeleton: {
+          fences: fences.map((f) => ({ id: f.id, openLine: f.openLine, closeLine: f.closeLine, status: f.status })),
+          withheld: `possible secret detected (${what})`,
+          takenAt: (/* @__PURE__ */ new Date()).toISOString(),
+          ...(() => {
+            const d = digestOf(read.text, rel);
+            return d ? { exterior: d } : {};
+          })()
+        }
+      });
+      continue;
+    }
+    const cut = truncateToBytes(read.text, Math.min(limits.maxFileBytes, remaining));
+    const code = cut ? cut.code : read.text.replace(/\n$/, "");
+    used += Buffer.byteLength(code, "utf-8");
+    const exterior = digestOf(read.text, rel);
+    const skeleton = {
+      fences: fenceViews(fences, cut ? cut.shownLines : null),
+      ...cut ? { truncated: { shownLines: cut.shownLines, totalLines: cut.totalLines } } : {},
+      takenAt: (/* @__PURE__ */ new Date()).toISOString(),
+      ...exterior ? { exterior } : {}
+    };
+    const n = skeleton.fences.length;
+    const captionParts = [
+      `${n} fence${n === 1 ? "" : "s"}.`,
+      "Read from disk when the plan was presented. Comment on any line.",
+      ...cut ? [`Truncated: lines 1\u2013${cut.shownLines} of ${cut.totalLines} shown (snapshot size cap).`] : []
+    ];
+    visuals.push({
+      id: skeletonVisualId(rel),
+      kind: "annotated_code",
+      title: rel,
+      filePath: rel,
+      lineStart: 1,
+      code,
+      caption: captionParts.join(" "),
+      skeleton
+    });
+  }
+  if (omitted.length > 0 && visuals.length > 0) {
+    const last = visuals[visuals.length - 1];
+    last.caption = `${last.caption ?? ""} Not shown (snapshot cap): ${omitted.join(", ")}.`.trim();
+    if (omittedDigests.length > 0 && last.skeleton) last.skeleton = { ...last.skeleton, omitted: omittedDigests };
+  }
+  if (unfenced.length > 0) {
+    visuals.push({
+      id: UNFENCED_VISUAL_ID,
+      kind: "file_map",
+      title: "Unfenced skeleton files (paths only)",
+      caption: "New files from the file map with no SKEL fence. Their content is not shown here.",
+      files: unfenced.map((p) => ({ path: p, change: "create", note: "no fence, content not shown" }))
+    });
+  }
+  const shown = visuals.filter((v2) => v2.kind === "annotated_code" && !v2.skeleton?.withheld).length;
+  const noteParts = [];
+  if (shown > 0) noteParts.push(`attached ${shown} fenced file${shown === 1 ? "" : "s"} to the plan card as reviewable code`);
+  if (unfenced.length > 0) noteParts.push(`listed ${unfenced.length} unfenced file${unfenced.length === 1 ? "" : "s"} by path only`);
+  if (withheld.length > 0) noteParts.push(`content withheld (possible secret detected): ${withheld.join(", ")}`);
+  if (omitted.length > 0) noteParts.push(`not shown (cap of ${limits.maxFiles} files / ${Math.round(limits.maxTotalBytes / 1024)} KiB): ${omitted.join(", ")}`);
+  if (skipped.length > 0) noteParts.push(`skipped: ${skipped.join("; ")}`);
+  if (visuals.some((v2) => v2.skeleton?.truncated)) noteParts.push("some files are truncated (marked on the card)");
+  return { visuals, note: noteParts.length > 0 ? `
+Skeleton code view: ${noteParts.join("; ")}.` : "", scan };
+}
+function attachSkeletonSnapshot(content, opts = {}) {
+  try {
+    const steps = content.steps;
+    const hasSkel = Array.isArray(steps) && steps.some((s) => typeof s?.skelId === "string" && s.skelId.length > 0);
+    const visuals = Array.isArray(content.visuals) ? content.visuals : void 0;
+    const hasReserved = !!visuals?.some((v2) => v2 && typeof v2 === "object" && (isSkeletonVisualId(v2.id) || "skeleton" in v2));
+    if (!hasSkel && !hasReserved) return { content, note: "" };
+    const kept = stripSkeletonVisuals(visuals) ?? [];
+    let snap = { visuals: [], note: "" };
+    if (hasSkel) {
+      const root = opts.root ?? (() => {
+        const r = resolveProjectRoot();
+        return r.worktree?.workspaceRoot ?? r.projectRoot;
+      })();
+      snap = buildSkeletonSnapshot({ steps, visuals: kept, root, recordExterior: true, ...opts.limits ? { limits: opts.limits } : {} });
+    }
+    const nextVisuals = [...kept, ...snap.visuals];
+    const next = { ...content };
+    if (nextVisuals.length > 0) next.visuals = nextVisuals;
+    else delete next.visuals;
+    return { content: next, note: snap.note, ...snap.scan ? { scan: snap.scan } : {} };
+  } catch {
+    return { content, note: "" };
+  }
+}
+
+// src/mcp/skeleton-reshape.ts
+function writeReshapeScope(args) {
+  try {
+    const oldSteps = (args.oldPlan.content ?? {}).steps ?? [];
+    const newSteps = (args.newContent ?? {}).steps ?? [];
+    const isSkel = (steps) => steps.some((st) => typeof st?.skelId === "string" && st.skelId.length > 0);
+    if (!isSkel(oldSteps) && !isSkel(newSteps)) return;
+    const root = resolveProjectRoot();
+    const workspaceRoot = root.worktree?.workspaceRoot ?? root.projectRoot;
+    const declared = [
+      ...planDeclaredFiles(args.oldPlan.content),
+      ...planDeclaredFiles(args.newContent)
+    ];
+    const fenced = scanSkeletonFences(workspaceRoot, { files: [...new Set(declared)] }).fences.map((f) => f.file);
+    const files = [.../* @__PURE__ */ new Set([...declared, ...fenced])];
+    const restoreSkelIds = oldSteps.filter((st) => typeof st?.skelId === "string" && st.skelId && st.status === "in_progress").map((st) => st.skelId);
+    clearReshapeRestores(root.projectRoot, args.oldPlan.id, args.newId);
+    writeSkeletonScope(root.projectRoot, {
+      artifactId: args.newId,
+      planTitle: args.newTitle,
+      activeSkelIds: [],
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      sessionId: args.sessionId,
+      workspaceRoot,
+      reshape: { fromId: args.oldPlan.id, files, restoreApproved: args.oldPlan.status === "approved", restoreSkelIds }
+    });
+  } catch {
+  }
+}
+
+// src/mcp/requirement-claims.ts
+function claimWriteNotes(claims, ref, artifacts, sessionId) {
+  if (claims.length === 0) return [];
+  const n = `${claims.length} requirement claim${claims.length === 1 ? "" : "s"}`;
+  const pin = ref ? resolveDebriefPin(ref, artifacts, sessionId) : { state: "none" };
+  if (pin.state !== "ready") {
+    return [`${n} saved with no usable brief link, so ${claims.length === 1 ? "it shows" : "they show"} as unattributed, never as coverage. Pin the brief (briefRef) on a revision to attribute them.`];
+  }
+  const rows = pin.brief.content.requirements;
+  const notes = [`${n} saved as your account against ${pin.artifactId} v${pin.view.version}. Your pair sees them as agent-reported claims, not acceptance.`];
+  for (const c of claims) {
+    const match2 = matchBriefGrain(rows, c.requirementId);
+    if (match2 === "unknown") notes.push(`requirement ${JSON.stringify(c.requirementId)} isn't in ${pin.artifactId} v${pin.view.version}. The claim is kept and marked unknown.`);
+    if (match2 === "ambiguous") notes.push(`requirement ${JSON.stringify(c.requirementId)} matches more than one row in ${pin.artifactId} v${pin.view.version} (a legacy duplicate id). The claim is kept and marked ambiguous.`);
+  }
+  return notes;
+}
+var own = (o, k) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
+var NOTHING_CHANGED = "Nothing was created and the earlier version is unchanged.";
+function reviseDebriefPin(old, args, supplied, artifacts) {
+  const reserved = ["briefRef", ...SERVER_SET_DEBRIEF_KEYS].filter((k) => own(supplied, k));
+  if (reserved.length > 0) {
+    return { error: `revise_artifact: ${reserved.map((k) => `content.${k}`).join(", ")} can't be set in content. A debrief's brief pin is the top-level \`briefRef\` argument; claim origin and link diagnostics are set by the server (don't echo them from the earlier version). ${NOTHING_CHANGED}` };
+  }
+  if (!hasRawBriefRef(args)) return { changed: false, notes: [] };
+  const raw2 = args.briefRef;
+  if (raw2 === null) {
+    return { error: `revise_artifact: removing a debrief's brief pin (briefRef: null) is unsupported. Omit briefRef to keep the pin, or pass a new {artifactId} with replacement requirementClaims. ${NOTHING_CHANGED}` };
+  }
+  const n = normalizeDebriefBriefRef(raw2, [...artifacts], old.sessionId);
+  if (!n.ref) {
+    return { error: `revise_artifact: the new briefRef can't be admitted, so the revision was refused (a revision never keeps old claims after dropping a new pin). ${n.notes.join(" ")} ${NOTHING_CHANGED}` };
+  }
+  const changed = stableStringify(n.ref) !== stableStringify(carriedBriefRef(old) ?? null);
+  if (changed && !own(supplied, "requirementClaims")) {
+    return { error: `revise_artifact: changing a debrief's brief pin (to ${n.ref.artifactId}) needs replacement requirementClaims in content (an empty array is fine), so claims made against the old version never attach to the new one. ${NOTHING_CHANGED}` };
+  }
+  return { ref: n.ref, changed, notes: n.notes };
+}
+function carryDebriefClaims(old, content, newId, pin, validated) {
+  const prior = old.content ?? {};
+  if (own(content, "requirementClaims")) {
+    const list2 = validated?.requirementClaims ?? content.requirementClaims;
+    if (Array.isArray(list2) && list2.length > 0) {
+      content.requirementClaims = list2;
+      content[CLAIMS_ORIGIN_KEY] = newId;
+    } else {
+      delete content.requirementClaims;
+    }
+  } else if (prior.requirementClaims !== void 0) {
+    content.requirementClaims = structuredClone(prior.requirementClaims);
+    if (prior[CLAIMS_ORIGIN_KEY] !== void 0) content[CLAIMS_ORIGIN_KEY] = structuredClone(prior[CLAIMS_ORIGIN_KEY]);
+  }
+  if (!pin?.ref && prior[BRIEF_REF_DIAGNOSTIC_KEY] !== void 0) content[BRIEF_REF_DIAGNOSTIC_KEY] = structuredClone(prior[BRIEF_REF_DIAGNOSTIC_KEY]);
+}
+function debriefReviseNotes(saved, pin, artifacts) {
+  const c = saved.content ?? {};
+  const notes = [...pin?.notes ?? []];
+  const read = readRequirementClaims(c.requirementClaims);
+  if (read.kind === "ok" && c[CLAIMS_ORIGIN_KEY] === saved.id) {
+    notes.push(...claimWriteNotes(read.claims, saved.briefRef, artifacts, saved.sessionId));
+  } else if (c.requirementClaims !== void 0) {
+    notes.push(`Requirement claims carried unchanged from ${typeof c[CLAIMS_ORIGIN_KEY] === "string" ? c[CLAIMS_ORIGIN_KEY] : "an earlier report (origin unknown)"}; they keep their original report provenance.`);
+  }
+  return notes.length > 0 ? `
+
+${notes.join("\n")}` : "";
+}
+
+// src/mcp/tools/revise-artifact.ts
+var SUPERSEDE_VALIDATORS = {
+  research: validatePresentFindingsInput,
+  spec: validatePresentSpecInput,
+  plan: validatePresentPlanInput,
+  decision: validatePresentOptionsInput,
+  code_change: validatePresentCodeChangeInput,
+  // #171 — without this entry the lookup returned undefined and a malformed
+  // changeset (e.g. files: "nope") superseded straight to disk as a silently
+  // empty v2 with no error for the agent to self-correct from.
+  changeset: validatePresentChangesetInput,
+  // #190 — a revised debrief must pass the same strict validator as
+  // present_debrief (summary required, echo guard, optional-tolerant rest).
+  debrief: validatePresentDebriefInput,
+  // #190 A2 — a revised explainer must pass the same strict validator as
+  // present_explainer (title + overview + non-empty sections, echo guard).
+  explainer: validatePresentExplainerInput,
+  // #680 — a revised page carries the new version as inline html (the strict
+  // stored shape; `path` re-reads are the file-watch slice).
+  page: validateRevisePageInput,
+  reasoning: validateLogReasoningInput
+};
+function revisionNote(artifactId, reason) {
+  return `Superseded by ${artifactId}: ${reason}`;
+}
+function parentSupersededInfo(err) {
+  if (err instanceof ParentSupersededError) return { successorId: err.successorId, successorVersion: err.successorVersion, successorFromFile: err.successorFromFile };
+  const e = err;
+  if (e?.code !== "parent_superseded") return null;
+  const b = e.body && typeof e.body === "object" ? e.body : {};
+  return {
+    ...typeof b.successorId === "string" ? { successorId: b.successorId } : {},
+    ...typeof b.successorVersion === "number" ? { successorVersion: b.successorVersion } : {},
+    successorFromFile: b.successorFromFile === true
+  };
+}
+function pageChangedUnderYou(artifactId, successorId, successorVersion, fromFile) {
+  const winner = successorId ? `${successorId}${successorVersion ? ` (v${successorVersion})` : ""}` : "a newer version";
+  const how = fromFile ? `the page file watch auto-recorded ${winner} from the page's source file` : `${winner} was recorded first`;
+  return {
+    content: [{ type: "text", text: `revise_artifact: ${artifactId} changed under you \u2014 ${how}. Nothing was created. Revise from ${successorId ?? "the newest version"} instead (and for a file-backed page, either edit the file OR call revise_artifact, not both).` }],
+    isError: true
+  };
+}
+async function handleReviseArtifact(ctx, args) {
+  const { store, broadcast } = ctx;
+  const mcp = "server" in ctx ? ctx : void 0;
+  const server = mcp?.server ?? null;
+  const standalone = "standalonePage" in ctx ? ctx.standalonePage : void 0;
+  const artifactId = String(args?.artifactId ?? "").trim();
+  const mode = args?.mode;
+  const reason = String(args?.reason ?? "").trim();
+  if (!artifactId || !reason || mode !== "supersede" && mode !== "retract" && mode !== "obsolete") {
+    return {
+      content: [{ type: "text", text: "revise_artifact requires artifactId, mode ('supersede' | 'retract' | 'obsolete'), and reason." }],
+      isError: true
+    };
+  }
+  if (mode === "supersede") {
+    const suppliedContent = args?.content && typeof args.content === "object" && !Array.isArray(args.content) ? args.content : null;
+    if (!suppliedContent) {
+      return {
+        content: [{ type: "text", text: "revise_artifact with mode='supersede' requires a `content` object (same shape the original present_* tool accepts)." }],
+        isError: true
+      };
+    }
+    const op = mcp && await beginStanceOperation(mcp, "revise_artifact", args);
+    if (op?.refusal) return op.refusal;
+    if (op?.replay) {
+      if (typeof op.replay.parentId === "string") await maybeUpdateTaskStatus(server, op.replay.parentId, store);
+      return admittedResult(op.replay);
+    }
+    const all = await store.getArtifacts();
+    const old = all.find((a) => a.id === artifactId);
+    if (!old || standalone && old.type !== "page") {
+      return {
+        content: [{ type: "text", text: `revise_artifact: no artifact with id ${artifactId}.` }],
+        isError: true
+      };
+    }
+    if (["superseded", "retracted", "rejected", "obsolete"].includes(old.status)) {
+      const fileSuccessor = old.status === "superseded" ? all.find((a) => a.parentId === old.id) : void 0;
+      if (fileSuccessor && readFileWatch(fileSuccessor.fileWatch).recorded?.fromArtifactId === old.id) return pageChangedUnderYou(artifactId, fileSuccessor.id, fileSuccessor.version, true);
+      return {
+        content: [{ type: "text", text: `revise_artifact: ${artifactId} is ${old.status} \u2014 a closed artifact can't be superseded. Present a new artifact instead.` }],
+        isError: true
+      };
+    }
+    let debriefPin;
+    if (old.type === "debrief") {
+      const pinRevision = reviseDebriefPin(old, args, suppliedContent, all);
+      if ("error" in pinRevision) return { content: [{ type: "text", text: pinRevision.error }], isError: true };
+      debriefPin = pinRevision;
+    }
+    const content = deriveReviseContent(old, suppliedContent);
+    const oldStatusAtRevise = old.status;
+    const supersedeValidator = SUPERSEDE_VALIDATORS[old.type];
+    let validatedContent;
+    if (supersedeValidator) {
+      const v2 = supersedeValidator({ title: args?.title ?? old.title, ...content });
+      if (!v2.ok) return v2.error;
+      validatedContent = v2.data;
+    }
+    const pre = await preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, {
+      deferRecord: !standalone,
+      ...standalone ? { standalone: true } : {}
+    });
+    if (pre && !pre.ok) {
+      if (!mcp || !op) return pre.response;
+      const snapshot = reviseSnapshot(old, String(args?.title ?? old.title), reason, finalizeReviseContent(old, structuredClone(content)));
+      const outcome2 = await admitBlockedProposal(mcp, {
+        toolName: "revise_artifact",
+        handle: op.handle,
+        pre,
+        resolved: { snapshot, preconditions: [reviseTargetPrecondition(old)] },
+        regate: (exclude) => preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, { deferRecord: true, excludeStances: exclude })
+      });
+      if ("response" in outcome2) return outcome2.response;
+      if (old.type === "plan" && typeof outcome2.admitted.artifactId === "string" && outcome2.admitted.status === "admitted") {
+        writeReshapeScope({ sessionId: store.getSessionId(), oldPlan: { id: old.id, status: oldStatusAtRevise, content: old.content }, newId: outcome2.admitted.artifactId, newTitle: String(args?.title ?? old.title), newContent: content });
+      }
+      await maybeUpdateTaskStatus(server, old.id, store);
+      notifyResourcesListChanged(server);
+      const skelNote = old.type === "plan" && Array.isArray(content.steps) && content.steps.some((st) => typeof st?.skelId === "string" && st.skelId) ? " The skeleton code view is not re-read on an allowed revision; revise again to refresh it." : "";
+      return admittedResult(outcome2.admitted, ` Superseded ${artifactId} (v${old.version + 1} is the draft awaiting review). Any comments the human left on ${artifactId} that you haven't read yet will arrive on your next check_feedback.${skelNote}`);
+    }
+    finalizeReviseContent(old, content);
+    const skeletonSnap = old.type === "plan" ? attachSkeletonSnapshot(content) : { content, note: "" };
+    const styleContent = content;
+    const title = String(args?.title ?? old.title);
+    const newId = standalone?.artifactId ?? `art_${nanoid3(10)}`;
+    if (old.type === "debrief") carryDebriefClaims(old, content, newId, debriefPin, validatedContent);
+    const decisionContent = old.type === "decision" ? content : null;
+    if (decisionContent && Array.isArray(decisionContent.options)) {
+      decisionContent.decisionId = `dec_${nanoid3(10)}`;
+    }
+    const createInput = {
+      id: newId,
+      // #680 slice 3 (review P2-2) — the supersede compare-and-swap: if the
+      // page file watch (or another revise) versioned `old` while this call
+      // was in flight, nothing is created and the agent is told to revise the
+      // winner instead of minting a second v(N+1) on the same parent.
+      requireUnsupersededParent: true,
+      type: old.type,
+      title,
+      content: standalone ? validatedContent : skeletonSnap.content,
+      agentReasoning: reason,
+      parentId: old.id,
+      version: old.version + 1,
+      // Bug4 — carry the old version's relatedArtifactIds onto v2 so the
+      // reference graph doesn't dangle at the SOURCE when v1 is superseded
+      // (belt-and-suspenders with the client-side resolveToLiveId in the flow
+      // sidebar). Optional field; only set when the old artifact had refs.
+      ...old.relatedArtifactIds ? { relatedArtifactIds: old.relatedArtifactIds } : {},
+      // #206 (I1) — carry the feature tag onto v2 so a superseded artifact's
+      // successor stays in the same feature group by its OWN tag, not only via
+      // the parentId chain. The store re-normalizes (idempotent on a slug).
+      ...old.featureId ? { feature: old.featureId } : {},
+      // #533 — the successor keeps its presenter, so a subagent filtering
+      // check_feedback by presentedBy still owns the feedback on v2.
+      ...old.presentedBy ? { presentedBy: old.presentedBy } : {},
+      // #572 slice A — a supersede (a decision "tune") CARRIES the exact brief
+      // pin: content replacement never erases it, and it is never moved to a
+      // newer brief (no implicit latest lookup). Re-briefing = a new card.
+      // The admitted path carries the same pin via reviseSnapshot, bound by
+      // reviseInheritedHash.
+      // #572 B1 — a debrief revision with an explicit, admitted pin saves
+      // that pin; otherwise the exact predecessor pin carries as above.
+      ...debriefPin?.ref ? { briefRef: debriefPin.ref } : carriedBriefRef(old) ? { briefRef: carriedBriefRef(old) } : {}
+    };
+    let newArtifact;
+    try {
+      if (standalone) {
+        if (!pre?.ok) throw new Error("Standalone page revision is missing its preflight decision.");
+        return standalone.persist(createInput, buildPreflightTrace(newId, "revise_artifact", pre.trace));
+      }
+      newArtifact = await store.createArtifact(createInput);
+    } catch (err) {
+      const lost = parentSupersededInfo(err);
+      if (lost) return pageChangedUnderYou(artifactId, lost.successorId, lost.successorVersion, lost.successorFromFile);
+      throw err;
+    }
+    if (old.type === "plan") {
+      writeReshapeScope({ sessionId: store.getSessionId(), oldPlan: { id: old.id, status: oldStatusAtRevise, content: old.content }, newId, newTitle: title, newContent: skeletonSnap.content });
+    }
+    await store.updateArtifactStatus(old.id, "superseded", "agent_supersede");
+    await maybeUpdateTaskStatus(server, old.id, store);
+    await store.addComment({
+      id: `cmt_${nanoid3(10)}`,
+      artifactId: old.id,
+      content: revisionNote(newId, reason),
+      author: "agent"
+    });
+    if (decisionContent?.options && decisionContent.decisionId) {
+      await store.recordDecisionRequest({
+        decisionId: decisionContent.decisionId,
+        artifactId: newId,
+        context: decisionContent.context ?? title,
+        // Validated by SUPERSEDE_VALIDATORS (present_options schema) above.
+        options: decisionContent.options,
+        stakes: decisionContent.stakes
+      });
+    }
+    if (old.type === "plan") {
+      await store.recordPlanReview(newId);
+    }
+    if (pre?.ok) await persistPreflightTrace(store, broadcast, newArtifact, "revise_artifact", pre.trace);
+    broadcast({ type: "artifact_created", artifact: newArtifact });
+    broadcast({ type: "artifact_updated", artifactId: old.id, status: "superseded" });
+    notifyResourcesListChanged(server);
+    const reshapeNote = old.type === "plan" && Array.isArray(content.steps) && content.steps.some((st) => typeof st?.skelId === "string" && st.skelId) ? `
+Skeleton change: your pair re-reviews the reshaped skeleton on the card. Fills are PAUSED: until they approve ${newId}, the preflight hook asks before any edit to this plan's files. Continue on ${newId} once approved.` : "";
+    const advisory = pre?.ok && pre.advisory ? `
+
+\u26A0 Recalled stance \u2014 advisory, not a block (this revision records external or historical material rather than proposing that approach): ${pre.advisory}` : "";
+    const pageWarnings = old.type === "page" ? safeLintPage(newArtifact.content.html) : [];
+    return {
+      content: [{ type: "text", text: `Superseded ${artifactId} \u2192 ${newId} (v${old.version + 1}). Draft is awaiting review. Any comments the human left on ${artifactId} that you haven't read yet will arrive on your next check_feedback (they carry onto v${old.version + 1}).${old.type === "debrief" ? debriefReviseNotes(newArtifact, debriefPin, await store.getArtifacts()) : ""}${formatStyleWarnings(newArtifact.type, styleContent)}${skeletonSnap.note}${reshapeNote}${advisory}${formatPageLintWarnings(pageWarnings)}` }],
+      ...pageWarnings.length > 0 ? { structuredContent: { warnings: pageWarnings } } : {}
+    };
+  }
+  if (!mcp) return { content: [{ type: "text", text: "Standalone page revision requires supersede mode." }], isError: true };
+  const artifacts = await store.getArtifacts();
+  const artifact = artifacts.find((a) => a.id === artifactId);
+  if (!artifact) {
+    return {
+      content: [{ type: "text", text: `revise_artifact: no artifact with id ${artifactId}.` }],
+      isError: true
+    };
+  }
+  if (!store.retireArtifact) return { content: [{ type: "text", text: "revise_artifact: guarded retirement unavailable; nothing changed." }], isError: true };
+  const outcome = await store.retireArtifact({ artifactId, expectedVersion: artifact.version, expectedStatus: artifact.status, door: "revise", mode, reason });
+  if (outcome.kind !== "committed" && outcome.kind !== "already_retired") return { content: [{ type: "text", text: `revise_artifact: ${retirementFailure(outcome)}` }], isError: true };
+  const isDisarm = outcome.disarmed;
+  const isObsolete = mode === "obsolete";
+  const newStatus = isObsolete ? "obsolete" : "retracted";
+  let taskWarning = "";
+  try {
+    await maybeUpdateTaskStatus(server, artifactId, store);
+  } catch {
+    taskWarning = " Retirement persisted, but the task summary could not be refreshed.";
+  }
+  if (outcome.kind === "committed" || outcome.repaired) broadcast({ type: "artifact_updated", artifactId, status: newStatus });
+  return {
+    content: [{
+      type: "text",
+      text: `${isObsolete ? `Marked ${artifactId} obsolete (overcome by new information) \u2014 it's off the human's review queue` : isDisarm ? `Un-armed ${artifactId}: newly authorized outbound reviews exclude it; an already-sending review cannot be recalled` : `Retracted ${artifactId}`}. Call check_feedback for feedback still owed; retirement did not acknowledge or answer it.${outcome.warning ? ` ${outcome.warning}` : ""}${taskWarning}`
+    }]
+  };
+}
+
+// src/daemon/standalone-revise-page.ts
+var receiptSchema3 = external_exports.object({
+  version: external_exports.literal(1),
+  fingerprint: receiptDigestSchema,
+  childDigest: receiptDigestSchema.optional(),
+  parentStatus: ArtifactStatusSchema.optional(),
+  parentHistoryLength: external_exports.number().int().nonnegative().optional(),
+  trace: PreflightTraceSchema.optional(),
+  feedback: pageRevisionFeedbackProofSchema.optional(),
+  committed: external_exports.literal(true).optional(),
+  deferredCommentIds: pageRevisionFeedbackIdsSchema.optional()
+}).strict().refine((receipt) => !receipt.deferredCommentIds || receipt.committed && receipt.deferredCommentIds.every((id) => receipt.feedback?.commentIds.includes(id)));
+function revisionFingerprint({ artifactId, reason, html, ackCommentIds }) {
+  return operationDigest({ artifactId, reason, html, ...ackCommentIds?.length ? { ackCommentIds } : {} });
+}
+function refused(message, code, details = {}) {
+  return { isError: true, content: [{ type: "text", text: message }], structuredContent: { code, ...details } };
+}
+function childDigest(child) {
+  return operationDigest([child.version, child.parentId, child.content, child.agentReasoning]);
+}
+function requireChild(child, receipt, sessionId, parentId) {
+  if (child.type !== "page" || child.sessionId !== sessionId || child.parentId !== parentId || !receipt.childDigest || childDigest(child) !== receipt.childDigest) {
+    throw new Error("Standalone revision child does not match its receipt.");
+  }
+}
+function requireNote(comment, sessionId, parentId, note) {
+  const target = comment.target;
+  if (comment.author !== "agent" || comment.sessionId !== sessionId || target?.artifactId !== parentId || comment.content !== note) {
+    throw new Error("Standalone revision note does not match its receipt.");
+  }
+}
+function revisionReply(child, parentId, artifacts, receipt, replayed) {
+  const { feedback, deferredCommentIds } = receipt;
+  const latest = findPageSuccessor(child, artifacts);
+  return {
+    content: [{ type: "text", text: `Page ${parentId} was revised as ${child.id} (v${child.version}).` }],
+    structuredContent: {
+      sessionId: child.sessionId,
+      parentArtifactId: parentId,
+      artifactId: child.id,
+      version: child.version,
+      status: child.status,
+      ...feedback && { acknowledgedCommentIds: feedback.commentIds.filter((id) => !deferredCommentIds?.includes(id)) },
+      ...deferredCommentIds && { deferredCommentIds },
+      ...feedback?.includesRuleOut ? { acknowledgementNote: "Acknowledgement leaves the rule-out status unchanged." } : {},
+      ...replayed ? { replayed: true } : {},
+      ...latest ? { currentArtifactId: latest.id, currentVersion: latest.version, currentStatus: latest.status } : {}
+    }
+  };
+}
+function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, input, readSnapshot) {
+  const dir = path26.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const raw2 = readRegularJsonFile(path26.join(dir, `revise-page-${operationId}.json`));
+  if (raw2 === void 0) return null;
+  const receipt = receiptSchema3.parse(raw2);
+  if (!receipt.committed) return null;
+  const ackCommentIds = [...input.ackCommentIds ?? []].sort();
+  if (receipt.fingerprint !== revisionFingerprint({ ...input, ackCommentIds })) {
+    return standaloneOperationConflict("revision input");
+  }
+  const recordedIds = receipt.feedback?.commentIds ?? [];
+  if (JSON.stringify(recordedIds) !== JSON.stringify(ackCommentIds)) {
+    throw new Error("Standalone revision is missing its exact feedback selection.");
+  }
+  const parentId = input.artifactId;
+  const key2 = standaloneOperationKey(projectRoot2, sessionId, "revise_page", operationId);
+  const artifactId = `art_${key2}`;
+  const snapshot = readSnapshot();
+  const parent = snapshot.artifact(parentId);
+  const child = snapshot.artifact(artifactId);
+  if (!child || !parent || parent.sessionId !== sessionId || parent.type !== "page" || parent.version + 1 !== child.version || snapshot.hasOtherChild(parentId, artifactId)) {
+    throw new Error("Standalone revision has inconsistent durable page lineage.");
+  }
+  requireChild(child, receipt, sessionId, parentId);
+  const { html } = PageContentSchema.parse(child.content);
+  if (typeof child.agentReasoning !== "string" || child.agentReasoning !== input.reason || revisionFingerprint({ artifactId: parentId, html, reason: child.agentReasoning, ackCommentIds: recordedIds }) !== receipt.fingerprint) {
+    throw new Error("Standalone revision child does not match its request fingerprint.");
+  }
+  const note = snapshot.record("comments.json", "id", `cmt_${key2}`);
+  const trace = snapshot.trace(artifactId);
+  if (!note || !trace || receipt.trace?.decision !== "admitted" || receipt.trace.artifactId !== artifactId || receipt.trace.toolName !== "revise_artifact" || operationDigest(trace) !== operationDigest(receipt.trace)) {
+    throw new Error("Standalone revision is missing its durable note or preflight trace.");
+  }
+  requireNote(note, sessionId, parentId, revisionNote(artifactId, input.reason));
+  if (receipt.feedback) snapshot.verifyFeedback(parentId, receipt.feedback);
+  return revisionReply(child, parentId, snapshot.getArtifacts(), receipt, true);
+}
+function revisionOperation(projectRoot2, store, operationId, broadcast) {
+  const sessionId = store.getSessionId();
+  const dir = path26.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const receiptPath2 = path26.join(dir, `revise-page-${operationId}.json`);
+  const key2 = standaloneOperationKey(projectRoot2, sessionId, "revise_page", operationId);
+  const artifactId = `art_${key2}`;
+  const commentId = `cmt_${key2}`;
+  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
+  const lock = (run) => withFileLock(path26.join(dir, ".standalone-revise-page.lock"), run);
+  const read = () => receiptSchema3.parse(readJsonFile(receiptPath2));
+  function target(parentId) {
+    const artifacts = store.getArtifacts();
+    const parent = artifacts.find((a) => a.id === parentId && a.type === "page" && a.sessionId === sessionId);
+    if (!parent) return refused(`No page ${parentId} exists in this standalone session.`, ERROR_CODES.artifact_not_in_session);
+    const successor = findPageSuccessor(parent, artifacts);
+    if (successor) {
+      return refused(
+        `Page ${parentId} moved to v${successor.version} (${successor.id}). Read the newer version before revising.`,
+        ERROR_CODES.parent_superseded,
+        {
+          currentArtifactId: successor.id,
+          currentVersion: successor.version,
+          currentStatus: successor.status
+        }
+      );
+    }
+    if (["superseded", "retracted", "rejected", "obsolete"].includes(parent.status)) {
+      return refused(`Page ${parentId} is ${parent.status} and cannot be revised.`, ERROR_CODES.validation_error);
+    }
+    const content = PageContentSchema.safeParse({ ...parent.content, title: parent.title });
+    if (!content.success || content.data.sourcePath !== void 0) {
+      return refused(
+        `Page ${parentId} must be an inline page. To revise a file-backed page, save changes to its source file.`,
+        ERROR_CODES.validation_error
+      );
+    }
+    const { title, summary, concept } = content.data;
+    return { status: parent.status, historyLength: parent.statusHistory?.length ?? 0, metadata: { title, summary, concept } };
+  }
+  function recover(receipt, replayed, input, snapshot) {
+    const { parentId, reason, ackCommentIds } = input;
+    const note = revisionNote(artifactId, reason);
+    const record3 = snapshot?.record ?? ((file2, key3, id) => readSessionRecord(dir, file2, key3, id));
+    const child = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((a) => a.id === artifactId);
+    const diskChild = record3("artifacts.json", "id", artifactId);
+    const diskNote = record3("comments.json", "id", commentId);
+    const bufferedNote = snapshot ? snapshot.comment(commentId) : store.getComment(commentId);
+    if (!child) {
+      if (receipt.committed || diskChild || diskNote || bufferedNote) {
+        throw new Error("Standalone revision has inconsistent durable records.");
+      }
+      return null;
+    }
+    requireChild(child, receipt, sessionId, parentId);
+    const { feedback } = receipt;
+    if (JSON.stringify(feedback?.commentIds ?? []) !== JSON.stringify(ackCommentIds)) {
+      throw new Error("Standalone revision is missing its exact feedback selection.");
+    }
+    const { trace } = receipt;
+    if (trace?.decision !== "admitted" || trace.artifactId !== artifactId || trace.toolName !== "revise_artifact") {
+      throw new Error("Standalone revision is missing its admitted preflight trace.");
+    }
+    const diskTrace = snapshot ? snapshot.trace(artifactId) : store.getPreflightTrace(artifactId);
+    if (diskTrace && operationDigest(diskTrace) !== operationDigest(trace)) {
+      throw new Error("Standalone revision preflight trace does not match its receipt.");
+    }
+    if (diskChild) requireChild(diskChild, receipt, sessionId, parentId);
+    if (diskNote) requireNote(diskNote, sessionId, parentId, note);
+    if (bufferedNote) requireNote({ ...bufferedNote }, sessionId, parentId, note);
+    const parent = snapshot ? snapshot.artifact(parentId) : store.getArtifacts().find((a) => a.id === parentId);
+    const hasOtherChild = snapshot ? snapshot.hasOtherChild(parentId, artifactId) : store.getArtifacts().some((a) => a.parentId === parentId && a.id !== artifactId);
+    if (!parent || parent.sessionId !== sessionId || parent.type !== "page" || parent.version + 1 !== child.version || hasOtherChild) {
+      throw new Error("Standalone revision has inconsistent page lineage.");
+    }
+    const requireDurableVersion = (durableParent, durableChild, requireSuperseded = !receipt.committed) => {
+      if (durableChild?.id !== artifactId || durableParent?.sessionId !== sessionId || durableParent.type !== "page" || durableParent.version !== child.version - 1 || requireSuperseded && durableParent.status !== "superseded") {
+        throw new Error("Standalone revision is missing its durable page version.");
+      }
+      requireChild(durableChild, receipt, sessionId, parentId);
+    };
+    const checkVersion = (requireSuperseded) => requireDurableVersion(
+      record3("artifacts.json", "id", parentId),
+      record3("artifacts.json", "parentId", parentId),
+      requireSuperseded
+    );
+    const flush = () => feedback ? store.forceFlush({ parentId, proof: feedback }) : store.forceFlush();
+    if (!receipt.committed) {
+      if (parent.status !== "superseded") {
+        const expectedStatus = receipt.parentStatus;
+        const statusChanged = expectedStatus === void 0 ? !["draft", "reviewing"].includes(parent.status) : parent.status !== expectedStatus;
+        const verdictChanged = receipt.parentHistoryLength !== void 0 && (parent.statusHistory?.length ?? 0) !== receipt.parentHistoryLength;
+        if (statusChanged || verdictChanged) {
+          throw new Error("Standalone revision cannot recover after the predecessor's review state changed.");
+        }
+      }
+      if (snapshot) {
+        checkVersion(false);
+        if (feedback) snapshot.verifyFeedback(parentId, feedback);
+        return { content: [] };
+      }
+      if (parent.status !== "superseded") store.updateArtifactStatus(parentId, "superseded", "agent_supersede");
+      flush();
+      checkVersion();
+      if (!diskNote) {
+        if (!bufferedNote) store.addComment({ id: commentId, artifactId: parentId, content: note, author: "agent" });
+        flush();
+        const savedNote = readSessionRecord(dir, "comments.json", "id", commentId);
+        if (!savedNote) throw new Error("Standalone revision is missing its durable note.");
+        requireNote(savedNote, sessionId, parentId, note);
+      }
+      if (!diskTrace) store.recordPreflightTrace(artifactId, trace);
+      const savedTrace = store.getPreflightTrace(artifactId);
+      const comment = store.getComment(commentId);
+      if (!savedTrace || operationDigest(savedTrace) !== operationDigest(trace) || !comment) {
+        throw new Error("Standalone revision is missing its durable note or preflight trace.");
+      }
+      const acknowledged = feedback ? store.acknowledgePageRevisionFeedback(parentId, feedback, (rows) => {
+        const successors = rows.filter((row) => row.parentId === parentId);
+        requireDurableVersion(rows.find((row) => row.id === parentId), successors.length === 1 ? successors[0] : void 0);
+      }) : [];
+      const settled = new Set(acknowledged.map((row) => row.id));
+      const deferred = feedback?.commentIds.filter((id) => !settled.has(id));
+      receipt = { ...receipt, committed: true, ...deferred?.length ? { deferredCommentIds: deferred } : {} };
+      save2(receipt);
+      broadcast({ type: "artifact_created", artifact: child });
+      broadcast({ type: "artifact_updated", artifactId: parentId, status: "superseded" });
+      broadcast({ type: "comment_added", comment });
+      broadcast({ type: "preflight_trace_recorded", artifactId, trace });
+      for (const row of acknowledged) broadcast({ type: "comment_updated", comment: row });
+    } else {
+      checkVersion();
+      if (!diskNote) throw new Error("Standalone revision is missing its durable note.");
+      if (!diskTrace) throw new Error("Standalone revision is missing its durable preflight trace.");
+      if (snapshot) return { content: [] };
+    }
+    return revisionReply(child, parentId, store.getArtifacts(), receipt, replayed);
+  }
+  function reconcile(snapshot) {
+    const receipt = read();
+    const record3 = snapshot?.record ?? ((file2, key3, id) => readSessionRecord(dir, file2, key3, id));
+    const child = record3("artifacts.json", "id", artifactId);
+    if (!child) {
+      const buffered = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((row) => row.id === artifactId);
+      const note = snapshot ? snapshot.comment(commentId) : store.getComment(commentId);
+      const trace = snapshot ? snapshot.trace(artifactId) : store.getPreflightTrace(artifactId);
+      if (receipt.committed || buffered || note || record3("comments.json", "id", commentId) || trace) {
+        throw new Error("Standalone revision has effects without a durable successor.");
+      }
+      return false;
+    }
+    if (typeof child.parentId !== "string" || typeof child.agentReasoning !== "string" || !child.agentReasoning.trim()) {
+      throw new Error("Standalone revision is missing its durable parent or revision reason.");
+    }
+    requireChild(child, receipt, sessionId, child.parentId);
+    const content = PageContentSchema.parse(child.content);
+    const ackCommentIds = receipt.feedback?.commentIds ?? [];
+    const fingerprint = revisionFingerprint({ artifactId: child.parentId, reason: child.agentReasoning, html: content.html, ackCommentIds });
+    if (receipt.fingerprint !== fingerprint) throw new Error("Standalone revision child does not match its request fingerprint.");
+    if (!receipt.committed) {
+      const parent = record3("artifacts.json", "id", child.parentId);
+      const expectedHistory = receipt.parentHistoryLength;
+      const observedHistory = Array.isArray(parent?.statusHistory) ? parent.statusHistory.length : 0;
+      const expectedStatus = receipt.parentStatus;
+      if (!parent || parent.type !== "page" || parent.sessionId !== sessionId || parent.status !== "superseded" && ((expectedStatus === void 0 ? parent.status !== "draft" && parent.status !== "reviewing" : parent.status !== expectedStatus) || expectedHistory !== void 0 && expectedHistory !== observedHistory)) {
+        throw new Error("Standalone revision cannot recover after the durable predecessor's review state changed.");
+      }
+    }
+    recover(receipt, true, { parentId: child.parentId, reason: child.agentReasoning, ackCommentIds }, snapshot);
+    return !receipt.committed;
+  }
+  return { artifactId, receiptPath: receiptPath2, save: save2, lock, read, target, recover, reconcile };
+}
+function planStandalonePageRevisionRecovery(projectRoot2, store, operationId, broadcast, snapshot) {
+  const operation = revisionOperation(projectRoot2, store, operationId, broadcast);
+  if (!operation.reconcile(snapshot)) return;
+  return () => {
+    operation.lock(operation.reconcile);
+  };
+}
+async function reviseStandalonePage(projectRoot2, store, operationId, input, broadcast) {
+  const sessionId = store.getSessionId();
+  const { artifactId: parentId, reason, html } = input;
+  const ackCommentIds = [...input.ackCommentIds ?? []].sort();
+  const fingerprint = revisionFingerprint({ artifactId: parentId, reason, html, ackCommentIds });
+  const { artifactId, receiptPath: receiptPath2, save: save2, lock, read, target: findTarget, recover: recoverOperation } = revisionOperation(projectRoot2, store, operationId, broadcast);
+  const target = () => findTarget(parentId);
+  const recover = (receipt, replayed) => recoverOperation(receipt, replayed, { parentId, reason, ackCommentIds });
+  const existing = lock(() => {
+    const saved = readJsonFile(receiptPath2);
+    if (saved !== void 0) {
+      const receipt = receiptSchema3.parse(saved);
+      if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("revision input");
+      const replay = recover(receipt, true);
+      if (replay) return replay;
+    } else save2({ version: 1, fingerprint });
+    return null;
+  });
+  if (existing) return existing;
+  const parent = target();
+  if ("isError" in parent) return parent;
+  const metadataDigest = operationDigest(parent.metadata);
+  const proveFeedback = (onRefusal) => provePageRevisionFeedback(store.getArtifacts(), store.getComments(), sessionId, parentId, ackCommentIds, void 0, onRefusal);
+  const selection = {};
+  const feedback = ackCommentIds.length ? proveFeedback((failure) => {
+    selection.refusal = failure;
+  }) : void 0;
+  if (ackCommentIds.length && !feedback) {
+    const { refusal: selectionRefusal } = selection;
+    if (!selectionRefusal) {
+      return refused("The selected feedback could not be verified against this page's history.", ERROR_CODES.validation_error);
+    }
+    const id = JSON.stringify(selectionRefusal.id);
+    const message = selectionRefusal?.kind === "question" ? `Comment ${id} is a question. Answer it in the revised page and leave it out of --ack-comment-id so it stays pending until handled.` : selectionRefusal?.kind === "suggestion" ? `Comment ${id} is a suggestion. Use its separate review flow and leave it out of --ack-comment-id.` : `Comment ${id} is ineligible. Supply an ordinary anchored human comment ID from this page or a direct ancestor.`;
+    return refused(message, ERROR_CODES.validation_error);
+  }
+  let blockReason;
+  const result2 = await handleReviseArtifact({
+    store,
+    broadcast,
+    helpers: {
+      preflightRejectedApproaches: async (...args) => {
+        const preflight = await preflightRejectedApproaches(store, broadcast, ...args);
+        if (!preflight.ok && typeof preflight.event.match.reason === "string") blockReason = preflight.event.match.reason;
+        return preflight;
+      }
+    },
+    standalonePage: {
+      artifactId,
+      persist: (params, trace) => lock(() => {
+        const receipt = read();
+        if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("revision input");
+        const replay = recover(receipt, true);
+        if (replay) return replay;
+        const current = target();
+        if ("isError" in current) return current;
+        if (operationDigest(current.metadata) !== metadataDigest) {
+          return refused(
+            `Page ${parentId}'s metadata changed during review. Read it before retrying the revision.`,
+            ERROR_CODES.session_review_conflict
+          );
+        }
+        if (feedback && (proveFeedback()?.digest !== feedback.digest || receipt.feedback && receipt.feedback.digest !== feedback.digest)) {
+          return refused(
+            "The selected page feedback changed during review. Read it before retrying the revision.",
+            ERROR_CODES.session_review_conflict
+          );
+        }
+        const prepared = {
+          ...receipt,
+          childDigest: childDigest(params),
+          parentStatus: current.status,
+          parentHistoryLength: current.historyLength,
+          trace,
+          ...feedback ? { feedback } : {}
+        };
+        const create = () => {
+          save2(prepared);
+          store.createArtifact(params);
+        };
+        if (feedback) {
+          try {
+            store.preparePageRevisionFeedback(parentId, feedback, (durableParent) => {
+              const parsed = PageContentSchema.safeParse({ ...durableParent.content, title: durableParent.title });
+              const live = target();
+              if ("isError" in live || !parsed.success || parsed.data.sourcePath !== void 0 || durableParent.status !== current.status || (durableParent.statusHistory?.length ?? 0) !== current.historyLength || operationDigest(live.metadata) !== metadataDigest) {
+                throw new PageRevisionFeedbackConflictError("Page revision predecessor changed during review.");
+              }
+              const { title, summary, concept } = parsed.data;
+              if (operationDigest({ title, summary, concept }) !== metadataDigest) {
+                throw new PageRevisionFeedbackConflictError("Page revision predecessor metadata changed during review.");
+              }
+              create();
+            });
+          } catch (error51) {
+            if (error51 instanceof PageRevisionFeedbackConflictError) {
+              return refused(error51.message, ERROR_CODES.session_review_conflict);
+            }
+            throw error51;
+          }
+        } else create();
+        const committed = recover(prepared, false);
+        if (!committed) throw new Error("Standalone revision could not confirm page creation.");
+        return committed;
+      })
+    }
+  }, { artifactId: parentId, mode: "supersede", reason, title: parent.metadata.title, content: { ...parent.metadata, html } });
+  if (result2.isError && result2.structuredContent === void 0) {
+    const replay = lock(() => {
+      const receipt = read();
+      return receipt.fingerprint === fingerprint ? recover(receipt, true) : standaloneOperationConflict("revision input");
+    });
+    if (replay) return replay;
+    if (result2._meta?.code === TOOL_ERROR_CODES.REJECTED_APPROACH_BLOCKED) {
+      return { ...result2, structuredContent: { code: ERROR_CODES.rejected_approach_blocked, reason: blockReason } };
+    }
+    const parent2 = target();
+    if ("isError" in parent2) return parent2;
+  }
+  if (!result2.isError && result2.structuredContent?.replayed !== true) {
+    const warnings = safeLintPage(html);
+    if (warnings.length > 0) {
+      return {
+        ...result2,
+        content: result2.content.map((c, i) => i === 0 && c.type === "text" ? { ...c, text: c.text + formatPageLintWarnings(warnings) } : c),
+        structuredContent: { ...result2.structuredContent, warnings }
+      };
+    }
+  }
+  return result2;
+}
+
+// src/daemon/standalone-reply.ts
+import path27 from "node:path";
+var standaloneReplyInputSchema = external_exports.object({
+  artifactId: external_exports.string().trim().min(1).max(128),
+  commentId: external_exports.string().trim().min(1).max(128),
+  answer: external_exports.string().trim().min(1).max(4096)
+}).strict();
+var receiptSchema4 = external_exports.object({
+  version: external_exports.literal(1),
+  fingerprint: receiptDigestSchema,
+  artifactId: external_exports.string().min(1),
+  commentId: external_exports.string().min(1),
+  parentDigest: receiptDigestSchema,
+  replyDigest: receiptDigestSchema,
+  reanchorCount: external_exports.number().int().nonnegative(),
+  anchorDigest: receiptDigestSchema,
+  committed: external_exports.literal(true).optional()
+}).strict();
+var parentDigest = (parent) => operationDigest([
+  parent.id,
+  parent.sessionId,
+  parent.target,
+  parent.parentCommentId,
+  parent.author,
+  parent.content,
+  parent.createdAt,
+  parent.intent
+]);
+var replyDigest = (reply) => operationDigest([
+  reply.id,
+  reply.sessionId,
+  reply.target,
+  reply.parentCommentId,
+  reply.author,
+  reply.content,
+  reply.createdAt
+]);
+var directory = (root, sessionId) => path27.join(root, ".deeppairing", "sessions", sessionId);
+var receiptPath = (root, sessionId, operationId) => path27.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
+var replyId = (root, sessionId, operationId) => `cmt_${standaloneOperationKey(root, sessionId, "reply_comment", operationId)}`;
+var save = (file2, receipt) => writeJsonAtomic(file2, receipt, 2, { mode: 384 });
+function verify(root, sessionId, operationId, receipt, record3, commentPosition) {
+  const reply = record3("comments.json", "id", replyId(root, sessionId, operationId));
+  if (!reply) {
+    if (receipt.committed) throw new Error("Standalone reply is missing its durable answer.");
+    return;
+  }
+  const parent = record3("comments.json", "id", receipt.commentId);
+  const page = ArtifactSchema.safeParse(record3("artifacts.json", "id", receipt.artifactId));
+  const parsedParent = CommentSchema.safeParse(parent);
+  if (!page.success || page.data.type !== "page" || page.data.sessionId !== sessionId || !parsedParent.success || !CommentSchema.safeParse(reply).success || !parent || parent.sessionId !== sessionId || parent.author !== "human" || parentDigest(parent) !== receipt.parentDigest || reply.sessionId !== sessionId || reply.author !== "agent" || reply.parentCommentId !== receipt.commentId || replyDigest(reply) !== receipt.replyDigest || operationDigest(reply.target) !== operationDigest(parent.target) || typeof reply.content !== "string" || operationDigest({ artifactId: receipt.artifactId, commentId: receipt.commentId, answer: reply.content }) !== receipt.fingerprint) {
+    throw new Error("Standalone reply does not match its durable receipt.");
+  }
+  const history = parsedParent.data.reanchors ?? [];
+  const historicalAnchor = effectivePageAnchor({ ...parsedParent.data, reanchors: history.slice(0, receipt.reanchorCount) });
+  if (history.length < receipt.reanchorCount || historicalAnchor.artifactId !== receipt.artifactId || operationDigest(historicalAnchor) !== receipt.anchorDigest) throw new Error("Standalone reply's effective page proof changed.");
+  const linked = typeof parent.answeredByCommentId === "string" ? record3("comments.json", "id", parent.answeredByCommentId) : void 0;
+  const replyIndex = commentPosition(String(reply.id));
+  const linkedIndex = commentPosition(String(linked?.id));
+  if (!linked || !CommentSchema.safeParse(linked).success || linked.author !== "agent" || linked.sessionId !== sessionId || linked.parentCommentId !== parent.id || operationDigest(linked.target) !== operationDigest(parent.target) || replyIndex === void 0 || linkedIndex === void 0 || linkedIndex < replyIndex) {
+    throw new Error("Standalone reply is missing its atomic answered link or a valid newer answer.");
+  }
+  return reply;
+}
+function result(sessionId, operationId, receipt, reply, replayed) {
+  const proseStyleWarnings = formatProseStyleWarnings("answer", String(reply.content));
+  return {
+    content: [{ type: "text", text: `Answered ${receipt.commentId}.${proseStyleWarnings}` }],
+    structuredContent: {
+      requestId: operationId,
+      sessionId,
+      artifactId: receipt.artifactId,
+      commentId: receipt.commentId,
+      replyCommentId: reply.id,
+      ...proseStyleWarnings ? { proseStyleWarnings: proseStyleWarnings.trim() } : {},
+      ...replayed ? { replayed: true } : {}
+    }
+  };
+}
+function replayEndedStandaloneReply(root, sessionId, operationId, input, readSnapshot) {
+  const raw2 = readRegularJsonFile(receiptPath(root, sessionId, operationId));
+  if (raw2 === void 0) return null;
+  const receipt = receiptSchema4.parse(raw2);
+  if (receipt.fingerprint !== operationDigest(input)) return standaloneOperationConflict("reply input");
+  if (!receipt.committed) return null;
+  const snapshot = readSnapshot();
+  const reply = verify(root, sessionId, operationId, receipt, snapshot.record, snapshot.commentPosition);
+  const page = snapshot.artifact(receipt.artifactId);
+  if (page?.type !== "page" || page.sessionId !== sessionId || !reply) throw new Error("Standalone reply page is missing.");
+  return result(sessionId, operationId, receipt, reply, true);
+}
+function replyStandaloneComment(root, store, operationId, input, broadcast) {
+  const sessionId = store.getSessionId();
+  const file2 = receiptPath(root, sessionId, operationId);
+  const announce = (reply) => {
+    const parent = store.getComment(input.commentId);
+    broadcast({ type: "comment_added", comment: reply });
+    if (parent) broadcast({ type: "comment_updated", comment: parent });
+    if (parent?.intent === "question") broadcast({
+      type: "question_answered",
+      questionId: parent.id,
+      answerId: String(reply.id),
+      artifactId: parent.target.artifactId,
+      answerExcerpt: String(reply.content).slice(0, 120)
+    });
+  };
+  return withFileLock(path27.join(directory(root, sessionId), ".standalone-reply.lock"), () => {
+    const fingerprint = operationDigest(input);
+    const raw2 = readRegularJsonFile(file2);
+    if (raw2 !== void 0) {
+      const receipt = receiptSchema4.parse(raw2);
+      if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("reply input");
+      const reply = withSessionFlushLock(path27.join(directory(root, sessionId), ".flush.lock"), () => {
+        const comments = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(
+          readRegularJsonFile(path27.join(directory(root, sessionId), "comments.json")) ?? []
+        );
+        const byId = /* @__PURE__ */ new Map();
+        for (const [position, comment] of comments.entries()) {
+          const id = external_exports.string().min(1).parse(comment.id);
+          if (byId.has(id)) throw new Error("Standalone review history has conflicting records.");
+          byId.set(id, { record: comment, position });
+        }
+        return verify(root, sessionId, operationId, receipt, (name, key2, id) => name === "comments.json" ? byId.get(id)?.record : readSessionRecord(directory(root, sessionId), name, key2, id), (id) => byId.get(id)?.position);
+      });
+      if (reply) {
+        if (!receipt.committed) {
+          save(file2, { ...receipt, committed: true });
+          announce(reply);
+        }
+        return result(sessionId, operationId, receipt, reply, true);
+      }
+    }
+    let prepared;
+    try {
+      const reply = store.replyStandaloneComment({ ...input, replyCommentId: replyId(root, sessionId, operationId) }, (parent, reply2) => {
+        prepared = {
+          version: 1,
+          fingerprint,
+          artifactId: input.artifactId,
+          commentId: input.commentId,
+          parentDigest: parentDigest(parent),
+          replyDigest: replyDigest(reply2),
+          reanchorCount: parent.reanchors?.length ?? 0,
+          anchorDigest: operationDigest(effectivePageAnchor(parent))
+        };
+        save(file2, prepared);
+      });
+      save(file2, { ...prepared, committed: true });
+      announce({ ...reply });
+      return result(sessionId, operationId, prepared, { ...reply }, false);
+    } catch (error51) {
+      if (error51 instanceof Error && "code" in error51 && [ERROR_CODES.validation_error, ERROR_CODES.suggestion_reply_unsupported].includes(error51.code)) {
+        return { isError: true, content: [{ type: "text", text: error51.message }], structuredContent: { code: error51.code } };
+      }
+      throw error51;
+    }
+  });
+}
+function planStandaloneReplyRecovery(root, store, operationId, snapshot) {
+  const file2 = receiptPath(root, store.getSessionId(), operationId);
+  const receipt = receiptSchema4.parse(readRegularJsonFile(file2));
+  const reply = verify(root, store.getSessionId(), operationId, receipt, snapshot.record, snapshot.commentPosition);
+  const page = snapshot.artifact(receipt.artifactId);
+  if (page?.type !== "page" || page.sessionId !== store.getSessionId()) throw new Error("Standalone reply page is missing.");
+  if (reply && !receipt.committed) return () => save(file2, { ...receipt, committed: true });
+}
+
+// src/daemon/standalone-closeout.ts
+var receiptName = /^(present-options|present-page|revise-page|reply-comment)-([0-9a-f-]+)\.json$/;
+var receiptPrefix = /^(?:present-options|present-page|revise-page|reply-comment)-.*\.json$/;
+var operationIdSchema = external_exports.string().uuid();
+var markerSchema = external_exports.object({
+  version: external_exports.literal(1),
+  sessionId: external_exports.string(),
+  endedAt: external_exports.string().datetime()
+}).strict();
+var StandaloneCloseoutError = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+  code;
+};
+function readCollection(dir, file2, schema, key2, positions) {
+  const raw2 = readRegularJsonFile(path28.join(dir, file2));
+  if (raw2 === void 0) return /* @__PURE__ */ new Map();
+  if (!Array.isArray(raw2)) throw new Error("Standalone review has a malformed durable collection.");
+  const rows = /* @__PURE__ */ new Map();
+  for (const row of raw2) {
+    if (!schema.safeParse(row).success) throw new Error("Standalone review has a malformed durable record.");
+    const id = key2(row);
+    if (!id || rows.has(id)) throw new Error("Standalone review history contains duplicate or missing durable record identities.");
+    positions?.set(id, rows.size);
+    rows.set(id, row);
+  }
+  return rows;
+}
+function closeoutSnapshot(dir, sessionId, store) {
+  const artifacts = readCollection(dir, "artifacts.json", ArtifactSchema, (row) => row.id);
+  const commentPositions = /* @__PURE__ */ new Map();
+  const comments = readCollection(dir, "comments.json", CommentSchema, (row) => row.id, commentPositions);
+  const decisions = readCollection(dir, "decisions.json", DecisionRequestSchema.extend({
+    artifactId: external_exports.string(),
+    createdAt: external_exports.string().datetime(),
+    resolvedAt: external_exports.string().datetime().optional(),
+    acknowledged: external_exports.boolean().optional(),
+    response: DecisionResponseSchema.optional()
+  }), (row) => row.decisionId);
+  readCollection(dir, "requests.json", RequestSchema, (row) => row.id);
+  readCollection(dir, "plan-reviews.json", external_exports.object({
+    artifactId: external_exports.string(),
+    createdAt: external_exports.string().datetime(),
+    resolvedAt: external_exports.string().datetime().optional(),
+    verdict: external_exports.enum(["approved", "revised", "rejected"]).optional(),
+    feedback: external_exports.string().optional()
+  }), (row) => row.artifactId);
+  readCollection(dir, "render-failures.json", external_exports.object({
+    artifactId: external_exports.string(),
+    visualId: external_exports.string(),
+    error: external_exports.string(),
+    title: external_exports.string().optional(),
+    at: external_exports.string().datetime(),
+    acknowledged: external_exports.boolean().optional()
+  }), (row) => JSON.stringify([row.artifactId, row.visualId]));
+  const rawTraces = readRegularJsonFile(path28.join(dir, "preflight-traces.json"));
+  const traces = external_exports.record(external_exports.string(), PreflightTraceSchema).parse(rawTraces === void 0 ? {} : rawTraces);
+  for (const [id, trace] of Object.entries(traces)) {
+    if (trace.artifactId !== id) throw new Error("Standalone review has a mismatched durable preflight trace.");
+  }
+  const byParent = /* @__PURE__ */ new Map();
+  const addChild = (index, parentId, id) => {
+    if (parentId === null) return;
+    const children = index.get(parentId);
+    if (children) children.push(id);
+    else index.set(parentId, [id]);
+  };
+  for (const row of artifacts.values()) {
+    if (row.sessionId !== sessionId) throw new Error("Standalone review contains a foreign artifact.");
+    addChild(byParent, row.parentId, row.id);
+  }
+  for (const row of comments.values()) {
+    if (row.sessionId !== sessionId) throw new Error("Standalone review contains a foreign comment.");
+  }
+  for (const row of decisions.values()) {
+    const linked = artifacts.get(row.artifactId);
+    if (linked?.type !== "decision" || linked.content?.decisionId !== row.decisionId) {
+      throw new Error("Standalone review contains an unowned or mismatched decision.");
+    }
+  }
+  const visibleArtifacts = store ? new Map(store.getArtifacts().map((row) => [row.id, row])) : artifacts;
+  const visibleComments = store ? new Map(store.getComments().map((row) => [row.id, row])) : comments;
+  const visibleParents = /* @__PURE__ */ new Map();
+  for (const row of visibleArtifacts.values()) addChild(visibleParents, row.parentId, row.id);
+  return {
+    record(file2, key2, id) {
+      if (file2 === "comments.json") return comments.get(id);
+      if (file2 === "decisions.json") return decisions.get(id);
+      if (file2 !== "artifacts.json") throw new Error("Unknown standalone closeout collection.");
+      if (key2 === "id") return artifacts.get(id);
+      const children = byParent.get(id) ?? [];
+      if (children.length > 1) throw new Error("Standalone review history has conflicting successors.");
+      return children[0] ? artifacts.get(children[0]) : void 0;
+    },
+    artifact: (id) => visibleArtifacts.get(id),
+    commentPosition: (id) => commentPositions.get(id),
+    comment: (id) => visibleComments.get(id),
+    hasOtherChild: (parentId, childId) => (visibleParents.get(parentId) ?? []).some((id) => id !== childId),
+    trace: (id) => traces[id],
+    getArtifacts: () => [...artifacts.values()],
+    verifyFeedback(parentId, proof) {
+      const current = provePageRevisionFeedback([...artifacts.values()], [...comments.values()], sessionId, parentId, proof.commentIds, store?.getComments() ?? [...comments.values()]);
+      if (!current || current.digest !== proof.digest || current.includesRuleOut !== proof.includesRuleOut) {
+        throw new Error("Standalone revision feedback no longer matches its receipt.");
+      }
+    }
+  };
+}
+function readStandaloneReplaySnapshot(projectRoot2, sessionId) {
+  return closeoutSnapshot(path28.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
+}
+function reconcileReceipts(projectRoot2, dir, store, checkDeadline) {
+  const receipts = [];
+  const directory2 = fs23.opendirSync(dir);
+  try {
+    for (let file2 = directory2.readSync(); file2; file2 = directory2.readSync()) {
+      checkDeadline();
+      if (!receiptPrefix.test(file2.name)) continue;
+      const match2 = receiptName.exec(file2.name);
+      if (!file2.isFile() || !match2?.[1] || !operationIdSchema.safeParse(match2[2]).success) {
+        throw new Error("Standalone review has a malformed operation receipt name.");
+      }
+      receipts.push({ kind: match2[1], operationId: match2[2] });
+    }
+  } finally {
+    directory2.closeSync();
+  }
+  const snapshot = closeoutSnapshot(dir, store.getSessionId(), store);
+  const quiet = () => {
+  };
+  const repairs = [];
+  receipts.sort((a, b) => a.kind.localeCompare(b.kind) || a.operationId.localeCompare(b.operationId));
+  for (const { kind, operationId } of receipts) {
+    checkDeadline();
+    const repair = kind === "present-options" ? planStandaloneOptionsRecovery(projectRoot2, store, operationId, quiet, snapshot) : kind === "present-page" ? planStandalonePageRecovery(projectRoot2, store, operationId, snapshot) : kind === "reply-comment" ? planStandaloneReplyRecovery(projectRoot2, store, operationId, snapshot) : planStandalonePageRevisionRecovery(projectRoot2, store, operationId, quiet, snapshot);
+    if (repair) repairs.push(repair);
+  }
+  for (const repair of repairs) {
+    checkDeadline();
+    repair();
+  }
+}
+var StandaloneCloseout = class {
+  constructor(projectRoot2, getStore, timeoutMs = 5e3, onEnded, drainWatchedSaves, onLedgerRecorded) {
+    this.projectRoot = projectRoot2;
+    this.getStore = getStore;
+    this.timeoutMs = timeoutMs;
+    this.onEnded = onEnded;
+    this.drainWatchedSaves = drainWatchedSaves;
+    this.onLedgerRecorded = onLedgerRecorded;
+  }
+  projectRoot;
+  getStore;
+  timeoutMs;
+  onEnded;
+  drainWatchedSaves;
+  onLedgerRecorded;
+  entries = /* @__PURE__ */ new Map();
+  directory(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) {
+      throw new Error("Review does not belong to this standalone project.");
+    }
+    const dir = path28.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
+    if (!fs23.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error("Standalone review does not exist.");
+    }
+    return dir;
+  }
+  readMarker(dir, sessionId) {
+    const file2 = path28.join(dir, "review-ended.json");
+    try {
+      const stat = fs23.lstatSync(file2, { throwIfNoEntry: false });
+      if (!stat) return;
+      const marker = stat.isFile() && markerSchema.safeParse(readJsonFile(file2));
+      if (marker && marker.success && marker.data.sessionId === sessionId) return marker.data;
+    } catch {
+    }
+    throw new StandaloneCloseoutError(
+      ERROR_CODES.session_marker_invalid,
+      "The standalone review's End marker cannot be verified. Review its session files before retrying."
+    );
+  }
+  state(sessionId) {
+    const marker = this.readMarker(this.directory(sessionId), sessionId);
+    if (marker) return { state: "ended", endedAt: marker.endedAt };
+    return { state: this.entries.get(sessionId)?.close ? "closing" : "open" };
+  }
+  /** Only a verifiably open standalone review can repair files during a read. */
+  readOptions(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) return;
+    try {
+      if (this.state(sessionId).state === "open") return;
+    } catch {
+    }
+    return { readOnly: true };
+  }
+  /** Release in a finally block after the operation settles, even on abort. */
+  admitWrite(sessionId) {
+    if (this.state(sessionId).state !== "open") return;
+    const entry = this.entry(sessionId);
+    entry.writers++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--entry.writers) return;
+      entry.drained?.();
+      if (!entry.close) this.entries.delete(sessionId);
+    };
+  }
+  /** A save arriving during a failed closeout still needs its turn. Waiting
+   * for the attempt here does not itself count as an admitted writer. */
+  async admitWatchedWrite(sessionId) {
+    for (; ; ) {
+      const closing = this.entries.get(sessionId)?.close;
+      if (!closing) return this.admitWrite(sessionId);
+      try {
+        await closing;
+      } catch {
+      }
+    }
+  }
+  entry(sessionId) {
+    const current = this.entries.get(sessionId);
+    if (current) return current;
+    const created = { writers: 0 };
+    this.entries.set(sessionId, created);
+    return created;
+  }
+  async end(sessionId) {
+    const dir = this.directory(sessionId);
+    const marker = this.readMarker(dir, sessionId);
+    if (marker) return marker;
+    const store = this.getStore(sessionId);
+    if (store?.getSessionId() !== sessionId || store.projectRoot !== this.projectRoot) {
+      throw new Error("Resume this standalone review in its project before ending it.");
+    }
+    const entry = this.entry(sessionId);
+    if (entry.close) return entry.close;
+    const deadline = performance.now() + this.timeoutMs;
+    const checkDeadline = () => {
+      if (performance.now() >= deadline) throw new Error("Standalone closeout timed out; retry End review.");
+    };
+    const releaseWatchDrain = this.drainWatchedSaves && this.admitWrite(sessionId);
+    let watchDrainError;
+    entry.close = Promise.resolve().then(async () => {
+      if (entry.writers) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Standalone writes are still settling; retry End review.")), Math.max(0, deadline - performance.now()));
+          entry.drained = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
+      if (watchDrainError) throw watchDrainError;
+      checkDeadline();
+      reconcileReceipts(this.projectRoot, dir, store, checkDeadline);
+      store.reconcileDecisionLedgers(checkDeadline, (recorded) => {
+        try {
+          this.onLedgerRecorded?.(sessionId, recorded);
+        } catch {
+        }
+      });
+      checkDeadline();
+      store.forceFlush();
+      checkDeadline();
+      const committed = withSessionFlushLock(path28.join(dir, ".flush.lock"), () => {
+        const existing = this.readMarker(dir, sessionId);
+        if (existing) return existing;
+        checkDeadline();
+        const committed2 = { version: 1, sessionId, endedAt: (/* @__PURE__ */ new Date()).toISOString() };
+        writeJsonAtomic(path28.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
+        return committed2;
+      });
+      this.onEnded?.(sessionId, committed.endedAt);
+      return committed;
+    }).finally(() => {
+      entry.close = void 0;
+      entry.drained = void 0;
+      if (!entry.writers) this.entries.delete(sessionId);
+    });
+    if (releaseWatchDrain) {
+      void this.drainWatchedSaves(sessionId).catch((error51) => {
+        watchDrainError = error51;
+      }).finally(releaseWatchDrain);
+    }
+    return entry.close;
+  }
+};
+
+// src/store/context-bank.ts
 var RUNG_QUALITY = {
   "debrief-summary": "rich",
   "changeset-summary": "medium",
@@ -33711,12 +39162,12 @@ function deriveSalience(input) {
   return tags;
 }
 function readJsonArray(label, file2, idField) {
-  if (!fs19.existsSync(file2)) return [];
-  return salvageArray(label, JSON.parse(fs19.readFileSync(file2, "utf-8")), idField);
+  if (!fs24.existsSync(file2)) return [];
+  return salvageArray(label, JSON.parse(fs24.readFileSync(file2, "utf-8")), idField);
 }
 function mtimeIso(file2) {
   try {
-    return fs19.statSync(file2).mtime.toISOString();
+    return fs24.statSync(file2).mtime.toISOString();
   } catch {
     return null;
   }
@@ -33739,11 +39190,11 @@ function scanProject(entry, opts) {
     waitingOnAgentCount: 0
   };
   if (entry.stale) return project;
-  const sessionsDir = path19.join(entry.projectRoot, ".deeppairing", "sessions");
+  const sessionsDir = path29.join(entry.projectRoot, ".deeppairing", "sessions");
   let dirNames;
   try {
-    if (!fs19.existsSync(sessionsDir)) return project;
-    dirNames = fs19.readdirSync(sessionsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    if (!fs24.existsSync(sessionsDir)) return project;
+    dirNames = fs24.readdirSync(sessionsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
   } catch (err) {
     project.degraded = true;
     project.degradedReason = `sessions dir unreadable: ${String(err)}`;
@@ -33757,8 +39208,10 @@ function scanProject(entry, opts) {
     project.degraded = true;
     project.degradedReason = `decisions scan failed: ${String(err)}`;
   }
+  const closeout = new StandaloneCloseout(entry.projectRoot, () => void 0);
   for (const sessionId of dirNames) {
     const session = scanSession({
+      readOnly: closeout.readOptions(sessionId)?.readOnly === true,
       sessionId,
       sessionsDir,
       project: entry,
@@ -33782,10 +39235,10 @@ function groupBySession(decisions) {
   return out;
 }
 function scanSession(input) {
-  const { sessionId, sessionsDir, project, now, staleAfterDays } = input;
-  const dir = path19.join(sessionsDir, sessionId);
-  const artFile = path19.join(dir, "artifacts.json");
-  const commentsFile = path19.join(dir, "comments.json");
+  const { readOnly, sessionId, sessionsDir, project, now, staleAfterDays } = input;
+  const dir = path29.join(sessionsDir, sessionId);
+  const artFile = path29.join(dir, "artifacts.json");
+  const commentsFile = path29.join(dir, "comments.json");
   let artifacts = [];
   let degraded = false;
   let degradedReason;
@@ -33814,18 +39267,21 @@ function scanSession(input) {
     ageDays: daysBetween(d.createdAt, now)
   })).sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
   flagSuperseded(open, artifacts);
-  const draftReviewCount = artifacts.filter(
-    (a) => (a.type === "changeset" || a.type === "code_change") && !isClosedArtifactStatus(a.status)
+  const awaiting = readOnly ? [] : artifacts.filter(isDraftAwaitingReview);
+  const draftReviewCount = awaiting.filter((a) => a.type !== "decision").length;
+  const openArtifactIds = new Set(open.map((decision) => decision.artifactId));
+  const missingDecisionReceiptCount = awaiting.filter(
+    (a) => a.type === "decision" && !openArtifactIds.has(a.id)
   ).length;
   let unansweredQuestionCount = 0;
   try {
-    unansweredQuestionCount = collectUnansweredQuestions(comments).length;
+    if (!readOnly) unansweredQuestionCount = collectUnansweredQuestions(comments).length;
   } catch {
     unansweredQuestionCount = 0;
   }
-  const lastActivity = deriveLastActivity(artifacts, [artFile, commentsFile, path19.join(dir, "decisions.json")]);
+  const lastActivity = deriveLastActivity(artifacts, [artFile, commentsFile, path29.join(dir, "decisions.json")]);
   const { oneLiner, rung, quality } = deriveOneLiner(artifacts, open);
-  const needsYou = open.length + draftReviewCount;
+  const needsYou = awaiting.length;
   const session = {
     sessionId,
     projectRoot: project.projectRoot,
@@ -33835,9 +39291,11 @@ function scanSession(input) {
     derivationQuality: quality,
     lastActivity,
     artifactCount: artifacts.length,
-    openDecisions: open,
-    openDecisionCount: open.length,
+    openDecisions: readOnly ? [] : open,
+    openDecisionCount: readOnly ? 0 : open.length,
     draftReviewCount,
+    pendingCount: needsYou,
+    missingDecisionReceiptCount,
     unansweredQuestionCount,
     salience: deriveSalience({
       needsYou,
@@ -33935,7 +39393,7 @@ function clearContextBankCache() {
 function summarizeProject(projectRoot2, opts = {}) {
   try {
     const summary = scanProject(
-      { projectRoot: projectRoot2, name: path19.basename(projectRoot2), lastSeen: (/* @__PURE__ */ new Date(0)).toISOString(), stale: false },
+      { projectRoot: projectRoot2, name: path29.basename(projectRoot2), lastSeen: (/* @__PURE__ */ new Date(0)).toISOString(), stale: false },
       { now: opts.now ?? /* @__PURE__ */ new Date(), staleAfterDays: DEFAULT_STALE_AFTER_DAYS }
     );
     return { lastActivity: summary.lastActivity, openDecisionCount: summary.openDecisionCount };
@@ -33945,13 +39403,13 @@ function summarizeProject(projectRoot2, opts = {}) {
 }
 
 // src/store/feature-overrides.ts
-import fs20 from "node:fs";
-import path20 from "node:path";
+import fs25 from "node:fs";
+import path30 from "node:path";
 var VERSION4 = 1;
 var loggedUnknownVersion = false;
 var TITLE_MAX = 120;
 function overridesPath(projectRoot2) {
-  return path20.join(projectRoot2, ".deeppairing", "feature-overrides.json");
+  return path30.join(projectRoot2, ".deeppairing", "feature-overrides.json");
 }
 function emptyOverrides() {
   return { version: VERSION4, groupTitles: {}, artifactAssignments: {} };
@@ -33969,8 +39427,8 @@ function sanitizeRecord(raw2) {
 function readFeatureOverridesFile(projectRoot2) {
   const file2 = overridesPath(projectRoot2);
   try {
-    if (!fs20.existsSync(file2)) return emptyOverrides();
-    const parsed = JSON.parse(fs20.readFileSync(file2, "utf-8"));
+    if (!fs25.existsSync(file2)) return emptyOverrides();
+    const parsed = JSON.parse(fs25.readFileSync(file2, "utf-8"));
     if (parsed?.version !== VERSION4) {
       if (!loggedUnknownVersion) {
         loggedUnknownVersion = true;
@@ -33997,7 +39455,7 @@ function readFeatureOverrides(projectRoot2) {
 }
 function writeFeatureOverridesFile(projectRoot2, data) {
   const file2 = overridesPath(projectRoot2);
-  fs20.mkdirSync(path20.dirname(file2), { recursive: true });
+  fs25.mkdirSync(path30.dirname(file2), { recursive: true });
   writeJsonAtomic(file2, data);
 }
 function setFeatureGroupTitle(projectRoot2, groupKey, title) {
@@ -34274,15 +39732,15 @@ var SAFE_RASTER_DATA = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\
 function esc2(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-var NAMED = /* @__PURE__ */ new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", "\xA0"]]);
-function decodeEntities(s) {
+var NAMED2 = /* @__PURE__ */ new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", "\xA0"]]);
+function decodeEntities2(s) {
   return s.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);?/gi, (m, body) => {
     if (body[0] === "#") {
       const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       if (!Number.isFinite(code) || code <= 0 || code > 1114111 || code >= 55296 && code <= 57343) return "\uFFFD";
       return String.fromCodePoint(code);
     }
-    const named = NAMED.get(body.toLowerCase());
+    const named = NAMED2.get(body.toLowerCase());
     return named ?? m;
   });
 }
@@ -34308,12 +39766,12 @@ function parse3(input, budget) {
     tick(budget);
     const lt = input.indexOf("<", i);
     if (lt === -1) {
-      top().push({ type: "text", text: decodeEntities(input.slice(i)) });
+      top().push({ type: "text", text: decodeEntities2(input.slice(i)) });
       count2();
       break;
     }
     if (lt > i) {
-      top().push({ type: "text", text: decodeEntities(input.slice(i, lt)) });
+      top().push({ type: "text", text: decodeEntities2(input.slice(i, lt)) });
       count2();
     }
     i = lt;
@@ -34397,7 +39855,7 @@ function parse3(input, budget) {
           i += value.length;
         }
       }
-      attrs.push([an[0], decodeEntities(value)]);
+      attrs.push([an[0], decodeEntities2(value)]);
     }
     const el = { type: "el", name, attrs, children: [] };
     top().push(el);
@@ -34409,7 +39867,7 @@ function parse3(input, budget) {
       closeRe.lastIndex = i;
       const close = closeRe.exec(input)?.index ?? -1;
       const end = close === -1 ? n : close;
-      el.children.push({ type: "text", text: decodeEntities(input.slice(i, end)) });
+      el.children.push({ type: "text", text: decodeEntities2(input.slice(i, end)) });
       const gt = close === -1 ? -1 : input.indexOf(">", close);
       i = gt === -1 ? n : gt + 1;
       continue;
@@ -36155,469 +41613,6 @@ ${scanFootnote}
 `;
 }
 
-// src/mcp/skeleton-drift.ts
-import { createHash as createHash4 } from "node:crypto";
-
-// src/skeleton-scope.ts
-import fs21 from "node:fs";
-import path21 from "node:path";
-var SKEL_TODO = "SKEL_TODO";
-var SKELETON_SCOPE_DIR = "skeleton-scopes";
-var SKELETON_SCOPE_MAX_AGE_MS = 8 * 60 * 60 * 1e3;
-function parseReshape(raw2) {
-  if (!raw2 || typeof raw2 !== "object") return void 0;
-  const r = raw2;
-  if (typeof r.fromId !== "string" || !r.fromId) return void 0;
-  const strs = (v2) => Array.isArray(v2) ? v2.filter((x) => typeof x === "string" && x.length > 0) : [];
-  return { fromId: r.fromId, files: strs(r.files), restoreApproved: r.restoreApproved === true, restoreSkelIds: strs(r.restoreSkelIds) };
-}
-var COMMENT = String.raw`(?:\/\/|#|--|;|\/\*|<!--|\{\/\*)`;
-var ID = String.raw`([A-Za-z0-9][\w.-]*)`;
-var OPEN_RE = new RegExp(String.raw`^\s*${COMMENT}\s*SKEL\[${ID}\]`);
-var CLOSE_RE = new RegExp(String.raw`^\s*${COMMENT}\s*\/SKEL\[${ID}\](?:\s*(?:\*\/\}?|-->))?\s*$`);
-function openMarker(line) {
-  const m = OPEN_RE.exec(line);
-  if (!m) return null;
-  let title = line.slice(m[0].length).trim();
-  if (title.endsWith("*/}")) title = title.slice(0, -3).trimEnd();
-  else if (title.endsWith("*/") || title.endsWith("-->")) title = title.slice(0, title.endsWith("-->") ? -3 : -2).trimEnd();
-  if (/[\r\n\u2028\u2029]/.test(title)) return null;
-  return [m[1], title];
-}
-function scanSkeletonText(text, file2) {
-  const lines = text.split("\n");
-  const fences = [];
-  let open = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const lineNo = i + 1;
-    const close = CLOSE_RE.exec(line);
-    if (close) {
-      if (!open) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes nothing`);
-      if (open.id !== close[1]) throw new Error(`${file2}:${lineNo}: /SKEL[${close[1]}] closes SKEL[${open.id}] (opened line ${open.openLine})`);
-      const body = lines.slice(open.openLine, lineNo - 1).join("\n");
-      fences.push({ ...open, file: file2, closeLine: lineNo, status: body.includes(SKEL_TODO) ? "todo" : "filled" });
-      open = null;
-      continue;
-    }
-    const m = openMarker(line);
-    if (m) {
-      if (open) throw new Error(`${file2}:${lineNo}: SKEL[${m[0]}] opened inside SKEL[${open.id}] \u2014 fences don't nest`);
-      open = { id: m[0], title: m[1], openLine: lineNo };
-    }
-  }
-  if (open) throw new Error(`${file2}:${open.openLine}: SKEL[${open.id}] is never closed`);
-  return fences;
-}
-var SKIP_DIRS = /* @__PURE__ */ new Set([
-  "node_modules",
-  ".git",
-  ".skeleton",
-  ".claude",
-  ".deeppairing",
-  "dist",
-  "build",
-  "out",
-  ".next",
-  ".turbo",
-  "coverage",
-  "__pycache__",
-  ".venv",
-  "venv",
-  "target"
-]);
-var PROSE_FILE = /\.(md|mdx|markdown|rst|txt)$/i;
-var BINARY_FILE = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|so|dylib|dll|exe|bin|o|a|wasm|woff2?|ttf|otf|eot|mp[34]|m4a|wav|ogg|flac|mov|avi|mkv|webm|sqlite|db|lock)$/i;
-function scanFile(root, abs, fences, errors) {
-  let text;
-  try {
-    if (fs21.statSync(abs).size > 1e6) return;
-    text = fs21.readFileSync(abs, "utf-8");
-  } catch {
-    return;
-  }
-  if (!text.includes("SKEL[")) return;
-  const rel = path21.relative(root, abs).split(path21.sep).join("/");
-  try {
-    fences.push(...scanSkeletonText(text, rel));
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-}
-function scanSkeletonFences(root, opts = {}) {
-  const fences = [];
-  const errors = [];
-  if (opts.files && opts.files.length > 0) {
-    for (const f of new Set(opts.files)) {
-      const abs = path21.resolve(root, f);
-      if (within(root, abs)) scanFile(root, abs, fences, errors);
-    }
-    return { fences, errors, truncated: false };
-  }
-  const maxFiles = opts.maxFiles ?? 2e4;
-  let seen = 0;
-  let truncated = false;
-  const walk = (dir) => {
-    let entries;
-    try {
-      entries = fs21.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (seen >= maxFiles) {
-        truncated = true;
-        return;
-      }
-      const abs = path21.join(dir, e.name);
-      if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) walk(abs);
-        continue;
-      }
-      if (!e.isFile() || PROSE_FILE.test(e.name) || BINARY_FILE.test(e.name)) continue;
-      seen++;
-      scanFile(root, abs, fences, errors);
-    }
-  };
-  walk(root);
-  return { fences, errors, truncated };
-}
-function planDeclaredFiles(content) {
-  const out = [];
-  const take = (v2) => {
-    if (typeof v2 === "string" && v2) out.push(v2);
-    else if (v2 && typeof v2 === "object") {
-      const o = v2;
-      const p = typeof o.filePath === "string" ? o.filePath : typeof o.path === "string" ? o.path : "";
-      if (p) out.push(p);
-    }
-  };
-  for (const st of content.steps ?? []) if (Array.isArray(st.files)) st.files.forEach(take);
-  for (const v2 of content.visuals ?? []) if (v2.kind === "file_map" && Array.isArray(v2.files)) v2.files.forEach(take);
-  return [...new Set(out)];
-}
-function skeletonScopeDir(projectRoot2) {
-  return path21.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
-}
-function scopeFileName(artifactId) {
-  return /^[A-Za-z0-9_-]{1,80}$/.test(artifactId) ? `${artifactId}.json` : null;
-}
-function parseScope(raw2, now) {
-  if (!raw2 || typeof raw2 !== "object") return null;
-  const r = raw2;
-  const ids = Array.isArray(r.activeSkelIds) ? r.activeSkelIds.filter((x) => typeof x === "string" && x.length > 0) : [];
-  const reshape = parseReshape(r.reshape);
-  if (ids.length === 0 && !reshape || typeof r.artifactId !== "string") return null;
-  const at = Date.parse(String(r.updatedAt));
-  if (!Number.isFinite(at) || now - at > SKELETON_SCOPE_MAX_AGE_MS) return null;
-  return {
-    artifactId: r.artifactId,
-    activeSkelIds: ids,
-    updatedAt: String(r.updatedAt),
-    ...typeof r.planTitle === "string" ? { planTitle: r.planTitle } : {},
-    ...typeof r.sessionId === "string" && r.sessionId ? { sessionId: r.sessionId } : {},
-    ...typeof r.workspaceRoot === "string" && r.workspaceRoot ? { workspaceRoot: r.workspaceRoot } : {},
-    ...reshape ? { reshape } : {}
-  };
-}
-function readSkeletonScopes(projectRoot2, now = Date.now()) {
-  let names;
-  try {
-    names = fs21.readdirSync(skeletonScopeDir(projectRoot2)).filter((n) => n.endsWith(".json"));
-  } catch {
-    return [];
-  }
-  const out = [];
-  for (const n of names) {
-    try {
-      const scope = parseScope(JSON.parse(fs21.readFileSync(path21.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
-      if (scope) out.push(scope);
-    } catch {
-    }
-  }
-  return out;
-}
-function writeSkeletonScope(projectRoot2, scope) {
-  const name = scopeFileName(scope.artifactId);
-  if (!name) return;
-  const file2 = path21.join(skeletonScopeDir(projectRoot2), name);
-  try {
-    if (scope.activeSkelIds.length === 0 && !scope.reshape) {
-      fs21.rmSync(file2, { force: true });
-      return;
-    }
-    fs21.mkdirSync(path21.dirname(file2), { recursive: true });
-    const tmp = `${file2}.tmp.${process.pid}.${Date.now()}`;
-    fs21.writeFileSync(tmp, JSON.stringify(scope, null, 2));
-    fs21.renameSync(tmp, file2);
-  } catch {
-  }
-}
-function clearReshapeRestores(projectRoot2, fromId, exceptId, now = Date.now()) {
-  try {
-    for (const s of readSkeletonScopes(projectRoot2, now)) {
-      if (s.reshape?.fromId !== fromId || s.artifactId === exceptId || !s.reshape.restoreApproved) continue;
-      writeSkeletonScope(projectRoot2, { ...s, reshape: { ...s.reshape, restoreApproved: false, restoreSkelIds: [] } });
-    }
-  } catch {
-  }
-}
-function readSkeletonScopeFile(projectRoot2, artifactId, now = Date.now()) {
-  const name = scopeFileName(artifactId);
-  if (!name) return null;
-  try {
-    return parseScope(JSON.parse(fs21.readFileSync(path21.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
-  } catch {
-    return null;
-  }
-}
-function within(dir, abs) {
-  const rel = path21.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path21.isAbsolute(rel);
-}
-
-// src/mcp/skeleton-drift.ts
-var SKELETON_VISUAL_PREFIX2 = "skelcode:";
-var isSkeletonApprovedVisualId2 = (id) => typeof id === "string" && id.startsWith(SKELETON_VISUAL_PREFIX2);
-var MAX_LINES_LISTED = 5;
-var MAX_APPROX_MORE = 20;
-var MAX_LCS_CELLS = 4e6;
-var normalizeSkeletonText = (text) => text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
-var key = (line) => line.trimEnd();
-function exteriorWithGaps(lines, fences, keep) {
-  const out = [];
-  let n = 1;
-  for (const f of fences) {
-    for (; n < f.openLine; n++) out.push({ text: key(lines[n - 1]), line: n });
-    if (keep(f)) {
-      out.push({ text: key(lines[f.openLine - 1]), line: f.openLine });
-      out.push({ text: key(lines[f.closeLine - 1]), line: f.closeLine });
-    } else {
-      out.push(null);
-    }
-    n = f.closeLine + 1;
-  }
-  for (; n <= lines.length; n++) out.push({ text: key(lines[n - 1]), line: n });
-  return out;
-}
-function skeletonExteriorDigest(text, file2) {
-  const norm2 = normalizeSkeletonText(text);
-  const fences = scanSkeletonText(norm2, file2);
-  const ext = exteriorWithGaps(norm2.split("\n"), fences, () => true);
-  return {
-    sha256: createHash4("sha256").update(ext.map((l) => l.text).join("\n")).digest("hex"),
-    lines: ext.length,
-    fenceIds: [...new Set(fences.map((f) => f.id))]
-  };
-}
-function chunkMisfit(chunks, live) {
-  const matchesAt = (chunk, at) => {
-    let k = 0;
-    while (k < chunk.length && at + k < live.length && live[at + k].text === chunk[k].text) k++;
-    return k;
-  };
-  const lineAt = (i) => live[Math.min(Math.max(i, 0), live.length - 1)]?.line ?? 1;
-  const last = chunks.length - 1;
-  const top = chunks[0];
-  const topLen = matchesAt(top, 0);
-  if (topLen < top.length) return [lineAt(topLen)];
-  if (last === 0) return live.length > top.length ? [lineAt(top.length)] : [];
-  const bottom = chunks[last];
-  const bottomStart = live.length - bottom.length;
-  let pos = top.length;
-  if (bottomStart < pos) return [lineAt(live.length - 1)];
-  for (let k = bottom.length - 1; k >= 0; k--) {
-    if (live[bottomStart + k].text !== bottom[k].text) return [lineAt(bottomStart + k)];
-  }
-  for (let c = 1; c < last; c++) {
-    const chunk = chunks[c];
-    if (chunk.length === 0) continue;
-    let found = -1;
-    let best = { at: pos, len: -1 };
-    for (let at = pos; at + chunk.length <= bottomStart; at++) {
-      const len = matchesAt(chunk, at);
-      if (len === chunk.length) {
-        found = at;
-        break;
-      }
-      if (len > best.len) best = { at, len };
-    }
-    if (found < 0) return [lineAt(best.len > 0 ? best.at + best.len : pos)];
-    pos = found + chunk.length;
-  }
-  return [];
-}
-function changedLines(a, b) {
-  let pre = 0;
-  while (pre < a.length && pre < b.length && a[pre].text === b[pre].text) pre++;
-  let suf = 0;
-  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf].text === b[b.length - 1 - suf].text) suf++;
-  const am = a.slice(pre, a.length - suf);
-  const bm = b.slice(pre, b.length - suf);
-  const exact = (lines) => ({ lines, approximate: false });
-  if (am.length === 0 && bm.length === 0) return exact([]);
-  const removalAt = (bi) => b[bi]?.line ?? b[b.length - 1]?.line ?? 1;
-  if (bm.length === 0) return exact([removalAt(pre)]);
-  if (am.length === 0) return exact(bm.map((l) => l.line));
-  const out = /* @__PURE__ */ new Set();
-  if (am.length * bm.length > MAX_LCS_CELLS) {
-    for (let i2 = 0; i2 < bm.length; i2++) if (am[i2]?.text !== bm[i2].text) out.add(bm[i2].line);
-    if (out.size === 0) out.add(removalAt(pre + bm.length));
-    return { lines: [...out].sort((x, y) => x - y), approximate: true };
-  }
-  const n = am.length;
-  const m = bm.length;
-  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i2 = n - 1; i2 >= 0; i2--) {
-    for (let j2 = m - 1; j2 >= 0; j2--) {
-      dp[i2][j2] = am[i2].text === bm[j2].text ? dp[i2 + 1][j2 + 1] + 1 : Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);
-    }
-  }
-  let i = 0;
-  let j = 0;
-  let runInserted = false;
-  let runRemoved = false;
-  const closeRun = () => {
-    if (runRemoved && !runInserted) out.add(removalAt(pre + j));
-    runInserted = runRemoved = false;
-  };
-  while (i < n || j < m) {
-    if (i < n && j < m && am[i].text === bm[j].text) {
-      closeRun();
-      i++;
-      j++;
-    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
-      out.add(bm[j].line);
-      runInserted = true;
-      j++;
-    } else {
-      runRemoved = true;
-      i++;
-    }
-  }
-  closeRun();
-  return exact([...out].sort((x, y) => x - y));
-}
-function compareCode(file2, code, liveText) {
-  const aNorm = normalizeSkeletonText(code);
-  const aLines = aNorm.split("\n");
-  let aFences;
-  try {
-    aFences = scanSkeletonText(aNorm, file2);
-  } catch {
-    return "unparsable-approved";
-  }
-  const bNorm = normalizeSkeletonText(liveText);
-  let bFences;
-  try {
-    bFences = scanSkeletonText(bNorm, file2);
-  } catch (err) {
-    const why = err instanceof Error ? err.message.replace(`${file2}:`, "line ") : String(err);
-    return { file: file2, lines: [], more: 0, note: `SKEL markers no longer parse (${why})` };
-  }
-  const bLines = bNorm.split("\n");
-  const liveIds = new Set(bFences.map((f) => f.id));
-  const stripped = aFences.filter((f) => !liveIds.has(f.id));
-  const liveExt = exteriorWithGaps(bLines, bFences, () => true);
-  if (stripped.length === 0) {
-    const approvedExt = exteriorWithGaps(aLines, aFences, () => true);
-    const { lines, approximate } = changedLines(approvedExt, liveExt);
-    if (lines.length === 0) return null;
-    const more = Math.max(0, lines.length - MAX_LINES_LISTED);
-    return { file: file2, lines: lines.slice(0, MAX_LINES_LISTED), more: approximate ? Math.min(more, MAX_APPROX_MORE) : more, ...approximate ? { approximate } : {} };
-  }
-  const withGaps = exteriorWithGaps(aLines, aFences, (f) => liveIds.has(f.id));
-  const chunks = [[]];
-  for (const l of withGaps) {
-    if (l === null) chunks.push([]);
-    else chunks[chunks.length - 1].push(l);
-  }
-  const misfit = chunkMisfit(chunks, liveExt);
-  if (misfit.length === 0) return null;
-  const which = stripped.length === aFences.length ? "markers stripped" : `markers of ${stripped.map((f) => `SKEL[${f.id}]`).join(", ")} stripped`;
-  return { file: file2, lines: misfit, more: 0, note: `${which}; the approved structure no longer matches near line ${misfit[0]}` };
-}
-function approvedSkeletonFiles(approvedVisuals) {
-  const out = [];
-  for (const v2 of approvedVisuals ?? []) {
-    if (!v2 || v2.kind !== "annotated_code" || !isSkeletonApprovedVisualId2(v2.id) || !v2.skeleton) continue;
-    const file2 = typeof v2.filePath === "string" && v2.filePath ? v2.filePath : v2.id.slice(SKELETON_VISUAL_PREFIX2.length);
-    const digest = v2.skeleton.exterior;
-    const fenceIds = digest?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
-    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
-    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
-    else out.push({ file: file2, code: v2.code, ...digest ? { digest } : {} });
-    for (const o of v2.skeleton.omitted ?? []) {
-      if (out.some((f) => f.file === o.path)) continue;
-      out.push(o.exterior ? { file: o.path, digest: o.exterior, ...o.exterior.fenceIds ? { fenceIds: o.exterior.fenceIds } : {}, codeless: "past the snapshot cap" } : { file: o.path, codeless: "past the snapshot cap and its digest budget" });
-    }
-  }
-  return out;
-}
-function skeletonExteriorDrift(approvedVisuals, live) {
-  const result2 = { changed: [], deleted: [], notChecked: [] };
-  for (const a of approvedSkeletonFiles(approvedVisuals)) {
-    const { file: file2 } = a;
-    if (a.code === void 0 && !a.digest) {
-      result2.notChecked.push({ file: file2, reason: a.codeless ?? "no approved record" });
-      continue;
-    }
-    const now = live[file2];
-    if (!now) {
-      result2.notChecked.push({ file: file2, reason: "not read" });
-      continue;
-    }
-    if ("missing" in now) {
-      result2.deleted.push(file2);
-      continue;
-    }
-    if ("unchecked" in now) {
-      result2.notChecked.push({ file: file2, reason: now.unchecked });
-      continue;
-    }
-    if (a.code !== void 0) {
-      const c = compareCode(file2, a.code, now.text);
-      if (c === "unparsable-approved") result2.notChecked.push({ file: file2, reason: "the approved snapshot's markers don't parse" });
-      else if (c) result2.changed.push(c);
-      continue;
-    }
-    let liveDigest = null;
-    try {
-      liveDigest = skeletonExteriorDigest(now.text, file2);
-    } catch {
-      result2.changed.push({ file: file2, lines: [], more: 0, note: "SKEL markers no longer parse" });
-      continue;
-    }
-    const liveIds = new Set(liveDigest.fenceIds ?? []);
-    if (liveIds.size === 0) {
-      result2.notChecked.push({ file: file2, reason: `markers stripped; ${a.codeless}, so only a digest was kept` });
-      continue;
-    }
-    if (a.fenceIds && a.fenceIds.length > 0 && (a.fenceIds.some((id) => !liveIds.has(id)) || liveIds.size !== new Set(a.fenceIds).size)) {
-      result2.changed.push({ file: file2, lines: [], more: 0, note: `fence set differs from approval \u2014 ${a.codeless}, so no line numbers` });
-      continue;
-    }
-    if (liveDigest.sha256 !== a.digest.sha256) {
-      result2.changed.push({ file: file2, lines: [], more: 0, note: `changed \u2014 ${a.codeless}, so no line numbers` });
-    }
-  }
-  return result2;
-}
-function exteriorDriftParts(drift) {
-  const renamedTo = new Map((drift.renamed ?? []).map((r) => [r.from, r.to]));
-  const parts = [
-    ...drift.changed.map((c) => {
-      if (c.lines.length === 0) return `${c.file} (${c.note ?? "changed"})`;
-      if (c.note) return `${c.file} (${c.note})`;
-      const plural2 = c.lines.length + c.more === 1 ? "" : "s";
-      const more = c.more > 0 ? ` (+${c.more}${c.approximate && c.more >= MAX_APPROX_MORE ? "+" : ""} more)` : "";
-      return `${c.file} line${plural2} ${c.lines.join(", ")}${more}${c.approximate ? " (approximate: file too large for an exact diff)" : ""}`;
-    }),
-    ...drift.deleted.map((f) => renamedTo.has(f) ? `${f} (deleted; its fences are now in ${renamedTo.get(f)} \u2014 renamed?)` : `${f} (deleted)`)
-  ];
-  return parts;
-}
-
 // src/export/format-markdown.ts
 function formatSessionMarkdown(state, format = "full", options = {}) {
   switch (format) {
@@ -37464,412 +42459,6 @@ function formatLearnings(state) {
   return sections.join("\n");
 }
 
-// src/mcp/skeleton-snapshot.ts
-import path23 from "node:path";
-
-// src/mcp/skeleton-line.ts
-var skeletonVisualId = (relPath) => `${SKELETON_VISUAL_PREFIX}${relPath}`;
-var isSkeletonVisualId = (id) => isAnySkeletonVisualId(id);
-function stripSkeletonVisuals(visuals) {
-  if (!Array.isArray(visuals)) return void 0;
-  return visuals.filter((v2) => !(v2 && typeof v2 === "object" && isSkeletonVisualId(v2.id))).map((v2) => {
-    if (!v2 || typeof v2 !== "object" || !("skeleton" in v2)) return v2;
-    const { skeleton: _forged, ...rest } = v2;
-    return rest;
-  });
-}
-var hasForged = (visuals) => Array.isArray(visuals) && visuals.some((v2) => v2 && typeof v2 === "object" && (isSkeletonVisualId(v2.id) || "skeleton" in v2));
-function stripForgedSkeleton(content) {
-  if (!content || typeof content !== "object" || Array.isArray(content)) return content;
-  const c = content;
-  const topForged = hasForged(c.visuals);
-  const options = Array.isArray(c.options) ? c.options : null;
-  const optForged = !!options?.some((o) => o && typeof o === "object" && hasForged(o.visuals));
-  if (!topForged && !optForged) return content;
-  const out = { ...c };
-  if (topForged) out.visuals = stripSkeletonVisuals(c.visuals);
-  if (optForged && options) {
-    out.options = options.map(
-      (o) => o && typeof o === "object" && hasForged(o.visuals) ? { ...o, visuals: stripSkeletonVisuals(o.visuals) } : o
-    );
-  }
-  return out;
-}
-
-// src/mcp/skeleton-read.ts
-import fs22 from "node:fs";
-import path22 from "node:path";
-var SKELETON_SNAPSHOT_LIMITS = {
-  maxFiles: 12,
-  maxFileBytes: 48 * 1024,
-  maxTotalBytes: 192 * 1024,
-  maxReadBytes: 1e6
-};
-var MAX_RENAME_FILE_BYTES = 256 * 1024;
-var MAX_RENAME_TOTAL_BYTES = 2 * 1024 * 1024;
-var MAX_RENAME_ENTRIES = 200;
-function within2(dir, abs) {
-  const rel = path22.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path22.isAbsolute(rel);
-}
-function normalizeSkeletonPath(root, raw2) {
-  if (typeof raw2 !== "string" || !raw2.trim() || raw2.includes("\0")) return null;
-  const spelled = raw2.trim().replace(/\\/g, "/");
-  const abs = path22.resolve(root, spelled);
-  if (!within2(root, abs) || abs === path22.resolve(root)) return null;
-  return path22.relative(root, abs).split(path22.sep).join("/");
-}
-function isDeniedSegment(segment) {
-  const s = segment.toLowerCase();
-  return s.startsWith(".env") || s === ".git" || s === ".ssh" || s === ".deeppairing" || s === ".npmrc" || s === ".netrc" || s === ".pypirc" || s.startsWith("id_rsa") || s.startsWith("id_ed25519") || s.startsWith("credentials") || s.endsWith(".pem") || s.endsWith(".key") || s.endsWith(".p12");
-}
-function isDeniedPath(rel) {
-  const segs = rel.split(/[\\/]+/).filter(Boolean);
-  if (segs.some(isDeniedSegment)) return true;
-  return ruleForRelPath(rel.toLowerCase())?.category === "secrets";
-}
-var O_NOFOLLOW = fs22.constants.O_NOFOLLOW ?? 0;
-var O_NONBLOCK = fs22.constants.O_NONBLOCK ?? 0;
-function readConfined(root, rel, limits) {
-  if (isDeniedPath(rel)) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
-  let realRoot;
-  let realAbs;
-  try {
-    realRoot = fs22.realpathSync(root);
-  } catch {
-    return { ok: false, reason: "the project root is unreadable" };
-  }
-  try {
-    realAbs = fs22.realpathSync(path22.resolve(root, rel));
-  } catch {
-    return { ok: false, reason: "not on disk" };
-  }
-  if (!within2(realRoot, realAbs)) return { ok: false, reason: "it resolves outside the project (symlink)" };
-  if (isDeniedPath(path22.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
-  let fd;
-  try {
-    fd = fs22.openSync(realAbs, fs22.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-  } catch {
-    return { ok: false, reason: "unreadable" };
-  }
-  try {
-    const st = fs22.fstatSync(fd);
-    if (!st.isFile()) return { ok: false, reason: "not a regular file" };
-    try {
-      const named = fs22.statSync(realAbs);
-      if (named.dev !== st.dev || named.ino !== st.ino) return { ok: false, reason: "it changed while being read" };
-    } catch {
-      return { ok: false, reason: "it changed while being read" };
-    }
-    if (st.size > limits.maxReadBytes) return { ok: false, reason: `too large to snapshot (${st.size} bytes)` };
-    const buf = Buffer.alloc(st.size);
-    let off = 0;
-    while (off < st.size) {
-      const n = fs22.readSync(fd, buf, off, st.size - off, off);
-      if (n <= 0) break;
-      off += n;
-    }
-    const data = buf.subarray(0, off);
-    if (data.subarray(0, 8192).includes(0)) return { ok: false, reason: "binary \u2014 not shown" };
-    return { ok: true, text: data.toString("utf-8") };
-  } catch {
-    return { ok: false, reason: "unreadable" };
-  } finally {
-    try {
-      fs22.closeSync(fd);
-    } catch {
-    }
-  }
-}
-function checkSkeletonExteriorDrift(content, opts = {}) {
-  const empty = { changed: [], deleted: [], notChecked: [] };
-  try {
-    const visuals = (Array.isArray(content?.visuals) ? content.visuals : []).filter((v2) => v2 && typeof v2 === "object" && v2.kind === "annotated_code" && isSkeletonApprovedVisualId2(v2.id) && v2.skeleton);
-    if (visuals.length === 0) return empty;
-    const root = path22.resolve(opts.root ?? (() => {
-      const r = resolveProjectRoot();
-      return r.worktree?.workspaceRoot ?? r.projectRoot;
-    })());
-    const limits = opts.limits ?? SKELETON_SNAPSHOT_LIMITS;
-    const live = {};
-    const approved = approvedSkeletonFiles(visuals);
-    for (const a of approved) {
-      if (a.code === void 0 && !a.digest) continue;
-      const rel = normalizeSkeletonPath(root, a.file);
-      if (!rel) {
-        live[a.file] = { unchecked: "outside the project" };
-        continue;
-      }
-      const read = readConfined(root, rel, limits);
-      live[a.file] = read.ok ? { text: read.text } : read.reason === "not on disk" ? { missing: true } : { unchecked: read.reason };
-    }
-    const drift = skeletonExteriorDrift(visuals, live);
-    if (drift.deleted.length > 0) {
-      const known = new Set(approved.map((a) => a.file));
-      const renamed = [];
-      let budget = MAX_RENAME_TOTAL_BYTES;
-      for (const from of drift.deleted) {
-        const fences0 = visuals.find((v2) => (v2.filePath ?? v2.id.slice(SKELETON_VISUAL_PREFIX2.length)) === from)?.skeleton?.fences ?? [];
-        if (fences0.length === 0) continue;
-        const want = new Map(fences0.map((f) => [f.id, f.title]));
-        const dir = path22.posix.dirname(from);
-        let names;
-        try {
-          names = fs22.readdirSync(path22.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
-        } catch {
-          continue;
-        }
-        for (const name of names) {
-          if (budget <= 0) break;
-          const rel = dir === "." ? name : `${dir}/${name}`;
-          if (known.has(rel)) continue;
-          let size;
-          try {
-            const st = fs22.statSync(path22.resolve(root, rel));
-            if (!st.isFile()) continue;
-            size = st.size;
-          } catch {
-            continue;
-          }
-          if (size > MAX_RENAME_FILE_BYTES || size > budget) continue;
-          budget -= size;
-          const read = readConfined(root, rel, limits);
-          if (!read.ok || !read.text.includes("SKEL[")) continue;
-          let fences;
-          try {
-            fences = scanSkeletonText(read.text, rel);
-          } catch {
-            continue;
-          }
-          const ids = new Set(fences.map((f) => f.id));
-          const sameIds = ids.size === want.size && [...want.keys()].every((id) => ids.has(id));
-          const sameTitles = fences.every((f) => {
-            const t = want.get(f.id);
-            return t === void 0 || t === f.title;
-          });
-          if (sameIds && sameTitles) {
-            renamed.push({ from, to: rel });
-            break;
-          }
-        }
-      }
-      if (renamed.length > 0) drift.renamed = renamed;
-    }
-    return drift;
-  } catch {
-    return empty;
-  }
-}
-
-// src/mcp/skeleton-snapshot.ts
-var UNFENCED_VISUAL_ID = skeletonVisualId("unfenced");
-var MAX_OMITTED_DIGESTS = 64;
-var MAX_OMITTED_BYTES = 8 * 1024 * 1024;
-var MIN_USEFUL_BYTES = 512;
-function truncateToBytes(text, budget) {
-  const lines = text.split("\n");
-  const totalLines = lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
-  if (Buffer.byteLength(text, "utf-8") <= budget) return null;
-  const kept = [];
-  let used = 0;
-  for (const line of lines) {
-    const cost = Buffer.byteLength(line, "utf-8") + 1;
-    if (used + cost > budget) break;
-    kept.push(line);
-    used += cost;
-  }
-  return { code: kept.join("\n"), shownLines: kept.length, totalLines };
-}
-function fenceViews(fences, shownLines) {
-  return fences.filter((f) => shownLines == null || f.openLine <= shownLines).map((f) => ({
-    id: f.id,
-    ...f.title ? { title: f.title } : {},
-    openLine: f.openLine,
-    closeLine: shownLines == null ? f.closeLine : Math.min(f.closeLine, shownLines),
-    status: f.status
-  }));
-}
-function buildSkeletonSnapshot(args) {
-  const limits = args.limits ?? SKELETON_SNAPSHOT_LIMITS;
-  const steps = Array.isArray(args.steps) ? args.steps : [];
-  const skelIds = [...new Set(steps.map((s) => s?.skelId).filter((id) => typeof id === "string" && id.length > 0))];
-  if (skelIds.length === 0) return { visuals: [], note: "" };
-  const root = path23.resolve(args.root);
-  const agentVisuals = Array.isArray(args.visuals) ? args.visuals : [];
-  const scan = scanSkeletonFences(root, {
-    files: planDeclaredFiles({
-      steps,
-      visuals: agentVisuals
-    })
-  });
-  const fenced = [];
-  for (const id of skelIds) {
-    for (const f of scan.fences) if (f.id === id && !fenced.includes(f.file)) fenced.push(f.file);
-  }
-  const unfenced = [];
-  const skipped = [];
-  for (const v2 of agentVisuals) {
-    const vis = v2;
-    if (vis?.kind !== "file_map" || !Array.isArray(vis.files)) continue;
-    for (const entry of vis.files) {
-      if (entry?.change !== "create" || typeof entry.path !== "string") continue;
-      const rel = normalizeSkeletonPath(root, entry.path);
-      if (!rel) {
-        skipped.push(`${entry.path} (outside the project)`);
-        continue;
-      }
-      if (!fenced.includes(rel) && !unfenced.includes(rel)) unfenced.push(rel);
-    }
-  }
-  const visuals = [];
-  const omitted = [];
-  const omittedDigests = [];
-  let omittedBytes = 0;
-  const digestOf = (text, rel) => {
-    if (!args.recordExterior) return void 0;
-    try {
-      return skeletonExteriorDigest(text, rel);
-    } catch {
-      return void 0;
-    }
-  };
-  const withheld = [];
-  let used = 0;
-  for (const rel of fenced) {
-    const remaining = limits.maxTotalBytes - used;
-    if (visuals.length >= limits.maxFiles || remaining < Math.min(MIN_USEFUL_BYTES, limits.maxTotalBytes)) {
-      omitted.push(rel);
-      if (args.recordExterior) {
-        let d;
-        if (omittedDigests.length < MAX_OMITTED_DIGESTS && omittedBytes < MAX_OMITTED_BYTES) {
-          const r = readConfined(root, rel, limits);
-          if (r.ok) {
-            omittedBytes += Buffer.byteLength(r.text, "utf-8");
-            d = digestOf(r.text, rel);
-          }
-        }
-        omittedDigests.push({ path: rel, ...d ? { exterior: d } : {} });
-      }
-      continue;
-    }
-    const read = readConfined(root, rel, limits);
-    if (!read.ok) {
-      skipped.push(`${rel} (${read.reason})`);
-      continue;
-    }
-    let fences;
-    try {
-      fences = scanSkeletonText(read.text, rel);
-    } catch (err) {
-      skipped.push(`${rel} (malformed SKEL markers: ${err instanceof Error ? err.message : String(err)})`);
-      continue;
-    }
-    if (!fences.some((f) => skelIds.includes(f.id))) {
-      skipped.push(`${rel} (no claimed fence)`);
-      continue;
-    }
-    const secrets = scanForSecrets(read.text);
-    if (secrets.length > 0) {
-      const what = secrets.map((m) => `${m.label}${m.line ? `, line ${m.line}` : ""}`).join("; ");
-      withheld.push(rel);
-      visuals.push({
-        id: skeletonVisualId(rel),
-        kind: "annotated_code",
-        title: rel,
-        filePath: rel,
-        caption: `Content withheld: possible secret detected (${what}).`,
-        // Fence status only (no titles: a marker line could hold the value),
-        // so the diagram and checklist still read progress from the code.
-        skeleton: {
-          fences: fences.map((f) => ({ id: f.id, openLine: f.openLine, closeLine: f.closeLine, status: f.status })),
-          withheld: `possible secret detected (${what})`,
-          takenAt: (/* @__PURE__ */ new Date()).toISOString(),
-          ...(() => {
-            const d = digestOf(read.text, rel);
-            return d ? { exterior: d } : {};
-          })()
-        }
-      });
-      continue;
-    }
-    const cut = truncateToBytes(read.text, Math.min(limits.maxFileBytes, remaining));
-    const code = cut ? cut.code : read.text.replace(/\n$/, "");
-    used += Buffer.byteLength(code, "utf-8");
-    const exterior = digestOf(read.text, rel);
-    const skeleton = {
-      fences: fenceViews(fences, cut ? cut.shownLines : null),
-      ...cut ? { truncated: { shownLines: cut.shownLines, totalLines: cut.totalLines } } : {},
-      takenAt: (/* @__PURE__ */ new Date()).toISOString(),
-      ...exterior ? { exterior } : {}
-    };
-    const n = skeleton.fences.length;
-    const captionParts = [
-      `${n} fence${n === 1 ? "" : "s"}.`,
-      "Read from disk when the plan was presented. Comment on any line.",
-      ...cut ? [`Truncated: lines 1\u2013${cut.shownLines} of ${cut.totalLines} shown (snapshot size cap).`] : []
-    ];
-    visuals.push({
-      id: skeletonVisualId(rel),
-      kind: "annotated_code",
-      title: rel,
-      filePath: rel,
-      lineStart: 1,
-      code,
-      caption: captionParts.join(" "),
-      skeleton
-    });
-  }
-  if (omitted.length > 0 && visuals.length > 0) {
-    const last = visuals[visuals.length - 1];
-    last.caption = `${last.caption ?? ""} Not shown (snapshot cap): ${omitted.join(", ")}.`.trim();
-    if (omittedDigests.length > 0 && last.skeleton) last.skeleton = { ...last.skeleton, omitted: omittedDigests };
-  }
-  if (unfenced.length > 0) {
-    visuals.push({
-      id: UNFENCED_VISUAL_ID,
-      kind: "file_map",
-      title: "Unfenced skeleton files (paths only)",
-      caption: "New files from the file map with no SKEL fence. Their content is not shown here.",
-      files: unfenced.map((p) => ({ path: p, change: "create", note: "no fence, content not shown" }))
-    });
-  }
-  const shown = visuals.filter((v2) => v2.kind === "annotated_code" && !v2.skeleton?.withheld).length;
-  const noteParts = [];
-  if (shown > 0) noteParts.push(`attached ${shown} fenced file${shown === 1 ? "" : "s"} to the plan card as reviewable code`);
-  if (unfenced.length > 0) noteParts.push(`listed ${unfenced.length} unfenced file${unfenced.length === 1 ? "" : "s"} by path only`);
-  if (withheld.length > 0) noteParts.push(`content withheld (possible secret detected): ${withheld.join(", ")}`);
-  if (omitted.length > 0) noteParts.push(`not shown (cap of ${limits.maxFiles} files / ${Math.round(limits.maxTotalBytes / 1024)} KiB): ${omitted.join(", ")}`);
-  if (skipped.length > 0) noteParts.push(`skipped: ${skipped.join("; ")}`);
-  if (visuals.some((v2) => v2.skeleton?.truncated)) noteParts.push("some files are truncated (marked on the card)");
-  return { visuals, note: noteParts.length > 0 ? `
-Skeleton code view: ${noteParts.join("; ")}.` : "", scan };
-}
-function attachSkeletonSnapshot(content, opts = {}) {
-  try {
-    const steps = content.steps;
-    const hasSkel = Array.isArray(steps) && steps.some((s) => typeof s?.skelId === "string" && s.skelId.length > 0);
-    const visuals = Array.isArray(content.visuals) ? content.visuals : void 0;
-    const hasReserved = !!visuals?.some((v2) => v2 && typeof v2 === "object" && (isSkeletonVisualId(v2.id) || "skeleton" in v2));
-    if (!hasSkel && !hasReserved) return { content, note: "" };
-    const kept = stripSkeletonVisuals(visuals) ?? [];
-    let snap = { visuals: [], note: "" };
-    if (hasSkel) {
-      const root = opts.root ?? (() => {
-        const r = resolveProjectRoot();
-        return r.worktree?.workspaceRoot ?? r.projectRoot;
-      })();
-      snap = buildSkeletonSnapshot({ steps, visuals: kept, root, recordExterior: true, ...opts.limits ? { limits: opts.limits } : {} });
-    }
-    const nextVisuals = [...kept, ...snap.visuals];
-    const next = { ...content };
-    if (nextVisuals.length > 0) next.visuals = nextVisuals;
-    else delete next.visuals;
-    return { content: next, note: snap.note, ...snap.scan ? { scan: snap.scan } : {} };
-  } catch {
-    return { content, note: "" };
-  }
-}
-
 // src/export/skeleton-export-drift.ts
 function isSkeletonPlanContent(content) {
   return coercePlanContent(content).steps.some((s) => typeof s.skelId === "string" && s.skelId.length > 0);
@@ -37913,8 +42502,8 @@ function skeletonDriftForExport(artifacts, roots) {
 
 // src/export/html-export.ts
 import crypto6 from "node:crypto";
-import fs23 from "node:fs";
-import path24 from "node:path";
+import fs26 from "node:fs";
+import path31 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
 async function gatherPreflightTraces(store, artifacts) {
   if (!store?.getPreflightTrace) return [];
@@ -37933,8 +42522,8 @@ async function gatherPreflightTraces(store, artifacts) {
 function readGuardrailFires(projectRoot2) {
   if (!projectRoot2) return [];
   try {
-    const p = path24.join(projectRoot2, ".deeppairing", "hooks-state.json");
-    const parsed = JSON.parse(fs23.readFileSync(p, "utf-8"));
+    const p = path31.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const parsed = JSON.parse(fs26.readFileSync(p, "utf-8"));
     const fires = Array.isArray(parsed?.fires) ? parsed.fires : [];
     const out = [];
     for (const raw2 of fires) {
@@ -38007,7 +42596,7 @@ async function assembleSessionHtml(state, options = {}) {
     ...renderOptions,
     secretLabels,
     secretCount,
-    projectName: renderOptions.projectName ?? (projectRoot2 ? path24.basename(projectRoot2) : void 0)
+    projectName: renderOptions.projectName ?? (projectRoot2 ? path31.basename(projectRoot2) : void 0)
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
@@ -38017,7 +42606,7 @@ function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()
 }
 
 // src/version.ts
-var SERVER_VERSION = "0.1.83";
+var SERVER_VERSION = "0.1.84";
 
 // src/store/rejected-option-recorder.ts
 var MAX_REASON_LEN = 240;
@@ -38049,170 +42638,6 @@ async function recordRejectedOptionConcept(store, broadcast, params) {
 
 // src/daemon/stance-exceptions.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
-
-// src/mcp/proposal-resolution.ts
-import { createHash as createHash5 } from "node:crypto";
-function stableStringify(v2) {
-  if (v2 === null || typeof v2 !== "object") {
-    const s = JSON.stringify(v2);
-    return s === void 0 ? "null" : s;
-  }
-  if (Array.isArray(v2)) return `[${v2.map(stableStringify).join(",")}]`;
-  const obj2 = v2;
-  const keys = Object.keys(obj2).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj2[k])}`).join(",")}}`;
-}
-function sameStance(row, ref) {
-  return row.description === ref.description && (row.concept ?? void 0) === (ref.concept ?? void 0) && (row.rejectedAt ?? void 0) === (ref.rejectedAt ?? void 0);
-}
-var sha256Hex = (s) => createHash5("sha256").update(s).digest("hex");
-var EXCEPTION_TOOL_TYPES = {
-  present_code_change: "code_change",
-  present_options: "decision",
-  revise_artifact: null
-};
-var MAX_SNAPSHOT_BYTES = 48 * 1024;
-function withoutTransportMeta(args) {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
-  if (!Object.prototype.hasOwnProperty.call(args, "_meta")) return args;
-  const { _meta: _transport, ...rest } = args;
-  return rest;
-}
-function callFingerprint(toolName, args) {
-  return sha256Hex(stableStringify({
-    v: 1,
-    toolName,
-    type: EXCEPTION_TOOL_TYPES[toolName] ?? null,
-    args: withoutTransportMeta(args) ?? null
-  }));
-}
-function effectiveDigest(snapshot, preconditions) {
-  return sha256Hex(stableStringify({ v: 1, snapshot, preconditions }));
-}
-function wireForm(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-function newestPriorCodeChange(artifacts, filePath) {
-  return artifacts.filter(
-    (a) => a.type === "code_change" && a.content?.filePath === filePath && typeof a.content?.after === "string" && a.content.after.length > 0
-  ).sort((a, b) => a.createdAt < b.createdAt ? 1 : -1)[0];
-}
-function codeChangePrecondition(artifacts, filePath) {
-  const prior = newestPriorCodeChange(artifacts, filePath);
-  return {
-    kind: "code_change_prior",
-    filePath,
-    priorCodeChangeId: prior?.id ?? null,
-    priorAfterHash: prior ? sha256Hex(prior.content.after) : null
-  };
-}
-var CLOSED_TARGET_STATUSES = /* @__PURE__ */ new Set(["superseded", "retracted", "rejected", "obsolete"]);
-function reviseInheritedHash(target) {
-  let provenance = null;
-  if (target.type === "changeset") {
-    const cs = coerceChangesetContent(target.content);
-    if (cs.reviewIntent === "external") {
-      const { headSha: _reviewedCommit, ...display } = cs.source ?? {};
-      provenance = { reviewIntent: "external", source: cs.source ? display : null };
-    }
-  }
-  return sha256Hex(stableStringify({
-    title: target.title,
-    type: target.type,
-    provenance,
-    stakes: target.content?.stakes ?? null,
-    relatedArtifactIds: target.relatedArtifactIds ?? null,
-    featureId: target.featureId ?? null,
-    // #572 slice A — the brief pin a revision carries. Hashed RAW (as stored),
-    // so any change to it between block and claim refuses the claim. Spread
-    // only when present, so a pin-less target hashes exactly as before.
-    ...target.briefRef !== void 0 ? { briefRef: target.briefRef } : {}
-  }));
-}
-function carriedBriefRef(target) {
-  return carryableBriefRef(target.briefRef);
-}
-function reviseTargetPrecondition(target) {
-  return {
-    kind: "revise_target",
-    targetId: target.id,
-    targetVersion: target.version,
-    targetStatus: target.status,
-    inheritedHash: reviseInheritedHash(target)
-  };
-}
-function deriveReviseContent(old, supplied) {
-  const content = { ...stripForgedSkeleton(supplied) };
-  if (old.type === "changeset") {
-    const oldChangeset = coerceChangesetContent(old.content);
-    if (oldChangeset.reviewIntent === "external") {
-      content.reviewIntent = "external";
-      if (content.source === void 0 && oldChangeset.source) {
-        const { headSha: _reviewedCommit, ...displayProvenance } = oldChangeset.source;
-        content.source = displayProvenance;
-      }
-    }
-  }
-  return content;
-}
-function finalizeReviseContent(old, content) {
-  if (old.type === "changeset") {
-    delete content.reviewState;
-    delete content.reviewReasons;
-  }
-  if (old.type === "decision" && Array.isArray(content.options)) {
-    delete content.decisionId;
-    const oldStakes = old.content?.stakes;
-    if (content.stakes === void 0 && oldStakes !== void 0) content.stakes = oldStakes;
-  }
-  return content;
-}
-function reviseSnapshot(old, title, reason, content) {
-  return wireForm({
-    kind: "revise",
-    type: old.type,
-    title,
-    content,
-    agentReasoning: reason,
-    parentId: old.id,
-    version: old.version + 1,
-    ...old.relatedArtifactIds ? { relatedArtifactIds: old.relatedArtifactIds } : {},
-    ...old.featureId ? { feature: old.featureId } : {},
-    ...carriedBriefRef(old) ? { briefRef: carriedBriefRef(old) } : {}
-  });
-}
-function checkPreconditions(artifacts, preconditions) {
-  for (const p of preconditions) {
-    if (p.kind === "code_change_prior") {
-      const now = codeChangePrecondition(artifacts, p.filePath);
-      if (now.priorCodeChangeId === p.priorCodeChangeId && now.priorAfterHash === p.priorAfterHash) continue;
-      const detail = p.priorCodeChangeId === null ? "prior_appeared" : now.priorCodeChangeId === null ? "prior_vanished" : now.priorCodeChangeId !== p.priorCodeChangeId ? "newer_prior" : "prior_edited";
-      return { ok: false, what: "prior", dependencyId: p.priorCodeChangeId, detail };
-    }
-    const target = artifacts.find((a) => a.id === p.targetId);
-    if (!target) return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_missing" };
-    const hasSuccessor = artifacts.some((a) => a.parentId === p.targetId);
-    if (hasSuccessor || target.version !== p.targetVersion || target.status === "superseded") {
-      return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_revised" };
-    }
-    if (target.status !== p.targetStatus || CLOSED_TARGET_STATUSES.has(target.status)) {
-      return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_status" };
-    }
-    if (reviseInheritedHash(target) !== p.inheritedHash) {
-      return { ok: false, what: "target", dependencyId: p.targetId, detail: "target_changed" };
-    }
-  }
-  return { ok: true };
-}
-function currentPreconditions(artifacts, preconditions) {
-  return preconditions.map((p) => {
-    if (p.kind === "code_change_prior") return codeChangePrecondition(artifacts, p.filePath);
-    const target = artifacts.find((a) => a.id === p.targetId);
-    return target ? reviseTargetPrecondition(target) : p;
-  });
-}
-
-// src/daemon/stance-exceptions.ts
 var ALLOWANCE_CEILING_MS = 72 * 60 * 60 * 1e3;
 var REGISTRATION_HEADER = "x-deeppairing-registration";
 var GRANT_ORIGIN_HEADER = "x-deeppairing-grant-origin";
@@ -38904,403 +43329,6 @@ function registerStanceExceptionRoutes(app, registry2) {
   });
 }
 
-// src/mcp/task-handles.ts
-function taskKindForArtifactType(type) {
-  switch (type) {
-    case "research":
-      return "findings";
-    case "decision":
-      return "options";
-    case "spec":
-      return "spec";
-    case "plan":
-      return "plan";
-    case "code_change":
-      return "code_change";
-    case "reasoning":
-      return "log_reasoning";
-    default:
-      return null;
-  }
-}
-async function taskHandleForArtifact(artifact, store) {
-  const taskKind = taskKindForArtifactType(artifact.type) ?? "log_reasoning";
-  const createdAt = artifact.createdAt;
-  const lastUpdatedAt = artifact.updatedAt ?? artifact.createdAt;
-  let status;
-  let response;
-  if (artifact.status === "retracted") {
-    status = "failed";
-  } else if (artifact.status === "superseded") {
-    status = "cancelled";
-  } else if (artifact.status === "obsolete") {
-    status = "cancelled";
-  } else if (artifact.type === "reasoning") {
-    status = "completed";
-  } else if (artifact.type === "decision") {
-    const decisionContent = artifact.content ?? {};
-    const decisionId = decisionContent.decisionId;
-    if (decisionId) {
-      const resolved = await store.getResolvedDecisions();
-      const match2 = resolved.find((d) => d.decisionId === decisionId);
-      if (match2?.response) {
-        status = "completed";
-        response = match2.response;
-      } else {
-        status = "input_required";
-      }
-    } else {
-      status = "input_required";
-    }
-  } else if (artifact.type === "plan") {
-    const verdict = await store.getPlanReviewVerdict(artifact.id);
-    if (verdict) {
-      status = "completed";
-      response = verdict;
-    } else {
-      status = "input_required";
-    }
-  } else if (artifact.status === "approved" || artifact.status === "rejected" || artifact.status === "revised") {
-    status = "completed";
-    response = { status: artifact.status };
-  } else {
-    status = "input_required";
-  }
-  return {
-    id: artifact.id,
-    taskKind,
-    status,
-    artifactId: artifact.id,
-    response,
-    createdAt,
-    lastUpdatedAt
-  };
-}
-
-// src/mcp/tasks-probe.ts
-var MCP_TASKS_ENABLED = false;
-async function maybeEmitTaskHandle(_server, _artifact, _store) {
-  if (!MCP_TASKS_ENABLED) return;
-  void taskHandleForArtifact;
-}
-async function maybeUpdateTaskStatus(_server, _artifactId, _store) {
-  if (!MCP_TASKS_ENABLED) return;
-  void taskHandleForArtifact;
-}
-
-// src/mcp/page-text.ts
-var DROP_ELEMENTS = ["script", "style", "template", "title"];
-var TEXT_ELEMENTS = ["textarea", "xmp"];
-var BLOCK_TAGS = /* @__PURE__ */ new Set([
-  "address",
-  "article",
-  "aside",
-  "blockquote",
-  "br",
-  "caption",
-  "dd",
-  "details",
-  "div",
-  "dl",
-  "dt",
-  "figcaption",
-  "figure",
-  "footer",
-  "form",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "header",
-  "hr",
-  "li",
-  "main",
-  "nav",
-  "ol",
-  "p",
-  "pre",
-  "section",
-  "summary",
-  "table",
-  "tbody",
-  "td",
-  "tfoot",
-  "th",
-  "thead",
-  "tr",
-  "ul",
-  "body",
-  "html",
-  "label",
-  "button",
-  "option",
-  "legend",
-  "fieldset",
-  "head",
-  "noscript",
-  "textarea",
-  "xmp"
-]);
-var PAGE_TEXT_MAX_BLOCKS = 2e3;
-var NAMED_ENTITIES = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  mdash: "\u2014",
-  ndash: "\u2013",
-  hellip: "\u2026",
-  rsquo: "'",
-  lsquo: "'",
-  rdquo: '"',
-  ldquo: '"',
-  middot: "\xB7",
-  times: "\xD7",
-  rarr: "\u2192",
-  larr: "\u2190"
-};
-function decodeEntities2(s) {
-  return s.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,8});/gi, (m, body) => {
-    if (body[0] === "#") {
-      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      if (!Number.isFinite(code) || code <= 0 || code > 1114111) return " ";
-      try {
-        return String.fromCodePoint(code);
-      } catch {
-        return " ";
-      }
-    }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? m;
-  });
-}
-function opensElement(lower, at, tag) {
-  if (!lower.startsWith(tag, at + 1)) return false;
-  const next = lower.charCodeAt(at + 1 + tag.length);
-  return Number.isNaN(next) || next === 62 || next === 47 || next <= 32;
-}
-function extractPageTextBlocks(html) {
-  const lower = html.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
-  const lastAt = /* @__PURE__ */ new Map();
-  const memoIndexOf = (hay, needle, from) => {
-    const prev = lastAt.get(needle);
-    if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
-    const at = hay.indexOf(needle, from);
-    lastAt.set(needle, at);
-    return at;
-  };
-  const findClose = (tag, from) => memoIndexOf(lower, `</${tag}`, from);
-  const findMarker = (marker, from) => memoIndexOf(html, marker, from);
-  let text = "";
-  let i = 0;
-  const n = html.length;
-  while (i < n) {
-    const lt = html.indexOf("<", i);
-    if (lt === -1) {
-      text += html.slice(i);
-      break;
-    }
-    text += html.slice(i, lt);
-    if (lower.startsWith("<!--", lt)) {
-      if (lower.startsWith("<!-->", lt)) {
-        i = lt + 5;
-        continue;
-      }
-      if (lower.startsWith("<!--->", lt)) {
-        i = lt + 6;
-        continue;
-      }
-      const a = findMarker("-->", lt + 4);
-      const b = findMarker("--!>", lt + 4);
-      const end = a === -1 ? b === -1 ? -1 : b + 4 : b === -1 || a < b ? a + 3 : b + 4;
-      i = end === -1 ? n : end;
-      continue;
-    }
-    const gt = html.indexOf(">", lt + 1);
-    if (gt === -1) {
-      text += html.slice(lt);
-      break;
-    }
-    if (opensElement(lower, lt, "plaintext")) {
-      text += "\n" + html.slice(gt + 1);
-      break;
-    }
-    const drop = DROP_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
-    const literal2 = drop ? void 0 : TEXT_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
-    const raw2 = drop ?? literal2;
-    if (raw2) {
-      const close = findClose(raw2, gt + 1);
-      if (close === -1) {
-        text += "\n";
-        i = gt + 1;
-        continue;
-      }
-      if (literal2) text += "\n" + html.slice(gt + 1, close);
-      const closeEnd = html.indexOf(">", close);
-      text += "\n";
-      i = closeEnd === -1 ? n : closeEnd + 1;
-      continue;
-    }
-    const m = /^<\/?\s*([a-z][a-z0-9-]*)/.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)));
-    if (m && BLOCK_TAGS.has(m[1])) text += "\n";
-    i = gt + 1;
-  }
-  const blocks = [];
-  for (const line of decodeEntities2(text).split("\n")) {
-    const t = line.replace(/\s+/g, " ").trim();
-    if (t) blocks.push(t);
-    if (blocks.length >= PAGE_TEXT_MAX_BLOCKS) break;
-  }
-  return blocks;
-}
-
-// src/mcp/page-anchor-relocate.ts
-var LATIN1_NAMES = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" ");
-var NAMED2 = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  mdash: "\u2014",
-  ndash: "\u2013",
-  hellip: "\u2026",
-  lsquo: "\u2018",
-  rsquo: "\u2019",
-  sbquo: "\u201A",
-  ldquo: "\u201C",
-  rdquo: "\u201D",
-  bdquo: "\u201E",
-  bull: "\u2022",
-  prime: "\u2032",
-  Prime: "\u2033",
-  trade: "\u2122",
-  euro: "\u20AC",
-  larr: "\u2190",
-  uarr: "\u2191",
-  rarr: "\u2192",
-  darr: "\u2193",
-  harr: "\u2194",
-  lArr: "\u21D0",
-  rArr: "\u21D2",
-  hArr: "\u21D4",
-  minus: "\u2212",
-  le: "\u2264",
-  ge: "\u2265",
-  ne: "\u2260",
-  asymp: "\u2248",
-  infin: "\u221E",
-  ensp: "\u2002",
-  emsp: "\u2003",
-  thinsp: "\u2009",
-  zwnj: "\u200C",
-  zwj: "\u200D",
-  OElig: "\u0152",
-  oelig: "\u0153",
-  Scaron: "\u0160",
-  scaron: "\u0161",
-  Yuml: "\u0178",
-  fnof: "\u0192",
-  circ: "\u02C6",
-  tilde: "\u02DC",
-  dagger: "\u2020",
-  Dagger: "\u2021",
-  permil: "\u2030",
-  lsaquo: "\u2039",
-  rsaquo: "\u203A",
-  check: "\u2713",
-  hearts: "\u2665",
-  star: "\u2606"
-};
-LATIN1_NAMES.forEach((n, i) => {
-  NAMED2[n] = String.fromCharCode(160 + i);
-});
-function decodeHtmlEntities(s) {
-  let unknownEntity = false;
-  const text = s.replace(/&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});?/g, (m, body) => {
-    if (body[0] === "#") {
-      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      if (!Number.isFinite(code) || code <= 0 || code > 1114111) return "\uFFFD";
-      try {
-        return String.fromCodePoint(code);
-      } catch {
-        return "\uFFFD";
-      }
-    }
-    const hit = NAMED2[body] ?? NAMED2[body.toLowerCase()];
-    if (hit !== void 0) return hit;
-    if (m.endsWith(";")) unknownEntity = true;
-    return m;
-  });
-  return { text, unknownEntity };
-}
-function core(s) {
-  return s.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "");
-}
-function norm(s) {
-  return s.replace(/\s+/g, " ").trim();
-}
-function pageHaystack(html) {
-  const blocks = extractPageTextBlocks(html);
-  const decoded = decodeHtmlEntities(html);
-  const text = decodeHtmlEntities(blocks.join(" "));
-  return {
-    text: core(text.text),
-    raw: core(decoded.text),
-    html: decoded.text,
-    unknownEntity: decoded.unknownEntity || text.unknownEntity,
-    truncated: blocks.length >= PAGE_TEXT_MAX_BLOCKS
-  };
-}
-function present(hay, s) {
-  const c = core(s);
-  if (!c) return null;
-  return hay.text.includes(c) || hay.raw.includes(c);
-}
-function relocateHtmlAnchor(anchor, hay) {
-  const checks = [];
-  const quote = norm(anchor.quote ?? "");
-  checks.push(present(hay, anchor.kind === "text" ? quote : quote.slice(0, 60)));
-  if (anchor.kind === "cell" && anchor.table) {
-    if (anchor.table.row) checks.push(present(hay, anchor.table.row));
-    if (anchor.table.col) checks.push(present(hay, anchor.table.col));
-  }
-  if (anchor.kind === "link" && anchor.href) checks.push(hay.html.includes(anchor.href));
-  if (anchor.kind === "diagram-node" && anchor.nodeId) {
-    if (hay.html.includes(anchor.nodeId)) return "carried";
-  }
-  const known = checks.filter((c) => c !== null);
-  if (known.length === 0) return "unknown";
-  if (known.every(Boolean)) return "carried";
-  if (hay.truncated || hay.unknownEntity) return "unknown";
-  return "orphaned";
-}
-function relocatePageComments(html, comments) {
-  const hay = pageHaystack(html);
-  const out = { carried: [], orphaned: [], orphanedOverflow: 0, unknown: [] };
-  const roots = comments.filter((c) => c.author === "human" && !c.parentCommentId && effectivePageAnchor(c).htmlAnchor).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  for (const c of roots) {
-    const a = effectivePageAnchor(c).htmlAnchor;
-    const v2 = relocateHtmlAnchor(a, hay);
-    if (v2 === "carried") out.carried.push(c.id);
-    else if (v2 === "unknown") out.unknown.push(c.id);
-    else if (out.orphaned.length >= PAGE_FILE_WATCH_LIMITS.orphans) out.orphanedOverflow++;
-    else {
-      out.orphaned.push({
-        commentId: c.id,
-        kind: a.kind,
-        quote: a.quote.slice(0, PAGE_FILE_WATCH_LIMITS.quote),
-        locator: a.locator.slice(0, PAGE_FILE_WATCH_LIMITS.locator),
-        ...a.version != null ? { version: a.version } : {}
-      });
-    }
-  }
-  return out;
-}
-
 // src/mcp/page-asks.ts
 var decode3 = (s) => decodeHtmlEntities(s).text;
 var IMPLICIT_CLOSES = /* @__PURE__ */ (() => {
@@ -39384,25 +43412,25 @@ var P_CLOSERS = /* @__PURE__ */ new Set([
   "ul"
 ]);
 var RAW_BUDGET = PAGE_ASK_LIMITS.text * 5;
-function isSpace(c) {
+function isSpace2(c) {
   return c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
 }
 function tagAttributes(tag) {
   const out = /* @__PURE__ */ new Map();
   const n = tag.length;
   let i = 1;
-  while (i < n && !isSpace(tag.charCodeAt(i)) && tag[i] !== ">" && tag[i] !== "/") i++;
+  while (i < n && !isSpace2(tag.charCodeAt(i)) && tag[i] !== ">" && tag[i] !== "/") i++;
   while (i < n) {
-    while (i < n && (isSpace(tag.charCodeAt(i)) || tag[i] === "/")) i++;
+    while (i < n && (isSpace2(tag.charCodeAt(i)) || tag[i] === "/")) i++;
     if (i >= n || tag[i] === ">") break;
     const nameStart = i;
-    while (i < n && !isSpace(tag.charCodeAt(i)) && tag[i] !== "=" && tag[i] !== ">" && tag[i] !== "/") i++;
+    while (i < n && !isSpace2(tag.charCodeAt(i)) && tag[i] !== "=" && tag[i] !== ">" && tag[i] !== "/") i++;
     const name = tag.slice(nameStart, i).toLowerCase();
-    while (i < n && isSpace(tag.charCodeAt(i))) i++;
+    while (i < n && isSpace2(tag.charCodeAt(i))) i++;
     let value = "";
     if (tag[i] === "=") {
       i++;
-      while (i < n && isSpace(tag.charCodeAt(i))) i++;
+      while (i < n && isSpace2(tag.charCodeAt(i))) i++;
       const q = tag[i];
       if (q === '"' || q === "'") {
         const end = tag.indexOf(q, i + 1);
@@ -39411,7 +43439,7 @@ function tagAttributes(tag) {
         i = stop + 1;
       } else {
         const vStart = i;
-        while (i < n && !isSpace(tag.charCodeAt(i)) && tag[i] !== ">") i++;
+        while (i < n && !isSpace2(tag.charCodeAt(i)) && tag[i] !== ">") i++;
         value = tag.slice(vStart, i);
       }
     }
@@ -39726,81 +43754,6 @@ async function readJsonValue(c) {
 }
 function getSessionId(c) {
   return c.req.header("X-Session-Id") ?? void 0;
-}
-
-// src/mcp/artifact-preflight.ts
-var record2 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
-var list = (value) => Array.isArray(value) ? value : [];
-var strings = (values) => values.filter((v2) => typeof v2 === "string").map((v2) => v2.trim()).filter((v2) => v2.length > 0);
-var field = (values, key2) => list(values).map((v2) => record2(v2)[key2]);
-function artifactProposal(type, title, value) {
-  const c = record2(value);
-  let text = [];
-  let paths = [];
-  let concepts = [];
-  let body = [];
-  switch (type) {
-    case "research":
-      text = [title, c.summary, ...field(c.findings, "title"), ...field(c.findings, "recommendation")];
-      paths = list(c.findings).flatMap((f) => field(record2(f).evidence, "filePath"));
-      break;
-    case "decision":
-      text = [c.context, ...field(c.options, "title"), ...field(c.options, "description")];
-      concepts = field(c.options, "concept").map((v2) => record2(v2).name);
-      break;
-    case "spec":
-      text = [title, c.objective, ...field(c.requirements, "statement"), ...field(c.requirements, "rationale"), ...field(c.tasks, "description")];
-      break;
-    case "plan":
-      paths = list(c.steps).flatMap((s) => list(record2(s).files).map((f) => typeof f === "string" ? f : record2(f).filePath));
-      text = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths];
-      break;
-    case "code_change":
-      text = [c.filePath, c.reasoning];
-      paths = [c.filePath];
-      concepts = [record2(c.concept).name];
-      break;
-    case "changeset":
-      text = [title, c.summary, ...list(c.risks)];
-      paths = field(c.files, "path");
-      break;
-    case "debrief":
-      text = [title, c.summary, ...field(c.sections, "title"), ...field(c.decisionsMade, "what")];
-      concepts = list(c.sections).flatMap((s) => field(record2(s).concepts, "name"));
-      break;
-    case "explainer":
-      text = [title, c.overview, ...field(c.sections, "heading")];
-      break;
-    case "page":
-      text = [title, c.summary];
-      body = typeof c.html === "string" ? extractPageTextBlocks(c.html) : [];
-      concepts = [record2(c.concept).name];
-      break;
-    default:
-      return null;
-  }
-  const head = strings(text);
-  const bodyText = strings(body);
-  return {
-    text: [...head, ...bodyText],
-    paths: strings(paths),
-    concepts: strings(concepts),
-    // A debrief reports what already happened; it is not a fresh proposal.
-    // Recalled rejections still surface as advice, but cannot prevent the
-    // historical record from naming the rejected path.
-    advisory: type === "debrief" || type === "changeset" && c.reviewIntent === "external",
-    // #680 — page BODY text is free prose, not a named proposal: the matcher's
-    // #621 raw-text rule applies from the first body block on.
-    ...type === "page" ? { rawEditTextFrom: head.length } : {}
-  };
-}
-function preflightArtifact(ctx, toolName, type, title, content, opts = {}) {
-  const proposal = artifactProposal(type, title, content);
-  return proposal ? ctx.helpers.preflightRejectedApproaches(toolName, proposal.text, proposal.paths, proposal.concepts, {
-    ...opts,
-    advisory: proposal.advisory,
-    ...proposal.rawEditTextFrom !== void 0 ? { rawEditTextFrom: proposal.rawEditTextFrom } : {}
-  }) : null;
 }
 
 // src/http/skeleton-approval-guard.ts
@@ -40515,3945 +44468,6 @@ function applyTopLevelGuards(app, opts) {
     return next();
   });
 }
-
-// src/standalone-session-id.ts
-var REVIEW_SESSION = /^review_[0-9a-f]{8}_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var prefixFor = (projectRoot2) => `review_${projectHashOf(projectRoot2)}_`;
-function isStandaloneSessionId(id) {
-  return REVIEW_SESSION.test(id);
-}
-function isStandaloneSessionForProject(id, projectRoot2) {
-  return isStandaloneSessionId(id) && id.startsWith(prefixFor(projectRoot2));
-}
-
-// src/daemon/standalone-closeout.ts
-import fs26 from "node:fs";
-import path31 from "node:path";
-
-// src/daemon/standalone-options.ts
-import path26 from "node:path";
-
-// src/mcp/tool-helpers.ts
-import { createHash as createHash6 } from "node:crypto";
-import { debuglog } from "node:util";
-
-// src/mcp/tools/feedback-ownership.ts
-var LIVE_POLL_GRACE_MS = 60 * 1e3;
-
-// src/mcp/advisory-recall.ts
-function tokenSetKey(s) {
-  const toks = meaningfulTokens(s);
-  return toks.length ? [...toks].sort().join(" ") : "";
-}
-var globalStoreAdvisoryRecall = {
-  conceptsFor(proposal) {
-    const hits = [];
-    try {
-      for (const entry of getGlobalStore().query({ stance: "avoid", limit: 200 })) {
-        const concept = entry.concept?.trim();
-        if (!concept) continue;
-        const k = tokenSetKey(concept);
-        if (k && proposal.localConceptKeys.has(k)) continue;
-        const nonManual = [...entry.instances].reverse().find((i) => i.project && i.project !== "manual");
-        hits.push({
-          concept,
-          project: nonManual?.project,
-          reason: nonManual?.reason
-        });
-      }
-    } catch {
-    }
-    return hits;
-  }
-};
-function getAdvisoryRecall() {
-  return globalStoreAdvisoryRecall;
-}
-
-// src/mcp/tool-helpers.ts
-var feedbackDebug = debuglog("deeppairing");
-var ADVISORY_EXEMPT_TOOLS = /* @__PURE__ */ new Set([
-  "present_explainer",
-  "present_debrief"
-]);
-function recordPreflightBlockEvent(store, broadcast, event, source) {
-  broadcast(event);
-  void store.recordPreflightBlock?.(event);
-  void store.recordMetric?.({ kind: "preflight_block", source });
-}
-async function preflightRejectedApproaches(store, broadcast, toolName, proposalStrings, proposalPaths = [], proposalConcepts = [], opts = {}) {
-  const fullMemory = await store.getSessionMemory();
-  const exclude = opts.excludeStances ?? [];
-  const memory = exclude.length === 0 ? fullMemory : {
-    ...fullMemory,
-    rejectedApproaches: fullMemory.rejectedApproaches.filter((r) => !exclude.some((ref) => sameStance(r, ref)))
-  };
-  const teamPrefs = await store.getTeamPreferences?.() ?? [];
-  const localKeys = /* @__PURE__ */ new Set();
-  for (const r of memory.rejectedApproaches) {
-    const k = tokenSetKey(coerceStanceConcept(r.concept).concept ?? r.description);
-    if (k) localKeys.add(k);
-  }
-  for (const a of memory.approvedPatterns) {
-    const k = tokenSetKey(a);
-    if (k) localKeys.add(k);
-  }
-  const globalAdvisoryConcepts = ADVISORY_EXEMPT_TOOLS.has(toolName) ? [] : getAdvisoryRecall().conceptsFor({ localConceptKeys: localKeys });
-  const guarded = runPreflightGuarded({
-    toolName,
-    proposalStrings,
-    proposalPaths,
-    proposalConcepts,
-    rejectedApproaches: memory.rejectedApproaches,
-    teamPreferences: teamPrefs,
-    globalAdvisoryConcepts,
-    ...opts.rawEditTextFrom !== void 0 ? { rawEditTextFrom: opts.rawEditTextFrom } : {},
-    ...opts.standalone ? { standalone: true } : {}
-  });
-  const result2 = guarded.result;
-  if (guarded.coerced.length > 0 || guarded.skipped.length > 0) {
-    const bad = (/* @__PURE__ */ new Set([...guarded.coerced, ...guarded.skipped])).size;
-    try {
-      process.stderr.write(`[deepPairing] preferences.json: ${bad} rejected-approach entr${bad === 1 ? "y has" : "ies have"} an unreadable concept; matched on what remained${guarded.skipped.length > 0 ? ` (${guarded.skipped.length} skipped)` : ""}. Check .deeppairing/preferences.json.
-`);
-    } catch {
-    }
-  }
-  if (!result2.blocked) {
-    for (const nm of opts.excludeStances?.length ? [] : result2.trace.nearMisses) {
-      if (nm.source === "session" || nm.source === "team") {
-        void store.recordMetric?.({ kind: "preflight_near_miss", source: nm.source });
-      }
-    }
-    return { ok: true, trace: result2.trace };
-  }
-  if (opts.advisory) {
-    return { ok: true, trace: result2.trace, advisory: result2.block.message };
-  }
-  const blockEvent = result2.block.broadcastEvent;
-  if (!opts.deferRecord) {
-    broadcast(blockEvent);
-    void store.recordPreflightBlock?.(blockEvent);
-    void store.recordMetric?.({ kind: "preflight_block", source: result2.block.source });
-  }
-  const blockSummary = formatPreflightTraceSummary(result2.trace);
-  return {
-    ok: false,
-    trace: result2.trace,
-    event: blockEvent,
-    source: result2.block.source,
-    response: {
-      content: [{ type: "text", text: result2.block.message + blockSummary }],
-      isError: true,
-      // IV10 — REJECTED_APPROACH_BLOCKED is the headline machine code
-      // the agent (and any downstream tooling) should branch on. The
-      // same string is in result.block.message text — _meta lifts it
-      // so strict clients can read it without prose-parsing. Not
-      // retryable: re-issuing the same call hits the same gate; the
-      // agent has to revise the approach.
-      _meta: { code: "REJECTED_APPROACH_BLOCKED", retryable: false }
-    }
-  };
-}
-async function persistPreflightTrace(store, broadcast, artifact, toolName, partial2) {
-  if (!store.recordPreflightTrace) return;
-  const trace = buildPreflightTrace(artifact.id, toolName, partial2);
-  await store.recordPreflightTrace(artifact.id, trace);
-  broadcast({ type: "preflight_trace_recorded", artifactId: artifact.id, trace });
-}
-function buildPreflightTrace(artifactId, toolName, partial2) {
-  return {
-    version: 1,
-    at: (/* @__PURE__ */ new Date()).toISOString(),
-    artifactId,
-    toolName,
-    decision: partial2.decision,
-    consideredCount: partial2.consideredCount,
-    consideredConcepts: partial2.consideredConcepts,
-    nearMisses: partial2.nearMisses,
-    block: partial2.block
-  };
-}
-function notifyResourcesListChanged(server) {
-  try {
-    server?.notification?.({ method: "notifications/resources/list_changed" });
-  } catch {
-  }
-}
-var MAX_NUDGES_SPELLED_OUT = 2;
-function formatPreflightTraceSummary(trace) {
-  if (!trace) return "";
-  const nm = trace.nearMisses ?? [];
-  if (trace.consideredCount === 0 && nm.length === 0) return "";
-  const clauses = [];
-  if (trace.consideredCount > 0) {
-    clauses.push(
-      `considered ${trace.consideredCount} past stance${trace.consideredCount === 1 ? "" : "s"}`
-    );
-  }
-  if (nm.length) {
-    clauses.push(
-      `near-miss${nm.length === 1 ? "" : "es"}: ${nm.map((n) => `"${n.concept}"`).join(", ")}`
-    );
-  }
-  let out = ` Preflight: ${clauses.join("; ")}.`;
-  const globals = nm.filter((n) => n.source === "global");
-  const shown = globals.slice(0, MAX_NUDGES_SPELLED_OUT);
-  const nudges = shown.map((n) => {
-    const where = n.project ? `in "${n.project}"` : "in another project";
-    const because = n.reason ? ` (your reason: "${n.reason}")` : "";
-    return `You avoided "${n.concept}" ${where}${because} \u2014 still want it here?`;
-  });
-  if (nudges.length) {
-    const noLocalStance = trace.block === void 0 && trace.consideredCount === 0;
-    const qualifier = noLocalStance ? "not a block, and you have no local stance on this here" : "not a block";
-    const more = globals.length > shown.length ? ` (and ${globals.length - shown.length} more)` : "";
-    out += ` Cross-project advisory (${qualifier}): ${nudges.join(" ")}${more}`;
-  }
-  return out;
-}
-var MAX_STYLE_LINES = 4;
-function topDistinctStyleLines(located, limit) {
-  const seen = /* @__PURE__ */ new Set();
-  const distinct = [];
-  for (const item of located) {
-    if (seen.has(item.v.ruleId)) continue;
-    seen.add(item.v.ruleId);
-    distinct.push(item);
-  }
-  return { shown: distinct.slice(0, limit), rest: Math.max(0, distinct.length - limit) };
-}
-function formatStyleWarnings(type, content) {
-  let result2;
-  try {
-    result2 = lintArtifactContent(type, content);
-  } catch {
-    return "";
-  }
-  if (result2.violations.length === 0) return "";
-  const located = result2.fields.flatMap((f) => f.violations.map((v2) => ({ path: f.path, v: v2 })));
-  located.sort((a, b) => bySeverity(a.v, b.v));
-  const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
-  const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`);
-  return styleBlock(result2.score, lines, rest);
-}
-function formatProseStyleWarnings(label, text, mode = "strict") {
-  let result2;
-  try {
-    result2 = lintProse(text, { mode });
-  } catch {
-    return "";
-  }
-  if (result2.violations.length === 0) return "";
-  const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
-  const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
-  const rest = located.length - shown.length;
-  return styleBlock(result2.score, shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`), rest);
-}
-function styleBlock(score, lines, rest) {
-  const tail = rest > 0 ? ` (+${rest} more)` : "";
-  return `
-
-STYLE (clarity ${score}/100) \u2014 house prose, warn only. Nothing was changed.${tail}
-` + lines.join("\n");
-}
-function hashPresentArgs(args) {
-  return createHash6("sha256").update(stableStringify(args)).digest("hex");
-}
-function buildDedupResponse(dup, port, extraStructured) {
-  const at = Number.isFinite(port) && port > 0 ? ` at localhost:${port}` : "";
-  return {
-    content: [
-      {
-        type: "text",
-        text: `Already presented \u2014 returning the existing ${dup.type} artifact (${dup.artifactId}). An identical ${dup.type} was presented moments ago and is still awaiting review${at}; no duplicate was created. Call check_feedback for the human's response, or revise_artifact / withdraw_artifact on ${dup.artifactId} if it needs changing.`
-      }
-    ],
-    structuredContent: { artifactId: dup.artifactId, deduplicated: true, ...extraStructured ?? {} }
-  };
-}
-async function linkServedRequest(store, args, artifactId) {
-  const servedRequestId = args?.servedRequestId;
-  if (typeof servedRequestId !== "string" || servedRequestId.length === 0) return "";
-  try {
-    const linked = await store.markRequestServed?.(servedRequestId, artifactId) ?? false;
-    return linked ? ` Linked to request ${servedRequestId}.` : ` (request ${servedRequestId} not found \u2014 not linked.)`;
-  } catch {
-    return "";
-  }
-}
-var LIVE_STATUSES = /* @__PURE__ */ new Set(["draft", "approved", "revised"]);
-function normalizeTitle(t) {
-  return t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean).join(" ");
-}
-function titlesSimilar(a, b) {
-  const na = normalizeTitle(a);
-  const nb = normalizeTitle(b);
-  if (!na || !nb) return false;
-  if (na === nb || na.includes(nb) || nb.includes(na)) return true;
-  const ta = new Set(na.split(" "));
-  const tb = new Set(nb.split(" "));
-  const inter = [...ta].filter((w) => tb.has(w)).length;
-  const union2 = (/* @__PURE__ */ new Set([...ta, ...tb])).size;
-  return union2 > 0 && inter / union2 >= 0.5;
-}
-async function revisionNudge(store, type, title, excludeId) {
-  const all = await store.getArtifacts();
-  const prior = all.filter(
-    (a) => a.type === type && a.id !== excludeId && LIVE_STATUSES.has(a.status) && titlesSimilar(a.title ?? "", title)
-  ).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-  const match2 = prior.at(-1);
-  if (!match2) return "";
-  return `
-
-\u21BB This looks like a revision of a live ${type} you already presented (${match2.id}${match2.title ? ` "${match2.title}"` : ""}). Next time, call \`revise_artifact\` mode='supersede' artifactId='${match2.id}' with the new content \u2014 it links the versions and gives your pair a clean before/after diff, instead of a separate ${type} that orphans the thread. (This one was still created.)`;
-}
-
-// src/companion-url.ts
-function buildCompanionUrl(port, sessionId) {
-  const url2 = new URL(`http://localhost:${port}/`);
-  if (sessionId) url2.searchParams.set("session", sessionId);
-  return url2.href;
-}
-function buildArtifactUrl(companionUrl, artifactId) {
-  const url2 = new URL(companionUrl);
-  url2.searchParams.set("artifact", artifactId);
-  return url2.href;
-}
-function withPresentUrls(result2, port, sessionId, artifactId) {
-  if (result2.isError || !Number.isFinite(port) || port <= 0 || !artifactId) {
-    return result2;
-  }
-  const companionUrl = buildCompanionUrl(port, sessionId);
-  const artifactUrl = buildArtifactUrl(companionUrl, artifactId);
-  return {
-    ...result2,
-    structuredContent: {
-      ...result2.structuredContent ?? {},
-      artifactId,
-      companionUrl,
-      artifactUrl
-    }
-  };
-}
-
-// src/mcp/spec-ids.ts
-var MAX_LISTED_PROBLEMS = 20;
-function show2(id) {
-  return JSON.stringify(id.length > 40 ? `${id.slice(0, 40)}\u2026` : id);
-}
-function checkIds(ids, label, field2, numericIsAmbiguous, problems) {
-  const firstAt = /* @__PURE__ */ new Map();
-  ids.forEach((id, i) => {
-    if (id === void 0) return;
-    const at = `${field2}[${i}].id`;
-    if (id.trim().length === 0) {
-      problems.push(`${at} is blank \u2014 give the ${label} a short, unique id`);
-      return;
-    }
-    if (id.length > MAX_SPEC_ID_LENGTH) {
-      problems.push(`${at} ${show2(id)} is ${id.length} chars \u2014 rename it to ${MAX_SPEC_ID_LENGTH} or fewer chars; comment threads on that row from earlier versions won't carry over`);
-    }
-    if (numericIsAmbiguous && /^\d+$/.test(id)) {
-      problems.push(`${at} ${show2(id)} is purely numeric, which collides with the position-based anchor \u2014 rename numeric edge-path id ${show2(id)} (e.g. to "ep-${id.slice(0, MAX_SPEC_ID_LENGTH - 3)}"); comment threads on that row from earlier versions won't carry over`);
-    }
-    const prev = firstAt.get(id);
-    if (prev !== void 0) {
-      problems.push(`${at} ${show2(id)} duplicates ${field2}[${prev}].id \u2014 rename one of them (every ${label} needs its own id); comment threads on the renamed row from earlier versions won't carry over`);
-    } else {
-      firstAt.set(id, i);
-    }
-  });
-}
-function specIdProblems(content) {
-  const problems = [];
-  checkIds(content.requirements.map((r) => r.id), "requirement", "requirements", false, problems);
-  if (content.edgePaths) {
-    checkIds(content.edgePaths.map((e) => e.id), "edge path", "edgePaths", true, problems);
-  }
-  const declared = new Set(content.requirements.map((r) => r.id));
-  (content.tasks ?? []).forEach((t, i) => {
-    (t.linkedRequirementIds ?? []).forEach((ref, j) => {
-      if (!declared.has(ref)) {
-        problems.push(`tasks[${i}].linkedRequirementIds[${j}] ${show2(ref)} names no requirement in this spec \u2014 link an existing requirements[].id or drop it`);
-      }
-    });
-  });
-  return problems;
-}
-function specIdError(content) {
-  const problems = specIdProblems(content);
-  if (problems.length === 0) return null;
-  const listed = problems.slice(0, MAX_LISTED_PROBLEMS);
-  const more = problems.length > listed.length ? `
-- \u2026and ${problems.length - listed.length} more` : "";
-  return {
-    content: [{
-      type: "text",
-      text: `INPUT_VALIDATION_FAILED: spec ids refused \u2014 comment threads anchor to these ids, so each must be unique, non-blank, at most ${MAX_SPEC_ID_LENGTH} chars, and (for edge paths) not purely numeric; task links must name a requirement in this spec:
-${listed.map((p) => `- ${p}`).join("\n")}${more}
-Fix the ids and send the spec again (present_spec, or revise_artifact for a revision). Keep an id that is still valid unchanged so its threads carry over; ids listed above must be renamed, and threads on a renamed id stay on the earlier version (nothing is migrated). The artifact was NOT created.`
-    }],
-    isError: true,
-    _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
-  };
-}
-
-// src/mcp/validate-tool-input.ts
-function isArrayLevelIssue(i) {
-  if ((i.code === "too_small" || i.code === "too_big") && i.origin === "array") return true;
-  if (i.code === "invalid_type" && i.expected === "array") return true;
-  return false;
-}
-function isTopLevelScalarIssue(i) {
-  if (i.path.length !== 1) return false;
-  if (isArrayLevelIssue(i)) return false;
-  if (i.code === "invalid_type" && (i.expected === "array" || i.expected === "object")) return false;
-  return true;
-}
-function scalarTypeTag(i) {
-  if (i.code === "invalid_type" && i.expected) return i.expected;
-  if (i.code === "invalid_value") return "enum";
-  if ((i.code === "too_small" || i.code === "too_big") && i.origin) return i.origin;
-  return "value";
-}
-function isScalarBoundIssue(i) {
-  return i.code === "too_big" || i.code === "too_small";
-}
-function receivedSize(input, path40) {
-  let cur = input;
-  for (const seg of path40) {
-    if (cur == null || typeof cur !== "object") return void 0;
-    cur = cur[seg];
-  }
-  if (typeof cur === "string" || Array.isArray(cur)) return cur.length;
-  if (typeof cur === "number") return cur;
-  return void 0;
-}
-function scalarIssueClause(i, input) {
-  const field2 = `\`${i.path.join(".") || "(root)"}\``;
-  if (isScalarBoundIssue(i)) {
-    const isString = i.origin === "string";
-    const isArray = i.origin === "array";
-    const unit = isString ? " chars" : isArray ? " items" : "";
-    const size = receivedSize(input, i.path);
-    const got = size !== void 0 ? `, got ${size}` : "";
-    if (i.code === "too_big") {
-      return `${field2}: too long (max ${i.maximum}${unit}${got})`;
-    }
-    return `${field2}: too short (min ${i.minimum}${unit}${got})`;
-  }
-  return `${field2} (${scalarTypeTag(i)})`;
-}
-function collapsePath(path40) {
-  return path40.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
-}
-function formatValidationError(toolName, err, example, input) {
-  const raw2 = err.issues;
-  if (raw2.length > 0 && raw2.every(isTopLevelScalarIssue)) {
-    const clauses = raw2.map((i) => scalarIssueClause(i, input)).join(", ");
-    const hasBound = raw2.some(isScalarBoundIssue);
-    const text2 = hasBound ? `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw2.length === 1 ? "a field is invalid" : "fields are invalid"}: ${clauses}. Fix ${raw2.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.` : `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw2.length === 1 ? "a required field is" : "required fields are"} missing or the wrong type: ${clauses}. Add/fix ${raw2.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.`;
-    return {
-      content: [{ type: "text", text: text2 }],
-      isError: true,
-      _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
-    };
-  }
-  const cardinality = raw2.filter(isArrayLevelIssue);
-  const rest = raw2.filter((i) => !isArrayLevelIssue(i));
-  const ordered = [...cardinality, ...rest];
-  const groups = /* @__PURE__ */ new Map();
-  for (const i of ordered) {
-    const key2 = `${collapsePath(i.path)}||${i.message}`;
-    const g = groups.get(key2);
-    if (g) g.count++;
-    else groups.set(key2, { first: i, count: 1 });
-  }
-  const groupArr = [...groups.values()];
-  const issues = groupArr.slice(0, 5).map((g) => {
-    const path40 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
-    const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path40}: ${g.first.message}${suffix}`;
-  });
-  const more = groupArr.length > 5 ? `
-  \u2022 \u2026and ${groupArr.length - 5} more` : "";
-  const text = `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 your input doesn't match the schema:
-` + issues.join("\n") + more + `
-
-Expected shape (EXAMPLE \u2014 replace EVERY value with your real content):
-${example}
-
-Fix the input and call ${toolName} again. The artifact was NOT created.`;
-  return {
-    content: [{ type: "text", text }],
-    isError: true,
-    // IV10 — machine-readable code for future MCP clients. Same string
-    // INPUT_VALIDATION_FAILED that's in the text body, but lifted into
-    // _meta so clients can branch without parsing prose.
-    _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
-  };
-}
-var EXAMPLE_FINDINGS = `{
-  "title": "Auth audit",
-  "summary": "Two issues in auth.ts",
-  "findings": [
-    {
-      "category": "security",
-      "title": "Weak password hash",
-      "detail": "bcrypt rounds=4 is too low",
-      "evidence": [
-        { "filePath": "auth.ts", "lineStart": 23, "lineEnd": 23,
-          "snippet": "const hash = bcrypt.hash(pw, 4);",
-          "explanation": "Code path uses the weak cost factor." },
-        { "locator": { "kind": "quote", "value": "passwords are hashed with 4 rounds" },
-          "snippet": "passwords are hashed with 4 rounds",
-          "explanation": "The security policy doc mandates the weak factor \u2014 anchor a doc/message passage with locator (kind: quote | heading | charRange | url) and NO file:line when it isn't code." }
-      ],
-      "significance": "high",
-      "recommendation": "raise to 12+",
-      "concept": { "name": "password-hash work factor tuning",
-        "oneLineExplanation": "the cost should make brute-force impractical at today's hardware" }
-    }
-  ]
-}`;
-var EXAMPLE_OPTIONS = `{
-  "context": "Which cache layer?",
-  "options": [
-    { "id": "a", "title": "Redis", "description": "...", "pros": ["fast"],
-      "cons": ["another service"], "effort": "medium", "risk": "low",
-      "recommendation": true,
-      "concept": { "name": "external cache service",
-        "oneLineExplanation": "in-process is faster but loses on multi-instance" } },
-    { "id": "b", "title": "In-memory LRU", "description": "...", "pros": ["simple"],
-      "cons": ["per-instance"], "effort": "low", "risk": "medium",
-      "recommendation": false,
-      "concept": { "name": "in-process LRU",
-        "oneLineExplanation": "no network hop; each instance keeps its own copy" } }
-  ]
-}`;
-var EXAMPLE_SPEC = `{
-  "title": "Rate limit auth endpoints",
-  "objective": "Block credential stuffing",
-  "requirements": [
-    {
-      "id": "REQ-1",
-      "statement": "Limit /login to 5 attempts/min per IP",
-      "rationale": "Slows brute-force without harming real users",
-      "acceptanceCriteria": ["6th attempt within 60s returns 429"]
-    }
-  ]
-}`;
-var EXAMPLE_PLAN = `{
-  "title": "Add rate limiting",
-  "estimatedChanges": 3,
-  "steps": [
-    { "description": "Install limiter middleware", "reasoning": "...", "files": ["packages/api/middleware/limit.ts"] }
-  ]
-}`;
-var EXAMPLE_CODE_CHANGE = `{
-  "filePath": "packages/api/auth.ts",
-  "changeType": "modify",
-  "before": "bcrypt.hash(pw, 4)",
-  "after":  "bcrypt.hash(pw, 12)",
-  "reasoning": "Raise cost factor; rounds=4 is brute-forceable in <1 day",
-  "concept": { "name": "password-hash work factor tuning",
-    "oneLineExplanation": "the cost should make brute-force impractical at today's hardware" }
-}`;
-var EXAMPLE_REASONING = `{
-  "action": "extract DI for the cache",
-  "reasoning": "tests need to swap Redis for an in-memory fake",
-  "concept": { "name": "dependency inversion",
-    "oneLineExplanation": "depend on an interface, not a concrete impl" }
-}`;
-var EXAMPLE_CHANGESET = `{
-  "title": "Move session-TTL refresh into middleware",
-  "summary": "Centralize the sliding-window refresh so every route inherits it",
-  "risks": ["touches auth"],
-  "files": [
-    {
-      "path": "auth/middleware.ts",
-      "changeType": "modified",
-      "stats": { "additions": 4, "deletions": 2 },
-      "hunks": [
-        {
-          "header": "@@ -24,4 +24,6 @@",
-          "lines": [
-            { "kind": "ctx", "content": "  const sid = readSessionCookie(req);", "oldLine": 25, "newLine": 25 },
-            { "kind": "del", "content": "  const session = await store.get(sid);", "oldLine": 26 },
-            { "kind": "add", "content": "  const session = await store.getAndTouch(sid);", "newLine": 26 }
-          ]
-        }
-      ]
-    },
-    { "path": "auth/session.ts", "changeType": "modified",
-      "hunks": [ { "lines": [ { "kind": "add", "content": "  expiresAt: number;", "newLine": 12 } ] } ] }
-  ]
-}`;
-var EXAMPLE_DEBRIEF = `{
-  "title": "Debrief \u2014 rate limiting on the auth endpoints",
-  "summary": "We added IP-based rate limiting to /login and /reset so credential-stuffing is throttled without hurting real users. Here is the walk of what changed, the calls I made alone, and what I'd like your eyes on.",
-  "sections": [
-    {
-      "title": "Added a sliding-window limiter middleware",
-      "body": "Requests to the auth routes now pass through a limiter keyed on client IP.",
-      "concepts": [
-        { "name": "sliding-window rate limiting",
-          "oneLineExplanation": "counts requests in a moving time window instead of fixed buckets, so bursts at a boundary can't slip through" }
-      ],
-      "evidence": [
-        { "filePath": "api/middleware/limit.ts", "lineStart": 12, "lineEnd": 14,
-          "snippet": "if (window.count(ip) > MAX) return res.status(429).end();",
-          "explanation": "The choke point every auth route inherits." }
-      ],
-      "changesetRef": "art_xxxxxxxxxx"
-    }
-  ],
-  "decisionsMade": [
-    { "what": "Return 429 with a Retry-After rather than a silent drop.",
-      "why": "A silent drop makes the limit undebuggable for legitimate clients.",
-      "alternative": "Fail open on limiter errors \u2014 rejected as too permissive for auth." }
-  ],
-  "needsYourEyes": [
-    { "what": "The MAX threshold", "why": "Too low locks out real users; worth your call.",
-      "artifactRef": "art_xxxxxxxxxx" }
-  ],
-  "deferred": [
-    { "what": "Distributed limiter state", "why": "In-memory is fine single-instance; revisit when we scale out." }
-  ],
-  "openQuestions": ["Should the limit apply per-account as well as per-IP?"]
-}`;
-var EXAMPLE_EXPLAINER = `{
-  "title": "How session authentication works here",
-  "overview": "You're about to walk the request path for an authenticated route: how the cookie is read, where the session is looked up and its TTL refreshed, and what happens when it has expired. Read top to bottom \u2014 each step points at the exact code.",
-  "sections": [
-    {
-      "heading": "1. The cookie is read at the middleware edge",
-      "body": "Every authenticated route flows through requireSession, which first pulls the session id out of the signed cookie \u2014 no id, straight to 401.",
-      "evidence": [
-        { "filePath": "auth/middleware.ts", "lineStart": 22, "lineEnd": 24,
-          "snippet": "const sid = readSessionCookie(req);\\nif (!sid) return res.status(401).end();",
-          "explanation": "The gate before any lookup." }
-      ]
-    },
-    {
-      "heading": "2. The session is looked up and its TTL refreshed in one step",
-      "body": "store.getAndTouch(sid) fetches the session AND slides its expiry forward, so no route has to remember to refresh."
-    }
-  ],
-  "relatedArtifactIds": ["art_xxxxxxxxxx"],
-  "suggestedQuestions": ["Where does the session get created in the first place?"]
-}`;
-var prop = (v2, key2) => v2 && typeof v2 === "object" ? v2[key2] : void 0;
-var normEcho = (v2) => typeof v2 === "string" ? v2.trim().toLowerCase() : "";
-var pluckSet = (v2, listKey, field2) => {
-  const list2 = prop(v2, listKey);
-  const items = Array.isArray(list2) ? list2 : [];
-  return items.map((x) => normEcho(prop(x, field2))).filter((s) => s.length > 0).sort();
-};
-var echoSetEq = (a, b) => a.length > 0 && a.length === b.length && a.every((v2, i) => v2 === b[i]);
-var EX_OPTIONS = JSON.parse(EXAMPLE_OPTIONS);
-var EX_FINDINGS = JSON.parse(EXAMPLE_FINDINGS);
-var EX_SPEC = JSON.parse(EXAMPLE_SPEC);
-var EX_PLAN = JSON.parse(EXAMPLE_PLAN);
-var EX_CODE_CHANGE = JSON.parse(EXAMPLE_CODE_CHANGE);
-var EX_REASONING = JSON.parse(EXAMPLE_REASONING);
-var EX_CHANGESET = JSON.parse(EXAMPLE_CHANGESET);
-var EX_DEBRIEF = JSON.parse(EXAMPLE_DEBRIEF);
-var EX_EXPLAINER = JSON.parse(EXAMPLE_EXPLAINER);
-var findingTitles = (o) => pluckSet(o, "findings", "title");
-var reqStatements = (o) => pluckSet(o, "requirements", "statement");
-var stepDescriptions = (o) => pluckSet(o, "steps", "description");
-var ECHO_MATCHERS = {
-  present_options: (d) => normEcho(prop(d, "context")) === normEcho(prop(EX_OPTIONS, "context")),
-  present_findings: (d) => normEcho(prop(d, "summary")) === normEcho(prop(EX_FINDINGS, "summary")) && echoSetEq(findingTitles(d), findingTitles(EX_FINDINGS)),
-  present_spec: (d) => normEcho(prop(d, "title")) === normEcho(prop(EX_SPEC, "title")) && echoSetEq(reqStatements(d), reqStatements(EX_SPEC)),
-  present_plan: (d) => normEcho(prop(d, "title")) === normEcho(prop(EX_PLAN, "title")) && echoSetEq(stepDescriptions(d), stepDescriptions(EX_PLAN)),
-  present_code_change: (d) => normEcho(prop(d, "filePath")) === normEcho(prop(EX_CODE_CHANGE, "filePath")) && normEcho(prop(d, "before")) === normEcho(prop(EX_CODE_CHANGE, "before")) && normEcho(prop(d, "after")) === normEcho(prop(EX_CODE_CHANGE, "after")),
-  log_reasoning: (d) => normEcho(prop(d, "action")) === normEcho(prop(EX_REASONING, "action")) || normEcho(prop(d, "reasoning")) === normEcho(prop(EX_REASONING, "reasoning")),
-  present_changeset: (d) => normEcho(prop(d, "title")) === normEcho(prop(EX_CHANGESET, "title")),
-  present_debrief: (d) => normEcho(prop(d, "summary")) === normEcho(prop(EX_DEBRIEF, "summary")),
-  present_explainer: (d) => normEcho(prop(d, "overview")) === normEcho(prop(EX_EXPLAINER, "overview"))
-};
-function formatExampleEchoError(toolName) {
-  const code = TOOL_ERROR_CODES.EXAMPLE_ECHO_REJECTED;
-  const text = `${code}: ${toolName} refused \u2014 this is the EXAMPLE payload from the validation-error message, not your real content. That sample only shows the SHAPE. Replace every value with your actual content (your real decision/context, findings, plan, or change) and call ${toolName} again. The artifact was NOT created.`;
-  return {
-    content: [{ type: "text", text }],
-    isError: true,
-    _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
-  };
-}
-function checkExampleEcho(toolName, data) {
-  const matcher = ECHO_MATCHERS[toolName];
-  if (matcher && matcher(data)) return formatExampleEchoError(toolName);
-  return null;
-}
-function admit(toolName, data) {
-  const echo = checkExampleEcho(toolName, data);
-  if (echo) return { ok: false, error: echo };
-  return { ok: true, data };
-}
-var TRUNCATION_PLAUSIBLE_CHARS = 400;
-function formatTruncationError(toolName, missingArray, presentField, presentLength) {
-  const code = TOOL_ERROR_CODES.TOOL_CALL_TRUNCATED;
-  const head = `${code}: ${toolName} refused \u2014 \`${missingArray}\` is missing while \`${presentField}\` is present. `;
-  const diagnosis = presentLength >= TRUNCATION_PLAUSIBLE_CHARS ? `Your tool call appears to have been TRUNCATED in transit: \`${presentField}\` is ${presentLength} characters, so the arguments were most likely cut off mid-message before \`${missingArray}\` was written. Retry with a shorter \`${presentField}\` (move detail into the ${missingArray} themselves) or split the call. ` : `\`${presentField}\` is only ${presentLength} characters, so a mid-message cutoff is unlikely \u2014 you probably just left the required \`${missingArray}\` array out. Resend the same call WITH \`${missingArray}\` populated. If it fails the same way again, the call really is being truncated in transit: shorten \`${presentField}\` or split the call. `;
-  const text = head + diagnosis + `Do NOT resubmit any example payload as your content. The artifact was NOT created.`;
-  return {
-    content: [{ type: "text", text }],
-    isError: true,
-    _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
-  };
-}
-function detectTruncatedCall(toolName, args, presentField, missingArray) {
-  const present2 = prop(args, presentField);
-  const missing = prop(args, missingArray);
-  if (typeof present2 === "string" && present2.length > 0 && missing === void 0) {
-    return formatTruncationError(toolName, missingArray, presentField, present2.length);
-  }
-  return null;
-}
-var TO_CODE_FILE_KIND = {
-  added: "create",
-  modified: "modify",
-  deleted: "delete"
-};
-var TO_CHANGESET_FILE_KIND = {
-  create: "added",
-  modify: "modified",
-  delete: "deleted"
-};
-function aliasFileKind(v2, map2) {
-  return typeof v2 === "string" && map2[v2] ? map2[v2] : v2;
-}
-function aliasFileArray(files, map2) {
-  if (!Array.isArray(files)) return files;
-  return files.map(
-    (f) => f && typeof f === "object" && "changeType" in f ? { ...f, changeType: aliasFileKind(f.changeType, map2) } : f
-  );
-}
-function aliasPlanVisuals(visuals) {
-  if (!Array.isArray(visuals)) return visuals;
-  return visuals.map((v2) => {
-    if (!v2 || typeof v2 !== "object" || !Array.isArray(v2.files)) return v2;
-    const files = v2.files.map(
-      (f) => f && typeof f === "object" && "change" in f ? { ...f, change: aliasFileKind(f.change, TO_CODE_FILE_KIND) } : f
-    );
-    return { ...v2, files };
-  });
-}
-function aliasField(o, from, to) {
-  if (!o || typeof o !== "object" || Array.isArray(o)) return o;
-  const rec = o;
-  const toVal = rec[to];
-  const toEmpty = toVal === void 0 || toVal === null || typeof toVal === "string" && toVal.length === 0;
-  const fromVal = rec[from];
-  if (toEmpty && typeof fromVal === "string" && fromVal.length > 0) {
-    return { ...rec, [to]: fromVal };
-  }
-  return o;
-}
-function aliasSectionField(sections, from, to) {
-  if (!Array.isArray(sections)) return sections;
-  return sections.map((s) => aliasField(s, from, to));
-}
-function validatePresentFindingsInput(args) {
-  const result2 = ResearchContentSchema.safeParse({
-    summary: args?.summary,
-    // `findings` carries per-finding `concept` (R4 P-A) — passed whole, so the
-    // schema validates + preserves it; a malformed concept errors loudly here.
-    findings: args?.findings,
-    openQuestions: args?.openQuestions,
-    // R4 P-B — visuals must reach the schema to survive to disk. aliasPlanVisuals
-    // normalizes a file_map visual's cross-family change kind (added→create).
-    visuals: aliasPlanVisuals(args?.visuals)
-  });
-  if (result2.success) return admit("present_findings", result2.data);
-  const truncated = detectTruncatedCall("present_findings", args, "summary", "findings");
-  if (truncated) return { ok: false, error: truncated };
-  return { ok: false, error: formatValidationError("present_findings", result2.error, EXAMPLE_FINDINGS, args) };
-}
-var PresentOptionsInputSchema = external_exports.object({
-  context: external_exports.string().min(1),
-  // M1.1 — optional short question naming the fork. Trimmed + capped so it
-  // stays a header, not a paragraph (the full background lives in `context`).
-  title: external_exports.string().trim().min(1).max(80).optional().describe("A short question naming the fork, e.g. 'Which storage format for tags?' \u2014 the full background stays in context. Becomes the card header + the decision/session title."),
-  options: external_exports.array(DecisionOptionBaseSchema.extend({
-    id: external_exports.string().min(1).describe("Stable id \u2014 discussion threads anchor to it; KEEP IT ACROSS REVISIONS so a comment thread on an option survives a tune"),
-    title: external_exports.string().min(1),
-    visuals: external_exports.array(PlanVisualSchema.extend({ id: external_exports.string().optional() })).optional()
-  })).min(2).max(4),
-  stakes: external_exports.enum(["low", "medium", "high"]).optional()
-});
-function validatePresentOptionsInput(args) {
-  const aliased = aliasField(args, "question", "context");
-  const result2 = PresentOptionsInputSchema.safeParse(aliased);
-  if (result2.success) return admit("present_options", result2.data);
-  const truncated = detectTruncatedCall("present_options", aliased, "context", "options");
-  if (truncated) return { ok: false, error: truncated };
-  return { ok: false, error: formatValidationError("present_options", result2.error, EXAMPLE_OPTIONS, args) };
-}
-function validatePresentSpecInput(args) {
-  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
-  if (!titleParse.success) {
-    return { ok: false, error: formatValidationError("present_spec", titleParse.error, EXAMPLE_SPEC, args) };
-  }
-  const contentParse = SpecContentSchema.safeParse({
-    objective: args?.objective,
-    context: args?.context,
-    requirements: args?.requirements,
-    design: args?.design,
-    tasks: args?.tasks,
-    openQuestions: args?.openQuestions,
-    visuals: args?.visuals,
-    edgePaths: args?.edgePaths
-  });
-  if (!contentParse.success) {
-    return { ok: false, error: formatValidationError("present_spec", contentParse.error, EXAMPLE_SPEC, args) };
-  }
-  const idError = specIdError(contentParse.data);
-  if (idError) return { ok: false, error: idError };
-  return admit("present_spec", { title: titleParse.data.title, ...contentParse.data });
-}
-function validatePresentPlanInput(args) {
-  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
-  if (!titleParse.success) {
-    return { ok: false, error: formatValidationError("present_plan", titleParse.error, EXAMPLE_PLAN, args) };
-  }
-  const contentParse = PlanContentSchema.safeParse({
-    // M1.2 — a plan step's structured FileChange list uses the code family too;
-    // accept the changeset family and normalize both step files and file_map
-    // visuals to create/modify/delete.
-    steps: Array.isArray(args?.steps) ? args.steps.map(
-      (s) => s && typeof s === "object" && "files" in s ? { ...s, files: aliasFileArray(s.files, TO_CODE_FILE_KIND) } : s
-    ) : args?.steps,
-    estimatedChanges: args?.estimatedChanges,
-    visuals: aliasPlanVisuals(args?.visuals)
-  });
-  if (!contentParse.success) {
-    return { ok: false, error: formatValidationError("present_plan", contentParse.error, EXAMPLE_PLAN, args) };
-  }
-  return admit("present_plan", { title: titleParse.data.title, ...contentParse.data });
-}
-function validatePresentCodeChangeInput(args) {
-  const result2 = CodeChangeContentSchema.safeParse({
-    filePath: args?.filePath,
-    // M1.2 — accept the changeset family (added/modified/deleted) too.
-    changeType: aliasFileKind(args?.changeType, TO_CODE_FILE_KIND),
-    before: args?.before ?? "",
-    after: args?.after ?? "",
-    reasoning: args?.reasoning,
-    confidence: args?.confidence,
-    // Y5 — pass the agent-supplied concept through so the artifact carries it.
-    concept: args?.concept
-  });
-  if (result2.success) return admit("present_code_change", result2.data);
-  return { ok: false, error: formatValidationError("present_code_change", result2.error, EXAMPLE_CODE_CHANGE, args) };
-}
-function validatePresentChangesetInput(args) {
-  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
-  if (!titleParse.success) {
-    return { ok: false, error: formatValidationError("present_changeset", titleParse.error, EXAMPLE_CHANGESET, args) };
-  }
-  const contentParse = ChangesetContentSchema.safeParse({
-    summary: args?.summary,
-    // M1.2 — accept the code_change family (create/modify/delete) on each file.
-    files: aliasFileArray(args?.files, TO_CHANGESET_FILE_KIND),
-    risks: args?.risks,
-    // reviewState is HUMAN-driven (set via the review route), never taken from
-    // agent input — deliberately not read here.
-    // Q6 (#232) — reviewIntent/source ARE agent-supplied: only the agent knows
-    // whether it is proposing this diff or showing someone else's PR. Both
-    // optional; absent reviewIntent means "local", the pre-Q6 meaning.
-    reviewIntent: args?.reviewIntent,
-    source: args?.source,
-    // R4 P-B — changeset-level visuals ("the shape of what this PR touches").
-    visuals: aliasPlanVisuals(args?.visuals)
-  });
-  if (!contentParse.success) {
-    return { ok: false, error: formatValidationError("present_changeset", contentParse.error, EXAMPLE_CHANGESET, args) };
-  }
-  return admit("present_changeset", { title: titleParse.data.title, ...contentParse.data });
-}
-function validatePresentDebriefInput(args) {
-  const titleParse = external_exports.object({ title: external_exports.string().min(1) }).safeParse(args);
-  if (!titleParse.success) {
-    return { ok: false, error: formatValidationError("present_debrief", titleParse.error, EXAMPLE_DEBRIEF, args) };
-  }
-  const forged = SERVER_SET_DEBRIEF_KEYS.filter((k) => args && typeof args === "object" && Object.prototype.hasOwnProperty.call(args, k));
-  if (forged.length > 0) {
-    return {
-      ok: false,
-      error: {
-        content: [{ type: "text", text: `INPUT_VALIDATION_FAILED: present_debrief refused \u2014 ${forged.map((k) => `\`${k}\``).join(", ")} ${forged.length === 1 ? "is" : "are"} set by the server, never by the caller. Remove ${forged.length === 1 ? "it" : "them"} (when revising, don't echo ${forged.length === 1 ? "it" : "them"} back from the earlier version) and call again. The artifact was NOT created.` }],
-        isError: true,
-        _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
-      }
-    };
-  }
-  if (args && typeof args === "object" && args.requirementClaims !== void 0) {
-    const claims = RequirementClaimsSchema.safeParse(args.requirementClaims);
-    if (!claims.success) {
-      const lines = claims.error.issues.slice(0, 6).map((i) => `  \u2022 requirementClaims${i.path.map((p) => typeof p === "number" ? `[${p}]` : `.${String(p)}`).join("")}: ${i.message}`);
-      const more = claims.error.issues.length > 6 ? `
-  \u2022 \u2026and ${claims.error.issues.length - 6} more` : "";
-      return {
-        ok: false,
-        error: {
-          content: [{ type: "text", text: `INPUT_VALIDATION_FAILED: present_debrief refused \u2014 requirementClaims is invalid, so nothing was saved (a claim list is accepted whole or not at all):
-${lines.join("\n")}${more}
-Each claim: {requirementId, claim: "met"|"unmet"|"unknown", evidence?, notRun?, explanation?}; met needs evidence; unmet/unknown need evidence, notRun or explanation; one claim per requirementId; no extra keys or nulls. Fix it and call again. The artifact was NOT created.` }],
-          isError: true,
-          _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
-        }
-      };
-    }
-  }
-  const contentParse = DebriefContentSchema.safeParse({
-    summary: args?.summary,
-    // S1 — accept the explainer's `heading` spelling on a debrief section and
-    // normalize it to this type's canonical `title` (fills title only when
-    // absent), so switching between the two walk-through types doesn't reject.
-    sections: aliasSectionField(args?.sections, "heading", "title"),
-    decisionsMade: args?.decisionsMade,
-    needsYourEyes: args?.needsYourEyes,
-    deferred: args?.deferred,
-    openQuestions: args?.openQuestions,
-    // R4 P-B — visuals framing the debrief.
-    visuals: aliasPlanVisuals(args?.visuals),
-    // #572 B1 — strict, whole-list admission (requirement-claims.ts): a
-    // malformed, duplicate or over-cap claim fails the call; nothing partial.
-    requirementClaims: args?.requirementClaims
-  });
-  if (!contentParse.success) {
-    return { ok: false, error: formatValidationError("present_debrief", contentParse.error, EXAMPLE_DEBRIEF, args) };
-  }
-  return admit("present_debrief", { title: titleParse.data.title, ...contentParse.data });
-}
-function validatePresentExplainerInput(args) {
-  const result2 = ExplainerContentSchema.safeParse({
-    title: args?.title,
-    overview: args?.overview,
-    // S1 — accept the debrief's `title` spelling on an explainer section and
-    // normalize it to this type's canonical `heading` (fills heading only when
-    // absent), so switching between the two walk-through types doesn't reject.
-    // The artifact-level `title` above is a separate top-level field, untouched.
-    sections: aliasSectionField(args?.sections, "title", "heading"),
-    relatedArtifactIds: args?.relatedArtifactIds,
-    suggestedQuestions: args?.suggestedQuestions,
-    // R4 P-B — the explainer's visuals (the round-13 headline: "draw me the
-    // shape"). Must reach the schema or they are silently stripped.
-    visuals: aliasPlanVisuals(args?.visuals),
-    // R4 P-C — the honest-gaps list.
-    unknowns: args?.unknowns
-  });
-  if (result2.success) return admit("present_explainer", result2.data);
-  const truncated = detectTruncatedCall("present_explainer", args, "overview", "sections");
-  if (truncated) return { ok: false, error: truncated };
-  return { ok: false, error: formatValidationError("present_explainer", result2.error, EXAMPLE_EXPLAINER, args) };
-}
-var EXAMPLE_PAGE = `{
-  "title": "Session cache: three invalidation strategies",
-  "summary": "The trade-offs side by side. Which one should I build?",
-  "path": "docs/review/cache-options.html"
-}`;
-var PresentPageInputSchema = external_exports.object({
-  title: external_exports.string().min(1).optional().describe("The page's title (optional: inferred from <title>, first <h1>, or filename when omitted)"),
-  summary: external_exports.string().optional().describe("One or two sentences TO your pair: what the page shows and what you want from them. Rendered above the page."),
-  html: external_exports.string().min(1).optional().describe("The page as inline, self-contained HTML (inline CSS/JS; no network: the frame blocks it). Give `html` OR `path`, not both."),
-  path: external_exports.string().min(1).optional().describe("A UTF-8 HTML file inside the project root (relative or absolute), read at present time and again on each save while the page is under review. Give `html` OR `path`, not both."),
-  concept: external_exports.union([external_exports.string().min(1), DecisionOptionConceptSchema]).optional().describe("The named pattern this page proposes, if any (e.g. 'write-through cache purge'). A reject records it, and the gate matches future proposals against it.")
-});
-function pageError(toolName, message, code = "INPUT_VALIDATION_FAILED") {
-  const c = TOOL_ERROR_CODES[code];
-  return {
-    content: [{ type: "text", text: `${c}: ${toolName} refused \u2014 ${message} The artifact was NOT created.` }],
-    isError: true,
-    _meta: { code: c, retryable: TOOL_ERROR_RETRYABLE[c] }
-  };
-}
-function utf8ByteLength(s) {
-  return Buffer.byteLength(s, "utf8");
-}
-function pageTooLargeError(toolName, bytes2) {
-  return pageError(
-    toolName,
-    `the page is ${Math.ceil(bytes2 / 1024)} KB, over the ${PAGE_HTML_MAX_BYTES / (1024 * 1024)} MB cap. Trim inline assets (large data: URIs, embedded fonts) and present it again.`,
-    "PAYLOAD_TOO_LARGE"
-  );
-}
-function validatePresentPageInput(args) {
-  const result2 = PresentPageInputSchema.safeParse({
-    title: args?.title,
-    summary: args?.summary,
-    html: args?.html,
-    path: args?.path,
-    concept: args?.concept
-  });
-  if (!result2.success) {
-    return { ok: false, error: formatValidationError("present_page", result2.error, EXAMPLE_PAGE, args) };
-  }
-  const d = result2.data;
-  if (d.html === void 0 === (d.path === void 0)) {
-    return {
-      ok: false,
-      error: pageError("present_page", "give exactly one of `html` (inline page) or `path` (an HTML file inside the project).")
-    };
-  }
-  if (d.html !== void 0) {
-    const bytes2 = utf8ByteLength(d.html);
-    if (bytes2 > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("present_page", bytes2) };
-  }
-  const concept = typeof d.concept === "string" ? { name: d.concept.trim() } : d.concept;
-  return admit("present_page", {
-    ...d.title !== void 0 ? { title: d.title } : {},
-    ...d.summary !== void 0 && d.summary.trim() ? { summary: d.summary } : {},
-    ...d.html !== void 0 ? { html: d.html } : {},
-    ...d.path !== void 0 ? { path: d.path } : {},
-    ...concept && concept.name ? { concept } : {}
-  });
-}
-function validateRevisePageInput(args) {
-  if (args && args.path !== void 0) {
-    return { ok: false, error: pageError("revise_artifact", "a page revision takes the new page as inline `html`; `path` is read only by present_page.") };
-  }
-  if (args && args.sourcePath !== void 0) {
-    return { ok: false, error: pageError("revise_artifact", "`sourcePath` is set by the server; leave it out of the revised content.") };
-  }
-  const result2 = PageContentSchema.safeParse({
-    title: args?.title,
-    summary: args?.summary,
-    html: args?.html,
-    concept: args?.concept
-  });
-  if (!result2.success) {
-    return { ok: false, error: formatValidationError("revise_artifact", result2.error, EXAMPLE_PAGE, args) };
-  }
-  const bytes2 = utf8ByteLength(result2.data.html);
-  if (bytes2 > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("revise_artifact", bytes2) };
-  return { ok: true, data: result2.data };
-}
-function validateLogReasoningInput(args) {
-  const result2 = ReasoningContentSchema.safeParse({
-    action: args?.action,
-    reasoning: args?.reasoning,
-    concept: args?.concept,
-    evidence: args?.evidence,
-    relatesTo: args?.relatesTo,
-    alternativesConsidered: args?.alternativesConsidered,
-    alternativeDetails: args?.alternativeDetails,
-    confidence: args?.confidence
-  });
-  if (result2.success) return admit("log_reasoning", result2.data);
-  return { ok: false, error: formatValidationError("log_reasoning", result2.error, EXAMPLE_REASONING, args) };
-}
-var ARTIFACT_TITLE = external_exports.string().min(1).describe("Descriptive title for this artifact (e.g. 'Authentication System Analysis')");
-var SERVED_REQUEST_ID = external_exports.string().optional().describe("If this artifact serves a human request (from check_feedback's 'Human requests' block), the request id (e.g. 'req_ab12cd34ef') \u2014 links it so the request clears");
-var FEATURE_TAG = external_exports.string().optional().describe("A short, STABLE tag for the feature/milestone this work belongs to (e.g. 'milestone-7', 'auth-rework'). Keep it IDENTICAL across every artifact of the same feature so they group together in the Features view \u2014 match the human's milestone naming if one exists; don't invent a new tag per run.");
-var PRESENTED_BY = external_exports.string().optional().describe("Optional label for WHO is presenting (e.g. 'coordinator', 'builder:auth-fix', 'reviewer'). Subagents: set it, then call check_feedback({presentedBy}) with the same label so you receive (and consume) only the feedback on your own artifacts.");
-var BRIEF_ID = external_exports.string().min(1).max(MAX_SPEC_ID_LENGTH);
-var BRIEF_REF = external_exports.object({
-  artifactId: external_exports.string().min(1).max(MAX_BRIEF_REF_ARTIFACT_ID_LENGTH).describe("The approved brief's EXACT artifact id (a present_spec art_ id; each revision has its own id, so this pins one version)"),
-  requirementIds: external_exports.array(BRIEF_ID).max(MAX_BRIEF_REF_IDS).optional().describe("The brief's requirements[].id values this card deviates from"),
-  edgePathIds: external_exports.array(BRIEF_ID).max(MAX_BRIEF_REF_IDS).optional().describe("The brief's edgePaths[].id values this card concerns")
-}).optional().describe("Exception to a brief: name the governing brief version and the requirement it deviates from. A declared link, not drift detection. A bad or unknown ref is dropped with a warning; the card is still presented. To re-brief, present a new card against the new brief's id.");
-var DEBRIEF_BRIEF_REF = external_exports.object({
-  artifactId: external_exports.string().min(1).max(MAX_BRIEF_REF_ARTIFACT_ID_LENGTH).describe("The brief's EXACT artifact id (a present_spec art_ id; each revision has its own id, so this pins one version)")
-}).strict().optional().describe("The brief this debrief accounts against. Pair it with requirementClaims. A bad or unknown ref is dropped with a warning (noted on the debrief); the debrief is still presented.");
-var TOOL_INPUT_SCHEMAS = {
-  // #206 (I1) — `feature` is advertised on EVERY artifact-creating tool (the
-  // whole point of slice 2: tag at the source so grouping recall stops leaking).
-  // Advertisement-only, like servedRequestId — the per-tool validators build
-  // their content from named fields and ignore it; the HANDLER reads args.feature
-  // and threads it to createArtifact, which normalizes + persists featureId.
-  present_findings: ResearchContentSchema.extend({
-    title: ARTIFACT_TITLE.optional(),
-    feature: FEATURE_TAG,
-    presentedBy: PRESENTED_BY
-  }),
-  present_options: PresentOptionsInputSchema.extend({
-    relatedFindings: external_exports.array(external_exports.string()).optional().describe("Artifact IDs of findings that motivated this decision"),
-    feature: FEATURE_TAG,
-    presentedBy: PRESENTED_BY,
-    briefRef: BRIEF_REF
-  }),
-  present_spec: SpecContentSchema.extend({ title: ARTIFACT_TITLE, servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY }),
-  present_plan: PlanContentSchema.extend({
-    title: ARTIFACT_TITLE,
-    relatedFindings: external_exports.array(external_exports.string()).optional().describe("Artifact IDs of findings that motivated this plan"),
-    servedRequestId: SERVED_REQUEST_ID,
-    feature: FEATURE_TAG,
-    presentedBy: PRESENTED_BY
-  }),
-  present_code_change: CodeChangeContentSchema.extend({
-    before: external_exports.string().optional().describe("Code before the change \u2014 omit for created files (server defaults to empty)"),
-    after: external_exports.string().describe("Code after the change \u2014 empty string for deletions"),
-    // D4 review — the handler consumes this (relatedArtifactIds) but the
-    // derived schema stopped advertising it: finding→code-change links died
-    // of undiscoverability.
-    relatedFindings: external_exports.array(external_exports.string()).optional().describe("Artifact IDs of findings that motivated this change"),
-    feature: FEATURE_TAG,
-    presentedBy: PRESENTED_BY
-  }),
-  log_reasoning: ReasoningContentSchema,
-  // #171/#175 — multi-file changeset. `reviewState` and `reviewReasons` are
-  // HUMAN-driven (set via the review route), so they're omitted from the
-  // advertised input — the agent never sends them.
-  present_changeset: ChangesetContentSchema.omit({ reviewState: true, reviewReasons: true }).extend({ title: ARTIFACT_TITLE, feature: FEATURE_TAG, presentedBy: PRESENTED_BY }),
-  // #190 — the end-of-feature debrief. `summary` is the only required content
-  // field (all others optional-tolerant); title is artifact-level.
-  present_debrief: DebriefContentSchema.extend({ title: ARTIFACT_TITLE, servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY, briefRef: DEBRIEF_BRIEF_REF }),
-  // #190 A2 — the read-only explainer walk-through. `title`, `overview`, and a
-  // non-empty `sections[]` are the required core; `title` lives IN the content
-  // schema (it doubles as the artifact title). G1 (#198b) adds the optional
-  // servedRequestId linkage (the validator ignores it — it builds its own
-  // content object from named fields — so it stays advertisement-only).
-  present_explainer: ExplainerContentSchema.extend({ servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY }),
-  // #680 — the HTML-first page. `html` XOR `path` is enforced by the validator
-  // (a JSON-Schema oneOf would be advertised but is poorly supported by clients).
-  present_page: PresentPageInputSchema.extend({ servedRequestId: SERVED_REQUEST_ID, feature: FEATURE_TAG, presentedBy: PRESENTED_BY })
-};
-
-// src/mcp/brief-ref.ts
-var DROPPED = "briefRef dropped, so this card has no brief link:";
-function hasRawBriefRef(args) {
-  return !!args && typeof args === "object" && args.briefRef !== void 0;
-}
-function normalizeNewBriefRef(raw2, artifacts, sessionId) {
-  if (raw2 === void 0) return { notes: [] };
-  const problems = briefRefProblems(raw2);
-  if (problems.length > 0) {
-    return { notes: [`${DROPPED} ${problems.join("; ")}. Nothing was truncated; the card itself was presented. Fix the ref and present a new card if it should name its brief.`] };
-  }
-  const parsed = BriefRefSchema.parse(raw2);
-  const ref = {
-    artifactId: parsed.artifactId,
-    ...parsed.requirementIds ? { requirementIds: [...parsed.requirementIds] } : {},
-    ...parsed.edgePathIds ? { edgePathIds: [...parsed.edgePathIds] } : {}
-  };
-  if (!artifacts) {
-    return { notes: [`${DROPPED} this session's artifacts couldn't be read to check ${ref.artifactId}. The card itself was presented.`] };
-  }
-  const target = artifacts.find((a) => a.id === ref.artifactId);
-  if (!target || target.sessionId !== sessionId) {
-    return { notes: [`${DROPPED} ${ref.artifactId} is not an artifact in this session. Other sessions aren't searched. The card itself was presented.`] };
-  }
-  if (target.type !== "spec") {
-    return { notes: [`${DROPPED} ${ref.artifactId} is a ${target.type}, not a brief (a present_spec artifact). The card itself was presented.`] };
-  }
-  const view = describeBriefPin(ref, artifacts, sessionId);
-  const notes = [`Linked: ${formatBriefPin(view)}. This is a declared link, not a check that the requirement is the right one.`];
-  if (view.closed) {
-    notes.push(`The pinned brief ${ref.artifactId} (v${view.version}) is ${view.status}. The link stays on that exact version and was not moved to a newer one. To raise this against the current brief, present a new card with its id.`);
-  }
-  for (const g of view.grains) {
-    const what = g.kind === "edgePath" ? "edge path" : "requirement";
-    if (g.match === "unknown") notes.push(`${what} ${JSON.stringify(g.id)} isn't in ${ref.artifactId} v${view.version}. It's kept and marked unknown.`);
-    if (g.match === "ambiguous") notes.push(`${what} ${JSON.stringify(g.id)} matches more than one row in ${ref.artifactId} v${view.version} (a legacy duplicate id). It's kept and marked ambiguous.`);
-  }
-  return { ref, notes };
-}
-function formatBriefNotes(n) {
-  return n.notes.length > 0 ? `
-
-${n.notes.join("\n")}` : "";
-}
-function savedBriefAdvisory(saved, args, artifacts) {
-  if (!saved) return "";
-  const read = readBriefRef(saved.briefRef);
-  if (read === void 0) {
-    return hasRawBriefRef(args) ? `
-
-No brief link was saved for ${saved.id}; the original reason is unavailable on replay. To link it, present a new card.` : "";
-  }
-  if (!read.ok) {
-    return `
-
-Brief link (current): the saved link${read.rawId ? ` to ${read.rawId}` : ""} is unreadable or out of policy, so it's shown raw and marked unavailable (version unknown).`;
-  }
-  const view = describeBriefPin(read.ref, artifacts, saved.sessionId);
-  return `
-
-Brief link (current, from the saved card): ${formatBriefPin(view)}.`;
-}
-function frozenBriefRefOf(candidates) {
-  if (candidates.length === 0) return { found: false };
-  let first;
-  let value;
-  for (const c of candidates) {
-    if (!Object.prototype.hasOwnProperty.call(c, "frozenBriefRef")) return { found: false };
-    const raw2 = c.frozenBriefRef;
-    let ref;
-    if (raw2 !== null) {
-      const parsed = BriefRefSchema.safeParse(raw2);
-      if (!parsed.success) return { found: false };
-      ref = parsed.data;
-    }
-    const key2 = stableStringify(ref ?? null);
-    if (first === void 0) {
-      first = key2;
-      value = ref;
-    } else if (key2 !== first) return { found: false };
-  }
-  return value ? { found: true, ref: value } : { found: true };
-}
-var DEBRIEF_DROPPED = "briefRef dropped, so this debrief has no brief link:";
-var DROP_TEXT = {
-  invalid_ref: () => "the ref is malformed",
-  grain_ids_not_allowed: () => "a debrief's briefRef is {artifactId} only. Report per-requirement status in requirementClaims instead of requirementIds/edgePathIds",
-  artifacts_unreadable: (id) => `this session's artifacts couldn't be read to check ${id}`,
-  not_in_session: (id) => `${id} is not an artifact in this session. Other sessions aren't searched`,
-  not_a_spec: (id) => `${id} is not a brief (a present_spec artifact)`,
-  ambiguous_target: (id) => `more than one artifact in this session has the id ${id}, so the link can't name one version`
-};
-function normalizeDebriefBriefRef(raw2, artifacts, sessionId) {
-  if (raw2 === void 0) return { notes: [] };
-  const drop = (reason, extra = "") => {
-    const diagnostic = briefRefDiagnosticFor(raw2, reason);
-    const id2 = diagnostic.attemptedArtifactId ?? "the given id";
-    return { diagnostic, notes: [`${DEBRIEF_DROPPED} ${DROP_TEXT[reason](id2)}${extra}. The debrief itself was presented; any requirement claims are kept as unattributed (no brief, so no coverage). The rejected link is noted on the debrief.`] };
-  };
-  const problems = briefRefProblems(raw2);
-  if (problems.length > 0) return drop("invalid_ref", ` (${problems.join("; ")})`);
-  const shape = raw2;
-  if (shape.requirementIds !== void 0 || shape.edgePathIds !== void 0) return drop("grain_ids_not_allowed");
-  const id = raw2.artifactId;
-  const sameSession = (artifacts ?? []).filter((a) => a.id === id && a.sessionId === sessionId);
-  if (sameSession.length > 1) return drop("ambiguous_target");
-  const canonical2 = normalizeNewBriefRef(raw2, artifacts, sessionId);
-  if (!canonical2.ref) {
-    if (!artifacts) return drop("artifacts_unreadable");
-    return drop(sameSession.length === 0 ? "not_in_session" : sameSession[0].type !== "spec" ? "not_a_spec" : "ambiguous_target");
-  }
-  const view = describeBriefPin(canonical2.ref, sameSession, sessionId);
-  const notes = [`Linked: ${formatBriefPin(view, "account")}. A declared link: your claims are your account, not acceptance.`];
-  if (view.closed) {
-    notes.push(`The pinned brief ${canonical2.ref.artifactId} (v${view.version}) is ${view.status}. The link stays on that exact version and was not moved to a newer one.`);
-  }
-  return { ref: canonical2.ref, notes };
-}
-
-// src/mcp/stance-admission.ts
-var STANCE_MESSAGES = {
-  blockHint: "If this is a false positive, ask your pair to choose **Allow this proposal once** on the block card. Then retry this **identical** call (every argument the same, not only the matched text). You cannot grant this yourself.",
-  admitted: (via, stances, reasons) => `Admitted once under an allowance your pair granted (${via.toUpperCase()}) for stance ${stances.map((s) => `"${s}"`).join(" and ")} (reason: ${reasons.map((r) => `"${r}"`).join("; ")}). It covered this exact version only. If you revise this artifact and the revision still matches the stance, your pair must allow it again. The stance still applies to everything else. A direct edit carrying this content will still prompt your pair.`,
-  replayed: (artifactId) => `Already admitted. Returning the original result for ${artifactId}. Nothing new was created.`,
-  dependencyChanged: (dep) => `The proposal your pair allowed depended on ${dep.what === "target" ? `the state of ${dep.id}` : dep.id ?? "there being no earlier change to this file"}, which changed. Ask your pair to allow the new version.`,
-  versionMismatch: "The allowance your pair granted covers a different version of this call than the one you sent now, so nothing was created. Retry the identical call you were blocked on, or ask your pair to allow this version.",
-  inactive: (state, artifactId, ceilingAt) => state === "used" ? `Your pair's allowance for this exact call was already used${artifactId ? ` (${artifactId})` : ""}.` : state === "revoked" ? "Your pair revoked the allowance for this exact call." : state === "ended" ? "Your pair's allowance for this exact call ended with its Claude session." : state === "expired" ? `Your pair's allowance for this exact call expired${ceilingAt ? ` at ${ceilingAt}` : ""}.` : state === "changed" ? "The allowance for this call was replaced after the proposal changed." : ""
-};
-async function beginStanceOperation(ctx, toolName, args) {
-  const handle = { operationId: `op_${nanoid3(16)}`, callFingerprint: callFingerprint(toolName, args) };
-  if (!ctx.store.runStanceOperation) return { handle };
-  try {
-    const result2 = await ctx.store.runStanceOperation(handle.operationId, { callFingerprint: handle.callFingerprint });
-    if (result2?.status === "replayed") return { handle, replay: result2 };
-    if (result2?.status === "none") return { handle };
-    return { handle, refusal: probeRefusal(false, `unexpected status ${String(result2?.status)}`) };
-  } catch (error51) {
-    const e = error51;
-    if (e.status === 404 && !e.code) return { handle };
-    if (e.code === "stance_exception_operation_inconsistent") return { handle, refusal: probeRefusal(true, e.message ?? "") };
-    return { handle, refusal: probeRefusal(false, e.message ?? String(error51)) };
-  }
-}
-function probeRefusal(inconsistent, detail) {
-  return {
-    content: [{
-      type: "text",
-      text: inconsistent ? `An earlier allowed version of this exact call left an operation record that doesn't match its own history, so deepPairing won't finish or repeat it. Nothing new was created. Tell your pair; don't retry this identical call. (${detail})` : `deepPairing couldn't confirm whether an earlier identical call already went through, so nothing new was created. Retry this identical call in a moment. (${detail})`
-    }],
-    isError: true,
-    _meta: { code: inconsistent ? "STANCE_OPERATION_INCONSISTENT" : "STANCE_OPERATION_UNCONFIRMED", retryable: !inconsistent }
-  };
-}
-function admittedResult(op, extra = "") {
-  const artifactId = String(op.artifactId);
-  const decisionId = typeof op.decisionId === "string" ? op.decisionId : void 0;
-  const ids = `${artifactId}${decisionId ? `, decision ${decisionId}` : ""}`;
-  const skipped = typeof op.supersedeSkipped === "string" ? ` (${String(op.parentId)} was left ${op.supersedeSkipped}: your pair closed it after the allowance, so it was not superseded.)` : "";
-  const text = op.status === "replayed" ? `${STANCE_MESSAGES.replayed(ids)}${skipped}` : `Presented for review (${ids}). ${STANCE_MESSAGES.admitted(String(op.grantedVia ?? "ui"), op.stances ?? [], op.reasons ?? [])}${skipped} Call check_feedback for your pair's response.`;
-  const fullText = `${text}${extra}`;
-  return {
-    content: [{ type: "text", text: fullText }],
-    structuredContent: {
-      artifactId,
-      ...decisionId ? { decisionId } : {},
-      admitted: true,
-      ...op.status === "replayed" ? { replayed: true } : {}
-    }
-  };
-}
-function withLine(response, line) {
-  if (!line) return response;
-  const [first, ...rest] = response.content;
-  return { ...response, content: [{ type: "text", text: `${first.text}
-
-${line}` }, ...rest] };
-}
-async function admitBlockedProposal(ctx, input) {
-  const { toolName, handle, pre } = input;
-  let resolved = input.resolved;
-  const fits = !!resolved && Buffer.byteLength(JSON.stringify(resolved.snapshot)) <= MAX_SNAPSHOT_BYTES;
-  const exceptionFields = { callFingerprint: handle.callFingerprint, ...fits ? { snapshot: resolved.snapshot, preconditions: resolved.preconditions } : {} };
-  const blockOf = (event) => ({ ...event, ...exceptionFields });
-  const refuse2 = (event, source, response, line2 = "") => {
-    recordPreflightBlockEvent(ctx.store, ctx.broadcast, blockOf(event), source);
-    const hint = source === "session" && ctx.store.runStanceOperation ? STANCE_MESSAGES.blockHint : "";
-    return { response: withLine(response, [line2, hint].filter(Boolean).join("\n")) };
-  };
-  if (pre.source !== "session" || !ctx.store.inspectStanceExceptions || !ctx.store.runStanceOperation) {
-    return refuse2(pre.event, pre.source, pre.response);
-  }
-  let candidates = [];
-  let inactiveLine = "";
-  let rebound = false;
-  try {
-    const seen = await ctx.store.inspectStanceExceptions(handle.callFingerprint);
-    candidates = seen.candidates ?? [];
-    const frozen = input.rebindFrozenBriefRef && resolved ? frozenBriefRefOf(seen.candidates ?? []) : { found: false };
-    if (frozen.found && input.rebindFrozenBriefRef && resolved) {
-      const next = input.rebindFrozenBriefRef(frozen.ref);
-      rebound = stableStringify(next.snapshot) !== stableStringify(resolved.snapshot);
-      resolved = next;
-    }
-    const first = (seen.inactive ?? [])[0];
-    if (first?.state) inactiveLine = STANCE_MESSAGES.inactive(first.state, first.artifactId, first.ceilingAt);
-  } catch {
-    candidates = [];
-  }
-  if (candidates.length === 0 || !resolved) return refuse2(pre.event, pre.source, pre.response, inactiveLine);
-  const regate = await input.regate(candidates.map((c) => c.stance));
-  if (regate && !regate.ok) return refuse2(regate.event, regate.source, regate.response);
-  const result2 = await ctx.store.runStanceOperation(handle.operationId, {
-    callFingerprint: handle.callFingerprint,
-    admission: {
-      exceptionIds: candidates.map((c) => c.id),
-      toolName,
-      snapshot: resolved.snapshot,
-      preconditions: resolved.preconditions,
-      ...regate?.ok ? { trace: { ...regate.trace } } : {},
-      // Without snapshot fields: the daemon re-attaches this request's.
-      block: { ...pre.event }
-    }
-  });
-  if (result2.status === "admitted" || result2.status === "replayed") return { admitted: result2, rebound };
-  const dep = result2.dependency;
-  if (result2.code === "stance_exception_dependencies_changed" && dep && typeof result2.newBlockId === "string") {
-    void ctx.store.recordMetric?.({ kind: "preflight_block", source: "session" });
-    return { response: withLine(pre.response, `${STANCE_MESSAGES.dependencyChanged(dep)}
-${STANCE_MESSAGES.blockHint}`) };
-  }
-  const line = dep ? STANCE_MESSAGES.dependencyChanged(dep) : result2.reason === "client_snapshot_mismatch" || result2.reason === "snapshot_mismatch" ? STANCE_MESSAGES.versionMismatch : STANCE_MESSAGES.inactive(String(result2.state ?? result2.reason ?? ""), result2.artifactId, result2.ceilingAt);
-  return refuse2(pre.event, pre.source, pre.response, line);
-}
-
-// src/mcp/tools/present-options.ts
-async function readArtifacts(ctx) {
-  try {
-    return await ctx.store.getArtifacts();
-  } catch {
-    return null;
-  }
-}
-function withSuffix(result2, suffix) {
-  if (!suffix) return result2;
-  const [first, ...rest] = result2.content;
-  return { ...result2, content: [{ type: "text", text: `${first.text}${suffix}` }, ...rest] };
-}
-async function normalizeBrief(ctx, args) {
-  if (!hasRawBriefRef(args)) return { notes: [] };
-  return normalizeNewBriefRef(args.briefRef, await readArtifacts(ctx), ctx.store.getSessionId());
-}
-async function savedAdvisoryFor(ctx, artifactId, args) {
-  if (!hasRawBriefRef(args)) return "";
-  const arts = await readArtifacts(ctx);
-  if (!arts) return "";
-  return savedBriefAdvisory(arts.find((a) => a.id === artifactId), args, arts);
-}
-async function handlePresentOptions(ctx, args, standalone) {
-  const validated = validatePresentOptionsInput(args);
-  if (!validated.ok) return validated.error;
-  const op = await beginStanceOperation(ctx, "present_options", args);
-  if (op.refusal) return op.refusal;
-  if (op.replay) {
-    const replayId = String(op.replay.artifactId);
-    return withPresentUrls(
-      withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, replayId, args)),
-      ctx.store.getLivePort?.() ?? ctx.port,
-      ctx.store.getSessionId?.(),
-      replayId
-    );
-  }
-  const { context, options: validatedOptions, stakes } = validated.data;
-  const title = validated.data.title;
-  const artifactTitle = title ?? context;
-  const proposedOptions = validatedOptions.map(
-    ({ visuals, ...option }) => visuals ? { ...option, visuals: visuals.map((v2, i) => ({ ...v2, id: v2.id ?? `${option.id}_visual_${i}` })) } : option
-  );
-  const pre = await preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
-    deferRecord: true,
-    ...standalone ? { standalone: true } : {}
-  });
-  if (!pre.ok) {
-    const brief2 = await normalizeBrief(ctx, args);
-    const snapshotWith = (briefRef) => wireForm({
-      kind: "create",
-      type: "decision",
-      title: artifactTitle,
-      content: { context, ...title ? { title } : {}, options: proposedOptions, stakes },
-      relatedArtifactIds: args?.relatedFindings,
-      feature: args?.feature,
-      ...briefRef ? { briefRef } : {}
-    });
-    const outcome = await admitBlockedProposal(ctx, {
-      toolName: "present_options",
-      handle: op.handle,
-      pre,
-      resolved: { snapshot: snapshotWith(brief2.ref), preconditions: [] },
-      regate: (exclude) => preflightArtifact(ctx, "present_options", "decision", artifactTitle, validated.data, {
-        deferRecord: true,
-        excludeStances: exclude,
-        ...standalone ? { standalone: true } : {}
-      }),
-      // The claim reuses the pin the human allowed, not this call's lookup.
-      rebindFrozenBriefRef: (frozen) => ({ snapshot: snapshotWith(frozen), preconditions: [] })
-    });
-    if ("response" in outcome) return outcome.response;
-    const arts = await ctx.store.getArtifacts();
-    const admitted = arts.find((a) => a.id === String(outcome.admitted.artifactId));
-    notifyResourcesListChanged(ctx.server);
-    if (admitted && ctx.server) await maybeEmitTaskHandle(ctx.server, admitted, ctx.store);
-    const briefLine = outcome.admitted.status === "admitted" && !outcome.rebound ? formatBriefNotes(brief2) : savedBriefAdvisory(admitted, args, arts);
-    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
-    const admittedId = String(outcome.admitted.artifactId);
-    return withPresentUrls(
-      admittedResult(outcome.admitted, ` They can select at localhost:${reviewPort2}.${briefLine}`),
-      reviewPort2,
-      ctx.store.getSessionId?.(),
-      admittedId
-    );
-  }
-  const dedup = await ctx.helpers.beginPresentIdempotency("present_options", hashPresentArgs(args));
-  if (dedup.duplicate) {
-    const dupArt = (await ctx.store.getArtifacts()).find((a) => a.id === dedup.duplicate.artifactId);
-    const dupDecisionId = dupArt?.content?.decisionId;
-    const advisory = await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args);
-    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
-    const response = buildDedupResponse(
-      dedup.duplicate,
-      dupPort,
-      typeof dupDecisionId === "string" ? { decisionId: dupDecisionId } : void 0
-    );
-    return withPresentUrls(withSuffix(response, advisory), dupPort, ctx.store.getSessionId?.(), dedup.duplicate.artifactId);
-  }
-  const brief = await normalizeBrief(ctx, args);
-  const id = standalone?.artifactId ?? `art_${nanoid3(10)}`;
-  const decisionId = standalone?.decisionId ?? `dec_${nanoid3(10)}`;
-  const content = { context, ...title ? { title } : {}, options: proposedOptions, decisionId, stakes };
-  let artifact;
-  const decision = {
-    decisionId,
-    artifactId: id,
-    context,
-    ...title ? { title } : {},
-    options: proposedOptions,
-    stakes
-  };
-  try {
-    const input = {
-      id,
-      type: "decision",
-      title: artifactTitle,
-      content,
-      relatedArtifactIds: args?.relatedFindings,
-      feature: args?.feature,
-      // #533 — the presenting agent's label (check_feedback ownership filter).
-      presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : void 0,
-      ...brief.ref ? { briefRef: brief.ref } : {}
-    };
-    if (standalone) {
-      const write = standalone.persist(input, decision);
-      if ("replay" in write) return write.replay;
-      artifact = write.artifact;
-    } else {
-      artifact = await ctx.store.createArtifact(input);
-    }
-  } catch (e) {
-    dedup.abort?.();
-    throw e;
-  }
-  dedup.commit?.(id);
-  const secretMatches = artifact.secretWarnings ?? [];
-  await persistPreflightTrace(ctx.store, ctx.broadcast, artifact, "present_options", pre.trace);
-  if (!standalone) await ctx.store.recordDecisionRequest(decision);
-  ctx.broadcast({ type: "artifact_created", artifact });
-  if (secretMatches.length > 0) {
-    ctx.broadcast({
-      type: "secret_warning",
-      artifactId: artifact.id,
-      patterns: secretMatches.map((m) => m.pattern),
-      labels: secretMatches.map((m) => m.label)
-    });
-  }
-  notifyResourcesListChanged(ctx.server);
-  if (ctx.server) await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
-  ctx.broadcast({
-    type: "decision_request",
-    decisionId,
-    artifactId: id,
-    context,
-    ...title ? { title } : {},
-    // DV1 — broadcast the validated+id-stamped options (was args?.options, the
-    // raw pre-validation input). This makes the live event match the stored
-    // artifact content and carries per-option visuals to the live DecisionCard.
-    options: proposedOptions,
-    stakes
-  });
-  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
-  return withPresentUrls({
-    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
-    structuredContent: { artifactId: id, decisionId }
-  }, reviewPort, ctx.store.getSessionId?.(), id);
-}
-
-// src/daemon/standalone-receipts.ts
-import fs24 from "node:fs";
-import path25 from "node:path";
-var receiptDigestSchema = external_exports.string().regex(/^[a-f0-9]{64}$/);
-function readJsonFile(file2) {
-  try {
-    return JSON.parse(fs24.readFileSync(file2, "utf8"));
-  } catch (err) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") return void 0;
-    throw err;
-  }
-}
-function readRegularJsonFile(file2) {
-  const expected = fs24.lstatSync(file2, { throwIfNoEntry: false });
-  if (!expected) return void 0;
-  if (!expected.isFile()) throw new Error("Standalone review record is not a regular file.");
-  const flags = fs24.constants.O_RDONLY | (fs24.constants.O_NOFOLLOW ?? 0) | (fs24.constants.O_NONBLOCK ?? 0);
-  const fd = fs24.openSync(file2, flags);
-  try {
-    const opened = fs24.fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
-      throw new Error("Standalone review record changed while it was opened.");
-    }
-    return JSON.parse(fs24.readFileSync(fd, "utf8"));
-  } finally {
-    fs24.closeSync(fd);
-  }
-}
-function readSessionRecord(dir, file2, key2, id) {
-  const raw2 = readJsonFile(path25.join(dir, file2));
-  if (raw2 === void 0) return void 0;
-  const rows = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(raw2).filter((row) => row[key2] === id);
-  if (rows.length > 1) throw new Error("Standalone review history has conflicting records.");
-  return rows[0];
-}
-function operationDigest(value) {
-  return sha256Hex(stableStringify(wireForm(value)));
-}
-function standaloneOperationKey(projectRoot2, sessionId, toolName, operationId) {
-  return operationDigest([projectRoot2, sessionId, toolName, operationId]).slice(0, 32);
-}
-function standaloneOperationConflict(inputNoun) {
-  return {
-    content: [{ type: "text", text: `This request ID is already bound to different ${inputNoun}. Retry with the original input or use a new UUID for changed input.` }],
-    isError: true,
-    structuredContent: { code: ERROR_CODES.standalone_operation_conflict }
-  };
-}
-
-// src/daemon/standalone-options.ts
-var receiptSchema = external_exports.object({
-  version: external_exports.literal(1),
-  fingerprint: receiptDigestSchema,
-  proposalDigest: receiptDigestSchema.optional(),
-  decisionDigest: receiptDigestSchema.optional(),
-  committed: external_exports.literal(true).optional()
-}).strict();
-function optionsIdentity(projectRoot2, sessionId, operationId) {
-  const dir = path26.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const key2 = standaloneOperationKey(projectRoot2, sessionId, "present_options", operationId);
-  return {
-    dir,
-    receiptPath: path26.join(dir, `present-options-${operationId}.json`),
-    artifactId: `art_${key2}`,
-    decisionId: `dec_${key2}`
-  };
-}
-function optionsFingerprint(args) {
-  return callFingerprint("present_options", args);
-}
-function optionsReplayReply(artifactId, decisionId) {
-  return {
-    content: [{ type: "text", text: `This operation already presented artifact ${artifactId} and decision ${decisionId}.` }],
-    structuredContent: { artifactId, decisionId, replayed: true }
-  };
-}
-function replayEndedStandaloneOptions(projectRoot2, sessionId, operationId, args, readSnapshot) {
-  const { artifactId, decisionId, receiptPath: receiptPath2 } = optionsIdentity(projectRoot2, sessionId, operationId);
-  const saved = readRegularJsonFile(receiptPath2);
-  if (saved === void 0) return null;
-  const receipt = receiptSchema.parse(saved);
-  if (!receipt.committed) return null;
-  if (receipt.fingerprint !== optionsFingerprint(args)) return standaloneOperationConflict("options input");
-  const snapshot = readSnapshot();
-  const artifact = snapshot.record("artifacts.json", "id", artifactId);
-  const decision = snapshot.record("decisions.json", "decisionId", decisionId);
-  if (!artifact || !decision || artifact.sessionId !== sessionId || artifact.type !== "decision" || decision.artifactId !== artifactId || !receipt.proposalDigest || !receipt.decisionDigest) {
-    throw new Error("Standalone operation has missing or conflicting durable links.");
-  }
-  const proposal = DecisionRequestSchema.parse(artifact.content);
-  if (proposal.decisionId !== decisionId || operationDigest(proposal) !== receipt.decisionDigest || operationDigest(DecisionRequestSchema.parse(decision)) !== receipt.decisionDigest) {
-    throw new Error("Durable standalone decision does not match its committed receipt.");
-  }
-  return optionsReplayReply(artifactId, decisionId);
-}
-function optionsOperation(projectRoot2, store, operationId, broadcast) {
-  const sessionId = store.getSessionId();
-  const { dir, receiptPath: receiptPath2, artifactId, decisionId } = optionsIdentity(projectRoot2, sessionId, operationId);
-  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path26.join(dir, ".standalone-options.lock"), run);
-  const readReceipt = () => receiptSchema.parse(readJsonFile(receiptPath2));
-  function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
-    const diskArtifact = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
-    const diskDecision = snapshot ? snapshot.record("decisions.json", "decisionId", decisionId) : readSessionRecord(dir, "decisions.json", "decisionId", decisionId);
-    if (diskDecision && !diskArtifact) throw new Error("Standalone decision has no durable artifact.");
-    if (diskArtifact && diskDecision) {
-      const link = external_exports.object({ decisionId: external_exports.literal(decisionId) }).safeParse(diskArtifact.content);
-      if (!receipt.proposalDigest || !receipt.decisionDigest || diskArtifact.sessionId !== sessionId || diskArtifact.type !== "decision" || !link.success || diskDecision.artifactId !== artifactId) {
-        throw new Error("Standalone operation has missing or conflicting durable links.");
-      }
-      if (!receipt.committed) {
-        if (operationDigest(DecisionRequestSchema.parse(diskArtifact.content)) !== receipt.decisionDigest || operationDigest(DecisionRequestSchema.parse(diskDecision)) !== receipt.decisionDigest) {
-          throw new Error("Durable standalone decision does not match its prepared receipt.");
-        }
-        if (!snapshot) save2({ ...receipt, committed: true });
-      }
-      return optionsReplayReply(artifactId, decisionId);
-    }
-    if (receipt.committed || verifyOnly) throw new Error("Standalone operation is missing one or both durable records.");
-    const bufferedArtifact = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((row) => row.id === artifactId);
-    const bufferedDecision = store.getDecision(decisionId);
-    if (durableOnly && !diskArtifact && (bufferedArtifact || bufferedDecision)) {
-      throw new Error("Standalone decision has buffered effects without a durable artifact.");
-    }
-    const artifact = diskArtifact ?? bufferedArtifact;
-    if (!artifact) {
-      if (bufferedDecision) throw new Error("Standalone operation is missing its artifact.");
-      return null;
-    }
-    const proposal = { type: artifact.type, title: artifact.title, content: artifact.content };
-    if (artifact.sessionId !== sessionId || artifact.type !== "decision" || operationDigest(proposal) !== receipt.proposalDigest || bufferedArtifact && operationDigest({ type: bufferedArtifact.type, title: bufferedArtifact.title, content: bufferedArtifact.content }) !== receipt.proposalDigest) {
-      throw new Error("Standalone operation artifact does not match its receipt.");
-    }
-    const expected = { ...DecisionRequestSchema.parse(artifact.content), artifactId };
-    if (expected.decisionId !== decisionId || operationDigest(DecisionRequestSchema.parse(expected)) !== receipt.decisionDigest) {
-      throw new Error("Standalone operation decision does not match its receipt.");
-    }
-    if (bufferedDecision && (bufferedDecision.artifactId !== artifactId || operationDigest(DecisionRequestSchema.parse(bufferedDecision)) !== receipt.decisionDigest)) {
-      throw new Error("Standalone operation has a conflicting decision.");
-    }
-    if (!bufferedArtifact) throw new Error("Reload the daemon session before repairing its standalone operation.");
-    if (!bufferedDecision) {
-      if (artifact.status !== "draft" || bufferedArtifact.status !== "draft") {
-        throw new Error("Cannot recreate a missing decision for a reviewed standalone artifact.");
-      }
-      if (!snapshot) store.recordDecisionRequest(expected);
-    }
-    if (snapshot) return optionsReplayReply(artifactId, decisionId);
-    store.forceFlush();
-    const repaired = recover(receipt, true);
-    broadcast({ type: "daemon_resumed" });
-    return repaired;
-  }
-  return { artifactId, decisionId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover };
-}
-function planStandaloneOptionsRecovery(projectRoot2, store, operationId, broadcast, snapshot) {
-  const operation = optionsOperation(projectRoot2, store, operationId, broadcast);
-  const receipt = operation.readReceipt();
-  const found = operation.recover(receipt, false, true, snapshot);
-  if (!found || receipt.committed) return;
-  return () => {
-    operation.lock(() => operation.recover(operation.readReceipt(), false, true));
-  };
-}
-async function presentStandaloneOptions(projectRoot2, store, operationId, args, port, broadcast) {
-  const { artifactId, decisionId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover } = optionsOperation(projectRoot2, store, operationId, broadcast);
-  const fingerprint = optionsFingerprint(args);
-  const conflict = () => standaloneOperationConflict("options input");
-  const existing = lock(() => {
-    const saved = readJsonFile(receiptPath2);
-    if (saved === void 0) {
-      save2({ version: 1, fingerprint });
-      return null;
-    }
-    const receipt = receiptSchema.parse(saved);
-    return receipt.fingerprint === fingerprint ? recover(receipt) : conflict();
-  });
-  if (existing) return existing;
-  let refusalReason;
-  const result2 = await handlePresentOptions({
-    store,
-    port,
-    broadcast,
-    helpers: {
-      tryElicit: async () => null,
-      autoNameSession: async () => {
-      },
-      getPassiveFeedback: async () => "",
-      beginPresentIdempotency: async () => ({}),
-      preflightRejectedApproaches: async (...input) => {
-        const preflight = await preflightRejectedApproaches(store, broadcast, ...input);
-        if (!preflight.ok && typeof preflight.event.match.reason === "string") refusalReason = preflight.event.match.reason;
-        return preflight;
-      }
-    }
-  }, args, {
-    artifactId,
-    decisionId,
-    persist: (input, decision) => lock(() => {
-      const receipt = readReceipt();
-      if (receipt.fingerprint !== fingerprint) return { replay: conflict() };
-      const replay = recover(receipt);
-      if (replay) return { replay };
-      const prepared = {
-        ...receipt,
-        proposalDigest: operationDigest({ type: input.type, title: input.title, content: input.content }),
-        decisionDigest: operationDigest(DecisionRequestSchema.parse(decision))
-      };
-      save2(prepared);
-      const artifact = store.createArtifact(input);
-      store.recordDecisionRequest(decision);
-      store.forceFlush();
-      recover(prepared, true);
-      return { artifact };
-    })
-  });
-  if (result2.isError && refusalReason !== void 0) {
-    return { ...result2, structuredContent: { ...result2.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
-  }
-  return result2;
-}
-
-// src/daemon/standalone-page.ts
-import path28 from "node:path";
-
-// src/mcp/tools/present-page.ts
-import fs25 from "node:fs";
-import path27 from "node:path";
-
-// src/mcp/page-title.ts
-var INFERRED_TITLE_MAX_CHARS = 200;
-var SKIP_CONTAINERS = ["script", "style", "template", "textarea", "xmp", "svg", "noembed", "noframes"];
-function normalizeTitleText(raw2) {
-  const cleaned = raw2.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!cleaned) return "";
-  if (cleaned.length <= INFERRED_TITLE_MAX_CHARS) return cleaned;
-  let end = INFERRED_TITLE_MAX_CHARS;
-  if (cleaned.charCodeAt(end - 1) >= 55296 && cleaned.charCodeAt(end - 1) <= 56319 && cleaned.charCodeAt(end) >= 56320 && cleaned.charCodeAt(end) <= 57343) end--;
-  return cleaned.slice(0, end).trim();
-}
-function tagEnd(html, from) {
-  let quote = 0;
-  for (let i = from; i < html.length; i++) {
-    const c = html.charCodeAt(i);
-    if (quote) {
-      if (c === quote) quote = 0;
-    } else if (c === 34 || c === 39) quote = c;
-    else if (c === 62) return i;
-  }
-  return -1;
-}
-function asciiLower(s) {
-  return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
-}
-function startsTag(html, at) {
-  return /[a-z/!?]/.test(html[at + 1] ?? "");
-}
-function makeScanners(html, lower) {
-  const lastClose = /* @__PURE__ */ new Map();
-  const lastMarker = /* @__PURE__ */ new Map();
-  const findTagClose = (tag, from) => {
-    const prev = lastClose.get(tag);
-    if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
-    const needle = `</${tag}`;
-    let pos = from;
-    let found = -1;
-    while (pos < lower.length) {
-      const at = lower.indexOf(tag === "h1" ? "<" : needle, pos);
-      if (at === -1) break;
-      if (tag === "h1" && lower.startsWith("<!--", at)) {
-        if (lower.startsWith("<!-->", at)) {
-          pos = at + 5;
-          continue;
-        }
-        if (lower.startsWith("<!--->", at)) {
-          pos = at + 6;
-          continue;
-        }
-        const end = findCommentEnd(at + 4);
-        if (end === -1) break;
-        pos = end;
-        continue;
-      }
-      if (tag === "h1" && !lower.startsWith(needle, at)) {
-        if (!startsTag(lower, at)) {
-          pos = at + 1;
-          continue;
-        }
-        const end = tagEnd(html, at + 1);
-        if (end === -1) break;
-        const skip = SKIP_CONTAINERS.find((container) => opensElement(lower, at, container));
-        const close = skip ? findTagClose(skip, end + 1) : -1;
-        const closeEnd = close === -1 ? -1 : tagEnd(html, close + 1);
-        pos = closeEnd === -1 ? end + 1 : closeEnd + 1;
-        continue;
-      }
-      const next = lower.charCodeAt(at + needle.length);
-      if (Number.isNaN(next) || next === 62 || next === 47 || next <= 32) {
-        found = at;
-        break;
-      }
-      if (tag === "h1") {
-        const end = tagEnd(html, at + 1);
-        if (end === -1) break;
-        pos = end + 1;
-      } else pos = at + needle.length;
-    }
-    lastClose.set(tag, found);
-    return found;
-  };
-  const findCommentEnd = (from) => {
-    const memo = (marker) => {
-      const prev = lastMarker.get(marker);
-      if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
-      const at = html.indexOf(marker, from);
-      lastMarker.set(marker, at);
-      return at;
-    };
-    const a = memo("-->");
-    const b = memo("--!>");
-    return a === -1 ? b === -1 ? -1 : b + 4 : b === -1 || a < b ? a + 3 : b + 4;
-  };
-  return { findTagClose, findCommentEnd };
-}
-function extractHeadingRawText(inner) {
-  const lower = asciiLower(inner);
-  const { findTagClose, findCommentEnd } = makeScanners(inner, lower);
-  const dropTags = [...DROP_ELEMENTS, "svg", "noembed", "noframes"];
-  let text = "";
-  let i = 0;
-  const n = inner.length;
-  while (i < n) {
-    const lt = inner.indexOf("<", i);
-    if (lt === -1) {
-      text += inner.slice(i);
-      break;
-    }
-    text += inner.slice(i, lt);
-    if (!startsTag(lower, lt)) {
-      text += "<";
-      i = lt + 1;
-      continue;
-    }
-    if (lower.startsWith("<!--", lt)) {
-      if (lower.startsWith("<!-->", lt)) {
-        i = lt + 5;
-        continue;
-      }
-      if (lower.startsWith("<!--->", lt)) {
-        i = lt + 6;
-        continue;
-      }
-      const end = findCommentEnd(lt + 4);
-      i = end === -1 ? n : end;
-      continue;
-    }
-    const gt = tagEnd(inner, lt + 1);
-    if (gt === -1) {
-      text += inner.slice(lt);
-      break;
-    }
-    if (opensElement(lower, lt, "plaintext")) {
-      text += " " + inner.slice(gt + 1);
-      break;
-    }
-    const drop = dropTags.find((tag) => opensElement(lower, lt, tag));
-    const literal2 = drop ? void 0 : TEXT_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
-    const container = drop ?? literal2;
-    if (container) {
-      const close = findTagClose(container, gt + 1);
-      if (close === -1) {
-        text += " ";
-        i = gt + 1;
-        continue;
-      }
-      if (literal2) text += " " + inner.slice(gt + 1, close);
-      const closeEnd = tagEnd(inner, close + 1);
-      text += " ";
-      i = closeEnd === -1 ? n : closeEnd + 1;
-      continue;
-    }
-    const m = /^<\/?\s*([a-z][a-z0-9-]*)/.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)));
-    if (m && BLOCK_TAGS.has(m[1])) text += " ";
-    i = gt + 1;
-  }
-  return text;
-}
-function filenameFallback(filenameSource) {
-  if (!filenameSource) return void 0;
-  const parts = filenameSource.split(/[\\/]/).filter(Boolean);
-  const base = parts[parts.length - 1];
-  if (!base || base === "." || base === "..") return void 0;
-  const normalized = normalizeTitleText(base);
-  return normalized || void 0;
-}
-function inferPageTitle(html, filenameSource) {
-  const lower = asciiLower(html);
-  const { findTagClose, findCommentEnd } = makeScanners(html, lower);
-  let firstH1;
-  let i = 0;
-  const n = html.length;
-  while (i < n) {
-    const lt = html.indexOf("<", i);
-    if (lt === -1) break;
-    if (!startsTag(lower, lt)) {
-      i = lt + 1;
-      continue;
-    }
-    if (lower.startsWith("<!--", lt)) {
-      if (lower.startsWith("<!-->", lt)) {
-        i = lt + 5;
-        continue;
-      }
-      if (lower.startsWith("<!--->", lt)) {
-        i = lt + 6;
-        continue;
-      }
-      const end = findCommentEnd(lt + 4);
-      if (end === -1) break;
-      i = end;
-      continue;
-    }
-    const gt = tagEnd(html, lt + 1);
-    if (gt === -1) break;
-    if (opensElement(lower, lt, "plaintext")) break;
-    const skip = SKIP_CONTAINERS.find((tag) => opensElement(lower, lt, tag));
-    if (skip) {
-      const close = findTagClose(skip, gt + 1);
-      if (close === -1) {
-        i = gt + 1;
-        continue;
-      }
-      const closeEnd = tagEnd(html, close + 1);
-      i = closeEnd === -1 ? n : closeEnd + 1;
-      continue;
-    }
-    if (opensElement(lower, lt, "title")) {
-      const close = findTagClose("title", gt + 1);
-      if (close === -1) {
-        i = gt + 1;
-        continue;
-      }
-      const rawTitle = html.slice(gt + 1, close);
-      const decoded = decodeHtmlEntities(rawTitle).text;
-      const candidate = normalizeTitleText(decoded);
-      if (candidate) return candidate;
-      const closeEnd = tagEnd(html, close + 1);
-      i = closeEnd === -1 ? n : closeEnd + 1;
-      continue;
-    }
-    if (firstH1 === void 0 && opensElement(lower, lt, "h1")) {
-      const close = findTagClose("h1", gt + 1);
-      if (close === -1) {
-        i = gt + 1;
-        continue;
-      }
-      const rawHeading = extractHeadingRawText(html.slice(gt + 1, close));
-      const candidate = normalizeTitleText(decodeHtmlEntities(rawHeading).text);
-      if (candidate) firstH1 = candidate;
-      const closeEnd = tagEnd(html, close + 1);
-      i = closeEnd === -1 ? n : closeEnd + 1;
-      continue;
-    }
-    i = gt + 1;
-  }
-  return firstH1 ?? filenameFallback(filenameSource);
-}
-
-// src/mcp/page-lint.ts
-var PAGE_LINT_LONG_PAGE_BYTES = 16 * 1024;
-var PAGE_LINT_CODES = {
-  external_asset: "external_asset",
-  relative_asset: "relative_asset",
-  no_headings: "no_headings",
-  no_section_ids: "no_section_ids"
-};
-var SKIPPED_BODY = ["script", "style", "textarea", "xmp", "title", "template", "noembed", "noframes", "noscript"];
-var RESOURCE_ATTRS = {
-  script: ["src"],
-  img: ["src", "srcset"],
-  iframe: ["src"],
-  frame: ["src"],
-  source: ["src", "srcset"],
-  video: ["src", "poster"],
-  audio: ["src"],
-  track: ["src"],
-  embed: ["src"],
-  object: ["data"],
-  input: ["src"],
-  image: ["href", "xlink:href"],
-  // SVG <image>
-  use: ["href", "xlink:href"]
-  // SVG <use> pointing at another document
-};
-var HEADINGS = /* @__PURE__ */ new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
-function isSpace2(c) {
-  return c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
-}
-function isAlpha(c) {
-  return c >= 97 && c <= 122 || c >= 65 && c <= 90;
-}
-function externalAt(lower, at) {
-  let i = at;
-  while (i < lower.length && isSpace2(lower.charCodeAt(i))) i++;
-  return lower.startsWith("http://", i) || lower.startsWith("https://", i) || lower.startsWith("//", i);
-}
-function isExternal(value) {
-  return externalAt(value.toLowerCase(), 0);
-}
-function isRelativeUrl(value) {
-  const v2 = value.trim();
-  if (!v2 || v2.startsWith("#") || isExternal(v2)) return false;
-  for (let i = 0; i < v2.length; i++) {
-    const c = v2[i];
-    if (c === ":") return i === 0;
-    if (c === "/" || c === "?" || c === "#") return true;
-  }
-  return true;
-}
-function relativeSrcsetCount(value) {
-  return srcsetUrls(value).filter(isRelativeUrl).length;
-}
-function srcsetUrls(value) {
-  const urls = [];
-  const n = value.length;
-  let i = 0;
-  while (i < n) {
-    while (i < n && (isSpace2(value.charCodeAt(i)) || value[i] === ",")) i++;
-    if (i >= n) break;
-    const start = i;
-    while (i < n && !isSpace2(value.charCodeAt(i))) i++;
-    let url2 = value.slice(start, i);
-    if (url2.endsWith(",")) {
-      url2 = url2.replace(/,+$/, "");
-    } else {
-      while (i < n && value[i] !== ",") i++;
-    }
-    if (url2) urls.push(url2);
-  }
-  return urls;
-}
-function externalSrcsetCount(value) {
-  return srcsetUrls(value).filter(isExternal).length;
-}
-function isCssNewline(c) {
-  return c === 10 || c === 13 || c === 12;
-}
-function isHexDigit(c) {
-  return c >= 48 && c <= 57 || c >= 97 && c <= 102 || c >= 65 && c <= 70;
-}
-function isNameChar(c) {
-  return isAlpha(c) || c >= 48 && c <= 57 || c === 95 || c === 45 || c >= 128;
-}
-function isEscapeAt(css, i) {
-  return css.charCodeAt(i) === 92 && i + 1 < css.length && !isCssNewline(css.charCodeAt(i + 1));
-}
-function consumeEscape(css, i) {
-  let j = i + 1;
-  if (isHexDigit(css.charCodeAt(j))) {
-    const hexStart = j;
-    while (j < css.length && j - hexStart < 6 && isHexDigit(css.charCodeAt(j))) j++;
-    const cp = parseInt(css.slice(hexStart, j), 16);
-    if (css.charCodeAt(j) === 13 && css.charCodeAt(j + 1) === 10) j += 2;
-    else if (isSpace2(css.charCodeAt(j))) j++;
-    const ok = cp > 0 && cp <= 1114111 && !(cp >= 55296 && cp <= 57343);
-    return [ok ? String.fromCodePoint(cp) : "\uFFFD", j];
-  }
-  return [css[j] ?? "", j + 1];
-}
-function consumeName(css, i) {
-  let name = "";
-  while (i < css.length) {
-    const c = css.charCodeAt(i);
-    if (isNameChar(c)) {
-      name += css[i];
-      i++;
-    } else if (isEscapeAt(css, i)) {
-      const [d, j] = consumeEscape(css, i);
-      name += d;
-      i = j;
-    } else break;
-  }
-  return [name, i];
-}
-function consumeString(css, i) {
-  const quote = css.charCodeAt(i);
-  let value = "";
-  i++;
-  while (i < css.length) {
-    const d = css.charCodeAt(i);
-    if (d === quote) return [value, i + 1];
-    if (isCssNewline(d)) return [value, i];
-    if (d === 92) {
-      if (i + 1 >= css.length) return [value, i + 1];
-      const e = css.charCodeAt(i + 1);
-      if (e === 13 && css.charCodeAt(i + 2) === 10) {
-        i += 3;
-        continue;
-      }
-      if (isCssNewline(e)) {
-        i += 2;
-        continue;
-      }
-      const [dec, j] = consumeEscape(css, i);
-      value += dec;
-      i = j;
-      continue;
-    }
-    value += css[i];
-    i++;
-  }
-  return [value, i];
-}
-function scanCss(css, onToken) {
-  const n = css.length;
-  let i = 0;
-  while (i < n) {
-    const c = css.charCodeAt(i);
-    if (c === 47 && css.charCodeAt(i + 1) === 42) {
-      const close = css.indexOf("*/", i + 2);
-      const end = close === -1 ? n : close + 2;
-      onToken({ kind: "comment", start: i, end });
-      i = end;
-    } else if (c === 34 || c === 39) {
-      const [value, j] = consumeString(css, i);
-      onToken({ kind: "string", value });
-      i = j;
-    } else if (isSpace2(c)) {
-      while (i < n && isSpace2(css.charCodeAt(i))) i++;
-      onToken({ kind: "space" });
-    } else if (c === 64 || c === 35) {
-      const [name, j] = consumeName(css, i + 1);
-      onToken(name ? { kind: c === 64 ? "at" : "hash", name: name.toLowerCase() } : { kind: "other" });
-      i = name ? j : i + 1;
-    } else if (isNameChar(c) || isEscapeAt(css, i)) {
-      const [rawName, j] = consumeName(css, i);
-      const name = rawName.toLowerCase();
-      if (name === "url" && css.charCodeAt(j) === 40) {
-        let k = j + 1;
-        while (k < n && isSpace2(css.charCodeAt(k))) k++;
-        const q = css.charCodeAt(k);
-        if (q === 34 || q === 39) {
-          const [value, m] = consumeString(css, k);
-          onToken({ kind: "url", value });
-          i = m;
-        } else {
-          let value = "";
-          while (k < n && css.charCodeAt(k) !== 41) {
-            if (isEscapeAt(css, k)) {
-              const [d, m] = consumeEscape(css, k);
-              value += d;
-              k = m;
-            } else {
-              value += css[k];
-              k++;
-            }
-          }
-          onToken({ kind: "url", value: value.trim() });
-          i = Math.min(k + 1, n);
-        }
-      } else {
-        onToken({ kind: "ident", name });
-        i = j;
-      }
-    } else if (c === 92) {
-      i += 2;
-    } else {
-      onToken({ kind: "other" });
-      i++;
-    }
-  }
-}
-function externalCssRefs(css) {
-  const counts = { url: 0, import: 0 };
-  let afterImport = false;
-  scanCss(css, (t) => {
-    if (t.kind === "space" || t.kind === "comment") return;
-    if (afterImport) {
-      afterImport = false;
-      if (t.kind === "string" || t.kind === "url") {
-        if (isExternal(t.value)) counts.import++;
-        return;
-      }
-    }
-    if (t.kind === "at" && t.name === "import") afterImport = true;
-    else if (t.kind === "url" && isExternal(t.value)) counts.url++;
-  });
-  return counts;
-}
-function readStartTag(html, lower, at) {
-  const n = html.length;
-  let i = at;
-  while (i < n && !isSpace2(lower.charCodeAt(i)) && lower[i] !== "/" && lower[i] !== ">") i++;
-  const name = lower.slice(at, i);
-  const attrs = /* @__PURE__ */ Object.create(null);
-  while (i < n) {
-    while (i < n && (isSpace2(lower.charCodeAt(i)) || lower[i] === "/")) i++;
-    if (i >= n) break;
-    if (lower[i] === ">") return { name, attrs, end: i + 1 };
-    const nameStart = i;
-    i++;
-    while (i < n && !isSpace2(lower.charCodeAt(i)) && lower[i] !== "/" && lower[i] !== ">" && lower[i] !== "=") i++;
-    const attr = lower.slice(nameStart, i);
-    let j = i;
-    while (j < n && isSpace2(lower.charCodeAt(j))) j++;
-    let value = "";
-    if (lower[j] === "=") {
-      j++;
-      while (j < n && isSpace2(lower.charCodeAt(j))) j++;
-      const q = html[j];
-      if (q === '"' || q === "'") {
-        const close = html.indexOf(q, j + 1);
-        value = html.slice(j + 1, close === -1 ? n : close);
-        j = close === -1 ? n : close + 1;
-      } else {
-        const start = j;
-        while (j < n && !isSpace2(lower.charCodeAt(j)) && lower[j] !== ">") j++;
-        value = html.slice(start, j);
-      }
-      i = j;
-    }
-    if (!(attr in attrs)) attrs[attr] = value;
-  }
-  return { name, attrs, end: n };
-}
-function lintPage(html) {
-  const lower = html.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
-  const n = html.length;
-  const lastAt = /* @__PURE__ */ new Map();
-  const findClose = (tag, from) => {
-    const needle = `</${tag}`;
-    const prev = lastAt.get(needle);
-    if (prev !== void 0 && (prev === -1 || prev >= from)) return prev;
-    const at = lower.indexOf(needle, from);
-    lastAt.set(needle, at);
-    return at;
-  };
-  let commentEnd = -2;
-  const blocked = /* @__PURE__ */ new Map();
-  const add = (source, count2 = 1) => {
-    if (count2 > 0) blocked.set(source, (blocked.get(source) ?? 0) + count2);
-  };
-  const addCss = (css, where) => {
-    const refs = externalCssRefs(css);
-    add(`CSS url() in ${where}`, refs.url);
-    add(`CSS @import in ${where}`, refs.import);
-  };
-  const relative = /* @__PURE__ */ new Map();
-  const addRelative = (source, count2 = 1) => {
-    if (count2 > 0) relative.set(source, (relative.get(source) ?? 0) + count2);
-  };
-  let headings = 0;
-  let sectionIds = 0;
-  let i = 0;
-  while (i < n) {
-    const lt = lower.indexOf("<", i);
-    if (lt === -1) break;
-    if (lower.startsWith("<!--", lt)) {
-      if (commentEnd !== -1 && commentEnd < lt + 4) commentEnd = lower.indexOf("-->", lt + 4);
-      i = commentEnd === -1 ? n : commentEnd + 3;
-      continue;
-    }
-    const next = lower.charCodeAt(lt + 1);
-    if (next === 47 || next === 33 || next === 63) {
-      const gt = lower.indexOf(">", lt + 2);
-      i = gt === -1 ? n : gt + 1;
-      continue;
-    }
-    if (!isAlpha(next)) {
-      i = lt + 1;
-      continue;
-    }
-    const tag = readStartTag(html, lower, lt + 1);
-    i = tag.end;
-    if (tag.name === "plaintext") break;
-    if (HEADINGS.has(tag.name)) {
-      headings++;
-      if (tag.attrs.id?.trim()) sectionIds++;
-    } else if (tag.name === "section" && tag.attrs.id?.trim()) {
-      sectionIds++;
-    }
-    const resourceAttrs = RESOURCE_ATTRS[tag.name];
-    if (resourceAttrs) {
-      for (const attr of resourceAttrs) {
-        const value = tag.attrs[attr];
-        if (value === void 0) continue;
-        if (attr === "srcset") {
-          add(`${tag.name} srcset`, externalSrcsetCount(value));
-          addRelative(`${tag.name} srcset`, relativeSrcsetCount(value));
-        } else if (isExternal(value)) add(`${tag.name} ${attr}`);
-        else if (isRelativeUrl(value)) addRelative(`${tag.name} ${attr}`);
-      }
-    }
-    if (tag.name === "link" && tag.attrs.href !== void 0) {
-      const rels = (tag.attrs.rel ?? "").toLowerCase().split(/\s+/);
-      const kind = ["stylesheet", "modulepreload", "preload", "icon"].find((r) => rels.includes(r));
-      if (kind && isExternal(tag.attrs.href)) add(`link href (${kind})`);
-      else if (kind && isRelativeUrl(tag.attrs.href)) addRelative(`link href (${kind})`);
-    }
-    if (tag.attrs.style) addCss(tag.attrs.style, "a style attribute");
-    if (SKIPPED_BODY.includes(tag.name)) {
-      const close = findClose(tag.name, tag.end);
-      if (close === -1) continue;
-      if (tag.name === "style") addCss(html.slice(tag.end, close), "<style>");
-      const gt = lower.indexOf(">", close);
-      i = gt === -1 ? n : gt + 1;
-    }
-  }
-  const warnings = [];
-  if (blocked.size > 0) {
-    const sources = [...blocked].map(([source, count2]) => ({ source, count: count2 }));
-    const total = sources.reduce((sum, s) => sum + s.count, 0);
-    warnings.push({
-      code: PAGE_LINT_CODES.external_asset,
-      count: total,
-      sources,
-      message: `${total} external asset reference${total === 1 ? "" : "s"} will not load (the page has no network): ${sources.map((s) => `${s.source} x${s.count}`).join(", ")}. Inline images and fonts as data: URIs and styles and scripts as inline <style>/<script>; video, audio, iframes and objects won't load at all.`
-    });
-  }
-  if (relative.size > 0) {
-    const sources = [...relative].map(([source, count2]) => ({ source, count: count2 }));
-    const total = sources.reduce((sum, s) => sum + s.count, 0);
-    warnings.push({
-      code: PAGE_LINT_CODES.relative_asset,
-      count: total,
-      sources,
-      message: `${total} relative asset path${total === 1 ? "" : "s"} won't load in the review frame: ${sources.map((s) => `${s.source} x${s.count}`).join(", ")}. The page renders from a document with no base URL, so inline images and fonts as data: URIs and styles as inline <style>.`
-    });
-  }
-  if (headings === 0) {
-    warnings.push({
-      code: PAGE_LINT_CODES.no_headings,
-      message: "The page has no headings (<h1>-<h6>). Add an <h1> and an <h2> per section so your pair can skim it."
-    });
-  }
-  if (sectionIds === 0 && Buffer.byteLength(html, "utf8") > PAGE_LINT_LONG_PAGE_BYTES) {
-    warnings.push({
-      code: PAGE_LINT_CODES.no_section_ids,
-      message: `The page is over ${PAGE_LINT_LONG_PAGE_BYTES / 1024} KiB but no <section> or heading has an id. Wrap each part in <section id="..."> so your pair can navigate it and comments stay anchored across revisions.`
-    });
-  }
-  return warnings;
-}
-function formatPageLintWarnings(warnings) {
-  if (warnings.length === 0) return "";
-  return `
-
-Page warnings (non-blocking; the page was presented):
-${warnings.map((w) => `- ${w.message}`).join("\n")}`;
-}
-function safeLintPage(html) {
-  if (typeof html !== "string") return [];
-  try {
-    return lintPage(html);
-  } catch {
-    return [];
-  }
-}
-
-// src/mcp/tools/present-page.ts
-function refuse(message) {
-  const code = TOOL_ERROR_CODES.INPUT_VALIDATION_FAILED;
-  return {
-    ok: false,
-    error: {
-      content: [{ type: "text", text: `${code}: present_page refused \u2014 ${message} The artifact was NOT created.` }],
-      isError: true,
-      _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
-    }
-  };
-}
-function isWithin(root, target) {
-  const rel = path27.relative(root, target);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path27.sep}`) && !path27.isAbsolute(rel);
-}
-function nativeRealpath(p) {
-  try {
-    return fs25.realpathSync.native(p);
-  } catch {
-    try {
-      return fs25.realpathSync(p);
-    } catch {
-      return p;
-    }
-  }
-}
-function isInDaemonDir(root, target) {
-  const first = path27.relative(root, target).split(path27.sep)[0] ?? "";
-  return first.toLowerCase() === ".deeppairing";
-}
-function readPageSource(projectRoot2, requested) {
-  if (requested.includes("\0")) return refuse("`path` contains a NUL byte.");
-  let rootReal;
-  try {
-    rootReal = fs25.realpathSync(projectRoot2);
-  } catch {
-    return refuse("the project root could not be resolved, so `path` cannot be checked. Pass the page inline as `html`.");
-  }
-  const lexical = path27.resolve(projectRoot2, requested);
-  if (!isWithin(projectRoot2, lexical) && !isWithin(rootReal, lexical)) {
-    return refuse(`\`path\` "${requested}" is outside the project root. Write the page inside the project, or pass it inline as \`html\`.`);
-  }
-  if (isInDaemonDir(projectRoot2, lexical) || isInDaemonDir(rootReal, lexical)) {
-    return refuse(`\`path\` "${requested}" is inside .deeppairing/, deepPairing's own state directory. Write the page elsewhere in the project.`);
-  }
-  let real;
-  try {
-    real = fs25.realpathSync(lexical);
-  } catch {
-    return refuse(`no file at \`path\` "${requested}" (resolved inside the project root).`);
-  }
-  if (!isWithin(rootReal, real)) {
-    return refuse(`\`path\` "${requested}" resolves (through a symlink) outside the project root.`);
-  }
-  if (isInDaemonDir(nativeRealpath(rootReal), nativeRealpath(real))) {
-    return refuse(`\`path\` "${requested}" resolves (through a symlink) into .deeppairing/, deepPairing's own state directory.`);
-  }
-  const { O_RDONLY, O_NOFOLLOW: O_NOFOLLOW2, O_NONBLOCK: O_NONBLOCK2 } = fs25.constants;
-  let fd;
-  try {
-    fd = fs25.openSync(real, O_RDONLY | (O_NOFOLLOW2 ?? 0) | (O_NONBLOCK2 ?? 0));
-  } catch {
-    return refuse(`\`path\` "${requested}" could not be opened.`);
-  }
-  let html;
-  try {
-    let again;
-    try {
-      again = fs25.realpathSync(lexical);
-    } catch {
-      return refuse(`\`path\` "${requested}" changed while it was being read.`);
-    }
-    if (again !== real || !isWithin(rootReal, again)) {
-      return refuse(`\`path\` "${requested}" changed while it was being read.`);
-    }
-    const stat = fs25.fstatSync(fd);
-    if (!stat.isFile()) return refuse(`\`path\` "${requested}" is not a regular file.`);
-    if (stat.size > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("present_page", stat.size) };
-    const buf = Buffer.alloc(PAGE_HTML_MAX_BYTES + 1);
-    let total = 0;
-    while (total < buf.length) {
-      const got = fs25.readSync(fd, buf, total, buf.length - total, total);
-      if (got === 0) break;
-      total += got;
-    }
-    if (total > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("present_page", total) };
-    html = buf.subarray(0, total).toString("utf8");
-  } catch {
-    return refuse(`\`path\` "${requested}" could not be read.`);
-  } finally {
-    try {
-      fs25.closeSync(fd);
-    } catch {
-    }
-  }
-  if (!html.trim()) return refuse(`the file at \`path\` "${requested}" is empty.`);
-  const sourcePath = path27.relative(rootReal, real).split(path27.sep).join("/");
-  return { ok: true, html, sourcePath };
-}
-async function presentPage(ctx, args, opts = {}) {
-  const validated = validatePresentPageInput(args);
-  if (!validated.ok) return validated.error;
-  const input = validated.data;
-  let html;
-  let sourcePath;
-  if (input.path !== void 0) {
-    const source = readPageSource(opts.projectRoot ?? resolveProjectRoot().projectRoot, input.path);
-    if (!source.ok) return source.error;
-    html = source.html;
-    sourcePath = source.sourcePath;
-  } else {
-    html = input.html ?? "";
-  }
-  const title = input.title ?? inferPageTitle(html, sourcePath);
-  if (!title) {
-    return refuse("`title` was omitted and could not be inferred from `<title>`, `<h1>`, or a filename. Pass `title` explicitly.").error;
-  }
-  const content = {
-    title,
-    ...input.summary !== void 0 ? { summary: input.summary } : {},
-    html,
-    ...sourcePath !== void 0 ? { sourcePath } : {},
-    ...input.concept !== void 0 ? { concept: input.concept } : {}
-  };
-  const pre = await preflightArtifact(ctx, "present_page", "page", title, content, opts.standalone ? { standalone: true } : {});
-  if (!pre.ok) return pre.response;
-  const dedup = await ctx.helpers.beginPresentIdempotency("present_page", hashPresentArgs({ ...args ?? {}, html }));
-  if (dedup.duplicate) {
-    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
-    return withPresentUrls(
-      buildDedupResponse(dedup.duplicate, dupPort),
-      dupPort,
-      ctx.store.getSessionId?.(),
-      dedup.duplicate.artifactId
-    );
-  }
-  const id = opts.standalone?.artifactId ?? `art_${nanoid3(10)}`;
-  let artifact;
-  try {
-    const createInput = {
-      id,
-      type: "page",
-      title,
-      content,
-      feature: typeof args?.feature === "string" ? args.feature : void 0,
-      presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : void 0
-    };
-    if (opts.standalone) {
-      const write = opts.standalone.persist(createInput);
-      if ("replay" in write) return write.replay;
-      artifact = write.artifact;
-    } else {
-      artifact = await ctx.store.createArtifact(createInput);
-    }
-  } catch (e) {
-    dedup.abort?.();
-    throw e;
-  }
-  dedup.commit?.(id);
-  const secretMatches = artifact.secretWarnings ?? [];
-  await persistPreflightTrace(ctx.store, ctx.broadcast, artifact, "present_page", pre.trace);
-  ctx.broadcast({ type: "artifact_created", artifact });
-  if (secretMatches.length > 0) {
-    ctx.broadcast({
-      type: "secret_warning",
-      artifactId: artifact.id,
-      patterns: secretMatches.map((m) => m.pattern),
-      labels: secretMatches.map((m) => m.label)
-    });
-  }
-  notifyResourcesListChanged(ctx.server);
-  if (ctx.server) await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
-  await ctx.helpers.autoNameSession(artifact.title);
-  const servedNote = await linkServedRequest(ctx.store, args, artifact.id);
-  const traceSummary = formatPreflightTraceSummary(pre.trace);
-  const nudge = await revisionNudge(ctx.store, "page", title, id);
-  const warnings = safeLintPage(html);
-  const from = sourcePath ? ` from ${sourcePath}` : "";
-  const watchNote = sourcePath ? ` While it is under review, saving ${sourcePath} records a new version automatically (after ~2s of quiet, at most one per 10s); check_feedback tells you when, and which page comments lost their spot.` : "";
-  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
-  return withPresentUrls({
-    content: [{
-      type: "text",
-      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`
-    }],
-    ...warnings.length > 0 ? { structuredContent: { warnings } } : {}
-  }, reviewPort, ctx.store.getSessionId?.(), id);
-}
-
-// src/daemon/standalone-page.ts
-var receiptSchema2 = external_exports.object({
-  version: external_exports.literal(1),
-  fingerprint: receiptDigestSchema,
-  /** Digest of the page payload about to be written (title excluded: it can be renamed). */
-  contentDigest: receiptDigestSchema.optional(),
-  committed: external_exports.literal(true).optional()
-}).strict();
-function isClientRelativePath(p) {
-  return !path28.isAbsolute(p) && !path28.win32.isAbsolute(p) && !/^[\\/]/.test(p) && !p.includes("\0");
-}
-function contentDigest(content) {
-  const { title: _title, ...payload } = PageContentSchema.parse(content);
-  return operationDigest(payload);
-}
-function inputRefusal(message) {
-  const code = TOOL_ERROR_CODES.INPUT_VALIDATION_FAILED;
-  return {
-    content: [{ type: "text", text: `${code}: present page refused \u2014 ${message} The artifact was NOT created.` }],
-    isError: true,
-    _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
-  };
-}
-function pageIdentity(projectRoot2, sessionId, operationId) {
-  const dir = path28.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  return {
-    dir,
-    receiptPath: path28.join(dir, `present-page-${operationId}.json`),
-    artifactId: `art_${standaloneOperationKey(projectRoot2, sessionId, "present_page", operationId)}`
-  };
-}
-function pageArgs(input) {
-  const args = {};
-  for (const key2 of ["title", "summary", "concept", "html", "path"]) {
-    if (input[key2] !== void 0) args[key2] = input[key2];
-  }
-  return args;
-}
-function pageReplayReply(artifactId, disk, artifacts) {
-  const saved = PageContentSchema.safeParse(disk.content);
-  const sourcePath = saved.success ? saved.data.sourcePath : void 0;
-  const backing = artifacts.find((a) => a.id === artifactId);
-  const latest = backing && findPageSuccessor(backing, artifacts);
-  const version2 = backing?.version ?? (typeof disk.version === "number" ? disk.version : 1);
-  const status = String(backing?.status ?? disk.status ?? "draft");
-  const current = latest ? { currentArtifactId: latest.id, currentVersion: latest.version, currentStatus: latest.status } : void 0;
-  const moved = current ? ` It is ${status}; the page has since moved to v${current.currentVersion} (${current.currentArtifactId}, ${current.currentStatus}).` : isClosedArtifactStatus(status) ? ` It is ${status}.` : "";
-  return {
-    content: [{ type: "text", text: `This operation already presented page artifact ${artifactId} (v${version2}).${moved}` }],
-    structuredContent: { artifactId, ...sourcePath ? { sourcePath } : {}, replayed: true, status, ...current ?? {} }
-  };
-}
-function replayEndedStandalonePage(projectRoot2, sessionId, operationId, input, readSnapshot) {
-  const { artifactId, receiptPath: receiptPath2 } = pageIdentity(projectRoot2, sessionId, operationId);
-  const saved = readRegularJsonFile(receiptPath2);
-  if (saved === void 0) return null;
-  const receipt = receiptSchema2.parse(saved);
-  if (!receipt.committed) return null;
-  if (input.path !== void 0 && !isClientRelativePath(input.path)) {
-    return inputRefusal("`path` must be relative to the project root; absolute paths are not accepted from the CLI.");
-  }
-  if (receipt.fingerprint !== callFingerprint("present_page", pageArgs(input))) return standaloneOperationConflict("page input");
-  const snapshot = readSnapshot();
-  const disk = snapshot.record("artifacts.json", "id", artifactId);
-  if (!disk || disk.sessionId !== sessionId || disk.type !== "page" || !receipt.contentDigest || contentDigest(disk.content) !== receipt.contentDigest) {
-    throw new Error("Durable standalone page does not match its committed receipt.");
-  }
-  return pageReplayReply(artifactId, disk, snapshot.getArtifacts());
-}
-function pageOperation(projectRoot2, store, operationId) {
-  const sessionId = store.getSessionId();
-  const { dir, receiptPath: receiptPath2, artifactId } = pageIdentity(projectRoot2, sessionId, operationId);
-  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path28.join(dir, ".standalone-page.lock"), run);
-  const readReceipt = () => receiptSchema2.parse(readJsonFile(receiptPath2));
-  function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
-    const disk = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
-    if (disk) {
-      if (disk.sessionId !== sessionId || disk.type !== "page") {
-        throw new Error("Standalone page operation has a conflicting durable artifact.");
-      }
-      if (!receipt.committed) {
-        if (!receipt.contentDigest || contentDigest(disk.content) !== receipt.contentDigest) {
-          throw new Error("Durable standalone page does not match its prepared receipt.");
-        }
-        if (!snapshot) save2({ ...receipt, committed: true });
-      }
-      if (snapshot) return { content: [] };
-      return pageReplayReply(artifactId, disk, store.getArtifacts());
-    }
-    if (receipt.committed || verifyOnly) throw new Error("Standalone page operation is missing its durable artifact.");
-    const buffered = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((row) => row.id === artifactId);
-    if (!buffered) return null;
-    if (durableOnly) throw new Error("Standalone page has buffered effects without a durable artifact.");
-    if (buffered.sessionId !== sessionId || buffered.type !== "page" || !receipt.contentDigest || contentDigest(buffered.content) !== receipt.contentDigest) {
-      throw new Error("Standalone page artifact does not match its receipt.");
-    }
-    store.forceFlush();
-    return recover(receipt, true);
-  }
-  return { artifactId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover };
-}
-function planStandalonePageRecovery(projectRoot2, store, operationId, snapshot) {
-  const operation = pageOperation(projectRoot2, store, operationId);
-  const receipt = operation.readReceipt();
-  const found = operation.recover(receipt, false, true, snapshot);
-  if (!found || receipt.committed) return;
-  return () => {
-    operation.lock(() => operation.recover(operation.readReceipt(), false, true));
-  };
-}
-async function presentStandalonePage(projectRoot2, store, operationId, input, port, broadcast) {
-  if (input.path !== void 0 && !isClientRelativePath(input.path)) {
-    return inputRefusal("`path` must be relative to the project root; absolute paths are not accepted from the CLI.");
-  }
-  const args = pageArgs(input);
-  const fingerprint = callFingerprint("present_page", args);
-  const { artifactId, receiptPath: receiptPath2, save: save2, lock, readReceipt, recover } = pageOperation(projectRoot2, store, operationId);
-  const conflict = () => standaloneOperationConflict("page input");
-  const existing = lock(() => {
-    const saved = readJsonFile(receiptPath2);
-    if (saved === void 0) {
-      save2({ version: 1, fingerprint });
-      return null;
-    }
-    const receipt = receiptSchema2.parse(saved);
-    return receipt.fingerprint === fingerprint ? recover(receipt) : conflict();
-  });
-  if (existing) return existing;
-  let refusalReason;
-  let sourcePath;
-  const result2 = await presentPage({
-    store,
-    port,
-    broadcast,
-    helpers: {
-      tryElicit: async () => null,
-      autoNameSession: async () => {
-      },
-      getPassiveFeedback: async () => "",
-      beginPresentIdempotency: async () => ({}),
-      preflightRejectedApproaches: async (...gateInput) => {
-        const preflight = await preflightRejectedApproaches(store, broadcast, ...gateInput);
-        if (!preflight.ok && typeof preflight.event.match.reason === "string") refusalReason = preflight.event.match.reason;
-        return preflight;
-      }
-    }
-  }, args, {
-    projectRoot: projectRoot2,
-    standalone: {
-      artifactId,
-      persist: (createInput) => lock(() => {
-        const receipt = readReceipt();
-        if (receipt.fingerprint !== fingerprint) return { replay: conflict() };
-        const replay = recover(receipt);
-        if (replay) return { replay };
-        const prepared = { ...receipt, contentDigest: contentDigest(createInput.content) };
-        save2(prepared);
-        const artifact = store.createArtifact(createInput);
-        store.forceFlush();
-        recover(prepared, true);
-        sourcePath = PageContentSchema.parse(artifact.content).sourcePath;
-        return { artifact };
-      })
-    }
-  });
-  if (result2.isError && refusalReason !== void 0) {
-    return { ...result2, structuredContent: { ...result2.structuredContent, code: ERROR_CODES.rejected_approach_blocked, reason: refusalReason } };
-  }
-  if (result2.isError || result2.structuredContent?.replayed === true) return result2;
-  return { ...result2, structuredContent: { ...result2.structuredContent, artifactId, ...sourcePath ? { sourcePath } : {} } };
-}
-
-// src/daemon/standalone-revise-page.ts
-import path29 from "node:path";
-
-// src/mcp/skeleton-reshape.ts
-function writeReshapeScope(args) {
-  try {
-    const oldSteps = (args.oldPlan.content ?? {}).steps ?? [];
-    const newSteps = (args.newContent ?? {}).steps ?? [];
-    const isSkel = (steps) => steps.some((st) => typeof st?.skelId === "string" && st.skelId.length > 0);
-    if (!isSkel(oldSteps) && !isSkel(newSteps)) return;
-    const root = resolveProjectRoot();
-    const workspaceRoot = root.worktree?.workspaceRoot ?? root.projectRoot;
-    const declared = [
-      ...planDeclaredFiles(args.oldPlan.content),
-      ...planDeclaredFiles(args.newContent)
-    ];
-    const fenced = scanSkeletonFences(workspaceRoot, { files: [...new Set(declared)] }).fences.map((f) => f.file);
-    const files = [.../* @__PURE__ */ new Set([...declared, ...fenced])];
-    const restoreSkelIds = oldSteps.filter((st) => typeof st?.skelId === "string" && st.skelId && st.status === "in_progress").map((st) => st.skelId);
-    clearReshapeRestores(root.projectRoot, args.oldPlan.id, args.newId);
-    writeSkeletonScope(root.projectRoot, {
-      artifactId: args.newId,
-      planTitle: args.newTitle,
-      activeSkelIds: [],
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      sessionId: args.sessionId,
-      workspaceRoot,
-      reshape: { fromId: args.oldPlan.id, files, restoreApproved: args.oldPlan.status === "approved", restoreSkelIds }
-    });
-  } catch {
-  }
-}
-
-// src/mcp/requirement-claims.ts
-function claimWriteNotes(claims, ref, artifacts, sessionId) {
-  if (claims.length === 0) return [];
-  const n = `${claims.length} requirement claim${claims.length === 1 ? "" : "s"}`;
-  const pin = ref ? resolveDebriefPin(ref, artifacts, sessionId) : { state: "none" };
-  if (pin.state !== "ready") {
-    return [`${n} saved with no usable brief link, so ${claims.length === 1 ? "it shows" : "they show"} as unattributed, never as coverage. Pin the brief (briefRef) on a revision to attribute them.`];
-  }
-  const rows = pin.brief.content.requirements;
-  const notes = [`${n} saved as your account against ${pin.artifactId} v${pin.view.version}. Your pair sees them as agent-reported claims, not acceptance.`];
-  for (const c of claims) {
-    const match2 = matchBriefGrain(rows, c.requirementId);
-    if (match2 === "unknown") notes.push(`requirement ${JSON.stringify(c.requirementId)} isn't in ${pin.artifactId} v${pin.view.version}. The claim is kept and marked unknown.`);
-    if (match2 === "ambiguous") notes.push(`requirement ${JSON.stringify(c.requirementId)} matches more than one row in ${pin.artifactId} v${pin.view.version} (a legacy duplicate id). The claim is kept and marked ambiguous.`);
-  }
-  return notes;
-}
-var own = (o, k) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
-var NOTHING_CHANGED = "Nothing was created and the earlier version is unchanged.";
-function reviseDebriefPin(old, args, supplied, artifacts) {
-  const reserved = ["briefRef", ...SERVER_SET_DEBRIEF_KEYS].filter((k) => own(supplied, k));
-  if (reserved.length > 0) {
-    return { error: `revise_artifact: ${reserved.map((k) => `content.${k}`).join(", ")} can't be set in content. A debrief's brief pin is the top-level \`briefRef\` argument; claim origin and link diagnostics are set by the server (don't echo them from the earlier version). ${NOTHING_CHANGED}` };
-  }
-  if (!hasRawBriefRef(args)) return { changed: false, notes: [] };
-  const raw2 = args.briefRef;
-  if (raw2 === null) {
-    return { error: `revise_artifact: removing a debrief's brief pin (briefRef: null) is unsupported. Omit briefRef to keep the pin, or pass a new {artifactId} with replacement requirementClaims. ${NOTHING_CHANGED}` };
-  }
-  const n = normalizeDebriefBriefRef(raw2, [...artifacts], old.sessionId);
-  if (!n.ref) {
-    return { error: `revise_artifact: the new briefRef can't be admitted, so the revision was refused (a revision never keeps old claims after dropping a new pin). ${n.notes.join(" ")} ${NOTHING_CHANGED}` };
-  }
-  const changed = stableStringify(n.ref) !== stableStringify(carriedBriefRef(old) ?? null);
-  if (changed && !own(supplied, "requirementClaims")) {
-    return { error: `revise_artifact: changing a debrief's brief pin (to ${n.ref.artifactId}) needs replacement requirementClaims in content (an empty array is fine), so claims made against the old version never attach to the new one. ${NOTHING_CHANGED}` };
-  }
-  return { ref: n.ref, changed, notes: n.notes };
-}
-function carryDebriefClaims(old, content, newId, pin, validated) {
-  const prior = old.content ?? {};
-  if (own(content, "requirementClaims")) {
-    const list2 = validated?.requirementClaims ?? content.requirementClaims;
-    if (Array.isArray(list2) && list2.length > 0) {
-      content.requirementClaims = list2;
-      content[CLAIMS_ORIGIN_KEY] = newId;
-    } else {
-      delete content.requirementClaims;
-    }
-  } else if (prior.requirementClaims !== void 0) {
-    content.requirementClaims = structuredClone(prior.requirementClaims);
-    if (prior[CLAIMS_ORIGIN_KEY] !== void 0) content[CLAIMS_ORIGIN_KEY] = structuredClone(prior[CLAIMS_ORIGIN_KEY]);
-  }
-  if (!pin?.ref && prior[BRIEF_REF_DIAGNOSTIC_KEY] !== void 0) content[BRIEF_REF_DIAGNOSTIC_KEY] = structuredClone(prior[BRIEF_REF_DIAGNOSTIC_KEY]);
-}
-function debriefReviseNotes(saved, pin, artifacts) {
-  const c = saved.content ?? {};
-  const notes = [...pin?.notes ?? []];
-  const read = readRequirementClaims(c.requirementClaims);
-  if (read.kind === "ok" && c[CLAIMS_ORIGIN_KEY] === saved.id) {
-    notes.push(...claimWriteNotes(read.claims, saved.briefRef, artifacts, saved.sessionId));
-  } else if (c.requirementClaims !== void 0) {
-    notes.push(`Requirement claims carried unchanged from ${typeof c[CLAIMS_ORIGIN_KEY] === "string" ? c[CLAIMS_ORIGIN_KEY] : "an earlier report (origin unknown)"}; they keep their original report provenance.`);
-  }
-  return notes.length > 0 ? `
-
-${notes.join("\n")}` : "";
-}
-
-// src/mcp/tools/revise-artifact.ts
-var SUPERSEDE_VALIDATORS = {
-  research: validatePresentFindingsInput,
-  spec: validatePresentSpecInput,
-  plan: validatePresentPlanInput,
-  decision: validatePresentOptionsInput,
-  code_change: validatePresentCodeChangeInput,
-  // #171 — without this entry the lookup returned undefined and a malformed
-  // changeset (e.g. files: "nope") superseded straight to disk as a silently
-  // empty v2 with no error for the agent to self-correct from.
-  changeset: validatePresentChangesetInput,
-  // #190 — a revised debrief must pass the same strict validator as
-  // present_debrief (summary required, echo guard, optional-tolerant rest).
-  debrief: validatePresentDebriefInput,
-  // #190 A2 — a revised explainer must pass the same strict validator as
-  // present_explainer (title + overview + non-empty sections, echo guard).
-  explainer: validatePresentExplainerInput,
-  // #680 — a revised page carries the new version as inline html (the strict
-  // stored shape; `path` re-reads are the file-watch slice).
-  page: validateRevisePageInput,
-  reasoning: validateLogReasoningInput
-};
-function revisionNote(artifactId, reason) {
-  return `Superseded by ${artifactId}: ${reason}`;
-}
-function parentSupersededInfo(err) {
-  if (err instanceof ParentSupersededError) return { successorId: err.successorId, successorVersion: err.successorVersion, successorFromFile: err.successorFromFile };
-  const e = err;
-  if (e?.code !== "parent_superseded") return null;
-  const b = e.body && typeof e.body === "object" ? e.body : {};
-  return {
-    ...typeof b.successorId === "string" ? { successorId: b.successorId } : {},
-    ...typeof b.successorVersion === "number" ? { successorVersion: b.successorVersion } : {},
-    successorFromFile: b.successorFromFile === true
-  };
-}
-function pageChangedUnderYou(artifactId, successorId, successorVersion, fromFile) {
-  const winner = successorId ? `${successorId}${successorVersion ? ` (v${successorVersion})` : ""}` : "a newer version";
-  const how = fromFile ? `the page file watch auto-recorded ${winner} from the page's source file` : `${winner} was recorded first`;
-  return {
-    content: [{ type: "text", text: `revise_artifact: ${artifactId} changed under you \u2014 ${how}. Nothing was created. Revise from ${successorId ?? "the newest version"} instead (and for a file-backed page, either edit the file OR call revise_artifact, not both).` }],
-    isError: true
-  };
-}
-async function handleReviseArtifact(ctx, args) {
-  const { store, broadcast } = ctx;
-  const mcp = "server" in ctx ? ctx : void 0;
-  const server = mcp?.server ?? null;
-  const standalone = "standalonePage" in ctx ? ctx.standalonePage : void 0;
-  const artifactId = String(args?.artifactId ?? "").trim();
-  const mode = args?.mode;
-  const reason = String(args?.reason ?? "").trim();
-  if (!artifactId || !reason || mode !== "supersede" && mode !== "retract" && mode !== "obsolete") {
-    return {
-      content: [{ type: "text", text: "revise_artifact requires artifactId, mode ('supersede' | 'retract' | 'obsolete'), and reason." }],
-      isError: true
-    };
-  }
-  if (mode === "supersede") {
-    const suppliedContent = args?.content && typeof args.content === "object" && !Array.isArray(args.content) ? args.content : null;
-    if (!suppliedContent) {
-      return {
-        content: [{ type: "text", text: "revise_artifact with mode='supersede' requires a `content` object (same shape the original present_* tool accepts)." }],
-        isError: true
-      };
-    }
-    const op = mcp && await beginStanceOperation(mcp, "revise_artifact", args);
-    if (op?.refusal) return op.refusal;
-    if (op?.replay) {
-      if (typeof op.replay.parentId === "string") await maybeUpdateTaskStatus(server, op.replay.parentId, store);
-      return admittedResult(op.replay);
-    }
-    const all = await store.getArtifacts();
-    const old = all.find((a) => a.id === artifactId);
-    if (!old || standalone && old.type !== "page") {
-      return {
-        content: [{ type: "text", text: `revise_artifact: no artifact with id ${artifactId}.` }],
-        isError: true
-      };
-    }
-    if (["superseded", "retracted", "rejected", "obsolete"].includes(old.status)) {
-      const fileSuccessor = old.status === "superseded" ? all.find((a) => a.parentId === old.id) : void 0;
-      if (fileSuccessor && readFileWatch(fileSuccessor.fileWatch).recorded?.fromArtifactId === old.id) return pageChangedUnderYou(artifactId, fileSuccessor.id, fileSuccessor.version, true);
-      return {
-        content: [{ type: "text", text: `revise_artifact: ${artifactId} is ${old.status} \u2014 a closed artifact can't be superseded. Present a new artifact instead.` }],
-        isError: true
-      };
-    }
-    let debriefPin;
-    if (old.type === "debrief") {
-      const pinRevision = reviseDebriefPin(old, args, suppliedContent, all);
-      if ("error" in pinRevision) return { content: [{ type: "text", text: pinRevision.error }], isError: true };
-      debriefPin = pinRevision;
-    }
-    const content = deriveReviseContent(old, suppliedContent);
-    const oldStatusAtRevise = old.status;
-    const supersedeValidator = SUPERSEDE_VALIDATORS[old.type];
-    let validatedContent;
-    if (supersedeValidator) {
-      const v2 = supersedeValidator({ title: args?.title ?? old.title, ...content });
-      if (!v2.ok) return v2.error;
-      validatedContent = v2.data;
-    }
-    const pre = await preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, {
-      deferRecord: !standalone,
-      ...standalone ? { standalone: true } : {}
-    });
-    if (pre && !pre.ok) {
-      if (!mcp || !op) return pre.response;
-      const snapshot = reviseSnapshot(old, String(args?.title ?? old.title), reason, finalizeReviseContent(old, structuredClone(content)));
-      const outcome2 = await admitBlockedProposal(mcp, {
-        toolName: "revise_artifact",
-        handle: op.handle,
-        pre,
-        resolved: { snapshot, preconditions: [reviseTargetPrecondition(old)] },
-        regate: (exclude) => preflightArtifact(ctx, "revise_artifact", old.type, String(args?.title ?? old.title), content, { deferRecord: true, excludeStances: exclude })
-      });
-      if ("response" in outcome2) return outcome2.response;
-      if (old.type === "plan" && typeof outcome2.admitted.artifactId === "string" && outcome2.admitted.status === "admitted") {
-        writeReshapeScope({ sessionId: store.getSessionId(), oldPlan: { id: old.id, status: oldStatusAtRevise, content: old.content }, newId: outcome2.admitted.artifactId, newTitle: String(args?.title ?? old.title), newContent: content });
-      }
-      await maybeUpdateTaskStatus(server, old.id, store);
-      notifyResourcesListChanged(server);
-      const skelNote = old.type === "plan" && Array.isArray(content.steps) && content.steps.some((st) => typeof st?.skelId === "string" && st.skelId) ? " The skeleton code view is not re-read on an allowed revision; revise again to refresh it." : "";
-      return admittedResult(outcome2.admitted, ` Superseded ${artifactId} (v${old.version + 1} is the draft awaiting review). Any comments the human left on ${artifactId} that you haven't read yet will arrive on your next check_feedback.${skelNote}`);
-    }
-    finalizeReviseContent(old, content);
-    const skeletonSnap = old.type === "plan" ? attachSkeletonSnapshot(content) : { content, note: "" };
-    const styleContent = content;
-    const title = String(args?.title ?? old.title);
-    const newId = standalone?.artifactId ?? `art_${nanoid3(10)}`;
-    if (old.type === "debrief") carryDebriefClaims(old, content, newId, debriefPin, validatedContent);
-    const decisionContent = old.type === "decision" ? content : null;
-    if (decisionContent && Array.isArray(decisionContent.options)) {
-      decisionContent.decisionId = `dec_${nanoid3(10)}`;
-    }
-    const createInput = {
-      id: newId,
-      // #680 slice 3 (review P2-2) — the supersede compare-and-swap: if the
-      // page file watch (or another revise) versioned `old` while this call
-      // was in flight, nothing is created and the agent is told to revise the
-      // winner instead of minting a second v(N+1) on the same parent.
-      requireUnsupersededParent: true,
-      type: old.type,
-      title,
-      content: standalone ? validatedContent : skeletonSnap.content,
-      agentReasoning: reason,
-      parentId: old.id,
-      version: old.version + 1,
-      // Bug4 — carry the old version's relatedArtifactIds onto v2 so the
-      // reference graph doesn't dangle at the SOURCE when v1 is superseded
-      // (belt-and-suspenders with the client-side resolveToLiveId in the flow
-      // sidebar). Optional field; only set when the old artifact had refs.
-      ...old.relatedArtifactIds ? { relatedArtifactIds: old.relatedArtifactIds } : {},
-      // #206 (I1) — carry the feature tag onto v2 so a superseded artifact's
-      // successor stays in the same feature group by its OWN tag, not only via
-      // the parentId chain. The store re-normalizes (idempotent on a slug).
-      ...old.featureId ? { feature: old.featureId } : {},
-      // #533 — the successor keeps its presenter, so a subagent filtering
-      // check_feedback by presentedBy still owns the feedback on v2.
-      ...old.presentedBy ? { presentedBy: old.presentedBy } : {},
-      // #572 slice A — a supersede (a decision "tune") CARRIES the exact brief
-      // pin: content replacement never erases it, and it is never moved to a
-      // newer brief (no implicit latest lookup). Re-briefing = a new card.
-      // The admitted path carries the same pin via reviseSnapshot, bound by
-      // reviseInheritedHash.
-      // #572 B1 — a debrief revision with an explicit, admitted pin saves
-      // that pin; otherwise the exact predecessor pin carries as above.
-      ...debriefPin?.ref ? { briefRef: debriefPin.ref } : carriedBriefRef(old) ? { briefRef: carriedBriefRef(old) } : {}
-    };
-    let newArtifact;
-    try {
-      if (standalone) {
-        if (!pre?.ok) throw new Error("Standalone page revision is missing its preflight decision.");
-        return standalone.persist(createInput, buildPreflightTrace(newId, "revise_artifact", pre.trace));
-      }
-      newArtifact = await store.createArtifact(createInput);
-    } catch (err) {
-      const lost = parentSupersededInfo(err);
-      if (lost) return pageChangedUnderYou(artifactId, lost.successorId, lost.successorVersion, lost.successorFromFile);
-      throw err;
-    }
-    if (old.type === "plan") {
-      writeReshapeScope({ sessionId: store.getSessionId(), oldPlan: { id: old.id, status: oldStatusAtRevise, content: old.content }, newId, newTitle: title, newContent: skeletonSnap.content });
-    }
-    await store.updateArtifactStatus(old.id, "superseded", "agent_supersede");
-    await maybeUpdateTaskStatus(server, old.id, store);
-    await store.addComment({
-      id: `cmt_${nanoid3(10)}`,
-      artifactId: old.id,
-      content: revisionNote(newId, reason),
-      author: "agent"
-    });
-    if (decisionContent?.options && decisionContent.decisionId) {
-      await store.recordDecisionRequest({
-        decisionId: decisionContent.decisionId,
-        artifactId: newId,
-        context: decisionContent.context ?? title,
-        // Validated by SUPERSEDE_VALIDATORS (present_options schema) above.
-        options: decisionContent.options,
-        stakes: decisionContent.stakes
-      });
-    }
-    if (old.type === "plan") {
-      await store.recordPlanReview(newId);
-    }
-    if (pre?.ok) await persistPreflightTrace(store, broadcast, newArtifact, "revise_artifact", pre.trace);
-    broadcast({ type: "artifact_created", artifact: newArtifact });
-    broadcast({ type: "artifact_updated", artifactId: old.id, status: "superseded" });
-    notifyResourcesListChanged(server);
-    const reshapeNote = old.type === "plan" && Array.isArray(content.steps) && content.steps.some((st) => typeof st?.skelId === "string" && st.skelId) ? `
-Skeleton change: your pair re-reviews the reshaped skeleton on the card. Fills are PAUSED: until they approve ${newId}, the preflight hook asks before any edit to this plan's files. Continue on ${newId} once approved.` : "";
-    const advisory = pre?.ok && pre.advisory ? `
-
-\u26A0 Recalled stance \u2014 advisory, not a block (this revision records external or historical material rather than proposing that approach): ${pre.advisory}` : "";
-    const pageWarnings = old.type === "page" ? safeLintPage(newArtifact.content.html) : [];
-    return {
-      content: [{ type: "text", text: `Superseded ${artifactId} \u2192 ${newId} (v${old.version + 1}). Draft is awaiting review. Any comments the human left on ${artifactId} that you haven't read yet will arrive on your next check_feedback (they carry onto v${old.version + 1}).${old.type === "debrief" ? debriefReviseNotes(newArtifact, debriefPin, await store.getArtifacts()) : ""}${formatStyleWarnings(newArtifact.type, styleContent)}${skeletonSnap.note}${reshapeNote}${advisory}${formatPageLintWarnings(pageWarnings)}` }],
-      ...pageWarnings.length > 0 ? { structuredContent: { warnings: pageWarnings } } : {}
-    };
-  }
-  if (!mcp) return { content: [{ type: "text", text: "Standalone page revision requires supersede mode." }], isError: true };
-  const artifacts = await store.getArtifacts();
-  const artifact = artifacts.find((a) => a.id === artifactId);
-  if (!artifact) {
-    return {
-      content: [{ type: "text", text: `revise_artifact: no artifact with id ${artifactId}.` }],
-      isError: true
-    };
-  }
-  if (!store.retireArtifact) return { content: [{ type: "text", text: "revise_artifact: guarded retirement unavailable; nothing changed." }], isError: true };
-  const outcome = await store.retireArtifact({ artifactId, expectedVersion: artifact.version, expectedStatus: artifact.status, door: "revise", mode, reason });
-  if (outcome.kind !== "committed" && outcome.kind !== "already_retired") return { content: [{ type: "text", text: `revise_artifact: ${retirementFailure(outcome)}` }], isError: true };
-  const isDisarm = outcome.disarmed;
-  const isObsolete = mode === "obsolete";
-  const newStatus = isObsolete ? "obsolete" : "retracted";
-  let taskWarning = "";
-  try {
-    await maybeUpdateTaskStatus(server, artifactId, store);
-  } catch {
-    taskWarning = " Retirement persisted, but the task summary could not be refreshed.";
-  }
-  if (outcome.kind === "committed" || outcome.repaired) broadcast({ type: "artifact_updated", artifactId, status: newStatus });
-  return {
-    content: [{
-      type: "text",
-      text: `${isObsolete ? `Marked ${artifactId} obsolete (overcome by new information) \u2014 it's off the human's review queue` : isDisarm ? `Un-armed ${artifactId}: newly authorized outbound reviews exclude it; an already-sending review cannot be recalled` : `Retracted ${artifactId}`}. Call check_feedback for feedback still owed; retirement did not acknowledge or answer it.${outcome.warning ? ` ${outcome.warning}` : ""}${taskWarning}`
-    }]
-  };
-}
-
-// src/daemon/standalone-revise-page.ts
-var receiptSchema3 = external_exports.object({
-  version: external_exports.literal(1),
-  fingerprint: receiptDigestSchema,
-  childDigest: receiptDigestSchema.optional(),
-  parentStatus: ArtifactStatusSchema.optional(),
-  parentHistoryLength: external_exports.number().int().nonnegative().optional(),
-  trace: PreflightTraceSchema.optional(),
-  feedback: pageRevisionFeedbackProofSchema.optional(),
-  committed: external_exports.literal(true).optional(),
-  deferredCommentIds: pageRevisionFeedbackIdsSchema.optional()
-}).strict().refine((receipt) => !receipt.deferredCommentIds || receipt.committed && receipt.deferredCommentIds.every((id) => receipt.feedback?.commentIds.includes(id)));
-function revisionFingerprint({ artifactId, reason, html, ackCommentIds }) {
-  return operationDigest({ artifactId, reason, html, ...ackCommentIds?.length ? { ackCommentIds } : {} });
-}
-function refused(message, code, details = {}) {
-  return { isError: true, content: [{ type: "text", text: message }], structuredContent: { code, ...details } };
-}
-function childDigest(child) {
-  return operationDigest([child.version, child.parentId, child.content, child.agentReasoning]);
-}
-function requireChild(child, receipt, sessionId, parentId) {
-  if (child.type !== "page" || child.sessionId !== sessionId || child.parentId !== parentId || !receipt.childDigest || childDigest(child) !== receipt.childDigest) {
-    throw new Error("Standalone revision child does not match its receipt.");
-  }
-}
-function requireNote(comment, sessionId, parentId, note) {
-  const target = comment.target;
-  if (comment.author !== "agent" || comment.sessionId !== sessionId || target?.artifactId !== parentId || comment.content !== note) {
-    throw new Error("Standalone revision note does not match its receipt.");
-  }
-}
-function revisionReply(child, parentId, artifacts, receipt, replayed) {
-  const { feedback, deferredCommentIds } = receipt;
-  const latest = findPageSuccessor(child, artifacts);
-  return {
-    content: [{ type: "text", text: `Page ${parentId} was revised as ${child.id} (v${child.version}).` }],
-    structuredContent: {
-      sessionId: child.sessionId,
-      parentArtifactId: parentId,
-      artifactId: child.id,
-      version: child.version,
-      status: child.status,
-      ...feedback && { acknowledgedCommentIds: feedback.commentIds.filter((id) => !deferredCommentIds?.includes(id)) },
-      ...deferredCommentIds && { deferredCommentIds },
-      ...feedback?.includesRuleOut ? { acknowledgementNote: "Acknowledgement leaves the rule-out status unchanged." } : {},
-      ...replayed ? { replayed: true } : {},
-      ...latest ? { currentArtifactId: latest.id, currentVersion: latest.version, currentStatus: latest.status } : {}
-    }
-  };
-}
-function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, input, readSnapshot) {
-  const dir = path29.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const raw2 = readRegularJsonFile(path29.join(dir, `revise-page-${operationId}.json`));
-  if (raw2 === void 0) return null;
-  const receipt = receiptSchema3.parse(raw2);
-  if (!receipt.committed) return null;
-  const ackCommentIds = [...input.ackCommentIds ?? []].sort();
-  if (receipt.fingerprint !== revisionFingerprint({ ...input, ackCommentIds })) {
-    return standaloneOperationConflict("revision input");
-  }
-  const recordedIds = receipt.feedback?.commentIds ?? [];
-  if (JSON.stringify(recordedIds) !== JSON.stringify(ackCommentIds)) {
-    throw new Error("Standalone revision is missing its exact feedback selection.");
-  }
-  const parentId = input.artifactId;
-  const key2 = standaloneOperationKey(projectRoot2, sessionId, "revise_page", operationId);
-  const artifactId = `art_${key2}`;
-  const snapshot = readSnapshot();
-  const parent = snapshot.artifact(parentId);
-  const child = snapshot.artifact(artifactId);
-  if (!child || !parent || parent.sessionId !== sessionId || parent.type !== "page" || parent.version + 1 !== child.version || snapshot.hasOtherChild(parentId, artifactId)) {
-    throw new Error("Standalone revision has inconsistent durable page lineage.");
-  }
-  requireChild(child, receipt, sessionId, parentId);
-  const { html } = PageContentSchema.parse(child.content);
-  if (typeof child.agentReasoning !== "string" || child.agentReasoning !== input.reason || revisionFingerprint({ artifactId: parentId, html, reason: child.agentReasoning, ackCommentIds: recordedIds }) !== receipt.fingerprint) {
-    throw new Error("Standalone revision child does not match its request fingerprint.");
-  }
-  const note = snapshot.record("comments.json", "id", `cmt_${key2}`);
-  const trace = snapshot.trace(artifactId);
-  if (!note || !trace || receipt.trace?.decision !== "admitted" || receipt.trace.artifactId !== artifactId || receipt.trace.toolName !== "revise_artifact" || operationDigest(trace) !== operationDigest(receipt.trace)) {
-    throw new Error("Standalone revision is missing its durable note or preflight trace.");
-  }
-  requireNote(note, sessionId, parentId, revisionNote(artifactId, input.reason));
-  if (receipt.feedback) snapshot.verifyFeedback(parentId, receipt.feedback);
-  return revisionReply(child, parentId, snapshot.getArtifacts(), receipt, true);
-}
-function revisionOperation(projectRoot2, store, operationId, broadcast) {
-  const sessionId = store.getSessionId();
-  const dir = path29.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const receiptPath2 = path29.join(dir, `revise-page-${operationId}.json`);
-  const key2 = standaloneOperationKey(projectRoot2, sessionId, "revise_page", operationId);
-  const artifactId = `art_${key2}`;
-  const commentId = `cmt_${key2}`;
-  const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path29.join(dir, ".standalone-revise-page.lock"), run);
-  const read = () => receiptSchema3.parse(readJsonFile(receiptPath2));
-  function target(parentId) {
-    const artifacts = store.getArtifacts();
-    const parent = artifacts.find((a) => a.id === parentId && a.type === "page" && a.sessionId === sessionId);
-    if (!parent) return refused(`No page ${parentId} exists in this standalone session.`, ERROR_CODES.artifact_not_in_session);
-    const successor = findPageSuccessor(parent, artifacts);
-    if (successor) {
-      return refused(
-        `Page ${parentId} moved to v${successor.version} (${successor.id}). Read the newer version before revising.`,
-        ERROR_CODES.parent_superseded,
-        {
-          currentArtifactId: successor.id,
-          currentVersion: successor.version,
-          currentStatus: successor.status
-        }
-      );
-    }
-    if (["superseded", "retracted", "rejected", "obsolete"].includes(parent.status)) {
-      return refused(`Page ${parentId} is ${parent.status} and cannot be revised.`, ERROR_CODES.validation_error);
-    }
-    const content = PageContentSchema.safeParse({ ...parent.content, title: parent.title });
-    if (!content.success || content.data.sourcePath !== void 0) {
-      return refused(
-        `Page ${parentId} must be an inline page. To revise a file-backed page, save changes to its source file.`,
-        ERROR_CODES.validation_error
-      );
-    }
-    const { title, summary, concept } = content.data;
-    return { status: parent.status, historyLength: parent.statusHistory?.length ?? 0, metadata: { title, summary, concept } };
-  }
-  function recover(receipt, replayed, input, snapshot) {
-    const { parentId, reason, ackCommentIds } = input;
-    const note = revisionNote(artifactId, reason);
-    const record3 = snapshot?.record ?? ((file2, key3, id) => readSessionRecord(dir, file2, key3, id));
-    const child = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((a) => a.id === artifactId);
-    const diskChild = record3("artifacts.json", "id", artifactId);
-    const diskNote = record3("comments.json", "id", commentId);
-    const bufferedNote = snapshot ? snapshot.comment(commentId) : store.getComment(commentId);
-    if (!child) {
-      if (receipt.committed || diskChild || diskNote || bufferedNote) {
-        throw new Error("Standalone revision has inconsistent durable records.");
-      }
-      return null;
-    }
-    requireChild(child, receipt, sessionId, parentId);
-    const { feedback } = receipt;
-    if (JSON.stringify(feedback?.commentIds ?? []) !== JSON.stringify(ackCommentIds)) {
-      throw new Error("Standalone revision is missing its exact feedback selection.");
-    }
-    const { trace } = receipt;
-    if (trace?.decision !== "admitted" || trace.artifactId !== artifactId || trace.toolName !== "revise_artifact") {
-      throw new Error("Standalone revision is missing its admitted preflight trace.");
-    }
-    const diskTrace = snapshot ? snapshot.trace(artifactId) : store.getPreflightTrace(artifactId);
-    if (diskTrace && operationDigest(diskTrace) !== operationDigest(trace)) {
-      throw new Error("Standalone revision preflight trace does not match its receipt.");
-    }
-    if (diskChild) requireChild(diskChild, receipt, sessionId, parentId);
-    if (diskNote) requireNote(diskNote, sessionId, parentId, note);
-    if (bufferedNote) requireNote({ ...bufferedNote }, sessionId, parentId, note);
-    const parent = snapshot ? snapshot.artifact(parentId) : store.getArtifacts().find((a) => a.id === parentId);
-    const hasOtherChild = snapshot ? snapshot.hasOtherChild(parentId, artifactId) : store.getArtifacts().some((a) => a.parentId === parentId && a.id !== artifactId);
-    if (!parent || parent.sessionId !== sessionId || parent.type !== "page" || parent.version + 1 !== child.version || hasOtherChild) {
-      throw new Error("Standalone revision has inconsistent page lineage.");
-    }
-    const requireDurableVersion = (durableParent, durableChild, requireSuperseded = !receipt.committed) => {
-      if (durableChild?.id !== artifactId || durableParent?.sessionId !== sessionId || durableParent.type !== "page" || durableParent.version !== child.version - 1 || requireSuperseded && durableParent.status !== "superseded") {
-        throw new Error("Standalone revision is missing its durable page version.");
-      }
-      requireChild(durableChild, receipt, sessionId, parentId);
-    };
-    const checkVersion = (requireSuperseded) => requireDurableVersion(
-      record3("artifacts.json", "id", parentId),
-      record3("artifacts.json", "parentId", parentId),
-      requireSuperseded
-    );
-    const flush = () => feedback ? store.forceFlush({ parentId, proof: feedback }) : store.forceFlush();
-    if (!receipt.committed) {
-      if (parent.status !== "superseded") {
-        const expectedStatus = receipt.parentStatus;
-        const statusChanged = expectedStatus === void 0 ? !["draft", "reviewing"].includes(parent.status) : parent.status !== expectedStatus;
-        const verdictChanged = receipt.parentHistoryLength !== void 0 && (parent.statusHistory?.length ?? 0) !== receipt.parentHistoryLength;
-        if (statusChanged || verdictChanged) {
-          throw new Error("Standalone revision cannot recover after the predecessor's review state changed.");
-        }
-      }
-      if (snapshot) {
-        checkVersion(false);
-        if (feedback) snapshot.verifyFeedback(parentId, feedback);
-        return { content: [] };
-      }
-      if (parent.status !== "superseded") store.updateArtifactStatus(parentId, "superseded", "agent_supersede");
-      flush();
-      checkVersion();
-      if (!diskNote) {
-        if (!bufferedNote) store.addComment({ id: commentId, artifactId: parentId, content: note, author: "agent" });
-        flush();
-        const savedNote = readSessionRecord(dir, "comments.json", "id", commentId);
-        if (!savedNote) throw new Error("Standalone revision is missing its durable note.");
-        requireNote(savedNote, sessionId, parentId, note);
-      }
-      if (!diskTrace) store.recordPreflightTrace(artifactId, trace);
-      const savedTrace = store.getPreflightTrace(artifactId);
-      const comment = store.getComment(commentId);
-      if (!savedTrace || operationDigest(savedTrace) !== operationDigest(trace) || !comment) {
-        throw new Error("Standalone revision is missing its durable note or preflight trace.");
-      }
-      const acknowledged = feedback ? store.acknowledgePageRevisionFeedback(parentId, feedback, (rows) => {
-        const successors = rows.filter((row) => row.parentId === parentId);
-        requireDurableVersion(rows.find((row) => row.id === parentId), successors.length === 1 ? successors[0] : void 0);
-      }) : [];
-      const settled = new Set(acknowledged.map((row) => row.id));
-      const deferred = feedback?.commentIds.filter((id) => !settled.has(id));
-      receipt = { ...receipt, committed: true, ...deferred?.length ? { deferredCommentIds: deferred } : {} };
-      save2(receipt);
-      broadcast({ type: "artifact_created", artifact: child });
-      broadcast({ type: "artifact_updated", artifactId: parentId, status: "superseded" });
-      broadcast({ type: "comment_added", comment });
-      broadcast({ type: "preflight_trace_recorded", artifactId, trace });
-      for (const row of acknowledged) broadcast({ type: "comment_updated", comment: row });
-    } else {
-      checkVersion();
-      if (!diskNote) throw new Error("Standalone revision is missing its durable note.");
-      if (!diskTrace) throw new Error("Standalone revision is missing its durable preflight trace.");
-      if (snapshot) return { content: [] };
-    }
-    return revisionReply(child, parentId, store.getArtifacts(), receipt, replayed);
-  }
-  function reconcile(snapshot) {
-    const receipt = read();
-    const record3 = snapshot?.record ?? ((file2, key3, id) => readSessionRecord(dir, file2, key3, id));
-    const child = record3("artifacts.json", "id", artifactId);
-    if (!child) {
-      const buffered = snapshot ? snapshot.artifact(artifactId) : store.getArtifacts().find((row) => row.id === artifactId);
-      const note = snapshot ? snapshot.comment(commentId) : store.getComment(commentId);
-      const trace = snapshot ? snapshot.trace(artifactId) : store.getPreflightTrace(artifactId);
-      if (receipt.committed || buffered || note || record3("comments.json", "id", commentId) || trace) {
-        throw new Error("Standalone revision has effects without a durable successor.");
-      }
-      return false;
-    }
-    if (typeof child.parentId !== "string" || typeof child.agentReasoning !== "string" || !child.agentReasoning.trim()) {
-      throw new Error("Standalone revision is missing its durable parent or revision reason.");
-    }
-    requireChild(child, receipt, sessionId, child.parentId);
-    const content = PageContentSchema.parse(child.content);
-    const ackCommentIds = receipt.feedback?.commentIds ?? [];
-    const fingerprint = revisionFingerprint({ artifactId: child.parentId, reason: child.agentReasoning, html: content.html, ackCommentIds });
-    if (receipt.fingerprint !== fingerprint) throw new Error("Standalone revision child does not match its request fingerprint.");
-    if (!receipt.committed) {
-      const parent = record3("artifacts.json", "id", child.parentId);
-      const expectedHistory = receipt.parentHistoryLength;
-      const observedHistory = Array.isArray(parent?.statusHistory) ? parent.statusHistory.length : 0;
-      const expectedStatus = receipt.parentStatus;
-      if (!parent || parent.type !== "page" || parent.sessionId !== sessionId || parent.status !== "superseded" && ((expectedStatus === void 0 ? parent.status !== "draft" && parent.status !== "reviewing" : parent.status !== expectedStatus) || expectedHistory !== void 0 && expectedHistory !== observedHistory)) {
-        throw new Error("Standalone revision cannot recover after the durable predecessor's review state changed.");
-      }
-    }
-    recover(receipt, true, { parentId: child.parentId, reason: child.agentReasoning, ackCommentIds }, snapshot);
-    return !receipt.committed;
-  }
-  return { artifactId, receiptPath: receiptPath2, save: save2, lock, read, target, recover, reconcile };
-}
-function planStandalonePageRevisionRecovery(projectRoot2, store, operationId, broadcast, snapshot) {
-  const operation = revisionOperation(projectRoot2, store, operationId, broadcast);
-  if (!operation.reconcile(snapshot)) return;
-  return () => {
-    operation.lock(operation.reconcile);
-  };
-}
-async function reviseStandalonePage(projectRoot2, store, operationId, input, broadcast) {
-  const sessionId = store.getSessionId();
-  const { artifactId: parentId, reason, html } = input;
-  const ackCommentIds = [...input.ackCommentIds ?? []].sort();
-  const fingerprint = revisionFingerprint({ artifactId: parentId, reason, html, ackCommentIds });
-  const { artifactId, receiptPath: receiptPath2, save: save2, lock, read, target: findTarget, recover: recoverOperation } = revisionOperation(projectRoot2, store, operationId, broadcast);
-  const target = () => findTarget(parentId);
-  const recover = (receipt, replayed) => recoverOperation(receipt, replayed, { parentId, reason, ackCommentIds });
-  const existing = lock(() => {
-    const saved = readJsonFile(receiptPath2);
-    if (saved !== void 0) {
-      const receipt = receiptSchema3.parse(saved);
-      if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("revision input");
-      const replay = recover(receipt, true);
-      if (replay) return replay;
-    } else save2({ version: 1, fingerprint });
-    return null;
-  });
-  if (existing) return existing;
-  const parent = target();
-  if ("isError" in parent) return parent;
-  const metadataDigest = operationDigest(parent.metadata);
-  const proveFeedback = (onRefusal) => provePageRevisionFeedback(store.getArtifacts(), store.getComments(), sessionId, parentId, ackCommentIds, void 0, onRefusal);
-  const selection = {};
-  const feedback = ackCommentIds.length ? proveFeedback((failure) => {
-    selection.refusal = failure;
-  }) : void 0;
-  if (ackCommentIds.length && !feedback) {
-    const { refusal: selectionRefusal } = selection;
-    if (!selectionRefusal) {
-      return refused("The selected feedback could not be verified against this page's history.", ERROR_CODES.validation_error);
-    }
-    const id = JSON.stringify(selectionRefusal.id);
-    const message = selectionRefusal?.kind === "question" ? `Comment ${id} is a question. Answer it in the revised page and leave it out of --ack-comment-id so it stays pending until handled.` : selectionRefusal?.kind === "suggestion" ? `Comment ${id} is a suggestion. Use its separate review flow and leave it out of --ack-comment-id.` : `Comment ${id} is ineligible. Supply an ordinary anchored human comment ID from this page or a direct ancestor.`;
-    return refused(message, ERROR_CODES.validation_error);
-  }
-  let blockReason;
-  const result2 = await handleReviseArtifact({
-    store,
-    broadcast,
-    helpers: {
-      preflightRejectedApproaches: async (...args) => {
-        const preflight = await preflightRejectedApproaches(store, broadcast, ...args);
-        if (!preflight.ok && typeof preflight.event.match.reason === "string") blockReason = preflight.event.match.reason;
-        return preflight;
-      }
-    },
-    standalonePage: {
-      artifactId,
-      persist: (params, trace) => lock(() => {
-        const receipt = read();
-        if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("revision input");
-        const replay = recover(receipt, true);
-        if (replay) return replay;
-        const current = target();
-        if ("isError" in current) return current;
-        if (operationDigest(current.metadata) !== metadataDigest) {
-          return refused(
-            `Page ${parentId}'s metadata changed during review. Read it before retrying the revision.`,
-            ERROR_CODES.session_review_conflict
-          );
-        }
-        if (feedback && (proveFeedback()?.digest !== feedback.digest || receipt.feedback && receipt.feedback.digest !== feedback.digest)) {
-          return refused(
-            "The selected page feedback changed during review. Read it before retrying the revision.",
-            ERROR_CODES.session_review_conflict
-          );
-        }
-        const prepared = {
-          ...receipt,
-          childDigest: childDigest(params),
-          parentStatus: current.status,
-          parentHistoryLength: current.historyLength,
-          trace,
-          ...feedback ? { feedback } : {}
-        };
-        const create = () => {
-          save2(prepared);
-          store.createArtifact(params);
-        };
-        if (feedback) {
-          try {
-            store.preparePageRevisionFeedback(parentId, feedback, (durableParent) => {
-              const parsed = PageContentSchema.safeParse({ ...durableParent.content, title: durableParent.title });
-              const live = target();
-              if ("isError" in live || !parsed.success || parsed.data.sourcePath !== void 0 || durableParent.status !== current.status || (durableParent.statusHistory?.length ?? 0) !== current.historyLength || operationDigest(live.metadata) !== metadataDigest) {
-                throw new PageRevisionFeedbackConflictError("Page revision predecessor changed during review.");
-              }
-              const { title, summary, concept } = parsed.data;
-              if (operationDigest({ title, summary, concept }) !== metadataDigest) {
-                throw new PageRevisionFeedbackConflictError("Page revision predecessor metadata changed during review.");
-              }
-              create();
-            });
-          } catch (error51) {
-            if (error51 instanceof PageRevisionFeedbackConflictError) {
-              return refused(error51.message, ERROR_CODES.session_review_conflict);
-            }
-            throw error51;
-          }
-        } else create();
-        const committed = recover(prepared, false);
-        if (!committed) throw new Error("Standalone revision could not confirm page creation.");
-        return committed;
-      })
-    }
-  }, { artifactId: parentId, mode: "supersede", reason, title: parent.metadata.title, content: { ...parent.metadata, html } });
-  if (result2.isError && result2.structuredContent === void 0) {
-    const replay = lock(() => {
-      const receipt = read();
-      return receipt.fingerprint === fingerprint ? recover(receipt, true) : standaloneOperationConflict("revision input");
-    });
-    if (replay) return replay;
-    if (result2._meta?.code === TOOL_ERROR_CODES.REJECTED_APPROACH_BLOCKED) {
-      return { ...result2, structuredContent: { code: ERROR_CODES.rejected_approach_blocked, reason: blockReason } };
-    }
-    const parent2 = target();
-    if ("isError" in parent2) return parent2;
-  }
-  if (!result2.isError && result2.structuredContent?.replayed !== true) {
-    const warnings = safeLintPage(html);
-    if (warnings.length > 0) {
-      return {
-        ...result2,
-        content: result2.content.map((c, i) => i === 0 && c.type === "text" ? { ...c, text: c.text + formatPageLintWarnings(warnings) } : c),
-        structuredContent: { ...result2.structuredContent, warnings }
-      };
-    }
-  }
-  return result2;
-}
-
-// src/daemon/standalone-reply.ts
-import path30 from "node:path";
-var standaloneReplyInputSchema = external_exports.object({
-  artifactId: external_exports.string().trim().min(1).max(128),
-  commentId: external_exports.string().trim().min(1).max(128),
-  answer: external_exports.string().trim().min(1).max(4096)
-}).strict();
-var receiptSchema4 = external_exports.object({
-  version: external_exports.literal(1),
-  fingerprint: receiptDigestSchema,
-  artifactId: external_exports.string().min(1),
-  commentId: external_exports.string().min(1),
-  parentDigest: receiptDigestSchema,
-  replyDigest: receiptDigestSchema,
-  reanchorCount: external_exports.number().int().nonnegative(),
-  anchorDigest: receiptDigestSchema,
-  committed: external_exports.literal(true).optional()
-}).strict();
-var parentDigest = (parent) => operationDigest([
-  parent.id,
-  parent.sessionId,
-  parent.target,
-  parent.parentCommentId,
-  parent.author,
-  parent.content,
-  parent.createdAt,
-  parent.intent
-]);
-var replyDigest = (reply) => operationDigest([
-  reply.id,
-  reply.sessionId,
-  reply.target,
-  reply.parentCommentId,
-  reply.author,
-  reply.content,
-  reply.createdAt
-]);
-var directory = (root, sessionId) => path30.join(root, ".deeppairing", "sessions", sessionId);
-var receiptPath = (root, sessionId, operationId) => path30.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
-var replyId = (root, sessionId, operationId) => `cmt_${standaloneOperationKey(root, sessionId, "reply_comment", operationId)}`;
-var save = (file2, receipt) => writeJsonAtomic(file2, receipt, 2, { mode: 384 });
-function verify(root, sessionId, operationId, receipt, record3, commentPosition) {
-  const reply = record3("comments.json", "id", replyId(root, sessionId, operationId));
-  if (!reply) {
-    if (receipt.committed) throw new Error("Standalone reply is missing its durable answer.");
-    return;
-  }
-  const parent = record3("comments.json", "id", receipt.commentId);
-  const page = ArtifactSchema.safeParse(record3("artifacts.json", "id", receipt.artifactId));
-  const parsedParent = CommentSchema.safeParse(parent);
-  if (!page.success || page.data.type !== "page" || page.data.sessionId !== sessionId || !parsedParent.success || !CommentSchema.safeParse(reply).success || !parent || parent.sessionId !== sessionId || parent.author !== "human" || parentDigest(parent) !== receipt.parentDigest || reply.sessionId !== sessionId || reply.author !== "agent" || reply.parentCommentId !== receipt.commentId || replyDigest(reply) !== receipt.replyDigest || operationDigest(reply.target) !== operationDigest(parent.target) || typeof reply.content !== "string" || operationDigest({ artifactId: receipt.artifactId, commentId: receipt.commentId, answer: reply.content }) !== receipt.fingerprint) {
-    throw new Error("Standalone reply does not match its durable receipt.");
-  }
-  const history = parsedParent.data.reanchors ?? [];
-  const historicalAnchor = effectivePageAnchor({ ...parsedParent.data, reanchors: history.slice(0, receipt.reanchorCount) });
-  if (history.length < receipt.reanchorCount || historicalAnchor.artifactId !== receipt.artifactId || operationDigest(historicalAnchor) !== receipt.anchorDigest) throw new Error("Standalone reply's effective page proof changed.");
-  const linked = typeof parent.answeredByCommentId === "string" ? record3("comments.json", "id", parent.answeredByCommentId) : void 0;
-  const replyIndex = commentPosition(String(reply.id));
-  const linkedIndex = commentPosition(String(linked?.id));
-  if (!linked || !CommentSchema.safeParse(linked).success || linked.author !== "agent" || linked.sessionId !== sessionId || linked.parentCommentId !== parent.id || operationDigest(linked.target) !== operationDigest(parent.target) || replyIndex === void 0 || linkedIndex === void 0 || linkedIndex < replyIndex) {
-    throw new Error("Standalone reply is missing its atomic answered link or a valid newer answer.");
-  }
-  return reply;
-}
-function result(sessionId, operationId, receipt, reply, replayed) {
-  const proseStyleWarnings = formatProseStyleWarnings("answer", String(reply.content));
-  return {
-    content: [{ type: "text", text: `Answered ${receipt.commentId}.${proseStyleWarnings}` }],
-    structuredContent: {
-      requestId: operationId,
-      sessionId,
-      artifactId: receipt.artifactId,
-      commentId: receipt.commentId,
-      replyCommentId: reply.id,
-      ...proseStyleWarnings ? { proseStyleWarnings: proseStyleWarnings.trim() } : {},
-      ...replayed ? { replayed: true } : {}
-    }
-  };
-}
-function replayEndedStandaloneReply(root, sessionId, operationId, input, readSnapshot) {
-  const raw2 = readRegularJsonFile(receiptPath(root, sessionId, operationId));
-  if (raw2 === void 0) return null;
-  const receipt = receiptSchema4.parse(raw2);
-  if (receipt.fingerprint !== operationDigest(input)) return standaloneOperationConflict("reply input");
-  if (!receipt.committed) return null;
-  const snapshot = readSnapshot();
-  const reply = verify(root, sessionId, operationId, receipt, snapshot.record, snapshot.commentPosition);
-  const page = snapshot.artifact(receipt.artifactId);
-  if (page?.type !== "page" || page.sessionId !== sessionId || !reply) throw new Error("Standalone reply page is missing.");
-  return result(sessionId, operationId, receipt, reply, true);
-}
-function replyStandaloneComment(root, store, operationId, input, broadcast) {
-  const sessionId = store.getSessionId();
-  const file2 = receiptPath(root, sessionId, operationId);
-  const announce = (reply) => {
-    const parent = store.getComment(input.commentId);
-    broadcast({ type: "comment_added", comment: reply });
-    if (parent) broadcast({ type: "comment_updated", comment: parent });
-    if (parent?.intent === "question") broadcast({
-      type: "question_answered",
-      questionId: parent.id,
-      answerId: String(reply.id),
-      artifactId: parent.target.artifactId,
-      answerExcerpt: String(reply.content).slice(0, 120)
-    });
-  };
-  return withFileLock(path30.join(directory(root, sessionId), ".standalone-reply.lock"), () => {
-    const fingerprint = operationDigest(input);
-    const raw2 = readRegularJsonFile(file2);
-    if (raw2 !== void 0) {
-      const receipt = receiptSchema4.parse(raw2);
-      if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("reply input");
-      const reply = withSessionFlushLock(path30.join(directory(root, sessionId), ".flush.lock"), () => {
-        const comments = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(
-          readRegularJsonFile(path30.join(directory(root, sessionId), "comments.json")) ?? []
-        );
-        const byId = /* @__PURE__ */ new Map();
-        for (const [position, comment] of comments.entries()) {
-          const id = external_exports.string().min(1).parse(comment.id);
-          if (byId.has(id)) throw new Error("Standalone review history has conflicting records.");
-          byId.set(id, { record: comment, position });
-        }
-        return verify(root, sessionId, operationId, receipt, (name, key2, id) => name === "comments.json" ? byId.get(id)?.record : readSessionRecord(directory(root, sessionId), name, key2, id), (id) => byId.get(id)?.position);
-      });
-      if (reply) {
-        if (!receipt.committed) {
-          save(file2, { ...receipt, committed: true });
-          announce(reply);
-        }
-        return result(sessionId, operationId, receipt, reply, true);
-      }
-    }
-    let prepared;
-    try {
-      const reply = store.replyStandaloneComment({ ...input, replyCommentId: replyId(root, sessionId, operationId) }, (parent, reply2) => {
-        prepared = {
-          version: 1,
-          fingerprint,
-          artifactId: input.artifactId,
-          commentId: input.commentId,
-          parentDigest: parentDigest(parent),
-          replyDigest: replyDigest(reply2),
-          reanchorCount: parent.reanchors?.length ?? 0,
-          anchorDigest: operationDigest(effectivePageAnchor(parent))
-        };
-        save(file2, prepared);
-      });
-      save(file2, { ...prepared, committed: true });
-      announce({ ...reply });
-      return result(sessionId, operationId, prepared, { ...reply }, false);
-    } catch (error51) {
-      if (error51 instanceof Error && "code" in error51 && [ERROR_CODES.validation_error, ERROR_CODES.suggestion_reply_unsupported].includes(error51.code)) {
-        return { isError: true, content: [{ type: "text", text: error51.message }], structuredContent: { code: error51.code } };
-      }
-      throw error51;
-    }
-  });
-}
-function planStandaloneReplyRecovery(root, store, operationId, snapshot) {
-  const file2 = receiptPath(root, store.getSessionId(), operationId);
-  const receipt = receiptSchema4.parse(readRegularJsonFile(file2));
-  const reply = verify(root, store.getSessionId(), operationId, receipt, snapshot.record, snapshot.commentPosition);
-  const page = snapshot.artifact(receipt.artifactId);
-  if (page?.type !== "page" || page.sessionId !== store.getSessionId()) throw new Error("Standalone reply page is missing.");
-  if (reply && !receipt.committed) return () => save(file2, { ...receipt, committed: true });
-}
-
-// src/daemon/standalone-closeout.ts
-var receiptName = /^(present-options|present-page|revise-page|reply-comment)-([0-9a-f-]+)\.json$/;
-var receiptPrefix = /^(?:present-options|present-page|revise-page|reply-comment)-.*\.json$/;
-var operationIdSchema = external_exports.string().uuid();
-var markerSchema = external_exports.object({
-  version: external_exports.literal(1),
-  sessionId: external_exports.string(),
-  endedAt: external_exports.string().datetime()
-}).strict();
-var StandaloneCloseoutError = class extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-  code;
-};
-function readCollection(dir, file2, schema, key2, positions) {
-  const raw2 = readRegularJsonFile(path31.join(dir, file2));
-  if (raw2 === void 0) return /* @__PURE__ */ new Map();
-  if (!Array.isArray(raw2)) throw new Error("Standalone review has a malformed durable collection.");
-  const rows = /* @__PURE__ */ new Map();
-  for (const row of raw2) {
-    if (!schema.safeParse(row).success) throw new Error("Standalone review has a malformed durable record.");
-    const id = key2(row);
-    if (!id || rows.has(id)) throw new Error("Standalone review history contains duplicate or missing durable record identities.");
-    positions?.set(id, rows.size);
-    rows.set(id, row);
-  }
-  return rows;
-}
-function closeoutSnapshot(dir, sessionId, store) {
-  const artifacts = readCollection(dir, "artifacts.json", ArtifactSchema, (row) => row.id);
-  const commentPositions = /* @__PURE__ */ new Map();
-  const comments = readCollection(dir, "comments.json", CommentSchema, (row) => row.id, commentPositions);
-  const decisions = readCollection(dir, "decisions.json", DecisionRequestSchema.extend({
-    artifactId: external_exports.string(),
-    createdAt: external_exports.string().datetime(),
-    resolvedAt: external_exports.string().datetime().optional(),
-    acknowledged: external_exports.boolean().optional(),
-    response: DecisionResponseSchema.optional()
-  }), (row) => row.decisionId);
-  readCollection(dir, "requests.json", RequestSchema, (row) => row.id);
-  readCollection(dir, "plan-reviews.json", external_exports.object({
-    artifactId: external_exports.string(),
-    createdAt: external_exports.string().datetime(),
-    resolvedAt: external_exports.string().datetime().optional(),
-    verdict: external_exports.enum(["approved", "revised", "rejected"]).optional(),
-    feedback: external_exports.string().optional()
-  }), (row) => row.artifactId);
-  readCollection(dir, "render-failures.json", external_exports.object({
-    artifactId: external_exports.string(),
-    visualId: external_exports.string(),
-    error: external_exports.string(),
-    title: external_exports.string().optional(),
-    at: external_exports.string().datetime(),
-    acknowledged: external_exports.boolean().optional()
-  }), (row) => JSON.stringify([row.artifactId, row.visualId]));
-  const rawTraces = readRegularJsonFile(path31.join(dir, "preflight-traces.json"));
-  const traces = external_exports.record(external_exports.string(), PreflightTraceSchema).parse(rawTraces === void 0 ? {} : rawTraces);
-  for (const [id, trace] of Object.entries(traces)) {
-    if (trace.artifactId !== id) throw new Error("Standalone review has a mismatched durable preflight trace.");
-  }
-  const byParent = /* @__PURE__ */ new Map();
-  const addChild = (index, parentId, id) => {
-    if (parentId === null) return;
-    const children = index.get(parentId);
-    if (children) children.push(id);
-    else index.set(parentId, [id]);
-  };
-  for (const row of artifacts.values()) {
-    if (row.sessionId !== sessionId) throw new Error("Standalone review contains a foreign artifact.");
-    addChild(byParent, row.parentId, row.id);
-  }
-  for (const row of comments.values()) {
-    if (row.sessionId !== sessionId) throw new Error("Standalone review contains a foreign comment.");
-  }
-  for (const row of decisions.values()) {
-    const linked = artifacts.get(row.artifactId);
-    if (linked?.type !== "decision" || linked.content?.decisionId !== row.decisionId) {
-      throw new Error("Standalone review contains an unowned or mismatched decision.");
-    }
-  }
-  const visibleArtifacts = store ? new Map(store.getArtifacts().map((row) => [row.id, row])) : artifacts;
-  const visibleComments = store ? new Map(store.getComments().map((row) => [row.id, row])) : comments;
-  const visibleParents = /* @__PURE__ */ new Map();
-  for (const row of visibleArtifacts.values()) addChild(visibleParents, row.parentId, row.id);
-  return {
-    record(file2, key2, id) {
-      if (file2 === "comments.json") return comments.get(id);
-      if (file2 === "decisions.json") return decisions.get(id);
-      if (file2 !== "artifacts.json") throw new Error("Unknown standalone closeout collection.");
-      if (key2 === "id") return artifacts.get(id);
-      const children = byParent.get(id) ?? [];
-      if (children.length > 1) throw new Error("Standalone review history has conflicting successors.");
-      return children[0] ? artifacts.get(children[0]) : void 0;
-    },
-    artifact: (id) => visibleArtifacts.get(id),
-    commentPosition: (id) => commentPositions.get(id),
-    comment: (id) => visibleComments.get(id),
-    hasOtherChild: (parentId, childId) => (visibleParents.get(parentId) ?? []).some((id) => id !== childId),
-    trace: (id) => traces[id],
-    getArtifacts: () => [...artifacts.values()],
-    verifyFeedback(parentId, proof) {
-      const current = provePageRevisionFeedback([...artifacts.values()], [...comments.values()], sessionId, parentId, proof.commentIds, store?.getComments() ?? [...comments.values()]);
-      if (!current || current.digest !== proof.digest || current.includesRuleOut !== proof.includesRuleOut) {
-        throw new Error("Standalone revision feedback no longer matches its receipt.");
-      }
-    }
-  };
-}
-function readStandaloneReplaySnapshot(projectRoot2, sessionId) {
-  return closeoutSnapshot(path31.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
-}
-function reconcileReceipts(projectRoot2, dir, store, checkDeadline) {
-  const receipts = [];
-  const directory2 = fs26.opendirSync(dir);
-  try {
-    for (let file2 = directory2.readSync(); file2; file2 = directory2.readSync()) {
-      checkDeadline();
-      if (!receiptPrefix.test(file2.name)) continue;
-      const match2 = receiptName.exec(file2.name);
-      if (!file2.isFile() || !match2?.[1] || !operationIdSchema.safeParse(match2[2]).success) {
-        throw new Error("Standalone review has a malformed operation receipt name.");
-      }
-      receipts.push({ kind: match2[1], operationId: match2[2] });
-    }
-  } finally {
-    directory2.closeSync();
-  }
-  const snapshot = closeoutSnapshot(dir, store.getSessionId(), store);
-  const quiet = () => {
-  };
-  const repairs = [];
-  receipts.sort((a, b) => a.kind.localeCompare(b.kind) || a.operationId.localeCompare(b.operationId));
-  for (const { kind, operationId } of receipts) {
-    checkDeadline();
-    const repair = kind === "present-options" ? planStandaloneOptionsRecovery(projectRoot2, store, operationId, quiet, snapshot) : kind === "present-page" ? planStandalonePageRecovery(projectRoot2, store, operationId, snapshot) : kind === "reply-comment" ? planStandaloneReplyRecovery(projectRoot2, store, operationId, snapshot) : planStandalonePageRevisionRecovery(projectRoot2, store, operationId, quiet, snapshot);
-    if (repair) repairs.push(repair);
-  }
-  for (const repair of repairs) {
-    checkDeadline();
-    repair();
-  }
-}
-var StandaloneCloseout = class {
-  constructor(projectRoot2, getStore, timeoutMs = 5e3, onEnded, drainWatchedSaves, onLedgerRecorded) {
-    this.projectRoot = projectRoot2;
-    this.getStore = getStore;
-    this.timeoutMs = timeoutMs;
-    this.onEnded = onEnded;
-    this.drainWatchedSaves = drainWatchedSaves;
-    this.onLedgerRecorded = onLedgerRecorded;
-  }
-  projectRoot;
-  getStore;
-  timeoutMs;
-  onEnded;
-  drainWatchedSaves;
-  onLedgerRecorded;
-  entries = /* @__PURE__ */ new Map();
-  directory(sessionId) {
-    if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) {
-      throw new Error("Review does not belong to this standalone project.");
-    }
-    const dir = path31.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
-    if (!fs26.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error("Standalone review does not exist.");
-    }
-    return dir;
-  }
-  readMarker(dir, sessionId) {
-    const file2 = path31.join(dir, "review-ended.json");
-    try {
-      const stat = fs26.lstatSync(file2, { throwIfNoEntry: false });
-      if (!stat) return;
-      const marker = stat.isFile() && markerSchema.safeParse(readJsonFile(file2));
-      if (marker && marker.success && marker.data.sessionId === sessionId) return marker.data;
-    } catch {
-    }
-    throw new StandaloneCloseoutError(
-      ERROR_CODES.session_marker_invalid,
-      "The standalone review's End marker cannot be verified. Review its session files before retrying."
-    );
-  }
-  state(sessionId) {
-    const marker = this.readMarker(this.directory(sessionId), sessionId);
-    if (marker) return { state: "ended", endedAt: marker.endedAt };
-    return { state: this.entries.get(sessionId)?.close ? "closing" : "open" };
-  }
-  /** Only a verifiably open standalone review can repair files during a read. */
-  readOptions(sessionId) {
-    if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) return;
-    try {
-      if (this.state(sessionId).state === "open") return;
-    } catch {
-    }
-    return { readOnly: true };
-  }
-  /** Release in a finally block after the operation settles, even on abort. */
-  admitWrite(sessionId) {
-    if (this.state(sessionId).state !== "open") return;
-    const entry = this.entry(sessionId);
-    entry.writers++;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      if (--entry.writers) return;
-      entry.drained?.();
-      if (!entry.close) this.entries.delete(sessionId);
-    };
-  }
-  /** A save arriving during a failed closeout still needs its turn. Waiting
-   * for the attempt here does not itself count as an admitted writer. */
-  async admitWatchedWrite(sessionId) {
-    for (; ; ) {
-      const closing = this.entries.get(sessionId)?.close;
-      if (!closing) return this.admitWrite(sessionId);
-      try {
-        await closing;
-      } catch {
-      }
-    }
-  }
-  entry(sessionId) {
-    const current = this.entries.get(sessionId);
-    if (current) return current;
-    const created = { writers: 0 };
-    this.entries.set(sessionId, created);
-    return created;
-  }
-  async end(sessionId) {
-    const dir = this.directory(sessionId);
-    const marker = this.readMarker(dir, sessionId);
-    if (marker) return marker;
-    const store = this.getStore(sessionId);
-    if (store?.getSessionId() !== sessionId || store.projectRoot !== this.projectRoot) {
-      throw new Error("Resume this standalone review in its project before ending it.");
-    }
-    const entry = this.entry(sessionId);
-    if (entry.close) return entry.close;
-    const deadline = performance.now() + this.timeoutMs;
-    const checkDeadline = () => {
-      if (performance.now() >= deadline) throw new Error("Standalone closeout timed out; retry End review.");
-    };
-    const releaseWatchDrain = this.drainWatchedSaves && this.admitWrite(sessionId);
-    let watchDrainError;
-    entry.close = Promise.resolve().then(async () => {
-      if (entry.writers) {
-        await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error("Standalone writes are still settling; retry End review.")), Math.max(0, deadline - performance.now()));
-          entry.drained = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-      }
-      if (watchDrainError) throw watchDrainError;
-      checkDeadline();
-      reconcileReceipts(this.projectRoot, dir, store, checkDeadline);
-      store.reconcileDecisionLedgers(checkDeadline, (recorded) => {
-        try {
-          this.onLedgerRecorded?.(sessionId, recorded);
-        } catch {
-        }
-      });
-      checkDeadline();
-      store.forceFlush();
-      checkDeadline();
-      const committed = withSessionFlushLock(path31.join(dir, ".flush.lock"), () => {
-        const existing = this.readMarker(dir, sessionId);
-        if (existing) return existing;
-        checkDeadline();
-        const committed2 = { version: 1, sessionId, endedAt: (/* @__PURE__ */ new Date()).toISOString() };
-        writeJsonAtomic(path31.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
-        return committed2;
-      });
-      this.onEnded?.(sessionId, committed.endedAt);
-      return committed;
-    }).finally(() => {
-      entry.close = void 0;
-      entry.drained = void 0;
-      if (!entry.writers) this.entries.delete(sessionId);
-    });
-    if (releaseWatchDrain) {
-      void this.drainWatchedSaves(sessionId).catch((error51) => {
-        watchDrainError = error51;
-      }).finally(releaseWatchDrain);
-    }
-    return entry.close;
-  }
-};
 
 // src/http/routes.ts
 async function demoLedgerOverlay(sessionId, store) {
@@ -48455,6 +48469,10 @@ function shouldAutoOpenBrowser(env) {
 import path36 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 var __thisDir2 = path36.dirname(fileURLToPath3(import.meta.url));
+var MAX_PEER_COUNT = 1e6;
+function parsePeerCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
+}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
   try {
     const controller = new AbortController();
@@ -48464,12 +48482,17 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
-    return {
+    const identity = {
       pid: data.pid,
       projectRoot: data.projectRoot,
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    const pendingCount = parsePeerCount(data.pendingCount);
+    if (pendingCount !== void 0) identity.pendingCount = pendingCount;
+    const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
+    if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    return identity;
   } catch {
     return null;
   }
@@ -49456,7 +49479,6 @@ function createDaemon(deps) {
     standaloneCloseout
   );
   app.route("/", publicRoutes);
-  const PENDING_REVIEWABLE = /* @__PURE__ */ new Set(["research", "spec", "plan", "decision", "code_change", "changeset", "page"]);
   function endedStandalone(store) {
     const sessionId = store.getSessionId();
     return isStandaloneSessionForProject(sessionId, projectRoot2) && standaloneCloseout.state(sessionId).state === "ended";
@@ -49467,7 +49489,7 @@ function createDaemon(deps) {
       try {
         if (endedStandalone(store)) continue;
         for (const a of store.getArtifacts()) {
-          if (a.status === "draft" && PENDING_REVIEWABLE.has(a.type)) n++;
+          if (isDraftAwaitingReview(a)) n++;
         }
       } catch {
       }
@@ -49512,7 +49534,8 @@ function createDaemon(deps) {
     }
     const results = await Promise.all(probes);
     const projects = results.filter((r) => r.identity !== null).map((r) => {
-      const root = r.identity.projectRoot;
+      const identity = r.identity;
+      const root = identity.projectRoot;
       const segs = root.split(/[\\/]/).filter(Boolean);
       const bank = summarizeProject(root);
       return {
@@ -49523,7 +49546,9 @@ function createDaemon(deps) {
         isSelf: r.port === boundPort,
         // MP1 — per-project "agent waiting" count (from each peer's
         // /api/daemon-info). Drives the switcher badge + global indicator.
-        pendingCount: typeof r.identity.pendingCount === "number" ? r.identity.pendingCount : 0,
+        // #849 — probeDaemonIdentity validates + carries it; an older peer
+        // that omits it reads as 0.
+        pendingCount: identity.pendingCount ?? 0,
         lastActivity: bank.lastActivity,
         openDecisionCount: bank.openDecisionCount
       };
