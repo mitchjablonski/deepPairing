@@ -1,6 +1,6 @@
 {
   "name": "deeppairing",
-  "version": "0.1.83",
+  "version": "0.1.84",
   "description": "deepPairing CLI: review an agent's work in a local companion UI. Thin entry point for @deeppairing/mcp-server.",
   "license": "MIT",
   "type": "module",
