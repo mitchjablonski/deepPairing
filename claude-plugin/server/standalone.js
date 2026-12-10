@@ -41951,6 +41951,7 @@ function validateReviewPostResult(identity, result) {
 }
 
 // src/store/stance-add.ts
+import crypto4 from "node:crypto";
 var STANCE_CONCEPT_MIN = 3;
 var STANCE_CONCEPT_MAX = 120;
 var STANCE_REASON_MIN = 3;
@@ -41968,6 +41969,8 @@ var RECOVERY_PROBES = [
   "deeppairing stance allow",
   "deeppairing stance exceptions revoke",
   "deeppairing stance add",
+  "deeppairing stance list",
+  "deeppairing stance retire",
   "deeppairing philosophy remove",
   "deeppairing philosophy publish off",
   "Allow this proposal once",
@@ -42067,6 +42070,10 @@ async function recordStance(store, input) {
   }
   return { status: result.status, row: result.row };
 }
+function stanceIdOf(row) {
+  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
+  return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+}
 function stanceProvenance(r) {
   const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
   if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
@@ -42077,6 +42084,7 @@ function stanceProvenance(r) {
 function formatRecordStanceOutcome(outcome, scope) {
   if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
   const row = outcome.row;
+  const id = stanceIdOf(row);
   const name = row.concept ?? row.description;
   if (outcome.status === "reason_added") {
     return {
@@ -42093,18 +42101,19 @@ function formatRecordStanceOutcome(outcome, scope) {
   if (outcome.status === "exists") {
     return {
       ok: true,
-      text: `Nothing changed: ${scope} already has the stance "${name}"` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it ("Retire this stance" in the companion's gate log) and add it again.`
+      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log) and add it again.`
     };
   }
   return {
     ok: true,
     text: [
       "Stance recorded.",
+      `  ID:      ${id}`,
       `  Concept: "${name}"`,
       `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
       `  Scope:   ${scope} only (.deeppairing/preferences.json). ` + (outcome.publishable ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger." : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
       ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      `To correct or remove it: "Retire this stance" in the companion's gate log when it fires, or delete its row from .deeppairing/preferences.json yourself (an agent edit there always asks).`
+      `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
     ].join("\n")
   };
 }
@@ -47071,7 +47080,7 @@ function upsertProject(projectRoot2, now = /* @__PURE__ */ new Date()) {
 }
 
 // src/session-id.ts
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 import path22 from "node:path";
 function normalizeSessionLabel(value) {
   if (typeof value !== "string") return void 0;
@@ -47081,7 +47090,7 @@ function normalizeSessionLabel(value) {
 function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
   const projectName = path22.basename(projectRoot2);
   const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);
-  const projectHash = crypto4.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
+  const projectHash = crypto5.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
   const base = `session_${safeProjectName}_${projectHash}`;
   const sanitized = (claudeSessionIdRaw ?? "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);
   if (sanitized.length === 0) {

@@ -4361,7 +4361,7 @@ var serve = (options, listeningListener) => {
 };
 
 // src/daemon/index.ts
-import crypto8 from "node:crypto";
+import crypto9 from "node:crypto";
 import fs33 from "node:fs";
 import path39 from "node:path";
 
@@ -27026,7 +27026,7 @@ function closedResolveBody(outcome, decisionId) {
 
 // src/store/file-store.ts
 import path18 from "node:path";
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
 import { webcrypto as crypto3 } from "node:crypto";
@@ -30308,8 +30308,13 @@ function isRejectedApproachOrigin(v2) {
 }
 
 // src/store/stance-add.ts
+import crypto4 from "node:crypto";
 function isPublishableStance(addedVia, requestedBy) {
   return addedVia !== "mcp" && requestedBy !== "unknown";
+}
+function stanceIdOf(row) {
+  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
+  return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
 }
 
 // src/store/decision-approval.ts
@@ -30413,9 +30418,9 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
 
 // src/hooks/checkpoint-stamps.ts
 import path17 from "node:path";
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 function checkpointFileKey(absolutePath) {
-  return crypto4.createHash("sha256").update(absolutePath).digest("hex");
+  return crypto5.createHash("sha256").update(absolutePath).digest("hex");
 }
 function checkpointReceiptPath(dpDir2, sessionId, absolutePath) {
   return path17.join(dpDir2, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
@@ -30493,6 +30498,7 @@ var ParentSupersededError = class extends Error {
 };
 var FileStore = class _FileStore {
   static sessionSnapshot = /* @__PURE__ */ Symbol("sessionSnapshot");
+  static preferencesOnly = /* @__PURE__ */ Symbol("preferencesOnly");
   snapshotOnly;
   basePath;
   projectHint;
@@ -30569,23 +30575,27 @@ var FileStore = class _FileStore {
   projectRoot;
   constructor(projectRoot2, sessionId, mode) {
     this.snapshotOnly = mode === _FileStore.sessionSnapshot;
+    const preferencesOnly = mode === _FileStore.preferencesOnly;
+    const noSessionDir = this.snapshotOnly || preferencesOnly;
     this.projectRoot = projectRoot2;
     this.basePath = path18.join(projectRoot2, ".deeppairing");
     this.projectHint = path18.basename(projectRoot2);
-    this.guardrails = this.snapshotOnly ? [] : senseProjectGuardrails(projectRoot2);
-    this.teamPreferences = this.snapshotOnly ? [] : loadTeamPreferences(this.basePath);
+    this.guardrails = noSessionDir ? [] : senseProjectGuardrails(projectRoot2);
+    this.teamPreferences = noSessionDir ? [] : loadTeamPreferences(this.basePath);
     this.sessionId = sessionId ?? `session_${Date.now()}`;
     if (this.sessionId.includes("..") || this.sessionId.includes("/") || this.sessionId.includes("\\")) {
       throw new Error("Invalid session ID");
     }
     this.isDemoSession = this.sessionId.startsWith("demo_");
     if (this.isDemoSession) this.demoPreferences = {};
-    if (!this.snapshotOnly) this.ensureDir();
-    this.load();
-    if (!this.snapshotOnly) this.captureRecordBaselines();
-    this.loadPreferences();
-    this.loadSessionPrefs();
-    if (!this.snapshotOnly && !this.isDemoSession && fs18.existsSync(this.ledgerMirrorPendingPath())) {
+    if (!noSessionDir) this.ensureDir();
+    if (!preferencesOnly) {
+      this.load();
+      if (!this.snapshotOnly) this.captureRecordBaselines();
+      this.loadPreferences();
+      this.loadSessionPrefs();
+    }
+    if (!noSessionDir && !this.isDemoSession && fs18.existsSync(this.ledgerMirrorPendingPath())) {
       this.scheduleMirrorReplay(0, 0);
     }
   }
@@ -31257,7 +31267,7 @@ var FileStore = class _FileStore {
         let markerAdded = false;
         if (!warning) {
           const at = (artifact.statusHistory ?? []).at(-1)?.at;
-          const markerId = `cmt_retire_${crypto5.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
+          const markerId = `cmt_retire_${crypto6.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
           marker = this.comments.find((c) => c.id === markerId);
           if (!marker) marker = this.addComment({ id: markerId, artifactId: artifact.id, author: "agent", content: input.door === "withdraw" ? "Withdrawn." : `${disarmed ? "Un-armed" : input.mode === "obsolete" ? "Overcome by new information" : "Retracted"}: ${input.reason}` });
           markerAdded = !persistedCommentIds.has(marker.id) || this.unannouncedRetirements.get(transitionKey) === marker.id;
@@ -32115,7 +32125,7 @@ var FileStore = class _FileStore {
       const comment = comments.find((c) => c.id === commentId);
       if (!comment || resolvedAt === null && (!comment.humanResolvedAt || !Number.isFinite(Date.parse(comment.humanResolvedAt)))) return false;
       comment.humanResolvedAt = resolvedAt === null ? null : resolvedAt ?? (/* @__PURE__ */ new Date()).toISOString();
-      comment.humanResolutionToken = crypto5.randomUUID();
+      comment.humanResolutionToken = crypto6.randomUUID();
       if (resolvedAt === null && comment.acknowledged) {
         comment.acknowledged = false;
         requeued = true;
@@ -32621,6 +32631,7 @@ var FileStore = class _FileStore {
       } catch {
       }
     }
+    let savedRow = null;
     this.mutatePreferences((prefs) => {
       const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
       const existing = rejected.find((r) => r.description === description);
@@ -32646,29 +32657,44 @@ var FileStore = class _FileStore {
           delete existing.origin;
           changed = true;
         }
+        if (!existing.instanceId) {
+          existing.instanceId = nanoid3(10);
+          changed = true;
+        }
         if (changed) {
           existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
           prefs.rejectedApproaches = rejected;
         }
+        savedRow = { ...existing };
         return changed;
       }
-      rejected.push({
+      const row = {
         description,
         reason: reason || void 0,
         concept: concept || void 0,
         rejectedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        instanceId: nanoid3(10),
         sourceArtifactId,
         ...sourceAnchor ? { sourceAnchor } : {},
         ...origin ? { origin } : {}
-      });
+      };
+      rejected.push(row);
       prefs.rejectedApproaches = rejected;
+      savedRow = { ...row };
       return true;
     });
     const conceptKey = concept?.trim() || description.trim();
     if (origin === "page_rule_out") return;
     if (conceptKey && !this.isDemoSession && this.globalLedgerPublishEnabled()) {
       try {
-        this.mirrorToLedger("rejected", conceptKey, description, reason);
+        const rowRef = savedRow;
+        this.mirrorToLedger(
+          "rejected",
+          conceptKey,
+          description,
+          reason,
+          rowRef ? { rowId: stanceIdOf(rowRef), rowInstanceId: rowRef.instanceId, rowRejectedAt: rowRef.rejectedAt } : void 0
+        );
       } catch (err) {
         _FileStore.logLedgerMirrorFailure("rejected", err);
       }
@@ -32705,6 +32731,7 @@ var FileStore = class _FileStore {
           existing.requestedBy = requestedBy;
           if (!existing.reason) existing.reason = reason;
           existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+          existing.instanceId = nanoid3(10);
           prefs.rejectedApproaches = rejected;
           result2 = { status: "widened", row: { ...existing } };
           return true;
@@ -32715,6 +32742,7 @@ var FileStore = class _FileStore {
         }
         existing.reason = reason;
         existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+        existing.instanceId = existing.instanceId ?? nanoid3(10);
         prefs.rejectedApproaches = rejected;
         result2 = { status: "reason_added", row: { ...existing } };
         return true;
@@ -32723,7 +32751,7 @@ var FileStore = class _FileStore {
         result2 = { status: "cap_reached", count: rejected.length };
         return false;
       }
-      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), addedVia, requestedBy };
+      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result2 = { status: "recorded", row: { ...row } };
@@ -32734,13 +32762,29 @@ var FileStore = class _FileStore {
     if (this.isDemoSession || !this.globalLedgerPublishEnabled()) return out;
     let mirror = null;
     if ((out.status === "recorded" || out.status === "widened") && isPublishableStance(addedVia, requestedBy)) {
-      mirror = { key: concept, description: concept };
+      mirror = {
+        key: concept,
+        description: concept,
+        rowId: stanceIdOf(out.row),
+        rowInstanceId: out.row.instanceId,
+        rowRejectedAt: out.row.rejectedAt
+      };
     } else if (out.status === "reason_added" && out.row.origin !== "page_rule_out" && out.row.concept?.trim() && isPublishableStance(addedVia, requestedBy)) {
-      mirror = { key: out.row.concept.trim(), description: out.row.description };
+      mirror = {
+        key: out.row.concept.trim(),
+        description: out.row.description,
+        rowId: stanceIdOf(out.row),
+        rowInstanceId: out.row.instanceId,
+        rowRejectedAt: out.row.rejectedAt
+      };
     }
     if (mirror) {
       try {
-        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason);
+        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason, {
+          rowId: mirror.rowId,
+          rowInstanceId: mirror.rowInstanceId,
+          rowRejectedAt: mirror.rowRejectedAt
+        });
       } catch (err) {
         _FileStore.logLedgerMirrorFailure("rejected", err);
       }
@@ -32797,6 +32841,7 @@ var FileStore = class _FileStore {
         // retire of a different row) doesn't strip a stance's provenance.
         ...isStanceAddedVia(entry?.addedVia) ? { addedVia: entry.addedVia } : {},
         ...isStanceRequestedBy(entry?.requestedBy) ? { requestedBy: entry.requestedBy } : {},
+        ...typeof entry?.instanceId === "string" && entry.instanceId ? { instanceId: entry.instanceId } : {},
         // #680 slice 4 — same: a later write must not strip a page stance's anchor.
         ...withSourceAnchor(entry?.sourceAnchor),
         ...isRejectedApproachOrigin(entry?.origin) ? { origin: "page_rule_out" } : {}
@@ -32876,7 +32921,7 @@ var FileStore = class _FileStore {
     });
     const conceptKey = concept?.trim() || description?.trim() || "";
     if (conceptKey && !this.isDemoSession) {
-      this.cancelQueuedRejections(capConceptLength(conceptKey), description, retireLocal);
+      this.cancelQueuedRejections({ concept: capConceptLength(conceptKey), description }, retireLocal);
     } else {
       retireLocal();
     }
@@ -32888,6 +32933,78 @@ var FileStore = class _FileStore {
       }
     }
     return { retired };
+  }
+  static isPublishableRow(r) {
+    return r.origin !== "page_rule_out" && isPublishableStance(r.addedVia, r.requestedBy);
+  }
+  static rowMatchesQueuedRejection(r, e) {
+    const conceptKey = r.concept?.trim() || r.description.trim();
+    if (!conceptKey || capConceptLength(conceptKey) !== e.concept) return false;
+    if (e.description === void 0) return true;
+    return r.description === e.description || r.concept === e.description && normalizeConceptKey2(r.description) === normalizeConceptKey2(e.description);
+  }
+  static queuedEntryPredatesRow(entry, r) {
+    if (!r.rejectedAt || !entry.instance?.at) return false;
+    const entryAt = Date.parse(entry.instance.at);
+    const rowAt = Date.parse(r.rejectedAt);
+    return Number.isFinite(entryAt) && Number.isFinite(rowAt) && entryAt < rowAt;
+  }
+  /**
+   * #620 — retire a stance by deterministic `stanceIdOf` (`deeppairing stance
+   * retire <id>`) as ONE project-local preferences transaction. Drops any
+   * un-flushed pending rejection mirror backed solely by the retired
+   * publishable row (preserving siblings), and never writes a global
+   * counter-approval (use `deeppairing philosophy remove` or the companion's
+   * Ledger drawer for already-published cross-project advisories).
+   */
+  retireStance(id) {
+    const targetId = id.trim().toLowerCase();
+    let matchedRow = null;
+    let retired = 0;
+    let onlyPageRuleOuts = false;
+    let retiredPublishable = [];
+    let survivingPublishable = [];
+    let queueCleanupError = null;
+    const retireLocal = () => this.mutatePreferences((prefs) => {
+      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
+      const gone = rejected.filter((r) => stanceIdOf(r) === targetId);
+      if (gone.length === 0) return false;
+      const keep = rejected.filter((r) => stanceIdOf(r) !== targetId);
+      retired = gone.length;
+      matchedRow = { ...gone[0] };
+      onlyPageRuleOuts = gone.every((r) => r.origin === "page_rule_out");
+      retiredPublishable = gone.filter(_FileStore.isPublishableRow);
+      survivingPublishable = keep.filter(_FileStore.isPublishableRow);
+      prefs.rejectedApproaches = keep;
+      return true;
+    });
+    if (!this.isDemoSession) {
+      this.cancelQueuedRejections(
+        () => {
+          if (retired === 0 || onlyPageRuleOuts) return null;
+          return (e) => {
+            if (e.rowId !== void 0) return e.rowId === targetId;
+            if (retiredPublishable.length === 0) return false;
+            return retiredPublishable.some((r) => _FileStore.rowMatchesQueuedRejection(r, e)) && !survivingPublishable.some((s) => _FileStore.rowMatchesQueuedRejection(s, e));
+          };
+        },
+        retireLocal,
+        (err) => {
+          queueCleanupError = err;
+        }
+      );
+    } else {
+      retireLocal();
+    }
+    const row = matchedRow;
+    if (!row || retired === 0) return { status: "not_found", id: targetId };
+    return {
+      status: "retired",
+      row,
+      retired,
+      id: targetId,
+      ...queueCleanupError && !onlyPageRuleOuts ? { queueCleanupWarning: errorMessage(queueCleanupError, "pending ledger mirror queue cleanup failed") } : {}
+    };
   }
   /**
    * Get session memory context for the agent.
@@ -32987,7 +33104,11 @@ var FileStore = class _FileStore {
     );
     if (prefs.globalLedgerPublish !== true) return false;
     if (entry.kind === "rejected") {
-      return this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []).some((r) => entry.description !== void 0 && r.description === entry.description || !!r.concept && capConceptLength(r.concept) === entry.concept);
+      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
+      if (entry.rowId) {
+        return rejected.some((r) => r.origin !== "page_rule_out" && stanceIdOf(r) === entry.rowId && (entry.rowInstanceId !== void 0 ? r.instanceId === entry.rowInstanceId : !_FileStore.queuedEntryPredatesRow(entry, r)) && (entry.rowRejectedAt === void 0 || r.rejectedAt === entry.rowRejectedAt));
+      }
+      return rejected.some((r) => _FileStore.isPublishableRow(r) && _FileStore.rowMatchesQueuedRejection(r, entry) && !_FileStore.queuedEntryPredatesRow(entry, r));
     }
     if (entry.kind === "approved" && entry.description !== void 0) {
       return Array.isArray(prefs.approvedPatterns) && prefs.approvedPatterns.includes(entry.description);
@@ -33002,7 +33123,7 @@ var FileStore = class _FileStore {
       ...replay ? { replayedFromSeq: entry.removalSeq ?? 0 } : {}
     };
   }
-  mirrorToLedger(kind, conceptKey, description, reason) {
+  mirrorToLedger(kind, conceptKey, description, reason, rowMeta) {
     const concept = capConceptLength(conceptKey);
     const removalSeq = getGlobalStore().removalSeq();
     const instance = {
@@ -33012,7 +33133,16 @@ var FileStore = class _FileStore {
       ...reason ? { reason } : {},
       at: (/* @__PURE__ */ new Date()).toISOString()
     };
-    const entry = { kind, concept, ...description ? { description } : {}, instance, removalSeq };
+    const entry = {
+      kind,
+      concept,
+      ...description ? { description } : {},
+      ...rowMeta?.rowId ? { rowId: rowMeta.rowId } : {},
+      ...rowMeta?.rowInstanceId ? { rowInstanceId: rowMeta.rowInstanceId } : {},
+      ...rowMeta?.rowRejectedAt ? { rowRejectedAt: rowMeta.rowRejectedAt } : {},
+      instance,
+      removalSeq
+    };
     let outcome;
     try {
       outcome = getGlobalStore().recordInstance(concept, instance, this.mirrorOptions(entry, false));
@@ -33059,7 +33189,8 @@ var FileStore = class _FileStore {
     if (entries.length === 0) {
       try {
         fs18.unlinkSync(file2);
-      } catch {
+      } catch (err) {
+        if (errorCode(err) !== "ENOENT") throw err;
       }
       return;
     }
@@ -33148,24 +33279,40 @@ var FileStore = class _FileStore {
    *  slip in between and drop the entry itself (which would make the retire
    *  think nothing was queued and publish a stray counter-approval).
    *  Returns how many were dropped, or "unknown" if the queue lock was busy. */
-  cancelQueuedRejections(concept, description, retireLocal) {
+  cancelQueuedRejections(matcher, retireLocal, onCleanupError) {
     if (!fs18.existsSync(this.ledgerMirrorPendingPath())) {
       retireLocal();
       return 0;
     }
     let cancelled = "unknown";
+    let localCommitted = false;
+    const commitLocal = () => {
+      retireLocal();
+      localCommitted = true;
+    };
     try {
       this.withMirrorQueue(() => {
-        retireLocal();
+        commitLocal();
+        const matches = typeof matcher === "function" ? matcher() : (e) => e.concept === matcher.concept || matcher.description !== void 0 && e.description === matcher.description;
+        if (!matches) {
+          cancelled = 0;
+          return;
+        }
         const entries = this.readPendingMirrors();
-        const keep = entries.filter((e) => !(e.kind === "rejected" && (e.concept === concept || description !== void 0 && e.description === description)));
+        const keep = entries.filter((e) => !(e.kind === "rejected" && matches(e)));
         if (keep.length !== entries.length) this.writePendingMirrors(keep);
         cancelled = entries.length - keep.length;
       });
     } catch (err) {
+      if (localCommitted) {
+        onCleanupError?.(err);
+        console.error("[deepPairing] retired locally, but could not clean up the ledger mirror queue:", err);
+        return "unknown";
+      }
       if (!isFileLockError(err) || err.path !== `${this.ledgerMirrorPendingPath()}.lock`) throw err;
-      console.error(`[deepPairing] could not check the ledger mirror queue (busy) \u2014 the retire's cross-project counter is skipped:`, err);
-      retireLocal();
+      onCleanupError?.(err);
+      console.error("[deepPairing] could not check the ledger mirror queue (busy) \u2014 the retire's cross-project counter is skipped:", err);
+      commitLocal();
     }
     return cancelled;
   }
@@ -33553,6 +33700,16 @@ var FileStore = class _FileStore {
       getDecision: (decisionId) => store.getDecision(decisionId),
       getSessionMemory: () => store.getSessionMemory(),
       getFullState: () => store.getFullState()
+    });
+  }
+  /** Narrow project-preferences store for CLI `stance list` / `stance retire`:
+   *  no session dir, no session file loads, and no background mirror replay. */
+  static openPreferencesStore(projectRoot2) {
+    const store = new _FileStore(projectRoot2, "preferences", _FileStore.preferencesOnly);
+    return Object.freeze({
+      getSessionMemory: (options) => store.getSessionMemory(options),
+      retireStance: (id) => store.retireStance(id),
+      dispose: () => store.dispose()
     });
   }
   static searchAll = searchAll;
@@ -37912,7 +38069,7 @@ function skeletonDriftForExport(artifacts, roots) {
 }
 
 // src/export/html-export.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 import fs23 from "node:fs";
 import path24 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
@@ -38011,7 +38168,7 @@ async function assembleSessionHtml(state, options = {}) {
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const token = crypto6.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
+  const token = crypto7.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
   const day = generatedAt.slice(0, 10);
   return `deeppairing-session-${day}-${token}.html`;
 }
@@ -48478,7 +48635,7 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
 // src/daemon/page-watch.ts
 import fs31 from "node:fs";
 import path37 from "node:path";
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 
 // src/page-watch-timing.ts
 var PAGE_WATCH_QUIET_MS = 2e3;
@@ -48502,7 +48659,7 @@ function defaultSleep(ms) {
   });
 }
 function sha256(s) {
-  return crypto7.createHash("sha256").update(s).digest("hex");
+  return crypto8.createHash("sha256").update(s).digest("hex");
 }
 function readerReason(text) {
   const m = /refused — ([\s\S]*?)(?: The artifact was NOT created\.)?$/.exec(text);
@@ -50218,7 +50375,7 @@ var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(pr
 var dpDir = path39.join(projectRoot, ".deeppairing");
 var logFile = path39.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
-var daemonAuthToken = crypto8.randomBytes(32).toString("hex");
+var daemonAuthToken = crypto9.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
