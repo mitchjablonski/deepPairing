@@ -89,6 +89,8 @@ function stubDaemon(
   );
 }
 
+let restoreConnectionActions: (() => void) | undefined;
+
 beforeEach(() => {
   resetLedgerStoreForTests();
   vi.spyOn(console, "error");
@@ -116,6 +118,8 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/");
 });
 afterEach(() => {
+  restoreConnectionActions?.();
+  restoreConnectionActions = undefined;
   expect(console.error).not.toHaveBeenCalled();
   vi.restoreAllMocks();
   resetLedgerStoreForTests();
@@ -218,9 +222,18 @@ describe("?session= pointing at a session this daemon has not registered", () =>
       if (url.endsWith("/api/sessions/s_dead/annotations")) return annotationsRequest();
       return undefined;
     });
-    useConnectionStore.setState({ hydrated: false } as never);
-    const implicitBind = vi.spyOn(useConnectionStore.getState(), "switchSession").mockImplementation(() => {});
+    const { connect, switchSession, adapter } = useConnectionStore.getState();
+    const connectFallback = vi.fn();
+    const implicitBind = vi.fn();
+    restoreConnectionActions = () => useConnectionStore.setState({ connect, switchSession, adapter });
+    useConnectionStore.setState({
+      adapter: null,
+      connect: connectFallback,
+      switchSession: implicitBind,
+      hydrated: false,
+    });
     await act(async () => { render(<App />); });
+    expect(connectFallback).toHaveBeenCalledWith();
     expect(historyRequest).not.toHaveBeenCalled();
 
     await act(async () => { useConnectionStore.setState({ hydrated: true } as never); });
@@ -327,7 +340,8 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     window.history.replaceState({}, "", "/?session=s_stale&artifact=art_foreign");
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
-    vi.mocked(openSessionReplay).mockImplementationOnce(async (sid) => {
+    vi.mocked(openSessionReplay).mockImplementationOnce(async (sid, _focus, options) => {
+      options?.onCommit?.();
       useReplayStore.setState({ active: true, sessionId: sid, cursor: "2026-08-01T00:00:00.000Z" } as never);
       useArtifactStore.setState({
         artifacts: [makeArtifact("art_foreign", "s_other"), makeArtifact("art_stale", "s_stale")],
@@ -357,7 +371,8 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     window.history.replaceState({}, "", "/?session=s_stale&artifact=art_2");
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
-    vi.mocked(openSessionReplay).mockImplementationOnce(async (sid) => {
+    vi.mocked(openSessionReplay).mockImplementationOnce(async (sid, _focus, options) => {
+      options?.onCommit?.();
       useReplayStore.setState({ active: true, sessionId: sid, cursor: "2026-08-01T00:00:00.000Z" } as never);
       useArtifactStore.setState({
         artifacts: [
@@ -385,7 +400,8 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     window.history.replaceState({}, "", "/?session=s_stale&artifact=art_2");
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
-    vi.mocked(openSessionReplay).mockImplementationOnce(async (sid) => {
+    vi.mocked(openSessionReplay).mockImplementationOnce(async (sid, _focus, options) => {
+      options?.onCommit?.();
       useReplayStore.setState({ active: true, sessionId: sid, cursor: "2026-08-01T00:00:00.000Z" } as never);
       useArtifactStore.setState({
         artifacts: [
