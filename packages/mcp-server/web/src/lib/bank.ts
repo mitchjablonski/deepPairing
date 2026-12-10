@@ -308,6 +308,7 @@ export function normalizeBank(raw: unknown): ContextBank | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Partial<ContextBank>;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const count = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0;
   const totals = (r.totals ?? {}) as Partial<ContextBank["totals"]>;
   const projects = Array.isArray(r.projects) ? r.projects : [];
   return {
@@ -334,6 +335,7 @@ export function normalizeBank(raw: unknown): ContextBank | null {
             ),
             openDecisionCount: num(x.openDecisionCount),
             draftReviewCount: num(x.draftReviewCount),
+            missingDecisionReceiptCount: count(x.missingDecisionReceiptCount),
             unansweredQuestionCount: num(x.unansweredQuestionCount),
             artifactCount: num(x.artifactCount),
             lastActivity: typeof x.lastActivity === "string" ? x.lastActivity : "",
