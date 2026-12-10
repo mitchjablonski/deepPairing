@@ -66,6 +66,8 @@ export interface BankSession {
   openDecisions: BankOpenDecision[];
   openDecisionCount: number;
   draftReviewCount: number;
+  /** Absent from older daemon snapshots. */
+  missingDecisionReceiptCount?: number;
   unansweredQuestionCount: number;
   salience: SalienceTag[];
   fixtureLike?: boolean;

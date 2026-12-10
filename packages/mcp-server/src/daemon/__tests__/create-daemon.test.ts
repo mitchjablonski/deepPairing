@@ -2237,12 +2237,50 @@ describe("#849 — the switcher's waiting count and the bank's needs-you count",
     const sessions = bank.projects[0]!.sessions;
     const bankCount = sessions.reduce((n, s) => n + s.pendingCount, 0);
     expect(bankCount).toBe(daemonCount);
+    expect(sessions.find((s) => s.sessionId === "s_bank_parity")).toMatchObject({
+      openDecisions: [],
+      missingDecisionReceiptCount: 1,
+    });
     // The plan-only session, quiet under the old rule, now needs you.
     const planOnly = sessions.find((s) => s.sessionId === "s_bank_parity_plan")!;
     expect(planOnly.pendingCount).toBe(1);
     expect(planOnly.draftReviewCount).toBe(1);
     expect(planOnly.salience).toContain("needs-you");
     expect(planOnly.salience).not.toContain("quiet");
+  });
+
+  it("keeps ended and unverified standalone reviews in the bank without pending work", async () => {
+    const { tmpDir, daemon } = makeDaemon();
+    const sessionId = createStandaloneSessionId(tmpDir);
+    const store = daemon.createSession(sessionId);
+    store.createArtifact({ id: "plan", type: "plan", title: "Keep this history", content: { steps: [], estimatedChanges: 0 } });
+    store.forceFlush();
+    const registry = [{ projectRoot: tmpDir, name: "parity", lastSeen: new Date().toISOString(), stale: false }];
+    const readCounts = async () => {
+      const res = await daemon.app.request("/api/daemon-info", {
+        headers: { "X-Project-Hash": projectHashOf(tmpDir) },
+      });
+      expect(res.status).toBe(200);
+      const bank = buildContextBank({ registry });
+      return { live: (await res.json()).pendingCount, session: bank.projects[0]!.sessions.find((row) => row.sessionId === sessionId) };
+    };
+
+    const open = await readCounts();
+    expect(open.live).toBe(1);
+    expect(open.session).toMatchObject({ pendingCount: 1, draftReviewCount: 1 });
+
+    await daemon.standaloneCloseout.end(sessionId);
+    const ended = await readCounts();
+    expect(ended.live).toBe(0);
+    expect(ended.session).toMatchObject({ artifactCount: 1, pendingCount: 0, draftReviewCount: 0 });
+    expect(ended.session?.salience).not.toContain("needs-you");
+    expect(store.getArtifacts()[0]?.status).toBe("draft");
+
+    fs.writeFileSync(path.join(tmpDir, ".deeppairing", "sessions", sessionId, "review-ended.json"), "{ invalid");
+    const unverified = await readCounts();
+    expect(unverified.live).toBe(0);
+    expect(unverified.session).toMatchObject({ artifactCount: 1, pendingCount: 0, draftReviewCount: 0 });
+    expect(unverified.session?.salience).not.toContain("needs-you");
   });
 
   it("/api/projects reports a live peer's pendingCount instead of 0", async () => {

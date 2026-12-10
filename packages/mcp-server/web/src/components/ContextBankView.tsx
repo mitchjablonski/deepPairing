@@ -337,6 +337,7 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
     }
   };
 
+  const missingDecisions = session.missingDecisionReceiptCount ?? 0;
   const openHere = async () => {
     if (activeSessions.some((s) => s.sessionId === session.sessionId)) {
       switchSession(session.sessionId);
@@ -392,6 +393,11 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
               {decisions.length} open decision{decisions.length === 1 ? "" : "s"}
             </span>
           )}
+          {missingDecisions > 0 && (
+            <span className="text-2xs text-text-muted">
+              {missingDecisions} decision{missingDecisions === 1 ? "" : "s"} missing details
+            </span>
+          )}
           {session.draftReviewCount > 0 && (
             <span className="text-2xs text-text-muted">
               {session.draftReviewCount} draft review{session.draftReviewCount === 1 ? "" : "s"}
@@ -445,7 +451,7 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
 
           <section>
             <h4 className="text-2xs font-semibold text-text-muted uppercase tracking-wide">Open loops</h4>
-            {decisions.length === 0 && session.draftReviewCount === 0 && (
+            {decisions.length === 0 && session.draftReviewCount === 0 && missingDecisions === 0 && (
               <p className="text-2xs text-text-muted mt-1">No decision or review is waiting on you.</p>
             )}
             {decisions.length > 0 && (
@@ -460,6 +466,11 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
                   />
                 ))}
               </ul>
+            )}
+            {missingDecisions > 0 && (
+              <p className="text-2xs text-text-secondary mt-1.5">
+                {missingDecisions === 1 ? "A draft decision is" : `${missingDecisions} draft decisions are`} waiting on you, but the decision details are unavailable.
+              </p>
             )}
             {session.draftReviewCount > 0 && (
               <p className="text-2xs text-text-secondary mt-1.5">

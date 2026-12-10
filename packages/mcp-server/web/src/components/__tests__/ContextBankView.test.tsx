@@ -277,6 +277,22 @@ describe("ContextBankView — decision triage", () => {
     expect(screen.getByText("70d open")).toBeInTheDocument();
   });
 
+  it("shows why a draft decision without a receipt needs you, without offering close-out", async () => {
+    stubDaemon(bankOf([project({ sessions: [session({
+      salience: ["needs-you"],
+      missingDecisionReceiptCount: 1,
+    })] })]));
+    render(<ContextBankView onClose={() => {}} />);
+
+    const lane = await screen.findByTestId("bank-lane-needs-you");
+    expect(within(lane).getByText("1 decision missing details")).toBeInTheDocument();
+    await userEvent.click(within(lane).getByRole("button", { name: /replaced the session cache/ }));
+    const card = within(lane).getByTestId("bank-card");
+    expect(within(card).getByText(/a draft decision is waiting on you/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/no decision or review is waiting/i)).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("bank-close-out")).not.toBeInTheDocument();
+  });
+
   it("offers close-out for a CURRENT-project decision and confirms before writing", async () => {
     const closeOuts = stubDaemon(withDecision());
     render(<ContextBankView onClose={() => {}} />);
