@@ -5,6 +5,10 @@ import { useConnectionStore } from "../stores/connection";
  * refuses every write with a typed 409 (`session_ended` /
  * `session_marker_invalid`); the banner says so before the pair tries one.
  */
+/** #838 — the read-only discrepancy copy, shared with the focus view. */
+export const REVIEW_MARKER_INVALID_TEXT =
+  "This review's End marker can't be verified, so it is read-only. Review its session files before retrying.";
+
 export function ReviewEndedBanner() {
   const reviewEnded = useConnectionStore((s) => s.reviewEnded);
   if (!reviewEnded) return null;
@@ -23,7 +27,7 @@ export function ReviewEndedBanner() {
     >
       <span className="text-2xs text-text-secondary">
         {invalid
-          ? "This review's End marker can't be verified, so it is read-only. Review its session files before retrying."
+          ? REVIEW_MARKER_INVALID_TEXT
           : `Review ended${when}. It is read-only now — comments, verdicts and choices are no longer accepted.`}
       </span>
     </div>

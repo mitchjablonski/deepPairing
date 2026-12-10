@@ -65,6 +65,7 @@ import { WAITING_TONE } from "../lib/waitingTone";
 import { computeAttention } from "../lib/attention";
 import { laneMarksFrom, laneMarkFor, type LaneMark } from "../lib/laneMarks";
 import { GoverningBriefStrip } from "./GoverningBriefStrip";
+import { FOCUS_COMMENTS_ATTRS, useInFocusView } from "../lib/focusMode";
 
 const statusDots: Record<string, string> = {
   // B1 — draft is the one status that NEEDS the human, yet it was styled as the
@@ -86,7 +87,7 @@ const statusDots: Record<string, string> = {
   obsolete: "bg-text-muted opacity-40",
 };
 
-const statusColors: Record<string, string> = {
+export const statusColors: Record<string, string> = {
   // B1 — amber to match the sidebar dot + the Your-turn pill (draft = needs
   // you; it was the quietest badge while being the loudest call to action).
   draft: "bg-accent-amber-dim text-accent-amber",
@@ -397,6 +398,8 @@ export const ArtifactPane = forwardRef<HTMLDivElement, { artifact: Artifact; chi
 });
 
 export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
+  // #838 — the focus view draws its own title + status chrome above the body.
+  const hideHeader = useInFocusView();
   const headerGlyph = laneMarkFor(artifact)?.glyph ?? statusGlyph[artifact.status];
   // #569 review — every card names its own provenance in its header, keyed on
   // the artifact's OWN session: "● Live · <project>" on real work, "Demo" on
@@ -442,7 +445,8 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
     <>
       {/* Header */}
       <div>
-        <div className="flex items-center gap-2 mb-1">
+        {/* #838 — the focus view draws its own title + status chrome. */}
+        {!hideHeader && <div className="flex items-center gap-2 mb-1">
           <ArtifactIcon type={artifact.type} className="text-text-secondary" />
           <EditableTitle artifact={artifact} />
           <span className={`px-1.5 py-0.5 text-2xs font-medium rounded ${statusColors[artifact.status]}`}>
@@ -463,7 +467,7 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
             <ClarityChip artifact={artifact} />
           </Suspense>
           <NextPendingLink artifact={artifact} />
-        </div>
+        </div>}
         {/* #714 gap 2 — a revised page shows its reason prominently in its own
             header (beside the file-watch notice), so it isn't repeated here. */}
         {artifact.agentReasoning && !(artifact.type === "page" && artifact.version > 1) && (
@@ -533,7 +537,7 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
           keeps this thread byte-for-byte unchanged. */}
       {artifact.type !== "debrief" && artifact.type !== "explainer" &&
         !(respondOwnsComposer && generalComments.length === 0) && (
-      <div className="pt-3 border-t border-border-default">
+      <div className="pt-3 border-t border-border-default" {...(hideHeader ? FOCUS_COMMENTS_ATTRS : {})}>
         {/* Q4 — artifact section headings step to h3 under the h2 title. */}
         <h3 className="text-2xs font-semibold text-text-muted uppercase tracking-wide mb-2">
           Comments
