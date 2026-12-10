@@ -4,4 +4,6 @@ This project follows the [Contributor Covenant, version 2.1](https://www.contrib
 
 ## Reporting
 
-To report unacceptable behavior, open an issue on the [issue tracker](https://github.com/mitchjablonski/deepPairing/issues) asking the maintainer for a private contact, without details of the incident. If the report is sensitive, use a [private GitHub security advisory](https://github.com/mitchjablonski/deepPairing/security/advisories/new) addressed to the maintainer. Reports are handled by the maintainer, and the reporter's privacy is respected.
+To report unacceptable behavior, open an issue on the [issue tracker](https://github.com/mitchjablonski/deepPairing/issues) titled "Conduct: request private contact". Do not post details of the incident in the issue; just ask the maintainer for a private way to talk. The maintainer will arrange one, handle the report, and respect the reporter's privacy.
+
+Private security advisories are for vulnerabilities only; see [SECURITY.md](SECURITY.md).

@@ -21,7 +21,8 @@ What actually happened. Include error messages or screenshots if applicable.
 
 **Agent** (Claude Code / Codex / other):
 
-**`deeppairing doctor` output**
+**Relevant `deeppairing doctor` lines**
+Run `deeppairing doctor` and paste only the lines relevant to the bug, after reviewing them. Leave out sensitive details such as file paths and usernames, and remove the daemon log tail.
 ```
 paste here
 ```

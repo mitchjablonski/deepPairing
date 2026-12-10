@@ -87,8 +87,9 @@ Two reasons:
 2. **MCP is portable.** The ledger and the gate don't care which
    client is on the other end. For agents without MCP setup, the
    standalone `deeppairing` CLI exposes the same review loop through
-   shell commands (`npx -y deeppairing setup-agent --agent
-   codex|cursor|copilot|opencode|generic`). It was tested live with
+   shell commands (`npx -y deeppairing setup-agent --agent codex`;
+   other `--agent` values are `cursor`, `copilot`, `opencode` and
+   `generic`). It was tested live with
    Codex and other agents ([#681](https://github.com/mitchjablonski/deepPairing/issues/681),
    [#682](https://github.com/mitchjablonski/deepPairing/issues/682)).
 
@@ -417,11 +418,11 @@ collapse — are in the issue tracker tagged `post-launch`.
 ## "Does it work with [Cursor / Cline / Continue / etc.]?"
 
 Yes, through the standalone CLI. Run
-`npx -y deeppairing setup-agent --agent codex|cursor|copilot|opencode|generic`
-in your project. It adds a short marked block to that agent's
+`npx -y deeppairing setup-agent --agent codex` in your project. Other
+`--agent` values are `cursor`, `copilot`, `opencode` and `generic`. It adds a short marked block to that agent's
 instruction file (`AGENTS.md`, `.cursor/rules/deeppairing.mdc`, or
-`.github/copilot-instructions.md`) telling the agent to run
-`npx -y deeppairing guide`, which prints the review protocol. No MCP
+`.github/copilot-instructions.md`) telling the agent how to run
+the guide, which prints the review protocol. No MCP
 setup is needed. Live tests passed for Codex and other agents
 ([#681](https://github.com/mitchjablonski/deepPairing/issues/681),
 [#682](https://github.com/mitchjablonski/deepPairing/issues/682)).
