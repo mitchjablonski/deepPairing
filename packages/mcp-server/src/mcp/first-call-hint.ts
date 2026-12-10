@@ -288,6 +288,22 @@ export function renderPageRuleOutBlock(rows: Array<{ description: string; reason
   return lines.join("\n");
 }
 
+/** Format the uncapped first-call header line naming the authoritative daemon URL. */
+export function formatFirstCallHeaderLine(port: number): string {
+  const companionUrl = Number.isFinite(port) && port > 0 ? `http://localhost:${port}` : null;
+  return companionUrl
+    ? `[First use this session] The companion UI is LIVE at ${companionUrl} — this is the daemon's REAL, server-provided port (not a guess). The human reviews artifacts, comments, and makes decisions there. When they ask for the URL, give them this exact one; NEVER guess a default — it is NOT Vite's 5173 or any other made-up port.`
+    : `[First use this session] The companion UI daemon hasn't reported its port yet. Do NOT invent a URL (it is NOT 5173 or any default) — read the deeppairing://onboarding resource for the live URL once the daemon is up.`;
+}
+
+/** Update an already-built first-call hint if daemon recovery shifted `getLivePort()` before delivery. */
+export function refreshFirstCallHintPort(hint: string, builtPort: number, deliveryPort: number): string {
+  if (!hint || builtPort === deliveryPort) return hint;
+  const oldPrefix = `\n${formatFirstCallHeaderLine(builtPort)}`;
+  const newPrefix = `\n${formatFirstCallHeaderLine(deliveryPort)}`;
+  return hint.startsWith(oldPrefix) ? `${newPrefix}${hint.slice(oldPrefix.length)}` : hint;
+}
+
 export async function buildFirstCallHint(
   store: IStore,
   port: number,
@@ -335,10 +351,7 @@ export async function buildFirstCallHint(
   // so the agent guessed. Make it unmissable and name the anti-pattern
   // outright. Handle daemon-not-yet-started honestly: if the port isn't a real
   // number, say so and point at onboarding rather than emit a bogus URL.
-  const companionUrl = Number.isFinite(port) && port > 0 ? `http://localhost:${port}` : null;
-  const headerLine = companionUrl
-    ? `[First use this session] The companion UI is LIVE at ${companionUrl} — this is the daemon's REAL, server-provided port (not a guess). The human reviews artifacts, comments, and makes decisions there. When they ask for the URL, give them this exact one; NEVER guess a default — it is NOT Vite's 5173 or any other made-up port.`
-    : `[First use this session] The companion UI daemon hasn't reported its port yet. Do NOT invent a URL (it is NOT 5173 or any default) — read the deeppairing://onboarding resource for the live URL once the daemon is up.`;
+  const headerLine = formatFirstCallHeaderLine(port);
 
   const memory = await store.getSessionMemory();
   const memoryParts: string[] = [];

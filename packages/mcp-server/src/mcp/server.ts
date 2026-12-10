@@ -11,7 +11,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { MAX_BRIEF_REF_ARTIFACT_ID_LENGTH } from "@deeppairing/shared";
 import type { IStore } from "../store/store-interface.js";
-import { buildFirstCallHint } from "./first-call-hint.js";
+import { buildFirstCallHint, refreshFirstCallHintPort } from "./first-call-hint.js";
 import {
   tryElicit as tryElicitHelper,
   preflightRejectedApproaches as preflightHelper,
@@ -864,7 +864,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
     // III2 — top-level URI, not under session/. See ListResources for
     // the collision history.
     if (uri === "deeppairing://onboarding") {
-      const text = await buildFirstCallHint(store, port, [], hintEnv);
+      const text = await buildFirstCallHint(store, store.getLivePort?.() ?? port, [], hintEnv);
       return {
         contents: [{ uri, mimeType: "text/plain", text: text || "(no onboarding context available yet)" }],
       };
@@ -1096,6 +1096,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
     // warning" ambiguity where the agent couldn't tell whether to keep polling
     // or retract a proposal.
     let firstCallHint = "";
+    let firstCallHintPort = port;
     // II12.1 — the latch gates the hint to the first HINT_TOOL call, so a
     // leading read (recall/check_feedback) doesn't burn it before the agent's
     // first present_*. #170 — build the hint here but do NOT flip the latch
@@ -1120,7 +1121,8 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
         name === "answer_question" && typeof args?.commentId === "string" && args.commentId.trim()
           ? [args.commentId.trim()]
           : [];
-      firstCallHint = await buildFirstCallHint(store, port, answeringCommentIds, hintEnv);
+      firstCallHintPort = store.getLivePort?.() ?? port;
+      firstCallHint = await buildFirstCallHint(store, firstCallHintPort, answeringCommentIds, hintEnv);
     }
 
     // X4 — per-call helpers extracted to mcp/tool-helpers.ts. These thin
@@ -1329,7 +1331,12 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
       Array.isArray(result.content)
     ) {
       if (!result.isError) {
-        result.content.push({ type: "text", text: firstCallHint });
+        const deliveryHint = refreshFirstCallHintPort(
+          firstCallHint,
+          firstCallHintPort,
+          store.getLivePort?.() ?? port,
+        );
+        result.content.push({ type: "text", text: deliveryHint });
         // #170 — burn the latch only now that the hint was actually delivered.
         firstToolCall = false;
       } else if ((result as any)?._meta?.code === "INPUT_VALIDATION_FAILED") {
