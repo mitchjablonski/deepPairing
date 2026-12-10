@@ -783,8 +783,9 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     const prefsPath = path.join(root, ".deeppairing", "preferences.json");
     const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
     const queueLock = `${pendingPath}.lock`;
-    const oldAt = "2026-12-09T00:00:00.000Z";
-    const queuedAt = "2026-12-09T00:00:01.000Z";
+    const now = Date.now();
+    const oldAt = new Date(now - 60_000).toISOString();
+    const queuedAt = new Date(now - 30_000).toISOString();
 
     fs.writeFileSync(
       prefsPath,
