@@ -10,7 +10,7 @@ import { computeAttention, orderedPendingArtifacts } from "./lib/attention";
 import { attentionHolds } from "./lib/attentionCopy";
 import { selectDefaultSession } from "./lib/selectDefaultSession";
 import { vscodeWebviewDaemonHost } from "./lib/daemonOrigin";
-import { enterSessionReplay, openSessionReplay } from "./lib/session-replay";
+import { openSessionReplay } from "./lib/session-replay";
 import {
   captureSessionTransition,
   isCurrentSessionTransition,
@@ -201,6 +201,8 @@ function LiveApp() {
     () => initialDeepLink.sessionId !== null,
   );
 
+  const replayOn = useReplayStore((s) => s.active);
+
   // C2 review — auto-bind an unbound tab when there's EXACTLY ONE active
   // session: an unbound composer posts to the daemon's default store (map
   // insertion order — possibly a dead session) while claiming Sent ✓.
@@ -211,6 +213,7 @@ function LiveApp() {
     if (
       !deepLinkBootstrapPending &&
       !pendingDeepLinkReplay &&
+      !replayOn &&
       connected &&
       sessionId == null &&
       activeSessions.length === 1 &&
@@ -218,14 +221,13 @@ function LiveApp() {
     ) {
       switchSession(onlySession.sessionId);
     }
-  }, [deepLinkBootstrapPending, pendingDeepLinkReplay, connected, sessionId, activeSessions, switchSession]);
+  }, [deepLinkBootstrapPending, pendingDeepLinkReplay, replayOn, connected, sessionId, activeSessions, switchSession]);
   const hasArtifacts = useArtifactStore((s) => s.artifacts.length > 0);
   // #642 item 8 (Sol P2 x2) — does the queue have a row to skip to? Mirrors
   // ArtifactPanel's own visibility rule: superseded rows never show, and
   // replay hides rows created after the cursor (an all-future replay renders
   // the walkthrough, which has no Artifacts nav).
   const allArtifacts = useArtifactStore((s) => s.artifacts);
-  const replayOn = useReplayStore((s) => s.active);
   const replayAt = useReplayStore((s) => s.cursor);
   const queueHasRows = useMemo(() => allArtifacts.some((a) => a.status !== "superseded" &&
     !(replayOn && replayAt && a.createdAt > replayAt)), [allArtifacts, replayOn, replayAt]);
@@ -359,40 +361,64 @@ function LiveApp() {
   } | null>(null);
   const replaySessionId = useReplayStore((s) => s.sessionId);
 
+  const automaticReplayStarted = useRef(false);
+  const stopWatchingAutomaticReplay = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopWatchingAutomaticReplay.current?.(), []);
   useEffect(() => {
-    if (!pendingDeepLinkReplay || !hydrated) return;
+    if (!pendingDeepLinkReplay || !hydrated || automaticReplayStarted.current) return;
     const { sessionId: target, transition } = pendingDeepLinkReplay;
-    setPendingDeepLinkReplay(null);
     if (!isCurrentSessionTransition(transition) || useReplayStore.getState().active) {
+      setPendingDeepLinkReplay(null);
       setPendingArtifactDeepLink(null);
       return;
     }
-    // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
-    // the normal landing already in place simply stands.
-    // #838 — a focus link to an unregistered session still needs the cold
-    // replay (FocusView resolves against it), but plain: no focusArtifactId
-    // cursor and no resolver/fallback bookkeeping. FocusView owns the cursor.
-    if (focusParams || pendingArtifactDeepLink === null) {
-      void enterSessionReplay(target);
-      return;
-    }
-    openSessionReplay(target)
-      .then((result) => {
-        if (result.status === "superseded" || result.status === "cancelled") {
+    automaticReplayStarted.current = true;
+    // Capture ownership once the fallback snapshot is installed. Defer implicit
+    // binding only until replay commits or the reader navigates in that frame.
+    // #838 — in the focus view the reader cannot navigate a fallback pane:
+    // FocusView pins the selection itself (openArtifact bumps navigationEpoch),
+    // so an epoch watcher would cancel the very replay FocusView resolves
+    // against. Focus mode owns navigation for the whole replay and never feeds
+    // the resolver/fallback bookkeeping; FocusView alone moves the cursor (no
+    // focusArtifactId is passed here).
+    const { navigationEpoch } = useArtifactStore.getState();
+    const ownsNavigation = focusParams
+      ? () => true
+      : () => useArtifactStore.getState().navigationEpoch === navigationEpoch;
+    const stopWatching = () => {
+      stopWatchingAutomaticReplay.current = null;
+      unwatchNavigation();
+    };
+    const releasePending = () => {
+      stopWatching();
+      setPendingDeepLinkReplay(null);
+    };
+    const unwatchNavigation = focusParams
+      ? () => {}
+      : useArtifactStore.subscribe(() => {
+          if (ownsNavigation()) return;
+          releasePending();
           setPendingArtifactDeepLink(null);
-        } else if (result.status === "failed") {
-          setDeepLinkReplayFailed(true);
-        }
-      })
-      .catch(() => {
-        setDeepLinkReplayFailed(true);
-      });
+        });
+
+    stopWatchingAutomaticReplay.current = stopWatching;
+    // Drop the watcher before replay changes the artifact binding itself.
+    void openSessionReplay(target, undefined, { ownsNavigation, onCommit: releasePending }).then((result) => {
+      releasePending();
+      if (focusParams) return;
+      if (result.status === "superseded" || result.status === "cancelled") {
+        setPendingArtifactDeepLink(null);
+      } else if (result.status === "failed" && pendingArtifactDeepLink !== null) {
+        if (ownsNavigation()) setDeepLinkReplayFailed(true);
+        else setPendingArtifactDeepLink(null);
+      }
+    });
   }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink, focusParams]);
 
   const initialSessionFilterAppliedRef = useRef(false);
   useEffect(() => {
     if (focusParams) return; // #838 — the focus view has no sidebar filter.
-    if (initialSessionFilterAppliedRef.current) return;
+    if (pendingDeepLinkReplay || initialSessionFilterAppliedRef.current) return;
     const outcome = resolveInitialSessionFilter({
       requestedSessionId: initialDeepLink.sessionId,
       hydrated,
@@ -407,13 +433,13 @@ function LiveApp() {
     if (outcome.action === "select") {
       useArtifactStore.getState().chooseAgentFilter(outcome.sessionId);
     }
-  }, [focusParams, initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
+  }, [focusParams, pendingDeepLinkReplay, initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
 
   useEffect(() => {
     // #838 — FocusView resolves its own artifact (owner-checked) and renders
     // its own not-found state; no sidebar select, no fallback toast.
     if (focusParams) return;
-    if (!pendingArtifactDeepLink) return;
+    if (pendingDeepLinkReplay || !pendingArtifactDeepLink) return;
     const outcome = resolveArtifactDeepLink({
       requestedSessionId: initialDeepLink.sessionId,
       requestedArtifactId: pendingArtifactDeepLink,
@@ -447,6 +473,7 @@ function LiveApp() {
     });
   }, [
     focusParams,
+    pendingDeepLinkReplay,
     pendingArtifactDeepLink,
     initialDeepLink.sessionId,
     hydrated,
@@ -613,7 +640,7 @@ function LiveApp() {
              * is the whole failure the bank exists to prevent.
              *
              * So an unregistered id is handed to the SAME read-only replay route
-             * the in-project row click uses (enterSessionReplay) rather than
+             * the in-project row click uses rather than
              * dropped — deferred until after hydration, because the connected
              * payload resets and refills the artifact store and would otherwise
              * clobber the replay it raced.
