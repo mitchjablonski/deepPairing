@@ -314,6 +314,8 @@ export interface RejectedApproach {
   /** #620 — who asked for it, SELF-REPORTED by that door. Names the door's
    *  claim, never authenticates anyone. */
   requestedBy?: StanceRequestedBy;
+  /** #620 — internal per-row lifetime token (never part of deterministic stanceIdOf). */
+  instanceId?: string;
 }
 
 export type StanceAddedVia = "cli" | "mcp";

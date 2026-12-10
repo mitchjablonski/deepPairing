@@ -726,6 +726,58 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     }
   }, 15_000);
 
+  it("retire/re-add of the same public stance ID never reactivates an uncleaned stale mirror from the prior row lifetime", async () => {
+    const { fx, root, store } = project();
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    const ledgerLock = `${fx.ledgerPath}.lock`;
+    const queueLock = `${pendingPath}.lock`;
+    store.setGlobalLedgerPublish(true);
+
+    // 1. Add stance 1 while ledger lock is busy so its mirror queues with first row's lifetime metadata.
+    fs.writeFileSync(
+      ledgerLock,
+      JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "l1" }),
+    );
+    let firstId: string;
+    try {
+      const first = await recordStance(store, { what: CONCEPT, why: "old retired reason", addedVia: "cli", requestedBy: "user" });
+      expect(first.status).toBe("recorded");
+      if (first.status !== "recorded") throw new Error("expected recorded");
+      firstId = stanceIdOf(first.row);
+    } finally {
+      try { fs.unlinkSync(ledgerLock); } catch { /* released */ }
+    }
+    expect(JSON.parse(fs.readFileSync(pendingPath, "utf-8"))).toHaveLength(1);
+
+    // 2. Retire while queue cleanup fails (queue lock held), leaving the old entry pending.
+    fs.writeFileSync(
+      queueLock,
+      JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "q1" }),
+    );
+    try {
+      const rRet = retireIo(root, fx);
+      expect(await runStanceRetireCommand([firstId], rRet)).toBe(0);
+      expect(rRet.out.join("")).toContain("Stance retired.");
+      expect(rRet.err.join("")).toContain("pending cross-project mirror queue cleanup failed");
+    } finally {
+      try { fs.unlinkSync(queueLock); } catch { /* released */ }
+    }
+    expect(JSON.parse(fs.readFileSync(pendingPath, "utf-8"))).toHaveLength(1);
+
+    // 3. Re-add the exact same concept/description/origin with a new reason: public stance ID stays identical.
+    const reAdded = await recordStance(store, { what: CONCEPT, why: "new replacement reason", addedVia: "cli", requestedBy: "user" });
+    expect(reAdded.status).toBe("recorded");
+    if (reAdded.status !== "recorded") throw new Error("expected recorded");
+    expect(stanceIdOf(reAdded.row)).toBe(firstId);
+
+    // 4. Drain any remaining queue entries: only "new replacement reason" may appear globally, never "old retired reason".
+    expect(store.replayLedgerMirrors()).toBe(0);
+    expect(fs.existsSync(pendingPath)).toBe(false);
+    const entries = getGlobalStore().query({ concept: CONCEPT, limit: 10 });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.instances.map((i) => i.reason)).toEqual(["new replacement reason"]);
+  }, 15_000);
+
   it("exits 1 without mutating when ID is missing or unknown", async () => {
     const { fx, root, store } = project();
     await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
