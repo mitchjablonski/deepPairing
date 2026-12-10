@@ -369,17 +369,12 @@ function LiveApp() {
     const ownsNavigation = () => useArtifactStore.getState().navigationEpoch === navigationEpoch;
     const stopWatching = () => {
       stopWatchingAutomaticReplay.current = null;
-      unwatchReplay();
       unwatchNavigation();
     };
     const releasePending = () => {
       stopWatching();
       setPendingDeepLinkReplay(null);
     };
-    const unwatchReplay = useReplayStore.subscribe(({ active }) => {
-      // Replay is already committed; annotations may still be loading.
-      if (active) releasePending();
-    });
     const unwatchNavigation = useArtifactStore.subscribe(() => {
       if (ownsNavigation()) return;
       releasePending();
@@ -387,7 +382,8 @@ function LiveApp() {
     });
 
     stopWatchingAutomaticReplay.current = stopWatching;
-    void openSessionReplay(target, undefined, { ownsNavigation }).then((result) => {
+    // Drop the watcher before replay changes the artifact binding itself.
+    void openSessionReplay(target, undefined, { ownsNavigation, onCommit: releasePending }).then((result) => {
       releasePending();
       if (result.status === "superseded" || result.status === "cancelled") {
         setPendingArtifactDeepLink(null);
@@ -400,7 +396,7 @@ function LiveApp() {
 
   const initialSessionFilterAppliedRef = useRef(false);
   useEffect(() => {
-    if (initialSessionFilterAppliedRef.current) return;
+    if (pendingDeepLinkReplay || initialSessionFilterAppliedRef.current) return;
     const outcome = resolveInitialSessionFilter({
       requestedSessionId: initialDeepLink.sessionId,
       hydrated,
@@ -415,10 +411,10 @@ function LiveApp() {
     if (outcome.action === "select") {
       useArtifactStore.getState().chooseAgentFilter(outcome.sessionId);
     }
-  }, [initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
+  }, [pendingDeepLinkReplay, initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
 
   useEffect(() => {
-    if (!pendingArtifactDeepLink) return;
+    if (pendingDeepLinkReplay || !pendingArtifactDeepLink) return;
     const outcome = resolveArtifactDeepLink({
       requestedSessionId: initialDeepLink.sessionId,
       requestedArtifactId: pendingArtifactDeepLink,
@@ -451,6 +447,7 @@ function LiveApp() {
       body: outcome.body,
     });
   }, [
+    pendingDeepLinkReplay,
     pendingArtifactDeepLink,
     initialDeepLink.sessionId,
     hydrated,

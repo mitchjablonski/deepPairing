@@ -201,10 +201,10 @@ describe("the header badge counts what the lanes count", () => {
 });
 
 describe("?session= pointing at a session this daemon has not registered", () => {
-  it("replays it instead of silently landing on the default session", async () => {
+  it.each([false, true])("replays a cold session and releases live binding on exit (artifact link: %s)", async (withArtifact) => {
     // The bank's headline population is DEAD on-disk sessions, and the
     // cross-project "switch to act" affordance sends exactly this URL.
-    window.history.replaceState({}, "", "/?session=s_dead");
+    window.history.replaceState({}, "", withArtifact ? "/?session=s_dead&artifact=art_later" : "/?session=s_dead");
     const { openSessionReplay: realOpen } = await vi.importActual<typeof import("../../lib/session-replay")>("../../lib/session-replay");
     vi.mocked(openSessionReplay).mockImplementationOnce(realOpen);
     let finishHistory!: (response: Response) => void;
@@ -232,12 +232,19 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     expect(implicitBind).not.toHaveBeenCalled();
 
     await act(async () => {
-      finishHistory(Response.json({ sessionId: "s_dead", artifacts: [makeArtifact("art_dead", "s_dead")] }));
+      finishHistory(Response.json({ sessionId: "s_dead", artifacts: [
+        makeArtifact("art_dead", "s_dead"),
+        makeArtifact("art_later", "s_dead", "draft", "2026-08-01T00:05:00.000Z"),
+      ] }));
     });
     await waitFor(() => expect(annotationsRequest).toHaveBeenCalledTimes(1));
     expect(implicitBind).not.toHaveBeenCalled();
     expect(useReplayStore.getState()).toMatchObject({ active: true, sessionId: "s_dead" });
-    expect(useArtifactStore.getState().artifacts.map((a) => a.id)).toEqual(["art_dead"]);
+    expect(useArtifactStore.getState().artifacts.map((a) => a.id)).toEqual(["art_dead", "art_later"]);
+    if (withArtifact) {
+      expect(useArtifactStore.getState().selectedArtifactId).toBe("art_later");
+      expect(useReplayStore.getState().cursor).toBe("2026-08-01T00:05:00.000Z");
+    }
 
     await act(async () => { useReplayStore.getState().exitReplay(); });
     await waitFor(() => expect(implicitBind).toHaveBeenCalledWith("s_live"));
@@ -301,7 +308,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function) }));
+    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
     await waitFor(() =>
       expect(useToastStore.getState().toasts).toEqual(
         expect.arrayContaining([
@@ -331,7 +338,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function) }));
+    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
     await waitFor(() =>
       expect(useToastStore.getState().toasts).toEqual(
         expect.arrayContaining([
@@ -415,7 +422,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function) }));
+    await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 

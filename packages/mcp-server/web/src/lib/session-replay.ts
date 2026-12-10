@@ -27,6 +27,8 @@ export interface OpenSessionReplayOptions {
   signal?: AbortSignal;
   /** Automatic replay can lose ownership to navigation within the live session. */
   ownsNavigation?: () => boolean;
+  /** Runs synchronously when the validated replay is about to take ownership. */
+  onCommit?: () => void;
 }
 
 /**
@@ -102,7 +104,7 @@ export async function openSessionReplay(
   focusArtifactId?: string,
   options: OpenSessionReplayOptions = {},
 ): Promise<SessionReplayResult> {
-  const { signal, ownsNavigation } = options;
+  const { signal, ownsNavigation, onCommit } = options;
   if (signal?.aborted || ownsNavigation?.() === false) return { status: "cancelled" };
   const transition = beginSessionTransition(sessionId);
   // Superseded wins over cancelled/failed: newer navigation owns the screen.
@@ -143,6 +145,7 @@ export async function openSessionReplay(
   // can never go unhandled — even when hydration below throws first.
   let initOutcome: Promise<{ error: unknown } | null> = Promise.resolve(null);
   try {
+    onCommit?.();
     // enterReplay flips the read-only gate synchronously, before its annotation
     // request yields. Historical artifacts can only become visible after that.
     initOutcome = useReplayStore
