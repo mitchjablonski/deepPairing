@@ -89,9 +89,9 @@ Two reasons:
    standalone `deeppairing` CLI exposes the same review loop through
    shell commands (`npx -y deeppairing setup-agent --agent codex`;
    other `--agent` values are `cursor`, `copilot`, `opencode` and
-   `generic`). It was tested live with
-   Codex and other agents ([#681](https://github.com/mitchjablonski/deepPairing/issues/681),
-   [#682](https://github.com/mitchjablonski/deepPairing/issues/682)).
+   `generic`). Verified so far: live acceptance with a Gemini agent,
+   plus public npm and hosted browser checks
+   ([#681](https://github.com/mitchjablonski/deepPairing/issues/681#issuecomment-7503188466)).
 
 A companion web UI ships alongside because the artifact-review
 surface (commenting on findings, voting on options, reviewing diffs)
@@ -423,9 +423,9 @@ Yes, through the standalone CLI. Run
 instruction file (`AGENTS.md`, `.cursor/rules/deeppairing.mdc`, or
 `.github/copilot-instructions.md`) telling the agent how to run
 the guide, which prints the review protocol. No MCP
-setup is needed. Live tests passed for Codex and other agents
-([#681](https://github.com/mitchjablonski/deepPairing/issues/681),
-[#682](https://github.com/mitchjablonski/deepPairing/issues/682)).
+setup is needed. Verified so far: live acceptance with a Gemini agent,
+plus public npm and hosted browser checks
+([#681](https://github.com/mitchjablonski/deepPairing/issues/681#issuecomment-7503188466)).
 Connecting and authenticating each agent stays with that agent.
 
 Claude Code has the fullest integration (plugin, hooks and the stance

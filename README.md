@@ -77,7 +77,7 @@ The plugin's hooks also ask before writes to migrations, CI config, infrastructu
 - **Sharing.** Export a session as a self-contained HTML page (`default-src 'none'` CSP, host-path scrubbing, diffs by default within page caps, and possible-secret warnings before shipping) from the Companion menu, `/deeppairing:share`, or `deeppairing export html`. To leave code out, untick **Include code in the page**, pass `includeCode: false` to `/deeppairing:share`, or pass `--redact-code`. Exporting is something you choose to do.
 - **PR review.** `/deeppairing:review-pr <N>` brings a colleague's GitHub PR into the Companion. Your verdict stays local until you run `/deeppairing:post-pr`, which posts it to GitHub.
 - **Cross-project stances.** Off until you turn on cross-project publishing. Stances from other projects only nudge and never block. See the caveats in the [feature tour](docs/features.md).
-- **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview with Mermaid diagram rendering for HTML pages/plans; trusted local desktop workspaces can write from it while remote workspaces are read-only. Real remote-window validation is tracked in [#767](https://github.com/mitchjablonski/deepPairing/issues/767).
+- **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview with Mermaid diagram rendering for HTML pages/plans; trusted local desktop workspaces can write from it while remote workspaces are read-only. [#767](https://github.com/mitchjablonski/deepPairing/issues/767) records the tested remote environments.
 
 The [feature tour](docs/features.md) has screenshots, and the FAQ explains [how this compares to plan mode and similar tools](docs/faq.md#how-is-this-different-from-plan-mode).
 
@@ -137,7 +137,7 @@ node "<that path>"
 
 ## Status
 
-Pre-1.0. See the [latest release](https://github.com/mitchjablonski/deepPairing/releases/latest). Install the plugin from this repo, or the CLI from npm. The standalone agent setups were tested live in [#681](https://github.com/mitchjablonski/deepPairing/issues/681) and [#682](https://github.com/mitchjablonski/deepPairing/issues/682).
+Pre-1.0. See the [latest release](https://github.com/mitchjablonski/deepPairing/releases/latest). Install the plugin from this repo, or the CLI from npm. The standalone CLI was verified with live acceptance by a Gemini agent, plus public npm and hosted browser checks ([#681](https://github.com/mitchjablonski/deepPairing/issues/681#issuecomment-7503188466)).
 
 ## License
 
