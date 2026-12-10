@@ -17,6 +17,15 @@ What you expected to happen.
 **Actual behavior**
 What actually happened. Include error messages or screenshots if applicable.
 
+**Install path** (marketplace plugin / npm / source):
+
+**Agent** (Claude Code / Codex / other):
+
+**`deeppairing doctor` output**
+```
+paste here
+```
+
 **Environment**
 - Node version:
 - OS:
