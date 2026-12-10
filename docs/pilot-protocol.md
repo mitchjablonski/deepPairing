@@ -10,34 +10,109 @@ Does deepPairing help engineers retain ownership of consequential decisions
 without adding more review work than it removes? This is a small formative
 pilot, not a product-market-fit test or a causal productivity experiment.
 
-Recruit 5-10 adult engineers outside the project's building/review-agent loop
-who already use Claude Code on established codebases and expect at least two
-relevant follow-up tasks in the next fortnight. Suitable tasks include
-refactors, migrations, and unfamiliar-code comprehension. Participants must
+Recruit 5-8 adult engineers outside the project's building/review-agent loop
+who already use a supported coding agent on established codebases and expect
+at least two relevant follow-up tasks in the next fortnight. Recruitment is by
+direct, individual asks in the maintainer's personal network; there is no
+public post. Suitable tasks include refactors, migrations, and unfamiliar-code
+comprehension. Participants must
 have permission to use the tool on the chosen project; synthetic or personal
 projects are acceptable and recorded as such. Do not solicit employer code.
 
-Use the supported Claude Code plus browser-companion workflow. No VS Code
-parity, pricing/incentives experiment, new integration, or telemetry work is
-part of this pilot.
+Any agent that v0.1.84 supports is in scope: Claude Code through the plugin,
+and Codex, Cursor, GitHub Copilot, OpenCode or another shell-capable agent
+through the standalone command-line mode. Both paths use the local browser
+companion. No VS Code parity, pricing/incentives experiment, new integration,
+or telemetry work is part of this pilot.
 
-The tested install path is the two commands in the README's
-[Get started section](../README.md#get-started): `/plugin marketplace add
-https://github.com/mitchjablonski/deepPairing`, then
-`/plugin install deeppairing@deeppairing`. Record the exact installed plugin
-version and source commit in the approval record and report. The gate matches
-lexically; a matching direct edit asks the user for approval, and cross-project
-matches are advisory. These are workflow expectations, not a
-claim that the tool enforces project policy.
+### Frozen version
+
+The pilot freezes on release v0.1.84: tag `v0.1.84` at commit
+`238628ee1ba237b5f745431253d1f7b7cacb93d5`, and the npm packages
+`deeppairing`, `@deeppairing/mcp-server` and `@deeppairing/shared` at 0.1.84.
+
+### Install paths
+
+There are two tested install paths. Record which one each participant used.
+
+- **Claude Code plugin.** The two commands in the README's
+  [Get started section](../README.md#get-started): `/plugin marketplace add
+  https://github.com/mitchjablonski/deepPairing`, then
+  `/plugin install deeppairing@deeppairing`. The marketplace installs from the
+  repository's default branch, not from the tag. Record the installed plugin
+  version and its source commit. A source commit other than the tag commit is
+  a version difference: record it and judge it under the stopping rules below,
+  even if the version label still reads 0.1.84.
+- **Standalone, for other agents.** From the project's working tree, run
+  `npx -y deeppairing@0.1.84 setup-agent --agent <name>`, where `<name>` is
+  `codex`, `cursor`, `copilot`, `opencode` or `generic`. Adding `--dry-run`
+  prints the change and writes nothing. The command adds a short marked block
+  to the agent's instruction file. The block tells the agent to run the
+  deepPairing guide at the start of each task.
+
+The standalone path does not hold the version by itself. In v0.1.84 the block
+and the guide name the CLI as `npx -y -p @deeppairing/mcp-server deeppairing`,
+with no version. Editing the block alone does not pin it, because the guide
+prints unpinned commands too. If npm publishes a newer
+`@deeppairing/mcp-server` during a participant's window, treat that
+participant's standalone results as possibly affected by a version break.
+Report them separately, as the stopping rules require.
+
+For every participant, record the agent, the agent's own version, the install
+path, and the deepPairing version and source commit. Other install methods,
+such as `deeppairing init` or a hand-written MCP configuration, are outside
+the tested paths; record any use as a deviation.
+
+The gate matches lexically. On the Claude Code path, a matching direct edit
+asks the user for approval, and cross-project matches are advisory. These are
+workflow expectations, not a claim that the tool enforces project policy.
+
+### What differs outside Claude Code
+
+These differences are part of v0.1.84 itself. They are expected and recorded
+per participant, not protocol deviations.
+
+- **Hooks and the edit gate.** The PreToolUse prompt before a matching direct
+  edit, the Stop hook and the checkpoint hook are Claude Code hooks. Other
+  agents get none of them, so their direct file edits are never checked
+  against past rejections.
+- **Rejection memory.** For standalone agents, the same lexical matcher checks
+  what they present through deepPairing, including saves of a watched page. A
+  match is refused with the human's reason quoted back. Outside those
+  presentations, past rejections are advisory only.
+- **Reading feedback.** `check_feedback` is an MCP tool on the Claude Code
+  path. Standalone agents read answers with `deeppairing read-decision` and
+  `deeppairing read-page-feedback`, repeating `--wait-ms` waits of at most 30
+  seconds each. A timeout is not approval.
+- **Review surfaces.** Standalone agents can present option cards and HTML
+  pages, revise pages and reply to comments in the same companion. The other
+  artifact types, such as findings, plans, specs and changesets, are only
+  available through the Claude Code MCP tools.
+- **Slash commands and stances.** `/deeppairing:share`, `/deeppairing:post-pr`
+  and `/deeppairing:reject` come from the Claude Code plugin. On any path, a
+  participant can record a stance from a terminal with
+  `deeppairing stance add <what> -- <why>`. It adds to the same project-local
+  list the gate reads, and needs the project's `.deeppairing/` to exist.
+- **Daemon lifetime.** Some agent harnesses end background processes when a
+  shell call returns. The guide tells such agents to run `deeppairing serve`
+  as a background holder. Record a dropped companion link from this cause as
+  a support event.
 
 ## Approval gate (must be completed before outreach)
 
 Mitch approves the following in a dated decision recorded on #434; private
-details remain outside GitHub:
+details remain outside GitHub.
 
-- Named human facilitator and data custodian, eligible audience, recruitment
-  channel/message, participant count, and calendar start/end dates.
-- This protocol's commit, tested plugin version/source commit, metrics, and
+Already decided on #434: the maintainer (Mitch) is both the facilitator and
+the data custodian. Recruitment is direct asks in his personal network,
+targeting 5-8 engineers, with no public post. Any agent v0.1.84 supports is in
+scope. The enrollment and participant windows, observation default,
+thresholds and decision order below are unchanged. Still to approve:
+
+- Eligible audience, the recruitment message, the exact participant count,
+  and calendar start/end dates.
+- This protocol's commit, the frozen v0.1.84 release, the plugin source commit
+  to accept, how the standalone version is held during windows, metrics, and
   thresholds below. Thresholds are frozen at approval; do not tune them after
   seeing participant data.
 - Plain-language consent text, minimal-data collection method, restricted
@@ -52,8 +127,9 @@ consent before collection.
 
 Until every item is approved, agents may prepare documents and review them
 but must not contact participants, collect responses, or schedule outreach.
-Actual recruitment is conducted by the approved human facilitator unless
-Mitch separately authorizes a specific agent-mediated action.
+Actual recruitment is conducted by the maintainer (Mitch), as facilitator.
+No agent contacts participants unless he separately authorizes a specific
+agent-mediated action.
 
 ## Procedure and stopping rules
 
@@ -65,8 +141,11 @@ Mitch separately authorizes a specific agent-mediated action.
 2. Obtain consent and assign a random participant code. Before showing the
    demo, record their normal chat/plan workflow, a recent comparable task,
    and its decision/review difficulties. Mark recollections as self-report;
-   no matched or randomized control is implied.
-3. Invite one real task. Start the activation clock when installation begins;
+   no matched or randomized control is implied. Record the agent, its
+   version and the install path, and take the standalone footprint inventory
+   described under consent and data handling.
+3. Invite one real task. Start the activation clock when installation begins
+   (the plugin commands, or the `npx` setup command);
    stop at the first artifact reviewed with feedback answered or acknowledged
    by the agent. Record elapsed time, estimated hands-on time, dependency
    waits, errors, and assistance separately. Seeded demos do not activate.
@@ -198,6 +277,12 @@ Go still requires every original gate. Do not retrospectively change a gate
 or remove a dropout to obtain a Go. Exploratory subgroups must be labeled
 exploratory and cannot count as proof.
 
+Per-agent results are exploratory descriptive data only. Every gate and the
+decision order stay N-wide across all agents. An agent is never a gate, a
+Narrow category or a reason to change N. Report capability differences by
+agent as context, not as failures. Suppress or combine any agent group small
+enough to identify a participant.
+
 Protocol dry-run examples (synthetic, not pilot results): N=5, O=5 requires
 3 repeaters; N=10, O=5 is inconclusive before checking gates; N=10, O=6 can
 satisfy the repeat gate with 6 repeaters. With any withdrawal, none of those
@@ -218,11 +303,11 @@ session exports, repository URLs, or employer/customer names.
 Use sanitized task categories and participant codes in working notes. Store
 contact/consent records separately from observations in approved restricted
 storage, not the repository, GitHub, Agora, or agent prompts. Default access:
-Mitch and the named human facilitator/custodian only. No agent receives real
-participant records unless Mitch and participants explicitly approve that
-specific data use. Consent must explain that ordinary Claude Code usage still
-sends content to its model provider; local deepPairing storage is not a promise
-that agent input never leaves the machine.
+the maintainer (Mitch) only, as facilitator and custodian. No agent receives
+real participant records unless Mitch and participants explicitly approve that
+specific data use. Consent must explain that ordinary use of their coding
+agent still sends content to that agent's model provider; local deepPairing
+storage is not a promise that agent input never leaves the machine.
 
 Explain the local deepPairing files participants may see: per project,
 `.deeppairing/sessions/*` contains session records and
@@ -243,10 +328,57 @@ potentially identifying narrative or metadata: still inspect the generated
 page before sharing. The study's no-export default remains unchanged; creating
 or collecting an export for the study needs the approved amendment and specific
 consent described above. Never use employer/customer code without permission.
+The same rules apply to the CLI's `export` and `post-pr-review` commands on
+the standalone path.
+
+The standalone path writes more local files. In v0.1.84 the code writes these:
+
+- `setup-agent` edits one instruction file. It goes at the Git top level of
+  the directory the command runs in, or in that directory outside a
+  repository. The file is `AGENTS.md` for `codex`, `opencode` and `generic`,
+  `.cursor/rules/deeppairing.mdc` for `cursor`, and
+  `.github/copilot-instructions.md` for `copilot`. It may create the
+  `.cursor/rules/` or `.github/` directory.
+- It changes only the text between `<!-- deeppairing:start -->` and
+  `<!-- deeppairing:end -->`, or appends that block. A Cursor rule without
+  frontmatter also gets a short header. Before changing an existing file, it
+  copies it to `<file>.deeppairing-backup-<timestamp>` beside it. It writes through a
+  temporary `<file>.deeppairing-tmp-<pid>-<random>` file, which a failed write
+  removes.
+- `setup-agent` writes no MCP configuration, such as `.codex/config.toml` or
+  `.cursor/mcp.json`, and nothing under the home directory. A Codex
+  `AGENTS.override.md` hides `AGENTS.md`; the command warns but does not edit
+  it.
+- The first standalone review command starts a local daemon for the project.
+  The project is the directory the agent runs commands from; a linked Git
+  worktree maps to its main checkout. The daemon creates `.deeppairing/` if
+  absent, and appends a `.deeppairing/` line to an existing `.gitignore`. It
+  never creates a `.gitignore`.
+- Inside `.deeppairing/`, the daemon writes `daemon.json` (port, process ID
+  and, on most file systems, a local access token), `daemon.log` and
+  `sessions/*`. A recorded rejection or stance writes `preferences.json`. The
+  daemon also records the project in `~/.deeppairing/projects.json`.
+- Where the file system ignores file modes, the token goes to a per-user file
+  instead: `deeppairing/<hash>.json` under `$XDG_RUNTIME_DIR`, or else under
+  the system temp directory.
+- If the project already has a `.claude/` directory, the standalone daemon
+  also installs Claude Code hooks. It writes `stop.mjs`, `checkpoint.mjs`,
+  `preflight.mjs` and `stance-allow-ask.sh` under `.deeppairing/hooks/`, and
+  adds matching rows to `.claude/settings.local.json`. It takes no backup of
+  that settings file. Without `.claude/`, it skips this step.
+- `deeppairing doctor --fix` can also change files, for example the
+  `.gitignore` line, `daemon.json` or hook settings. Record any use as a
+  support event.
+- `npx` keeps the downloaded packages in npm's own cache. That cache belongs
+  to npm, not deepPairing, so the pilot does not clean it.
 
 Before the pilot, inventory which of these paths already exist and record
-whether the plugin is already installed and its relevant preferences. Before
-backing up, restoring, editing, or deleting any affected local store, confirm
+whether the plugin is already installed and its relevant preferences. On the
+standalone path, also record whether the instruction file, the deepPairing
+block, `.deeppairing/` and its hooks, the `.gitignore` line and
+`.claude/settings.local.json` existed before. Ask the participant to keep a
+local backup of any of these files that already exists; the pilot does not
+collect those copies. Before backing up, restoring, editing, or deleting any affected local store, confirm
 that it has no active writers. This includes a
 pre-existing or shared deepPairing daemon that may still hold pilot session
 state or pending writes. Stop only pilot-owned daemons/processes; do not
@@ -261,7 +393,13 @@ require uninstalling that pre-existing workflow: restore its pre-pilot
 state/preferences or leave it installed at the participant's choice. Once
 each affected store is quiescent, remove only pilot-created records: delete
 pilot session files, remove only the pilot's daemon-log entries, and surgically
-remove pilot-created ledger/registry entries. Include only pilot-created HTML
+remove pilot-created ledger/registry entries. On the standalone path, remove
+only what the pilot added: the deepPairing block, or the whole instruction
+file only if the pilot created it; the `.gitignore` line; pilot-added hook
+rows in `.claude/settings.local.json` and hook scripts; pilot-created
+`.deeppairing-backup-*` copies once checked; any token file left by a
+pilot-owned daemon; and the `.deeppairing/` directory only if the pilot
+created it. Include only pilot-created HTML
 files under `.deeppairing/exports/` in that inventory and cleanup, after the same
 writer/quiescence checks; preserve pre-existing or unrelated exports and never
 delete the entire exports directory. If restoring a pre-pilot backup

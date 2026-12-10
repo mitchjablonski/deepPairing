@@ -7,11 +7,16 @@ placeholders, not observations or claims that the pilot has started.
 
 ## Approval record
 
-- Protocol commit and approved product release/commit:
+- Protocol commit and approved product release/commit (frozen: tag v0.1.84
+  at 238628ee1ba237b5f745431253d1f7b7cacb93d5; npm `deeppairing`,
+  `@deeppairing/mcp-server`, `@deeppairing/shared` at 0.1.84):
+- Accepted plugin source commit(s) for the marketplace path:
+- How the standalone version is held during windows; npm releases checked:
 - Approved by/date; reference to #434 decision (no private details):
-- Facilitator/custodian and access list (private):
+- Facilitator and custodian: the maintainer (Mitch); access list (private):
 - Enrollment window; participant windows; analysis/publication dates:
-- Approved recruitment channel/message and target count:
+- Recruitment channel (decided: direct asks, no public post); approved
+  message and exact count (private):
 - Restricted storage and withdrawal contact (private):
 - Exact deletion deadline and custodian confirmation procedure:
 - Approved consent text; optional observation scope:
@@ -21,7 +26,7 @@ placeholders, not observations or claims that the pilot has started.
 ## Consent checklist (private, separate from observations)
 
 - Purpose, duration, requested fields, and voluntary participation explained:
-- Existing model-provider data flow explained:
+- Existing model-provider data flow for the participant's agent explained:
 - Local files explained: project `.deeppairing/sessions/*` and
   `.deeppairing/daemon.log`, generated HTML in `.deeppairing/exports/`;
   global `~/.deeppairing/philosophy/v1.json` and
@@ -34,8 +39,15 @@ placeholders, not observations or claims that the pilot has started.
   metadata inspected before sharing; study exports still require an approved
   amendment and specific consent; `/deeppairing:post-pr` uses participant's
   GitHub identity:
-- Employer-code restriction and not using share/post-pr on employer code unless
-  normally permitted explained:
+- Employer-code restriction and not using share/post-pr (or the CLI's
+  `export`/`post-pr-review`) on employer code unless normally permitted
+  explained:
+- Standalone path only: the instruction file and block `setup-agent` writes,
+  its `.deeppairing-backup-*` copy, the daemon's `.deeppairing/` files, the
+  `.gitignore` line, `~/.deeppairing/projects.json`, any token file, and the
+  Claude Code hooks it installs when `.claude/` exists explained:
+- Capability differences for the participant's agent explained as expected,
+  not as failures:
 - Withdrawal/end cleanup confirms each affected store has no active writers
   before backup/restore/edit/delete, including a pre-existing shared daemon;
   only pilot-owned processes may be stopped; if a shared writer cannot be
@@ -54,7 +66,18 @@ placeholders, not observations or claims that the pilot has started.
 
 ## Participant/task observation (private)
 
-- Random participant code; window start/end; product version:
+- Random participant code; window start/end; product version and source
+  commit:
+- Agent; agent version; install path (Claude Code plugin / standalone `npx`):
+- Standalone `--agent` value and instruction file written:
+- Standalone footprint inventory before the pilot (existed / absent / n/a):
+  instruction file; deepPairing block; `.deeppairing/`; `.deeppairing/hooks/`;
+  `.gitignore` line; `.claude/` and `.claude/settings.local.json`;
+  `~/.deeppairing/projects.json` entry; participant kept local backups:
+- Standalone footprint after the pilot (added / removed / left at
+  participant's choice / could not isolate):
+- Newer npm release during this window: yes / no / unknown:
+- Capability differences observed for this agent (expected, not deviations):
 - Suitable task category; real / synthetic / personal:
 - Baseline workflow and recent comparable task (self-report, not control):
 - Activation attempted / completed / abandoned / missing:
@@ -78,6 +101,7 @@ placeholders, not observations or claims that the pilot has started.
 ## Aggregate report (privacy-reviewed before publication)
 
 - Protocol commit, product version(s), observation window:
+- Participants by agent and install path, small groups suppressed/combined:
 - Fixed enrolled N (frozen at enrollment close; all four gates use N):
 - Withdrawals: any / none / unavailable; any makes gate outcome inconclusive:
 - Anonymous cohort-count retention/disclosure permitted; otherwise unavailable:
@@ -97,6 +121,8 @@ placeholders, not observations or claims that the pilot has started.
   evaluate gates after withdrawal or insufficient opportunity coverage:
 - Outcome: go / narrow / pivot-stop / inconclusive; rationale:
 - Version changes, protocol deviations, exploratory analyses:
+- Per-agent results: exploratory descriptive only; not gates, not a Narrow
+  category, no change to N:
 - Small-sample/selection/self-report limitations; no PMF claim:
 - Evidence-linked follow-ups to #430/#431/#432 or bounded new issues:
 - Custodian privacy check and Mitch's publication approval:
