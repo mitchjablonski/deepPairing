@@ -24,15 +24,14 @@ node deepPairing/claude-plugin/server/demo.mjs
 /plugin install deeppairing@deeppairing
 ```
 
-**Build the standalone CLI.** For Codex, Cursor, Copilot, OpenCode or another agent with a shell.
+**Install the standalone CLI.** For Codex, Cursor, Copilot, OpenCode or another agent with a shell. It needs Node and no clone or build.
 
 ```bash
-git clone https://github.com/mitchjablonski/deepPairing
-cd deepPairing && pnpm install && pnpm build
-clone="$(pwd)"
 cd /path/to/your/project
-node "$clone/packages/mcp-server/dist/cli/init.js" setup-agent --agent codex
+npx -y deeppairing setup-agent --agent codex
 ```
+
+Use `--agent codex|cursor|copilot|opencode|generic`, and add `--dry-run` to preview the change.
 
 Requirements for each path are in the sections below and in [INSTALL.md](INSTALL.md).
 
@@ -51,7 +50,7 @@ Requirements for each path are in the sections below and in [INSTALL.md](INSTALL
 
 The Companion renders structured findings, plans, diffs, and decisions in its own UI. An agent can also present an HTML document, such as the rollout plan above, or an interactive prototype. These previews render their HTML, CSS, and Mermaid diagrams in a sandboxed frame with network access blocked; the preview's Run control starts agent scripts inside the frame while network access stays blocked. Around the frame, the Companion adds a section **Outline**, a **Wants from you** prompt strip, block-level **what-changed** diffs across revisions, a filterable **Review queue** (with **Re-anchor** when edits orphan a comment), keyboard and touch shortcuts, and **End review** closeout for standalone sessions.
 
-The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply, revision, and `--wait-ms` feedback commands are on `main`.
+The screenshot shows an anchored question, the agent's reply, and the changed passage. Standalone CLI reply, revision, and `--wait-ms` feedback commands ship in the npm package.
 
 ## Good fit
 
@@ -63,7 +62,7 @@ The screenshot shows an anchored question, the agent's reply, and the changed pa
 
 ## Rejected approaches
 
-When you reject an approach with a reason, deepPairing saves it as a stance for this project. Later presentations are checked against your stances with local word matching, and a match is refused with your reason quoted back. Choose **Allow this proposal once** to let that exact proposal through and keep the stance. **Retire this stance** deletes it after confirmation. To manage stances from the terminal, use `/deeppairing:reject <what> -- <why>` and `/deeppairing:stance` in Claude Code or run `stance add`, `stance list`, and `stance retire <id>` with the [source CLI](#standalone-cli).
+When you reject an approach with a reason, deepPairing saves it as a stance for this project. Later presentations are checked against your stances with local word matching, and a match is refused with your reason quoted back. Choose **Allow this proposal once** to let that exact proposal through and keep the stance. **Retire this stance** deletes it after confirmation. To manage project stances from the terminal, use `/deeppairing:reject <what> -- <why>` in Claude Code or run `deeppairing stance add <what> -- <why>`, `deeppairing stance list`, and `deeppairing stance retire <id>` (project-local; use `deeppairing philosophy remove` for published cross-project advisories) with the [standalone CLI](#standalone-cli).
 
 The check uses local word matching. A rephrased proposal can get through and an unrelated one can be caught. Standalone agents get stance checks when they present. Claude Code's default hook asks before a matching `Write`, `Edit` or `MultiEdit`. If the hook breaks, it lets the edit through. `bypassPermissions` skips the prompt and `dontAsk` refuses the call. A `-p` run with nobody to answer also refuses the call. `DEEPPAIRING_PREFLIGHT_MODE=strict-stop` denies a matching edit. The stance check leaves `Bash` and notebook edits unchecked. A separate narrow Bash hook asks before a stance allowance command. These cooperative checks provide no security boundary.
 
@@ -78,7 +77,7 @@ The plugin's hooks also ask before writes to migrations, CI config, infrastructu
 - **Sharing.** Export a session as a self-contained HTML page (`default-src 'none'` CSP, host-path scrubbing, diffs by default within page caps, and possible-secret warnings before shipping) from the Companion menu, `/deeppairing:share`, or `deeppairing export html`. To leave code out, untick **Include code in the page**, pass `includeCode: false` to `/deeppairing:share`, or pass `--redact-code`. Exporting is something you choose to do.
 - **PR review.** `/deeppairing:review-pr <N>` brings a colleague's GitHub PR into the Companion. Your verdict stays local until you run `/deeppairing:post-pr`, which posts it to GitHub.
 - **Cross-project stances.** Off until you turn on cross-project publishing. Stances from other projects only nudge and never block. See the caveats in the [feature tour](docs/features.md).
-- **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview with Mermaid diagram rendering for HTML pages/plans; in `main`, trusted local desktop workspaces can write from it while remote workspaces are read-only. Real remote-window validation is tracked in [#767](https://github.com/mitchjablonski/deepPairing/issues/767).
+- **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview with Mermaid diagram rendering for HTML pages/plans; trusted local desktop workspaces can write from it while remote workspaces are read-only. [#767](https://github.com/mitchjablonski/deepPairing/issues/767) records the tested remote environments.
 
 The [feature tour](docs/features.md) has screenshots, and the FAQ explains [how this compares to plan mode and similar tools](docs/faq.md#how-is-this-different-from-plan-mode).
 
@@ -138,7 +137,7 @@ node "<that path>"
 
 ## Status
 
-Pre-1.0. See the [latest release](https://github.com/mitchjablonski/deepPairing/releases/latest). Install the plugin from this repo, or the CLI from npm. The standalone agent setups were tested live in [#681](https://github.com/mitchjablonski/deepPairing/issues/681) and [#682](https://github.com/mitchjablonski/deepPairing/issues/682).
+Pre-1.0. See the [latest release](https://github.com/mitchjablonski/deepPairing/releases/latest). Install the plugin from this repo, or the CLI from npm. The standalone CLI was verified with live acceptance by a Gemini agent, plus public npm and hosted browser checks ([#681](https://github.com/mitchjablonski/deepPairing/issues/681#issuecomment-7503188466)).
 
 ## License
 

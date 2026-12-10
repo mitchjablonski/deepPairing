@@ -17,6 +17,16 @@ What you expected to happen.
 **Actual behavior**
 What actually happened. Include error messages or screenshots if applicable.
 
+**Install path** (marketplace plugin / npm / source):
+
+**Agent** (Claude Code / Codex / other):
+
+**Relevant `deeppairing doctor` lines**
+Run `deeppairing doctor` and paste only the lines relevant to the bug, after reviewing them. Leave out sensitive details such as file paths and usernames, and remove the daemon log tail.
+```
+paste here
+```
+
 **Environment**
 - Node version:
 - OS:

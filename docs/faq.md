@@ -84,10 +84,14 @@ Two reasons:
    [Add Feedback on agent edits](https://code.visualstudio.com/docs/agents/run/review-code-edits),
    checked 2026-10-07. What the MCP return value adds is that the agent
    gets the refusal before anything is written.)
-2. **MCP is portable.** deepPairing runs inside Claude Code today,
-   inside a (future) VSCode MCP host tomorrow, inside whatever
-   Cursor's MCP support looks like the day after. The ledger and
-   the gate don't care which client is on the other end.
+2. **MCP is portable.** The ledger and the gate don't care which
+   client is on the other end. For agents without MCP setup, the
+   standalone `deeppairing` CLI exposes the same review loop through
+   shell commands (`npx -y deeppairing setup-agent --agent codex`;
+   other `--agent` values are `cursor`, `copilot`, `opencode` and
+   `generic`). Verified so far: live acceptance with a Gemini agent,
+   plus public npm and hosted browser checks
+   ([#681](https://github.com/mitchjablonski/deepPairing/issues/681#issuecomment-7503188466)).
 
 A companion web UI ships alongside because the artifact-review
 surface (commenting on findings, voting on options, reviewing diffs)
@@ -403,7 +407,7 @@ walk-through with each section anchored to the real code.
 
 ## "Where's the roadmap?"
 
-Open in [Discussions](https://github.com/mitchjablonski/deepPairing/discussions)
+Open in [Issues](https://github.com/mitchjablonski/deepPairing/issues)
 once we have ~10 active users. Pre-launch we're deliberately not
 publishing one; council reviews kept landing "wait for real-user
 signals before prioritizing the next bundle." The deferred items
@@ -413,17 +417,28 @@ collapse — are in the issue tracker tagged `post-launch`.
 
 ## "Does it work with [Cursor / Cline / Continue / etc.]?"
 
-The MCP server itself is host-agnostic and should work with any MCP
-client. We test against Claude Code because that's the primary
-target; we haven't verified other clients. Reports of it working (or breaking) in
-other clients are welcome.
+Yes, through the standalone CLI. Run
+`npx -y deeppairing setup-agent --agent codex` in your project. Other
+`--agent` values are `cursor`, `copilot`, `opencode` and `generic`. It adds a short marked block to that agent's
+instruction file (`AGENTS.md`, `.cursor/rules/deeppairing.mdc`, or
+`.github/copilot-instructions.md`) telling the agent how to run
+the guide, which prints the review protocol. No MCP
+setup is needed. Verified so far: live acceptance with a Gemini agent,
+plus public npm and hosted browser checks
+([#681](https://github.com/mitchjablonski/deepPairing/issues/681#issuecomment-7503188466)).
+Connecting and authenticating each agent stays with that agent.
 
-The companion web UI is independent of the MCP host — once any MCP
-client registers a session with the daemon, the UI renders the
-artifacts and broadcasts events normally.
+Claude Code has the fullest integration (plugin, hooks and the stance
+gate). The MCP server itself is host-agnostic, but we have only
+verified it in Claude Code; other MCP clients (Cline, Continue and
+similar) are unverified. Reports of it working or breaking are welcome.
+
+The companion web UI is independent of the host: once any client
+registers a session with the daemon, the UI renders the artifacts and
+broadcasts events normally.
 
 ## "I want to contribute. Where do I start?"
 
-[CONTRIBUTING.md](../CONTRIBUTING.md). TL;DR: `good-first-issue` label
-on the issue tracker; design discussions in Discussions before
+[CONTRIBUTING.md](../CONTRIBUTING.md). TL;DR: `good first issue` label
+on the issue tracker; design discussions in Issues before
 large refactors; fakes over mocks for tests; one concept per commit.
