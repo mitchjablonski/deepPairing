@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FileStore } from "../store/file-store.js";
+import { ownLockIdentity } from "../store/file-lock.js";
 import { getGlobalStore } from "../store/global-store.js";
 import { withGlobalStore, type GlobalStoreFixture } from "./global-store-fixture.js";
 import {
@@ -426,6 +427,66 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     expect(await runStanceRetireCommand([clusterId], retireIo(root, fx))).toBe(0);
     expect(fs.existsSync(pendingPath)).toBe(false);
   });
+
+  it("under queue-lock contention, deferred replay never publishes the retired row while a sibling remains eligible", async () => {
+    const { fx, root, store } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    const queueLock = `${pendingPath}.lock`;
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        globalLedgerPublish: true,
+        rejectedApproaches: [
+          { description: "redis cache singleton", concept: "redis cache", reason: REASON, addedVia: "cli", requestedBy: "user" },
+          { description: "redis cache cluster", concept: "redis cache", reason: REASON, addedVia: "cli", requestedBy: "user" },
+          { description: "redis cache singleton", concept: "redis cache", reason: "page note", origin: "page_rule_out", sourceArtifactId: "art_p" },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      pendingPath,
+      JSON.stringify([
+        {
+          kind: "rejected",
+          concept: "redis cache",
+          description: "redis cache singleton",
+          instance: { project: path.basename(root), sessionId: "s_retired", verdict: "rejected", at: new Date().toISOString() },
+        },
+        {
+          kind: "rejected",
+          concept: "redis cache",
+          description: "redis cache cluster",
+          instance: { project: path.basename(root), sessionId: "s_sibling", verdict: "rejected", at: new Date().toISOString() },
+        },
+      ]),
+    );
+
+    const singletonId = stanceIdOf({ description: "redis cache singleton", concept: "redis cache" });
+    fs.writeFileSync(
+      queueLock,
+      JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "q" }),
+    );
+    try {
+      expect(await runStanceRetireCommand([singletonId], retireIo(root, fx))).toBe(0);
+    } finally {
+      try { fs.unlinkSync(queueLock); } catch { /* released */ }
+    }
+
+    // Queue lock timed out during retire, so both entries stayed on disk, yet the retired row was removed locally.
+    expect(prefsOf(root).rejectedApproaches?.map((r) => r.description)).toEqual([
+      "redis cache cluster",
+      "redis cache singleton",
+    ]);
+    expect(store.replayLedgerMirrors()).toBe(0);
+    expect(fs.existsSync(pendingPath)).toBe(false);
+
+    const entries = getGlobalStore().query({ concept: "redis cache", limit: 10 });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.instances.map((i) => ({ sessionId: i.sessionId, verdict: i.verdict }))).toEqual([
+      { sessionId: "s_sibling", verdict: "rejected" },
+    ]);
+  }, 15_000);
 
   it("exits 1 without mutating when ID is missing or unknown", async () => {
     const { fx, root, store } = project();

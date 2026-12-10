@@ -3238,9 +3238,13 @@ export class FileStore implements IStore {
     r: RejectedApproach,
     e: Pick<PendingLedgerMirror, "concept" | "description">,
   ): boolean {
-    if (e.description !== undefined) return r.description === e.description;
     const conceptKey = r.concept?.trim() || r.description.trim();
-    return !!conceptKey && capConceptLength(conceptKey) === e.concept;
+    if (!conceptKey || capConceptLength(conceptKey) !== e.concept) return false;
+    if (e.description === undefined) return true;
+    return (
+      r.description === e.description ||
+      (r.concept === e.description && normalizeConceptKey(r.description) === normalizeConceptKey(e.description))
+    );
   }
 
   /**
@@ -3398,8 +3402,7 @@ export class FileStore implements IStore {
     if (prefs.globalLedgerPublish !== true) return false;
     if (entry.kind === "rejected") {
       return this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []).some((r) =>
-        (entry.description !== undefined && r.description === entry.description) ||
-        (!!r.concept && capConceptLength(r.concept) === entry.concept));
+        FileStore.isPublishableRow(r) && FileStore.rowMatchesQueuedRejection(r, entry));
     }
     if (entry.kind === "approved" && entry.description !== undefined) {
       return Array.isArray(prefs.approvedPatterns) && (prefs.approvedPatterns as unknown[]).includes(entry.description);
