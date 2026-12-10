@@ -136,6 +136,8 @@ from your very first session.
 
 ### CLI
 
+For an npm-installed MCP server, use `npx -y -p @deeppairing/mcp-server deeppairing-server`. This replaces `npx -y @deeppairing/mcp-server` and the global `mcp-server` command. Running `npx -y deeppairing init` updates the old generated launcher in `.mcp.json`. If you configured your MCP client by hand, update its launch command there.
+
 The CLI is on npm. Run `npx -y deeppairing <command>` from any project. To pin
 a version in a project, run `npm i -D --save-exact deeppairing`, then run
 `npx --no-install deeppairing <command>`. The install alone does not put

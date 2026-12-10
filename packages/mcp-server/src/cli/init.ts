@@ -29,7 +29,7 @@ import {
 import readline from "node:readline";
 import { spawn } from "node:child_process";
 import { preferredPortFor, BASE_PORT, PORT_SPAN, resolveProjectRoot } from "../project-root.js";
-import { cliInvocation, mcpServerConfigFor, isInstalledPackage } from "../cli-invocation.js";
+import { cliInvocation, mcpServerConfigFor, migrateLegacyMcpServerConfig, isInstalledPackage } from "../cli-invocation.js";
 import { standaloneCommandHelp, wantsHelp } from "./standalone-command-help.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { withSessionFlushLock } from "../store/session-records.js";
@@ -372,7 +372,12 @@ async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean
       console.log(`  ${dim("⚠")} Existing .mcp.json has invalid JSON — backing up and creating new one`);
       if (!dryRun) fs.copyFileSync(mcpPath, mcpPath + ".backup");
     }
-    if (existing?.mcpServers?.deeppairing) {
+    const migrated = migrateLegacyMcpServerConfig(existing?.mcpServers?.deeppairing);
+    if (migrated) {
+      existing.mcpServers.deeppairing = migrated;
+      writeFile(mcpPath, JSON.stringify(existing, null, 2) + "\n", ".mcp.json (launcher migration)");
+      if (!dryRun) console.log(`  ${green("✓")} Updated the deepPairing MCP launcher in .mcp.json`);
+    } else if (existing?.mcpServers?.deeppairing) {
       console.log(`  ${dim("✓")} .mcp.json already has deeppairing configured`);
     } else {
       existing.mcpServers = existing.mcpServers ?? {};
