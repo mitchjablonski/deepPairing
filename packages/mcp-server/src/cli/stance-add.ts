@@ -1,15 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { IStore } from "../store/store-interface.js";
+import type { IStore, RetireStanceResult } from "../store/store-interface.js";
 import { safeText } from "./stance-allow.js";
 import {
   formatRecordStanceOutcome,
-  formatRetireStanceOutcome,
   listProjectStances,
   parseStanceArguments,
   recordStance,
-  retireStanceById,
   STANCE_USAGE,
 } from "../store/stance-add.js";
 
@@ -187,6 +185,36 @@ function retireSafetyRefusal(args: string[], io: StanceRetireIo): string | null 
   return null;
 }
 
+function formatRetireStanceOutcome(
+  outcome: RetireStanceResult,
+  scope: string,
+  sanitize: (s: string) => string = (s) => s,
+): { ok: boolean; text: string } {
+  if (outcome.status === "not_found") {
+    return {
+      ok: false,
+      text: `Nothing was retired. No stance with id "${sanitize(outcome.id)}" in ${scope}. Run \`deeppairing stance list\` to see current IDs.`,
+    };
+  }
+  const row = outcome.row;
+  const name = sanitize(row.concept ?? row.description);
+  const reason = row.reason ? `"${sanitize(row.reason)}"` : "(no reason recorded)";
+  const kindNote = row.origin === "page_rule_out"
+    ? " (project-local page rule-out)"
+    : "";
+  return {
+    ok: true,
+    text: [
+      "Stance retired.",
+      `  ID:      ${outcome.id}`,
+      `  Concept: "${name}"`,
+      `  Reason:  ${reason}`,
+      `  Scope:   ${scope} only (.deeppairing/preferences.json)${kindNote}. Cross-project ledger unchanged.`,
+      "Future proposals naming it are no longer blocked in this project. To remove an already-published cross-project advisory, run `deeppairing philosophy remove` or use the companion's Ledger drawer.",
+    ].join("\n"),
+  };
+}
+
 export async function runStanceRetireCommand(args: string[], io: StanceRetireIo): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
     io.writeErr("  Usage: stance retire <id>\n  Run `deeppairing stance list` to see current stance IDs.\n");
@@ -208,8 +236,8 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
   }
   const store = await io.openStore(root);
   try {
-    const outcome = await retireStanceById(store, args[0]);
-    const { ok, text } = formatRetireStanceOutcome(outcome, `Project ${path.basename(root)} (${root})`, safeText);
+    const outcome = await store.retireStance(args[0].trim().toLowerCase());
+    const { ok, text } = formatRetireStanceOutcome(outcome, `Project ${safeText(path.basename(root))} (${safeText(root)})`, safeText);
     if (ok) io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
     else io.writeErr(`  ✗ ${text}\n`);
     return ok ? 0 : 1;

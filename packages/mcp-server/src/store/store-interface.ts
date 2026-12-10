@@ -720,9 +720,9 @@ export interface IStore {
    */
   addStance?(params: AddStanceParams): MaybePromise<AddStanceResult>;
   /**
-   * #620 — retire a terminal/project stance by deterministic ID (`stanceIdOf`)
-   * as ONE preferences transaction under the preferences lock, cancelling any
-   * queued rejection mirror and mirroring a counter-approval when published.
+   * #620 — retire a project stance by deterministic ID (`stanceIdOf`) as ONE
+   * project-local preferences transaction under the preferences lock, dropping
+   * any pending rejection mirror backed solely by the retired publishable row.
    */
   retireStance?(id: string): MaybePromise<RetireStanceResult>;
   recordApprovedPattern(params: {

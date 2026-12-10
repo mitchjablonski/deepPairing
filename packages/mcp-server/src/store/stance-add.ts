@@ -22,14 +22,13 @@ import type { IStore, RejectedApproach, StanceAddedVia, StanceRequestedBy } from
  * all treat it like any other stance. The only addition is provenance
  * (`addedVia`, `requestedBy`), which nothing matches on.
  *
- * ADD-ONLY FOR `record_stance` / `stance add`. An existing row with the same key
- * is reported and never rewritten (its reason is not replaced). Listing and
- * project-local retirement from the terminal CLI (`deeppairing stance list`
- * and `deeppairing stance retire <id>`) also go through this module; retiring
- * removes the row from `.deeppairing/preferences.json` and leaves the
- * cross-project ledger unchanged. Cross-project advisories are managed with
- * `deeppairing philosophy remove` or "Retire this stance" in the companion's
- * gate log / Ledger drawer.
+ * ADD-ONLY FOR `record_stance` / `stance add` (nothing here removes, retires,
+ * deletes, or weakens a stance — see stance-add-620.test.ts). An existing row
+ * with the same key is reported and never rewritten (its reason is not
+ * replaced). Listing helpers (`stanceIdOf`, `listProjectStances`) live here so
+ * IDs match `stance add` receipts; terminal retirement (`deeppairing stance
+ * retire <id>`) lives solely in `cli/stance-add.ts` + `FileStore.retireStance`
+ * and stays strictly project-local.
  *
  * HUMAN REQUEST ONLY, BY CONTRACT NOT BY PROOF. The MCP door accepts only
  * `requestedBy: "user"` and the human's verbatim `<what> -- <why>` text; it is
@@ -260,10 +259,6 @@ export interface StanceListItem {
   sourceArtifactId?: string;
 }
 
-export type RetireStanceOutcome =
-  | { status: "retired"; id: string; row: RejectedApproach; retired: number }
-  | { status: "not_found"; id: string };
-
 /** Project-local stance listing, formatted identically for human and JSON callers. */
 export async function listProjectStances(
   store: Pick<IStore, "getSessionMemory">,
@@ -281,15 +276,6 @@ export async function listProjectStances(
     ...(r.requestedBy ? { requestedBy: r.requestedBy } : {}),
     ...(r.sourceArtifactId ? { sourceArtifactId: r.sourceArtifactId } : {}),
   }));
-}
-
-/** Retire one project stance by its `st_...` ID. */
-export async function retireStanceById(
-  store: Required<Pick<IStore, "retireStance">>,
-  id: string,
-): Promise<RetireStanceOutcome> {
-  const normalized = id.trim().toLowerCase();
-  return store.retireStance(normalized);
 }
 
 /** How a project stance came to exist, for listings and readback. */
@@ -346,37 +332,6 @@ export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: s
           : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
       ...describeStanceCoverage(name).map((l) => `  ${l}`),
       `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`,
-    ].join("\n"),
-  };
-}
-
-/** Symmetric receipt for `deeppairing stance retire <id>`, matching `stance add`. */
-export function formatRetireStanceOutcome(
-  outcome: RetireStanceOutcome,
-  scope: string,
-  sanitize: (s: string) => string = (s) => s,
-): { ok: boolean; text: string } {
-  if (outcome.status === "not_found") {
-    return {
-      ok: false,
-      text: `Nothing was retired. No stance with id "${sanitize(outcome.id)}" in ${scope}. Run \`deeppairing stance list\` to see current IDs.`,
-    };
-  }
-  const row = outcome.row;
-  const name = sanitize(row.concept ?? row.description);
-  const reason = row.reason ? `"${sanitize(row.reason)}"` : "(no reason recorded)";
-  const kindNote = row.origin === "page_rule_out"
-    ? " (project-local page rule-out)"
-    : "";
-  return {
-    ok: true,
-    text: [
-      "Stance retired.",
-      `  ID:      ${outcome.id}`,
-      `  Concept: "${name}"`,
-      `  Reason:  ${reason}`,
-      `  Scope:   ${scope} only (.deeppairing/preferences.json)${kindNote}. Cross-project ledger unchanged.`,
-      "Future proposals naming it are no longer blocked in this project. To remove an already-published cross-project advisory, run `deeppairing philosophy remove` or use the companion's Ledger drawer.",
     ].join("\n"),
   };
 }

@@ -158,7 +158,7 @@ describe("#620 `deeppairing stance list`", () => {
     await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
     store.recordRejectedApproach({
       description: "evil\x1b[31m title\u202e",
-      concept: "unsafe\x1b[31m pattern",
+      concept: "unsafe\x1b[31m pattern\u202e",
       reason: "bad\r\nescape",
       sourceArtifactId: "art_c9",
     });
@@ -190,7 +190,9 @@ describe("#620 `deeppairing stance list`", () => {
     expect(out).toContain("(page rule-out)");
     expect(out).toContain("⟨ESC⟩");
     expect(out).toContain("⟨U+202E⟩");
+    expect(out).toContain("⟨CR⟩");
     expect(out).not.toContain("\x1b[31m");
+    expect(out).not.toContain("\u202e");
 
     const json = listIo(root, fx);
     expect(await runStanceListCommand(["--json"], json)).toBe(0);
@@ -363,8 +365,11 @@ describe("#620 `deeppairing stance retire <id>`", () => {
 
     expect(prefsOf(root).rejectedApproaches ?? []).toEqual([]);
     const allGlobal = getGlobalStore().query({ limit: 50 });
-    expect(allGlobal.some((e) => e.verdict === "approved")).toBe(false);
-    expect(allGlobal.some((e) => e.concept.toLowerCase() === CONCEPT && e.verdict === "rejected")).toBe(true);
+    const allInstances = allGlobal.flatMap((e) => e.instances);
+    expect(allInstances.some((i) => i.verdict === "approved")).toBe(false);
+    expect(
+      allGlobal.some((e) => e.concept.toLowerCase() === CONCEPT && e.instances.some((i) => i.verdict === "rejected")),
+    ).toBe(true);
   });
 
   it("drops only pending rejection mirrors uniquely owned by the retired publishable row, preserving siblings", async () => {
