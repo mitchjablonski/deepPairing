@@ -14,7 +14,6 @@ import { withGlobalStore, type GlobalStoreFixture } from "./global-store-fixture
 import {
   formatRecordStanceOutcome,
   listProjectStances,
-  parseStanceArguments,
   recordStance,
   stanceIdOf,
   validateStanceInput,
