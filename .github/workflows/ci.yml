@@ -122,6 +122,77 @@ jobs:
           test ! -L node_modules/.bin/mcp-server
           npx --no-install deeppairing guide > guide.txt
           test -s guide.txt && head -n 3 guide.txt
+          timeout --kill-after=5s 45s node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { spawnSync } from "node:child_process";
+          import fs from "node:fs";
+          import path from "node:path";
+          import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+          import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+          const project = fs.mkdtempSync(path.resolve("mcp-launcher-smoke-"));
+          const home = path.join(project, "home");
+          fs.mkdirSync(home);
+          const env = {
+            ...process.env,
+            HOME: home,
+            USERPROFILE: home,
+            CLAUDE_PROJECT_DIR: project,
+            DEEPPAIRING_NO_OPEN: "1",
+            DEEPPAIRING_OPEN_BROWSER: "0",
+            DEEPPAIRING_PORT_BASE: "26100",
+            npm_config_cache: path.join(home, "npm-cache"),
+            npm_config_offline: "true",
+          };
+          delete env.CLAUDE_PLUGIN_ROOT;
+          delete env.CLAUDE_CODE_SESSION_ID;
+          const config = path.join(project, ".mcp.json");
+          const target = path.join(project, "mcp-settings.json");
+          const legacy = { mcpServers: {
+            deeppairing: { command: "npx", args: ["-y", "@deeppairing/mcp-server"], env: { BROWSER: "none" } },
+            other: { command: "other", args: ["--keep"] },
+          } };
+          const original = JSON.stringify(legacy);
+          fs.writeFileSync(target, original, { mode: 0o600 });
+          fs.symlinkSync("mcp-settings.json", config);
+          const cli = path.resolve("node_modules/@deeppairing/mcp-server/dist/cli/init.js");
+          const init = (...args) => {
+            const result = spawnSync(process.execPath, [cli, "init", "--minimal", ...args], {
+              cwd: project, env, stdio: ["ignore", "inherit", "inherit"], timeout: 5000,
+            });
+            if (result.error) throw result.error;
+            assert.equal(result.status, 0);
+          };
+          init("--dry-run");
+          assert.equal(fs.readFileSync(target, "utf8"), original);
+          init();
+          assert.ok(fs.lstatSync(config).isSymbolicLink());
+          assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+          const expected = structuredClone(legacy);
+          expected.mcpServers.deeppairing.args = ["-y", "-p", "@deeppairing/mcp-server", "deeppairing-server"];
+          const migrated = JSON.parse(fs.readFileSync(config, "utf8"));
+          assert.deepEqual(migrated, expected);
+
+          const { command, args, env: launcherEnv } = migrated.mcpServers.deeppairing;
+          const transport = new StdioClientTransport({ command, args, cwd: project, env: { ...env, ...launcherEnv }, stderr: "inherit" });
+          const client = new Client({ name: "packed-launcher-smoke", version: "1.0.0" });
+          try {
+            await client.connect(transport, { timeout: 20000 });
+            const { tools } = await client.listTools({}, { timeout: 5000 });
+            assert.ok(tools.some(({ name }) => name === "check_feedback"));
+          } finally {
+            try {
+              await client.close();
+            } finally {
+              const infoFile = path.join(project, ".deeppairing", "daemon.json");
+              if (fs.existsSync(infoFile)) {
+                const { pid } = JSON.parse(fs.readFileSync(infoFile, "utf8"));
+                try { process.kill(pid, "SIGTERM"); }
+                catch (error) { if (error.code !== "ESRCH") throw error; }
+              }
+            }
+          }
+          NODE
           # #681 — the bare-name wrapper (packages/deeppairing) must reach the same CLI,
           # pinned to the server version it ships with. Packed outside dp-tarballs so
           # the uploaded acceptance pair is unchanged. Installed with normal bin links,

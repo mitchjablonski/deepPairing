@@ -31,7 +31,7 @@ import { spawn } from "node:child_process";
 import { preferredPortFor, BASE_PORT, PORT_SPAN, resolveProjectRoot } from "../project-root.js";
 import { cliInvocation, mcpServerConfigFor, migrateLegacyMcpServerConfig, isInstalledPackage } from "../cli-invocation.js";
 import { standaloneCommandHelp, wantsHelp } from "./standalone-command-help.js";
-import { writeJsonAtomic } from "../store/atomic-write.js";
+import { writeJsonAtomic, writeStringAtomic } from "../store/atomic-write.js";
 import { withSessionFlushLock } from "../store/session-records.js";
 import { errorMessage } from "@deeppairing/shared";
 
@@ -375,8 +375,15 @@ async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean
     const migrated = migrateLegacyMcpServerConfig(existing?.mcpServers?.deeppairing);
     if (migrated) {
       existing.mcpServers.deeppairing = migrated;
-      writeFile(mcpPath, JSON.stringify(existing, null, 2) + "\n", ".mcp.json (launcher migration)");
-      if (!dryRun) console.log(`  ${green("✓")} Updated the deepPairing MCP launcher in .mcp.json`);
+      const content = JSON.stringify(existing, null, 2) + "\n";
+      if (dryRun) {
+        writeFile(mcpPath, content, ".mcp.json (launcher migration)");
+      } else {
+        // Replace the linked config target, rather than replacing its symlink.
+        const target = fs.realpathSync(mcpPath);
+        writeStringAtomic(target, content, { mode: fs.statSync(target).mode & 0o777 });
+        console.log(`  ${green("✓")} Updated the deepPairing MCP launcher in .mcp.json`);
+      }
     } else if (existing?.mcpServers?.deeppairing) {
       console.log(`  ${dim("✓")} .mcp.json already has deeppairing configured`);
     } else {
