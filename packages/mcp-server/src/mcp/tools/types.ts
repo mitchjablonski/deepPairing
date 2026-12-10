@@ -34,7 +34,7 @@ export type ToolResult = {
  * F1 — the draft artifact types that make check_feedback WAIT for the human and
  * count toward "pending". These MUST stay in sync across the long-poll gate,
  * the pendingCount tally, and the suggestedAction branch (see check-feedback.ts)
- * — and across the daemon badge (create-daemon's PENDING_REVIEWABLE) and the web
+ * — and across the daemon badge + context bank (isDraftAwaitingReview, below) and the web
  * banner (lib/pending.ts REVIEWABLE_TYPES), pinned equal by a parity test.
  *
  * P3 — `explainer` LEFT this set. It is acknowledge-only (below), so counting it
@@ -48,6 +48,18 @@ export type ToolResult = {
 // #680 — `page` joins: an agent-authored HTML page is a reviewable draft that
 // owes a verdict, like research/plan.
 export const PENDING_DRAFT_TYPES = ["research", "spec", "plan", "decision", "code_change", "changeset", "page"] as const;
+const PENDING_DRAFT_TYPE_SET: ReadonlySet<string> = new Set(PENDING_DRAFT_TYPES);
+/**
+ * #849 — THE server-side "waiting on you" predicate: a draft of a
+ * PENDING_DRAFT_TYPE. The daemon's /api/daemon-info `pendingCount` (the
+ * switcher badge) and the context bank's "needs you" count both call this, so
+ * the two cannot drift apart again (the bank once counted only decisions plus
+ * changeset/code_change drafts). Mirrors the web's lib/pending.ts
+ * isDraftAwaitingReview.
+ */
+export function isDraftAwaitingReview(a: { status?: unknown; type?: unknown }): boolean {
+  return a.status === "draft" && typeof a.type === "string" && PENDING_DRAFT_TYPE_SET.has(a.type);
+}
 /** Draft types listed in the WAITING block (decisions get their own line).
  *  Deliberately a SUPERSET of PENDING_DRAFT_TYPES on the acknowledge-only types:
  *  an explainer is reported (under "📖 TO READ") without being counted pending. */

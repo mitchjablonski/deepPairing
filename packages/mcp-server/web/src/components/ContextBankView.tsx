@@ -463,7 +463,7 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
             )}
             {session.draftReviewCount > 0 && (
               <p className="text-2xs text-text-secondary mt-1.5">
-                {session.draftReviewCount} changeset/code review still awaiting your verdict.
+                {session.draftReviewCount} draft{session.draftReviewCount === 1 ? "" : "s"} still awaiting your verdict.
               </p>
             )}
           </section>
