@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentSpecInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle, maybeUpdateTaskStatus } from "../tasks-probe.js";
@@ -16,10 +17,15 @@ export async function handlePresentSpec(ctx: ToolContext, args: any): Promise<To
 
   // N2 (#226) — short-window de-dup for an identical, still-draft present_spec.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_spec", hashPresentArgs(args));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  // O3 (#231) — LIVE bound port for the human-facing review URL (getLivePort
-  // survives a TIME_WAIT idle-respawn; ctx.port is the stale spawn-time value).
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId,
+    );
+  }
 
   const id = `art_${nanoid(10)}`;
   const content = {
@@ -75,10 +81,11 @@ export async function handlePresentSpec(ctx: ToolContext, args: any): Promise<To
   await ctx.helpers.autoNameSession(artifact.title);
 
   // Quick-approve path via elicitation for simple specs.
+  const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
   const elicitAction = await ctx.helpers.tryElicit(
     `Spec: "${artifact.title}"\n\n` +
     `Accept to approve these requirements as-is.\n` +
-    `Decline to review requirements and acceptance criteria in the companion UI at http://localhost:${reviewPort}`,
+    `Decline to review requirements and acceptance criteria in the companion UI at http://localhost:${elicitPort}`,
   );
   const traceSummary = formatPreflightTraceSummary(pre.trace);
   // Steer re-posts toward revise_artifact when a live spec with a similar title
@@ -89,12 +96,16 @@ export async function handlePresentSpec(ctx: ToolContext, args: any): Promise<To
   if (elicitAction === "approve") {
     await ctx.store.updateArtifactStatus(id, "approved", "elicit_accept");
     await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
-    return {
-      content: [{ type: "text", text: `Spec "${artifact.title}" recorded and approved (${id}). Proceed with present_plan.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
-    };
+    const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+    const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls({
+      content: [{ type: "text", text: `Spec "${artifact.title}" recorded and approved (${id}). Proceed with present_plan.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
+    }, reviewPort, ctx.store.getSessionId?.(), id);
   }
 
-  return {
-    content: [{ type: "text", text: `Spec "${artifact.title}" presented for review (${id}). The human can challenge each requirement and acceptance criterion at localhost:${reviewPort}. Call check_feedback for their response.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
-  };
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Spec "${artifact.title}" presented for review (${id}). The human can challenge each requirement and acceptance criterion at localhost:${reviewPort}. Call check_feedback for their response.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }

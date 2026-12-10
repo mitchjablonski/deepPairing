@@ -14829,6 +14829,17 @@ function date4(params) {
 // ../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 config(en_default());
 
+// ../shared/dist/schemas/diagram-snapshot.js
+var DIAGRAM_SNAPSHOT_MAX_SVG_CHARS = 512 * 1024;
+var DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS = 3 * 1024 * 1024;
+var DIAGRAM_SNAPSHOT_MAX_BODY_BYTES = Math.ceil(DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS * 1.5) + 256 * 1024;
+var DIAGRAM_SNAPSHOT_MAX_KEY_CHARS = 1024;
+var ExportHtmlBodySchema = external_exports.object({
+  includeCode: external_exports.boolean().optional(),
+  /** diagramSnapshotKey → SVG markup the browser rendered. Untrusted. */
+  renderedDiagrams: external_exports.record(external_exports.string().max(DIAGRAM_SNAPSHOT_MAX_KEY_CHARS), external_exports.string()).optional()
+});
+
 // ../shared/dist/schemas/session.js
 var SessionStatusSchema = external_exports.enum([
   "idle",

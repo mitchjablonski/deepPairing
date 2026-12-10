@@ -7,6 +7,13 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
+/** Keep harness-supplied display metadata short and on one line. */
+export function normalizeSessionLabel(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  return Array.from(trimmed).slice(0, 80).join("").trimEnd() || undefined;
+}
+
 export interface SessionIdResult {
   /** The composed artifact-session id (drives sessions/<id>/). */
   sessionId: string;

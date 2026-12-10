@@ -3302,8 +3302,8 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function normalizeComponentEncoding(component, esc3) {
-      const func = esc3 !== true ? escape : unescape;
+    function normalizeComponentEncoding(component, esc4) {
+      const func = esc4 !== true ? escape : unescape;
       if (component.scheme !== void 0) {
         component.scheme = func(component.scheme);
       }
@@ -3580,24 +3580,24 @@ var require_fast_uri = __commonJS({
     function normalize(uri, options) {
       if (typeof uri === "string") {
         uri = /** @type {T} */
-        serialize(parse3(uri, options), options);
+        serialize2(parse4(uri, options), options);
       } else if (typeof uri === "object") {
         uri = /** @type {T} */
-        parse3(serialize(uri, options), options);
+        parse4(serialize2(uri, options), options);
       }
       return uri;
     }
     function resolve(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
-      const resolved = resolveComponent(parse3(baseURI, schemelessOptions), parse3(relativeURI, schemelessOptions), schemelessOptions, true);
+      const resolved = resolveComponent(parse4(baseURI, schemelessOptions), parse4(relativeURI, schemelessOptions), schemelessOptions, true);
       schemelessOptions.skipEscape = true;
-      return serialize(resolved, schemelessOptions);
+      return serialize2(resolved, schemelessOptions);
     }
     function resolveComponent(base, relative, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
-        base = parse3(serialize(base, options), options);
-        relative = parse3(serialize(relative, options), options);
+        base = parse4(serialize2(base, options), options);
+        relative = parse4(serialize2(relative, options), options);
       }
       options = options || {};
       if (!options.tolerant && relative.scheme) {
@@ -3649,19 +3649,19 @@ var require_fast_uri = __commonJS({
     function equal(uriA, uriB, options) {
       if (typeof uriA === "string") {
         uriA = unescape(uriA);
-        uriA = serialize(normalizeComponentEncoding(parse3(uriA, options), true), { ...options, skipEscape: true });
+        uriA = serialize2(normalizeComponentEncoding(parse4(uriA, options), true), { ...options, skipEscape: true });
       } else if (typeof uriA === "object") {
-        uriA = serialize(normalizeComponentEncoding(uriA, true), { ...options, skipEscape: true });
+        uriA = serialize2(normalizeComponentEncoding(uriA, true), { ...options, skipEscape: true });
       }
       if (typeof uriB === "string") {
         uriB = unescape(uriB);
-        uriB = serialize(normalizeComponentEncoding(parse3(uriB, options), true), { ...options, skipEscape: true });
+        uriB = serialize2(normalizeComponentEncoding(parse4(uriB, options), true), { ...options, skipEscape: true });
       } else if (typeof uriB === "object") {
-        uriB = serialize(normalizeComponentEncoding(uriB, true), { ...options, skipEscape: true });
+        uriB = serialize2(normalizeComponentEncoding(uriB, true), { ...options, skipEscape: true });
       }
       return uriA.toLowerCase() === uriB.toLowerCase();
     }
-    function serialize(cmpts, opts) {
+    function serialize2(cmpts, opts) {
       const component = {
         host: cmpts.host,
         scheme: cmpts.scheme,
@@ -3724,7 +3724,7 @@ var require_fast_uri = __commonJS({
       return uriTokens.join("");
     }
     var URI_PARSE = /^(?:([^#/:?]+):)?(?:\/\/((?:([^#/?@]*)@)?(\[[^#/?\]]+\]|[^#/:?]*)(?::(\d*))?))?([^#?]*)(?:\?([^#]*))?(?:#((?:.|[\n\r])*))?/u;
-    function parse3(uri, opts) {
+    function parse4(uri, opts) {
       const options = Object.assign({}, opts);
       const parsed = {
         scheme: void 0,
@@ -3817,8 +3817,8 @@ var require_fast_uri = __commonJS({
       resolve,
       resolveComponent,
       equal,
-      serialize,
-      parse: parse3
+      serialize: serialize2,
+      parse: parse4
     };
     module.exports = fastUri;
     module.exports.default = fastUri;
@@ -21317,6 +21317,31 @@ function date4(params) {
 // ../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 config(en_default());
 
+// ../shared/dist/schemas/diagram-snapshot.js
+var DIAGRAM_SNAPSHOT_MAX_SVG_CHARS = 512 * 1024;
+var DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS = 3 * 1024 * 1024;
+var DIAGRAM_SNAPSHOT_MAX_COUNT = 64;
+var DIAGRAM_SNAPSHOT_MAX_BODY_BYTES = Math.ceil(DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS * 1.5) + 256 * 1024;
+var DIAGRAM_SNAPSHOT_MAX_OUTPUT_BYTES = DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS;
+var DIAGRAM_SNAPSHOT_MAX_KEY_CHARS = 1024;
+function diagramSourceFingerprint(source) {
+  const s = String(source ?? "").trim();
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${s.length.toString(36)}-${(h >>> 0).toString(36)}`;
+}
+function diagramSnapshotKey(artifactId, visualId, source) {
+  return JSON.stringify([String(artifactId), String(visualId), diagramSourceFingerprint(source)]);
+}
+var ExportHtmlBodySchema = external_exports.object({
+  includeCode: external_exports.boolean().optional(),
+  /** diagramSnapshotKey → SVG markup the browser rendered. Untrusted. */
+  renderedDiagrams: external_exports.record(external_exports.string().max(DIAGRAM_SNAPSHOT_MAX_KEY_CHARS), external_exports.string()).optional()
+});
+
 // ../shared/dist/schemas/session.js
 var SessionStatusSchema = external_exports.enum([
   "idle",
@@ -32202,14 +32227,14 @@ function findTeamPreferenceViolation(proposalStrings, prefs, proposalPaths = [],
 function containsAsPhrase(haystack, needle) {
   const n = needle.trim();
   if (n.length < 3) return false;
-  const esc3 = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^a-z0-9])${esc3}(?:[^a-z0-9]|$)`).test(haystack);
+  const esc4 = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^a-z0-9])${esc4}(?:[^a-z0-9]|$)`).test(haystack);
 }
 function containsAsPhraseUnicode(haystack, needle) {
   const n = needle.trim();
   if (n.length < 3) return false;
-  const esc3 = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\p{L}\\p{N}])${esc3}(?![\\p{L}\\p{N}])`, "u").test(haystack);
+  const esc4 = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${esc4}(?![\\p{L}\\p{N}])`, "u").test(haystack);
 }
 function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   const clean = (s) => s.trim().toLowerCase();
@@ -34116,6 +34141,700 @@ function buildTimeline(state) {
   });
 }
 
+// src/export/svg-sanitize.ts
+var ELEMENTS = new Map(
+  [
+    "svg",
+    "g",
+    "defs",
+    "title",
+    "desc",
+    "style",
+    "symbol",
+    "use",
+    "marker",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+    "tspan",
+    "textPath",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "clipPath",
+    "mask",
+    "pattern",
+    "image",
+    "filter",
+    "feBlend",
+    "feColorMatrix",
+    "feComposite",
+    "feDropShadow",
+    "feFlood",
+    "feGaussianBlur",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
+    "feOffset"
+  ].map((n) => [n.toLowerCase(), n])
+);
+var UNWRAP = /* @__PURE__ */ new Set(["a"]);
+var ATTRIBUTES = new Map(
+  [
+    "class",
+    "role",
+    "aria-roledescription",
+    "aria-label",
+    "aria-hidden",
+    "width",
+    "height",
+    "viewBox",
+    "preserveAspectRatio",
+    "x",
+    "y",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "d",
+    "points",
+    "transform",
+    "pathLength",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "clip-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "opacity",
+    "color",
+    "visibility",
+    "display",
+    "vector-effect",
+    "shape-rendering",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-variant",
+    "text-anchor",
+    "dominant-baseline",
+    "alignment-baseline",
+    "baseline-shift",
+    "letter-spacing",
+    "word-spacing",
+    "text-decoration",
+    "writing-mode",
+    "dx",
+    "dy",
+    "rotate",
+    "textLength",
+    "lengthAdjust",
+    "startOffset",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "markerWidth",
+    "markerHeight",
+    "markerUnits",
+    "refX",
+    "refY",
+    "orient",
+    "offset",
+    "stop-color",
+    "stop-opacity",
+    "gradientUnits",
+    "gradientTransform",
+    "spreadMethod",
+    "fx",
+    "fy",
+    "fr",
+    "clip-path",
+    "clipPathUnits",
+    "mask",
+    "maskUnits",
+    "maskContentUnits",
+    "patternUnits",
+    "patternContentUnits",
+    "patternTransform",
+    "filter",
+    "filterUnits",
+    "primitiveUnits",
+    "in",
+    "in2",
+    "result",
+    "mode",
+    "operator",
+    "stdDeviation",
+    "flood-color",
+    "flood-opacity",
+    "values",
+    "type",
+    "k1",
+    "k2",
+    "k3",
+    "k4",
+    "radius",
+    "lighting-color",
+    "name"
+  ].map((n) => [n.toLowerCase(), n])
+);
+var ID_REF_LIST_ATTRS = /* @__PURE__ */ new Set(["aria-labelledby", "aria-describedby"]);
+var IDENT = /^[A-Za-z_][\w.:-]*$/;
+var MAX_DEPTH = 200;
+var MAX_NODES = 6e4;
+var DANGEROUS_VALUE = /javascript:|vbscript:|data:|expression\s*\(|@import/i;
+var SAFE_RASTER_DATA = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/;
+function esc2(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+var NAMED = /* @__PURE__ */ new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", "\xA0"]]);
+function decodeEntities(s) {
+  return s.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);?/gi, (m, body) => {
+    if (body[0] === "#") {
+      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (!Number.isFinite(code) || code <= 0 || code > 1114111 || code >= 55296 && code <= 57343) return "\uFFFD";
+      return String.fromCodePoint(code);
+    }
+    const named = NAMED.get(body.toLowerCase());
+    return named ?? m;
+  });
+}
+var TooBig = class extends Error {
+};
+var UNQUOTED = /[^\s>]*/y;
+var ATTR_NAME = /[^\s"'>/=]{1,200}/y;
+var MAX_ATTRS = 256;
+function tick(budget) {
+  if (budget && (++budget.steps & 4095) === 0 && Date.now() > budget.deadline) throw new TooBig();
+}
+function parse3(input, budget) {
+  const root = [];
+  const stack = [{ name: "#root", children: root }];
+  let i = 0;
+  let nodes = 0;
+  const n = input.length;
+  const top = () => stack[stack.length - 1].children;
+  const count2 = () => {
+    if (++nodes > MAX_NODES) throw new TooBig();
+  };
+  while (i < n) {
+    tick(budget);
+    const lt = input.indexOf("<", i);
+    if (lt === -1) {
+      top().push({ type: "text", text: decodeEntities(input.slice(i)) });
+      count2();
+      break;
+    }
+    if (lt > i) {
+      top().push({ type: "text", text: decodeEntities(input.slice(i, lt)) });
+      count2();
+    }
+    i = lt;
+    if (input.startsWith("<!--", i)) {
+      const end = input.indexOf("-->", i + 4);
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+    if (input.startsWith("<![CDATA[", i)) {
+      const end = input.indexOf("]]>", i + 9);
+      top().push({ type: "text", text: input.slice(i + 9, end === -1 ? n : end) });
+      count2();
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+    if (input[i + 1] === "!" || input[i + 1] === "?") {
+      const end = input.indexOf(">", i);
+      i = end === -1 ? n : end + 1;
+      continue;
+    }
+    if (input[i + 1] === "/") {
+      const end = input.indexOf(">", i);
+      const name2 = input.slice(i + 2, end === -1 ? n : end).trim().toLowerCase();
+      i = end === -1 ? n : end + 1;
+      for (let s = stack.length - 1; s > 0; s--) {
+        if (stack[s].name === name2) {
+          stack.length = s;
+          break;
+        }
+      }
+      continue;
+    }
+    const nameMatch = /^[A-Za-z][\w:.-]*/.exec(input.slice(i + 1, i + 130));
+    if (!nameMatch) {
+      top().push({ type: "text", text: "<" });
+      count2();
+      i++;
+      continue;
+    }
+    const name = nameMatch[0];
+    i += 1 + name.length;
+    const attrs = [];
+    let selfClosing = false;
+    while (i < n) {
+      tick(budget);
+      while (i < n && /\s/.test(input.charAt(i))) i++;
+      if (input[i] === ">") {
+        i++;
+        break;
+      }
+      if (input.startsWith("/>", i)) {
+        selfClosing = true;
+        i += 2;
+        break;
+      }
+      if (input[i] === "/") {
+        i++;
+        continue;
+      }
+      ATTR_NAME.lastIndex = i;
+      const an = ATTR_NAME.exec(input);
+      if (!an) {
+        i++;
+        continue;
+      }
+      if (attrs.length >= MAX_ATTRS) throw new TooBig();
+      i += an[0].length;
+      while (i < n && /\s/.test(input.charAt(i))) i++;
+      let value = "";
+      if (input[i] === "=") {
+        i++;
+        while (i < n && /\s/.test(input.charAt(i))) i++;
+        const q = input[i];
+        if (q === '"' || q === "'") {
+          const end = input.indexOf(q, i + 1);
+          value = input.slice(i + 1, end === -1 ? n : end);
+          i = end === -1 ? n : end + 1;
+        } else {
+          UNQUOTED.lastIndex = i;
+          value = UNQUOTED.exec(input)?.[0] ?? "";
+          i += value.length;
+        }
+      }
+      attrs.push([an[0], decodeEntities(value)]);
+    }
+    const el = { type: "el", name, attrs, children: [] };
+    top().push(el);
+    count2();
+    const lower = name.toLowerCase();
+    if (selfClosing) continue;
+    if (lower === "style" || lower === "script") {
+      const closeRe = new RegExp(`</${lower}`, "gi");
+      closeRe.lastIndex = i;
+      const close = closeRe.exec(input)?.index ?? -1;
+      const end = close === -1 ? n : close;
+      el.children.push({ type: "text", text: decodeEntities(input.slice(i, end)) });
+      const gt = close === -1 ? -1 : input.indexOf(">", close);
+      i = gt === -1 ? n : gt + 1;
+      continue;
+    }
+    if (stack.length > MAX_DEPTH) throw new TooBig();
+    stack.push({ name: lower, children: el.children });
+  }
+  return root;
+}
+var CSS_BANNED = /[\\<&]|@import|@font-face|@namespace|expression\s*\(|javascript:|vbscript:|behavior|-moz-binding/i;
+var CSS_FETCHING_FN = /(?:^|[^\w-])(?:-webkit-)?(?:image-set|image|element|cross-fade|src)\s*\(/i;
+var CSS_PROPS = /* @__PURE__ */ new Set([
+  "fill",
+  "fill-opacity",
+  "fill-rule",
+  "clip-rule",
+  "stroke",
+  "stroke-width",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "stroke-opacity",
+  "opacity",
+  "color",
+  "font",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-variant",
+  "text-anchor",
+  "dominant-baseline",
+  "alignment-baseline",
+  "baseline-shift",
+  "letter-spacing",
+  "word-spacing",
+  "text-decoration",
+  "text-align",
+  "line-height",
+  "white-space",
+  "display",
+  "visibility",
+  "background",
+  "background-color",
+  "marker",
+  "marker-start",
+  "marker-mid",
+  "marker-end",
+  "filter",
+  "clip-path",
+  "mask",
+  "paint-order",
+  "vector-effect",
+  "shape-rendering",
+  "text-rendering",
+  "stop-color",
+  "stop-opacity",
+  "flood-color",
+  "flood-opacity",
+  "max-width",
+  "width",
+  "height",
+  "overflow",
+  "transform",
+  "transform-origin",
+  "transform-box",
+  "margin",
+  "padding",
+  "border",
+  "border-radius",
+  "vertical-align"
+]);
+function rewriteUrls(value, prefix) {
+  if (/url\s+\(/i.test(value)) return null;
+  const re = /url\(/gi;
+  let out = "";
+  let last = 0;
+  let m;
+  while (m = re.exec(value)) {
+    let i = m.index + 4;
+    while (i < value.length && /\s/.test(value.charAt(i))) i++;
+    let ref;
+    const q = value.charAt(i);
+    if (q === '"' || q === "'") {
+      const end = value.indexOf(q, i + 1);
+      if (end === -1) return null;
+      ref = value.slice(i + 1, end);
+      i = end + 1;
+    } else {
+      const start = i;
+      while (i < value.length && !/[\s'"()]/.test(value.charAt(i))) i++;
+      ref = value.slice(start, i);
+    }
+    while (i < value.length && /\s/.test(value.charAt(i))) i++;
+    if (value.charAt(i) !== ")") return null;
+    const r = ref.trim();
+    if (r[0] !== "#" || !IDENT.test(r.slice(1))) return null;
+    out += `${value.slice(last, m.index)}url(#${prefix}${r.slice(1)})`;
+    last = i + 1;
+    re.lastIndex = i + 1;
+  }
+  return out + value.slice(last);
+}
+function sanitizeDeclarations(text, prefix) {
+  if (CSS_BANNED.test(text)) return "";
+  const out = [];
+  const decls = splitTopLevel(text, ";");
+  if (!decls) return "";
+  for (const decl of decls) {
+    const colon = decl.indexOf(":");
+    if (colon === -1) continue;
+    const prop2 = decl.slice(0, colon).trim().toLowerCase();
+    let value = decl.slice(colon + 1).trim();
+    if (!CSS_PROPS.has(prop2)) continue;
+    if (!value || /[{}<>]/.test(value) || CSS_FETCHING_FN.test(value)) continue;
+    if (/data:|javascript:|vbscript:/i.test(value)) continue;
+    if (/url\s*\(/i.test(value)) {
+      const rewritten = rewriteUrls(value, prefix);
+      if (rewritten === null) continue;
+      value = rewritten;
+    }
+    out.push(`${prop2}:${value}`);
+  }
+  return out.join(";");
+}
+function splitTopLevel(s, sep) {
+  const parts = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) {
+      if (c === quote) quote = "";
+      else if (c === "\n") return null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") {
+      if (--depth < 0) return null;
+    } else if (c === sep && depth === 0) {
+      parts.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (quote || depth !== 0) return null;
+  parts.push(s.slice(start));
+  return parts;
+}
+function scopeSelector(sel, rootId, prefix) {
+  const s = sel.trim();
+  if (!rootId || !s.startsWith(`#${rootId}`)) return null;
+  const next = s.charAt(rootId.length + 1);
+  if (next && !/[\s.:>[]/.test(next)) return null;
+  if (/[~+{};@]/.test(s)) return null;
+  let out = "";
+  let inBracket = 0;
+  let quote = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) {
+      if (c === quote) quote = "";
+      out += c;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      if (!inBracket) return null;
+      quote = c;
+      out += c;
+      continue;
+    }
+    if (c === "[") inBracket++;
+    else if (c === "]" && --inBracket < 0) return null;
+    if (c === "#" && !inBracket) {
+      const m = /^[A-Za-z_][\w-]*/.exec(s.slice(i + 1));
+      if (!m) return null;
+      out += `#${prefix}${m[0]}`;
+      i += m[0].length;
+      continue;
+    }
+    out += c;
+  }
+  if (quote || inBracket) return null;
+  return out;
+}
+function sanitizeStylesheet(cssIn, rootId, prefix) {
+  let css = "";
+  for (let k = 0; k < cssIn.length; ) {
+    const c0 = cssIn.indexOf("/*", k);
+    if (c0 === -1) {
+      css += cssIn.slice(k);
+      break;
+    }
+    const c1 = cssIn.indexOf("*/", c0 + 2);
+    if (c1 === -1) return null;
+    css += cssIn.slice(k, c0);
+    k = c1 + 2;
+  }
+  if (CSS_BANNED.test(css)) return null;
+  const rules = [];
+  let quote = "";
+  let depth = 0;
+  let start = 0;
+  let open = -1;
+  let nested = false;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      if (c === quote) quote = "";
+      else if (c === "\n") return null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "{") {
+      if (depth === 0) open = i;
+      else nested = true;
+      depth++;
+    } else if (c === "}") {
+      if (depth === 0) return null;
+      if (--depth === 0) {
+        rules.push({ prelude: css.slice(start, open), body: css.slice(open + 1, i), nested });
+        start = i + 1;
+        nested = false;
+      }
+    }
+  }
+  if (quote || depth !== 0) return null;
+  const out = [];
+  for (const rule of rules) {
+    const prelude = rule.prelude.trim().replace(/^(?:@[^;{]*;\s*)+/, "").trim();
+    if (!prelude || prelude.startsWith("@") || rule.nested) continue;
+    const sels = (splitTopLevel(prelude, ",") ?? []).map((x) => scopeSelector(x, rootId, prefix)).filter((x) => !!x);
+    if (!sels.length) continue;
+    const decls = sanitizeDeclarations(rule.body, prefix);
+    if (decls) out.push(`${sels.join(",")}{${decls}}`);
+  }
+  return out.join("");
+}
+function textOf(nodes) {
+  let s = "";
+  for (const c of nodes) s += c.type === "text" ? c.text : textOf(c.children);
+  return s;
+}
+var DRAWABLE = /* @__PURE__ */ new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use", "image"]);
+var DEFINITION_ONLY = /* @__PURE__ */ new Set([
+  "defs",
+  "marker",
+  "symbol",
+  "clipPath",
+  "mask",
+  "pattern",
+  "linearGradient",
+  "radialGradient",
+  "filter",
+  "title",
+  "desc"
+]);
+var TEXT_CONTAINERS = /* @__PURE__ */ new Set(["text", "tspan", "textPath"]);
+function internalRef(value, prefix) {
+  const v2 = value.trim();
+  if (v2[0] !== "#" || !IDENT.test(v2.slice(1))) return null;
+  return `#${prefix}${v2.slice(1)}`;
+}
+function serializeAttrs(canonicalEl, attrs, ctx) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  const put = (name, value) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    out.push(` ${name}="${esc2(value)}"`);
+  };
+  for (const [rawName, value] of attrs) {
+    const lower = rawName.toLowerCase();
+    if (lower.startsWith("on")) continue;
+    if (lower === "href" || lower === "xlink:href") {
+      const ref = internalRef(value, ctx.prefix);
+      if (ref) {
+        put("href", ref);
+        continue;
+      }
+      if (canonicalEl === "image" && SAFE_RASTER_DATA.test(value.trim())) {
+        put("href", value.trim());
+        continue;
+      }
+      if (canonicalEl === "use" || canonicalEl === "image") return null;
+      continue;
+    }
+    if (lower === "id") {
+      const v3 = value.trim();
+      if (IDENT.test(v3)) put("id", `${ctx.prefix}${v3}`);
+      continue;
+    }
+    if (lower === "style") {
+      const decls = sanitizeDeclarations(value, ctx.prefix);
+      if (decls) put("style", decls);
+      continue;
+    }
+    if (ID_REF_LIST_ATTRS.has(lower)) {
+      const ids = value.trim().split(/\s+/).filter((t) => IDENT.test(t)).map((t) => `${ctx.prefix}${t}`);
+      if (ids.length) put(lower, ids.join(" "));
+      continue;
+    }
+    if (/^data-[a-z0-9_.-]+$/.test(lower)) {
+      if (!DANGEROUS_VALUE.test(value)) put(lower, value);
+      continue;
+    }
+    const canonical2 = ATTRIBUTES.get(lower);
+    if (!canonical2) continue;
+    if (/[\\&]/.test(value) || CSS_FETCHING_FN.test(value)) continue;
+    let v2 = value;
+    if (/url\s*\(/i.test(v2)) {
+      const rewritten = rewriteUrls(v2, ctx.prefix);
+      if (rewritten === null) continue;
+      v2 = rewritten;
+    }
+    if (DANGEROUS_VALUE.test(v2)) continue;
+    put(canonical2, v2);
+  }
+  if ((canonicalEl === "use" || canonicalEl === "image") && !seen.has("href")) return null;
+  return out.join("");
+}
+function serialize(nodes, ctx) {
+  let s = "";
+  for (const node of nodes) {
+    tick(ctx.budget);
+    if (node.type === "text") {
+      if (ctx.inText && !ctx.inDefs && node.text.trim()) ctx.drawn++;
+      s += esc2(node.text);
+      continue;
+    }
+    const lower = node.name.toLowerCase();
+    if (lower === "foreignobject" && textOf(node.children).trim()) ctx.refusedLabels = true;
+    if (UNWRAP.has(lower)) {
+      s += serialize(node.children, ctx);
+      continue;
+    }
+    const canonical2 = ELEMENTS.get(lower);
+    if (!canonical2) continue;
+    if (canonical2 === "style") {
+      const css = sanitizeStylesheet(textOf(node.children), ctx.rootId, ctx.prefix);
+      if (css) s += `<style>${css}</style>`;
+      continue;
+    }
+    const attrs = serializeAttrs(canonical2, node.attrs, ctx);
+    if (attrs === null) continue;
+    if (DRAWABLE.has(canonical2) && !ctx.inDefs) ctx.drawn++;
+    const defs = DEFINITION_ONLY.has(canonical2) ? 1 : 0;
+    const text = TEXT_CONTAINERS.has(canonical2) ? 1 : 0;
+    ctx.inDefs += defs;
+    ctx.inText += text;
+    const inner = serialize(node.children, ctx);
+    ctx.inDefs -= defs;
+    ctx.inText -= text;
+    s += `<${canonical2}${attrs}>${inner}</${canonical2}>`;
+  }
+  return s;
+}
+function sanitizeSnapshotSvg(input, opts) {
+  if (typeof input !== "string" || !input.trim()) return null;
+  if (opts.maxInputChars !== void 0 && input.length > opts.maxInputChars) return null;
+  if (!/^[A-Za-z][\w-]*$/.test(opts.idPrefix)) return null;
+  const budget = { deadline: opts.deadline ?? Date.now() + 1e3, steps: 0 };
+  if (Date.now() > budget.deadline) return null;
+  let tree;
+  try {
+    tree = parse3(input, budget);
+  } catch {
+    return null;
+  }
+  const root = tree.find((n) => n.type === "el");
+  if (!root || root.name.toLowerCase() !== "svg") return null;
+  const rawId = root.attrs.find(([k]) => k.toLowerCase() === "id")?.[1]?.trim() ?? "";
+  const ctx = {
+    prefix: opts.idPrefix,
+    rootId: IDENT.test(rawId) ? rawId : "",
+    refusedLabels: false,
+    drawn: 0,
+    inDefs: 0,
+    inText: 0,
+    budget
+  };
+  let out;
+  try {
+    out = serialize([root], ctx);
+  } catch {
+    return null;
+  }
+  if (ctx.refusedLabels || ctx.drawn === 0) return null;
+  if (!out.startsWith("<svg")) return null;
+  return opts.standalone ? `<svg xmlns="http://www.w3.org/2000/svg"${out.slice(4)}` : out;
+}
+
 // src/secret-scan.ts
 var PATTERNS = [
   { re: /\bsk-[A-Za-z0-9_-]{16,}/, pattern: "sk-", label: "OpenAI / Anthropic-shape API key" },
@@ -34198,13 +34917,14 @@ function scanContentForSecrets(content, maxDepth = DEFAULT_SCAN_DEPTH) {
 }
 
 // src/export/format-html.ts
+var DIAGRAM_SNAPSHOT_MAX_OUTPUT_CHARS = Math.ceil(DIAGRAM_SNAPSHOT_MAX_OUTPUT_BYTES * 4 / 3) + 64 * 1024;
 var MAX_SNIPPET_LINES = 40;
 var MAX_CODE_LINES = 120;
 var DIFF_COLLAPSE_THRESHOLD = 24;
 var REPO_URL = "https://github.com/mitchjablonski/deepPairing";
 var BLOCK_MARK = '<span class="gate-mark"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M4.2 8h7.6"/></svg></span>';
 var SHIELD_MARK = '<span class="gate-mark"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.6v4.2c0 3-2.1 5.3-5 6.4-2.9-1.1-5-3.4-5-6.4V3.6z"/></svg></span>';
-function esc2(value) {
+function esc3(value) {
   const s = value == null ? "" : String(value);
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
@@ -34255,7 +34975,7 @@ function scrubProse(text, projectRoot2 = activeProjectRoot) {
   return s.replace(DRIVE_ROOT_IN_PROSE, "~/");
 }
 function escText(value) {
-  return esc2(scrubProse(value));
+  return esc3(scrubProse(value));
 }
 function fmtTimestamp(iso) {
   if (!iso) return "";
@@ -34318,7 +35038,7 @@ function renderLinks(out) {
     const raw = url2.replace(/&amp;/g, "&");
     parts.push(out.slice(pos, open));
     parts.push(
-      SAFE_URL.test(raw) ? `<a href="${esc2(raw)}" rel="noopener noreferrer">${label}</a>` : label
+      SAFE_URL.test(raw) ? `<a href="${esc3(raw)}" rel="noopener noreferrer">${label}</a>` : label
     );
     pos = urlEnd + 1;
   }
@@ -34352,7 +35072,7 @@ function renderMarkdown(md, baseHeading = 3, includeCode = true, depth = 0) {
       safe = escText(md);
     } catch {
       try {
-        safe = esc2(md);
+        safe = esc3(md);
       } catch {
         safe = "";
       }
@@ -34499,12 +35219,12 @@ function codeBlock(text, opts = {}) {
 <span class="truncated">\u2026 truncated \u2014 ${plural(omitted, "more line")} not shown</span>` : "";
   const sizeTrunc = fitted.sizeTruncated || lineClipped ? `
 ${SIZE_CLIPPED_NOTE}` : "";
-  const langAttr = language ? ` data-language="${esc2(language)}"` : "";
+  const langAttr = language ? ` data-language="${esc3(language)}"` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
   const path24 = sanitizePath(file2.path, projectRoot2);
-  const changeType = esc2(file2.changeType ?? "modified");
+  const changeType = esc3(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
   const derived = hunks.reduce(
@@ -34520,7 +35240,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc2(path24)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc3(path24)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -34542,7 +35262,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
       const num2 = kind === "del" ? line?.oldLine : line?.newLine;
       const raw = line?.content ?? "";
       if (raw.length > MAX_LINE_LEN) sizeTruncated = true;
-      const row = `<div class="dl dl--${kind}"><span class="ln">${num2 == null ? "" : esc2(num2)}</span><span class="sign">${sign}</span><span class="src">${escText(clipLine(raw))}</span></div>`;
+      const row = `<div class="dl dl--${kind}"><span class="ln">${num2 == null ? "" : esc3(num2)}</span><span class="sign">${sign}</span><span class="src">${escText(clipLine(raw))}</span></div>`;
       if (chars + row.length > charCap) {
         sizeTruncated = true;
         break outer;
@@ -34563,7 +35283,51 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const body = emitted > DIFF_COLLAPSE_THRESHOLD ? `<details><summary>Show the diff (${plural(emitted, "line")})</summary>${diff}</details>` : diff;
   return `<div class="file">${header}${body}</div>`;
 }
-function visualsBlock(visuals, ctx) {
+function acceptDiagramSnapshots(raw) {
+  const out = /* @__PURE__ */ new Map();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  let total = 0;
+  for (const [key2, svg] of Object.entries(raw)) {
+    if (out.size >= DIAGRAM_SNAPSHOT_MAX_COUNT) break;
+    if (typeof svg !== "string" || !svg) continue;
+    if (key2.length > DIAGRAM_SNAPSHOT_MAX_KEY_CHARS) continue;
+    if (svg.length > DIAGRAM_SNAPSHOT_MAX_SVG_CHARS) continue;
+    if (total + svg.length > DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS) continue;
+    total += svg.length;
+    out.set(key2, svg);
+  }
+  return out;
+}
+function diagramSnapshotFor(ctx, artifactId, visualId, source, title) {
+  if (!artifactId || !visualId || ctx.diagramSnapshots.size === 0) return null;
+  const key2 = diagramSnapshotKey(artifactId, visualId, source);
+  let img = ctx.snapshotCache.get(key2);
+  if (img === void 0) {
+    const raw = ctx.diagramSnapshots.get(key2);
+    const svg = raw ? sanitizeSnapshotSvg(raw, {
+      idPrefix: `dps${++ctx.snapshotSeq.n}-`,
+      maxInputChars: DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
+      standalone: true,
+      // Each snapshot gets at most 1 s, and all of them together 3 s; past
+      // that the rest keep their source note (a backstop, not a budget a
+      // real diagram comes near).
+      deadline: Math.min(Date.now() + 1e3, ctx.snapshotDeadline)
+    }) : null;
+    img = svg ? snapshotImg(svg, title) : null;
+    ctx.snapshotCache.set(key2, img);
+  }
+  if (!img) return null;
+  if (img.length > ctx.snapshotBudget.remaining) return null;
+  ctx.snapshotBudget.remaining -= img.length;
+  return img;
+}
+function snapshotImg(svg, title) {
+  const b64 = Buffer.from(svg, "utf8").toString("base64");
+  const vb = /^<svg\b[^>]*\sviewBox="([^"]*)"/.exec(svg)?.[1]?.trim().split(/[\s,]+/).map(Number);
+  const dims = vb && vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0 ? ` width="${Math.ceil(vb[2])}" height="${Math.ceil(vb[3])}"` : "";
+  return `<img class="visual-snapshot-img" alt="${esc3(title)}"${dims} src="data:image/svg+xml;base64,${b64}">`;
+}
+function visualsBlock(visuals, ctx, artifactId) {
   if (!Array.isArray(visuals) || visuals.length === 0) return "";
   const parts = [];
   for (const raw of visuals) {
@@ -34577,7 +35341,12 @@ function visualsBlock(visuals, ctx) {
       case "diagram": {
         kindLabel = "Diagram";
         const src = String(v2.source ?? "").trim();
-        body = src ? ctx.includeCode ? `<p class="visual-note">A diagram, rendered in deepPairing. This page is fully self-contained \u2014 it runs no scripts and makes no network requests \u2014 so the picture isn't drawn inline; the Mermaid source it was rendered from is below. Open it in deepPairing, or paste it into any Mermaid viewer (e.g. mermaid.live), to see the diagram.</p><details class="visual-source" open><summary>Diagram source (Mermaid)</summary><pre class="code" data-language="mermaid"><code>${escText(src)}</code></pre></details>` : `<p class="visual-note">A diagram the pair drew and discussed. It is drawn in deepPairing.</p><p class="redacted">Diagram source omitted from this export.</p>` : `<p class="visual-note">A diagram was attached here, but its source was not recorded.</p>`;
+        const snapshot = src && ctx.includeCode ? diagramSnapshotFor(ctx, artifactId, v2.id, src, v2.title || "Diagram") : null;
+        body = snapshot ? `<div class="visual-snapshot">${snapshot}</div><p class="visual-note">A diagram, rendered in deepPairing. The picture is a snapshot of how it was drawn when this page was exported; the Mermaid source it was rendered from is below.</p><details class="visual-source"><summary>Diagram source (Mermaid)</summary><pre class="code" data-language="mermaid"><code>${escText(src)}</code></pre></details>` : src ? ctx.includeCode ? `<p class="visual-note">A diagram, rendered in deepPairing. This page is fully self-contained \u2014 it runs no scripts and makes no network requests \u2014 so the picture isn't drawn inline; the Mermaid source it was rendered from is below. Open it in deepPairing, or paste it into any Mermaid viewer (e.g. mermaid.live), to see the diagram.` + // #836 — the hint, only for an export that carried no snapshots at
+        // all (the agent's export_session, the CLI, a plain GET). A
+        // companion export whose snapshot for THIS diagram was refused
+        // gets the plain note: the hint would be advice already taken.
+        (ctx.snapshotsSupplied ? "" : ` To include the drawn diagram, export from the companion with Share as page.`) + `</p><details class="visual-source" open><summary>Diagram source (Mermaid)</summary><pre class="code" data-language="mermaid"><code>${escText(src)}</code></pre></details>` : `<p class="visual-note">A diagram the pair drew and discussed. It is drawn in deepPairing.</p><p class="redacted">Diagram source omitted from this export.</p>` : `<p class="visual-note">A diagram was attached here, but its source was not recorded.</p>`;
         break;
       }
       case "file_map": {
@@ -34585,9 +35354,9 @@ function visualsBlock(visuals, ctx) {
         const rows = (v2.files ?? []).map((f) => {
           const p = sanitizePath(f?.path, ctx.projectRoot);
           if (!p) return "";
-          const change = f?.change ? `<span class="chip chip--${esc2(f.change)}">${esc2(f.change)}</span>` : "";
+          const change = f?.change ? `<span class="chip chip--${esc3(f.change)}">${esc3(f.change)}</span>` : "";
           const note = f?.note ? ` \u2014 ${renderInline(f.note)}` : "";
-          return `<li><code>${esc2(p)}</code>${change}${note}</li>`;
+          return `<li><code>${esc3(p)}</code>${change}${note}</li>`;
         }).filter(Boolean).join("");
         body = rows ? `<ul class="visual-files">${rows}</ul>` : "";
         break;
@@ -34595,11 +35364,11 @@ function visualsBlock(visuals, ctx) {
       case "annotated_code": {
         kindLabel = "Annotated code";
         const p = sanitizePath(v2.filePath, ctx.projectRoot);
-        body = (p ? `<p class="anchor"><code>${esc2(p)}</code></p>` : "") + codeBlock(v2.code ?? "", {
+        body = (p ? `<p class="anchor"><code>${esc3(p)}</code></p>` : "") + codeBlock(v2.code ?? "", {
           language: v2.language,
           maxLines: MAX_SNIPPET_LINES,
           includeCode: ctx.includeCode
-        }) + ((v2.annotations ?? []).length ? `<ul class="visual-annotations">${(v2.annotations ?? []).map((n) => `<li><code>line ${esc2(n?.line ?? "?")}</code> ${renderInline(n?.note ?? "")}</li>`).join("")}</ul>` : "");
+        }) + ((v2.annotations ?? []).length ? `<ul class="visual-annotations">${(v2.annotations ?? []).map((n) => `<li><code>line ${esc3(n?.line ?? "?")}</code> ${renderInline(n?.note ?? "")}</li>`).join("")}</ul>` : "");
         break;
       }
       case "prototype":
@@ -34611,7 +35380,7 @@ function visualsBlock(visuals, ctx) {
     }
     if (!body) continue;
     parts.push(
-      `<div class="visual"><p class="visual-head"><span class="visual-kind">${esc2(kindLabel)}</span>` + (title ? ` ${title}` : "") + `</p>${caption}${body}</div>`
+      `<div class="visual"><p class="visual-head"><span class="visual-kind">${esc3(kindLabel)}</span>` + (title ? ` ${title}` : "") + `</p>${caption}${body}</div>`
     );
   }
   return parts.join("");
@@ -34633,11 +35402,11 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     const e = ev;
     const path24 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path24 ? `<p class="anchor"><code>${esc2(path24 + range)}</code></p>` : "";
+    let anchor = path24 ? `<p class="anchor"><code>${esc3(path24 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
-      anchor = `<p class="anchor"><code>${esc2(label)}</code></p>`;
+      anchor = `<p class="anchor"><code>${esc3(label)}</code></p>`;
     }
     const snippet = e.snippet ? codeBlock(e.snippet, { language: e.language, maxLines: MAX_SNIPPET_LINES, includeCode }) : "";
     const explanation = e.explanation ? `<p class="evidence-note">${renderInline(e.explanation)}</p>` : "";
@@ -34668,35 +35437,35 @@ function anchorLabel(c, projectRoot2) {
 function commentHtml(c, includeCode, projectRoot2) {
   const who = c.author === "agent" ? "The agent" : "The human";
   const intent = c.intent;
-  const intentChip = intent && intent !== "comment" ? `<span class="chip chip--${esc2(intent)}">${esc2(intent)}</span>` : "";
+  const intentChip = intent && intent !== "comment" ? `<span class="chip chip--${esc3(intent)}">${esc3(intent)}</span>` : "";
   const anchor = anchorLabel(c, projectRoot2);
-  const anchorHtml = anchor ? `<span class="thread-anchor">on ${esc2(anchor)}</span>` : "";
+  const anchorHtml = anchor ? `<span class="thread-anchor">on ${esc3(anchor)}</span>` : "";
   const sug = c.suggestion;
   let sugHtml = "";
   if (sug) {
-    const state = sug.state ? `<span class="chip chip--${esc2(sug.state)}">suggestion ${esc2(sug.state)}</span>` : "";
+    const state = sug.state ? `<span class="chip chip--${esc3(sug.state)}">suggestion ${esc3(sug.state)}</span>` : "";
     const replacement = sug.replacementText ? codeBlock(sug.replacementText, { includeCode, maxLines: MAX_SNIPPET_LINES, label: "Suggested instead" }) : "";
     const counter = sug.counter?.replacementText ? codeBlock(sug.counter.replacementText, { includeCode, maxLines: MAX_SNIPPET_LINES, label: "The agent's counter" }) : "";
     const counterReason = sug.counter?.reason ? `<p>${renderInline(sug.counter.reason)}</p>` : "";
     sugHtml = `<div class="suggestion">${state}${replacement}${counter}${counterReason}</div>`;
   }
-  return `<li class="thread-item thread-item--${c.author === "agent" ? "agent" : "human"}"><div class="thread-meta"><span class="who">${esc2(who)}</span>${intentChip}${anchorHtml}<time>${esc2(fmtTimestamp(c.createdAt))}</time></div><div class="thread-body">${renderMarkdown(c.content ?? "", 5, includeCode)}</div>${sugHtml}</li>`;
+  return `<li class="thread-item thread-item--${c.author === "agent" ? "agent" : "human"}"><div class="thread-meta"><span class="who">${esc3(who)}</span>${intentChip}${anchorHtml}<time>${esc3(fmtTimestamp(c.createdAt))}</time></div><div class="thread-body">${renderMarkdown(c.content ?? "", 5, includeCode)}</div>${sugHtml}</li>`;
 }
 function threadHtml(comments, includeCode, projectRoot2, heading = "Discussion") {
   if (comments.length === 0) return "";
   const items = comments.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).map((c) => commentHtml(c, includeCode, projectRoot2)).join("");
-  return `<div class="thread"><h4 class="thread-head">${esc2(heading)} (${comments.length})</h4><ul class="thread-list">${items}</ul></div>`;
+  return `<div class="thread"><h4 class="thread-head">${esc3(heading)} (${comments.length})</h4><ul class="thread-list">${items}</ul></div>`;
 }
 function researchBody(a, ctx) {
   const content = coerceResearchContent(a.content);
   const parts = [];
   if (content.summary) parts.push(renderMarkdown(content.summary, 4, ctx.includeCode));
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   for (const f of content.findings ?? []) {
-    const sig = f.significance ? `<span class="chip chip--sig-${esc2(f.significance)}">${esc2(f.significance)} significance</span>` : "";
-    const sev = f.severity ? `<span class="chip chip--sev-${esc2(f.severity)}">${esc2(f.severity)} severity</span>` : "";
-    const cat = f.category ? `<span class="chip">${esc2(f.category)}</span>` : "";
-    const concept = f.concept?.name ? `<p class="concept">Pattern: <strong>${esc2(f.concept.name)}</strong>` + (f.concept.oneLineExplanation ? ` \u2014 ${renderInline(f.concept.oneLineExplanation)}` : "") + `</p>` : "";
+    const sig = f.significance ? `<span class="chip chip--sig-${esc3(f.significance)}">${esc3(f.significance)} significance</span>` : "";
+    const sev = f.severity ? `<span class="chip chip--sev-${esc3(f.severity)}">${esc3(f.severity)} severity</span>` : "";
+    const cat = f.category ? `<span class="chip">${esc3(f.category)}</span>` : "";
+    const concept = f.concept?.name ? `<p class="concept">Pattern: <strong>${esc3(f.concept.name)}</strong>` + (f.concept.oneLineExplanation ? ` \u2014 ${renderInline(f.concept.oneLineExplanation)}` : "") + `</p>` : "";
     parts.push(
       `<div class="finding"><h4>${escText(f.title ?? f.category ?? "Finding")}</h4><div class="chips">${sig}${sev}${cat}</div>` + renderMarkdown(f.detail ?? "", 5, ctx.includeCode) + concept + evidenceBlock(f.evidence, ctx.includeCode, ctx.projectRoot) + (f.impact ? `<p class="kv"><span class="k">Impact</span> ${renderInline(f.impact)}</p>` : "") + (f.recommendation ? `<p class="kv"><span class="k">Recommendation</span> ${renderInline(f.recommendation)}</p>` : "") + `</div>`
     );
@@ -34714,16 +35483,16 @@ function specBody(a, ctx) {
   if (content.requirements?.length) {
     parts.push(`<h4>Requirements</h4><ul class="req-list">`);
     for (const r of content.requirements) {
-      const pri = r.priority ? `<span class="chip">${esc2(r.priority)}</span>` : "";
+      const pri = r.priority ? `<span class="chip">${esc3(r.priority)}</span>` : "";
       const why = r.rationale ? `<p class="why">Why: ${renderInline(r.rationale)}</p>` : "";
       const ac = (r.acceptanceCriteria ?? []).map((c) => `<li>${renderInline(c)}</li>`).join("");
       parts.push(
-        `<li><div class="req-head"><code>${esc2(r.id)}</code>${pri}</div><p>${renderInline(r.statement)}</p>${why}` + (ac ? `<ul class="criteria">${ac}</ul>` : "") + `</li>`
+        `<li><div class="req-head"><code>${esc3(r.id)}</code>${pri}</div><p>${renderInline(r.statement)}</p>${why}` + (ac ? `<ul class="criteria">${ac}</ul>` : "") + `</li>`
       );
     }
     parts.push(`</ul>`);
   }
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   if (content.design) parts.push(`<h4>Design</h4>${renderMarkdown(content.design, 5, ctx.includeCode)}`);
   if (content.tasks?.length) {
     parts.push(`<h4>Tasks</h4><ul>${content.tasks.map((t) => `<li>${renderInline(t.description)}</li>`).join("")}</ul>`);
@@ -34739,12 +35508,12 @@ function planBody(a, ctx) {
   if (content.estimatedChanges != null && content.estimatedChanges !== "") {
     parts.push(`<p class="kv"><span class="k">Estimated size</span> ${escText(content.estimatedChanges)}</p>`);
   }
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   parts.push(`<ol class="steps">`);
   for (const step of content.steps ?? []) {
     const files = Array.isArray(step.files) ? step.files.map((f) => sanitizePath(typeof f === "string" ? f : f.filePath, ctx.projectRoot)).filter(Boolean) : [];
-    const fileHtml = files.length ? `<p class="files">${files.map((f) => `<code>${esc2(f)}</code>`).join(" ")}</p>` : "";
-    const status = step.status ? `<span class="chip chip--${esc2(step.status)}">${esc2(step.status)}</span>` : "";
+    const fileHtml = files.length ? `<p class="files">${files.map((f) => `<code>${esc3(f)}</code>`).join(" ")}</p>` : "";
+    const status = step.status ? `<span class="chip chip--${esc3(step.status)}">${esc3(step.status)}</span>` : "";
     const preview = step.preview ? codeBlock(step.preview.after ?? "", {
       includeCode: ctx.includeCode,
       maxLines: MAX_SNIPPET_LINES,
@@ -34772,9 +35541,9 @@ function decisionBody(a, ctx) {
     const rec = o.recommendation ? `<span class="chip">agent's pick</span>` : "";
     const pros = (o.pros ?? []).map((p) => `<li>${renderInline(p)}</li>`).join("");
     const cons = (o.cons ?? []).map((p) => `<li>${renderInline(p)}</li>`).join("");
-    const concept = o.concept?.name ? `<p class="concept">Pattern: <strong>${esc2(o.concept.name)}</strong>` + (o.concept.oneLineExplanation ? ` \u2014 ${renderInline(o.concept.oneLineExplanation)}` : "") + `</p>` : "";
+    const concept = o.concept?.name ? `<p class="concept">Pattern: <strong>${esc3(o.concept.name)}</strong>` + (o.concept.oneLineExplanation ? ` \u2014 ${renderInline(o.concept.oneLineExplanation)}` : "") + `</p>` : "";
     parts.push(
-      `<div class="option${chosen ? " option--chosen" : ""}"><div class="option-head"><h4>${escText(o.title ?? o.id)}</h4>${badge}${rec}</div><div class="chips"><span class="chip">effort: ${esc2(o.effort ?? "?")}</span><span class="chip">risk: ${esc2(o.risk ?? "?")}</span></div>` + (o.description ? `<p>${renderInline(o.description)}</p>` : "") + concept + visualsBlock(o.visuals, ctx) + (pros ? `<p class="k">Pros</p><ul class="pros">${pros}</ul>` : "") + (cons ? `<p class="k">Cons</p><ul class="cons">${cons}</ul>` : "") + `</div>`
+      `<div class="option${chosen ? " option--chosen" : ""}"><div class="option-head"><h4>${escText(o.title ?? o.id)}</h4>${badge}${rec}</div><div class="chips"><span class="chip">effort: ${esc3(o.effort ?? "?")}</span><span class="chip">risk: ${esc3(o.risk ?? "?")}</span></div>` + (o.description ? `<p>${renderInline(o.description)}</p>` : "") + concept + visualsBlock(o.visuals, ctx, a.id) + (pros ? `<p class="k">Pros</p><ul class="pros">${pros}</ul>` : "") + (cons ? `<p class="k">Cons</p><ul class="cons">${cons}</ul>` : "") + `</div>`
     );
   }
   parts.push(`</div>`);
@@ -34792,12 +35561,12 @@ function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
   const path24 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc2(path24)}</code><span class="chip chip--${esc2(content.changeType)}">${esc2(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc3(path24)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
     parts.push(
-      `<p class="concept">Pattern: <strong>${esc2(content.concept.name)}</strong>` + (content.concept.oneLineExplanation ? ` \u2014 ${renderInline(content.concept.oneLineExplanation)}` : "") + `</p>`
+      `<p class="concept">Pattern: <strong>${esc3(content.concept.name)}</strong>` + (content.concept.oneLineExplanation ? ` \u2014 ${renderInline(content.concept.oneLineExplanation)}` : "") + `</p>`
     );
   }
   const after = codeBlock(content.after ?? "", {
@@ -34822,11 +35591,11 @@ function changesetBody(a, ctx, ownComments) {
       `<div class="chips chips--risk">${content.risks.map((r) => `<span class="chip chip--risk">${escText(String(r).replace(/`/g, ""))}</span>`).join("")}</div>`
     );
   }
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   for (const file2 of content.files ?? []) {
     const disposition = content.reviewState?.[file2.path];
     const reason = content.reviewReasons?.[file2.path];
-    const dispHtml = disposition ? `<p class="disposition">Reviewed as <strong>${esc2(disposition)}</strong>${reason ? ` \u2014 ${renderInline(reason)}` : ""}</p>` : "";
+    const dispHtml = disposition ? `<p class="disposition">Reviewed as <strong>${esc3(disposition)}</strong>${reason ? ` \u2014 ${renderInline(reason)}` : ""}</p>` : "";
     const fileComments = ownComments.filter((c) => c.target?.filePath === file2.path);
     for (const c of fileComments) {
       const idx = ownComments.indexOf(c);
@@ -34842,10 +35611,10 @@ function debriefBody(a, ctx) {
   const content = coerceDebriefContent(a.content);
   const parts = [];
   if (content.summary) parts.push(renderMarkdown(content.summary, 4, ctx.includeCode));
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   for (const s of content.sections ?? []) {
     parts.push(
-      `<div class="walk-section"><h4>${escText(s.title)}</h4>` + (s.body ? renderMarkdown(s.body, 5, ctx.includeCode) : "") + (s.concepts ?? []).map((c) => `<p class="concept">Pattern: <strong>${esc2(c.name)}</strong>${c.oneLineExplanation ? ` \u2014 ${renderInline(c.oneLineExplanation)}` : ""}</p>`).join("") + evidenceBlock(s.evidence, ctx.includeCode, ctx.projectRoot) + `</div>`
+      `<div class="walk-section"><h4>${escText(s.title)}</h4>` + (s.body ? renderMarkdown(s.body, 5, ctx.includeCode) : "") + (s.concepts ?? []).map((c) => `<p class="concept">Pattern: <strong>${esc3(c.name)}</strong>${c.oneLineExplanation ? ` \u2014 ${renderInline(c.oneLineExplanation)}` : ""}</p>`).join("") + evidenceBlock(s.evidence, ctx.includeCode, ctx.projectRoot) + `</div>`
     );
   }
   if (content.decisionsMade?.length) {
@@ -34877,7 +35646,7 @@ function explainerBody(a, ctx) {
       `<div class="needs-eyes"><h4>What the agent wasn't sure about</h4><ul>` + content.unknowns.map((u) => `<li>${renderInline(u)}</li>`).join("") + `</ul></div>`
     );
   }
-  parts.push(visualsBlock(content.visuals, ctx));
+  parts.push(visualsBlock(content.visuals, ctx, a.id));
   (content.sections ?? []).forEach((s, i) => {
     parts.push(
       `<div class="walk-section"><h4>${i + 1}. ${escText(s.heading ?? "")}</h4>` + (s.body ? renderMarkdown(s.body, 5, ctx.includeCode) : "") + evidenceBlock(s.evidence, ctx.includeCode, ctx.projectRoot) + `</div>`
@@ -34888,12 +35657,12 @@ function explainerBody(a, ctx) {
 function pageBody(a, ctx) {
   const content = coercePageContent(a.content);
   const kb = Math.max(1, Math.ceil(Buffer.byteLength(content.html, "utf8") / 1024));
-  return (content.summary ? renderMarkdown(content.summary, 4, ctx.includeCode) : "") + (content.concept?.name ? `<p class="concept">Pattern: <strong>${esc2(content.concept.name)}</strong></p>` : "") + `<p class="pending">An HTML page (${kb} KB)${content.sourcePath ? ` from <code>${escText(content.sourcePath)}</code>` : ""}. It is reviewed in the companion's sandboxed frame and is not embedded in this export.</p>`;
+  return (content.summary ? renderMarkdown(content.summary, 4, ctx.includeCode) : "") + (content.concept?.name ? `<p class="concept">Pattern: <strong>${esc3(content.concept.name)}</strong></p>` : "") + `<p class="pending">An HTML page (${kb} KB)${content.sourcePath ? ` from <code>${escText(content.sourcePath)}</code>` : ""}. It is reviewed in the companion's sandboxed frame and is not embedded in this export.</p>`;
 }
 function reasoningBody(a, includeCode) {
   const content = coerceReasoningContent(a.content);
-  const concept = content.concept?.name ? `<p class="concept">Pattern: <strong>${esc2(content.concept.name)}</strong>${content.concept.oneLineExplanation ? ` \u2014 ${renderInline(content.concept.oneLineExplanation)}` : ""}</p>` : "";
-  return (content.action ? `<p class="kv"><span class="k">Action</span> ${renderInline(content.action)}</p>` : "") + (content.reasoning ? renderMarkdown(content.reasoning, 5, includeCode) : "") + (content.confidence ? `<p class="kv"><span class="k">Confidence</span> ${esc2(content.confidence)}</p>` : "") + concept;
+  const concept = content.concept?.name ? `<p class="concept">Pattern: <strong>${esc3(content.concept.name)}</strong>${content.concept.oneLineExplanation ? ` \u2014 ${renderInline(content.concept.oneLineExplanation)}` : ""}</p>` : "";
+  return (content.action ? `<p class="kv"><span class="k">Action</span> ${renderInline(content.action)}</p>` : "") + (content.reasoning ? renderMarkdown(content.reasoning, 5, includeCode) : "") + (content.confidence ? `<p class="kv"><span class="k">Confidence</span> ${esc3(content.confidence)}</p>` : "") + concept;
 }
 function artifactBody(a, ctx, ownComments) {
   switch (a.type) {
@@ -34918,7 +35687,7 @@ function artifactBody(a, ctx, ownComments) {
     case "reasoning":
       return reasoningBody(a, ctx.includeCode);
     default:
-      return `<p class="pending">This ${esc2(a.type)} has no renderer on the shareable page, so nothing is shown for it here \u2014 rather than something invented.</p>`;
+      return `<p class="pending">This ${esc3(a.type)} has no renderer on the shareable page, so nothing is shown for it here \u2014 rather than something invented.</p>`;
   }
 }
 var NOT_SHIPPED = { has: (s) => isNotShippedStatus(s) };
@@ -34944,7 +35713,7 @@ function unapprovedNote(status) {
 }
 function verdictLine(a, state) {
   const unapproved = unapprovedNote(a.status);
-  if (unapproved) return `<p class="verdict verdict--unapproved">${esc2(unapproved.line)}</p>`;
+  if (unapproved) return `<p class="verdict verdict--unapproved">${esc3(unapproved.line)}</p>`;
   if (!NOT_SHIPPED.has(a.status)) return "";
   const stances = state.sessionMemory?.rejectedApproaches ?? [];
   const match = stances.find(
@@ -34973,15 +35742,15 @@ function artifactBeat(a, ctx, seq) {
   const title = escText(a.title || a.type);
   const heading = notShipped ? `<s>${title}</s>` : title;
   const version2 = a.version > 1 ? `<span class="chip">v${a.version}</span>` : "";
-  const unapprovedChip = unapproved ? `<span class="chip chip--unapproved">${esc2(unapproved.badge)}</span>` : "";
+  const unapprovedChip = unapproved ? `<span class="chip chip--unapproved">${esc3(unapproved.badge)}</span>` : "";
   const external = externalSourceOf(a);
-  const externalBanner = external ? `<p class="external-note">External review \u2014 this is <strong>${esc2(prLabel(external))}</strong>, someone else's code read on this surface. Any verdict below was the reviewer's opinion, recorded locally; it did not land, merge or post anything unless it was posted to the PR separately.</p>` : "";
+  const externalBanner = external ? `<p class="external-note">External review \u2014 this is <strong>${esc3(prLabel(external))}</strong>, someone else's code read on this surface. Any verdict below was the reviewer's opinion, recorded locally; it did not land, merge or post anything unless it was posted to the PR separately.</p>` : "";
   const body = artifactBody(a, ctx, own2);
   const classes = `beat beat--artifact${notShipped ? " beat--not-shipped" : ""}${unapproved ? " beat--unapproved" : ""}${external ? " beat--external" : ""}`;
   return beat(
     a.createdAt,
     seq,
-    `<li class="${classes}" id="artifact-${esc2(a.id)}"><div class="beat-head"><time>${esc2(fmtTimestamp(a.createdAt))}</time><span class="chip chip--type">${esc2(a.type)}</span>${version2}${unapprovedChip}${external ? `<span class="chip chip--external">external review</span>` : ""}</div><h3>${heading}</h3>${verdictLine(a, ctx.state)}${externalBanner}<div class="beat-body">${body}</div>` + threadHtml(own2, ctx.includeCode, ctx.projectRoot) + `</li>`
+    `<li class="${classes}" id="artifact-${esc3(a.id)}"><div class="beat-head"><time>${esc3(fmtTimestamp(a.createdAt))}</time><span class="chip chip--type">${esc3(a.type)}</span>${version2}${unapprovedChip}${external ? `<span class="chip chip--external">external review</span>` : ""}</div><h3>${heading}</h3>${verdictLine(a, ctx.state)}${externalBanner}<div class="beat-body">${body}</div>` + threadHtml(own2, ctx.includeCode, ctx.projectRoot) + `</li>`
   );
 }
 function statusBeat(event, seq) {
@@ -34990,7 +35759,7 @@ function statusBeat(event, seq) {
   return beat(
     event.at,
     seq,
-    `<li class="beat beat--status beat--${cls}"><time>${esc2(fmtTimestamp(event.at))}</time><span class="beat-line">${escText(event.label)}</span></li>`
+    `<li class="beat beat--status beat--${cls}"><time>${esc3(fmtTimestamp(event.at))}</time><span class="beat-line">${escText(event.label)}</span></li>`
   );
 }
 function decisionBeat(event, seq) {
@@ -35000,7 +35769,7 @@ function decisionBeat(event, seq) {
   return beat(
     event.at,
     seq,
-    `<li class="beat beat--decided"><time>${esc2(fmtTimestamp(event.at))}</time><h3>Decided: ${escText(p.chosenTitle ?? p.chosenOptionId ?? "")}</h3>` + (p.reasoning ? `<blockquote class="human-reason">${renderInline(String(p.reasoning))}</blockquote>` : "") + rejected + `</li>`
+    `<li class="beat beat--decided"><time>${esc3(fmtTimestamp(event.at))}</time><h3>Decided: ${escText(p.chosenTitle ?? p.chosenOptionId ?? "")}</h3>` + (p.reasoning ? `<blockquote class="human-reason">${renderInline(String(p.reasoning))}</blockquote>` : "") + rejected + `</li>`
   );
 }
 function planReviewBeat(event, seq) {
@@ -35008,23 +35777,23 @@ function planReviewBeat(event, seq) {
   return beat(
     event.at,
     seq,
-    `<li class="beat beat--review"><time>${esc2(fmtTimestamp(event.at))}</time><span class="beat-line">Plan review: <strong>${esc2(p.verdict ?? "")}</strong></span>` + (p.feedback ? `<blockquote class="human-reason">${renderInline(String(p.feedback))}</blockquote>` : "") + `</li>`
+    `<li class="beat beat--review"><time>${esc3(fmtTimestamp(event.at))}</time><span class="beat-line">Plan review: <strong>${esc3(p.verdict ?? "")}</strong></span>` + (p.feedback ? `<blockquote class="human-reason">${renderInline(String(p.feedback))}</blockquote>` : "") + `</li>`
   );
 }
 function looseCommentBeat(c, ctx, seq) {
   return beat(
     c.createdAt,
     seq,
-    `<li class="beat beat--comment"><time>${esc2(fmtTimestamp(c.createdAt))}</time><ul class="thread-list">${commentHtml(c, ctx.includeCode, ctx.projectRoot)}</ul></li>`
+    `<li class="beat beat--comment"><time>${esc3(fmtTimestamp(c.createdAt))}</time><ul class="thread-list">${commentHtml(c, ctx.includeCode, ctx.projectRoot)}</ul></li>`
   );
 }
 function stanceBeat(r, seq) {
   const reason = r.reason ? `<blockquote class="human-reason">${renderInline(r.reason)}</blockquote>` : "";
-  const concept = r.concept ? `<p class="gate-note">Recorded as the concept <code>${esc2(r.concept)}</code> \u2014 later proposals that reuse its words (or a listed synonym) are refused in this project; a rewording that shares no words is not caught.</p>` : "";
+  const concept = r.concept ? `<p class="gate-note">Recorded as the concept <code>${esc3(r.concept)}</code> \u2014 later proposals that reuse its words (or a listed synonym) are refused in this project; a rewording that shares no words is not caught.</p>` : "";
   return beat(
     r.rejectedAt ?? "",
     seq,
-    `<li class="beat beat--gate"><time>${esc2(fmtTimestamp(r.rejectedAt))}</time><h3>${BLOCK_MARK}Rejected \u2014 and remembered: ${escText(r.description)}</h3>` + reason + concept + `<p class="gate-note">From here on the agent is blocked from proposing this again.</p></li>`
+    `<li class="beat beat--gate"><time>${esc3(fmtTimestamp(r.rejectedAt))}</time><h3>${BLOCK_MARK}Rejected \u2014 and remembered: ${escText(r.description)}</h3>` + reason + concept + `<p class="gate-note">From here on the agent is blocked from proposing this again.</p></li>`
   );
 }
 function traceBeat(t, seq) {
@@ -35033,7 +35802,7 @@ function traceBeat(t, seq) {
     return beat(
       t.at ?? "",
       seq,
-      `<li class="beat beat--gate"><time>${esc2(fmtTimestamp(t.at))}</time><h3>${BLOCK_MARK}The gate refused ${esc2(t.toolName ?? "a proposal")}</h3><p>It matched a stance the human had already recorded${t.block.concept ? `: <code>${esc2(t.block.concept)}</code>` : ""}.</p>` + reason + `<p class="gate-note">Source: ${esc2(t.block.source ?? "session")} memory. The artifact was never created.</p></li>`
+      `<li class="beat beat--gate"><time>${esc3(fmtTimestamp(t.at))}</time><h3>${BLOCK_MARK}The gate refused ${esc3(t.toolName ?? "a proposal")}</h3><p>It matched a stance the human had already recorded${t.block.concept ? `: <code>${esc3(t.block.concept)}</code>` : ""}.</p>` + reason + `<p class="gate-note">Source: ${esc3(t.block.source ?? "session")} memory. The artifact was never created.</p></li>`
     );
   }
   const near = (t.nearMisses ?? []).filter((n) => n?.concept);
@@ -35053,7 +35822,7 @@ function traceBeat(t, seq) {
   return beat(
     t.at ?? "",
     seq,
-    `<li class="beat beat--near"><time>${esc2(fmtTimestamp(t.at))}</time><span class="beat-line">The gate ${weighed} before this and let it through \u2014 nearest call: ${near.map((n) => `<code>${esc2(n.concept)}</code>`).join(", ")}.</span></li>`
+    `<li class="beat beat--near"><time>${esc3(fmtTimestamp(t.at))}</time><span class="beat-line">The gate ${weighed} before this and let it through \u2014 nearest call: ${near.map((n) => `<code>${esc3(n.concept)}</code>`).join(", ")}.</span></li>`
   );
 }
 function guardrailBeat(f, seq) {
@@ -35065,13 +35834,13 @@ function guardrailBeat(f, seq) {
     return beat(
       f.at ?? "",
       seq,
-      `<li class="beat beat--guardrail"><time>${esc2(fmtTimestamp(f.at))}</time><h3>${SHIELD_MARK}Guardrail stop</h3><p>The hook denied an edit to <strong>${esc2(category)}</strong> work and stopped continuation in strict-stop mode. This record does not mean a human approved it.</p></li>`
+      `<li class="beat beat--guardrail"><time>${esc3(fmtTimestamp(f.at))}</time><h3>${SHIELD_MARK}Guardrail stop</h3><p>The hook denied an edit to <strong>${esc3(category)}</strong> work and stopped continuation in strict-stop mode. This record does not mean a human approved it.</p></li>`
     );
   }
   return beat(
     f.at ?? "",
     seq,
-    `<li class="beat beat--guardrail"><time>${esc2(fmtTimestamp(f.at))}</time><h3>${SHIELD_MARK}Guardrail ask</h3><p>The hook stopped the run because the agent was about to touch <strong>${esc2(category)}</strong> work \u2014 the human had to confirm before it continued.</p></li>`
+    `<li class="beat beat--guardrail"><time>${esc3(fmtTimestamp(f.at))}</time><h3>${SHIELD_MARK}Guardrail ask</h3><p>The hook stopped the run because the agent was about to touch <strong>${esc3(category)}</strong> work \u2014 the human had to confirm before it continued.</p></li>`
   );
 }
 function externalSourceOf(a) {
@@ -35096,10 +35865,10 @@ function prLabel(p) {
 function provenanceBlock(externals) {
   if (externals.length === 0) return "";
   const items = externals.map(({ source }) => {
-    const label = esc2(prLabel(source));
-    const link = source.url && SAFE_URL.test(source.url) ? `<a href="${esc2(source.url)}" rel="noopener noreferrer">${label}</a>` : label;
-    const by = source.author ? ` by ${esc2(source.author)}` : "";
-    const branches = source.headRef ? ` (<code>${esc2(source.headRef)}</code>${source.baseRef ? ` \u2192 <code>${esc2(source.baseRef)}</code>` : ""})` : "";
+    const label = esc3(prLabel(source));
+    const link = source.url && SAFE_URL.test(source.url) ? `<a href="${esc3(source.url)}" rel="noopener noreferrer">${label}</a>` : label;
+    const by = source.author ? ` by ${esc3(source.author)}` : "";
+    const branches = source.headRef ? ` (<code>${esc3(source.headRef)}</code>${source.baseRef ? ` \u2192 <code>${esc3(source.baseRef)}</code>` : ""})` : "";
     return `<li>${link}${by}${branches}</li>`;
   }).join("");
   return `<div class="provenance"><p class="provenance-head">This session was a <strong>review of someone else's code</strong>.</p><ul class="provenance-list">${items}</ul><p class="provenance-note">Every verdict below was the reviewer's opinion, recorded locally. Nothing on this page merged, landed or approved anything on the pull request itself.</p></div>`;
@@ -35132,13 +35901,13 @@ function sessionTitle(state) {
 function autoSummary(state, span) {
   const byType = /* @__PURE__ */ new Map();
   for (const a of state.artifacts) byType.set(a.type, (byType.get(a.type) ?? 0) + 1);
-  const typeList = Array.from(byType.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t, n]) => `${n} ${esc2(t)}${n === 1 ? "" : "s"}`).join(", ");
+  const typeList = Array.from(byType.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t, n]) => `${n} ${esc3(t)}${n === 1 ? "" : "s"}`).join(", ");
   const resolved = state.decisions.filter((d) => d.response);
   const decisionList = resolved.length ? `<ul>${resolved.map((d) => {
     const chosen = d.options?.find?.((o) => o.id === d.response?.optionId);
     return `<li><strong>${escText(d.title?.trim() || d.context)}</strong> \u2192 ${escText(chosen?.title ?? d.response?.optionId ?? "")}` + (d.response?.reasoning ? ` \u2014 \u201C${escText(d.response.reasoning)}\u201D` : "") + `</li>`;
   }).join("")}</ul>` : `<p>No fork was put to the human in this session.</p>`;
-  const spanLine = span.first ? `<p>The session runs from ${esc2(fmtTimestamp(span.first))} to ${esc2(fmtTimestamp(span.last))}.</p>` : "";
+  const spanLine = span.first ? `<p>The session runs from ${esc3(fmtTimestamp(span.first))} to ${esc3(fmtTimestamp(span.last))}.</p>` : "";
   const stances = state.sessionMemory?.rejectedApproaches ?? [];
   const stanceLine = stances.length ? `<p>${plural(stances.length, "approach was", "approaches were")} rejected and recorded \u2014 the gate blocks them from being re-proposed.</p>` : "";
   return `<p class="auto-note">Auto-generated summary \u2014 no narrative was written for this export.</p><p>This session produced ${typeList || "no artifacts"}, ${plural(state.comments.length, "comment")} and ${plural(resolved.length, "resolved decision")}.</p>` + spanLine + `<h3>Decisions</h3>` + decisionList + stanceLine;
@@ -35238,6 +36007,8 @@ code { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, mo
 .visual-head { margin: 0 0 .25rem; font-size: .92rem; font-weight: 600; }
 .visual-kind { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em;
   color: var(--muted); font-weight: 600; margin-right: .35rem; }
+.visual-snapshot { background: #fff; border-radius: 6px; padding: .5rem; margin: .4rem 0; overflow-x: auto; }
+.visual-snapshot-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .visual-caption, .visual-note { font-size: .85rem; color: var(--muted); }
 .visual-files, .visual-annotations { font-size: .88rem; padding-left: 1.1rem; margin: .3rem 0; }
 .quote-deep { color: var(--muted); }
@@ -35348,7 +36119,18 @@ function renderSessionPage(state, options) {
       looseComments.push(c);
     }
   }
-  const ctx = { state, includeCode, projectRoot: projectRoot2, commentsByArtifact };
+  const ctx = {
+    state,
+    includeCode,
+    projectRoot: projectRoot2,
+    commentsByArtifact,
+    diagramSnapshots: includeCode ? acceptDiagramSnapshots(options.renderedDiagrams) : /* @__PURE__ */ new Map(),
+    snapshotSeq: { n: 0 },
+    snapshotCache: /* @__PURE__ */ new Map(),
+    snapshotBudget: { remaining: DIAGRAM_SNAPSHOT_MAX_OUTPUT_CHARS },
+    snapshotDeadline: Date.now() + 3e3,
+    snapshotsSupplied: options.renderedDiagrams !== void 0
+  };
   const events = buildTimeline({
     artifacts: state.artifacts,
     comments: state.comments,
@@ -35410,17 +36192,17 @@ function renderSessionPage(state, options) {
   const title = narrativeTitle(options.narrative) ?? scrubProse(sessionTitle(state));
   const story = options.narrative?.trim() ? renderMarkdown(options.narrative, 3, includeCode) : autoSummary(state, span);
   const metaBits = [
-    projectName ? `<span>Project: ${esc2(projectName)}</span>` : "",
+    projectName ? `<span>Project: ${esc3(projectName)}</span>` : "",
     // R3 — the session id is GONE from the masthead. It is
     // `session_<local folder name>_<hash>`: a directory off the exporter's
     // machine, printed on a page whose entire purpose is to be handed to
     // someone outside it, and useless to every reader who isn't the exporter.
-    span.first ? `<span>${esc2(fmtDay(span.first))} \u2192 ${esc2(fmtDay(span.last))}</span>` : "",
-    `<span>Exported ${esc2(fmtDay(generatedAt))}</span>`,
-    version2 ? `<span>deepPairing v${esc2(version2)}</span>` : "",
+    span.first ? `<span>${esc3(fmtDay(span.first))} \u2192 ${esc3(fmtDay(span.last))}</span>` : "",
+    `<span>Exported ${esc3(fmtDay(generatedAt))}</span>`,
+    version2 ? `<span>deepPairing v${esc3(version2)}</span>` : "",
     includeCode ? "" : `<span>code omitted</span>`
   ].filter(Boolean).join("");
-  const audienceLine = options.audience?.trim() ? `<p class="audience">Written for ${esc2(options.audience.trim())}.</p>` : "";
+  const audienceLine = options.audience?.trim() ? `<p class="audience">Written for ${esc3(options.audience.trim())}.</p>` : "";
   const timeline = beats.length ? `<ol class="beats">${beats.map((b) => b.html).join("")}</ol>` : `<p class="open-question">Nothing was recorded in this session.</p>`;
   const truncatedCount = activeBudget?.truncated ?? 0;
   const sizeNote = truncatedCount > 0 ? `<p class="size-note">${plural(truncatedCount, "section was", "sections were")} truncated to keep this page a size a mail client and a browser can actually handle. Nothing was removed from the record itself \u2014 the session still has all of it.</p>` : "";
@@ -35432,11 +36214,11 @@ function renderSessionPage(state, options) {
   const provenance = provenanceBlock(externals);
   const secretLabels = (options.secretLabels ?? []).filter((l) => typeof l === "string" && l.trim());
   const secretCount = options.secretCount ?? secretLabels.length;
-  const secretBanner = secretLabels.length ? `<div class="secret-banner" role="note">${SHIELD_MARK}<p><strong>Check this page before you send it.</strong> The export scan matched ${plural(secretCount, "credential-shaped value")} in this session's material: ${secretLabels.map((l) => esc2(l)).join(", ")}. ` + (includeCode ? `The values are not repeated here \u2014 search the page for them, and re-export with code omitted if they are real.` : `Code bodies were omitted from this page, so any secret that lived only in code isn't shown here \u2014 but check the prose (summaries, comments, the narrative) before sending.`) + `</p></div>` : "";
+  const secretBanner = secretLabels.length ? `<div class="secret-banner" role="note">${SHIELD_MARK}<p><strong>Check this page before you send it.</strong> The export scan matched ${plural(secretCount, "credential-shaped value")} in this session's material: ${secretLabels.map((l) => esc3(l)).join(", ")}. ` + (includeCode ? `The values are not repeated here \u2014 search the page for them, and re-export with code omitted if they are real.` : `Code bodies were omitted from this page, so any secret that lived only in code isn't shown here \u2014 but check the prose (summaries, comments, the narrative) before sending.`) + `</p></div>` : "";
   const scanFootnote = options.secretLabels !== void 0 ? `<span class="scan-note">Secret-shape scan ran before export (depth ${DEFAULT_SCAN_DEPTH}, heuristic \u2014 not a guarantee).</span>` : "";
-  const stancesSection = untimedStances.length ? `<section><h2>Standing stances</h2><p>Recorded without a timestamp, so they can't be placed on the timeline \u2014 but the gate enforces them all the same.</p><ul class="stances">${untimedStances.map((r) => `<li><strong>${escText(r.description)}</strong>${r.reason ? ` \u2014 \u201C${escText(r.reason)}\u201D` : ""}${r.concept ? ` <code>${esc2(r.concept)}</code>` : ""}</li>`).join("")}</ul></section>` : "";
+  const stancesSection = untimedStances.length ? `<section><h2>Standing stances</h2><p>Recorded without a timestamp, so they can't be placed on the timeline \u2014 but the gate enforces them all the same.</p><ul class="stances">${untimedStances.map((r) => `<li><strong>${escText(r.description)}</strong>${r.reason ? ` \u2014 \u201C${escText(r.reason)}\u201D` : ""}${r.concept ? ` <code>${esc3(r.concept)}</code>` : ""}</li>`).join("")}</ul></section>` : "";
   const allowedOnce = state.artifacts.filter((a) => a.admission);
-  const allowedSection = allowedOnce.length ? `<section><h2>Allowed once</h2><p>Each of these was blocked by your stance, then let through once because you allowed that exact proposal. The stance stayed on for everything else.</p><ul class="stances">${allowedOnce.map((a) => `<li><strong>${escText(a.title)}</strong> <code>${esc2(a.id)}</code> \u2014 allowed once (${a.admission.grantedVia === "cli" ? "CLI" : "UI"}), ${esc2(a.status)}</li>`).join("")}</ul></section>` : "";
+  const allowedSection = allowedOnce.length ? `<section><h2>Allowed once</h2><p>Each of these was blocked by your stance, then let through once because you allowed that exact proposal. The stance stayed on for everything else.</p><ul class="stances">${allowedOnce.map((a) => `<li><strong>${escText(a.title)}</strong> <code>${esc3(a.id)}</code> \u2014 allowed once (${a.admission.grantedVia === "cli" ? "CLI" : "UI"}), ${esc3(a.status)}</li>`).join("")}</ul></section>` : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -35444,15 +36226,15 @@ function renderSessionPage(state, options) {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="light dark" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />
-<meta name="generator" content="deepPairing${version2 ? ` ${esc2(version2)}` : ""}" />
-<title>${esc2(title)} \u2014 deepPairing session</title>
+<meta name="generator" content="deepPairing${version2 ? ` ${esc3(version2)}` : ""}" />
+<title>${esc3(title)} \u2014 deepPairing session</title>
 <style>${STYLES}</style>
 </head>
 <body>
 <main class="page">
 <header class="masthead">
 <p class="eyebrow">deepPairing session</p>
-<h1>${esc2(title)}</h1>
+<h1>${esc3(title)}</h1>
 ${audienceLine}
 <div class="meta">${metaBits}</div>
 ${provenance}
@@ -35474,7 +36256,7 @@ ${stancesSection}
 ${allowedSection}
 
 <footer>
-<span>Generated by deepPairing${version2 ? ` v${esc2(version2)}` : ""} \u2014 ${esc2(fmtTimestamp(generatedAt))}</span>
+<span>Generated by deepPairing${version2 ? ` v${esc3(version2)}` : ""} \u2014 ${esc3(fmtTimestamp(generatedAt))}</span>
 <span><a href="${REPO_URL}" rel="noopener noreferrer">github.com/mitchjablonski/deepPairing</a></span>
 ${scanFootnote}
 </footer>
@@ -37746,7 +38528,7 @@ var NAMED_ENTITIES = {
   rarr: "\u2192",
   larr: "\u2190"
 };
-function decodeEntities(s) {
+function decodeEntities2(s) {
   return s.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,8});/gi, (m, body) => {
     if (body[0] === "#") {
       const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
@@ -37832,7 +38614,7 @@ function extractPageTextBlocks(html) {
     i = gt + 1;
   }
   const blocks = [];
-  for (const line of decodeEntities(text).split("\n")) {
+  for (const line of decodeEntities2(text).split("\n")) {
     const t = line.replace(/\s+/g, " ").trim();
     if (t) blocks.push(t);
     if (blocks.length >= PAGE_TEXT_MAX_BLOCKS) break;
@@ -38536,7 +39318,7 @@ ${endedLines.join("\n")}` : "";
 
 // src/mcp/page-anchor-relocate.ts
 var LATIN1_NAMES = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" ");
-var NAMED = {
+var NAMED2 = {
   amp: "&",
   lt: "<",
   gt: ">",
@@ -38593,7 +39375,7 @@ var NAMED = {
   star: "\u2606"
 };
 LATIN1_NAMES.forEach((n, i) => {
-  NAMED[n] = String.fromCharCode(160 + i);
+  NAMED2[n] = String.fromCharCode(160 + i);
 });
 function decodeHtmlEntities(s) {
   let unknownEntity = false;
@@ -38607,7 +39389,7 @@ function decodeHtmlEntities(s) {
         return "\uFFFD";
       }
     }
-    const hit = NAMED[body] ?? NAMED[body.toLowerCase()];
+    const hit = NAMED2[body] ?? NAMED2[body.toLowerCase()];
     if (hit !== void 0) return hit;
     if (m.endsWith(";")) unknownEntity = true;
     return m;
@@ -39326,12 +40108,12 @@ async function assembleCheckFeedback(ctx, args, reviewHasEnded, noteRefusal = ()
       const progressToken = ctx.progressToken;
       let heartbeatTimer = null;
       if (progressToken != null) {
-        let tick = 0;
+        let tick2 = 0;
         heartbeatTimer = setInterval(() => {
-          tick++;
+          tick2++;
           server.notification({
             method: "notifications/progress",
-            params: { progressToken, progress: tick, total: 3, message: "Waiting for human review..." }
+            params: { progressToken, progress: tick2, total: 3, message: "Waiting for human review..." }
           });
         }, 1e4);
       }
@@ -46131,6 +46913,11 @@ function upsertProject(projectRoot2, now = /* @__PURE__ */ new Date()) {
 // src/session-id.ts
 import crypto4 from "node:crypto";
 import path22 from "node:path";
+function normalizeSessionLabel(value) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  return Array.from(trimmed).slice(0, 80).join("").trimEnd() || void 0;
+}
 function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
   const projectName = path22.basename(projectRoot2);
   const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);
@@ -46192,8 +46979,10 @@ async function main() {
     );
   }
   const client = new DaemonClient(port, sessionId, projectRoot, daemonInfo.authToken);
+  const label = normalizeSessionLabel(process.env.DEEPPAIRING_SESSION_LABEL);
   await client.register({
     title: projectName,
+    ...label ? { label } : {},
     project: projectName,
     expectedProjectRoot: projectRoot,
     // #470 (§5) — a newer split-mode registration ends the older one.

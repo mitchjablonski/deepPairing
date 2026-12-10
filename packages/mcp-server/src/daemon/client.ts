@@ -57,6 +57,7 @@ export class DaemonClient implements IStore {
    */
   private lastRegisterMeta?: {
     title?: string;
+    label?: string;
     project?: string;
     expectedProjectRoot?: string;
     /** #470 (§5) — split-mode sessions evict an older registration. */
@@ -384,6 +385,7 @@ export class DaemonClient implements IStore {
    */
   async register(meta?: {
     title?: string;
+    label?: string;
     project?: string;
     expectedProjectRoot?: string;
     splitMode?: boolean;

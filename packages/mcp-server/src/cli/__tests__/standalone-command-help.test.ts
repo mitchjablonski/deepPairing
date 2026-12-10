@@ -28,6 +28,7 @@ describe("#819 standalone per-command --help", () => {
     const help = standaloneCommandHelp("present", ["--help"])!;
     expect(help).toContain("deeppairing present page");
     expect(help).toContain("deeppairing present options");
+    expect(help).toContain('"artifactUrl"');
     expect(help).toContain("[--request-id <uuid>]");
     expect(help).toContain('[--title "Title"]');
   });
@@ -83,6 +84,8 @@ describe("#819 guide quick start", () => {
     expect(quick).toContain("passing --request-id requires the returned --session-id <sessionId>");
     expect(quick).toContain("fresh companionUrl that serve prints");
     expect(quick).toContain("End review");
+    expect(quick).toContain("hand the user artifactUrl for a targeted ask");
+    expect(quick).toContain('"artifactUrl"');
     expect(quick).toContain("step 9");
     expect(quick).toContain("--help");
     const step3Lines = quick.slice(quick.indexOf("  3. ")).trim().split("\n");

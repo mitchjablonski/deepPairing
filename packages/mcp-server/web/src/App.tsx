@@ -11,6 +11,11 @@ import { attentionHolds } from "./lib/attentionCopy";
 import { selectDefaultSession } from "./lib/selectDefaultSession";
 import { vscodeWebviewDaemonHost } from "./lib/daemonOrigin";
 import { enterSessionReplay, openSessionReplay } from "./lib/session-replay";
+import {
+  captureSessionTransition,
+  isCurrentSessionTransition,
+  type SessionTransitionToken,
+} from "./lib/session-transition";
 import { useAgentRecentlyActive } from "./hooks/useAgentRecentlyActive";
 import { useSessionVisits } from "./hooks/useSessionVisits";
 import { useAgentWorking } from "./hooks/useAgentWorking";
@@ -53,6 +58,12 @@ import { useConnectionStore, selectHydratedForBinding, seedWebviewProjectHash } 
 import { usePreflightBlockStore } from "./stores/preflightBlocks";
 import { useCrossProjectStore } from "./stores/crossProject";
 import { useContextBankStore } from "./stores/contextBank";
+import { useToastStore } from "./stores/toast";
+import {
+  parseArtifactDeepLink,
+  resolveArtifactDeepLink,
+  resolveInitialSessionFilter,
+} from "./lib/artifactDeepLink";
 import { displayCounts, shouldLandOnBank } from "./lib/bank";
 import { scrollToAnchor } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
@@ -177,6 +188,19 @@ function LiveApp() {
   // grace still lets a DEAD daemon fall through to the real routing.
   const showHydrationSkeleton = !hydrated && (hydrationGrace || connected);
 
+  const initialDeepLink = useMemo(
+    () => parseArtifactDeepLink(typeof window === "undefined" ? "" : window.location.search),
+    [],
+  );
+  /** A `?session=` id this daemon hasn't registered, awaiting hydration (M2). */
+  const [pendingDeepLinkReplay, setPendingDeepLinkReplay] = useState<{
+    sessionId: string;
+    transition: SessionTransitionToken;
+  } | null>(null);
+  const [deepLinkBootstrapPending, setDeepLinkBootstrapPending] = useState(
+    () => initialDeepLink.sessionId !== null,
+  );
+
   // C2 review — auto-bind an unbound tab when there's EXACTLY ONE active
   // session: an unbound composer posts to the daemon's default store (map
   // insertion order — possibly a dead session) while claiming Sent ✓.
@@ -184,10 +208,17 @@ function LiveApp() {
   // their aggregate view.
   useEffect(() => {
     const [onlySession] = activeSessions;
-    if (connected && sessionId == null && activeSessions.length === 1 && onlySession) {
+    if (
+      !deepLinkBootstrapPending &&
+      !pendingDeepLinkReplay &&
+      connected &&
+      sessionId == null &&
+      activeSessions.length === 1 &&
+      onlySession
+    ) {
       switchSession(onlySession.sessionId);
     }
-  }, [connected, sessionId, activeSessions, switchSession]);
+  }, [deepLinkBootstrapPending, pendingDeepLinkReplay, connected, sessionId, activeSessions, switchSession]);
   const hasArtifacts = useArtifactStore((s) => s.artifacts.length > 0);
   // #642 item 8 (Sol P2 x2) — does the queue have a row to skip to? Mirrors
   // ArtifactPanel's own visibility rule: superseded rows never show, and
@@ -234,7 +265,12 @@ function LiveApp() {
     });
     const stopReplay = useReplayStore.subscribe((next, previous) => {
       if (next.active !== previous.active || next.exiting !== previous.exiting || next.cursor !== previous.cursor) {
-        useArtifactStore.setState((state) => ({ navigationEpoch: state.navigationEpoch + 1 }));
+        useArtifactStore.setState((state) => ({
+          navigationEpoch: state.navigationEpoch + 1,
+          ...(previous.active && !next.active && previous.sessionId && state.agentFilter === previous.sessionId
+            ? { agentFilter: "all" }
+            : {}),
+        }));
       }
     });
     return () => { stopBinding(); stopReplay(); stopPendingOpen(); };
@@ -315,16 +351,132 @@ function LiveApp() {
    * app, never a replacement route. Fires ONCE per page load — re-landing on a
    * refetch would yank the surface back over whatever the human opened.
    */
-  /** A `?session=` id this daemon hasn't registered, awaiting hydration (M2). */
-  const [pendingDeepLinkReplay, setPendingDeepLinkReplay] = useState<string | null>(null);
+  const [pendingArtifactDeepLink, setPendingArtifactDeepLink] = useState<string | null>(initialDeepLink.artifactId);
+  const [deepLinkReplayFailed, setDeepLinkReplayFailed] = useState(false);
+  const [deepLinkScrollTarget, setDeepLinkScrollTarget] = useState<{
+    artifactId: string;
+    navigationEpoch: number;
+  } | null>(null);
+  const replaySessionId = useReplayStore((s) => s.sessionId);
+
   useEffect(() => {
     if (!pendingDeepLinkReplay || !hydrated) return;
-    const target = pendingDeepLinkReplay;
+    const { sessionId: target, transition } = pendingDeepLinkReplay;
     setPendingDeepLinkReplay(null);
+    if (!isCurrentSessionTransition(transition) || useReplayStore.getState().active) {
+      setPendingArtifactDeepLink(null);
+      return;
+    }
     // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
     // the normal landing already in place simply stands.
-    enterSessionReplay(target).catch(() => {});
-  }, [pendingDeepLinkReplay, hydrated]);
+    if (pendingArtifactDeepLink === null) {
+      void enterSessionReplay(target);
+      return;
+    }
+    openSessionReplay(target)
+      .then((result) => {
+        if (result.status === "superseded" || result.status === "cancelled") {
+          setPendingArtifactDeepLink(null);
+        } else if (result.status === "failed") {
+          setDeepLinkReplayFailed(true);
+        }
+      })
+      .catch(() => {
+        setDeepLinkReplayFailed(true);
+      });
+  }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink]);
+
+  const initialSessionFilterAppliedRef = useRef(false);
+  useEffect(() => {
+    if (initialSessionFilterAppliedRef.current) return;
+    const outcome = resolveInitialSessionFilter({
+      requestedSessionId: initialDeepLink.sessionId,
+      hydrated,
+      currentSessionId: sessionId,
+      replayActive: replayOn,
+      replaySessionId,
+      artifacts: allArtifacts,
+      currentAgentFilter: agentFilter,
+    });
+    if (outcome.action === "wait") return;
+    initialSessionFilterAppliedRef.current = true;
+    if (outcome.action === "select") {
+      useArtifactStore.getState().chooseAgentFilter(outcome.sessionId);
+    }
+  }, [initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
+
+  useEffect(() => {
+    if (!pendingArtifactDeepLink) return;
+    const outcome = resolveArtifactDeepLink({
+      requestedSessionId: initialDeepLink.sessionId,
+      requestedArtifactId: pendingArtifactDeepLink,
+      hydrated,
+      currentSessionId: sessionId,
+      replayActive: replayOn,
+      replaySessionId,
+      replayFailed: deepLinkReplayFailed,
+      artifacts: allArtifacts,
+    });
+    if (outcome.action === "wait" || outcome.action === "none") return;
+    setPendingArtifactDeepLink(null);
+    if (outcome.action === "open") {
+      if (outcome.replayCursor) {
+        const replay = useReplayStore.getState();
+        if (!replay.cursor || replay.cursor < outcome.replayCursor) {
+          replay.setCursor(outcome.replayCursor);
+        }
+      }
+      useArtifactStore.getState().openArtifact(outcome.artifactId);
+      setDeepLinkScrollTarget({
+        artifactId: outcome.artifactId,
+        navigationEpoch: useArtifactStore.getState().navigationEpoch,
+      });
+      return;
+    }
+    useToastStore.getState().push({
+      kind: "info",
+      title: outcome.title,
+      body: outcome.body,
+    });
+  }, [
+    pendingArtifactDeepLink,
+    initialDeepLink.sessionId,
+    hydrated,
+    sessionId,
+    replayOn,
+    replaySessionId,
+    deepLinkReplayFailed,
+    allArtifacts,
+  ]);
+
+  useEffect(() => {
+    if (!deepLinkScrollTarget || typeof window === "undefined") return;
+    const { artifactId: targetArtifactId, navigationEpoch: targetEpoch } = deepLinkScrollTarget;
+    let innerRaf = 0;
+    const outerRaf = window.requestAnimationFrame(() => {
+      innerRaf = window.requestAnimationFrame(() => {
+        const current = useArtifactStore.getState();
+        if (current.selectedArtifactId !== targetArtifactId || current.navigationEpoch !== targetEpoch) {
+          setDeepLinkScrollTarget(null);
+          return;
+        }
+        const sidebarItem = Array.from(document.querySelectorAll<HTMLElement>("[data-artifact-item]"))
+          .find((el) => el.getAttribute("data-artifact-item") === targetArtifactId);
+        sidebarItem?.scrollIntoView?.({ block: "nearest" });
+        const pane = Array.from(document.querySelectorAll<HTMLElement>("[data-dp-pane]"))
+          .find((el) => el.getAttribute("data-artifact-id") === targetArtifactId && !el.hasAttribute("inert"));
+        if (pane) {
+          pane.scrollTop = 0;
+          pane.scrollIntoView?.({ block: "nearest" });
+        }
+        setDeepLinkScrollTarget(null);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outerRaf);
+      if (innerRaf) window.cancelAnimationFrame(innerRaf);
+    };
+  }, [deepLinkScrollTarget]);
 
   const bankLandingDecidedRef = useRef(false);
   useEffect(() => {
@@ -332,14 +484,14 @@ function LiveApp() {
     if (focusParams) return;
     if (bankLandingDecidedRef.current || !bank || !hydrated) return;
     bankLandingDecidedRef.current = true;
-    const deepLinkedSession =
-      typeof window === "undefined"
-        ? null
-        : new URLSearchParams(window.location.search).get("session");
-    if (shouldLandOnBank(bank, { deepLinkedSession, currentProjectRoot: projectRoot })) {
+    const deepLinkedSession = initialDeepLink.sessionId;
+    if (
+      initialDeepLink.artifactId === null &&
+      shouldLandOnBank(bank, { deepLinkedSession, currentProjectRoot: projectRoot })
+    ) {
       setBankOpen(true);
     }
-  }, [bank, hydrated, projectRoot, setBankOpen, focusParams]);
+  }, [bank, hydrated, projectRoot, setBankOpen, focusParams, initialDeepLink.sessionId, initialDeepLink.artifactId]);
   const [showHelp, setShowHelp] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -418,58 +570,57 @@ function LiveApp() {
   // the user directly on the demo session).
   useEffect(() => {
     const init = async () => {
-      // #760 — the VS Code webview has no injected project hash; learn it
-      // before the first gated read (no-op on daemon-served pages).
-      const seeding = seedWebviewProjectHash();
-      if (seeding) await seeding;
-      refreshSessions();
-      const requested = new URLSearchParams(window.location.search).get("session");
       try {
-        const res = await apiGet(`${apiBase()}/api/active-sessions`);
-        const data = await res.json();
-        const sessions = data.sessions ?? [];
-        if (requested && sessions.some((s: any) => s.sessionId === requested)) {
-          connect(requested);
-        } else {
-          /**
-           * `?session=` names a session this daemon has NOT registered.
-           *
-           * Pre-bank that meant "bad link", and the id was silently dropped in
-           * favour of the default session. The bank made it the COMMON case:
-           * its headline population is dead, on-disk sessions (one rolling
-           * session per project, long since unregistered), and the
-           * cross-project "switch to that project to act" affordance sends
-           * exactly this URL. Landing on the right project and the wrong thread
-           * is the whole failure the bank exists to prevent.
-           *
-           * So an unregistered id is handed to the SAME read-only replay route
-           * the in-project row click uses (enterSessionReplay) rather than
-           * dropped — deferred until after hydration, because the connected
-           * payload resets and refills the artifact store and would otherwise
-           * clobber the replay it raced.
-           */
-          if (requested) setPendingDeepLinkReplay(requested);
-          if (sessions.length > 0) {
-            // F6 (M1) — prefer a LIVE session: the daemon retains dead sessions
-            // in insertion order (oldest first), so after any Claude restart a
-            // plain sessions[0] bound the tab to a corpse — making the
-            // cross-session no-op path the DEFAULT state, with composer
-            // directives flowing into a store no agent reads.
-            //
-            // Per-session-split — with the per-Claude-session split a project
-            // can hold MANY live buckets at once (concurrent conversations).
-            // Bind to the MOST-RECENTLY-ACTIVE live one so the human lands on
-            // the conversation they're actually in, not the oldest by insertion
-            // order. Single-session projects are unchanged (one live candidate
-            // is trivially the most-recent). See selectDefaultSession + its test.
-            const chosen = selectDefaultSession(sessions);
-            connect((chosen ?? sessions[0]).sessionId);
+        // #760 — the VS Code webview has no injected project hash; learn it
+        // before the first gated read (no-op on daemon-served pages).
+        const seeding = seedWebviewProjectHash();
+        if (seeding) await seeding;
+        if (useReplayStore.getState().active) return;
+        refreshSessions();
+        const requested = initialDeepLink.sessionId;
+        try {
+          const res = await apiGet(`${apiBase()}/api/active-sessions`);
+          const data = await res.json();
+          if (useReplayStore.getState().active) return;
+          const sessions = data.sessions ?? [];
+          if (requested && sessions.some((s: any) => s.sessionId === requested)) {
+            connect(requested);
           } else {
-            connect(); // Fallback: global connection
+            if (sessions.length > 0) {
+              const chosen = selectDefaultSession(sessions);
+              connect((chosen ?? sessions[0]).sessionId);
+            } else {
+              connect(); // Fallback: global connection
+            }
+            /**
+             * `?session=` names a session this daemon has NOT registered.
+             *
+             * Pre-bank that meant "bad link", and the id was silently dropped in
+             * favour of the default session. The bank made it the COMMON case:
+             * its headline population is dead, on-disk sessions (one rolling
+             * session per project, long since unregistered), and the
+             * cross-project "switch to that project to act" affordance sends
+             * exactly this URL. Landing on the right project and the wrong thread
+             * is the whole failure the bank exists to prevent.
+             *
+             * So an unregistered id is handed to the SAME read-only replay route
+             * the in-project row click uses (enterSessionReplay) rather than
+             * dropped — deferred until after hydration, because the connected
+             * payload resets and refills the artifact store and would otherwise
+             * clobber the replay it raced.
+             */
+            if (requested) {
+              setPendingDeepLinkReplay({
+                sessionId: requested,
+                transition: captureSessionTransition(requested),
+              });
+            }
           }
+        } catch {
+          if (!useReplayStore.getState().active) connect();
         }
-      } catch {
-        connect();
+      } finally {
+        setDeepLinkBootstrapPending(false);
       }
     };
     init();

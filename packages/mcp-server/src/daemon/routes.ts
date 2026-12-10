@@ -24,6 +24,7 @@ import { REGISTRATION_HEADER, type StanceExceptionRegistry } from "./stance-exce
 import { ProposalPreconditionSchema, ProposalSnapshotSchema } from "@deeppairing/shared";
 import type { RetirementInput } from "../store/retirement.js";
 import { isStandaloneSessionForProject, isStandaloneSessionId } from "../standalone-session-id.js";
+import { normalizeSessionLabel } from "../session-id.js";
 import { presentStandaloneOptions, replayEndedStandaloneOptions } from "./standalone-options.js";
 import { presentStandalonePage, replayEndedStandalonePage } from "./standalone-page.js";
 import { replayEndedStandaloneRevision, reviseStandalonePage } from "./standalone-revise-page.js";
@@ -307,6 +308,7 @@ type StoreLookup = { ok: true; store: FileStore } | { ok: false; response: Respo
 
 export interface SessionMeta {
   title: string;
+  label?: string;
   project: string;
   registeredAt: string;
   /**
@@ -388,6 +390,7 @@ export function createActiveSessionRoutes(
       return [{
         sessionId: id,
         title: meta?.title ?? id,
+        ...(meta?.label ? { label: meta.label } : {}),
         project: meta?.project ?? "",
         artifactCount: store.getArtifacts().length,
         // D8 (M8) — honest liveness. The data map deliberately retains
@@ -638,14 +641,16 @@ export function createDaemonRoutes(
 
   // --- Session lifecycle ---
 
-  function installSession(sessionId: string, meta: { title?: string; project?: string }): FileStore {
+  function installSession(sessionId: string, meta: { title?: string; project?: string; label?: unknown }): FileStore {
     let store = sessions.get(sessionId);
     if (!store) {
       store = createSession(sessionId);
       sessions.set(sessionId, store);
     }
+    const label = normalizeSessionLabel(meta.label);
     sessionMeta.set(sessionId, {
       title: meta.title ?? sessionId,
+      ...(label ? { label } : {}),
       project: meta.project ?? "",
       registeredAt: new Date().toISOString(),
       lastActivity: new Date().toISOString(),
@@ -1021,7 +1026,7 @@ export function createDaemonRoutes(
     // while rejecting non-object bodies.
     const parsedReg = await readJsonObject(c, { allowEmpty: true });
     if (!parsedReg.ok) return parsedReg.res;
-    const body = parsedReg.body as { expectedProjectRoot?: string; title?: string; project?: string };
+    const body = parsedReg.body as { expectedProjectRoot?: string; title?: string; project?: string; label?: unknown };
     // Y3' — project binding handshake. When the wrapper provides
     // `expectedProjectRoot`, refuse if it doesn't match the daemon's own
     // root. Both response and the 403 echo `projectRoot` so the wrapper
@@ -2222,6 +2227,7 @@ export function createDaemonRoutes(
       return [{
         sessionId: id,
         title: meta?.title ?? id,
+        ...(meta?.label ? { label: meta.label } : {}),
         project: meta?.project ?? "",
         artifactCount: store.getArtifacts().length,
         registeredAt: meta?.registeredAt,

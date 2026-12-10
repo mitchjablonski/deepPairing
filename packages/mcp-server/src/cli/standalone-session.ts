@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { errorMessage, isClosedArtifactStatus, PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
 import { z } from "zod";
+import { buildArtifactUrl } from "../companion-url.js";
 import { DaemonClient } from "../daemon/client.js";
 import { daemonAuthHeaders, ensureDaemon, isDaemonRunning, probeDaemonIdentity } from "../daemon/lifecycle.js";
 import { STANDALONE_PAGE_MAX_BODY_BYTES } from "../http/guards.js";
@@ -38,7 +39,7 @@ const requestIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
 
 export type PresentPageReceipt = { sessionId: string; requestId: string } & (
   | {
-    artifactId: string; companionUrl: string; sourcePath?: string; replayed?: true;
+    artifactId: string; companionUrl: string; artifactUrl: string; sourcePath?: string; replayed?: true;
     status?: string; currentArtifactId?: string; currentVersion?: number; currentStatus?: string; note?: string;
     /** #714 gap 6 — non-blocking authoring lint from the present. */
     warnings?: PageLintWarning[]; isError?: never;
@@ -47,7 +48,7 @@ export type PresentPageReceipt = { sessionId: string; requestId: string } & (
 );
 
 type PresentOptionsReceipt = { sessionId: string; requestId: string } & (
-  | { artifactId: string; decisionId: string; companionUrl: string; replayed?: true; isError?: never }
+  | { artifactId: string; decisionId: string; companionUrl: string; artifactUrl: string; replayed?: true; isError?: never }
   | { isError: true; code: string; reason?: string; message: string }
 );
 
@@ -487,7 +488,14 @@ export async function standalonePresent(
   if (typeof artifactId !== "string" || typeof decisionId !== "string") {
     throw new Error(`The daemon did not confirm the options presentation. ${presentRetryHint(requestId, "options")}`);
   }
-  return { ...receipt, artifactId, decisionId, companionUrl, ...(replayed === true ? { replayed: true as const } : {}) };
+  return {
+    ...receipt,
+    artifactId,
+    decisionId,
+    companionUrl,
+    artifactUrl: buildArtifactUrl(companionUrl, artifactId),
+    ...(replayed === true ? { replayed: true as const } : {}),
+  };
 }
 
 /**
@@ -664,7 +672,7 @@ export function pageReceiptFromResult(
   }
   const moved = typeof currentArtifactId === "string" && typeof currentVersion === "number";
   return {
-    ...receipt, artifactId, companionUrl,
+    ...receipt, artifactId, companionUrl, artifactUrl: buildArtifactUrl(companionUrl, artifactId),
     ...(typeof sourcePath === "string" ? { sourcePath } : {}),
     ...(replayed === true ? { replayed: true as const } : {}),
     ...(Array.isArray(warnings) && warnings.length > 0 ? { warnings: warnings as PageLintWarning[] } : {}),
