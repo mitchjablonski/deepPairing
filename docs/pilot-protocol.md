@@ -58,6 +58,16 @@ prints unpinned commands too. If npm publishes a newer
 participant's standalone results as possibly affected by a version break.
 Report them separately, as the stopping rules require.
 
+Because the nested commands are unpinned, they can resolve a newer version
+even on enrollment day. On the standalone path, record the version actually
+resolved at first activation and again during use, for example at the end
+interview. Use the same unpinned form the agent runs:
+`npx -y -p @deeppairing/mcp-server deeppairing --version`. Also record the
+daemon version that `deeppairing doctor` (without `--fix`) reports. Record
+only the version numbers, not the full output, which can contain paths. If
+either does not match 0.1.84, record the mismatch. Then agree a version hold
+or a documented deviation before any further outreach or enrollment.
+
 For every participant, record the agent, the agent's own version, the install
 path, and the deepPairing version and source commit. Other install methods,
 such as `deeppairing init` or a hand-written MCP configuration, are outside
@@ -194,9 +204,13 @@ established or causal value. A qualifying event must name a concrete before
 and after: the decision, correction, or comprehension gap before using the
 tool, and the specific choice, changed/corrected understanding, or next step
 afterward. Generic usefulness, satisfaction, approval, or an unspecified
-claim of saved time does not qualify. Two scorers independently code each
-sanitized event as qualifies / does not qualify / insufficient detail using
-this rubric; report raw agreement and disagreements, with disagreements
+claim of saved time does not qualify. Two human scorers independently code
+each sanitized event as qualifies / does not qualify / insufficient detail
+using this rubric. The maintainer is scorer A. Scorer B is a second human who
+sees only the sanitized event text needed for coding, and only if the
+participant's consent covers that minimum access. No agent scores events. If
+no second human scorer is available, the decision-value coding is
+inconclusive, and so is the gate outcome. Otherwise, report raw agreement and disagreements, with disagreements
 resolved conservatively as not qualifying unless both scorers agree it
 qualifies. With observation off (the default), events are participant-reported
 perceptions. Report an event as observed only when the approved facilitator
@@ -245,7 +259,7 @@ Thresholds (frozen at approval; formulas use the fixed enrolled N):
 Apply this decision order after checking interpretability:
 
 1. **Inconclusive** if any participant withdraws data, coverage/interview
-   minimums are unmet, a material version/protocol break prevents comparison,
+   minimums are unmet, no second human scorer was available, a material version/protocol break prevents comparison,
    or evidence conflicts without a coherent interpretation. Do not proceed to
    another outcome or recompute N in these cases.
 2. **Go** if every numerical gate passes and there is no unresolved
@@ -303,9 +317,10 @@ session exports, repository URLs, or employer/customer names.
 Use sanitized task categories and participant codes in working notes. Store
 contact/consent records separately from observations in approved restricted
 storage, not the repository, GitHub, Agora, or agent prompts. Default access:
-the maintainer (Mitch) only, as facilitator and custodian. No agent receives
-real participant records unless Mitch and participants explicitly approve that
-specific data use. Consent must explain that ordinary use of their coding
+the maintainer (Mitch) only, as facilitator and custodian. The second human
+scorer sees only the sanitized event text needed for coding, under consent.
+No agent receives participant records in any form, and there is no exception.
+Agents may receive only non-identifying aggregates that Mitch has approved. Consent must explain that ordinary use of their coding
 agent still sends content to that agent's model provider; local deepPairing
 storage is not a promise that agent input never leaves the machine.
 
@@ -389,9 +404,17 @@ plugin path, also record whether `.deeppairing/`,
 the checkpoint row in `.claude/settings.local.json` existed before. On the
 standalone path, also record whether the instruction file, the deepPairing
 block, `.deeppairing/` and its hooks, the `.gitignore` line and
-`.claude/settings.local.json` existed before. Ask the participant to keep a
-local backup of any of these files that already exists; the pilot does not
-collect those copies. Before backing up, restoring, editing, or deleting any affected local store, confirm
+`.claude/settings.local.json` existed before.
+
+Before the pilot touches anything, the participant saves a local snapshot of
+each existing file the pilot may change: `.claude/settings.local.json`, the
+instruction file, `.gitignore` and any existing deepPairing hook scripts. The
+snapshot stays on the participant's machine and is never collected. At
+offboarding, use it only to restore a replaced row, block or script
+surgically, keeping any later changes the participant made. Never restore a
+whole file over newer edits.
+
+Before backing up, restoring, editing, or deleting any affected local store, confirm
 that it has no active writers. This includes a
 pre-existing or shared deepPairing daemon that may still hold pilot session
 state or pending writes. Stop only pilot-owned daemons/processes; do not
@@ -399,30 +422,37 @@ terminate pre-existing or unrelated processes. If a shared writer remains,
 ask whether the participant can safely and voluntarily stop it. If they
 cannot or decline, defer all local file operations for that store and record
 an exception and follow-up rather than changing a live store. Once quiescent,
-privately back up any pre-existing global ledger or registry records that
-could be affected. Uninstall the plugin only if
+the participant locally backs up any pre-existing global ledger or registry
+records that could be affected. Uninstall the plugin only if
 it was installed for this pilot. If it was installed before the pilot, do not
 require uninstalling that pre-existing workflow: restore its pre-pilot
 state/preferences or leave it installed at the participant's choice. Once
 each affected store is quiescent, remove only pilot-created records: delete
 pilot session files, remove only the pilot's daemon-log entries, and surgically
-remove pilot-created ledger/registry entries. On the plugin path, remove only
-what the pilot added: the checkpoint row in `.claude/settings.local.json`, the
-`checkpoint.mjs` script, the `.gitignore` line, and `.claude/` or
-`.deeppairing/` only if the pilot created them. On the standalone path, remove
-only what the pilot added: the deepPairing block, or the whole instruction
-file only if the pilot created it; the `.gitignore` line; pilot-added hook
-rows in `.claude/settings.local.json` and hook scripts; pilot-created
-`.deeppairing-backup-*` copies once checked; any token file left by a
-pilot-owned daemon; and the `.deeppairing/` directory only if the pilot
-created it. Include only pilot-created HTML
+remove pilot-created ledger/registry entries. Remove exactly the entries the
+pilot owns, and nothing else.
+
+- Plugin path: the checkpoint row in `.claude/settings.local.json`, the
+  `checkpoint.mjs` script, and the `.gitignore` line, each only if the pilot
+  added it.
+- Standalone path: the deepPairing block; pilot-added hook rows in
+  `.claude/settings.local.json` and pilot-written hook scripts; the
+  `.gitignore` line; pilot-created `.deeppairing-backup-*` copies once
+  checked; and any token file left by a pilot-owned daemon. Delete the
+  instruction file only if the pilot created it and it holds nothing but the
+  block.
+- If the pilot replaced an existing row or script, restore the original from
+  the snapshot as described above.
+- Remove a directory, such as `.claude/`, `.deeppairing/`, `.cursor/rules/`
+  or `.github/`, only if the pilot created it and it is empty once the
+  pilot's entries are gone.
+ Include only pilot-created HTML
 files under `.deeppairing/exports/` in that inventory and cleanup, after the same
 writer/quiescence checks; preserve pre-existing or unrelated exports and never
-delete the entire exports directory. If restoring a pre-pilot backup
-is safer, first confirm it will not discard unrelated later data. Never
-instruct participants to delete a whole pre-existing global file or
-directory. The custodian records completion and any records that could not be
-isolated; backups remain restricted and follow the approved deletion deadline.
+delete the entire exports directory. Never instruct participants to delete a
+whole pre-existing global file or directory. The custodian records completion
+and any records that could not be isolated. Local snapshots and backups stay
+on the participant's machine, and the pilot never collects them.
 
 Set the deletion deadline to 30 days after the last participant window closes
 and tell participants the exact date. Honor withdrawal requests before public

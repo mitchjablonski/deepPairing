@@ -57,10 +57,16 @@ placeholders, not observations or claims that the pilot has started.
   safely and voluntarily stopped, defer that store's cleanup and record the
   exception; inventory/remove only pilot-created records and HTML exports,
   preserving unrelated/pre-existing exports and the exports directory;
-  preserve pre-existing global
+  remove a directory only if the pilot created it and it is then empty;
+  restore replaced rows/scripts surgically from the local snapshot, never a
+  whole file over newer edits; preserve pre-existing global
   files; keep a pre-existing plugin install at participant's choice or restore
   its pre-pilot state/preferences:
 - No raw code/transcripts/recordings requested; storage/access explained:
+- Second human scorer sees only the sanitized event text needed for coding;
+  no agent receives participant records; consent to that minimum access:
+- Local pre-pilot snapshot of files the pilot may change, kept on the
+  participant's machine and never collected, explained:
 - Withdrawal method, aggregation cutoff and exact deletion date supplied:
 - Permission to retain/disclose anonymous cohort counts after withdrawal:
 - Aggregate-only publication plan and separate observation opt-in explained:
@@ -85,6 +91,10 @@ placeholders, not observations or claims that the pilot has started.
 - Standalone footprint after the pilot (added / removed / left at
   participant's choice / could not isolate):
 - Newer npm release during this window: yes / no / unknown:
+- Resolved version at first activation (`--version`; doctor daemon version):
+- Resolved version during use or at end interview (`--version`; doctor):
+- Version mismatch vs 0.1.84; agreed hold or documented deviation:
+- Local pre-pilot snapshot taken by participant (not collected): yes / no:
 - Capability differences observed for this agent (expected, not deviations):
 - Suitable task category; real / synthetic / personal:
 - Baseline workflow and recent comparable task (self-report, not control):
@@ -93,7 +103,10 @@ placeholders, not observations or claims that the pilot has started.
 - Assistance: none / type and count; support blocker and resolution:
 - Feedback delivery: answered / acknowledged / pending / unknown:
 - Concrete decision-value event (sanitized); observed / reported / inferred:
-- Before-state and specific after-state; scorer A / B independent rubric codes:
+- Before-state and specific after-state; scorer A (maintainer) / B (second
+  human) independent rubric codes:
+- Second human scorer available and consented: yes / no (no makes the coding
+  inconclusive):
 - Scorer agreement / disagreement and conservative resolution:
 - Review/reading minutes and measurement method; interruption count/method:
 - Participant estimate of avoided rework, explicitly counterfactual:
@@ -119,7 +132,8 @@ placeholders, not observations or claims that the pilot has started.
 - Activation count/N; unassisted count; within-20-minute count; missing times:
 - Voluntary repeat count/N and count/known-opportunity participants:
 - Decision-value count/N, split observed/reported; inferred claims separate:
-- Perceived-value event rubric; independent scorer agreement and disagreements:
+- Perceived-value event rubric; independent human scorer agreement and
+  disagreements; inconclusive if no second human scorer:
 - Low-burden (1-2) count/N; rating distribution and missing answers:
 - Review-time/interruptions summary, sources, missingness, comparability limits:
 - Baseline comparison limitations; no causal time-savings claim:
