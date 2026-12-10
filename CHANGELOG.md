@@ -1,5 +1,7 @@
 # Changelog
 
+> Release notes from v0.1.39 on live on [GitHub Releases](https://github.com/mitchjablonski/deepPairing/releases). This file is not regenerated and stops at v0.1.38.
+
 ## v0.1.38 — 2026-08-22
 
 The clean-surfaces release. This is a surface-cleanliness pass over everything deepPairing posts
