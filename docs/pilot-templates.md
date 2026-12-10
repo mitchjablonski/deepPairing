@@ -42,6 +42,9 @@ placeholders, not observations or claims that the pilot has started.
 - Employer-code restriction and not using share/post-pr (or the CLI's
   `export`/`post-pr-review`) on employer code unless normally permitted
   explained:
+- Plugin path: `.deeppairing/hooks/checkpoint.mjs`, its row in
+  `.claude/settings.local.json`, the `.gitignore` line and
+  `.deeppairing/hooks-state.json` explained:
 - Standalone path only: the instruction file and block `setup-agent` writes,
   its `.deeppairing-backup-*` copy, the daemon's `.deeppairing/` files, the
   `.gitignore` line, `~/.deeppairing/projects.json`, any token file, and the
@@ -70,6 +73,11 @@ placeholders, not observations or claims that the pilot has started.
   commit:
 - Agent; agent version; install path (Claude Code plugin / standalone `npx`):
 - Standalone `--agent` value and instruction file written:
+- Plugin footprint inventory before the pilot (existed / absent / n/a):
+  `.deeppairing/`; `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
+  `.claude/`; checkpoint row in `.claude/settings.local.json`:
+- Plugin footprint after the pilot (added / removed / left at participant's
+  choice / could not isolate):
 - Standalone footprint inventory before the pilot (existed / absent / n/a):
   instruction file; deepPairing block; `.deeppairing/`; `.deeppairing/hooks/`;
   `.gitignore` line; `.claude/` and `.claude/settings.local.json`;

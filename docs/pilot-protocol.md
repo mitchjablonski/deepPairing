@@ -331,6 +331,16 @@ consent described above. Never use employer/customer code without permission.
 The same rules apply to the CLI's `export` and `post-pr-review` commands on
 the standalone path.
 
+The plugin path also changes project files. When its daemon starts, v0.1.84
+creates `.deeppairing/` if absent and appends a `.deeppairing/` line to an
+existing `.gitignore`. It never creates a `.gitignore`. It writes the
+checkpoint hook script `.deeppairing/hooks/checkpoint.mjs`. It adds or
+replaces that hook's row under `PostToolUse` in `.claude/settings.local.json`,
+creating `.claude/` and the file if needed. It takes no backup of that
+settings file. The plugin supplies its other hooks itself, so this daemon
+writes no other hook script. When hooks run, they record their state in
+`.deeppairing/hooks-state.json`.
+
 The standalone path writes more local files. In v0.1.84 the code writes these:
 
 - `setup-agent` edits one instruction file. It goes at the Git top level of
@@ -374,6 +384,9 @@ The standalone path writes more local files. In v0.1.84 the code writes these:
 
 Before the pilot, inventory which of these paths already exist and record
 whether the plugin is already installed and its relevant preferences. On the
+plugin path, also record whether `.deeppairing/`,
+`.deeppairing/hooks/checkpoint.mjs`, the `.gitignore` line, `.claude/` and
+the checkpoint row in `.claude/settings.local.json` existed before. On the
 standalone path, also record whether the instruction file, the deepPairing
 block, `.deeppairing/` and its hooks, the `.gitignore` line and
 `.claude/settings.local.json` existed before. Ask the participant to keep a
@@ -393,7 +406,10 @@ require uninstalling that pre-existing workflow: restore its pre-pilot
 state/preferences or leave it installed at the participant's choice. Once
 each affected store is quiescent, remove only pilot-created records: delete
 pilot session files, remove only the pilot's daemon-log entries, and surgically
-remove pilot-created ledger/registry entries. On the standalone path, remove
+remove pilot-created ledger/registry entries. On the plugin path, remove only
+what the pilot added: the checkpoint row in `.claude/settings.local.json`, the
+`checkpoint.mjs` script, the `.gitignore` line, and `.claude/` or
+`.deeppairing/` only if the pilot created them. On the standalone path, remove
 only what the pilot added: the deepPairing block, or the whole instruction
 file only if the pilot created it; the `.gitignore` line; pilot-added hook
 rows in `.claude/settings.local.json` and hook scripts; pilot-created
