@@ -678,3 +678,78 @@ test("standalone one-shot present page --file stays live for browser commenting 
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test("companion honors ?artifact=<id> deep link from present page receipts and falls back with a toast for unknown or closed ids (#838)", async ({ page }) => {
+  test.setTimeout(60_000);
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "dp-artifact-deeplink-")));
+  const home = path.join(root, "home");
+  const project = path.join(root, "project");
+  await Promise.all([home, project].map((dir) => fs.mkdir(dir)));
+  const manifest = JSON.parse(await fs.readFile(path.join(packageRoot, "package.json"), "utf8")) as {
+    bin: { deeppairing: string };
+  };
+  const entry = path.resolve(packageRoot, manifest.bin.deeppairing);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, HOME: home, USERPROFILE: home, DEEPPAIRING_NO_OPEN: "1", CLAUDE_CONFIG_DIR: home,
+    DEEPPAIRING_PROJECT_ROOT: project,
+  };
+  delete env.NODE_OPTIONS;
+  delete env.CLAUDE_PROJECT_DIR;
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.DEEPPAIRING_PING;
+  delete env.DEEPPAIRING_PING_URL;
+  delete env.XDG_CONFIG_HOME;
+  delete env.XDG_DATA_HOME;
+  delete env.XDG_STATE_HOME;
+  delete env.XDG_CACHE_HOME;
+
+  try {
+    const file1 = path.join(root, "page-1.html");
+    const file2 = path.join(root, "page-2.html");
+    await fs.writeFile(file1, "<!doctype html><title>Page One</title><h1>Page One</h1><p>First review page.</p>", "utf8");
+    await fs.writeFile(file2, "<!doctype html><title>Page Two</title><h1>Page Two</h1><p>Targeted deep link page.</p>", "utf8");
+
+    const r1 = JSON.parse((await exec(process.execPath, [entry, "present", "page", "--file", file1], {
+      cwd: project, env, timeout: 25_000,
+    })).stdout) as { sessionId: string; artifactId: string; companionUrl: string; artifactUrl: string };
+    expect(r1.artifactUrl).toBe(`${r1.companionUrl}&artifact=${r1.artifactId}`);
+
+    const r2 = JSON.parse((await exec(process.execPath, [entry, "present", "page", "--session-id", r1.sessionId, "--file", file2], {
+      cwd: project, env, timeout: 25_000,
+    })).stdout) as { sessionId: string; artifactId: string; companionUrl: string; artifactUrl: string };
+    expect(r2.sessionId).toBe(r1.sessionId);
+    expect(r2.artifactUrl).toBe(`${r2.companionUrl}&artifact=${r2.artifactId}`);
+
+    const companionHydrated = () => page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/companion-presence/${r1.sessionId}/hydrated` &&
+      response.request().method() === "POST" && response.ok());
+
+    await Promise.all([companionHydrated(), page.goto(r2.artifactUrl)]);
+    const pane2 = page.locator(`[data-dp-pane][data-artifact-id="${r2.artifactId}"]:not([inert])`);
+    await expect(pane2).toBeVisible({ timeout: 15_000 });
+    await expect(pane2.getByTestId("page-artifact").frameLocator("iframe").getByRole("heading", { name: "Page Two" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(`[data-artifact-item="${r2.artifactId}"]`)).toHaveAttribute("aria-current", "true");
+
+    // Unknown artifact id falls back to the session view with an informational toast.
+    const unknownUrl = new URL(r2.companionUrl);
+    unknownUrl.searchParams.set("artifact", "art_does_not_exist");
+    await Promise.all([companionHydrated(), page.goto(unknownUrl.href)]);
+    await expect(page.getByText("Artifact not found in this session")).toBeVisible({ timeout: 15_000 });
+
+    // Approve page 2, then open its artifactUrl cleanly: closed artifacts fall back to session view with toast.
+    await Promise.all([companionHydrated(), page.goto(r2.artifactUrl)]);
+    await expect(pane2).toBeVisible({ timeout: 15_000 });
+    await pane2.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(pane2.getByText("Approved", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+    await page.evaluate(() => window.localStorage.clear());
+    await Promise.all([companionHydrated(), page.goto(r2.artifactUrl)]);
+    await expect(page.getByText("That artifact is closed")).toBeVisible({ timeout: 15_000 });
+    const pane1 = page.locator(`[data-dp-pane][data-artifact-id="${r1.artifactId}"]:not([inert])`);
+    await expect(pane1).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await page.close();
+    await stopProjectDaemon(project);
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

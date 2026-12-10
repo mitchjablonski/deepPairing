@@ -40810,6 +40810,34 @@ async function revisionNudge(store, type, title, excludeId) {
 \u21BB This looks like a revision of a live ${type} you already presented (${match2.id}${match2.title ? ` "${match2.title}"` : ""}). Next time, call \`revise_artifact\` mode='supersede' artifactId='${match2.id}' with the new content \u2014 it links the versions and gives your pair a clean before/after diff, instead of a separate ${type} that orphans the thread. (This one was still created.)`;
 }
 
+// src/companion-url.ts
+function buildCompanionUrl(port, sessionId) {
+  const url2 = new URL(`http://localhost:${port}/`);
+  if (sessionId) url2.searchParams.set("session", sessionId);
+  return url2.href;
+}
+function buildArtifactUrl(companionUrl, artifactId) {
+  const url2 = new URL(companionUrl);
+  url2.searchParams.set("artifact", artifactId);
+  return url2.href;
+}
+function withPresentUrls(result2, port, sessionId, artifactId) {
+  if (result2.isError || !Number.isFinite(port) || port <= 0 || !artifactId) {
+    return result2;
+  }
+  const companionUrl = buildCompanionUrl(port, sessionId);
+  const artifactUrl = buildArtifactUrl(companionUrl, artifactId);
+  return {
+    ...result2,
+    structuredContent: {
+      ...result2.structuredContent ?? {},
+      artifactId,
+      companionUrl,
+      artifactUrl
+    }
+  };
+}
+
 // src/mcp/spec-ids.ts
 var MAX_LISTED_PROBLEMS = 20;
 function show2(id) {
@@ -41850,7 +41878,15 @@ async function handlePresentOptions(ctx, args, standalone) {
   if (!validated.ok) return validated.error;
   const op = await beginStanceOperation(ctx, "present_options", args);
   if (op.refusal) return op.refusal;
-  if (op.replay) return withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, String(op.replay.artifactId), args));
+  if (op.replay) {
+    const replayId = String(op.replay.artifactId);
+    return withPresentUrls(
+      withSuffix(admittedResult(op.replay), await savedAdvisoryFor(ctx, replayId, args)),
+      ctx.store.getLivePort?.() ?? ctx.port,
+      ctx.store.getSessionId?.(),
+      replayId
+    );
+  }
   const { context, options: validatedOptions, stakes } = validated.data;
   const title = validated.data.title;
   const artifactTitle = title ?? context;
@@ -41891,19 +41927,28 @@ async function handlePresentOptions(ctx, args, standalone) {
     notifyResourcesListChanged(ctx.server);
     if (admitted && ctx.server) await maybeEmitTaskHandle(ctx.server, admitted, ctx.store);
     const briefLine = outcome.admitted.status === "admitted" && !outcome.rebound ? formatBriefNotes(brief2) : savedBriefAdvisory(admitted, args, arts);
-    return admittedResult(outcome.admitted, ` They can select at localhost:${ctx.store.getLivePort?.() ?? ctx.port}.${briefLine}`);
+    const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
+    const admittedId = String(outcome.admitted.artifactId);
+    return withPresentUrls(
+      admittedResult(outcome.admitted, ` They can select at localhost:${reviewPort2}.${briefLine}`),
+      reviewPort2,
+      ctx.store.getSessionId?.(),
+      admittedId
+    );
   }
   const dedup = await ctx.helpers.beginPresentIdempotency("present_options", hashPresentArgs(args));
   if (dedup.duplicate) {
     const dupArt = (await ctx.store.getArtifacts()).find((a) => a.id === dedup.duplicate.artifactId);
     const dupDecisionId = dupArt?.content?.decisionId;
-    return withSuffix(buildDedupResponse(
+    const advisory = await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args);
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = buildDedupResponse(
       dedup.duplicate,
-      ctx.store.getLivePort?.() ?? ctx.port,
+      dupPort,
       typeof dupDecisionId === "string" ? { decisionId: dupDecisionId } : void 0
-    ), await savedAdvisoryFor(ctx, dedup.duplicate.artifactId, args));
+    );
+    return withPresentUrls(withSuffix(response, advisory), dupPort, ctx.store.getSessionId?.(), dedup.duplicate.artifactId);
   }
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   const brief = await normalizeBrief(ctx, args);
   const id = standalone?.artifactId ?? `art_${nanoid3(10)}`;
   const decisionId = standalone?.decisionId ?? `dec_${nanoid3(10)}`;
@@ -41967,10 +42012,12 @@ async function handlePresentOptions(ctx, args, standalone) {
     options: proposedOptions,
     stakes
   });
-  return {
-    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${await ctx.helpers.getPassiveFeedback()}` }],
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
     structuredContent: { artifactId: id, decisionId }
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/daemon/standalone-receipts.ts
@@ -42960,8 +43007,15 @@ async function presentPage(ctx, args, opts = {}) {
   const pre = await preflightArtifact(ctx, "present_page", "page", title, content, opts.standalone ? { standalone: true } : {});
   if (!pre.ok) return pre.response;
   const dedup = await ctx.helpers.beginPresentIdempotency("present_page", hashPresentArgs({ ...args ?? {}, html }));
-  if (dedup.duplicate) return buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  if (dedup.duplicate) {
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId
+    );
+  }
   const id = opts.standalone?.artifactId ?? `art_${nanoid3(10)}`;
   let artifact;
   try {
@@ -43005,13 +43059,15 @@ async function presentPage(ctx, args, opts = {}) {
   const warnings = safeLintPage(html);
   const from = sourcePath ? ` from ${sourcePath}` : "";
   const watchNote = sourcePath ? ` While it is under review, saving ${sourcePath} records a new version automatically (after ~2s of quiet, at most one per 10s); check_feedback tells you when, and which page comments lost their spot.` : "";
-  return {
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
     content: [{
       type: "text",
-      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${await ctx.helpers.getPassiveFeedback()}`
+      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`
     }],
     ...warnings.length > 0 ? { structuredContent: { warnings } } : {}
-  };
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
 
 // src/daemon/standalone-page.ts

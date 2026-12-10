@@ -16,11 +16,11 @@ const USAGE: ReadonlyMap<string, string> = new Map(Object.entries({
   Shut down this project's shared daemon (safe to repeat; affects other reviews on the project).
   To finish just one review, have the human click End review in the companion.`,
   "present options": `deeppairing present options --session-id <sessionId> [--request-id <uuid>] --file options.json
-  Present 2-4 options for the human to choose from. Keep the decisionId it returns.
-  Omit --request-id to auto-generate one (echoed as requestId; retrying without it creates a new card).`,
+  Present 2-4 options for the human to choose from. Prints {"sessionId","requestId","artifactId","decisionId","companionUrl","artifactUrl"}.
+  Keep the decisionId it returns. Omit --request-id to auto-generate one (echoed as requestId; retrying without it creates a new card).`,
   "present page": `deeppairing present page [--session-id <sessionId>] [--request-id <uuid>] (--file page.html | --path page.html) [--title "Title"] [--summary S] [--concept C]
   Present an HTML page for review. --file sends it once; --path watches a project file.
-  Omit --session-id with --file to open a fresh session and print {"sessionId","requestId","artifactId","companionUrl"}.
+  Omit --session-id with --file to open a fresh session and print {"sessionId","requestId","artifactId","companionUrl","artifactUrl"}.
   Keep --session-id when using --path or passing an explicit --request-id (retrying safely).
   If --title is omitted, it is inferred from <title>, then <h1>, then the filename.`,
   "revise-page": `deeppairing revise-page --session-id <sessionId> --artifact-id <artifactId> --request-id <uuid> --file page.html --reason "What changed" [--ack-comment-id <commentId> ...]

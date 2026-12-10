@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentPlanInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle, maybeUpdateTaskStatus } from "../tasks-probe.js";
@@ -56,14 +57,16 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
   // N2 (#226) — short-window de-dup for an identical, still-draft present_plan.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_plan", hashPresentArgs(args));
   if (dedup.duplicate) {
-    const response = buildDedupResponse(dedup.duplicate, ctx.store.getLivePort?.() ?? ctx.port);
+    const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = withPresentUrls(
+      buildDedupResponse(dedup.duplicate, dupPort),
+      dupPort,
+      ctx.store.getSessionId?.(),
+      dedup.duplicate.artifactId,
+    );
     if (coexistenceNote) response.content.push({ type: "text", text: coexistenceNote });
     return response;
   }
-  // O3 (#231) — the LIVE bound port, matching buildDedupResponse. After a
-  // TIME_WAIT idle-respawn the daemon may be on a new port; ctx.port is the
-  // spawn-time value, so the human-facing review URL must use getLivePort.
-  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
 
   const id = `art_${nanoid(10)}`;
   // Skeleton plans, parity PR 2 — a plan with skelId steps carries its skeleton
@@ -115,11 +118,12 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
   ctx.broadcast({ type: "plan_review_request", artifactId: id, title });
 
   // Try elicitation for quick approval.
+  const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
   const elicitAction = await ctx.helpers.tryElicit(
     `Plan: "${args?.title}" (${args?.steps?.length ?? 0} steps)\n\n` +
     (coexistenceNote ? `${coexistenceNote.trim()}\n\n` : "") +
     `Accept to approve this plan.\n` +
-    `Decline to review steps in detail at http://localhost:${reviewPort}`,
+    `Decline to review steps in detail at http://localhost:${elicitPort}`,
   );
   const traceSummary = formatPreflightTraceSummary(pre.trace);
   // Steer re-posts toward revise_artifact: if a live plan with a similar title
@@ -131,12 +135,16 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
     await ctx.store.updateArtifactStatus(id, "approved", "elicit_accept");
     await maybeUpdateTaskStatus(ctx.server, id, ctx.store);
     await ctx.store.resolvePlanReview(id, "approved");
-    return {
-      content: [{ type: "text", text: `Plan "${args?.title}" approved (${id}). Proceed with implementation.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${await ctx.helpers.getPassiveFeedback()}` }],
-    };
+    const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+    const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+    return withPresentUrls({
+      content: [{ type: "text", text: `Plan "${args?.title}" approved (${id}). Proceed with implementation.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${passiveFeedback}` }],
+    }, reviewPort, ctx.store.getSessionId?.(), id);
   }
 
-  return {
-    content: [{ type: "text", text: `Plan "${args?.title}" presented for review (${id}). Human can approve/revise/reject at localhost:${reviewPort}. Call check_feedback for their verdict.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${await ctx.helpers.getPassiveFeedback()}` }],
-  };
+  const passiveFeedback = await ctx.helpers.getPassiveFeedback();
+  const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
+  return withPresentUrls({
+    content: [{ type: "text", text: `Plan "${args?.title}" presented for review (${id}). Human can approve/revise/reject at localhost:${reviewPort}. Call check_feedback for their verdict.${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, agentContent)}${skeletonNote}${passiveFeedback}` }],
+  }, reviewPort, ctx.store.getSessionId?.(), id);
 }
