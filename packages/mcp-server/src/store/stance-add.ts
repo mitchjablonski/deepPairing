@@ -22,11 +22,14 @@ import type { IStore, RejectedApproach, StanceAddedVia, StanceRequestedBy } from
  * all treat it like any other stance. The only addition is provenance
  * (`addedVia`, `requestedBy`), which nothing matches on.
  *
- * ADD-ONLY. An existing row with the same key is reported and never rewritten
- * (its reason is not replaced); there is no remove/retire/weaken path here.
- * Correction and removal stay where they were: "Retire this stance" in the
- * companion gate log (human, behind a confirm), or a hand edit of
- * preferences.json (an agent Edit/Write there always asks).
+ * ADD-ONLY FOR `record_stance` / `stance add`. An existing row with the same key
+ * is reported and never rewritten (its reason is not replaced). Listing and
+ * project-local retirement from the terminal CLI (`deeppairing stance list`
+ * and `deeppairing stance retire <id>`) also go through this module; retiring
+ * removes the row from `.deeppairing/preferences.json` and leaves the
+ * cross-project ledger unchanged. Cross-project advisories are managed with
+ * `deeppairing philosophy remove` or "Retire this stance" in the companion's
+ * gate log / Ledger drawer.
  *
  * HUMAN REQUEST ONLY, BY CONTRACT NOT BY PROOF. The MCP door accepts only
  * `requestedBy: "user"` and the human's verbatim `<what> -- <why>` text; it is
@@ -363,7 +366,7 @@ export function formatRetireStanceOutcome(
   const name = sanitize(row.concept ?? row.description);
   const reason = row.reason ? `"${sanitize(row.reason)}"` : "(no reason recorded)";
   const kindNote = row.origin === "page_rule_out"
-    ? " (project-local page rule-out; nothing mirrored to the cross-project ledger)"
+    ? " (project-local page rule-out)"
     : "";
   return {
     ok: true,
@@ -372,8 +375,8 @@ export function formatRetireStanceOutcome(
       `  ID:      ${outcome.id}`,
       `  Concept: "${name}"`,
       `  Reason:  ${reason}`,
-      `  Scope:   ${scope} only (.deeppairing/preferences.json)${kindNote}.`,
-      "Future proposals naming it are no longer blocked in this project.",
+      `  Scope:   ${scope} only (.deeppairing/preferences.json)${kindNote}. Cross-project ledger unchanged.`,
+      "Future proposals naming it are no longer blocked in this project. To remove an already-published cross-project advisory, run `deeppairing philosophy remove` or use the companion's Ledger drawer.",
     ].join("\n"),
   };
 }

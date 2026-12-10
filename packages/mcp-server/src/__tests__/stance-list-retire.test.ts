@@ -5,9 +5,11 @@
  * runners with recording StanceListIo / StanceRetireIo / StanceAddIo.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { FileStore } from "../store/file-store.js";
 import { getGlobalStore } from "../store/global-store.js";
 import { withGlobalStore, type GlobalStoreFixture } from "./global-store-fixture.js";
@@ -30,6 +32,7 @@ import { findRejectedApproachMatch } from "../mcp/preflight-validator.js";
 
 const CONCEPT = "global mutable state for config";
 const REASON = "keep configuration explicit and testable";
+const distCli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist/cli/init.js");
 
 const fixtures: GlobalStoreFixture[] = [];
 const plainDirs: string[] = [];
@@ -37,6 +40,12 @@ afterEach(() => {
   for (const f of fixtures.splice(0)) f.dispose();
   for (const d of plainDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
+
+function tmpDir(prefix: string): string {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  plainDirs.push(d);
+  return d;
+}
 
 function project(prefix = "dp-620-lr-"): { fx: GlobalStoreFixture; root: string; store: FileStore } {
   const fx = withGlobalStore(prefix);
@@ -76,7 +85,7 @@ function listIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceListIo
     env: {},
     write: (t) => { out.push(t); },
     writeErr: (t) => { err.push(t); },
-    openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(new FileStore(r, "cli_list")); },
+    openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(FileStore.openPreferencesStore(r)); },
     homeDir: path.join(os.tmpdir(), "dp-620-no-such-home"),
     ...over,
   };
@@ -93,7 +102,7 @@ function retireIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceReti
     stdinIsTTY: true,
     write: (t) => { out.push(t); },
     writeErr: (t) => { err.push(t); },
-    openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(new FileStore(r, "cli_retire")); },
+    openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(FileStore.openPreferencesStore(r)); },
     homeDir: path.join(os.tmpdir(), "dp-620-no-such-home"),
     ...over,
   };
@@ -210,8 +219,7 @@ describe("#620 `deeppairing stance list`", () => {
     expect(await runStanceListCommand(["--bogus"], badFlag)).toBe(1);
     expect(badFlag.state.opened).toBe(0);
 
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dp-620-list-home-"));
-    plainDirs.push(home);
+    const home = tmpDir("dp-620-list-home-");
     fs.mkdirSync(path.join(home, ".deeppairing", "sessions"), { recursive: true });
     const fresh = path.join(home, "proj");
     fs.mkdirSync(fresh, { recursive: true });
@@ -220,6 +228,63 @@ describe("#620 `deeppairing stance list`", () => {
     expect(refused.state.opened).toBe(0);
     expect(refused.err.join("")).toContain(`No deepPairing project at or above ${fresh}`);
     expect(fs.existsSync(path.join(fresh, ".deeppairing"))).toBe(false);
+  });
+
+  it("does not create any .deeppairing/sessions directory via openPreferencesStore or dist/cli/init.js", async () => {
+    const fx = withGlobalStore("dp-620-nosess-");
+    fixtures.push(fx);
+
+    const prefsOnlyRoot = tmpDir("dp-620-prefs-only-");
+    fs.mkdirSync(path.join(prefsOnlyRoot, ".deeppairing"), { recursive: true });
+    fs.writeFileSync(
+      path.join(prefsOnlyRoot, ".deeppairing", "preferences.json"),
+      JSON.stringify({
+        rejectedApproaches: [
+          { description: CONCEPT, concept: CONCEPT, reason: REASON, addedVia: "cli", requestedBy: "user" },
+        ],
+      }),
+    );
+    const id = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
+
+    expect(await runStanceListCommand([], listIo(prefsOnlyRoot, fx))).toBe(0);
+    expect(await runStanceListCommand(["--json"], listIo(prefsOnlyRoot, fx))).toBe(0);
+    expect(await runStanceRetireCommand(["st_deadbeef00"], retireIo(prefsOnlyRoot, fx))).toBe(1);
+    expect(await runStanceRetireCommand([id], retireIo(prefsOnlyRoot, fx))).toBe(0);
+    expect(fs.existsSync(path.join(prefsOnlyRoot, ".deeppairing", "sessions"))).toBe(false);
+    expect(prefsOf(prefsOnlyRoot).rejectedApproaches ?? []).toEqual([]);
+
+    const existingSessionsRoot = tmpDir("dp-620-one-sess-");
+    fs.mkdirSync(path.join(existingSessionsRoot, ".deeppairing", "sessions", "existing_s"), { recursive: true });
+    expect(await runStanceListCommand([], listIo(existingSessionsRoot, fx))).toBe(0);
+    expect(await runStanceRetireCommand(["st_deadbeef00"], retireIo(existingSessionsRoot, fx))).toBe(1);
+    expect(fs.readdirSync(path.join(existingSessionsRoot, ".deeppairing", "sessions"))).toEqual(["existing_s"]);
+
+    if (fs.existsSync(distCli)) {
+      const cliRoot = tmpDir("dp-620-cli-sub-");
+      const home = tmpDir("dp-620-cli-home-");
+      fs.mkdirSync(path.join(cliRoot, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(
+        path.join(cliRoot, ".deeppairing", "preferences.json"),
+        JSON.stringify({
+          rejectedApproaches: [
+            { description: CONCEPT, concept: CONCEPT, reason: REASON, addedVia: "cli", requestedBy: "user" },
+          ],
+        }),
+      );
+      const env = { ...process.env, HOME: home, USERPROFILE: home, DEEPPAIRING_PROJECT_ROOT: cliRoot };
+      delete env.CLAUDECODE;
+      delete env.CI;
+
+      const listRes = spawnSync(process.execPath, [distCli, "stance", "list", "--json"], { cwd: cliRoot, env, encoding: "utf-8" });
+      expect(listRes.status, listRes.stderr).toBe(0);
+      expect(JSON.parse(listRes.stdout)).toMatchObject({ count: 1, stances: [{ id, concept: CONCEPT }] });
+      expect(fs.existsSync(path.join(cliRoot, ".deeppairing", "sessions"))).toBe(false);
+
+      const retireRes = spawnSync(process.execPath, [distCli, "stance", "retire", "st_deadbeef00"], { cwd: cliRoot, env, encoding: "utf-8" });
+      expect(retireRes.status).toBe(1);
+      expect(retireRes.stderr).toContain("Nothing was retired.");
+      expect(fs.existsSync(path.join(cliRoot, ".deeppairing", "sessions"))).toBe(false);
+    }
   });
 });
 
@@ -259,32 +324,102 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     expect(findRejectedApproachMatch(["redis for caching"], checkStore.getSessionMemory().rejectedApproaches)).not.toBeNull();
   });
 
-  it("mirrors a counter-approval when retiring a published stance, and skips the ledger for page_rule_out rows", async () => {
-    const { fx, root, store } = project();
-    store.setGlobalLedgerPublish(true);
-    const added = await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
-    expect(added.status).toBe("recorded");
-    store.recordRejectedApproach({
-      description: "page-local snippet",
-      reason: "keep local",
-      origin: "page_rule_out",
-      sourceArtifactId: "art_rule",
+  it("stays strictly project-local without writing global counter-approvals for any stance source", async () => {
+    const { fx, root } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    getGlobalStore().recordInstance(CONCEPT, {
+      project: "other-project",
+      sessionId: "s_other",
+      verdict: "rejected",
+      reason: "other project stance",
+      at: new Date().toISOString(),
     });
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        globalLedgerPublish: true,
+        rejectedApproaches: [
+          { description: CONCEPT, concept: CONCEPT, reason: REASON, addedVia: "cli", requestedBy: "user" },
+          { description: "mcp local rule", concept: "mcp local rule", reason: REASON, addedVia: "mcp", requestedBy: "user" },
+          { description: "non-tty cli rule", concept: "non-tty cli rule", reason: REASON, addedVia: "cli", requestedBy: "unknown" },
+          { description: "page-local snippet", reason: "keep local", origin: "page_rule_out", sourceArtifactId: "art_rule" },
+        ],
+      }),
+    );
 
-    const rows = await listProjectStances(store);
-    const ord = rows.find((r) => r.concept === CONCEPT)!;
-    const pageRule = rows.find((r) => r.scope === "page_rule_out")!;
+    const listed = listIo(root, fx);
+    expect(await runStanceListCommand(["--json"], listed)).toBe(0);
+    const { stances } = JSON.parse(listed.out.join("")) as { stances: Array<{ id: string; scope: string }> };
+    expect(stances).toHaveLength(4);
 
-    const rOrd = retireIo(root, fx);
-    expect(await runStanceRetireCommand([ord.id], rOrd)).toBe(0);
-    const entries = getGlobalStore().query({ limit: 50 }).filter((e) => e.concept.toLowerCase() === CONCEPT);
-    expect(entries.some((e) => e.verdict === "approved")).toBe(true);
+    for (const s of stances) {
+      const r = retireIo(root, fx);
+      expect(await runStanceRetireCommand([s.id], r)).toBe(0);
+      const out = r.out.join("");
+      expect(out).toContain("Cross-project ledger unchanged.");
+      expect(out).toContain("deeppairing philosophy remove");
+      if (s.scope === "page_rule_out") expect(out).toContain("(project-local page rule-out)");
+    }
 
-    const rPage = retireIo(root, fx);
-    expect(await runStanceRetireCommand([pageRule.id], rPage)).toBe(0);
-    expect(rPage.out.join("")).toContain("nothing mirrored to the cross-project ledger");
-    const pageEntries = getGlobalStore().query({ limit: 50 }).filter((e) => e.concept.toLowerCase() === "page-local snippet");
-    expect(pageEntries).toHaveLength(0);
+    expect(prefsOf(root).rejectedApproaches ?? []).toEqual([]);
+    const allGlobal = getGlobalStore().query({ limit: 50 });
+    expect(allGlobal.some((e) => e.verdict === "approved")).toBe(false);
+    expect(allGlobal.some((e) => e.concept.toLowerCase() === CONCEPT && e.verdict === "rejected")).toBe(true);
+  });
+
+  it("drops only pending rejection mirrors uniquely owned by the retired publishable row, preserving siblings", async () => {
+    const { fx, root } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        globalLedgerPublish: true,
+        rejectedApproaches: [
+          { description: "redis cache singleton", concept: "redis cache", reason: REASON, addedVia: "cli", requestedBy: "user" },
+          { description: "redis cache cluster", concept: "redis cache", reason: REASON, addedVia: "cli", requestedBy: "user" },
+          { description: "redis cache singleton", reason: "page note", origin: "page_rule_out", sourceArtifactId: "art_p" },
+          { description: "redis cache mcp note", concept: "redis cache", reason: "mcp note", addedVia: "mcp", requestedBy: "user" },
+        ],
+      }),
+    );
+    const singletonQueue = {
+      kind: "rejected",
+      concept: "redis cache",
+      description: "redis cache singleton",
+      instance: { project: path.basename(root), sessionId: "s1", verdict: "rejected", at: new Date().toISOString() },
+    };
+    const clusterQueue = {
+      kind: "rejected",
+      concept: "redis cache",
+      description: "redis cache cluster",
+      instance: { project: path.basename(root), sessionId: "s2", verdict: "rejected", at: new Date().toISOString() },
+    };
+    const conceptOnlyQueue = {
+      kind: "rejected",
+      concept: "redis cache",
+      instance: { project: path.basename(root), sessionId: "s3", verdict: "rejected", at: new Date().toISOString() },
+    };
+    fs.writeFileSync(pendingPath, JSON.stringify([singletonQueue, clusterQueue, conceptOnlyQueue]));
+
+    const pageId = stanceIdOf({ description: "redis cache singleton", origin: "page_rule_out" });
+    const mcpId = stanceIdOf({ description: "redis cache mcp note", concept: "redis cache" });
+    const singletonId = stanceIdOf({ description: "redis cache singleton", concept: "redis cache" });
+    const clusterId = stanceIdOf({ description: "redis cache cluster", concept: "redis cache" });
+
+    // 1. Retiring page_rule_out and unpublishable mcp rows leaves all queued entries intact.
+    expect(await runStanceRetireCommand([pageId], retireIo(root, fx))).toBe(0);
+    expect(await runStanceRetireCommand([mcpId], retireIo(root, fx))).toBe(0);
+    expect(JSON.parse(fs.readFileSync(pendingPath, "utf-8"))).toHaveLength(3);
+
+    // 2. Retiring publishable singleton while cluster sibling survives drops ONLY singletonQueue.
+    expect(await runStanceRetireCommand([singletonId], retireIo(root, fx))).toBe(0);
+    const afterFirst = JSON.parse(fs.readFileSync(pendingPath, "utf-8")) as Array<{ instance: { sessionId: string } }>;
+    expect(afterFirst.map((e) => e.instance.sessionId)).toEqual(["s2", "s3"]);
+
+    // 3. Retiring the last publishable sibling drops clusterQueue & conceptOnlyQueue and removes the file.
+    expect(await runStanceRetireCommand([clusterId], retireIo(root, fx))).toBe(0);
+    expect(fs.existsSync(pendingPath)).toBe(false);
   });
 
   it("exits 1 without mutating when ID is missing or unknown", async () => {

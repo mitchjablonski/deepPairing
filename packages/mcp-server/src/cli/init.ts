@@ -751,6 +751,12 @@ async function openSeedStore(projectRoot: string): Promise<import("../store/file
   return new FileStore(projectRoot, `session_${safeProjectName}_${projectHash}`);
 }
 
+/** Open only project preferences for CLI `stance list` / `stance retire`, without creating a session directory. */
+async function openPreferencesStore(projectRoot: string): Promise<import("../store/file-store.js").ProjectPreferencesStoreView> {
+  const { FileStore } = await import("../store/file-store.js");
+  return FileStore.openPreferencesStore(projectRoot);
+}
+
 /**
  * P5 — `deeppairing philosophy {export|import|publish}`. The Philosophy
  * Ledger at `~/.deeppairing/philosophy/v1.json` compounds across every
@@ -1698,19 +1704,18 @@ ${helpInvocations}
   // record_stance MCP tool behind /deeppairing:reject.
   const sub = args[1];
   import("./stance-add.js").then(async ({ runStanceAddCommand, runStanceListCommand, runStanceRetireCommand }) => {
-    const io = {
+    const baseIo = {
       projectRoot: cwd,
       env: process.env,
       stdinIsTTY: !!process.stdin.isTTY,
       write: (t: string) => { process.stdout.write(t); },
       writeErr: (t: string) => { process.stderr.write(t); },
-      openStore: (root: string) => openSeedStore(root),
     };
     process.exitCode = await (sub === "add"
-      ? runStanceAddCommand(args.slice(2), io)
+      ? runStanceAddCommand(args.slice(2), { ...baseIo, openStore: openSeedStore })
       : sub === "list"
-        ? runStanceListCommand(args.slice(2), io)
-        : runStanceRetireCommand(args.slice(2), io));
+        ? runStanceListCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore })
+        : runStanceRetireCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore }));
   }).catch((err) => {
     console.error(`  ${red("✗")} stance ${sub} failed: ${errorMessage(err)}`);
     process.exitCode = 1;
