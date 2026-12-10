@@ -351,6 +351,8 @@ function LiveApp() {
   const replaySessionId = useReplayStore((s) => s.sessionId);
 
   const automaticReplayStarted = useRef(false);
+  const stopWatchingAutomaticReplay = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopWatchingAutomaticReplay.current?.(), []);
   useEffect(() => {
     if (!pendingDeepLinkReplay || !hydrated || automaticReplayStarted.current) return;
     const { sessionId: target, transition } = pendingDeepLinkReplay;
@@ -361,12 +363,32 @@ function LiveApp() {
     }
 
     automaticReplayStarted.current = true;
-    // Start ownership after the fallback snapshot is installed. Keep the replay
-    // pending so implicit single-session binding can't interrupt its request.
+    // Capture ownership once the fallback snapshot is installed. Defer implicit
+    // binding only until replay commits or the reader navigates in that frame.
     const { navigationEpoch } = useArtifactStore.getState();
     const ownsNavigation = () => useArtifactStore.getState().navigationEpoch === navigationEpoch;
-    void openSessionReplay(target, undefined, { ownsNavigation }).then((result) => {
+    const stopWatching = () => {
+      stopWatchingAutomaticReplay.current = null;
+      unwatchReplay();
+      unwatchNavigation();
+    };
+    const releasePending = () => {
+      stopWatching();
       setPendingDeepLinkReplay(null);
+    };
+    const unwatchReplay = useReplayStore.subscribe(({ active }) => {
+      // Replay is already committed; annotations may still be loading.
+      if (active) releasePending();
+    });
+    const unwatchNavigation = useArtifactStore.subscribe(() => {
+      if (ownsNavigation()) return;
+      releasePending();
+      setPendingArtifactDeepLink(null);
+    });
+
+    stopWatchingAutomaticReplay.current = stopWatching;
+    void openSessionReplay(target, undefined, { ownsNavigation }).then((result) => {
+      releasePending();
       if (result.status === "superseded" || result.status === "cancelled") {
         setPendingArtifactDeepLink(null);
       } else if (result.status === "failed" && pendingArtifactDeepLink !== null) {

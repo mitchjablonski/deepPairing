@@ -210,11 +210,16 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     let finishHistory!: (response: Response) => void;
     const pendingHistory = new Promise<Response>((resolve) => { finishHistory = resolve; });
     const historyRequest = vi.fn(() => pendingHistory);
-    stubDaemon(oneProject, [], (url) =>
-      url.endsWith("/api/sessions/s_dead") ? historyRequest() : undefined,
-    );
+    let finishAnnotations!: (response: Response) => void;
+    const pendingAnnotations = new Promise<Response>((resolve) => { finishAnnotations = resolve; });
+    const annotationsRequest = vi.fn(() => pendingAnnotations);
+    stubDaemon(oneProject, [], (url) => {
+      if (url.endsWith("/api/sessions/s_dead")) return historyRequest();
+      if (url.endsWith("/api/sessions/s_dead/annotations")) return annotationsRequest();
+      return undefined;
+    });
     useConnectionStore.setState({ hydrated: false } as never);
-    const implicitBind = vi.spyOn(useConnectionStore.getState(), "switchSession");
+    const implicitBind = vi.spyOn(useConnectionStore.getState(), "switchSession").mockImplementation(() => {});
     await act(async () => { render(<App />); });
     expect(historyRequest).not.toHaveBeenCalled();
 
@@ -228,11 +233,21 @@ describe("?session= pointing at a session this daemon has not registered", () =>
 
     await act(async () => {
       finishHistory(Response.json({ sessionId: "s_dead", artifacts: [makeArtifact("art_dead", "s_dead")] }));
-      await expect(vi.mocked(openSessionReplay).mock.results[0]!.value).resolves.toEqual({ status: "opened" });
     });
+    await waitFor(() => expect(annotationsRequest).toHaveBeenCalledTimes(1));
     expect(implicitBind).not.toHaveBeenCalled();
     expect(useReplayStore.getState()).toMatchObject({ active: true, sessionId: "s_dead" });
     expect(useArtifactStore.getState().artifacts.map((a) => a.id)).toEqual(["art_dead"]);
+
+    await act(async () => { useReplayStore.getState().exitReplay(); });
+    await waitFor(() => expect(implicitBind).toHaveBeenCalledWith("s_live"));
+    expect(useReplayStore.getState().active).toBe(false);
+
+    await act(async () => {
+      finishAnnotations(Response.json({ annotations: [] }));
+      await expect(vi.mocked(openSessionReplay).mock.results[0]!.value).resolves.toEqual({ status: "superseded" });
+    });
+    expect(useReplayStore.getState().active).toBe(false);
   });
 
   it("leaves a LIVE deep-linked session on the normal binding path (no replay)", async () => {
