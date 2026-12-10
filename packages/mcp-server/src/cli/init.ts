@@ -29,9 +29,10 @@ import {
 import readline from "node:readline";
 import { spawn } from "node:child_process";
 import { preferredPortFor, BASE_PORT, PORT_SPAN, resolveProjectRoot } from "../project-root.js";
-import { cliInvocation, mcpServerConfigFor, isInstalledPackage } from "../cli-invocation.js";
+import { cliInvocation, mcpServerConfigFor, migrateLegacyMcpServerConfig, isInstalledPackage } from "../cli-invocation.js";
 import { standaloneCommandHelp, wantsHelp } from "./standalone-command-help.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
+import { classifyMcpLauncher, writeMcpConfigAtomic } from "./mcp-launcher-config.js";
 import { withSessionFlushLock } from "../store/session-records.js";
 import { errorMessage } from "@deeppairing/shared";
 
@@ -372,7 +373,24 @@ async function main(opts: { offerDemo?: boolean; yes?: boolean; dryRun?: boolean
       console.log(`  ${dim("⚠")} Existing .mcp.json has invalid JSON — backing up and creating new one`);
       if (!dryRun) fs.copyFileSync(mcpPath, mcpPath + ".backup");
     }
-    if (existing?.mcpServers?.deeppairing) {
+    const existingLauncher = existing?.mcpServers?.deeppairing;
+    const migrated = migrateLegacyMcpServerConfig(existingLauncher);
+    if (migrated) {
+      existing.mcpServers.deeppairing = migrated;
+      const content = JSON.stringify(existing, null, 2) + "\n";
+      if (dryRun) {
+        writeFile(mcpPath, content, ".mcp.json (launcher migration)");
+      } else {
+        try {
+          writeMcpConfigAtomic(mcpPath, content);
+          console.log(`  ${green("✓")} Updated the deepPairing MCP launcher in .mcp.json`);
+        } catch {
+          console.log(`  ${yellow("!")} Could not update the deepPairing MCP launcher in ${mcpPath}. Check its permissions and retry with ${cliInvocation("doctor --fix")}.`);
+        }
+      }
+    } else if (classifyMcpLauncher(existingLauncher) === "legacy") {
+      console.log(`  ${yellow("!")} Deprecated deepPairing MCP launcher in ${mcpPath}. Update it manually using the replacement shown by ${cliInvocation("doctor")}.`);
+    } else if (existingLauncher) {
       console.log(`  ${dim("✓")} .mcp.json already has deeppairing configured`);
     } else {
       existing.mcpServers = existing.mcpServers ?? {};

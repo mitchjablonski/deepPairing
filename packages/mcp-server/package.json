@@ -1,13 +1,13 @@
 {
   "name": "@deeppairing/mcp-server",
-  "version": "0.1.83",
+  "version": "0.1.84",
   "description": "Human-AI collaborative development framework — MCP server for Claude Code with companion web UI",
   "type": "module",
   "license": "MIT",
   "main": "./dist/standalone.js",
   "bin": {
-    "mcp-server": "./dist/standalone.js",
     "deeppairing-server": "./dist/standalone.js",
+    "mcp-server": "./dist/standalone.js",
     "deeppairing-daemon": "./dist/daemon/index.js",
     "deeppairing": "./dist/cli/init.js"
   },

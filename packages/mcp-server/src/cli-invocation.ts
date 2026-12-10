@@ -51,10 +51,8 @@ function resolveCompiledCliPath(): string | null {
  * Render the correct way to invoke the deepPairing CLI for the current layout.
  *
  *  - INSTALLED package → `npx -y -p @deeppairing/mcp-server deeppairing <sub>`.
- *    The `-p` is load-bearing: the package ships several bins and the one that
- *    matches the package name (`mcp-server` → the stdio server) would otherwise
- *    win, launching the MCP server instead of the `deeppairing` CLI. `-p` names
- *    the package and lets `deeppairing` select the CLI bin.
+ *    The `-p` names the package, and `deeppairing` explicitly selects its CLI
+ *    from the several bins the package ships.
  *  - SOURCE checkout → `node "<abs>/dist/cli/init.js" <sub>` (resolved absolute
  *    path, works from any cwd), falling back to the repo-relative canonical
  *    path when the compiled CLI can't be located (TS-source dev via tsx).
@@ -98,10 +96,9 @@ export function formatCliInvocation(args: {
  * The `.mcp.json` server config `init` writes — pure over the module directory
  * so both layouts are unit-testable.
  *
- *  - INSTALLED → `{ command: "npx", args: ["-y", "@deeppairing/mcp-server"] }`.
- *    `npx @deeppairing/mcp-server` resolves the package-name bin (`mcp-server`),
- *    which IS the stdio server — exactly what Claude Code should spawn. `-y`
- *    skips the install confirmation so a fresh machine doesn't hang.
+ *  - INSTALLED → `npx -y -p @deeppairing/mcp-server deeppairing-server`.
+ *    Select the stdio launcher explicitly. The package ships distinct CLI,
+ *    daemon and server bins. `-y` skips the install confirmation.
  *  - SOURCE → `node <abs>/dist/standalone.js` so a dev checkout runs its own
  *    build, not a cache-GC-able npx download.
  *
@@ -109,8 +106,22 @@ export function formatCliInvocation(args: {
  */
 export function mcpServerConfigFor(moduleDir: string): { command: string; args: string[] } {
   if (isInstalledPackage(moduleDir)) {
-    return { command: "npx", args: ["-y", PACKAGE_NAME] };
+    return installedMcpServerConfig();
   }
   const absolutePath = path.resolve(moduleDir, "..", "standalone.js");
   return { command: "node", args: [absolutePath] };
+}
+
+export function installedMcpServerConfig(): { command: string; args: string[] } {
+  return { command: "npx", args: ["-y", "-p", PACKAGE_NAME, "deeppairing-server"] };
+}
+
+/** Upgrade the exact unpinned launcher emitted by older versions of init. */
+export function migrateLegacyMcpServerConfig(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entry = value as Record<string, unknown>;
+  const { command, args } = entry;
+  if (command !== "npx" || !Array.isArray(args) || args.length !== 2 ||
+      args[0] !== "-y" || args[1] !== PACKAGE_NAME) return null;
+  return { ...entry, ...installedMcpServerConfig() };
 }

@@ -6,7 +6,8 @@ import { SERVER_VERSION } from "../version.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
 import { getGlobalStore } from "../store/global-store.js";
 import { buildLedgerHealthReport, shQuote } from "../store/ledger-health.js";
-import { cliInvocation } from "../cli-invocation.js";
+import { cliInvocation, installedMcpServerConfig } from "../cli-invocation.js";
+import { inspectMcpLauncher, repairMcpLauncher } from "./mcp-launcher-config.js";
 import { errorMessage } from "@deeppairing/shared";
 import { checkClock } from "./clock-check.js";
 import { detectWorktreeMissingHooks, worktreeMissingHooksMessage } from "../worktree-hooks.js";
@@ -406,6 +407,21 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
     }
   } else {
     console.log(`  ${dim("·")} No .gitignore in this directory (skipping that check)`);
+  }
+
+  const mcpPath = path.join(opts.workspaceDir ?? cwd, ".mcp.json");
+  const launcher = inspectMcpLauncher(mcpPath);
+  if (launcher) {
+    const replacement = installedMcpServerConfig();
+    const command = [replacement.command, ...replacement.args].join(" ");
+    console.log(`  ${yellow("!")} The deepPairing launcher in ${mcpPath} uses the deprecated npm entry. Use ${command} before the next release removes it.`);
+    console.log(`    In the MCP config, use ${JSON.stringify(replacement)} for command and args.`);
+    if (launcher === "exact") {
+      fixes.push({
+        label: "Migrate the legacy deepPairing launcher in .mcp.json",
+        apply: () => repairMcpLauncher(mcpPath),
+      });
+    }
   }
 
   // 6a. Hook reconciliation (#196). The three deepPairing hooks normally live
