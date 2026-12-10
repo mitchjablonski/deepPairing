@@ -112,7 +112,7 @@ export function mcpServerConfigFor(moduleDir: string): { command: string; args: 
   return { command: "node", args: [absolutePath] };
 }
 
-function installedMcpServerConfig(): { command: string; args: string[] } {
+export function installedMcpServerConfig(): { command: string; args: string[] } {
   return { command: "npx", args: ["-y", "-p", PACKAGE_NAME, "deeppairing-server"] };
 }
 

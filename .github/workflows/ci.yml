@@ -43,8 +43,8 @@ jobs:
       # runnable entrypoint. `npm pack --dry-run` runs AFTER build (dist/ exists) and
       # does NOT trigger prepublishOnly, so it reflects exactly what `npm publish`
       # would ship. Assert the tarball carries the server entry + built web UI, and
-      # that the bin map ships the explicit launcher without reserving a generic
-      # "mcp-server" executable. Dependency-free.
+      # that the bin map ships the preferred launcher and keeps the deprecated
+      # launcher working for the transition release. Dependency-free.
       - name: Publish-shape gate (npm pack shape is pinned)
         working-directory: packages/mcp-server
         run: |
@@ -61,11 +61,11 @@ jobs:
             if (pkg.bin?.["deeppairing-server"] !== "./dist/standalone.js") {
               errs.push("package.json bin must map \"deeppairing-server\" -> ./dist/standalone.js");
             }
-            if (Object.hasOwn(pkg.bin ?? {}, "mcp-server")) {
-              errs.push("package.json bin must not claim the generic \"mcp-server\" name");
+            if (pkg.bin?.["mcp-server"] !== "./dist/standalone.js") {
+              errs.push("transition release must retain the legacy \"mcp-server\" launcher");
             }
             if (errs.length) { console.error("::error::publish-shape gate failed — " + errs.join("; ")); process.exit(1); }
-            console.log("publish-shape OK: " + need.join(" + ") + " packed; bin[deeppairing-server] set without generic alias");
+            console.log("publish-shape OK: " + need.join(" + ") + " packed; preferred and deprecated server bins set");
           '
 
       # E1 — claude-plugin/server/ is generated-but-committed (the marketplace
@@ -118,11 +118,10 @@ jobs:
           npm init -y >/dev/null
           npm install --no-audit --no-fund "$RUNNER_TEMP"/dp-tarballs/*.tgz
           test -x node_modules/.bin/deeppairing-server
-          test ! -e node_modules/.bin/mcp-server
-          test ! -L node_modules/.bin/mcp-server
+          test -x node_modules/.bin/mcp-server
           npx --no-install deeppairing guide > guide.txt
           test -s guide.txt && head -n 3 guide.txt
-          timeout --kill-after=5s 45s node --input-type=module <<'NODE'
+          timeout --kill-after=5s 60s node --input-type=module <<'NODE'
           import assert from "node:assert/strict";
           import { spawnSync } from "node:child_process";
           import fs from "node:fs";
@@ -173,23 +172,26 @@ jobs:
           const migrated = JSON.parse(fs.readFileSync(config, "utf8"));
           assert.deepEqual(migrated, expected);
 
-          const { command, args, env: launcherEnv } = migrated.mcpServers.deeppairing;
-          const transport = new StdioClientTransport({ command, args, cwd: project, env: { ...env, ...launcherEnv }, stderr: "inherit" });
-          const client = new Client({ name: "packed-launcher-smoke", version: "1.0.0" });
           try {
-            await client.connect(transport, { timeout: 20000 });
-            const { tools } = await client.listTools({}, { timeout: 5000 });
-            assert.ok(tools.some(({ name }) => name === "check_feedback"));
-          } finally {
-            try {
-              await client.close();
-            } finally {
-              const infoFile = path.join(project, ".deeppairing", "daemon.json");
-              if (fs.existsSync(infoFile)) {
-                const { pid } = JSON.parse(fs.readFileSync(infoFile, "utf8"));
-                try { process.kill(pid, "SIGTERM"); }
-                catch (error) { if (error.code !== "ESRCH") throw error; }
+            for (const { command, args, env: launcherEnv } of [legacy.mcpServers.deeppairing, migrated.mcpServers.deeppairing]) {
+              const transport = new StdioClientTransport({
+                command, args, cwd: project, env: { ...env, ...launcherEnv }, stderr: "inherit",
+              });
+              const client = new Client({ name: "packed-launcher-smoke", version: "1.0.0" });
+              try {
+                await client.connect(transport, { timeout: 15000 });
+                const { tools } = await client.listTools({}, { timeout: 5000 });
+                assert.ok(tools.some(({ name }) => name === "check_feedback"));
+              } finally {
+                await client.close();
               }
+            }
+          } finally {
+            const infoFile = path.join(project, ".deeppairing", "daemon.json");
+            if (fs.existsSync(infoFile)) {
+              const { pid } = JSON.parse(fs.readFileSync(infoFile, "utf8"));
+              try { process.kill(pid, "SIGTERM"); }
+              catch (error) { if (error.code !== "ESRCH") throw error; }
             }
           }
           NODE
