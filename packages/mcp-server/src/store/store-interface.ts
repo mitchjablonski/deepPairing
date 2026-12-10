@@ -339,6 +339,10 @@ export type AddStanceResult =
    *  an ordinary stance (its page-only scoping dropped). */
   | { status: "widened"; row: RejectedApproach }
   | { status: "cap_reached"; count: number };
+export type RetireStanceResult =
+  | { status: "retired"; row: RejectedApproach; retired: number; id: string }
+  | { status: "not_found"; id: string };
+
 /** `user` = the door says a human asked (the MCP tool accepts nothing else; the
  *  CLI says so only from a TTY outside Claude Code). `unknown` = the CLI could
  *  not tell. Self-reported either way. */
@@ -715,6 +719,12 @@ export interface IStore {
    * not carry it; FileStore and DaemonClient do.
    */
   addStance?(params: AddStanceParams): MaybePromise<AddStanceResult>;
+  /**
+   * #620 — retire a terminal/project stance by deterministic ID (`stanceIdOf`)
+   * as ONE preferences transaction under the preferences lock, cancelling any
+   * queued rejection mirror and mirroring a counter-approval when published.
+   */
+  retireStance?(id: string): MaybePromise<RetireStanceResult>;
   recordApprovedPattern(params: {
     description: string;
     concept?: string;
@@ -741,7 +751,7 @@ export interface IStore {
     description?: string;
     concept?: string;
   }): MaybePromise<{ retired: number }>;
-  getSessionMemory(): MaybePromise<{ rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] }>;
+  getSessionMemory(options?: { readOnly?: boolean }): MaybePromise<{ rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] }>;
   /**
    * III8 — per-project opt-in to PUBLISH this project's rejections /
    * approvals into the cross-project ~/.deeppairing/philosophy ledger.

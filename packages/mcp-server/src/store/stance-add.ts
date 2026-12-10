@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { findRejectedApproachMatch, meaningfulTokens, containmentBlockAllowed } from "../mcp/preflight-validator.js";
 import { scanForSecrets } from "../secret-scan.js";
 import type { IStore, RejectedApproach, StanceAddedVia, StanceRequestedBy } from "./store-interface.js";
@@ -77,6 +78,8 @@ export const RECOVERY_PROBES: readonly string[] = [
   "deeppairing stance allow",
   "deeppairing stance exceptions revoke",
   "deeppairing stance add",
+  "deeppairing stance list",
+  "deeppairing stance retire",
   "deeppairing philosophy remove",
   "deeppairing philosophy publish off",
   "Allow this proposal once",
@@ -230,6 +233,62 @@ export async function recordStance(
   return { status: result.status, row: result.row };
 }
 
+/**
+ * Deterministic identifier for a project stance row (`st_<10 hex>`), derived
+ * solely from fields that never change on missing-reason fills (`description`,
+ * `concept`, `origin`). Case/order-insensitive across reloads because
+ * `normalizeRejectedApproaches` preserves the persisted row fields.
+ */
+export function stanceIdOf(row: Pick<RejectedApproach, "description" | "concept" | "origin">): string {
+  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
+  return `st_${crypto.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+}
+
+export interface StanceListItem {
+  id: string;
+  concept: string;
+  description: string;
+  reason: string | null;
+  rejectedAt: string | null;
+  scope: "project" | "page_rule_out";
+  provenance: string;
+  addedVia?: StanceAddedVia;
+  requestedBy?: StanceRequestedBy;
+  sourceArtifactId?: string;
+}
+
+export type RetireStanceOutcome =
+  | { status: "retired"; id: string; row: RejectedApproach; retired: number }
+  | { status: "not_found"; id: string };
+
+/** Project-local stance listing, formatted identically for human and JSON callers. */
+export async function listProjectStances(
+  store: Pick<IStore, "getSessionMemory">,
+): Promise<StanceListItem[]> {
+  const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+  return rejectedApproaches.map((r) => ({
+    id: stanceIdOf(r),
+    concept: r.concept ?? r.description,
+    description: r.description,
+    reason: r.reason ?? null,
+    rejectedAt: r.rejectedAt ?? null,
+    scope: r.origin === "page_rule_out" ? "page_rule_out" : "project",
+    provenance: stanceProvenance(r),
+    ...(r.addedVia ? { addedVia: r.addedVia } : {}),
+    ...(r.requestedBy ? { requestedBy: r.requestedBy } : {}),
+    ...(r.sourceArtifactId ? { sourceArtifactId: r.sourceArtifactId } : {}),
+  }));
+}
+
+/** Retire one project stance by its `st_...` ID. */
+export async function retireStanceById(
+  store: Required<Pick<IStore, "retireStance">>,
+  id: string,
+): Promise<RetireStanceOutcome> {
+  const normalized = id.trim().toLowerCase();
+  return store.retireStance(normalized);
+}
+
 /** How a project stance came to exist, for listings and readback. */
 export function stanceProvenance(r: RejectedApproach): string {
   const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
@@ -243,6 +302,7 @@ export function stanceProvenance(r: RejectedApproach): string {
 export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: string): { ok: boolean; text: string } {
   if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
   const row = outcome.row;
+  const id = stanceIdOf(row);
   const name = row.concept ?? row.description;
   if (outcome.status === "reason_added") {
     return {
@@ -265,15 +325,16 @@ export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: s
     return {
       ok: true,
       text:
-        `Nothing changed: ${scope} already has the stance "${name}"` +
+        `Nothing changed: ${scope} already has the stance "${name}" (${id})` +
         (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") +
-        `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it ("Retire this stance" in the companion's gate log) and add it again.`,
+        `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log) and add it again.`,
     };
   }
   return {
     ok: true,
     text: [
       "Stance recorded.",
+      `  ID:      ${id}`,
       `  Concept: "${name}"`,
       `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
       `  Scope:   ${scope} only (.deeppairing/preferences.json). ` +
@@ -281,7 +342,38 @@ export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: s
           ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger."
           : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
       ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      `To correct or remove it: "Retire this stance" in the companion's gate log when it fires, or delete its row from .deeppairing/preferences.json yourself (an agent edit there always asks).`,
+      `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`,
+    ].join("\n"),
+  };
+}
+
+/** Symmetric receipt for `deeppairing stance retire <id>`, matching `stance add`. */
+export function formatRetireStanceOutcome(
+  outcome: RetireStanceOutcome,
+  scope: string,
+  sanitize: (s: string) => string = (s) => s,
+): { ok: boolean; text: string } {
+  if (outcome.status === "not_found") {
+    return {
+      ok: false,
+      text: `Nothing was retired. No stance with id "${sanitize(outcome.id)}" in ${scope}. Run \`deeppairing stance list\` to see current IDs.`,
+    };
+  }
+  const row = outcome.row;
+  const name = sanitize(row.concept ?? row.description);
+  const reason = row.reason ? `"${sanitize(row.reason)}"` : "(no reason recorded)";
+  const kindNote = row.origin === "page_rule_out"
+    ? " (project-local page rule-out; nothing mirrored to the cross-project ledger)"
+    : "";
+  return {
+    ok: true,
+    text: [
+      "Stance retired.",
+      `  ID:      ${outcome.id}`,
+      `  Concept: "${name}"`,
+      `  Reason:  ${reason}`,
+      `  Scope:   ${scope} only (.deeppairing/preferences.json)${kindNote}.`,
+      "Future proposals naming it are no longer blocked in this project.",
     ].join("\n"),
   };
 }

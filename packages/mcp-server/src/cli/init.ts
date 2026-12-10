@@ -1520,6 +1520,8 @@ ${helpInvocations}
                                           marketplace install has no \`dp\` binary.)
     dp stance add <what> -- <why>          Record a stance in THIS project from the terminal (add-only;
                                            the reason is required and quoted back when it fires)
+    dp stance list [--json]                List stances recorded in THIS project with their IDs
+    dp stance retire <id>                  Retire a stance in THIS project by ID from your terminal
     dp stance allow <blockId>              Allow ONE blocked proposal past your stance, once (interactive
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
@@ -1691,20 +1693,26 @@ ${helpInvocations}
     console.error(`  ${red("✗")} list failed: ${errorMessage(err)}`);
     process.exit(1);
   });
-} else if (cmd === "stance" && args[1] === "add") {
-  // #620 — add-only, project-local; shares store/stance-add.ts with the
+} else if (cmd === "stance" && (args[1] === "add" || args[1] === "list" || args[1] === "retire")) {
+  // #620 — project-local stance commands; shares store/stance-add.ts with the
   // record_stance MCP tool behind /deeppairing:reject.
-  import("./stance-add.js").then(async ({ runStanceAddCommand }) => {
-    process.exitCode = await runStanceAddCommand(args.slice(2), {
+  const sub = args[1];
+  import("./stance-add.js").then(async ({ runStanceAddCommand, runStanceListCommand, runStanceRetireCommand }) => {
+    const io = {
       projectRoot: cwd,
       env: process.env,
       stdinIsTTY: !!process.stdin.isTTY,
-      write: (t) => { process.stdout.write(t); },
-      writeErr: (t) => { process.stderr.write(t); },
-      openStore: (root) => openSeedStore(root),
-    });
+      write: (t: string) => { process.stdout.write(t); },
+      writeErr: (t: string) => { process.stderr.write(t); },
+      openStore: (root: string) => openSeedStore(root),
+    };
+    process.exitCode = await (sub === "add"
+      ? runStanceAddCommand(args.slice(2), io)
+      : sub === "list"
+        ? runStanceListCommand(args.slice(2), io)
+        : runStanceRetireCommand(args.slice(2), io));
   }).catch((err) => {
-    console.error(`  ${red("✗")} stance add failed: ${errorMessage(err)}`);
+    console.error(`  ${red("✗")} stance ${sub} failed: ${errorMessage(err)}`);
     process.exitCode = 1;
   });
 } else if (cmd === "stance") {

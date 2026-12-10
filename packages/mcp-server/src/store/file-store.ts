@@ -35,12 +35,12 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
 
-import { isPublishableStance } from "./stance-add.js";
+import { isPublishableStance, stanceIdOf } from "./stance-add.js";
 import { decisionApprovalKeys } from "./decision-approval.js";
 import { PageRevisionFeedbackConflictError, provePageRevisionFeedback, type PageRevisionFeedbackProof } from "./page-revision-feedback.js";
 
@@ -3196,7 +3196,7 @@ export class FileStore implements IStore {
     // only if the concept was published at all (onlyIfConceptExists), and a
     // waiting replay re-checks the (now retired) local row before appending.
     if (conceptKey && !this.isDemoSession) {
-      this.cancelQueuedRejections(capConceptLength(conceptKey), description, retireLocal);
+      this.cancelQueuedRejections({ concept: capConceptLength(conceptKey), description }, retireLocal);
     } else {
       retireLocal();
     }
@@ -3215,6 +3215,53 @@ export class FileStore implements IStore {
       }
     }
     return { retired };
+  }
+
+  /**
+   * #620 — retire a stance by deterministic `stanceIdOf` (`deeppairing stance
+   * retire <id>`) as ONE preferences transaction, dropping any queued
+   * rejection mirror and mirroring an approved counter-instance when published.
+   */
+  retireStance(id: string): RetireStanceResult {
+    const targetId = id.trim().toLowerCase();
+    let matchedRow: RejectedApproach | null = null;
+    let retired = 0;
+    let onlyPageRuleOuts = false;
+    const retireLocal = () => this.mutatePreferences((prefs) => {
+      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
+      const gone = rejected.filter((r) => stanceIdOf(r) === targetId);
+      if (gone.length === 0) return false;
+      const keep = rejected.filter((r) => stanceIdOf(r) !== targetId);
+      retired = gone.length;
+      matchedRow = { ...gone[0]! };
+      onlyPageRuleOuts = gone.every((r) => r.origin === "page_rule_out");
+      prefs.rejectedApproaches = keep;
+      return true;
+    });
+    if (!this.isDemoSession) {
+      this.cancelQueuedRejections(
+        () => {
+          const r = matchedRow as RejectedApproach | null;
+          if (!r) return null;
+          const k = r.concept?.trim() || r.description.trim();
+          return k ? { concept: capConceptLength(k), description: r.description } : null;
+        },
+        retireLocal,
+      );
+    } else {
+      retireLocal();
+    }
+    const row = matchedRow as RejectedApproach | null;
+    if (!row || retired === 0) return { status: "not_found", id: targetId };
+    const conceptKey = row.concept?.trim() || row.description.trim() || "";
+    if (conceptKey && !this.isDemoSession && !onlyPageRuleOuts && this.globalLedgerPublishEnabled()) {
+      try {
+        this.mirrorToLedger("override", conceptKey, row.description, "Retired by you from the terminal");
+      } catch (err) {
+        FileStore.logLedgerMirrorFailure("override", err);
+      }
+    }
+    return { status: "retired", row, retired, id: targetId };
   }
 
   /**
@@ -3498,12 +3545,18 @@ export class FileStore implements IStore {
    *  slip in between and drop the entry itself (which would make the retire
    *  think nothing was queued and publish a stray counter-approval).
    *  Returns how many were dropped, or "unknown" if the queue lock was busy. */
-  private cancelQueuedRejections(concept: string, description: string | undefined, retireLocal: () => void): number | "unknown" {
+  private cancelQueuedRejections(
+    target: { concept: string; description?: string } | (() => { concept: string; description?: string } | null),
+    retireLocal: () => void,
+  ): number | "unknown" {
     if (!fs.existsSync(this.ledgerMirrorPendingPath())) { retireLocal(); return 0; }
     let cancelled: number | "unknown" = "unknown";
     try {
       this.withMirrorQueue(() => {
         retireLocal(); // first: a busy preferences lock must not cancel anything
+        const resolved = typeof target === "function" ? target() : target;
+        if (!resolved) { cancelled = 0; return; }
+        const { concept, description } = resolved;
         const entries = this.readPendingMirrors();
         const keep = entries.filter((e) => !(e.kind === "rejected" &&
           (e.concept === concept || (description !== undefined && e.description === description))));

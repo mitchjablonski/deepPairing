@@ -154,10 +154,12 @@ So you never have to make the same call twice:
     mutable state for config -- keep configuration explicit` (or
     `deeppairing stance add …` from a source install) records the same kind
     of project stance a rejected artifact does. The reason after ` -- ` is
-    required. It shows you the concept and reason it saved, its scope (this
+    required. It shows you the ID, concept and reason it saved, its scope (this
     project only) and what it will and won't catch. It only adds: an
-    existing stance is never rewritten, and you correct or remove one with
-    **Retire this stance** in the gate log or by editing
+    existing stance is never rewritten, and you list or remove stances with
+    `deeppairing stance list` (`--json` supported) and `deeppairing stance
+    retire <id>` (from your own interactive terminal outside Claude Code),
+    **Retire this stance** in the gate log, or editing
     `.deeppairing/preferences.json` yourself. A stance that would match
     deepPairing's own recovery commands is refused, and an add is refused
     once the project has 200 stances (counting every source). The agent is told to call it only with your

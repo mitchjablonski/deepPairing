@@ -1,0 +1,345 @@
+/**
+ * #620 — `deeppairing stance list` and `deeppairing stance retire <id>`.
+ * Fakes, not mocks: real FileStores on tmp project dirs, real isolated
+ * GlobalStore via withGlobalStore, real preflight validator, and the real CLI
+ * runners with recording StanceListIo / StanceRetireIo / StanceAddIo.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { FileStore } from "../store/file-store.js";
+import { getGlobalStore } from "../store/global-store.js";
+import { withGlobalStore, type GlobalStoreFixture } from "./global-store-fixture.js";
+import {
+  formatRecordStanceOutcome,
+  listProjectStances,
+  parseStanceArguments,
+  recordStance,
+  stanceIdOf,
+  validateStanceInput,
+} from "../store/stance-add.js";
+import {
+  runStanceAddCommand,
+  runStanceListCommand,
+  runStanceRetireCommand,
+  type StanceAddIo,
+  type StanceListIo,
+  type StanceRetireIo,
+} from "../cli/stance-add.js";
+import { findRejectedApproachMatch } from "../mcp/preflight-validator.js";
+
+const CONCEPT = "global mutable state for config";
+const REASON = "keep configuration explicit and testable";
+
+const fixtures: GlobalStoreFixture[] = [];
+const plainDirs: string[] = [];
+afterEach(() => {
+  for (const f of fixtures.splice(0)) f.dispose();
+  for (const d of plainDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+function project(prefix = "dp-620-lr-"): { fx: GlobalStoreFixture; root: string; store: FileStore } {
+  const fx = withGlobalStore(prefix);
+  fixtures.push(fx);
+  const store = fx.track(new FileStore(fx.dir, "s620_lr"));
+  return { fx, root: fx.dir, store };
+}
+
+function prefsOf(root: string): { rejectedApproaches?: Array<Record<string, unknown>> } {
+  const p = path.join(root, ".deeppairing", "preferences.json");
+  return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf-8")) : {};
+}
+
+function addIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceAddIo> = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const state = { opened: 0, roots: [] as string[] };
+  const base: StanceAddIo = {
+    projectRoot: root,
+    env: {},
+    stdinIsTTY: true,
+    write: (t) => { out.push(t); },
+    writeErr: (t) => { err.push(t); },
+    openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(new FileStore(r, "cli_add")); },
+    homeDir: path.join(os.tmpdir(), "dp-620-no-such-home"),
+    ...over,
+  };
+  return { ...base, out, err, state };
+}
+
+function listIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceListIo> = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const state = { opened: 0, roots: [] as string[] };
+  const base: StanceListIo = {
+    projectRoot: root,
+    env: {},
+    write: (t) => { out.push(t); },
+    writeErr: (t) => { err.push(t); },
+    openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(new FileStore(r, "cli_list")); },
+    homeDir: path.join(os.tmpdir(), "dp-620-no-such-home"),
+    ...over,
+  };
+  return { ...base, out, err, state };
+}
+
+function retireIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceRetireIo> = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const state = { opened: 0, roots: [] as string[] };
+  const base: StanceRetireIo = {
+    projectRoot: root,
+    env: {},
+    stdinIsTTY: true,
+    write: (t) => { out.push(t); },
+    writeErr: (t) => { err.push(t); },
+    openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(new FileStore(r, "cli_retire")); },
+    homeDir: path.join(os.tmpdir(), "dp-620-no-such-home"),
+    ...over,
+  };
+  return { ...base, out, err, state };
+}
+
+describe("#620 deterministic stance IDs and recovery guards", () => {
+  it("computes stable st_<10hex> IDs invariant to reason fills and distinct across concepts/origins", async () => {
+    const { store } = project();
+    store.recordRejectedApproach({ description: "redis cache singleton", sourceArtifactId: "art_1" });
+    const beforeFill = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
+    expect(beforeFill).toMatch(/^st_[0-9a-f]{10}$/);
+
+    await recordStance(store, { what: "redis cache singleton", why: REASON, addedVia: "cli", requestedBy: "user" });
+    const afterFill = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
+    expect(afterFill).toBe(beforeFill);
+
+    expect(stanceIdOf({ description: "redis cache singleton" })).not.toBe(
+      stanceIdOf({ description: "redis cache singleton", origin: "page_rule_out" }),
+    );
+  });
+
+  it("refuses stances matching `deeppairing stance list` and `deeppairing stance retire`", () => {
+    for (const cmd of ["deeppairing stance list", "deeppairing stance retire"]) {
+      const res = validateStanceInput({ what: cmd, why: REASON });
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toMatch(/recovery path/);
+    }
+  });
+});
+
+describe("#620 `deeppairing stance list`", () => {
+  it("reports empty projects cleanly in human and --json modes", async () => {
+    const { fx, root } = project();
+    fs.mkdirSync(path.join(root, ".deeppairing", "sessions"), { recursive: true });
+
+    const human = listIo(root, fx);
+    expect(await runStanceListCommand([], human)).toBe(0);
+    expect(human.out.join("")).toContain(`No stances recorded for Project ${path.basename(root)} (${root}).`);
+
+    const json = listIo(root, fx);
+    expect(await runStanceListCommand(["--json"], json)).toBe(0);
+    expect(JSON.parse(json.out.join(""))).toEqual({
+      projectRoot: root,
+      projectName: path.basename(root),
+      count: 0,
+      stances: [],
+    });
+  });
+
+  it("lists CLI, companion, and page_rule_out stances with IDs, provenance, and safeText terminal escaping", async () => {
+    const { fx, root, store } = project();
+    await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
+    store.recordRejectedApproach({
+      description: "evil\x1b[31m title\u202e",
+      concept: "unsafe\x1b[31m pattern",
+      reason: "bad\r\nescape",
+      sourceArtifactId: "art_c9",
+    });
+    store.recordRejectedApproach({
+      description: "legacy in-memory session table",
+      reason: "blocks failover",
+      origin: "page_rule_out",
+      sourceArtifactId: "art_p4",
+    });
+
+    const listed = await listProjectStances(store);
+    expect(listed).toHaveLength(3);
+    expect(listed[0]).toMatchObject({
+      id: expect.stringMatching(/^st_[0-9a-f]{10}$/),
+      concept: CONCEPT,
+      reason: REASON,
+      scope: "project",
+      addedVia: "cli",
+      requestedBy: "user",
+    });
+    expect(listed[2]).toMatchObject({ scope: "page_rule_out", sourceArtifactId: "art_p4" });
+
+    const human = listIo(root, fx);
+    expect(await runStanceListCommand([], human)).toBe(0);
+    const out = human.out.join("");
+    expect(out).toContain(listed[0]!.id);
+    expect(out).toContain(listed[1]!.id);
+    expect(out).toContain(listed[2]!.id);
+    expect(out).toContain("(page rule-out)");
+    expect(out).toContain("⟨ESC⟩");
+    expect(out).toContain("⟨U+202E⟩");
+    expect(out).not.toContain("\x1b[31m");
+
+    const json = listIo(root, fx);
+    expect(await runStanceListCommand(["--json"], json)).toBe(0);
+    const parsed = JSON.parse(json.out.join("")) as { count: number; stances: typeof listed };
+    expect(parsed.count).toBe(3);
+    expect(parsed.stances).toEqual(listed);
+  });
+
+  it("walks up from subdirectories, respects CLAUDE_PROJECT_DIR, handles --help and unknown flags, and refuses home dir", async () => {
+    const { fx, root, store } = project();
+    await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
+    const sub = path.join(root, "packages", "web", "src");
+    fs.mkdirSync(sub, { recursive: true });
+
+    const walked = listIo(sub, fx);
+    expect(await runStanceListCommand([], walked)).toBe(0);
+    expect(walked.state.roots).toEqual([root]);
+    expect(walked.out.join("")).toContain(CONCEPT);
+
+    const help = listIo(sub, fx);
+    expect(await runStanceListCommand(["--help"], help)).toBe(0);
+    expect(help.err.join("")).toContain("Usage: stance list [--json]");
+    expect(help.state.opened).toBe(0);
+
+    const badFlag = listIo(sub, fx);
+    expect(await runStanceListCommand(["--bogus"], badFlag)).toBe(1);
+    expect(badFlag.state.opened).toBe(0);
+
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dp-620-list-home-"));
+    plainDirs.push(home);
+    fs.mkdirSync(path.join(home, ".deeppairing", "sessions"), { recursive: true });
+    const fresh = path.join(home, "proj");
+    fs.mkdirSync(fresh, { recursive: true });
+    const refused = listIo(fresh, fx, { homeDir: home });
+    expect(await runStanceListCommand([], refused)).toBe(1);
+    expect(refused.state.opened).toBe(0);
+    expect(refused.err.join("")).toContain(`No deepPairing project at or above ${fresh}`);
+    expect(fs.existsSync(path.join(fresh, ".deeppairing"))).toBe(false);
+  });
+});
+
+describe("#620 `deeppairing stance retire <id>`", () => {
+  it("round-trips add -> list -> retire with symmetric receipt, preserves siblings, and unblocks the preflight matcher", async () => {
+    const { fx, root } = project();
+    const a1 = addIo(root, fx);
+    expect(await runStanceAddCommand([CONCEPT, "--", REASON], a1)).toBe(0);
+    const a2 = addIo(root, fx);
+    expect(await runStanceAddCommand(["redis for caching", "--", "serverless, no persistent cache"], a2)).toBe(0);
+
+    const listed = listIo(root, fx);
+    expect(await runStanceListCommand(["--json"], listed)).toBe(0);
+    const parsed = JSON.parse(listed.out.join("")) as { stances: Array<{ id: string; concept: string }> };
+    expect(parsed.stances).toHaveLength(2);
+    const target = parsed.stances.find((s) => s.concept === CONCEPT)!;
+    expect(a1.out.join("")).toContain(`ID:      ${target.id}`);
+    expect(a1.out.join("")).toContain(`deeppairing stance retire ${target.id}`);
+
+    // Before retire: gate blocks the concept.
+    const checkStore = fx.track(new FileStore(root, "gate_check"));
+    expect(findRejectedApproachMatch([CONCEPT], checkStore.getSessionMemory().rejectedApproaches)).not.toBeNull();
+
+    const r1 = retireIo(root, fx);
+    expect(await runStanceRetireCommand([target.id.toUpperCase()], r1)).toBe(0);
+    const receipt = r1.out.join("");
+    expect(receipt).toContain("Stance retired.");
+    expect(receipt).toContain(`ID:      ${target.id}`);
+    expect(receipt).toContain(`Concept: "${CONCEPT}"`);
+    expect(receipt).toContain(`Reason:  "${REASON}"`);
+    expect(receipt).toContain(`Project ${path.basename(root)} (${root}) only`);
+
+    // After retire: reloaded store has only sibling and matcher no longer fires on retired concept.
+    const after = prefsOf(root).rejectedApproaches ?? [];
+    expect(after.map((r) => r.concept)).toEqual(["redis for caching"]);
+    expect(findRejectedApproachMatch([CONCEPT], checkStore.getSessionMemory().rejectedApproaches)).toBeNull();
+    expect(findRejectedApproachMatch(["redis for caching"], checkStore.getSessionMemory().rejectedApproaches)).not.toBeNull();
+  });
+
+  it("mirrors a counter-approval when retiring a published stance, and skips the ledger for page_rule_out rows", async () => {
+    const { fx, root, store } = project();
+    store.setGlobalLedgerPublish(true);
+    const added = await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
+    expect(added.status).toBe("recorded");
+    store.recordRejectedApproach({
+      description: "page-local snippet",
+      reason: "keep local",
+      origin: "page_rule_out",
+      sourceArtifactId: "art_rule",
+    });
+
+    const rows = await listProjectStances(store);
+    const ord = rows.find((r) => r.concept === CONCEPT)!;
+    const pageRule = rows.find((r) => r.scope === "page_rule_out")!;
+
+    const rOrd = retireIo(root, fx);
+    expect(await runStanceRetireCommand([ord.id], rOrd)).toBe(0);
+    const entries = getGlobalStore().query({ limit: 50 }).filter((e) => e.concept.toLowerCase() === CONCEPT);
+    expect(entries.some((e) => e.verdict === "approved")).toBe(true);
+
+    const rPage = retireIo(root, fx);
+    expect(await runStanceRetireCommand([pageRule.id], rPage)).toBe(0);
+    expect(rPage.out.join("")).toContain("nothing mirrored to the cross-project ledger");
+    const pageEntries = getGlobalStore().query({ limit: 50 }).filter((e) => e.concept.toLowerCase() === "page-local snippet");
+    expect(pageEntries).toHaveLength(0);
+  });
+
+  it("exits 1 without mutating when ID is missing or unknown", async () => {
+    const { fx, root, store } = project();
+    await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const before = fs.readFileSync(prefsPath, "utf-8");
+
+    const missing = retireIo(root, fx);
+    expect(await runStanceRetireCommand([], missing)).toBe(1);
+    expect(missing.state.opened).toBe(0);
+
+    const unknown = retireIo(root, fx);
+    expect(await runStanceRetireCommand(["st_deadbeef00"], unknown)).toBe(1);
+    expect(unknown.err.join("")).toContain("Nothing was retired.");
+    expect(unknown.err.join("")).toContain("deeppairing stance list");
+    expect(fs.readFileSync(prefsPath, "utf-8")).toBe(before);
+  });
+
+  it("refuses inside Claude Code, in CI, without a TTY, or with flags before touching any store", async () => {
+    const { fx, root, store } = project();
+    await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
+    const id = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const before = fs.readFileSync(prefsPath, "utf-8");
+
+    for (const [args, over] of [
+      [[id], { env: { CLAUDECODE: "1" } }],
+      [[id], { env: { CI: "true" } }],
+      [[id], { stdinIsTTY: false }],
+      [["--force", id], {}],
+    ] as Array<[string[], Partial<StanceRetireIo>]>) {
+      const r = retireIo(root, fx, over);
+      expect(await runStanceRetireCommand(args, r)).toBe(1);
+      expect(r.state.opened).toBe(0);
+      expect(r.err.join("")).toContain("Nothing was retired.");
+    }
+    expect(fs.readFileSync(prefsPath, "utf-8")).toBe(before);
+  });
+
+  it("surfaces lock failures and keeps `stance add` receipt shape backward-compatible", async () => {
+    const { fx, root, store } = project();
+    const added = await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
+    if (added.status === "recorded") {
+      const text = formatRecordStanceOutcome(added, "This project").text;
+      expect(text.startsWith("Stance recorded.")).toBe(true);
+    }
+
+    const failing = retireIo(root, fx, {
+      openStore: async () => ({
+        retireStance: () => { throw Object.assign(new Error("Project preferences lock busy"), { code: "ELOCKED" }); },
+      }),
+    });
+    await expect(runStanceRetireCommand(["st_0000000000"], failing)).rejects.toThrow(/lock busy/);
+    expect(failing.out.join("")).not.toMatch(/Stance retired/);
+  });
+});
