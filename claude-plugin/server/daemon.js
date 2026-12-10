@@ -38017,7 +38017,7 @@ function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()
 }
 
 // src/version.ts
-var SERVER_VERSION = "0.1.83";
+var SERVER_VERSION = "0.1.84";
 
 // src/store/rejected-option-recorder.ts
 var MAX_REASON_LEN = 240;
