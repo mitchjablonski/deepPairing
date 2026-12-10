@@ -34,6 +34,8 @@ interface FakeDaemon { requests: string[] }
 function fakeDaemon(opts: {
   activeSessions: Array<{ sessionId: string }>;
   sessions?: Record<string, unknown>;
+  /** Hold a session snapshot read until the test releases it. */
+  holdSession?: Promise<void>;
 }): FakeDaemon {
   const daemon: FakeDaemon = { requests: [] };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -54,6 +56,7 @@ function fakeDaemon(opts: {
     if (m) {
       if (m[2]) return json({ annotations: [] });
       const state = opts.sessions?.[decodeURIComponent(m[1]!)];
+      if (state && opts.holdSession) await opts.holdSession;
       return state ? json(state) : json({ error: "not found" }, 404);
     }
     return json({ sessions: [], projects: [] });
@@ -180,6 +183,50 @@ describe("#838 x #841 — focus links skip the companion's deep-link side effect
     const snapshotReads = daemon.requests.filter((u) => /\/api\/sessions\/s_stale(\?|$)/.test(u));
     expect(snapshotReads).toHaveLength(1);
     expect(useArtifactStore.getState().agentFilter).toBe("all");
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+    expect(sidebarScrolls()).toEqual([]);
+  });
+
+  it("cold replay survives a navigationEpoch bump before commit and lands read-only on the target", async () => {
+    // FocusView pins the selection with openArtifact (which bumps
+    // navigationEpoch). #841's automatic replay cancels on any epoch change in
+    // the companion — in focus mode that would cancel the replay FocusView
+    // needs, so focus mode must own navigation for the whole replay.
+    window.history.replaceState(null, "", "/?view=focus&session=s_stale&artifact=art_2");
+    let release!: () => void;
+    const holdSession = new Promise<void>((r) => { release = r; });
+    const daemon = fakeDaemon({
+      activeSessions: [{ sessionId: "s_live" }],
+      holdSession,
+      sessions: {
+        s_stale: {
+          sessionId: "s_stale",
+          artifacts: [art("art_1", "s_stale", T1), art("art_2", "s_stale", T2)],
+          comments: [], decisions: [], planReviews: [], requests: [],
+        },
+      },
+    });
+    useConnectionStore.setState({
+      connected: true, hydrated: true, hydratedBinding: null, sessionId: "s_live", reviewEnded: null, activeSessions: [],
+    } as never);
+    useArtifactStore.setState({ artifacts: [art("art_live", "s_live", T1)], selectedArtifactId: null } as never);
+
+    render(<App />);
+    await screen.findByTestId("focus-loading");
+    // The automatic replay is in flight: its snapshot read is parked.
+    await waitFor(() => expect(daemon.requests.some((u) => /\/api\/sessions\/s_stale(\?|$)/.test(u))).toBe(true));
+    const epochBefore = useArtifactStore.getState().navigationEpoch;
+    // A selection pin while the snapshot read is still in flight.
+    act(() => useArtifactStore.getState().openArtifact("art_live"));
+    expect(useArtifactStore.getState().navigationEpoch).toBeGreaterThan(epochBefore);
+    await act(async () => { release(); });
+
+    await waitFor(() => expect(useReplayStore.getState().active).toBe(true));
+    expect(useReplayStore.getState().sessionId).toBe("s_stale");
+    await waitFor(() => expect(useReplayStore.getState().cursor).toBe(T2));
+    await screen.findByTestId("focus-replay");
+    await waitFor(() => expect(useArtifactStore.getState().selectedArtifactId).toBe("art_2"));
+    await drainRaf();
     expect(useToastStore.getState().toasts).toHaveLength(0);
     expect(sidebarScrolls()).toEqual([]);
   });
