@@ -551,7 +551,7 @@ describe("#620 `deeppairing stance retire <id>`", () => {
   }, 15_000);
 
   it("preserves deferred replay for legacy main preference formats and pre-rowId queued entries", () => {
-    const { fx, root, store } = project();
+    const { root, store } = project();
     const prefsPath = path.join(root, ".deeppairing", "preferences.json");
     const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
     fs.writeFileSync(
@@ -776,6 +776,60 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     const entries = getGlobalStore().query({ concept: CONCEPT, limit: 10 });
     expect(entries).toHaveLength(1);
     expect(entries[0]!.instances.map((i) => i.reason)).toEqual(["new replacement reason"]);
+  }, 15_000);
+
+  it("retire/re-add rejects predating pre-upgrade queued entries (without rowId/instanceId) while preserving legacy timestamp-absent entries", async () => {
+    const { fx, root, store } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    const queueLock = `${pendingPath}.lock`;
+    const oldAt = "2026-12-09T00:00:00.000Z";
+    const queuedAt = "2026-12-09T00:00:01.000Z";
+
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        globalLedgerPublish: true,
+        rejectedApproaches: [
+          { description: CONCEPT, concept: CONCEPT, reason: "old pre-upgrade reason", rejectedAt: oldAt },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      pendingPath,
+      JSON.stringify([
+        {
+          kind: "rejected",
+          concept: CONCEPT,
+          description: CONCEPT,
+          instance: { project: path.basename(root), sessionId: "s_pre", verdict: "rejected", reason: "old pre-upgrade reason", at: queuedAt },
+        },
+      ]),
+    );
+
+    const legacyId = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
+    fs.writeFileSync(
+      queueLock,
+      JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: "", nonce: "qpre" }),
+    );
+    try {
+      const rRet = retireIo(root, fx);
+      expect(await runStanceRetireCommand([legacyId], rRet)).toBe(0);
+      expect(rRet.out.join("")).toContain("Stance retired.");
+      expect(rRet.err.join("")).toContain("pending cross-project mirror queue cleanup failed");
+    } finally {
+      try { fs.unlinkSync(queueLock); } catch { /* released */ }
+    }
+    expect(JSON.parse(fs.readFileSync(pendingPath, "utf-8"))).toHaveLength(1);
+
+    const reAdded = await recordStance(store, { what: CONCEPT, why: "new post-upgrade reason", addedVia: "cli", requestedBy: "user" });
+    expect(reAdded.status).toBe("recorded");
+
+    expect(store.replayLedgerMirrors()).toBe(0);
+    expect(fs.existsSync(pendingPath)).toBe(false);
+    const entries = getGlobalStore().query({ concept: CONCEPT, limit: 10 });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.instances.map((i) => i.reason)).toEqual(["new post-upgrade reason"]);
   }, 15_000);
 
   it("exits 1 without mutating when ID is missing or unknown", async () => {

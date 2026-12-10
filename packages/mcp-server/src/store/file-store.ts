@@ -3291,6 +3291,16 @@ export class FileStore implements IStore {
     );
   }
 
+  private static queuedEntryPredatesRow(
+    entry: Pick<PendingLedgerMirror, "instance">,
+    r: RejectedApproach,
+  ): boolean {
+    if (!r.rejectedAt || !entry.instance?.at) return false;
+    const entryAt = Date.parse(entry.instance.at);
+    const rowAt = Date.parse(r.rejectedAt);
+    return Number.isFinite(entryAt) && Number.isFinite(rowAt) && entryAt < rowAt;
+  }
+
   /**
    * #620 — retire a stance by deterministic `stanceIdOf` (`deeppairing stance
    * retire <id>`) as ONE project-local preferences transaction. Drops any
@@ -3458,7 +3468,7 @@ export class FileStore implements IStore {
    * always wins.
    */
   private mirrorStillEligible(
-    entry: Pick<PendingLedgerMirror, "kind" | "concept" | "description" | "rowId" | "rowInstanceId" | "rowRejectedAt">,
+    entry: Pick<PendingLedgerMirror, "kind" | "concept" | "description" | "rowId" | "rowInstanceId" | "rowRejectedAt" | "instance">,
   ): boolean {
     const prefs = FileStore.salvageRecord(
       "preferences.json", this.loadJsonFile<unknown>(path.join(this.basePath, "preferences.json"), {}), {} as Record<string, unknown>);
@@ -3469,10 +3479,15 @@ export class FileStore implements IStore {
         return rejected.some((r) =>
           r.origin !== "page_rule_out" &&
           stanceIdOf(r) === entry.rowId &&
-          (entry.rowInstanceId === undefined || r.instanceId === entry.rowInstanceId) &&
+          (entry.rowInstanceId !== undefined
+            ? r.instanceId === entry.rowInstanceId
+            : !FileStore.queuedEntryPredatesRow(entry, r)) &&
           (entry.rowRejectedAt === undefined || r.rejectedAt === entry.rowRejectedAt));
       }
-      return rejected.some((r) => FileStore.isPublishableRow(r) && FileStore.rowMatchesQueuedRejection(r, entry));
+      return rejected.some((r) =>
+        FileStore.isPublishableRow(r) &&
+        FileStore.rowMatchesQueuedRejection(r, entry) &&
+        !FileStore.queuedEntryPredatesRow(entry, r));
     }
     if (entry.kind === "approved" && entry.description !== undefined) {
       return Array.isArray(prefs.approvedPatterns) && (prefs.approvedPatterns as unknown[]).includes(entry.description);
