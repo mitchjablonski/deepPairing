@@ -136,10 +136,10 @@ function LiveApp() {
   // #838 — read once: a focus link is a page load, and "Open v2 →" is another.
   // Shared with the full companion: session bootstrap (?session= connect /
   // deep-link replay) and the historical snapshot fetch. Gated OFF before
-  // their effects run (not just hidden): bank landing (below) and the global
-  // shortcuts. When #841 lands, its `?artifact=` resolver, fallback toast,
-  // deferred `[data-dp-pane]` scroll and initial session-filter selection get
-  // the same `if (focusParams) return;` guard at the top of their effects.
+  // their effects run (not just hidden): bank landing, the global shortcuts,
+  // and #841's sidebar session-filter preselect, `?artifact=` resolver +
+  // fallback toast, and deferred `[data-dp-pane]` scroll. FocusView validates
+  // the owner session and advances its own replay cursor.
   const [focusParams] = useState(() => (typeof window === "undefined" ? null : readFocusViewParams(window.location.search)));
   const connected = useConnectionStore((s) => s.connected);
   const everConnected = useConnectionGraceStore((s) => s.everConnected);
@@ -369,7 +369,10 @@ function LiveApp() {
     }
     // Fail-soft: a non-2xx (the session isn't on disk either) returns false and
     // the normal landing already in place simply stands.
-    if (pendingArtifactDeepLink === null) {
+    // #838 — a focus link to an unregistered session still needs the cold
+    // replay (FocusView resolves against it), but plain: no focusArtifactId
+    // cursor and no resolver/fallback bookkeeping. FocusView owns the cursor.
+    if (focusParams || pendingArtifactDeepLink === null) {
       void enterSessionReplay(target);
       return;
     }
@@ -384,10 +387,11 @@ function LiveApp() {
       .catch(() => {
         setDeepLinkReplayFailed(true);
       });
-  }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink]);
+  }, [pendingDeepLinkReplay, hydrated, pendingArtifactDeepLink, focusParams]);
 
   const initialSessionFilterAppliedRef = useRef(false);
   useEffect(() => {
+    if (focusParams) return; // #838 — the focus view has no sidebar filter.
     if (initialSessionFilterAppliedRef.current) return;
     const outcome = resolveInitialSessionFilter({
       requestedSessionId: initialDeepLink.sessionId,
@@ -403,9 +407,12 @@ function LiveApp() {
     if (outcome.action === "select") {
       useArtifactStore.getState().chooseAgentFilter(outcome.sessionId);
     }
-  }, [initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
+  }, [focusParams, initialDeepLink.sessionId, hydrated, sessionId, replayOn, replaySessionId, allArtifacts, agentFilter]);
 
   useEffect(() => {
+    // #838 — FocusView resolves its own artifact (owner-checked) and renders
+    // its own not-found state; no sidebar select, no fallback toast.
+    if (focusParams) return;
     if (!pendingArtifactDeepLink) return;
     const outcome = resolveArtifactDeepLink({
       requestedSessionId: initialDeepLink.sessionId,
@@ -439,6 +446,7 @@ function LiveApp() {
       body: outcome.body,
     });
   }, [
+    focusParams,
     pendingArtifactDeepLink,
     initialDeepLink.sessionId,
     hydrated,
@@ -450,6 +458,7 @@ function LiveApp() {
   ]);
 
   useEffect(() => {
+    if (focusParams) return; // #838 — no sidebar or pane stack to scroll.
     if (!deepLinkScrollTarget || typeof window === "undefined") return;
     const { artifactId: targetArtifactId, navigationEpoch: targetEpoch } = deepLinkScrollTarget;
     let innerRaf = 0;
@@ -476,7 +485,7 @@ function LiveApp() {
       window.cancelAnimationFrame(outerRaf);
       if (innerRaf) window.cancelAnimationFrame(innerRaf);
     };
-  }, [deepLinkScrollTarget]);
+  }, [deepLinkScrollTarget, focusParams]);
 
   const bankLandingDecidedRef = useRef(false);
   useEffect(() => {

@@ -1,9 +1,11 @@
+import { parseArtifactDeepLink } from "./artifactDeepLink";
+
 /**
  * #838 — the focus view's URL: `?session=<sid>&artifact=<id>&view=focus`.
  *
- * Deliberately tiny and local: #841 adds the shared `?artifact=` deep-link
- * parser (`lib/artifactDeepLink`). Once that lands, swap this body for it and
- * keep only the `view=focus` check here.
+ * `?session=` / `?artifact=` parse through #841's shared deep-link parser, so
+ * a focus link and a full-companion artifact link read the same ids; only the
+ * `view=focus` switch lives here.
  */
 export interface FocusViewParams {
   sessionId: string | null;
@@ -11,12 +13,10 @@ export interface FocusViewParams {
 }
 
 export function readFocusViewParams(search: string): FocusViewParams | null {
-  const q = new URLSearchParams(search);
-  if (q.get("view") !== "focus") return null;
-  const artifactId = q.get("artifact")?.trim();
+  if (new URLSearchParams(search).get("view") !== "focus") return null;
+  const { sessionId, artifactId } = parseArtifactDeepLink(search);
   if (!artifactId) return null;
-  const sessionId = q.get("session")?.trim();
-  return { sessionId: sessionId ? sessionId : null, artifactId };
+  return { sessionId, artifactId };
 }
 
 /** The focus view of one artifact (used by "Open v2 →"). */
