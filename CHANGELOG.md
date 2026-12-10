@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Deprecated
-
-- The npm package still ships the generic `mcp-server` launcher for this transition release. New configs use `npx -y -p @deeppairing/mcp-server deeppairing-server`. Run `deeppairing init` or `deeppairing doctor --fix` to update the old generated config before the generic bin is removed in the following release. Update customized legacy commands manually.
-
 ## v0.1.38 — 2026-08-22
 
 The clean-surfaces release. This is a surface-cleanliness pass over everything deepPairing posts
