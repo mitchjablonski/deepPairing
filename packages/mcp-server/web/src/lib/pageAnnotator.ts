@@ -1679,10 +1679,21 @@ function scrollNearBottom(el) {
   if (r.height > vh - 48) y = r.top + sy - 24;
   try { window.scrollTo(sx, Math.max(0, y)); } catch (e) { /* ignore */ }
 }
-/** {dp:"focus", index[, block]} scrolls to a pin; {dp:"focus", anchor,
+/** #858 — put an element's top "at" (0..0.9) of the way down THIS frame's
+ *  viewport: the stepper asks for a spot in the part of the frame you can
+ *  see, clear of the bar docked over its bottom. */
+function scrollToFraction(el, at) {
+  if (!el || !el.getBoundingClientRect) return;
+  var r = el.getBoundingClientRect();
+  var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+  var sx = window.scrollX || window.pageXOffset || 0, sy = window.scrollY || window.pageYOffset || 0;
+  try { window.scrollTo(sx, Math.max(0, r.top + sy - at * vh)); } catch (e) { /* ignore */ }
+}
+/** {dp:"focus", index[, block | at]} scrolls to a pin; {dp:"focus", anchor,
  *  block} (a spot that has no pin yet: the composer just opened on it)
- *  re-finds the anchor and scrolls to it. block "end" = near the bottom edge. */
-function focusPin(index, anchorArg, block) {
+ *  re-finds the anchor and scrolls to it. block "end" = near the bottom edge;
+ *  at (a number in 0..0.9) = that fraction down the viewport. */
+function focusPin(index, anchorArg, block, at) {
   var i = typeof index === "number" && index >= 0 && index < current.length ? Math.floor(index) : -1;
   var a = i >= 0 ? current[i] : anchorArg && typeof anchorArg === "object" ? anchorArg : null;
   if (!a) return;
@@ -1690,7 +1701,8 @@ function focusPin(index, anchorArg, block) {
   var hit = null;
   try { hit = core.findAnchor(a); } catch (e) { hit = null; }
   if (hit && hit.el) {
-    if (block === "end") scrollNearBottom(hit.el);
+    if (typeof at === "number" && at >= 0 && at <= 0.9) scrollToFraction(hit.el, at);
+    else if (block === "end") scrollNearBottom(hit.el);
     else if (hit.el.scrollIntoView) hit.el.scrollIntoView({ block: "center", behavior: "smooth" });
   }
   if (i < 0) { schedule(); return; }
@@ -1872,7 +1884,7 @@ function onMessage(e) {
     reconcile(true);
     scheduleOutline();
   } else if (d.dp === "focus") {
-    focusPin(d.index, d.anchor, d.block);
+    focusPin(d.index, d.anchor, d.block, d.at);
   } else if (d.dp === "changes") {
     var list = Array.isArray(d.marks) ? d.marks.slice(0, 300) : [];
     changes = [];

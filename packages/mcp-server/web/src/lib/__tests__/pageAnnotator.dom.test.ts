@@ -616,6 +616,25 @@ describe("annotator main — event wiring", () => {
     expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 
+  it("#858 {dp:'focus', at} puts the spot's top that fraction down the frame; an out-of-range at falls back", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const rect = vi.spyOn(document.getElementById("title")!, "getBoundingClientRect").mockReturnValue(
+      { top: 900, bottom: 940, left: 0, right: 100, width: 100, height: 40, x: 0, y: 900, toJSON() {} } as DOMRect,
+    );
+    try {
+      const anchor = { kind: "element", locator: "#title", quote: "Cache invalidation" };
+      window.dispatchEvent(new MessageEvent("message", { data: { dp: "focus", anchor, at: 0.25 }, source: window }));
+      expect(scrollTo).toHaveBeenLastCalledWith(0, 900 - 0.25 * window.innerHeight);
+      // Out of range (or not a number): the default centring, no scrollTo.
+      window.dispatchEvent(new MessageEvent("message", { data: { dp: "focus", anchor, at: 5 }, source: window }));
+      window.dispatchEvent(new MessageEvent("message", { data: { dp: "focus", anchor, at: "0.2" }, source: window }));
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    } finally {
+      rect.mockRestore();
+      scrollTo.mockRestore();
+    }
+  });
+
   it("re-resolves after the page changes: a removed target reports not found, without a new pins message", async () => {
     window.dispatchEvent(
       new MessageEvent("message", { data: { dp: "pins", anchors: [{ kind: "element", locator: "#title", quote: "Cache invalidation" }] }, source: window }),
