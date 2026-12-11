@@ -386,7 +386,7 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
     await userEvent.click(screen.getByRole("button", { name: /run page scripts/i }));
     const win = fakeFrameWindow();
     await userEvent.click(screen.getByRole("button", { name: /pointing: on/i }));
-    expect(win.postMessage).toHaveBeenCalledWith({ dp: "mode", annotate: false, scripts: true, kbd: false, dark: false }, "*");
+    expect(win.postMessage).toHaveBeenCalledWith({ dp: "mode", annotate: false, scripts: true, kbd: false, dark: false, hover: false }, "*");
     fromFrame(win, { dp: "anchor", anchor: cellAnchor });
     expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /pointing: off/i }));
@@ -428,6 +428,104 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
   });
 });
 
+// --- #856: reading by default, comment mode one gesture away ----------------
+
+describe("PageArtifact — comment mode (#856)", () => {
+  const plain: Artifact = { ...pageArtifact, id: "art_page_plain_856", content: { title: "Plain", html: "<p>Just text.</p>" } };
+  const select = (id: string) => useArtifactStore.setState({ selectedArtifactId: id });
+  const lastMode = (win: { postMessage: ReturnType<typeof vi.fn> }) =>
+    win.postMessage.mock.calls.map((c) => c[0]).filter((m: any) => m?.dp === "mode").at(-1) as any;
+  const toggle = () => screen.getByTestId("page-comment-mode-toggle");
+  const pressH = (key = "h") =>
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
+    });
+  beforeEach(() => {
+    localStorage.removeItem("dp-page-comment-mode");
+    usePreferencesStore.setState({ pageCommentMode: false });
+  });
+
+  it("reads by default: no hover outline, a Reading hint, and a click or selection still comments", () => {
+    select(plain.id);
+    render(<PageArtifact artifact={plain} />);
+    const win = fakeFrameWindow();
+    fromFrame(win, { dp: "ready" });
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(toggle()).toHaveTextContent("Comment mode: off");
+    expect(screen.getByTestId("page-pointing-hint")).toHaveTextContent(/Reading: no outline follows the pointer \(H for comment mode\)/);
+    expect(lastMode(win)).toMatchObject({ annotate: true, hover: false });
+    fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+    expect(screen.getByTestId("page-anchor-composer")).toBeInTheDocument();
+  });
+
+  it("the toggle turns the outline on, persists per browser, and H turns it back off", async () => {
+    select(plain.id);
+    render(<PageArtifact artifact={plain} />);
+    const win = fakeFrameWindow();
+    await userEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(lastMode(win)).toMatchObject({ annotate: true, hover: true });
+    expect(localStorage.getItem("dp-page-comment-mode")).toBe("1");
+    expect(screen.getByTestId("page-pointing-hint")).toHaveTextContent(/Comment mode: an outline follows the pointer \(H to hide it\)/);
+    expect(screen.getByTestId("page-live-region")).toHaveTextContent(/Comment mode on/);
+    pressH("H");
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(lastMode(win)).toMatchObject({ hover: false });
+    expect(localStorage.getItem("dp-page-comment-mode")).toBe("0");
+  });
+
+  it("a saved choice is restored on the next render", () => {
+    usePreferencesStore.getState().setPageCommentMode(true);
+    render(<PageArtifact artifact={plain} />);
+    const win = fakeFrameWindow();
+    fromFrame(win, { dp: "ready" });
+    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(lastMode(win)).toMatchObject({ hover: true });
+  });
+
+  it("turning comment mode on turns pointing back on; pointing off hides the outline", async () => {
+    render(<PageArtifact artifact={plain} />);
+    const win = fakeFrameWindow();
+    await userEvent.click(screen.getByRole("button", { name: /pointing: on/i }));
+    await userEvent.click(toggle());
+    expect(screen.getByRole("button", { name: /pointing: on/i })).toBeInTheDocument();
+    expect(lastMode(win)).toMatchObject({ annotate: true, hover: true });
+    await userEvent.click(screen.getByRole("button", { name: /pointing: on/i }));
+    expect(lastMode(win)).toMatchObject({ annotate: false, hover: false });
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("H pressed inside the page (toggle-hover) works only while the frame owns focus", () => {
+    select(plain.id);
+    render(<PageArtifact artifact={plain} />);
+    const win = fakeFrameWindow();
+    fromFrame(win, { dp: "key", key: "toggle-hover" }, { frameFocused: false });
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    fromFrame(win, { dp: "key", key: "toggle-hover" });
+    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("H does nothing while typing, with a modifier, or when another artifact is selected", () => {
+    select("art_other");
+    render(<PageArtifact artifact={plain} />);
+    pressH();
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    select(plain.id);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, cancelable: true }));
+    });
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("the Shortcuts popover lists H for comment mode", async () => {
+    render(<PageArtifact artifact={plain} />);
+    await userEvent.click(screen.getByTestId("page-shortcuts-toggle"));
+    const pop = screen.getByRole("dialog", { name: /page review keyboard shortcuts/i });
+    expect(within(pop).getByText("H")).toBeInTheDocument();
+    expect(within(pop).getByText(/Comment mode on \/ off/)).toBeInTheDocument();
+  });
+});
+
 // --- #714: the pointing toggle is always reachable ---------------------------
 
 describe("PageArtifact — pointing toggle and shortcut (#714)", () => {
@@ -447,7 +545,7 @@ describe("PageArtifact — pointing toggle and shortcut (#714)", () => {
     expect(screen.getByRole("button", { name: /run page scripts/i })).toBeInTheDocument();
     const win = fakeFrameWindow();
     await userEvent.click(screen.getByRole("button", { name: /pointing: on/i }));
-    expect(win.postMessage).toHaveBeenCalledWith({ dp: "mode", annotate: false, scripts: false, kbd: false, dark: false }, "*");
+    expect(win.postMessage).toHaveBeenCalledWith({ dp: "mode", annotate: false, scripts: false, kbd: false, dark: false, hover: false }, "*");
     fromFrame(win, { dp: "anchor", anchor: cellAnchor });
     expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
   });
@@ -460,7 +558,7 @@ describe("PageArtifact — pointing toggle and shortcut (#714)", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", ctrlKey: true, cancelable: true }));
     });
     expect(screen.getByRole("button", { name: /pointing: off/i })).toHaveAttribute("aria-pressed", "false");
-    expect(win.postMessage).toHaveBeenCalledWith({ dp: "mode", annotate: false, scripts: false, kbd: false, dark: false }, "*");
+    expect(win.postMessage).toHaveBeenCalledWith({ dp: "mode", annotate: false, scripts: false, kbd: false, dark: false, hover: false }, "*");
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", metaKey: true, cancelable: true }));
     });
