@@ -7,8 +7,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_PORT, StanceWorld } from "../../daemon/__tests__/stance-exceptions.harness.js";
+import { projectHashOf } from "../../project-root.js";
 import { runDecideCommand, type DecideIo } from "../decide.js";
 
 let world: StanceWorld | undefined;
@@ -183,7 +185,6 @@ describe("deeppairing decide — live daemon flows", () => {
       options: SAMPLE_OPTIONS,
     });
 
-    // Too-short feedback fails before sending anything.
     const tooShort = terminal(world.dir, { answers: ["r", "no"] });
     expect(await runDecideCommand([], tooShort.io)).toBe(1);
     expect(tooShort.err.join("")).toContain("3–280 characters is required");
@@ -191,7 +192,6 @@ describe("deeppairing decide — live daemon flows", () => {
     const store = world.store(w.sessionId);
     const decision = store.getFullState().decisions[0]!;
 
-    // Valid reject writes rejected status + framing stance.
     const valid = terminal(world.dir, {
       answers: ["r", "Keep state in-process only", "distributed cache", "reject"],
     });
@@ -200,6 +200,7 @@ describe("deeppairing decide — live daemon flows", () => {
 
     const stateAfter = store.getFullState();
     expect(stateAfter.artifacts.find((a) => a.id === decision.artifactId)?.status).toBe("rejected");
+    expect(stateAfter.comments.some((c) => c.artifactId === decision.artifactId && c.verdictFeedback && c.content === "Keep state in-process only")).toBe(true);
     expect(stateAfter.sessionMemory.rejectedApproaches.some((r) => r.concept === "distributed cache")).toBe(true);
   });
 
@@ -223,19 +224,16 @@ describe("deeppairing decide — live daemon flows", () => {
     const d1 = world.store(w1.sessionId).getFullState().decisions[0]!;
     const d2 = world.store(w2.sessionId).getFullState().decisions[0]!;
 
-    // Pick card 2 interactively and select option 2.
     const pickTwo = terminal(world.dir, { answers: ["2", "2", "", "decide"] });
     expect(await runDecideCommand([], pickTwo.io)).toBe(0);
     expect(pickTwo.out.join("")).toContain("Open decision cards (2)");
     expect(world.store(w2.sessionId).getFullState().decisions[0]!.response?.optionId).toBe("opt_redis");
     expect(world.store(w1.sessionId).getFullState().decisions[0]!.response).toBeUndefined();
 
-    // Asking explicitly for already-resolved d2 refuses clearly.
     const alreadyResolved = terminal(world.dir);
     expect(await runDecideCommand([d2.decisionId], alreadyResolved.io)).toBe(1);
     expect(alreadyResolved.err.join("")).toContain("already resolved");
 
-    // Asking explicitly for d1 jumps straight to Card One without the multi-card prompt.
     const pickD1 = terminal(world.dir, { answers: ["1", "", "decide"] });
     expect(await runDecideCommand([d1.decisionId], pickD1.io)).toBe(0);
     expect(pickD1.out.join("")).not.toContain("Open decision cards");
@@ -259,7 +257,6 @@ describe("deeppairing decide — live daemon flows", () => {
       ...baseIo.io,
       readLine: async (prompt) => {
         if (prompt.includes("Type")) {
-          // Companion UI resolves with the other option while terminal waits on confirmation.
           await store.resolveDecisionAtomic(decisionId, "opt_redis", "picked in UI");
           return "decide";
         }
@@ -270,5 +267,263 @@ describe("deeppairing decide — live daemon flows", () => {
     expect(await runDecideCommand([], racingIo)).toBe(1);
     expect(baseIo.err.join("")).toMatch(/already|Redis cache/i);
     expect(store.getFullState().decisions[0]!.response?.optionId).toBe("opt_redis");
+  });
+});
+
+describe("deeppairing decide — fencing, dropped-response reconciliation & partial discovery", () => {
+  it("refuses reject with zero stance or comment writes if card was superseded during confirmation", async () => {
+    world = new StanceWorld("dp-decide-superseded-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_sup");
+    await w.call("present_options", {
+      title: "Supersede target card",
+      context: "Original framing",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const d1 = store.getFullState().decisions[0]!;
+
+    const baseIo = terminal(world.dir, { answers: ["r", "No longer relevant", "stale framing"] });
+    const racingIo: DecideIo = {
+      ...baseIo.io,
+      readLine: async (prompt) => {
+        if (prompt.includes("Type")) {
+          store.updateArtifactStatus(d1.artifactId, "superseded", "agent_supersede");
+          store.createArtifact({
+            id: "art_d2",
+            type: "decision",
+            title: "Supersede target card (revised)",
+            parentId: d1.artifactId,
+            version: 2,
+            content: { decisionId: "dec_d2", context: "Updated framing", options: SAMPLE_OPTIONS },
+          });
+          return "reject";
+        }
+        return baseIo.io.readLine(prompt);
+      },
+    };
+
+    expect(await runDecideCommand([d1.decisionId], racingIo)).toBe(1);
+    expect(baseIo.err.join("")).toMatch(/revised|superseded/i);
+
+    const after = store.getFullState();
+    expect(after.artifacts.find((a) => a.id === d1.artifactId)?.status).toBe("superseded");
+    expect(after.comments.filter((c) => c.artifactId === d1.artifactId && c.verdictFeedback)).toHaveLength(0);
+    expect(after.sessionMemory.rejectedApproaches).toHaveLength(0);
+  });
+
+  it("refuses reject when a competing pick wins first, and refuses pick when reject wins first (zero cross-writes)", async () => {
+    world = new StanceWorld("dp-decide-vs-pick-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_race_vr");
+    await w.call("present_options", {
+      title: "Card A",
+      context: "First race card",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const dA = store.getFullState().decisions[0]!;
+
+    // Case 1: UI picks option while terminal confirms reject -> 409, ZERO stance/comment written.
+    const t1 = terminal(world.dir, { answers: ["r", "Do not use this pattern", "bad cluster"] });
+    const race1: DecideIo = {
+      ...t1.io,
+      readLine: async (prompt) => {
+        if (prompt.includes("Type")) {
+          store.resolveDecisionAtomic(dA.decisionId, "opt_sqlite", "chosen in companion");
+          return "reject";
+        }
+        return t1.io.readLine(prompt);
+      },
+    };
+    expect(await runDecideCommand([dA.decisionId], race1)).toBe(1);
+    expect(t1.err.join("")).toMatch(/already answered/i);
+    expect(store.getFullState().decisions[0]!.response?.optionId).toBe("opt_sqlite");
+    expect(store.getFullState().artifacts.find((a) => a.id === dA.artifactId)?.status).toBe("approved");
+    expect(store.getFullState().comments.filter((c) => c.artifactId === dA.artifactId && c.verdictFeedback)).toHaveLength(0);
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+
+    // Case 2: terminal rejects while UI later tries to pick -> 409 verdict_already_final.
+    await w.call("present_options", {
+      title: "Card B",
+      context: "Second race card",
+      options: SAMPLE_OPTIONS,
+    });
+    const dB = store.getFullState().decisions.find((d) => d.decisionId !== dA.decisionId)!;
+    const t2 = terminal(world.dir, { answers: ["r", "Wrong framing for Card B", "wrong question B", "reject"] });
+    expect(await runDecideCommand([dB.decisionId], t2.io)).toBe(0);
+
+    const latePickRes = await world.publicRequest(`/api/decisions/${dB.decisionId}`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ optionId: "opt_redis" }),
+    });
+    expect(latePickRes.status).toBe(409);
+    expect(await latePickRes.json()).toMatchObject({ code: "verdict_already_final", currentStatus: "rejected" });
+    expect(store.getDecision(dB.decisionId)?.response).toBeUndefined();
+  });
+
+  it("fences reject when the card updatedAt revision changes before confirmation", async () => {
+    world = new StanceWorld("dp-decide-rev-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_rev");
+    await w.call("present_options", {
+      title: "Revision check card",
+      context: "Revision bump test",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const d = store.getFullState().decisions[0]!;
+
+    const base = terminal(world.dir, { answers: ["r", "Rejecting old copy", "old copy"] });
+    const bumpedIo: DecideIo = {
+      ...base.io,
+      readLine: async (prompt) => {
+        if (prompt.includes("Type")) {
+          const art = store.getArtifacts().find((a) => a.id === d.artifactId)!;
+          art.updatedAt = "2099-01-01T00:00:00.000Z";
+          return "reject";
+        }
+        return base.io.readLine(prompt);
+      },
+    };
+
+    expect(await runDecideCommand([d.decisionId], bumpedIo)).toBe(1);
+    expect(base.err.join("")).toMatch(/changed after you opened it/i);
+    expect(store.getFullState().artifacts.find((a) => a.id === d.artifactId)?.status).toBe("draft");
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+  });
+
+  it("reconciles dropped HTTP responses for both pick and reject, and reports unknown outcome when unpersisted", async () => {
+    world = new StanceWorld("dp-decide-drop-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_drop");
+    await w.call("present_options", {
+      title: "Drop pick card",
+      context: "Pick drop recovery",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Drop reject card",
+      context: "Reject drop recovery",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Lost before daemon card",
+      context: "Unpersisted drop",
+      options: SAMPLE_OPTIONS,
+    });
+
+    const [dPick, dRej, dLost] = world.store(w.sessionId).getFullState().decisions;
+
+    // 1. Pick response dropped AFTER daemon commits -> readback confirms success (exit 0).
+    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${dPick!.decisionId}`);
+    const tPick = terminal(world.dir, { answers: ["1", "local sqlite fits best", "decide"] });
+    expect(await runDecideCommand([dPick!.decisionId], tPick.io)).toBe(0);
+    expect(tPick.out.join("")).toContain("Verified committed: decided");
+
+    // 2. Reject response dropped AFTER daemon commits -> readback matches requestId comment and confirms (exit 0).
+    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${dRej!.decisionId}/reject`);
+    const tRej = terminal(world.dir, { answers: ["r", "Skip external brokers", "external broker", "reject"] });
+    expect(await runDecideCommand([dRej!.decisionId], tRej.io)).toBe(0);
+    expect(tRej.out.join("")).toContain("Verified committed: rejected decision card");
+
+    // 3. Reject dropped BEFORE reaching daemon (nothing recorded) -> reports explicit "Outcome unknown" and exits 1.
+    const tLost = terminal(world.dir, {
+      answers: ["r", "Attempted reject before outage", "", "reject"],
+      fetch: async (input, init) => {
+        if (init?.method === "POST" && String(input).endsWith(`/api/decisions/${dLost!.decisionId}/reject`)) {
+          throw new TypeError("connection reset before server");
+        }
+        return globalThis.fetch(input, init);
+      },
+    });
+    expect(await runDecideCommand([dLost!.decisionId], tLost.io)).toBe(1);
+    expect(tLost.err.join("")).toContain("Outcome unknown");
+  });
+
+  it("makes POST /api/decisions/:id/reject idempotent on requestId and refuses different retries with 409", async () => {
+    world = new StanceWorld("dp-decide-idem-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_idem");
+    await w.call("present_options", {
+      title: "Idempotent reject card",
+      context: "Retry same requestId",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const d = store.getFullState().decisions[0]!;
+    const reqId = randomUUID().toLowerCase();
+
+    const first = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Do not add another queue", concept: "extra queue", requestId: reqId }),
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ status: "rejected", decisionId: d.decisionId, requestId: reqId });
+
+    // Same requestId replay -> 200 alreadyRejected: true with NO duplicate comment or statusHistory entry.
+    const replay = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Do not add another queue", concept: "extra queue", requestId: reqId }),
+    });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ status: "rejected", alreadyRejected: true, decisionId: d.decisionId, requestId: reqId });
+
+    // Different requestId -> 409 verdict_already_final.
+    const different = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Second independent reject", requestId: randomUUID().toLowerCase() }),
+    });
+    expect(different.status).toBe(409);
+    expect(await different.json()).toMatchObject({ code: "verdict_already_final", currentStatus: "rejected" });
+
+    const stateAfter = store.getFullState();
+    const art = stateAfter.artifacts.find((a) => a.id === d.artifactId)!;
+    expect(stateAfter.comments.filter((c) => c.artifactId === d.artifactId && c.verdictFeedback)).toHaveLength(1);
+    expect((art.statusHistory ?? []).filter((h) => h.status === "rejected")).toHaveLength(1);
+  });
+
+  it("surfaces incomplete session discovery and disables auto-select when another session state fails", async () => {
+    world = new StanceWorld("dp-decide-partial-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const wFail = await world.wrapper("sess_fail");
+    const wOk = await world.wrapper("sess_ok");
+
+    // First: wOk has 0 open cards while wFail returns HTTP 500 -> exits 1 (not "No open decision cards found").
+    const failFetch: typeof fetch = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (String(input).endsWith("/api/state") && headers.get("X-Session-Id") === wFail.sessionId) {
+        return new Response(JSON.stringify({ error: "corrupt" }), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
+      return globalThis.fetch(input, init);
+    };
+
+    const tZeroPartial = terminal(world.dir, { fetch: failFetch });
+    expect(await runDecideCommand([], tZeroPartial.io)).toBe(1);
+    expect(tZeroPartial.err.join("")).toContain("Incomplete discovery");
+    expect(tZeroPartial.err.join("")).toContain(wFail.sessionId);
+    expect(tZeroPartial.out.join("")).not.toContain("No open decision cards found");
+
+    // Second: wOk has 1 open card while wFail fails -> warns and requires explicit card selection instead of auto-selecting.
+    await wOk.call("present_options", {
+      title: "Partial list survivor",
+      context: "Should require explicit confirmation",
+      options: SAMPLE_OPTIONS,
+    });
+    const tCancelPartial = terminal(world.dir, { answers: ["q"], fetch: failFetch });
+    expect(await runDecideCommand([], tCancelPartial.io)).toBe(1);
+    expect(tCancelPartial.err.join("")).toContain("Incomplete discovery");
+    expect(tCancelPartial.out.join("")).toContain("Open decision cards (1, partial discovery)");
+    expect(world.store(wOk.sessionId).getFullState().decisions[0]!.response).toBeUndefined();
+
+    // Selecting "1" explicitly resolves it cleanly.
+    const tPickPartial = terminal(world.dir, { answers: ["1", "1", "", "decide"], fetch: failFetch });
+    expect(await runDecideCommand([], tPickPartial.io)).toBe(0);
+    expect(world.store(wOk.sessionId).getFullState().decisions[0]!.response?.optionId).toBe("opt_sqlite");
+    expect(projectHashOf(world.dir)).toBeTruthy();
   });
 });

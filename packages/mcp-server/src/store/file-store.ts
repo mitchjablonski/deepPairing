@@ -1147,8 +1147,9 @@ export class FileStore implements IStore {
       // transition. A future timeline view shows these tags inline; the
       // daemon log already does, so silent transitions surface immediately.
       const feedbackCommentId = options?.feedbackCommentId;
-      const bindFeedback = art.type === "page" && feedbackCommentId && (
-        (status === "revised" && reason === "ui_revise_button") || (status === "rejected" && reason === "ui_reject_button")
+      const bindFeedback = feedbackCommentId && (
+        (art.type === "page" && ((status === "revised" && reason === "ui_revise_button") || (status === "rejected" && reason === "ui_reject_button"))) ||
+        (art.type === "decision" && status === "rejected" && reason === "ui_reject_button")
       ) && !this.comments.some((comment) => comment.id === feedbackCommentId) &&
         this.verdictFeedbackReservations(feedbackCommentId).length === 0;
       const event = { status, at: now, reason, ...(bindFeedback ? { feedbackCommentId } : {}),

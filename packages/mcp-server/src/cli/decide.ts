@@ -3,10 +3,11 @@
  *
  * Reads live sessions and open option cards from the running daemon via the
  * same bearer + project-hash-gated HTTP API the companion UI uses, and commits
- * either an option pick (`POST /api/decisions/:decisionId`) or a whole-card
- * rejection (`POST /api/artifacts/:artifactId/status`). Never writes store
- * files directly and never spawns a daemon.
+ * either an option pick (`POST /api/decisions/:decisionId`) or a fenced
+ * whole-card rejection (`POST /api/decisions/:decisionId/reject`). Never writes
+ * store files directly and never spawns a daemon.
  */
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   ArtifactSchema,
@@ -49,6 +50,14 @@ interface DaemonStatePayload {
   sessionId?: string | null;
   artifacts?: unknown[];
   decisions?: unknown[];
+  comments?: unknown[];
+}
+
+interface FailedSessionRead {
+  sessionId: string;
+  label?: string;
+  title?: string;
+  reason: string;
 }
 
 interface OpenDecisionCard {
@@ -71,9 +80,16 @@ interface ClosedDecisionMatch {
   selectedOptionTitle?: string;
 }
 
-type CandidateLookup =
-  | { open: OpenDecisionCard[]; closedMatch?: undefined }
-  | { open: OpenDecisionCard[]; closedMatch: ClosedDecisionMatch };
+interface CandidateLookup {
+  open: OpenDecisionCard[];
+  failedSessions: FailedSessionRead[];
+  closedMatch?: ClosedDecisionMatch;
+}
+
+interface DaemonTarget {
+  base: string;
+  headers: Record<string, string>;
+}
 
 function color(env: NodeJS.ProcessEnv) {
   const on = !env.NO_COLOR;
@@ -96,7 +112,7 @@ export function decideSafetyRefusal(args: readonly string[], io: Pick<DecideIo, 
   return null;
 }
 
-function daemonTarget(io: Pick<DecideIo, "projectRoot">): { base: string; headers: Record<string, string> } | null {
+function daemonTarget(io: Pick<DecideIo, "projectRoot">): DaemonTarget | null {
   const info = readDaemonInfo(io.projectRoot);
   if (!info?.port || !info.authToken) return null;
   return {
@@ -156,9 +172,22 @@ function indexDecisionsByArtifactAndId(rawDecisions: unknown[]): {
   return { byDecisionId, byArtifactId };
 }
 
+function findMatchingDecisionRecord(
+  artifact: Artifact,
+  byDecisionId: Map<string, DecisionRecord>,
+  byArtifactId: Map<string, DecisionRecord>,
+): DecisionRecord | undefined {
+  const contentDecisionId = typeof (artifact.content as { decisionId?: unknown })?.decisionId === "string"
+    ? (artifact.content as { decisionId: string }).decisionId
+    : undefined;
+  return (contentDecisionId ? byDecisionId.get(contentDecisionId) : undefined)
+    ?? byArtifactId.get(artifact.id)
+    ?? byDecisionId.get(artifact.id);
+}
+
 async function discoverDecisions(
   io: DecideIo,
-  target: { base: string; headers: Record<string, string> },
+  target: DaemonTarget,
   requestedId?: string,
 ): Promise<{ ok: true; lookup: CandidateLookup } | { ok: false; message: string }> {
   const sessionsRes = await io.fetch(`${target.base}/api/active-sessions`, {
@@ -172,12 +201,14 @@ async function discoverDecisions(
     return { ok: false, message: `The daemon refused active-sessions (${safeText(detail)}).` };
   }
   const sessionsPayload = await sessionsRes.json().catch(() => null) as { sessions?: unknown } | null;
-  const sessions = Array.isArray(sessionsPayload?.sessions)
-    ? sessionsPayload.sessions.filter((s): s is ActiveSessionEntry =>
-      !!s && typeof s === "object" && typeof (s as { sessionId?: unknown }).sessionId === "string")
-    : [];
+  if (!sessionsPayload || !Array.isArray(sessionsPayload.sessions)) {
+    return { ok: false, message: "The daemon returned an unreadable active-sessions payload." };
+  }
+  const sessions = sessionsPayload.sessions.filter((s): s is ActiveSessionEntry =>
+    !!s && typeof s === "object" && typeof (s as { sessionId?: unknown }).sessionId === "string");
 
   const open: OpenDecisionCard[] = [];
+  const failedSessions: FailedSessionRead[] = [];
   let closedMatch: ClosedDecisionMatch | undefined;
 
   for (const session of sessions) {
@@ -185,21 +216,26 @@ async function discoverDecisions(
       headers: { ...target.headers, "X-Session-Id": session.sessionId },
       redirect: "error",
     }).catch(() => null);
-    if (!stateRes?.ok) continue;
+    if (!stateRes) {
+      failedSessions.push({ sessionId: session.sessionId, label: session.label, title: session.title, reason: "network error" });
+      continue;
+    }
+    if (!stateRes.ok) {
+      failedSessions.push({ sessionId: session.sessionId, label: session.label, title: session.title, reason: `HTTP ${stateRes.status}` });
+      continue;
+    }
     const state = await stateRes.json().catch(() => null) as DaemonStatePayload | null;
-    if (!state || !Array.isArray(state.artifacts)) continue;
+    if (!state || !Array.isArray(state.artifacts)) {
+      failedSessions.push({ sessionId: session.sessionId, label: session.label, title: session.title, reason: "invalid state payload" });
+      continue;
+    }
     const rawDecisions = Array.isArray(state.decisions) ? state.decisions : [];
     const { byDecisionId, byArtifactId } = indexDecisionsByArtifactAndId(rawDecisions);
 
     for (const rawArt of state.artifacts) {
       const artifact = normalizeArtifact(rawArt);
       if (!artifact || artifact.type !== "decision") continue;
-      const contentDecisionId = typeof (artifact.content as { decisionId?: unknown })?.decisionId === "string"
-        ? (artifact.content as { decisionId: string }).decisionId
-        : undefined;
-      const record = (contentDecisionId ? byDecisionId.get(contentDecisionId) : undefined)
-        ?? byArtifactId.get(artifact.id)
-        ?? byDecisionId.get(artifact.id);
+      const record = findMatchingDecisionRecord(artifact, byDecisionId, byArtifactId);
       const card = extractCardContent(artifact, record);
       if (!card) continue;
 
@@ -238,12 +274,18 @@ async function discoverDecisions(
     }
   }
 
-  return { ok: true, lookup: closedMatch ? { open, closedMatch } : { open } };
+  return { ok: true, lookup: closedMatch ? { open, failedSessions, closedMatch } : { open, failedSessions } };
 }
 
 function formatSessionTag(card: Pick<OpenDecisionCard, "sessionId" | "sessionLabel" | "sessionTitle">): string {
   const label = card.sessionLabel?.trim() || card.sessionTitle?.trim();
   return label ? `${safeText(label)} (${safeText(card.sessionId)})` : safeText(card.sessionId);
+}
+
+function formatFailedSessionsSummary(failedSessions: readonly FailedSessionRead[]): string {
+  return failedSessions
+    .map((f) => `${formatSessionTag({ sessionId: f.sessionId, sessionLabel: f.label, sessionTitle: f.title })}: ${safeText(f.reason)}`)
+    .join("; ");
 }
 
 function renderCard(card: OpenDecisionCard, projectRoot: string, c: ReturnType<typeof color>): string {
@@ -272,12 +314,13 @@ function renderCard(card: OpenDecisionCard, projectRoot: string, c: ReturnType<t
 }
 
 async function selectCard(
-  cards: OpenDecisionCard[],
+  lookup: CandidateLookup,
   requestedId: string | undefined,
-  closedMatch: ClosedDecisionMatch | undefined,
   io: DecideIo,
   c: ReturnType<typeof color>,
 ): Promise<{ card?: OpenDecisionCard; code: number }> {
+  const { open: cards, failedSessions, closedMatch } = lookup;
+
   if (requestedId !== undefined) {
     const match = cards.find((card) => card.decisionId === requestedId || card.artifact.id === requestedId);
     if (match) return { card: match, code: 0 };
@@ -292,17 +335,28 @@ async function selectCard(
       }
       return { code: 1 };
     }
-    io.writeErr(`  ${c.red("✗")} No open decision card matching "${safeText(requestedId)}" was found in active sessions.\n`);
+    const failedNote = failedSessions.length > 0
+      ? ` Unreadable sessions: ${formatFailedSessionsSummary(failedSessions)}.`
+      : "";
+    io.writeErr(`  ${c.red("✗")} No open decision card matching "${safeText(requestedId)}" was found in active sessions.${failedNote}\n`);
     return { code: 1 };
   }
 
+  if (failedSessions.length > 0) {
+    io.writeErr(`  ${c.yellow("!")} Incomplete discovery — could not read state for ${failedSessions.length} active session(s): ${formatFailedSessionsSummary(failedSessions)}.\n`);
+  }
+
   if (cards.length === 0) {
+    if (failedSessions.length > 0) {
+      io.writeErr(`  ${c.red("✗")} Could not verify whether open decision cards exist because session discovery was incomplete.\n`);
+      return { code: 1 };
+    }
     io.write("  No open decision cards found for this project.\n");
     return { code: 0 };
   }
-  if (cards.length === 1) return { card: cards[0], code: 0 };
+  if (cards.length === 1 && failedSessions.length === 0) return { card: cards[0], code: 0 };
 
-  io.write(`\n  Open decision cards (${cards.length}):\n`);
+  io.write(`\n  Open decision cards (${cards.length}${failedSessions.length > 0 ? ", partial discovery" : ""}):\n`);
   cards.forEach((card, idx) => {
     const stakes = card.stakes === "high" ? ` ${c.yellow("[high]")}` : "";
     io.write(`  [${idx + 1}] ${safeText(card.title)}${stakes}  (${safeText(card.decisionId)} • ${formatSessionTag(card)})\n`);
@@ -320,13 +374,120 @@ async function selectCard(
   return { card: cards[index - 1], code: 0 };
 }
 
-function readServerError(body: unknown, status: number, fallbackVerb: string): string {
+function extractServerMessage(body: unknown): string | null {
   if (body && typeof body === "object" && !Array.isArray(body)) {
     const rec = body as Record<string, unknown>;
     if (typeof rec.message === "string" && rec.message.trim()) return safeText(rec.message);
     if (typeof rec.error === "string" && rec.error.trim()) return safeText(rec.error);
   }
-  return `The daemon refused to ${fallbackVerb} (${status}).`;
+  return null;
+}
+
+function readServerError(body: unknown, status: number, fallbackVerb: string): string {
+  return extractServerMessage(body) ?? `The daemon refused to ${fallbackVerb} (${status}).`;
+}
+
+async function readCardState(
+  io: DecideIo,
+  target: DaemonTarget,
+  card: OpenDecisionCard,
+): Promise<{ ok: true; artifact?: Artifact; record?: DecisionRecord; comments: Array<{ id?: unknown }> } | { ok: false }> {
+  const res = await io.fetch(`${target.base}/api/state`, {
+    headers: { ...target.headers, "X-Session-Id": card.sessionId },
+    redirect: "error",
+  }).catch(() => null);
+  if (!res?.ok) return { ok: false };
+  const state = await res.json().catch(() => null) as DaemonStatePayload | null;
+  if (!state || !Array.isArray(state.artifacts)) return { ok: false };
+  const artifacts = state.artifacts.map(normalizeArtifact).filter((a): a is Artifact => a !== null);
+  const { byDecisionId, byArtifactId } = indexDecisionsByArtifactAndId(Array.isArray(state.decisions) ? state.decisions : []);
+  const artifact = artifacts.find((a) => a.id === card.artifact.id);
+  const record = byDecisionId.get(card.decisionId) ?? byArtifactId.get(card.artifact.id);
+  const comments = Array.isArray(state.comments)
+    ? state.comments.filter((cm): cm is { id?: unknown } => !!cm && typeof cm === "object")
+    : [];
+  return { ok: true, artifact, record, comments };
+}
+
+async function reconcilePickOutcome(
+  io: DecideIo,
+  target: DaemonTarget,
+  card: OpenDecisionCard,
+  chosenOption: DecisionOption,
+  c: ReturnType<typeof color>,
+): Promise<number> {
+  const snapshot = await readCardState(io, target, card);
+  if (!snapshot.ok) {
+    io.writeErr(
+      `  ${c.red("✗")} Outcome unknown: the daemon's response was lost and readback failed. ` +
+      "Check the companion UI or re-run `deeppairing decide` before retrying.\n",
+    );
+    return 1;
+  }
+  const pickedId = snapshot.record?.response?.optionId;
+  if (pickedId === chosenOption.id) {
+    io.write(`  ${c.green("✓")} Verified committed: decided "${safeText(card.title)}" (${safeText(card.decisionId)}) → ${safeText(chosenOption.title)}.\n`);
+    return 0;
+  }
+  if (pickedId) {
+    const winnerTitle = card.options.find((o) => o.id === pickedId)?.title ?? pickedId;
+    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" was resolved to "${safeText(winnerTitle)}" elsewhere; your pick was not applied.\n`);
+    return 1;
+  }
+  if (snapshot.artifact && (isClosedArtifactStatus(snapshot.artifact.status) || !decisionCanAcceptAnswer(snapshot.artifact.status))) {
+    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" is now ${safeText(snapshot.artifact.status)}; your pick was not applied.\n`);
+    return 1;
+  }
+  io.writeErr(
+    `  ${c.red("✗")} Outcome unknown: couldn't confirm whether your pick was committed ` +
+    "(the daemon's answer was lost and the card still appears pending). Refresh before retrying.\n",
+  );
+  return 1;
+}
+
+async function reconcileRejectOutcome(
+  io: DecideIo,
+  target: DaemonTarget,
+  card: OpenDecisionCard,
+  expectedCommentId: string,
+  c: ReturnType<typeof color>,
+): Promise<number> {
+  const snapshot = await readCardState(io, target, card);
+  if (!snapshot.ok) {
+    io.writeErr(
+      `  ${c.red("✗")} Outcome unknown: the daemon's response was lost and readback failed. ` +
+      "Check the companion UI or re-run `deeppairing decide` before retrying.\n",
+    );
+    return 1;
+  }
+  const art = snapshot.artifact;
+  const matchedThisAttempt = !!art && art.status === "rejected" && (
+    (art.statusHistory ?? []).some((h) => h.status === "rejected" && h.feedbackCommentId === expectedCommentId) ||
+    snapshot.comments.some((cm) => cm.id === expectedCommentId)
+  );
+  if (matchedThisAttempt) {
+    io.write(`  ${c.green("✓")} Verified committed: rejected decision card "${safeText(card.title)}" (${safeText(card.decisionId)}).\n`);
+    return 0;
+  }
+  const pickedId = snapshot.record?.response?.optionId;
+  if (pickedId) {
+    const winnerTitle = card.options.find((o) => o.id === pickedId)?.title ?? pickedId;
+    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" was resolved to "${safeText(winnerTitle)}" instead; your rejection was not recorded.\n`);
+    return 1;
+  }
+  if (art && art.status === "rejected") {
+    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" was rejected elsewhere (not by this attempt).\n`);
+    return 1;
+  }
+  if (art && (isClosedArtifactStatus(art.status) || !decisionCanAcceptAnswer(art.status))) {
+    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" is now ${safeText(art.status)}; your rejection was not recorded.\n`);
+    return 1;
+  }
+  io.writeErr(
+    `  ${c.red("✗")} Outcome unknown: couldn't confirm whether the rejection went through ` +
+    "(the daemon's answer was lost and the card still appears pending). Refresh before retrying.\n",
+  );
+  return 1;
 }
 
 /**
@@ -367,7 +528,7 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
     return 1;
   }
 
-  const selected = await selectCard(discovery.lookup.open, requestedId, discovery.lookup.closedMatch, io, c);
+  const selected = await selectCard(discovery.lookup, requestedId, io, c);
   if (!selected.card) return selected.code;
   const card = selected.card;
 
@@ -399,27 +560,35 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
       return 1;
     }
 
-    const res = await io.fetch(`${target.base}/api/artifacts/${encodeURIComponent(card.artifact.id)}/status`, {
+    const requestId = randomUUID().toLowerCase();
+    const expectedCommentId = `cmt_dec_rej_${requestId}`;
+    const res = await io.fetch(`${target.base}/api/decisions/${encodeURIComponent(card.decisionId)}/reject`, {
       method: "POST",
       headers: sessionHeaders,
       redirect: "error",
       body: JSON.stringify({
-        status: "rejected",
         feedback: rawFeedback,
         ...(rawConcept ? { concept: rawConcept } : {}),
+        reviewedRevision: card.artifact.updatedAt,
+        requestId,
       }),
     }).catch(() => null);
     if (!res) {
-      io.writeErr(`  ${c.red("✗")} Couldn't reach the deepPairing daemon while recording the rejection.\n`);
-      return 1;
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, c);
     }
-    const body = await res.json().catch(() => null);
-    if (!res.ok) {
-      io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "reject this card")}\n`);
-      return 1;
+    const body = await res.json().catch(() => null) as { status?: unknown } | null;
+    if (res.ok) {
+      if (body?.status === "rejected") {
+        io.write(`  ${c.green("✓")} Rejected decision card "${safeText(card.title)}" (${safeText(card.decisionId)}).\n`);
+        return 0;
+      }
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, c);
     }
-    io.write(`  ${c.green("✓")} Rejected decision card "${safeText(card.title)}" (${safeText(card.decisionId)}).\n`);
-    return 0;
+    if (res.status >= 500 && !extractServerMessage(body)) {
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, c);
+    }
+    io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "reject this card")}\n`);
+    return 1;
   }
 
   const optIndex = /^\d+$/.test(action) ? Number.parseInt(action, 10) : 0;
@@ -450,20 +619,26 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
     body: JSON.stringify({
       optionId: chosenOption.id,
       ...(rawReasoning ? { reasoning: rawReasoning } : {}),
+      reviewedRevision: card.artifact.updatedAt,
     }),
   }).catch(() => null);
   if (!res) {
-    io.writeErr(`  ${c.red("✗")} Couldn't reach the deepPairing daemon while recording the decision.\n`);
-    return 1;
+    return reconcilePickOutcome(io, target, card, chosenOption, c);
   }
-  const body = await res.json().catch(() => null);
-  if (!res.ok) {
-    io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "record the decision")}\n`);
-    return 1;
+  const body = await res.json().catch(() => null) as { status?: unknown } | null;
+  if (res.ok) {
+    if (body?.status === "resolved") {
+      io.write(`  ${c.green("✓")} Decided "${safeText(card.title)}" (${safeText(card.decisionId)}) → ${safeText(chosenOption.title)}.\n`);
+      return 0;
+    }
+    return reconcilePickOutcome(io, target, card, chosenOption, c);
+  }
+  if (res.status >= 500 && !extractServerMessage(body)) {
+    return reconcilePickOutcome(io, target, card, chosenOption, c);
   }
 
-  io.write(`  ${c.green("✓")} Decided "${safeText(card.title)}" (${safeText(card.decisionId)}) → ${safeText(chosenOption.title)}.\n`);
-  return 0;
+  io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "record the decision")}\n`);
+  return 1;
 }
 
 /** Real interactive terminal wiring. */

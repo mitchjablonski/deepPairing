@@ -116,8 +116,19 @@ export type SuggestionUpdateBody = z.infer<typeof SuggestionUpdateBodySchema>;
 export const DecisionResolveBodySchema = z.object({
   optionId: z.string().min(1),
   reasoning: z.string().optional(),
+  reviewedRevision: z.string().max(64).optional(),
 });
 export type DecisionResolveBody = z.infer<typeof DecisionResolveBodySchema>;
+
+// #620 — POST /api/decisions/:decisionId/reject — whole-card rejection behind
+// the same decision lock and revision/terminal fences as resolve.
+export const DecisionRejectBodySchema = z.object({
+  feedback: z.string().trim().min(3).max(2000),
+  concept: z.string().trim().max(200).optional(),
+  reviewedRevision: z.string().max(64).optional(),
+  requestId: z.string().uuid().transform((id) => id.toLowerCase()).optional(),
+});
+export type DecisionRejectBody = z.infer<typeof DecisionRejectBodySchema>;
 
 // #549 — POST /api/decisions/:decisionId/options/:optionId/never-suggest.
 // The explicit per-option "Never suggest this": records THAT one option as a
