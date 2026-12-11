@@ -335,7 +335,9 @@ const PINNED_CLI_PATTERN = new RegExp(
 /**
  * #854 — read-only inspection of existing agent instruction blocks for `doctor`.
  * Reports blocks pinned to an installed version strictly older than `currentVersion`.
- * Never throws and never follows symlinks outside `projectRoot`.
+ * Checks existing path segments with `lstatSync` before reading so static
+ * symlinks and non-regular files are skipped cleanly (read-only check; does not
+ * claim atomicity against concurrent same-UID parent directory swaps).
  */
 export function inspectPinnedAgentBlocks(
   projectRoot: string,
@@ -407,7 +409,7 @@ export function inspectPinnedAgentBlocks(
         pinnedVersion,
         currentVersion,
         text: `${file} pins deepPairing CLI v${pinnedVersion} (running v${currentVersion})`,
-        detail: `Informational — re-run \`${updateCmd}\` to update the pin (or add --track-latest to follow npm latest).`,
+        detail: `Informational — re-run \`${updateCmd}\` to update the pin (or add --track-latest to resolve npm latest at each fresh guide entry; the guide itself still pins commands for that task).`,
       });
     } catch {
       // Read-only diagnostic: skip unreadable or invalid files without failing doctor.

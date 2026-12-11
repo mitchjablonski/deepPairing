@@ -6,7 +6,7 @@ import { SERVER_VERSION } from "../version.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
 import { getGlobalStore } from "../store/global-store.js";
 import { buildLedgerHealthReport, shQuote } from "../store/ledger-health.js";
-import { cliInvocation, installedMcpServerConfig } from "../cli-invocation.js";
+import { cliInvocation, installedMcpServerConfig, PACKAGE_NAME } from "../cli-invocation.js";
 import { inspectMcpLauncher, repairMcpLauncher } from "./mcp-launcher-config.js";
 import { errorMessage } from "@deeppairing/shared";
 import { checkClock } from "./clock-check.js";
@@ -555,7 +555,10 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
     const stalePins = inspectPinnedAgentBlocks(
       opts.workspaceDir ?? cwd,
       SERVER_VERSION,
-      (agentHint) => cliInvocation(`setup-agent --agent ${agentHint}`, { pinVersion: true }),
+      (agentHint) =>
+        pluginManaged
+          ? `npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent ${agentHint}`
+          : cliInvocation(`setup-agent --agent ${agentHint}`, { pinVersion: true }),
     );
     for (const pin of stalePins) {
       console.log(`  ${dim("·")} ${pin.text}`);

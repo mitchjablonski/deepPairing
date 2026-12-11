@@ -376,7 +376,7 @@ describe("#854 — setup-agent pins the CLI version by default with --track-late
     expect(findings[0]!.detail).toContain("Informational");
     expect(findings[1]!.detail).toContain("setup-agent --agent copilot");
 
-    // Unpinned (--track-latest), newer version, outside-marker text, and symlinks produce zero findings.
+    // Unpinned (--track-latest), newer version, outside-marker text, and static symlinks on target or parent segments produce zero findings.
     runSetupAgentCommand(root, ["--agent", "codex", "--track-latest"], resolver("0.1.84"));
     runSetupAgentCommand(root, ["--agent", "copilot"], resolver("0.2.0"));
     fs.appendFileSync(path.join(root, "AGENTS.md"), `\nNote: npx -y -p ${PACKAGE_NAME}@0.1.0 deeppairing guide\n`);
@@ -420,6 +420,33 @@ describe("#854 — setup-agent pins the CLI version by default with --track-late
       const fixOutput = fixLines.join("\n").replace(ansiCsi, "");
       expect(fixOutput).not.toMatch(/Proposed fixes[\s\S]*AGENTS\.md/);
       expect(fs.readFileSync(path.join(fx.dir, "AGENTS.md"), "utf8")).toBe(before);
+    } finally {
+      fx.dispose();
+    }
+  });
+
+  it("plugin-managed doctor emits a pinned npx setup-agent command instead of repo-relative dist paths", async () => {
+    const fx = withGlobalStore("dp-854-plugin-doc-");
+    try {
+      fs.mkdirSync(path.join(fx.dir, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(fx.dir, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      runSetupAgentCommand(fx.dir, ["--agent", "codex"], resolver("0.1.0"));
+
+      const ansiCsi = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g");
+      const lines: string[] = [];
+      const orig = console.log;
+      console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+      try {
+        await doctor(fx.dir, { workspaceDir: fx.dir, pluginManaged: true });
+      } finally {
+        console.log = orig;
+      }
+      const output = lines.join("\n").replace(ansiCsi, "");
+      expect(output).toContain(`AGENTS.md pins deepPairing CLI v0.1.0 (running v${SERVER_VERSION})`);
+      expect(output).toContain(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent codex`);
+      expect(output).toContain("resolve npm latest at each fresh guide entry");
+      expect(output).not.toContain("dist/cli/init.js");
+      expect(output).not.toContain("packages/mcp-server");
     } finally {
       fx.dispose();
     }
