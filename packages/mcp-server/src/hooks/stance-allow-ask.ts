@@ -1,19 +1,21 @@
 /**
- * #470 slice 3 (design §3 "The CLI grant (D2), and the Bash prompt") — the
+ * #470 slice 3 (design §3 "The CLI grant (D2), and the Bash prompt") / #620 — the
  * narrow PreToolUse Bash check.
  *
- * `deeppairing stance allow` is the CLI door to a stance allowance. Its TTY,
- * flag and environment checks are one shell line away from the agent (a
- * scripted pty), so the real protection is a channel the agent can't answer:
- * when the AGENT's Bash tool runs a command containing `stance allow`, Claude
- * Code asks the human first.
+ * `deeppairing stance allow` and `deeppairing stance retire` are the CLI doors
+ * to a stance allowance or permanent retirement. Their TTY, flag and
+ * environment checks are one shell line away from the agent (a scripted pty),
+ * so the real protection is a channel the agent can't answer: when the
+ * AGENT's Bash tool runs a command containing `stance allow` or
+ * `stance retire`, Claude Code asks the human first.
  *
  * Deliberately narrow:
  *  - One decision. If any `"command"` string in the hook payload, after a
- *    JSON-aware decode (so `stance\tallow` / `stance\nallow` sent escaped are
- *    the real characters), matches the WORDS `stance<whitespace>+allow`
- *    case-insensitively, it prints a PreToolUse `ask`. Word boundaries keep
- *    `instance allowance` quiet; the real command's argument is always a word.
+ *    JSON-aware decode (so `stance\tallow` / `stance\nretire` sent escaped are
+ *    the real characters), matches the WORDS
+ *    `stance<whitespace>+(allow|retire)` case-insensitively, it prints a
+ *    PreToolUse `ask`. Word boundaries keep `instance allowance` and
+ *    `instance retired` quiet; the real command's argument is always a word.
  *  - Every other Bash command: no output, exit 0 — Claude Code behaves exactly
  *    as before. No stance or guardrail logic, no logging.
  *  - POSIX `sh` + `awk`, so it doesn't start `node` on every Bash call.
@@ -41,7 +43,7 @@
  */
 
 export const STANCE_ALLOW_ASK_REASON =
-  "The agent is trying to grant a stance allowance from the shell. Only allow this if you asked for it.";
+  "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
 
 export const STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 export const STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
@@ -57,9 +59,9 @@ const ASK_JSON = JSON.stringify({
 });
 
 export const STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing — narrow Bash check for \`stance allow\` (#470). GENERATED, do not
+# deepPairing — narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" (case-insensitive, any
+# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -105,7 +107,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+allow([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
