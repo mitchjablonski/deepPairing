@@ -1,7 +1,8 @@
 /**
  * #457 D2 — one name for a session, shared by the session bar (App) and the
  * Next-up bar's session label, so "which session is blocked?" reads the same
- * word in both places: its harness label when supplied, else its title
+ * word in both places: its label when supplied (DEEPPAIRING_SESSION_LABEL, or
+ * #857 the Claude Code session name the wrapper reads), else its title
  * (when it isn't just the id), else its
  * project, else "Session N" by position.
  */

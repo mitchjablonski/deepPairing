@@ -24,6 +24,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { DecisionOption } from "@deeppairing/shared";
 import { createDaemon, type CreateDaemonDeps, type Daemon } from "../create-daemon.js";
+import { DaemonClient } from "../client.js";
 import { FileStore } from "../../store/file-store.js";
 import { ownLockIdentity } from "../../store/file-lock.js";
 import type { IStore } from "../../store/store-interface.js";
@@ -132,6 +133,7 @@ it("refuses remaining internal writers at End's cutoff without touching records,
     ["metrics", { kind: "preflight_block", source: "session" }],
     ["preflight-block", { type: "preflight_blocked", artifactId: "plan", source: "session" }],
     ["rename", { title: "Other title" }],
+    ["label", { label: "Other label" }],
     ["recovered", {}],
     ["unregister", {}],
   ];
@@ -696,6 +698,51 @@ it("keeps the optional worker label separate from the session title across regis
   expect((await catalog()).find((session: { sessionId: string }) => session.sessionId === "worker-a")).not.toHaveProperty("label");
   expect((await register("worker-a", "🔎".repeat(90))).status).toBe(200);
   expect(await catalog()).toContainEqual(expect.objectContaining({ sessionId: "worker-a", label: "🔎".repeat(80) }));
+});
+
+it("#857 updates a registered session's label after registration and replays it on re-registration", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_857";
+  const catalogLabel = async () => {
+    const response = await daemon.app.request("/api/active-sessions", {
+      headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir) },
+    });
+    const { sessions } = await response.json() as { sessions: Array<{ sessionId: string; label?: string }> };
+    return sessions.find((session) => session.sessionId === sessionId)?.label;
+  };
+  // A fake transport: the real DaemonClient talks to the real daemon app in-process.
+  vi.stubGlobal("fetch", (async (url, init) => daemon.app.request(new Request(url, init))) as typeof fetch);
+  try {
+    const client = new DaemonClient(25001, sessionId, tmpDir, "test-token");
+    await client.register({ title: "Project", project: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    expect(await catalogLabel()).toBeUndefined();
+
+    await client.setSessionLabel("Reviewer \u202Eworker\u0007");
+    expect(await catalogLabel()).toBe("Reviewer worker");
+    await client.setSessionLabel("Renamed");
+    expect(await catalogLabel()).toBe("Renamed");
+
+    // Daemon forgets the session (restart): the next call re-registers with the latest label.
+    daemon.sessions.get(sessionId)?.dispose();
+    daemon.sessions.delete(sessionId);
+    daemon.sessionMeta.delete(sessionId);
+    await client.getArtifacts();
+    expect(await catalogLabel()).toBe("Renamed");
+
+    await client.setSessionLabel(undefined);
+    expect(await catalogLabel()).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  // An unregistered session cannot be labeled.
+  const response = await daemon.app.request("/api/internal/sessions/s_never_registered/label", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "Content-Type": "application/json" },
+    body: JSON.stringify({ label: "x" }),
+  });
+  expect(response.status).toBe(404);
+  expect(daemon.sessionMeta.has("s_never_registered")).toBe(false);
 });
 
 it("internal register never warms or creates a standalone review", async () => {

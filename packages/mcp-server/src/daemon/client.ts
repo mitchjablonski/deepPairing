@@ -465,6 +465,18 @@ export class DaemonClient implements IStore {
     await this.post("/rename", { title });
   }
 
+  /**
+   * #857 — replace the session's display label after registration. Kept in the
+   * replayed register meta so a daemon restart re-registers with it.
+   */
+  async setSessionLabel(label: string | undefined): Promise<void> {
+    await this.post("/label", { label: label ?? null });
+    if (this.lastRegisterMeta) {
+      const { label: _previous, ...rest } = this.lastRegisterMeta;
+      this.lastRegisterMeta = label ? { ...rest, label } : rest;
+    }
+  }
+
   async unregister(): Promise<void> {
     await this.post("/unregister");
   }

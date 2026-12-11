@@ -1103,6 +1103,26 @@ export function createDaemonRoutes(
     });
   });
 
+  // #857 — update the display label after registration (the wrapper derives
+  // it from the Claude Code session name, which can appear or change later).
+  // Memory-only display metadata, normalized like the register-time label.
+  app.post("/api/internal/sessions/:sessionId/label", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    const parsed = await readJsonObject(c);
+    if (!parsed.ok) return parsed.res;
+    const label = normalizeSessionLabel((parsed.body as { label?: unknown }).label);
+    // An unknown session 404s with session_not_registered, so the wrapper
+    // re-registers (replaying its label) instead of labeling nothing.
+    const r = requireStore(c, sessionId);
+    if (!r.ok) return r.response;
+    return withSessionWrite(c, r.store, () => {
+      const meta = sessionMeta.get(sessionId);
+      if (meta && label) meta.label = label;
+      else if (meta) delete meta.label;
+      return c.json({ status: "labeled" });
+    });
+  });
+
   app.post("/api/internal/sessions/:sessionId/unregister", async (c) => {
     const sessionId = c.req.param("sessionId");
     return withSessionIdWrite(c, sessionId, () => {

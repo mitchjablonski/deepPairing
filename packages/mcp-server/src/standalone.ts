@@ -18,6 +18,7 @@ import { resolveProjectRoot } from "./project-root.js";
 import { upsertProject } from "./store/project-registry.js";
 import { cliInvocation } from "./cli-invocation.js";
 import { deriveSessionId, normalizeSessionLabel } from "./session-id.js";
+import { claudeConfigDir, watchTranscriptLabel } from "./session-transcript-name.js";
 import { ensureCheckpointHook, isPluginManaged } from "./cli/setup-tasks.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -140,6 +141,25 @@ async function main() {
     splitMode: derived.mode === "split",
   });
   log(`Session registered: ${sessionId} (${projectName})`);
+
+  // #857 — without an explicit label, show the Claude Code session's own name
+  // (renamed, agent or generated title) so concurrent sessions in one folder
+  // are told apart. Read locally from the session transcript and refreshed on
+  // rename; the label itself is never logged.
+  if (!label && derived.mode === "split" && claudeSessionIdEnv) {
+    let pending: Promise<void> = Promise.resolve();
+    watchTranscriptLabel({
+      sessionId: claudeSessionIdEnv,
+      cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
+      configDir: claudeConfigDir(),
+      onLabel: (derivedLabel) => {
+        pending = pending
+          .then(() => client.setSessionLabel(derivedLabel))
+          .then(() => log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`))
+          .catch((err) => log(`Session label update failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`));
+      },
+    });
+  }
 
   // A plugin wrapper may adopt a daemon originally started by a neutral CLI.
   // Only after authenticated registration, install the project-local checkpoint

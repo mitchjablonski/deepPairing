@@ -92,7 +92,7 @@ You need Claude Code and Node on your `PATH`. Node 22 or 24 is recommended. Node
 
 If something is stuck, run `/deeppairing:doctor` (or `deeppairing doctor`) — it checks daemon, hook, ledger, clock, and standalone end-marker health — and see [docs/troubleshooting.md](docs/troubleshooting.md).
 
-If you launch the MCP wrapper from a harness, set `DEEPPAIRING_SESSION_LABEL` in the wrapper environment to name the current session in the Companion. It accepts up to 80 characters after whitespace normalization. The latest wrapper registration for the session determines its label. Supply the same label when launching a fresh wrapper. Standalone CLI reviews use their existing labels.
+The Companion names each Claude Code session after the session's own name: the name you give it with `/rename` (or its agent name), otherwise the title Claude Code generates. The wrapper reads only those name entries from the local session transcript and refreshes the label when the session is renamed. The name stays in the local daemon's memory. To override it, for example from a harness, set `DEEPPAIRING_SESSION_LABEL` in the wrapper environment. It accepts up to 80 characters after whitespace normalization, and control and bidirectional-formatting characters are removed. The latest wrapper registration for the session determines its label. Supply the same label when launching a fresh wrapper. Standalone CLI reviews use their existing labels.
 
 ## Standalone CLI
 

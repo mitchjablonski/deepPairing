@@ -46057,9 +46057,10 @@ import fs29 from "node:fs";
 import path34 from "node:path";
 
 // src/session-id.ts
+var LABEL_FORMAT_CHARS = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
 function normalizeSessionLabel(value) {
   if (typeof value !== "string") return void 0;
-  const trimmed = value.replace(/\s+/g, " ").trim();
+  const trimmed = value.replace(LABEL_FORMAT_CHARS, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
   return Array.from(trimmed).slice(0, 80).join("").trimEnd() || void 0;
 }
 
@@ -47135,6 +47136,20 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       if (meta3) meta3.title = title;
       broadcast(sessionId, { type: "session_renamed", sessionId, title });
       return c.json({ status: "renamed" });
+    });
+  });
+  app.post("/api/internal/sessions/:sessionId/label", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    const parsed = await readJsonObject(c);
+    if (!parsed.ok) return parsed.res;
+    const label = normalizeSessionLabel(parsed.body.label);
+    const r = requireStore(c, sessionId);
+    if (!r.ok) return r.response;
+    return withSessionWrite(c, r.store, () => {
+      const meta3 = sessionMeta.get(sessionId);
+      if (meta3 && label) meta3.label = label;
+      else if (meta3) delete meta3.label;
+      return c.json({ status: "labeled" });
     });
   });
   app.post("/api/internal/sessions/:sessionId/unregister", async (c) => {

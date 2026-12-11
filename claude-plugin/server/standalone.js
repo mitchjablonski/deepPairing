@@ -3227,8 +3227,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path24) {
-      let input = path24;
+    function removeDotSegments(path25) {
+      let input = path25;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3427,8 +3427,8 @@ var require_schemes = __commonJS({
         wsComponent.secure = void 0;
       }
       if (wsComponent.resourceName) {
-        const [path24, query] = wsComponent.resourceName.split("?");
-        wsComponent.path = path24 && path24 !== "/" ? path24 : void 0;
+        const [path25, query] = wsComponent.resourceName.split("?");
+        wsComponent.path = path25 && path25 !== "/" ? path25 : void 0;
         wsComponent.query = query;
         wsComponent.resourceName = void 0;
       }
@@ -6790,12 +6790,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list2, fs21, exportName) {
+    function addFormats(ajv, list2, fs22, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list2)
-        ajv.addFormat(f, fs21[f]);
+        ajv.addFormat(f, fs22[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7569,10 +7569,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path24) {
-  if (!path24)
+function getElementAtPath(obj2, path25) {
+  if (!path25)
     return obj2;
-  return path24.reduce((acc, key2) => acc?.[key2], obj2);
+  return path25.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -7981,11 +7981,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path24, issues) {
+function prefixIssues(path25, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path24);
+    iss.path.unshift(path25);
     return iss;
   });
 }
@@ -8132,16 +8132,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path24 = []) => {
+  const processError = (error52, path25 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path24, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path25, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else {
-        const fullpath = [...path24, ...issue2.path];
+        const fullpath = [...path25, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -8168,17 +8168,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error52, path24 = []) => {
+  const processError = (error52, path25 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path24, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path25, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else {
-        const fullpath = [...path24, ...issue2.path];
+        const fullpath = [...path25, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -8210,8 +8210,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path24 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path24) {
+  const path25 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path25) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -20903,13 +20903,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path24 = ref.slice(1).split("/").filter(Boolean);
-  if (path24.length === 0) {
+  const path25 = ref.slice(1).split("/").filter(Boolean);
+  if (path25.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path24[0] === defsKey) {
-    const key2 = path24[1];
+  if (path25[0] === defsKey) {
+    const key2 = path25[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -31415,11 +31415,11 @@ Each is a continuation of an existing thread (parentCommentId points at one of y
   } catch {
   }
   try {
-    const fs21 = await import("node:fs");
-    const path24 = await import("node:path");
-    const claudeMd = path24.join(process.cwd(), "CLAUDE.md");
-    if (fs21.existsSync(claudeMd)) {
-      const content = fs21.readFileSync(claudeMd, "utf-8");
+    const fs22 = await import("node:fs");
+    const path25 = await import("node:path");
+    const claudeMd = path25.join(process.cwd(), "CLAUDE.md");
+    if (fs22.existsSync(claudeMd)) {
+      const content = fs22.readFileSync(claudeMd, "utf-8");
       if (!content.includes("<!-- deepPairing -->")) {
         contextualParts.push(
           "\n\u{1F4A1} Tip: run `" + cliInvocation("init") + "` to add the deepPairing protocol to CLAUDE.md so the agent follows it on every session (optional \u2014 the plugin's pairing-protocol skill covers most of this already)."
@@ -32926,7 +32926,7 @@ function formatStyleWarnings(type, content) {
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path24, v: v2 }) => `- ${path24}: ${v2.message}`);
+  const lines = shown.map(({ path: path25, v: v2 }) => `- ${path25}: ${v2.message}`);
   return styleBlock(result.score, lines, rest);
 }
 function formatProseStyleWarnings(label, text, mode = "strict") {
@@ -32940,7 +32940,7 @@ function formatProseStyleWarnings(label, text, mode = "strict") {
   const located = [...result.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  return styleBlock(result.score, shown.map(({ path: path24, v: v2 }) => `- ${path24}: ${v2.message}`), rest);
+  return styleBlock(result.score, shown.map(({ path: path25, v: v2 }) => `- ${path25}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -33183,9 +33183,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path24) {
+function receivedSize(input, path25) {
   let cur = input;
-  for (const seg of path24) {
+  for (const seg of path25) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -33208,8 +33208,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path24) {
-  return path24.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path25) {
+  return path25.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw = err.issues;
@@ -33235,9 +33235,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path24 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path25 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path24}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path25}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -35234,7 +35234,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path24 = sanitizePath(file2.path, projectRoot2);
+  const path25 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc3(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -35251,7 +35251,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc3(path24)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc3(path25)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -35411,9 +35411,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path24 = sanitizePath(e.filePath, projectRoot2);
+    const path25 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path24 ? `<p class="anchor"><code>${esc3(path24 + range)}</code></p>` : "";
+    let anchor = path25 ? `<p class="anchor"><code>${esc3(path25 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -35570,9 +35570,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path24 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path25 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc3(path24)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc3(path25)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -46236,11 +46236,11 @@ var DaemonClient = class {
   async refreshAuthTokenFromDaemonInfo() {
     if (!this.projectRoot) return false;
     try {
-      const fs21 = await import("node:fs");
-      const path24 = await import("node:path");
-      const infoPath = path24.join(this.projectRoot, ".deeppairing", "daemon.json");
-      if (!fs21.existsSync(infoPath)) return false;
-      const raw = fs21.readFileSync(infoPath, "utf-8");
+      const fs22 = await import("node:fs");
+      const path25 = await import("node:path");
+      const infoPath = path25.join(this.projectRoot, ".deeppairing", "daemon.json");
+      if (!fs22.existsSync(infoPath)) return false;
+      const raw = fs22.readFileSync(infoPath, "utf-8");
       const info = JSON.parse(raw);
       if (typeof info.authToken !== "string" || !info.authToken) return false;
       if (info.authToken === this.authToken) return false;
@@ -46302,7 +46302,7 @@ var DaemonClient = class {
    * once with the stored meta and retries the original call. Other non-2xx
    * responses throw a structured error.
    */
-  async request(path24, init, isRetry = false) {
+  async request(path25, init, isRetry = false) {
     const extraHeaders = {};
     if (this.projectHash) extraHeaders["X-Project-Hash"] = this.projectHash;
     if (this.authToken) extraHeaders["Authorization"] = `Bearer ${this.authToken}`;
@@ -46313,19 +46313,19 @@ var DaemonClient = class {
     };
     let res;
     try {
-      res = await fetch(`${this.baseUrl}${path24}`, initWithHash);
+      res = await fetch(`${this.baseUrl}${path25}`, initWithHash);
     } catch (err2) {
       if (errorName(err2) === "AbortError" || errorName(err2) === "TimeoutError") throw err2;
       if (!isRetry) {
         const recovered = await this.recoverDaemonConnection();
-        if (recovered) return this.request(path24, init, true);
+        if (recovered) return this.request(path25, init, true);
       }
       throw new Error(
         `[deepPairing] daemon connection lost (likely after host sleep). Reconnect failed \u2014 run \`${cliInvocation("doctor")}\` to diagnose, or restart Claude Code.`
       );
     }
     if (res.ok) return res.json();
-    if (path24 === "/review-state" && res.status === 404 && res.headers.get("Content-Type")?.startsWith("text/plain") && await res.clone().text() === "404 Not Found") {
+    if (path25 === "/review-state" && res.status === 404 && res.headers.get("Content-Type")?.startsWith("text/plain") && await res.clone().text() === "404 Not Found") {
       return void 0;
     }
     let body = {};
@@ -46336,7 +46336,7 @@ var DaemonClient = class {
     if (res.status === 401 && body?.code === "daemon_auth_required" && !isRetry) {
       const rotated = await this.refreshAuthTokenFromDaemonInfo();
       if (rotated) {
-        return this.request(path24, init, true);
+        return this.request(path25, init, true);
       }
     }
     if (res.status === 404 && body?.code === "session_not_registered" && !isRetry && !isStandaloneSessionId(this.sessionId)) {
@@ -46347,7 +46347,7 @@ var DaemonClient = class {
       }
       await this.register(this.lastRegisterMeta);
       void this.notifyRecovered();
-      return this.request(path24, init, true);
+      return this.request(path25, init, true);
     }
     const msg = body?.error ?? `request failed (${res.status})`;
     const err = new Error(`[deepPairing] ${msg}`);
@@ -46368,15 +46368,15 @@ var DaemonClient = class {
       );
     }
   }
-  async post(path24, body) {
-    return this.request(path24, {
+  async post(path25, body) {
+    return this.request(path25, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: body != null ? JSON.stringify(body) : void 0
     });
   }
-  async get(path24) {
-    return this.request(path24, {});
+  async get(path25) {
+    return this.request(path25, {});
   }
   // --- Session lifecycle ---
   /**
@@ -46423,6 +46423,17 @@ var DaemonClient = class {
   }
   async renameSession(title) {
     await this.post("/rename", { title });
+  }
+  /**
+   * #857 — replace the session's display label after registration. Kept in the
+   * replayed register meta so a daemon restart re-registers with it.
+   */
+  async setSessionLabel(label) {
+    await this.post("/label", { label: label ?? null });
+    if (this.lastRegisterMeta) {
+      const { label: _previous, ...rest } = this.lastRegisterMeta;
+      this.lastRegisterMeta = label ? { ...rest, label } : rest;
+    }
   }
   async unregister() {
     await this.post("/unregister");
@@ -46942,9 +46953,9 @@ var DaemonClient = class {
    * 5xx from the daemon used to flow back as `data.results === undefined`
    * and the caller fell back to `[]` silently. Now non-2xx throws.
    */
-  async requestPublic(path24) {
+  async requestPublic(path25) {
     const init = this.projectHash ? { headers: { "X-Project-Hash": this.projectHash } } : {};
-    const res = await fetch(`http://localhost:${this.portFromBaseUrl()}${path24}`, init);
+    const res = await fetch(`http://localhost:${this.portFromBaseUrl()}${path25}`, init);
     if (res.ok) return res.json();
     let body = {};
     try {
@@ -47073,9 +47084,10 @@ function upsertProject(projectRoot2, now = /* @__PURE__ */ new Date()) {
 // src/session-id.ts
 import crypto4 from "node:crypto";
 import path22 from "node:path";
+var LABEL_FORMAT_CHARS = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
 function normalizeSessionLabel(value) {
   if (typeof value !== "string") return void 0;
-  const trimmed = value.replace(/\s+/g, " ").trim();
+  const trimmed = value.replace(LABEL_FORMAT_CHARS, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
   return Array.from(trimmed).slice(0, 80).join("").trimEnd() || void 0;
 }
 function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
@@ -47090,18 +47102,171 @@ function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
   return { sessionId: `${base}_${sanitized}`, mode: "split", claudeSessionId: sanitized };
 }
 
-// src/standalone.ts
+// src/session-transcript-name.ts
 import fs20 from "node:fs";
+import os6 from "node:os";
 import path23 from "node:path";
+var SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+var HEAD_BYTES = 256 * 1024;
+var TAIL_BYTES = 1024 * 1024;
+var MAX_META_LINE = 16 * 1024;
+var FIELD = {
+  "custom-title": "customTitle",
+  "agent-name": "agentName",
+  "ai-title": "aiTitle"
+};
+var PRECEDENCE = ["custom-title", "agent-name", "ai-title"];
+function claudeConfigDir(env = process.env, home = os6.homedir()) {
+  const configured = env.CLAUDE_CONFIG_DIR?.trim();
+  return configured ? configured : path23.join(home, ".claude");
+}
+function claudeProjectSlug(cwd) {
+  return cwd.replace(/[^a-zA-Z0-9]/g, "-");
+}
+function isRegularFile(file2) {
+  try {
+    return fs20.lstatSync(file2).isFile();
+  } catch {
+    return false;
+  }
+}
+function locateTranscript(opts) {
+  if (!SAFE_SESSION_ID.test(opts.sessionId)) return void 0;
+  const projects = path23.join(opts.configDir, "projects");
+  const fileName = `${opts.sessionId}.jsonl`;
+  const direct = path23.join(projects, claudeProjectSlug(opts.cwd), fileName);
+  if (isRegularFile(direct)) return direct;
+  let entries;
+  try {
+    entries = fs20.readdirSync(projects, { withFileTypes: true });
+  } catch {
+    return void 0;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const candidate = path23.join(projects, entry.name, fileName);
+    if (isRegularFile(candidate)) return candidate;
+  }
+  return void 0;
+}
+var TranscriptNameReader = class {
+  constructor(file2) {
+    this.file = file2;
+  }
+  file;
+  offset = 0;
+  latest = {};
+  /** The current derived label, or undefined when the transcript has no name yet. */
+  read() {
+    let fd;
+    try {
+      fd = fs20.openSync(this.file, "r");
+      const size = fs20.fstatSync(fd).size;
+      if (size < this.offset) {
+        this.offset = 0;
+        this.latest = {};
+      }
+      if (size > this.offset) {
+        if (this.offset === 0 && size > HEAD_BYTES + TAIL_BYTES) {
+          this.scan(fd, 0, HEAD_BYTES, false);
+          this.offset = this.scan(fd, size - TAIL_BYTES, size, true);
+        } else {
+          const start = Math.max(this.offset, size - TAIL_BYTES);
+          this.offset = this.scan(fd, start, size, start > this.offset);
+        }
+      }
+    } catch {
+      return this.current();
+    } finally {
+      if (fd !== void 0) fs20.closeSync(fd);
+    }
+    return this.current();
+  }
+  current() {
+    for (const kind of PRECEDENCE) {
+      const label = normalizeSessionLabel(this.latest[kind]);
+      if (label) return label;
+    }
+    return void 0;
+  }
+  /**
+   * Scan [start, end); `skipFirst` drops a line the window starts inside of.
+   * Returns the offset just past the last complete line, so a line still being
+   * written is read whole on the next scan.
+   */
+  scan(fd, start, end, skipFirst) {
+    const buffer = Buffer.alloc(end - start);
+    let read = 0;
+    while (read < buffer.length) {
+      const n = fs20.readSync(fd, buffer, read, buffer.length - read, start + read);
+      if (n === 0) break;
+      read += n;
+    }
+    const bytes = buffer.subarray(0, read);
+    const lastNewline = bytes.lastIndexOf(10);
+    if (lastNewline < 0) return read >= TAIL_BYTES ? start + read : start;
+    let lines = bytes.subarray(0, lastNewline).toString("utf8").split("\n");
+    if (skipFirst) lines = lines.slice(1);
+    for (const line of lines) {
+      if (line.length === 0 || line.length > MAX_META_LINE) continue;
+      const kind = PRECEDENCE.find((k) => line.includes(`"${k}"`));
+      if (!kind) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry !== "object") continue;
+      const record3 = entry;
+      if (record3.type !== kind) continue;
+      const value = record3[FIELD[kind]];
+      if (typeof value === "string") this.latest[kind] = value;
+    }
+    return start + lastNewline + 1;
+  }
+};
+function watchTranscriptLabel(opts) {
+  let reader;
+  let last;
+  let stopped = false;
+  const poll = () => {
+    if (stopped) return;
+    if (!reader) {
+      const file2 = locateTranscript(opts);
+      if (!file2) return;
+      reader = new TranscriptNameReader(file2);
+    }
+    const label = reader.read();
+    if (label !== last) {
+      last = label;
+      opts.onLabel(label);
+    }
+  };
+  poll();
+  const timer = setInterval(poll, opts.intervalMs ?? 1e4);
+  timer.unref?.();
+  return {
+    poll,
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    }
+  };
+}
+
+// src/standalone.ts
+import fs21 from "node:fs";
+import path24 from "node:path";
 var { projectRoot, source: projectRootSource, worktree: projectWorktree, worktreeRejected } = resolveProjectRoot();
-var dpDir = path23.join(projectRoot, ".deeppairing");
-var logFile = path23.join(dpDir, "server.log");
+var dpDir = path24.join(projectRoot, ".deeppairing");
+var logFile = path24.join(dpDir, "server.log");
 function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [mcp] ${msg}
 `;
   try {
-    fs20.mkdirSync(path23.dirname(logFile), { recursive: true });
-    fs20.appendFileSync(logFile, line);
+    fs21.mkdirSync(path24.dirname(logFile), { recursive: true });
+    fs21.appendFileSync(logFile, line);
   } catch {
   }
 }
@@ -47123,7 +47288,7 @@ async function main() {
     log(`WARN: daemon at port ${port} did not advertise authToken \u2014 internal calls will 401. Run \`${cliInvocation("doctor")}\` to refresh daemon.json.`);
   }
   log(`Daemon ready on port ${port}`);
-  const projectName = path23.basename(projectRoot);
+  const projectName = path24.basename(projectRoot);
   const claudeSessionIdEnv = process.env.CLAUDE_CODE_SESSION_ID;
   const derived = deriveSessionId(projectRoot, claudeSessionIdEnv);
   const sessionId = derived.sessionId;
@@ -47149,6 +47314,17 @@ async function main() {
     splitMode: derived.mode === "split"
   });
   log(`Session registered: ${sessionId} (${projectName})`);
+  if (!label && derived.mode === "split" && claudeSessionIdEnv) {
+    let pending = Promise.resolve();
+    watchTranscriptLabel({
+      sessionId: claudeSessionIdEnv,
+      cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
+      configDir: claudeConfigDir(),
+      onLabel: (derivedLabel) => {
+        pending = pending.then(() => client.setSessionLabel(derivedLabel)).then(() => log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`)).catch((err) => log(`Session label update failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`));
+      }
+    });
+  }
   if (isPluginManaged()) {
     try {
       const result = ensureCheckpointHook(projectWorktree?.workspaceRoot ?? projectRoot);
