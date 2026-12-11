@@ -40,8 +40,8 @@ describe("local remote review operator", () => {
   it("separates terminal issuance from the normal daemon token", async () => {
     const { request, daemonToken, operator, sessionId, preview } = fixture();
     const ticket = await preview();
-    expect((await request("/invite/preview", daemonToken, { sessionId })).status).toBe(404);
-    expect((await request("/invite", daemonToken, { sessionId, ticket })).status).toBe(404);
+    expect((await request("/invite/preview", daemonToken, { sessionId })).status).toBe(403);
+    expect((await request("/invite", daemonToken, { sessionId, ticket })).status).toBe(403);
     expect((await request("/invite", operator, { sessionId, ticket }, { "X-Project-Hash": "other" })).status).toBe(404);
     expect((await request("/invite", operator, { sessionId, ticket }, { Origin: origin.origin })).status).toBe(404);
     expect((await request("/invite", operator, { sessionId, ticket })).status).toBe(201);

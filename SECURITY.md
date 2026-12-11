@@ -360,7 +360,8 @@ review credentials.
 Invitation issuance uses a separate per-start capability stored in a private
 per-user directory on supported Linux filesystems. The ordinary daemon bearer
 cannot issue invitations. The CLI asks for typed confirmation in an
-interactive terminal. Processes that can run as your OS user can access the
+interactive terminal. Claude Code's Bash hook also asks before commands
+containing the words `remote invite`, with the permission-mode limits above. Processes that can run as your OS user can access the
 operator capability. Use a separate OS account or a sandbox if you need
 isolation from code running as that user. The daemon disables issuance when it
 cannot verify private storage, including on native Windows.

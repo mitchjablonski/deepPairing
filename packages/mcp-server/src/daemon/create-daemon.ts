@@ -660,6 +660,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       grants: remoteReview.grants,
       daemonToken: daemonAuthToken,
       getOperatorSecret: () => operatorSecret,
+      getSessionTitle: (sessionId) => sessionMeta.get(sessionId)?.title,
     }));
   }
 

@@ -53,7 +53,7 @@ export async function runRemoteReviewCommand(args: string[], io: RemoteIo): Prom
   const previewReply = await request(target.port, target.secret, "invite/preview", { sessionId });
   if (!previewReply?.ok) return fail("This session is unavailable for remote invitation.");
   const preview = await previewReply.json().catch(() => null) as {
-    ticket?: unknown; origin?: unknown; lifetimeMs?: unknown;
+    ticket?: unknown; origin?: unknown; lifetimeMs?: unknown; sessionTitle?: unknown;
   } | null;
 
   let origin: string | undefined;
@@ -70,7 +70,9 @@ export async function runRemoteReviewCommand(args: string[], io: RemoteIo): Prom
   io.write([
     "Invite a reader to this standalone review",
     `Project: ${terminalValue(io.projectRoot)}`,
-    `Session: ${sessionId}`,
+    ...(typeof preview.sessionTitle === "string" && preview.sessionTitle.trim()
+      ? [`Session title: ${terminalValue(preview.sessionTitle.slice(0, 256))}`] : []),
+    `Session ID: ${sessionId}`,
     `Origin: ${origin}`,
     `The single-use link can be redeemed for ${INVITATION_LIFETIME_MS / 60_000} minutes.`,
     `The reader gets up to ${GRANT_LIFETIME_MS / 3_600_000} hours of read-only access after redeeming it.`,

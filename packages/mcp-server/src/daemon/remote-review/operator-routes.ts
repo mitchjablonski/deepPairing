@@ -12,6 +12,7 @@ interface OperatorRoutes<T extends object> {
   grants: RemoteReviewGrants<T>;
   daemonToken: string;
   getOperatorSecret: () => string | undefined;
+  getSessionTitle?: (sessionId: string) => string | undefined;
 }
 
 /** Mount only on the daemon's local listener, after its top-level guards. */
@@ -35,7 +36,7 @@ export function createRemoteOperatorRoutes<T extends object>(options: OperatorRo
     const provided = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
     if (!expected || !provided || !OPERATOR_SECRET.test(provided) ||
         !timingSafeEqual(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"))) {
-      return c.notFound();
+      return c.json({ error: "Terminal operator authorization required." }, 403);
     }
     return next();
   };
@@ -50,8 +51,9 @@ export function createRemoteOperatorRoutes<T extends object>(options: OperatorRo
   app.post("/invite/preview", requireOperator, async (c) => {
     const sessionId = session(await c.req.json().catch(() => null));
     const ticket = sessionId && grants.preview(sessionId);
-    if (!ticket) return c.json({ error: "No live standalone review is available." }, 409);
-    return c.json({ ticket, origin: origin.origin, lifetimeMs: INVITATION_LIFETIME_MS });
+    if (!sessionId || !ticket) return c.json({ error: "No live standalone review is available." }, 409);
+    const sessionTitle = options.getSessionTitle?.(sessionId)?.slice(0, 256);
+    return c.json({ ticket, origin: origin.origin, lifetimeMs: INVITATION_LIFETIME_MS, sessionTitle });
   });
 
   app.post("/invite", requireOperator, async (c) => {
