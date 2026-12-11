@@ -31,7 +31,6 @@ import {
   acceptOutlineMessage,
   acceptPinsStatusReport,
   acceptPinPositions,
-  type PinPositions,
   askAnchor,
   buildChangesMessage,
   isReadyMessage,
@@ -67,7 +66,7 @@ import { commentPriorVersion } from "../../stores/artifact";
 import { PageRuleOutControl } from "./PageRuleOutControl";
 import { PageCommentStepper, type PageCommentStepperControl } from "./PageCommentStepper";
 import { PageMarginRail } from "./PageMarginRail";
-import { MARGIN_RAIL_WIDTH, marginRailFits } from "../../lib/marginRail";
+import { MARGIN_RAIL_WIDTH, createPinPositionsStore, marginRailFits, pinVisible } from "../../lib/marginRail";
 import { frameFocusFraction, scrollParentOf, useCommentNav, useCommentNavStore } from "../../stores/commentNav";
 import { PageShortcutHelp } from "./PageShortcutHelp";
 import { pageOptsIntoDark } from "../../lib/pageTheme";
@@ -918,10 +917,14 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // a page whose frame is half scrolled away can't be scrolled into the part
   // you can see, so "Show on page" is offered then too.
   const [pinOnScreen, setPinOnScreen] = useState(true);
-  const lastPositionsRef = useRef<PinPositions | null>(null);
-  /** Re-checked on each positions report, each move and each review scroll. */
+  // The frame's last valid report, kept here (not in the rail) so the rail
+  // draws at once when it mounts: the frame only reports on change.
+  const pinPositions = useMemo(() => createPinPositionsStore(), []);
+  /** Re-checked on each positions report, each move and each review scroll.
+   *  The pin counts as on screen only where the frame itself, the review's
+   *  visible box and the space above the docked bar all overlap it. */
   const checkPinOnScreen = useCallback(() => {
-    const p = lastPositionsRef.current;
+    const p = pinPositions.get();
     if (!p || (p.key !== undefined && p.key !== pinsKeyRef.current)) return setPinOnScreen(true);
     const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
     const entry = id ? queueRef.current.find((e) => e.comment.id === id) : undefined;
@@ -929,20 +932,18 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const f = iframeRef.current?.getBoundingClientRect();
     if (top === null || top === undefined || !f || !(f.height > 0)) return setPinOnScreen(true);
     const v = reviewViewport();
-    const y = f.top + top;
-    const h = p.heights[entry!.index] ?? 0;
-    setPinOnScreen(y + Math.max(h, 16) > v.top + 8 && y < Math.min(v.bottom, v.barTop ?? Infinity) - 8);
-  }, [reviewViewport]);
+    setPinOnScreen(pinVisible(f.top + top, p.heights[entry!.index] ?? 0, f, v));
+  }, [reviewViewport, pinPositions]);
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const p = acceptPinPositions(event, iframeRef.current?.contentWindow);
       if (!p) return;
-      lastPositionsRef.current = p;
+      pinPositions.set(p);
       checkPinOnScreen();
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [checkPinOnScreen]);
+  }, [checkPinOnScreen, pinPositions]);
   const placeActivePin = useCallback(() => {
     const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
     const entry = id ? queueRef.current.find((e) => e.comment.id === id) : undefined;
@@ -1594,17 +1595,28 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // #858 stage 2 — the margin rail beside the frame, when the panel has room
   // (with the outline column when the page has headings). The stepper is
   // there either way.
+  /** Like a pin clicked in the frame: a comment the list's filter hides
+   *  switches the filter to its bucket, so the list (and the step order)
+   *  holds the comment the rail just made current. */
+  const showInList = useCallback((id: string) => {
+    const entry = queueRef.current.find((e) => e.comment.id === id);
+    if (!entry) return;
+    const bucket = stateFilter(entry.state);
+    if (filterRef.current !== "all" && filterRef.current !== bucket) setFilterPick(bucket);
+  }, []);
   const marginRail = queue.length > 0 && (headings.length > 0 ? fit.marginWithOutline : fit.marginNoOutline);
   /** A rail marker picked: it becomes the current comment (the stepper, if
    *  open, follows); the frame scrolls only if its anchor isn't in view. */
   const pickFromRail = useCallback((id: string, inView: boolean) => {
+    showInList(id);
     const store = useCommentNavStore.getState();
     if (inView) store.highlight(artifactIdRef.current, id, "rail");
     else store.jumpTo(artifactIdRef.current, id, { origin: "rail" });
-  }, []);
+  }, [showInList]);
   const openFromRail = useCallback((id: string) => {
+    showInList(id);
     useCommentNavStore.getState().jumpTo(artifactIdRef.current, id, { origin: "rail", open: true });
-  }, []);
+  }, [showInList]);
   /** "← List": back to where you were in the list, focus on the row you
    *  entered from (or a visible one). */
   const backToList = useCallback(() => {
@@ -1645,6 +1657,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             : (text) => submitComment(artifact.id, text, { htmlAnchor: pinAnchor(c) }, { parentCommentId: c.id })
         }
         onResize={() => useCommentNavStore.getState().refocus(artifact.id)}
+        onReplyingChange={(open) => useCommentNavStore.getState().setReplying(artifact.id, open)}
         offlineReason={offlineReason}
       />
     );
@@ -2051,7 +2064,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             <PageMarginRail
               entries={queue}
               activeId={highlightId}
+              stepperOpen={stepperShown}
               iframeRef={iframeRef}
+              positions={pinPositions}
               pinsKey={pinsKey}
               onPick={pickFromRail}
               onOpen={openFromRail}

@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { acceptPinPositions, type PinPositions } from "../../lib/pageAnchorMessages";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { stateLabel, type QueueEntry } from "../../lib/pageReviewQueue";
-import { ACTIVE_MARKER_HEIGHT, MARKER_HEIGHT, layoutRail } from "../../lib/marginRail";
+import {
+  ACTIVE_MARKER_HEIGHT,
+  EDGE_HEIGHT,
+  MARKER_HEIGHT,
+  MORE_HEIGHT,
+  layoutRail,
+  type PinPositionsStore,
+} from "../../lib/marginRail";
 import { PinDot } from "./PageReviewQueue";
 
 /**
@@ -16,41 +22,48 @@ import { PinDot } from "./PageReviewQueue";
  * scrolled out of the frame become "↑ n above" / "↓ n below" jumps, and
  * comments with no spot on this version are listed in the footer.
  * Everything here is React text from the store; nothing from the frame is
- * rendered but those numbers.
+ * rendered but those numbers. The last report is held by the page renderer
+ * (`positions`), so a rail that mounts late draws at once.
+ *
+ * The rail navigates; it never composes. The current comment's marker offers
+ * "Reply / Resolve", which opens the comment bar (the one place to reply);
+ * while the bar is open on it the marker stays compact.
  */
 
 export interface PageMarginRailProps {
   entries: readonly QueueEntry[];
   activeId: string | null;
+  /** The comment bar is open (on `activeId`): its marker stays compact. */
+  stepperOpen?: boolean;
   iframeRef: RefObject<HTMLIFrameElement | null>;
+  /** The frame's last pin-positions report, held by the page renderer. */
+  positions: PinPositionsStore;
   /** The key of the pin list last sent to the frame: older reports are ignored. */
   pinsKey: string;
   /** A marker was picked; `inView` = its anchor is on screen in the frame. */
   onPick: (id: string, inView: boolean) => void;
-  /** Open the stepper on this comment (Reply / Resolve live there). */
+  /** Open the comment bar on this comment (Reply / Resolve live there). */
   onOpen: (id: string) => void;
 }
-
-const EDGE = 28; // the ↑ / ↓ jump buttons' band
 
 function snippet(text: string, n: number): string {
   const t = text.trim().replace(/\s+/g, " ");
   return t.length > n ? `${t.slice(0, n)}…` : t;
 }
 
-export function PageMarginRail({ entries, activeId, iframeRef, pinsKey, onPick, onOpen }: PageMarginRailProps) {
+export function PageMarginRail({
+  entries,
+  activeId,
+  stepperOpen = false,
+  iframeRef,
+  positions: store,
+  pinsKey,
+  onPick,
+  onOpen,
+}: PageMarginRailProps) {
   const rootRef = useRef<HTMLElement>(null);
-  const [positions, setPositions] = useState<PinPositions | null>(null);
+  const positions = useSyncExternalStore(store.subscribe, store.get, store.get);
   const [box, setBox] = useState<{ offset: number; band: number }>({ offset: 0, band: 0 });
-
-  useEffect(() => {
-    function onMessage(event: MessageEvent) {
-      const p = acceptPinPositions(event, iframeRef.current?.contentWindow);
-      if (p) setPositions(p);
-    }
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [iframeRef]);
 
   // Where the iframe sits relative to the rail (the frame box has a header
   // line above it) and how tall it is.
@@ -78,7 +91,8 @@ export function PageMarginRail({ entries, activeId, iframeRef, pinsKey, onPick, 
     return m;
   }, [entries]);
 
-  const top = current ? EDGE : 0;
+  // The current comment's marker is expanded unless the bar is open on it.
+  const expandedId = stepperOpen ? null : activeId;
   const layout = useMemo(() => {
     const items = entries.map((e) => {
       const t = current?.tops[e.index];
@@ -87,17 +101,21 @@ export function PageMarginRail({ entries, activeId, iframeRef, pinsKey, onPick, 
       return {
         id: e.comment.id,
         // Unknown until the frame reports: neither placed nor in the footer.
-        top: gone ? null : typeof t === "number" ? t - top : Number.NaN,
+        top: gone ? null : typeof t === "number" ? t : Number.NaN,
         height: typeof h === "number" ? h : 0,
-        size: e.comment.id === activeId ? ACTIVE_MARKER_HEIGHT : MARKER_HEIGHT,
+        size: e.comment.id === expandedId ? ACTIVE_MARKER_HEIGHT : MARKER_HEIGHT,
       };
     });
     const known = items.filter((i) => !Number.isNaN(i.top as number));
-    return layoutRail(known, Math.max(0, box.band - 2 * top));
-  }, [entries, current, activeId, box.band, top]);
+    return layoutRail(known, Math.max(0, box.band), { keep: activeId });
+  }, [entries, current, activeId, expandedId, box.band]);
 
   const inView = (id: string) => layout.placed.some((p) => p.id === id);
   const label = (e: QueueEntry) => `Comment ${e.index + 1}: ${snippet(e.comment.content, 80)}`;
+  const moreNames = (ids: string[]) => {
+    const first = byId[ids[0]!];
+    return first ? `comment ${first.index + 1}` : "the first";
+  };
   const jump = (ids: string[], last: boolean) => {
     const id = last ? ids[ids.length - 1] : ids[0];
     if (id) onPick(id, false);
@@ -105,6 +123,7 @@ export function PageMarginRail({ entries, activeId, iframeRef, pinsKey, onPick, 
 
   const marker = (e: QueueEntry, y: number | null) => {
     const active = e.comment.id === activeId;
+    const expanded = e.comment.id === expandedId;
     const chip = stateLabel(e.state);
     return (
       <div
@@ -112,7 +131,7 @@ export function PageMarginRail({ entries, activeId, iframeRef, pinsKey, onPick, 
         className={`${y === null ? "relative" : "absolute left-0 right-0"} rounded border text-left overflow-hidden ${
           active ? "border-accent-blue ring-1 ring-accent-blue bg-accent-blue-dim/20" : "border-border-default bg-surface-elevated"
         } ${e.state.kind === "addressed" ? "opacity-75" : ""}`}
-        style={{ ...(y === null ? {} : { top: y }), height: active ? ACTIVE_MARKER_HEIGHT : MARKER_HEIGHT }}
+        style={{ ...(y === null ? {} : { top: y }), height: expanded ? ACTIVE_MARKER_HEIGHT : MARKER_HEIGHT }}
         data-testid="page-margin-marker"
         data-comment-id={e.comment.id}
         data-active={active ? "true" : undefined}
@@ -123,25 +142,25 @@ export function PageMarginRail({ entries, activeId, iframeRef, pinsKey, onPick, 
           aria-current={active ? "true" : undefined}
           aria-label={label(e)}
           title={snippet(e.comment.content, 300)}
-          className={`w-full flex gap-1.5 px-1.5 py-1 text-left hover:bg-surface-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue ${active ? "items-start" : "items-center h-full"}`}
+          className={`w-full flex gap-1.5 px-1.5 py-1 text-left hover:bg-surface-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue ${expanded ? "items-start" : "items-center h-full"}`}
         >
           <PinDot n={e.index + 1} state={e.state} />
           <span className="flex-1 min-w-0">
-            {active && <span className="block text-2xs font-semibold text-text-muted">{chip.text}</span>}
-            <span className={`text-2xs text-text-primary break-words ${active ? "line-clamp-3" : "line-clamp-1"}`}>{e.comment.content}</span>
+            {expanded && <span className="block text-2xs font-semibold text-text-muted">{chip.text}</span>}
+            <span className={`text-2xs text-text-primary break-words ${expanded ? "line-clamp-3" : "line-clamp-1"}`}>{e.comment.content}</span>
           </span>
         </button>
-        {active && (
+        {expanded && (
           <div className="absolute bottom-1 right-1.5">
             <button
               type="button"
               onClick={() => onOpen(e.comment.id)}
-              aria-label={`Reply or resolve comment ${e.index + 1}`}
-              title="Open in the comment bar: Reply, Resolve, the whole thread"
+              aria-label={`Reply or resolve comment ${e.index + 1} in the comment bar`}
+              title="Opens it in the comment bar: Reply, Resolve, the whole thread"
               className="px-1.5 py-0.5 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
               data-testid="page-margin-open"
             >
-              Reply / Resolve
+              Reply / Resolve ↓
             </button>
           </div>
         )}
@@ -157,18 +176,33 @@ export function PageMarginRail({ entries, activeId, iframeRef, pinsKey, onPick, 
           <button
             type="button"
             onClick={() => jump(layout.above, true)}
-            className="absolute top-0 left-0 right-0 h-6 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated"
+            style={{ height: EDGE_HEIGHT - 4 }}
+            className="absolute top-0 left-0 right-0 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated"
             data-testid="page-margin-above"
           >
             ↑ {layout.above.length} above
           </button>
         )}
-        {layout.placed.map((p) => (byId[p.id] ? marker(byId[p.id]!, p.y + top) : null))}
+        {layout.placed.map((p) => (byId[p.id] ? marker(byId[p.id]!, p.y) : null))}
+        {layout.more && (
+          <button
+            type="button"
+            onClick={() => onOpen(layout.more!.ids[0]!)}
+            style={{ top: layout.more.y, height: MORE_HEIGHT }}
+            aria-label={`${layout.more.ids.length} more ${layout.more.ids.length === 1 ? "comment" : "comments"} here: open ${moreNames(layout.more.ids)} in the comment bar`}
+            title="No room for them all beside the page: open the first in the comment bar and step through"
+            className="absolute left-0 right-0 rounded border border-dashed border-border-default text-2xs text-text-secondary bg-surface-elevated hover:bg-surface-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+            data-testid="page-margin-more"
+          >
+            +{layout.more.ids.length} more
+          </button>
+        )}
         {layout.below.length > 0 && (
           <button
             type="button"
             onClick={() => jump(layout.below, false)}
-            className="absolute bottom-0 left-0 right-0 h-6 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated"
+            style={{ height: EDGE_HEIGHT - 4 }}
+            className="absolute bottom-0 left-0 right-0 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated"
             data-testid="page-margin-below"
           >
             ↓ {layout.below.length} below

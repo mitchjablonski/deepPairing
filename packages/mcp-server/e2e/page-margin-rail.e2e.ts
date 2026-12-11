@@ -147,3 +147,198 @@ test("#858 rail: a phone has no rail; the stepper is the bottom bar", async ({ p
     await daemon.close(info);
   }
 });
+
+/** #870 review — no two rail boxes overlap, and each sits inside the frame's band. */
+async function railBoxes(pane: ReturnType<Page["locator"]>) {
+  const rail = pane.getByTestId("page-margin-rail");
+  return rail.evaluate((el) => {
+    const band = el.querySelector('[data-testid="page-margin-band"]')!.getBoundingClientRect();
+    const boxes = Array.from(
+      el.querySelectorAll<HTMLElement>('[data-testid="page-margin-band"] > [data-testid="page-margin-marker"], [data-testid="page-margin-more"]'),
+    ).map((m) => {
+      const r = m.getBoundingClientRect();
+      return { top: r.top - band.top, bottom: r.bottom - band.top };
+    });
+    return { band: band.height, boxes: boxes.sort((a, b) => a.top - b.top) };
+  });
+}
+function expectNoOverlap(r: { band: number; boxes: { top: number; bottom: number }[] }) {
+  for (let i = 1; i < r.boxes.length; i++) expect(r.boxes[i]!.top).toBeGreaterThanOrEqual(r.boxes[i - 1]!.bottom - 0.5);
+  for (const b of r.boxes) {
+    expect(b.top).toBeGreaterThanOrEqual(-0.5);
+    expect(b.bottom).toBeLessThanOrEqual(r.band + 0.5);
+  }
+}
+
+test("#870 rail: a dense page never overlaps markers (the current one kept, the rest as +n more); a short page has room", async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const daemon = await AttentionDaemon.create(info);
+  try {
+    // Dense: 24 one-line items, every one commented.
+    const lines = Array.from({ length: 24 }, (_, i) => `Item ${i + 1}: TTL check`);
+    await daemon.post("rail-dense", "register", { title: "Dense" });
+    await daemon.post("rail-dense", "artifacts", {
+      id: "rail-page", type: "page", title: "Dense notes",
+      content: { title: "Dense notes", html: lines.map((l, i) => `<p id="d${i + 1}" style="margin:2px 0">${l}</p>`).join("") },
+    });
+    for (let i = 0; i < 24; i++) {
+      await daemon.post("rail-dense", "comments", {
+        id: `d${i + 1}`, artifactId: "rail-page", author: "human", content: `Dense comment ${i + 1}: still right?`,
+        target: { htmlAnchor: { kind: "element", locator: `#d${i + 1}`, quote: lines[i]!, version: 1 } },
+      });
+    }
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const pane = await openDense(page, daemon, "rail-dense");
+    await expect(pane.getByTestId("page-margin-more")).toBeVisible();
+    expectNoOverlap(await railBoxes(pane));
+    // Pick the last visible marker; it stays placed (expanded) and nothing overlaps.
+    const rail = pane.getByTestId("page-margin-rail");
+    await rail.getByTestId("page-margin-marker").last().getByRole("button").first().click();
+    await expect(rail.locator('[data-testid="page-margin-marker"][data-active="true"]')).toBeVisible();
+    expectNoOverlap(await railBoxes(pane));
+    if (capture) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: `${SHOTS}/dense.png` });
+    }
+    // "+n more" opens the comment bar on the first of the hidden ones.
+    await pane.getByTestId("page-margin-more").click();
+    await expect(pane.getByTestId("page-comment-stepper")).toBeVisible();
+
+    // Short: one paragraph, one comment, plenty of room.
+    await daemon.post("rail-short", "register", { title: "Short" });
+    await daemon.post("rail-short", "artifacts", {
+      id: "short-page", type: "page", title: "Short note",
+      content: { title: "Short note", html: `<h2 id="h">Summary</h2><p id="s1">${PARAS[0]}</p>` },
+    });
+    await daemon.post("rail-short", "comments", {
+      id: "s1", artifactId: "short-page", author: "human", content: "Short page comment: is the TTL right?",
+      target: { htmlAnchor: { kind: "element", locator: "#s1", quote: PARAS[0]!.slice(0, 40), version: 1 } },
+    });
+    await page.goto(`${daemon.baseURL}/?session=rail-short`);
+    const short = page.locator('[data-dp-pane][data-artifact-id="short-page"]:not([inert])');
+    await expect(short.getByTestId("page-annotation")).toHaveCount(1, { timeout: 15_000 });
+    await expect(short.getByTestId("page-margin-marker")).toHaveCount(1);
+    await expect(short.getByTestId("page-margin-more")).toHaveCount(0);
+    if (capture) await page.screenshot({ path: `${SHOTS}/short.png` });
+  } finally {
+    await daemon.close(info);
+  }
+});
+
+async function openDense(page: Page, daemon: AttentionDaemon, session: string) {
+  await page.goto(`${daemon.baseURL}/?session=${session}`);
+  const pane = page.locator('[data-dp-pane][data-artifact-id="rail-page"]:not([inert])');
+  await expect(pane.getByTestId("page-annotation")).toHaveCount(24, { timeout: 15_000 });
+  await expect(pane.getByTestId("page-margin-rail")).toBeVisible();
+  await expect(pane.getByTestId("page-margin-marker").first()).toBeVisible();
+  return pane;
+}
+
+test("#870 rail: narrow → wide → narrow → wide at the same height draws the rail at once each time", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  try {
+    await seed(daemon, "rail-resize");
+    await page.setViewportSize({ width: 1024, height: 900 });
+    const pane = await open(page, daemon, "rail-resize");
+    await expect(pane.getByTestId("page-margin-rail")).toHaveCount(0);
+    for (let round = 0; round < 2; round++) {
+      await page.setViewportSize({ width: 1920, height: 900 });
+      await expect(pane.getByTestId("page-review-grid")).toHaveAttribute("data-margin-rail", "on");
+      // No scroll, no new report needed: the markers are there.
+      await expect(pane.getByTestId("page-margin-marker").first()).toBeVisible({ timeout: 3000 });
+      if (capture && round === 1) {
+        mkdirSync(SHOTS, { recursive: true });
+        await page.screenshot({ path: `${SHOTS}/resize-wide-again.png` });
+      }
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await expect(pane.getByTestId("page-margin-rail")).toHaveCount(0);
+      if (capture && round === 0) await page.screenshot({ path: `${SHOTS}/resize-narrow.png` });
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});
+
+test("#870 rail: an anchor at the frame's top edge is in view, not counted above", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  try {
+    // A long page, so the frame can scroll any paragraph to its top edge.
+    const paras = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}: ${PARAS[0]!.replace(/^Paragraph 1: /, "")}`);
+    await daemon.post("rail-edge", "register", { title: "Edge anchors" });
+    await daemon.post("rail-edge", "artifacts", {
+      id: "edge-page", type: "page", title: "Long notes",
+      content: { title: "Long notes", html: paras.map((p, i) => `<p id="e${i + 1}">${p}</p>`).join("") },
+    });
+    for (const [k, n] of [2, 20, 24, 38].entries()) {
+      await daemon.post("rail-edge", "comments", {
+        id: `e${k + 1}`, artifactId: "edge-page", author: "human", content: `Edge comment ${k + 1} on paragraph ${n}`,
+        target: { htmlAnchor: { kind: "element", locator: `#e${n}`, quote: paras[n - 1]!.slice(0, 40), version: 1 } },
+      });
+    }
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${daemon.baseURL}/?session=rail-edge`);
+    const pane = page.locator('[data-dp-pane][data-artifact-id="edge-page"]:not([inert])');
+    await expect(pane.getByTestId("page-annotation")).toHaveCount(4, { timeout: 15_000 });
+    const frame = pane.frameLocator("iframe");
+    // Paragraph 20 (comment 2) 2px below the frame's top edge: scroll the
+    // frame's own document (not the review around it).
+    await frame.locator("#e20").evaluate((el) => {
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo(0, top - 2);
+    });
+    const iframeBox = (await pane.locator("iframe").boundingBox())!;
+    await expect.poll(async () => (await frame.locator("#e20").boundingBox())!.y - iframeBox.y).toBeLessThanOrEqual(6);
+    const rail = pane.getByTestId("page-margin-rail");
+    await expect(rail.locator('[data-testid="page-margin-marker"][data-comment-id="e2"]')).toBeVisible();
+    // Only comment 1 is above; comment 2 is in view, its marker clear of the ↑ button.
+    await expect(pane.getByTestId("page-margin-above")).toHaveText("↑ 1 above");
+    await expect(pane.getByTestId("page-margin-below")).toHaveText("↓ 1 below");
+    expectNoOverlap(await railBoxes(pane));
+    if (capture) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: `${SHOTS}/edge-anchor.png` });
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});
+
+test("#870 rail: light theme; one place to reply — the rail navigates, the general box steps back, its draft kept", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  try {
+    await seed(daemon, "rail-light");
+    await page.addInitScript(() => localStorage.setItem("dp-theme", "light"));
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const pane = await open(page, daemon, "rail-light");
+    const rail = pane.getByTestId("page-margin-rail");
+    const m1 = rail.locator('[data-testid="page-margin-marker"][data-comment-id="c1"]');
+    await m1.getByRole("button", { name: /^Comment 1/ }).click();
+    if (capture) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: `${SHOTS}/light-marker.png` });
+    }
+    // Reply / Resolve on the marker opens the bar; the marker goes compact.
+    await rail.getByTestId("page-margin-open").click();
+    await expect(pane.getByTestId("page-comment-stepper")).toBeVisible();
+    await expect(rail.getByTestId("page-margin-open")).toHaveCount(0);
+    await expect(rail.getByRole("textbox")).toHaveCount(0);
+    // Reply in the bar: the empty general box folds to one line.
+    await pane.getByTestId("page-stepper-reply").click();
+    await expect(page.getByTestId("message-input-folded")).toBeVisible();
+    if (capture) await page.screenshot({ path: `${SHOTS}/light-reply-one-place.png` });
+    // Close the reply: the general box is back; type a draft, reply again: the draft stays, muted.
+    await page.keyboard.press("Escape");
+    const general = page.getByPlaceholder(/Message the agent/);
+    await expect(general).toBeVisible();
+    await general.fill("a general steer, half written");
+    await pane.getByTestId("page-stepper-reply").click();
+    await expect(page.getByTestId("message-input-stepped-back")).toBeVisible();
+    await expect(general).toHaveValue("a general steer, half written");
+    if (capture) await page.screenshot({ path: `${SHOTS}/light-reply-draft-kept.png` });
+  } finally {
+    await daemon.close(info);
+  }
+});

@@ -18,7 +18,7 @@ beforeEach(() => {
   useArtifactStore.getState().reset();
   useArtifactStore.getState().addArtifact(pageArtifact);
   useArtifactStore.setState({ selectedArtifactId: pageArtifact.id });
-  useCommentNavStore.setState({ byArtifact: {} });
+  useCommentNavStore.setState({ byArtifact: {}, replyingIn: null });
   width = 1800;
   observers = [];
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
@@ -197,5 +197,103 @@ describe("#858 — the list clamps long comments to three lines", () => {
     const text = screen.getByTestId("page-annotation-text");
     expect(text.className).toMatch(/\bline-clamp-3\b/);
     expect(text.className).not.toMatch(/(^|\s)block(\s|$)/);
+  });
+});
+
+describe("#870 review — crowded anchors, frame-true edges, continuity, one place to reply", () => {
+  const nine = () => {
+    for (let i = 1; i <= 9; i++) useArtifactStore.getState().addComment(human(`cmt_${i}`, `Spot ${i}`));
+  };
+  const boxOf = (el: HTMLElement) => {
+    const top = parseFloat(el.style.top);
+    return { top, bottom: top + parseFloat(el.style.height) };
+  };
+
+  it("9 comments clustered in the frame never overlap: the current one keeps its place, the rest group into an accessible +n more", async () => {
+    nine();
+    // 9 collapsed markers need 9×40 + 8×6 = 408px; the frame is 364px tall.
+    vi.spyOn(HTMLIFrameElement.prototype, "clientHeight", "get").mockReturnValue(364);
+    const win = renderWithPositions([10, 20, 30, 40, 50, 60, 70, 80, 350]);
+    press("]");
+    press("]");
+    press("]");
+    press("]");
+    press("]"); // cmt_5 current
+    const key = (win.postMessage.mock.calls.map((c) => c[0]).filter((m: any) => m?.dp === "pins").at(-1) as any).key;
+    fromFrame(win, { dp: "pin-positions", tops: [10, 20, 30, 40, 50, 60, 70, 80, 350], heights: Array(9).fill(12), vh: 364, key });
+    const boxes = [...markers(), ...screen.queryAllByTestId("page-margin-more")]
+      .map((m) => boxOf(m))
+      .sort((a, b) => a.top - b.top);
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.top).toBeGreaterThanOrEqual(boxes[i - 1]!.bottom);
+    for (const b of boxes) {
+      expect(b.top).toBeGreaterThanOrEqual(0);
+      expect(b.bottom).toBeLessThanOrEqual(364);
+    }
+    expect(marker("cmt_5")).toHaveAttribute("data-active", "true");
+    const more = screen.getByTestId("page-margin-more");
+    const shown = markers().length;
+    expect(more).toHaveTextContent(`+${9 - shown} more`);
+    expect(more).toHaveAccessibleName(/more comments here: open comment \d+ in the comment bar/);
+    await userEvent.click(more);
+    expect(screen.getByTestId("page-comment-stepper")).toBeInTheDocument();
+  });
+
+  it("an anchor at the frame's very top edge is in view (not ↑ above), and markers clear the ↑ / ↓ buttons", () => {
+    seed();
+    renderWithPositions([4, -300, 900]);
+    expect(marker("cmt_1")).toBeTruthy();
+    expect(screen.getByTestId("page-margin-above")).toHaveTextContent("↑ 1 above");
+    expect(screen.getByTestId("page-margin-below")).toHaveTextContent("↓ 1 below");
+    // Pushed clear of the ↑ button's band.
+    expect(parseFloat(marker("cmt_1").style.top)).toBeGreaterThanOrEqual(28);
+  });
+
+  it("the rail draws at once when it mounts after the last report (narrow → wide, same height)", () => {
+    seed();
+    width = 900;
+    renderWithPositions([60, 300, 480]);
+    expect(screen.queryByTestId("page-margin-rail")).not.toBeInTheDocument();
+    width = 1800;
+    act(() => observers.forEach((cb) => cb([], {} as ResizeObserver)));
+    expect(screen.getByTestId("page-margin-rail")).toBeInTheDocument();
+    expect(markers()).toHaveLength(3);
+    expect(marker("cmt_2").style.top).toBe("300px");
+  });
+
+  it("Open filter: picking an addressed marker switches the list to its bucket (like a pin click); All stays All", async () => {
+    useArtifactStore.getState().addComment(human("cmt_1", "Cache invalidation"));
+    useArtifactStore.getState().addComment({ ...human("cmt_2", "TTL expiry"), humanResolvedAt: "2026-02-01T00:00:00.000Z" } as Comment);
+    renderWithPositions([60, 300]);
+    expect(screen.getByTestId("page-queue-filter-open")).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    expect(screen.getByTestId("page-queue-filter-addressed")).toHaveAttribute("aria-pressed", "true");
+    const row = screen.getAllByTestId("page-annotation").find((r) => r.getAttribute("data-comment-id") === "cmt_2")!;
+    expect(row).toHaveAttribute("aria-current", "true");
+    await userEvent.click(screen.getByTestId("page-queue-filter-all"));
+    await userEvent.click(within(marker("cmt_1")).getByRole("button", { name: /Comment 1/ }));
+    expect(screen.getByTestId("page-queue-filter-all")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("the rail navigates only: Reply / Resolve opens the bar and the marker turns compact (no second reply surface)", async () => {
+    seed();
+    renderWithPositions([60, 300, 480]);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    expect(marker("cmt_2").style.height).toBe("104px");
+    await userEvent.click(screen.getByTestId("page-margin-open"));
+    expect(screen.getByTestId("page-comment-stepper")).toBeInTheDocument();
+    expect(marker("cmt_2")).toHaveAttribute("data-active", "true");
+    expect(marker("cmt_2").style.height).toBe("40px");
+    expect(screen.queryByTestId("page-margin-open")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("page-margin-rail")).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("the comment bar's reply box tells the store it's open, and closing it clears that", async () => {
+    seed();
+    renderWithPositions([60, 300, 480]);
+    press("]");
+    await userEvent.click(within(screen.getByTestId("page-comment-stepper")).getByRole("button", { name: /^Reply/ }));
+    expect(useCommentNavStore.getState().replyingIn).toBe(pageArtifact.id);
+    await userEvent.keyboard("{Escape}");
+    expect(useCommentNavStore.getState().replyingIn).toBeNull();
   });
 });

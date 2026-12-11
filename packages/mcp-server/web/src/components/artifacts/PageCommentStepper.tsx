@@ -54,13 +54,15 @@ export interface PageCommentStepperProps {
   /** The bar changed height (Reply opened / closed): re-place the pin. */
   onResize?: () => void;
   offlineReason?: string | null;
+  /** The reply box opened / closed (also closed when the bar goes). */
+  onReplyingChange?: (open: boolean) => void;
 }
 
 const BTN =
   "shrink-0 px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed";
 
 export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperProps>(function PageCommentStepper(
-  { entry, anchor, thread, position, total, onStep, onClose, onBackToList, onShowOnPage, action, onResolve, onReply, onResize, offlineReason = null, controlRef, maxHeight = null },
+  { entry, anchor, thread, position, total, onStep, onClose, onBackToList, onShowOnPage, action, onResolve, onReply, onResize, offlineReason = null, controlRef, maxHeight = null, onReplyingChange },
   ref,
 ) {
   const id = useId();
@@ -115,6 +117,16 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     return true;
   };
   useImperativeHandle(controlRef, () => ({ dismissInner }));
+  // While this reply box is open the general message box steps back (one
+  // place to reply to a comment); it comes back when this one closes.
+  const replyOpen = replying && !!onReply;
+  const onReplyingRef = useRef(onReplyingChange);
+  onReplyingRef.current = onReplyingChange;
+  useEffect(() => {
+    if (!replyOpen) return;
+    onReplyingRef.current?.(true);
+    return () => onReplyingRef.current?.(false);
+  }, [replyOpen]);
 
   const sending = sendingFor === commentId;
   const send = async () => {
