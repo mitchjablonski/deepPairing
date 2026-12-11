@@ -47482,7 +47482,7 @@ function watchTranscriptLabel(opts) {
   const now = opts.now ?? Date.now;
   let reader;
   let desired;
-  let acknowledged;
+  let acknowledged = UNCONFIRMED;
   let inFlight;
   let stopped = false;
   let scanBackoffMs = intervalMs;

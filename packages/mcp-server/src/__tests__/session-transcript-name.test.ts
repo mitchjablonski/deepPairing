@@ -195,24 +195,27 @@ describe("watchTranscriptLabel", () => {
     const pub = fakePublisher();
     const watch = start(pub);
     try {
-      expect(pub.calls).toEqual([]);
+      await watch.idle();
+      // The first observation is always published, even "no name": a
+      // predecessor wrapper may have left a derived label on the session.
+      expect(pub.calls).toEqual([undefined]);
       fs.writeFileSync(transcript, message("first prompt"));
       watch.poll();
       await watch.idle();
-      expect(pub.calls).toEqual([]);
+      expect(pub.calls).toEqual([undefined]);
       fs.appendFileSync(transcript, aiTitle("Generated"));
       watch.poll(); await watch.idle();
       watch.poll(); await watch.idle();
       fs.appendFileSync(transcript, customTitle("Reviewer") + customTitle("Reviewer"));
       watch.poll(); await watch.idle();
-      expect(pub.calls).toEqual(["Generated", "Reviewer"]);
+      expect(pub.calls).toEqual([undefined, "Generated", "Reviewer"]);
     } finally {
       watch.stop();
     }
     fs.appendFileSync(transcript, customTitle("After stop"));
     watch.poll();
     await watch.idle();
-    expect(pub.calls).toEqual(["Generated", "Reviewer"]);
+    expect(pub.calls).toEqual([undefined, "Generated", "Reviewer"]);
   });
 
   it("retries a failed publish on the next poll until it is acknowledged", async () => {
@@ -302,10 +305,10 @@ describe("watchTranscriptLabel", () => {
       fs.writeFileSync(path.join(other, `${SID}.jsonl`), customTitle("Elsewhere"));
       clock = 59_000;
       watch.poll(); await watch.idle();
-      expect(pub.calls).toEqual([]); // still inside the first backoff window
+      expect(pub.calls).toEqual([undefined]); // still inside the first backoff window
       clock = 60_000;
       watch.poll(); await watch.idle();
-      expect(pub.calls).toEqual(["Elsewhere"]);
+      expect(pub.calls).toEqual([undefined, "Elsewhere"]);
     } finally {
       watch.stop();
     }

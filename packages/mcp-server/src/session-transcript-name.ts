@@ -231,10 +231,13 @@ export function watchTranscriptLabel(opts: {
   const now = opts.now ?? Date.now;
   let reader: TranscriptNameReader | undefined;
   let desired: string | undefined;
-  // UNCONFIRMED after a failed publish: the daemon (or a re-registration
-  // replaying the client's desired label) may hold the attempted value, so the
-  // next poll republishes whatever is desired, even a revert to the last ACK.
-  let acknowledged: string | undefined | typeof UNCONFIRMED;
+  // UNCONFIRMED at start and after a failed publish. At start, the daemon may
+  // still hold a predecessor wrapper's derived label for this session, so the
+  // first observation is always published, even "no name" (a clear). After a
+  // failure, the daemon (or a re-registration replaying the client's desired
+  // label) may hold the attempted value, so the next poll republishes whatever
+  // is desired, even a revert to the last ACK.
+  let acknowledged: string | undefined | typeof UNCONFIRMED = UNCONFIRMED;
   let inFlight: Promise<void> | undefined;
   let stopped = false;
   let scanBackoffMs = intervalMs;

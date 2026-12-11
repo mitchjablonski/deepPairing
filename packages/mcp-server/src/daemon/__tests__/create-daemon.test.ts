@@ -772,12 +772,14 @@ it("#857 a revert after a lost label receipt reaches the daemon, and a failed cl
     return daemon.app.request(req);
   }) as typeof fetch);
   const client = new DaemonClient(25002, sessionId, tmpDir, "test-token");
+  // As in the wrapper: register first, then start watching.
+  await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
   const watch = watchTranscriptLabel({
     sessionId: claudeSessionId, cwd: "/work", configDir, intervalMs: 60_000,
     publish: (label) => client.setSessionLabel(label),
   });
   try {
-    await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    await watch.idle();
     fs.writeFileSync(transcript, title("A"));
     watch.poll(); await watch.idle();
     expect(shown()).toBe("A");
@@ -809,6 +811,68 @@ it("#857 a revert after a lost label receipt reaches the daemon, and a failed cl
     expect(shown()).toBeUndefined();
   } finally {
     watch.stop();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("#857 a successor wrapper with a missing or nameless transcript clears the predecessor's derived label", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_successor_857";
+  const claudeSessionId = "0b7e2a5c-1111-4222-8333-944445555888";
+  const configDir = path.join(tmpDir, "claude-config");
+  const transcriptDir = path.join(configDir, "projects", "-work");
+  fs.mkdirSync(transcriptDir, { recursive: true });
+  const transcript = path.join(transcriptDir, `${claudeSessionId}.jsonl`);
+  const shown = () => daemon.sessionMeta.get(sessionId)?.label;
+  vi.stubGlobal("fetch", (async (url, init) => daemon.app.request(new Request(url, init))) as typeof fetch);
+  const watches: Array<{ stop(): void; idle(): Promise<void> }> = [];
+  // One wrapper generation: register (split mode), then watch the transcript.
+  const wrapper = async (port: number) => {
+    const client = new DaemonClient(port, sessionId, tmpDir, "test-token");
+    await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    const watch = watchTranscriptLabel({
+      sessionId: claudeSessionId, cwd: "/work", configDir, intervalMs: 60_000,
+      publish: (label) => client.setSessionLabel(label),
+    });
+    watches.push(watch);
+    await watch.idle();
+    return watch;
+  };
+  try {
+    // Predecessor derives a name, then goes away without clearing it.
+    fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", customTitle: "Predecessor", sessionId: claudeSessionId }) + "\n");
+    (await wrapper(25003)).stop();
+    expect(shown()).toBe("Predecessor");
+
+    // Successor with no transcript at all clears it.
+    fs.rmSync(transcript);
+    (await wrapper(25004)).stop();
+    expect(shown()).toBeUndefined();
+
+    // Same for a transcript that exists but carries no name.
+    fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", customTitle: "Again", sessionId: claudeSessionId }) + "\n");
+    (await wrapper(25005)).stop();
+    expect(shown()).toBe("Again");
+    fs.writeFileSync(transcript, JSON.stringify({ type: "user", message: { content: "hi" } }) + "\n");
+    (await wrapper(25006)).stop();
+    expect(shown()).toBeUndefined();
+
+    // An explicit harness label still wins over a deriving successor.
+    fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", customTitle: "Derived", sessionId: claudeSessionId }) + "\n");
+    const explicit = new DaemonClient(25007, sessionId, tmpDir, "test-token");
+    await explicit.register({ title: "Project", label: "Harness worker", expectedProjectRoot: tmpDir, splitMode: false });
+    const derivingWatch = watchTranscriptLabel({
+      sessionId: claudeSessionId, cwd: "/work", configDir, intervalMs: 60_000,
+      publish: (label) => explicit.setSessionLabel(label),
+    });
+    watches.push(derivingWatch);
+    await derivingWatch.idle();
+    expect(shown()).toBe("Harness worker");
+    fs.rmSync(transcript);
+    derivingWatch.poll(); await derivingWatch.idle();
+    expect(shown()).toBe("Harness worker");
+  } finally {
+    for (const watch of watches) watch.stop();
     vi.unstubAllGlobals();
   }
 });
