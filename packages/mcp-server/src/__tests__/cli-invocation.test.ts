@@ -11,6 +11,7 @@ import {
   isInstalledPackage,
   formatCliInvocation,
   mcpServerConfigFor,
+  migrateLegacyMcpServerConfig,
   cliInvocation,
   PACKAGE_NAME,
 } from "../cli-invocation.js";
@@ -32,10 +33,10 @@ describe("isInstalledPackage — node_modules segment is the signal", () => {
 });
 
 describe("mcpServerConfigFor — the .mcp.json server command per layout", () => {
-  it("installed → npx -y @deeppairing/mcp-server (resolves the server bin)", () => {
+  it("installed → explicitly select deeppairing-server", () => {
     expect(mcpServerConfigFor(INSTALLED_DIR)).toEqual({
       command: "npx",
-      args: ["-y", "@deeppairing/mcp-server"],
+      args: ["-y", "-p", "@deeppairing/mcp-server", "deeppairing-server"],
     });
   });
   it("source → node + absolute path to the compiled standalone.js", () => {
@@ -43,6 +44,32 @@ describe("mcpServerConfigFor — the .mcp.json server command per layout", () =>
       command: "node",
       args: ["/home/u/deepPairing/packages/mcp-server/dist/standalone.js"],
     });
+  });
+});
+
+describe("migrateLegacyMcpServerConfig", () => {
+  it("updates the old launcher without changing its environment or other fields", () => {
+    const old = { command: "npx", args: ["-y", PACKAGE_NAME], env: { WORKER: "review" }, cwd: "/repo" };
+    const migrated = migrateLegacyMcpServerConfig(old);
+    expect(migrated).toEqual({
+      command: "npx",
+      args: ["-y", "-p", PACKAGE_NAME, "deeppairing-server"],
+      env: { WORKER: "review" },
+      cwd: "/repo",
+    });
+    expect(old.args).toEqual(["-y", PACKAGE_NAME]);
+    expect(migrateLegacyMcpServerConfig(migrated)).toBeNull();
+  });
+
+  it.each([
+    { command: "npx", args: ["-y", PACKAGE_NAME + "@0.1.83"] },
+    { command: "npx", args: ["-y", PACKAGE_NAME, "--custom"] },
+    { command: "npx", args: [PACKAGE_NAME] },
+    { command: "node", args: ["/abs/dist/standalone.js"] },
+    { command: "deeppairing-server", args: [] },
+    null,
+  ])("leaves custom or malformed entries alone (%j)", (entry) => {
+    expect(migrateLegacyMcpServerConfig(entry)).toBeNull();
   });
 });
 

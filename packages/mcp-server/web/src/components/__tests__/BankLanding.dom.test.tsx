@@ -6,15 +6,16 @@
  * recurring death class — and its inverse (a triage index in front of someone
  * with one project and one thread) is the over-correction.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
+import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
 import { useContextBankStore } from "../../stores/contextBank";
 import { useConnectionStore } from "../../stores/connection";
 import { useArtifactStore } from "../../stores/artifact";
 import { openSessionReplay } from "../../lib/session-replay";
 import { beginSessionTransition } from "../../lib/session-transition";
-import { useReplayStore } from "../../stores/replay";
+import { replayRehydrateSettled, useReplayStore } from "../../stores/replay";
 import { useToastStore } from "../../stores/toast";
 import type { Artifact } from "@deeppairing/shared";
 import type { BankProject, BankSession, ContextBank } from "../../lib/bank";
@@ -89,53 +90,66 @@ function stubDaemon(
   );
 }
 
-let restoreConnectionActions: (() => void) | undefined;
+function blockUnstubbedFetch(): void {
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    throw new Error("BankLanding requires a daemon fetch fixture");
+  }));
+}
 
 beforeEach(() => {
+  blockUnstubbedFetch();
+  useConnectionStore.getState().disconnect();
+  // These tests seed connection snapshots explicitly. No test should create
+  // a real WebSocket or schedule an adapter reconnect on the test server.
+  setAdapterFactoryForTests(() => ({
+    connect() {},
+    disconnect() {},
+    onMessage() {},
+    onConnect() {},
+    onDisconnect() {},
+    switchSession() {},
+  }));
   resetLedgerStoreForTests();
   vi.spyOn(console, "error");
-  vi.mocked(openSessionReplay).mockClear();
+  vi.mocked(openSessionReplay).mockReset().mockResolvedValue({ status: "opened" });
   useContextBankStore.getState().reset();
   useArtifactStore.getState().reset();
+  useArtifactStore.setState(useArtifactStore.getInitialState(), true);
   useToastStore.getState().dismissAll();
-  useReplayStore.setState({
-    active: false,
-    exiting: false,
-    sessionId: null,
-    events: [],
-    cursor: "",
-    playing: false,
-    annotations: [],
-    decisions: [],
-  } as never);
+  useReplayStore.setState(useReplayStore.getInitialState(), true);
   useConnectionStore.setState({
+    ...useConnectionStore.getInitialState(),
     connected: true,
     hydrated: true,
-    sessionId: null,
     projectRoot: CURRENT,
-    activeSessions: [],
-  } as never);
+  }, true);
   window.history.replaceState({}, "", "/");
 });
-afterEach(() => {
-  restoreConnectionActions?.();
-  restoreConnectionActions = undefined;
-  expect(console.error).not.toHaveBeenCalled();
-  vi.restoreAllMocks();
-  resetLedgerStoreForTests();
-  useToastStore.getState().dismissAll();
-  useReplayStore.setState({
-    active: false,
-    exiting: false,
-    sessionId: null,
-    events: [],
-    cursor: "",
-    playing: false,
-    annotations: [],
-    decisions: [],
-  } as never);
+
+afterEach(async () => {
+  try {
+    cleanup();
+    useConnectionStore.getState().disconnect();
+    useReplayStore.getState().exitReplay();
+    await replayRehydrateSettled();
+    beginSessionTransition(null);
+    useConnectionStore.setState(useConnectionStore.getInitialState(), true);
+    useReplayStore.setState(useReplayStore.getInitialState(), true);
+    resetLedgerStoreForTests();
+    useToastStore.getState().dismissAll();
+    expect(console.error).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    // Late callbacks between cases reach a closed fake, never the real daemon.
+    blockUnstubbedFetch();
+    window.history.replaceState({}, "", "/");
+  }
+});
+
+afterAll(() => {
+  useConnectionStore.getState().disconnect();
+  setAdapterFactoryForTests(null);
   vi.unstubAllGlobals();
-  window.history.replaceState({}, "", "/");
 });
 
 describe("bank landing heuristic", () => {
@@ -217,15 +231,14 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     let finishAnnotations!: (response: Response) => void;
     const pendingAnnotations = new Promise<Response>((resolve) => { finishAnnotations = resolve; });
     const annotationsRequest = vi.fn(() => pendingAnnotations);
-    stubDaemon(oneProject, [], (url) => {
+    const catalog: Array<{ sessionId: string }> = [];
+    stubDaemon(oneProject, catalog, (url) => {
       if (url.endsWith("/api/sessions/s_dead")) return historyRequest();
       if (url.endsWith("/api/sessions/s_dead/annotations")) return annotationsRequest();
       return undefined;
     });
-    const { connect, switchSession, adapter } = useConnectionStore.getState();
     const connectFallback = vi.fn();
     const implicitBind = vi.fn();
-    restoreConnectionActions = () => useConnectionStore.setState({ connect, switchSession, adapter });
     useConnectionStore.setState({
       adapter: null,
       connect: connectFallback,
@@ -240,8 +253,10 @@ describe("?session= pointing at a session this daemon has not registered", () =>
     await waitFor(() => expect(historyRequest).toHaveBeenCalledTimes(1));
 
     await act(async () => {
-      useConnectionStore.setState({ activeSessions: [{ sessionId: "s_live" }] } as never);
+      catalog.push({ sessionId: "s_live" });
+      expect(await useConnectionStore.getState().refreshSessions()).toBe(true);
     });
+    expect(useConnectionStore.getState().activeSessions).toEqual(catalog);
     expect(implicitBind).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -259,9 +274,12 @@ describe("?session= pointing at a session this daemon has not registered", () =>
       expect(useReplayStore.getState().cursor).toBe("2026-08-01T00:05:00.000Z");
     }
 
-    await act(async () => { useReplayStore.getState().exitReplay(); });
-    await waitFor(() => expect(implicitBind).toHaveBeenCalledWith("s_live"));
+    await act(async () => {
+      useReplayStore.getState().exitReplay();
+      await replayRehydrateSettled();
+    });
     expect(useReplayStore.getState().active).toBe(false);
+    expect(implicitBind).toHaveBeenCalledWith("s_live");
 
     await act(async () => {
       finishAnnotations(Response.json({ annotations: [] }));
