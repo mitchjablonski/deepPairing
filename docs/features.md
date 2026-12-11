@@ -14,7 +14,9 @@ runs, and the full rules and limits of the rejection gate.
   ([limits](#your-taste-compounds)).
 - **Decision cards.** Options arrive as cards you pick in the UI — pros, cons,
   effort, and risk laid out side by side. Hard-to-reverse calls are flagged
-  "high stakes" so you see at a glance which choices are load-bearing.
+  "high stakes" so you see at a glance which choices are load-bearing. You can
+  also inspect open option cards and pick an option or reject a card from your
+  own terminal with `deeppairing decide [decisionId]`.
 - **A closing debrief.** Every feature or autonomous run ends with one debrief
   artifact: the narrative of what changed and why, the calls the agent made
   without you, what still needs your eyes, and an ask-anything thread — so you

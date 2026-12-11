@@ -1542,6 +1542,7 @@ ${helpInvocations}
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
     dp stance exceptions [revoke <id>]     List this daemon's allowances, or revoke one before it's used
+    dp decide [decisionId]                 Inspect open option cards and pick an option or reject a card (interactive only)
     dp --help                              Show this help message
     dp --version                           Show version
 `);
@@ -1731,6 +1732,14 @@ ${helpInvocations}
     process.exitCode = await runStanceCommand(args.slice(1), processStanceIo(cwd));
   }).catch((err) => {
     console.error(`  ${red("✗")} stance failed: ${errorMessage(err)}`);
+    process.exitCode = 1;
+  });
+} else if (cmd === "decide") {
+  // #620 — interactive terminal option-card picker & whole-card reject.
+  import("./decide.js").then(async ({ runDecideCommand, processDecideIo }) => {
+    process.exitCode = await runDecideCommand(args.slice(1), processDecideIo(cwd));
+  }).catch((err) => {
+    console.error(`  ${red("✗")} decide failed: ${errorMessage(err)}`);
     process.exitCode = 1;
   });
 } else if (cmd === "review-posts") {
