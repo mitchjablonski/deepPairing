@@ -48,7 +48,7 @@ import { usePageAskVersions } from "../../hooks/usePageAskVersions";
 import { usePageLineage, usePageVersionDiff } from "../../hooks/usePageVersionDiff";
 import { PageChangeLine, PageRemovedList } from "./PageChangeSummary";
 import type { ChangeLocator } from "../../lib/pageVersionDiff";
-import type { PageOutlineHeading } from "../../lib/pageAnchorMessages";
+import type { PageFrameKey, PageOutlineHeading } from "../../lib/pageAnchorMessages";
 import { htmlAnchorKindLabel, isPageListedComment, sameHtmlAnchor } from "../../lib/htmlAnchorDisplay";
 import { AnchorContext, PageReviewQueue, canReanchor, type QueueFilterChoice } from "./PageReviewQueue";
 import {
@@ -56,12 +56,15 @@ import {
   deriveCommentState,
   pinState,
   queueCounts,
+  resolveAction,
   stateFilter,
   stateLabel,
   threadReplies,
 } from "../../lib/pageReviewQueue";
 import { commentPriorVersion } from "../../stores/artifact";
 import { PageRuleOutControl } from "./PageRuleOutControl";
+import { PageCommentStepper, type PageCommentStepperControl } from "./PageCommentStepper";
+import { frameFocusFraction, scrollParentOf, useCommentNav, useCommentNavStore } from "../../stores/commentNav";
 import { PageShortcutHelp } from "./PageShortcutHelp";
 import { pageOptsIntoDark } from "../../lib/pageTheme";
 import { resolveTheme, usePreferencesStore } from "../../stores/preferences";
@@ -103,6 +106,12 @@ interface FrameBox {
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 /** The hover preview's max width (Tailwind max-w-xs), for clamping it inside the frame. */
 const PREVIEW_MAX_WIDTH = 320;
+
+/** #858 — a comment's row in the list, by id. */
+function rowElement(root: HTMLElement | null, id: string): HTMLElement | null {
+  const rows = root?.querySelectorAll<HTMLElement>('[data-testid="page-annotation"]') ?? [];
+  return Array.from(rows).find((el) => el.getAttribute("data-comment-id") === id) ?? null;
+}
 
 /** The hover preview's text: the comment, clipped. */
 function snippet(text: string): string {
@@ -359,11 +368,27 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // null = automatic: Open while anything is open, else All.
   const [filterPick, setFilterPick] = useState<QueueFilterChoice | null>(null);
   const filter: QueueFilterChoice = filterPick ?? (counts.open > 0 ? "open" : "all");
-  const [highlightId, setHighlightId] = useState<string | null>(null);
+  // #858 — the current comment lives in the shared navigation store, so the
+  // list, the stepper, a pin click (and later the margin rail) all move and
+  // draw the same one.
+  const nav = useCommentNav(artifact.id);
+  const highlightId = nav.activeId;
+  const setHighlightId = useCallback(
+    (id: string | null) => useCommentNavStore.getState().highlight(artifactIdRef.current, id),
+    [],
+  );
   const [reveal, setReveal] = useState({ nonce: 0, focus: false });
   const [hover, setHover] = useState<{ id: string; at: FramePoint } | null>(null);
   const queueRef = useRef(queue);
   queueRef.current = queue;
+  // #858 — the step order is the list's visible order, under its filter.
+  const visibleIds = useMemo(
+    () => (filter === "all" ? queue : queue.filter((e) => stateFilter(e.state) === filter)).map((e) => e.comment.id),
+    [queue, filter],
+  );
+  useEffect(() => {
+    useCommentNavStore.getState().setOrder(artifact.id, visibleIds);
+  }, [artifact.id, visibleIds]);
   const filterRef = useRef(filter);
   filterRef.current = filter;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -419,9 +444,24 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const kbdOn = kbd && annotate && !readOnly && !running;
   const kbdOnRef = useRef(kbdOn);
   kbdOnRef.current = kbdOn;
+  // #856 — comment mode: the hover outline follows the pointer. Off by
+  // default (reading); a per-browser preference. Picking a new spot for a
+  // comment ("Move here") shows the outline too, whatever the mode.
+  const commentMode = usePreferencesStore((s) => s.pageCommentMode);
+  const setCommentMode = usePreferencesStore((s) => s.setPageCommentMode);
+  const hoverOutline = annotate && !readOnly && (commentMode || pick !== null);
   // #714 gap 13 — the expanded (full-window) review, the shortcut popover,
   // and the screen-reader live region.
   const [expanded, setExpanded] = useState(false);
+  // #858 — the element the review scrolls in: the expanded review area is
+  // its own scroller (fixed, inside rootRef); otherwise the pane around us.
+  const reviewAreaRef = useRef<HTMLDivElement>(null);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const reviewScroller = useCallback(
+    (): HTMLElement | null => (expandedRef.current && reviewAreaRef.current) || scrollParentOf(rootRef.current),
+    [],
+  );
   const [helpOpen, setHelpOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   /** Say something in the live region; repeating the same text alternates a
@@ -488,8 +528,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // `scripts` tells the annotator whether the page's own scripts run (buttons
   // only have an action then).
   const sendMode = useCallback(
-    () => postToFrame(buildModeMessage({ annotate, scripts: running, kbd: kbdOn, dark: pageDark })),
-    [postToFrame, annotate, running, kbdOn, pageDark],
+    () => postToFrame(buildModeMessage({ annotate, scripts: running, kbd: kbdOn, dark: pageDark, hover: hoverOutline })),
+    [postToFrame, annotate, running, kbdOn, pageDark, hoverOutline],
   );
   // Locators only (tag + clipped text + occurrence), each Zod-validated.
   const sendChanges = useCallback(
@@ -506,7 +546,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const runningRef = useRef(running);
   runningRef.current = running;
   /** #714 gap 9 — what a key forwarded from the frame does (set below). */
-  const frameKeyRef = useRef<(key: "toggle-kbd" | "help" | "next" | "prev" | "escape") => void>(() => {});
+  const frameKeyRef = useRef<(key: PageFrameKey) => void>(() => {});
   const rootRef = useRef<HTMLDivElement>(null);
   const hintId = useId();
 
@@ -741,9 +781,10 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     pendingReportRef.current = { doc, id, key, summary, firstAt, timer: setTimeout(fire, delay) };
   }, [diagState, readOnly, running, artifact.id, artifact.version, offline]);
   useEffect(() => {
-    setHighlightId(null);
     setHover(null);
     setFilterPick(null);
+    const id = artifact.id;
+    return () => useCommentNavStore.getState().reset(id);
   }, [artifact.id]);
 
   // Frame-initiated focus: re-check ownership at the moment of moving it.
@@ -785,46 +826,94 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // reason is the watch's own boilerplate, said better by its notice.
   const reviseReason = artifact.version > 1 && !fileWatch.recorded ? artifact.agentReasoning?.trim() : "";
 
+  // #858 — a list row click no longer opens the composer ABOVE the list
+  // (that pushed the clicked row down by the composer's height). It makes
+  // the comment current and opens the stepper docked at the bottom, where
+  // Reply and Resolve live; the frame scrolls to the pin (placeActivePin).
+  // A composer that was open for another spot closes (its text stays saved
+  // as a draft), and the review scroller is corrected by the same amount so
+  // the clicked row stays exactly where it was.
+  const keepRowRef = useRef<{ id: string; top: number } | null>(null);
   const focusComment = (index: number) => {
-    const anchor = anchors[index];
-    if (!anchor) return;
-    // Narrow: the composer docks below the frame, so the pin goes near the
-    // frame's bottom edge, next to it, rather than its centre.
-    postToFrame(wide ? { dp: "focus", index } : { dp: "focus", index, block: "end" });
-    setHighlightId(anchored[index]?.id ?? null);
-    // #727 — while picking a re-anchor spot the composer stays shut.
-    if (!readOnly && !pickRef.current) {
-      acceptingFrame.current = null;
-      setDraft({ ...anchor, version: artifact.version });
-      setExplicitOpen(true);
-      setOpenNonce((n) => n + 1);
-    }
+    const c = anchored[index];
+    if (!c) return;
+    const row = rowElement(rootRef.current, c.id);
+    if (row && draftRef.current) keepRowRef.current = { id: c.id, top: row.getBoundingClientRect().top };
+    setDraft(null);
+    useCommentNavStore.getState().jumpTo(artifact.id, c.id, {
+      origin: "list",
+      // #727 — while picking a re-anchor spot the stepper stays shut.
+      open: !pickRef.current,
+      listScrollTop: reviewScroller()?.scrollTop ?? null,
+    });
   };
+  useLayoutEffect(() => {
+    const keep = keepRowRef.current;
+    if (!keep) return;
+    keepRowRef.current = null;
+    const row = rowElement(rootRef.current, keep.id);
+    const scroller = reviewScroller();
+    if (!row || !scroller) return;
+    const delta = row.getBoundingClientRect().top - keep.top;
+    if (Math.abs(delta) < 1) return;
+    scroller.scrollTop += delta;
+    useCommentNavStore.getState().saveListScroll(artifact.id, scroller.scrollTop);
+  });
 
-  // #714 gap 9 — step through the visible comments (] / [ and the queue's
-  // ‹ › buttons): highlight the row, move focus to it (Enter opens its
-  // thread), scroll the frame to its pin, and say where you are.
-  const highlightRef = useRef(highlightId);
-  highlightRef.current = highlightId;
+  // #858 — every move that should scroll the frame (a row click, a step, a
+  // future rail card) bumps the store's nonce; this answers it. The pin goes
+  // a quarter of the way down the part of the frame you can see above the
+  // docked stepper, so the bar never covers it.
+  const stepperRef = useRef<HTMLDivElement>(null);
+  const stepperShownRef = useRef(false);
+  const stepperControlRef = useRef<PageCommentStepperControl | null>(null);
+  /** #858 — one Escape order for the dock from anywhere (the dock handles
+   *  its own): the reply box, then the thread, then the dock itself. */
+  const escapeDock = useRef<() => boolean>(() => false);
+  const [frameOnScreen, setFrameOnScreen] = useState(true);
+  const measureFrame = useCallback(() => {
+    const f = iframeRef.current?.getBoundingClientRect();
+    const bar = stepperRef.current?.getBoundingClientRect();
+    const scroller = reviewScroller();
+    const box =
+      scroller && scroller !== document.scrollingElement
+        ? scroller.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight };
+    return frameFocusFraction(f ?? { top: 0, bottom: 0 }, { top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight) }, bar ? bar.top : null);
+  }, [reviewScroller]);
+  const placeActivePin = useCallback(() => {
+    const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
+    const entry = id ? queueRef.current.find((e) => e.comment.id === id) : undefined;
+    if (!entry || entry.missing) return;
+    const { at, visible } = measureFrame();
+    postToFrame({ dp: "focus", index: entry.index, at });
+    setFrameOnScreen(visible);
+  }, [postToFrame, measureFrame]);
+  useEffect(() => {
+    if (nav.nonce) placeActivePin();
+  }, [nav.nonce, placeActivePin]);
+
+  // #714 gap 9 / #858 — step through the visible comments (] / [, the
+  // queue's and the stepper's ‹ › buttons): the stepper opens on the next
+  // comment, the frame scrolls to its pin, and the live region says where
+  // you are. The list doesn't move (its highlight follows); in the side rail
+  // the highlighted row is kept in view.
   const stepComment = useCallback(
     (dir: 1 | -1) => {
-      const list = queueRef.current;
-      const f = filterRef.current;
-      const visible = f === "all" ? list : list.filter((e) => stateFilter(e.state) === f);
-      if (!visible.length) return;
-      const at = visible.findIndex((e) => e.comment.id === highlightRef.current);
-      const next = visible[at < 0 ? (dir === 1 ? 0 : visible.length - 1) : (at + dir + visible.length) % visible.length]!;
-      setHighlightId(next.comment.id);
-      setReveal((r) => ({ nonce: r.nonce + 1, focus: true }));
-      if (!next.missing) postToFrame(wideRef.current ? { dp: "focus", index: next.index } : { dp: "focus", index: next.index, block: "end" });
+      const store = useCommentNavStore.getState();
+      const id = store.step(artifactIdRef.current, dir);
+      const next = id ? queueRef.current.find((e) => e.comment.id === id) : undefined;
+      if (!next) return;
+      if (wideRef.current) setReveal((r) => ({ nonce: r.nonce + 1, focus: false }));
+      const order = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.order ?? [];
       const anchor = pinAnchor(next.comment);
       const quote = anchor.quote.trim();
       announce(
-        `Comment ${next.index + 1}, ${visible.indexOf(next) + 1} of ${visible.length}: ${stateLabel(next.state).text}. ` +
+        `Comment ${next.index + 1}, ${order.indexOf(next.comment.id) + 1} of ${order.length}: ${stateLabel(next.state).text}. ` +
           `${htmlAnchorKindLabel(anchor.kind)}${quote ? ` “${quote.slice(0, 80)}”` : ""}. ${snippet(next.comment.content)}`,
       );
     },
-    [postToFrame, announce],
+    [announce],
   );
 
   /** Keyboard comment mode on/off. Turning it on also turns pointing on and
@@ -847,16 +936,33 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!annotate || running) setKbd(false);
   }, [annotate, running]);
 
+  /** #856 — comment mode on/off (the toolbar toggle, or H). Turning it on
+   *  also turns pointing on, so the outline it shows is a promise a click
+   *  keeps. */
+  const toggleCommentMode = useCallback(() => {
+    if (readOnly) return;
+    const next = !(commentMode && annotate);
+    setCommentMode(next);
+    if (next) setAnnotate(true);
+    announce(
+      next
+        ? "Comment mode on. An outline follows the element under the pointer; click it to comment."
+        : "Comment mode off. Reading: no outline follows the pointer. Click or select text to comment.",
+    );
+  }, [readOnly, commentMode, annotate, setCommentMode, announce]);
+
   /** #727 — set once cancelPick exists (below). */
   const cancelPickRef = useRef<() => void>(() => {});
   frameKeyRef.current = (key) => {
     if (key === "toggle-kbd") toggleKbd();
+    else if (key === "toggle-hover") toggleCommentMode();
     else if (key === "help") setHelpOpen((o) => !o);
     else if (key === "next") stepComment(1);
     else if (key === "prev") stepComment(-1);
     else if (key === "escape") {
       if (pickRef.current) cancelPickRef.current();
       else if (helpOpen) setHelpOpen(false);
+      else if (escapeDock.current()) return;
       else if (expanded) setExpanded(false);
     }
   };
@@ -866,9 +972,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || e.repeat || !pageKeyTargetOk(e)) return;
-      // C with Caps Lock (or Shift) is still C.
-      const k = e.key === "C" ? "c" : e.key;
-      if (k !== "c" && k !== "]" && k !== "[") return;
+      // C / H with Caps Lock (or Shift) are still C / H.
+      const k = e.key === "C" ? "c" : e.key === "H" ? "h" : e.key;
+      if (k !== "c" && k !== "h" && k !== "]" && k !== "[") return;
       const root = rootRef.current;
       if (!root || !root.isConnected || root.closest("[inert]")) return;
       if (useArtifactStore.getState().selectedArtifactId !== artifactIdRef.current) return;
@@ -878,12 +984,18 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         toggleKbd();
         return;
       }
+      if (k === "h") {
+        if (readOnly) return;
+        e.preventDefault();
+        toggleCommentMode();
+        return;
+      }
       e.preventDefault();
       stepComment(k === "]" ? 1 : -1);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readOnly, toggleKbd, stepComment]);
+  }, [readOnly, toggleKbd, toggleCommentMode, stepComment]);
 
   // #714 gap 13 — announce a comment you just posted on the page (a new
   // anchored root after the first render), and the pins this version can't
@@ -1328,6 +1440,135 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       moving={moving}
     />
   );
+  // #858 — the floating stepper, while it's open on a comment in the queue.
+  // Never alongside the anchor composer (that's where you're typing: the bar
+  // stays clear of it) or while picking a re-anchor spot.
+  const stepperEntry = nav.stepperOpen && !draft && !pick ? queue.find((e) => e.comment.id === nav.activeId) : undefined;
+  const stepperShown = !!stepperEntry;
+  stepperShownRef.current = stepperShown;
+  // The dock's height cap: two thirds of the review scroller's visible box.
+  const [dockMax, setDockMax] = useState<number | null>(null);
+  const measureDockMax = useCallback(() => {
+    const scroller = reviewScroller();
+    const box =
+      scroller && scroller !== document.scrollingElement ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    const h = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
+    setDockMax(h > 0 ? Math.max(160, Math.floor(h * (2 / 3))) : null);
+  }, [reviewScroller]);
+  useLayoutEffect(() => {
+    if (stepperShown) measureDockMax();
+  }, [stepperShown, expanded, measureDockMax]);
+  useEffect(() => {
+    if (!stepperShown) return;
+    let raf = 0;
+    const check = () => {
+      raf = 0;
+      setFrameOnScreen(measureFrame().visible);
+      measureDockMax();
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(check);
+    };
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [stepperShown, measureFrame, measureDockMax]);
+  // After the dock closes, focus goes to the first of these rows that is on
+  // screen in the review scroller, else the first row (or filter) that is:
+  // never to a row scrolled out of view. Run once the dock is gone.
+  const pendingFocusRef = useRef<(string | null | undefined)[] | null>(null);
+  useLayoutEffect(() => {
+    const ids = pendingFocusRef.current;
+    if (!ids || stepperShown) return;
+    pendingFocusRef.current = null;
+    const root = rootRef.current;
+    if (!root) return;
+    const scroller = reviewScroller();
+    const box =
+      scroller && scroller !== document.scrollingElement ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    const top = Math.max(box.top, 0);
+    const bottom = Math.min(box.bottom, window.innerHeight);
+    const onScreen = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      // No layout (jsdom): everything counts as on screen.
+      if (!(bottom > top) || (r.width === 0 && r.height === 0)) return true;
+      // At least part of it showing (a row taller than the view still counts).
+      return r.bottom > top + 8 && r.top < bottom - 8;
+    };
+    const preferred = ids.map((id) => (id ? rowElement(root, id) : null)).find((el): el is HTMLElement => !!el && onScreen(el));
+    const firstOnScreen = (sel: string) => Array.from(root.querySelectorAll<HTMLElement>(sel)).find(onScreen);
+    // Every list control below the view: the page frame, then the review
+    // toolbar, whichever is on screen.
+    const fallback =
+      firstOnScreen('[data-testid="page-annotation"]') ??
+      firstOnScreen('[data-testid^="page-queue-filter-"]') ??
+      firstOnScreen("iframe") ??
+      firstOnScreen('[data-testid="page-expand-toggle"], [data-testid="page-shortcuts-toggle"]');
+    (preferred ?? fallback)?.focus?.({ preventScroll: true });
+  });
+  /** Close the dock. Focus moves to a visible row only if it was in the
+   *  dock (which is about to go); from a row or the page it stays put. */
+  const closeDock = useCallback((ids?: (string | null | undefined)[]) => {
+    const store = useCommentNavStore.getState();
+    const st = store.byArtifact[artifactIdRef.current];
+    const active = document.activeElement;
+    const inDock = !!active && !!stepperRef.current?.contains(active);
+    store.closeStepper(artifactIdRef.current);
+    if (inDock) pendingFocusRef.current = ids ?? [st?.activeId, st?.entryId];
+  }, []);
+  escapeDock.current = () => {
+    if (!stepperShownRef.current) return false;
+    if (!stepperControlRef.current?.dismissInner(false)) closeDock();
+    return true;
+  };
+  /** "← List": back to where you were in the list, focus on the row you
+   *  entered from (or a visible one). */
+  const backToList = useCallback(() => {
+    const store = useCommentNavStore.getState();
+    const st = store.byArtifact[artifactIdRef.current];
+    const scroller = reviewScroller();
+    if (scroller && typeof st?.listScrollTop === "number") scroller.scrollTop = st.listScrollTop;
+    closeDock([st?.entryId]);
+  }, [reviewScroller, closeDock]);
+  const showOnPage = useCallback(() => {
+    frameWrapRef.current?.scrollIntoView?.({ block: "start" });
+    placeActivePin();
+  }, [placeActivePin]);
+  const submitComment = useArtifactStore((s) => s.submitComment);
+  const stepperEl = stepperEntry ? (() => {
+    const c = stepperEntry.comment;
+    const action = readOnly ? null : resolveAction(stepperEntry, { answersAsk: askAnswerIds.has(c.id) });
+    const position = nav.order.indexOf(c.id) + 1;
+    return (
+      <PageCommentStepper
+        ref={stepperRef}
+        controlRef={stepperControlRef}
+        maxHeight={dockMax}
+        entry={stepperEntry}
+        anchor={pinAnchor(c)}
+        thread={threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))}
+        position={position}
+        total={nav.order.length}
+        onStep={stepComment}
+        onClose={() => closeDock()}
+        onBackToList={nav.listScrollTop !== null ? backToList : undefined}
+        onShowOnPage={frameOnScreen || stepperEntry.missing ? undefined : showOnPage}
+        action={action}
+        onResolve={action ? () => onResolve(c.id, action.kind === "resolve") : undefined}
+        onReply={
+          readOnly || ended
+            ? undefined
+            : (text) => submitComment(artifact.id, text, { htmlAnchor: pinAnchor(c) }, { parentCommentId: c.id })
+        }
+        onResize={() => useCommentNavStore.getState().refocus(artifact.id)}
+        offlineReason={offlineReason}
+      />
+    );
+  })() : null;
   const hoverEntry = hover ? queue.find((e) => e.comment.id === hover.id) : undefined;
   const hoverStyle: CSSProperties | undefined =
     hover && hoverEntry
@@ -1364,6 +1605,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         role={expanded ? "region" : undefined}
         aria-label={expanded ? `${artifact.title || "Page"} — expanded review` : undefined}
         data-testid="page-review-area"
+        ref={reviewAreaRef}
         data-expanded={expanded ? "true" : "false"}
         onKeyDown={(e) => {
           if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -1372,6 +1614,12 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             e.preventDefault();
             e.stopPropagation();
             cancelPick();
+            return;
+          }
+          // #858 — then the stepper (focus on a review row after ] / [).
+          if (escapeDock.current()) {
+            e.preventDefault();
+            e.stopPropagation();
             return;
           }
           if (!expanded) return;
@@ -1543,6 +1791,23 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           </button>
           <button
             type="button"
+            onClick={toggleCommentMode}
+            aria-pressed={commentMode && annotate}
+            aria-describedby={hintId}
+            aria-keyshortcuts="H"
+            title={
+              commentMode && annotate
+                ? "Comment mode: an outline follows the element under the pointer. Switch off to read without it (H)"
+                : "Reading: no outline follows the pointer. Switch on to outline elements as you hover and pick one to comment on (H)"
+            }
+            className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)]"
+            data-testid="page-comment-mode-toggle"
+          >
+            {commentMode && annotate ? "Comment mode: on" : "Comment mode: off"}
+            <kbd aria-hidden="true" className="ml-1 font-mono text-[9px] text-text-muted">H</kbd>
+          </button>
+          <button
+            type="button"
             onClick={toggleKbd}
             disabled={running}
             aria-pressed={kbdOn}
@@ -1560,10 +1825,14 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           </button>
           <span id={hintId} data-testid="page-pointing-hint">
             {annotate
-              ? "Click a spot or select text to comment. In-page links, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one."
+              ? (commentMode
+                  ? "Comment mode: an outline follows the pointer (H to hide it). "
+                  : "Reading: no outline follows the pointer (H for comment mode). ") +
+                "Click a spot or select text to comment. In-page links, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one."
               : "Pointing is off: clicks go to the page. Turn it on to comment on a spot."}
             {kbdOn && " Keyboard commenting: arrow keys or Tab move between blocks, Enter comments, Escape leaves."}
             {running && ` Scripts are running: to switch pointing, use this toggle or press ${pointingShortcutLabel()} outside the page.`}
+            {queue.length > 0 && " ] / [ step through the comments."}
           </span>
         </div>
       )}
@@ -1702,6 +1971,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             {queueEl(wide ? "rail" : "below")}
           </div>
         </div>
+        {stepperEl}
       </div>
       </div>
       {/* #714 gap 13 — one polite live region for the page review: keyboard

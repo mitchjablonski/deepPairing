@@ -9,13 +9,14 @@ import { useEffect, useId, useRef } from "react";
  * help lists the same keys.
  */
 export const PAGE_REVIEW_SHORTCUTS: ReadonlyArray<{ keys: string; description: string }> = [
+  { keys: "H", description: "Comment mode on / off: outline the element under the pointer (off = reading, no outline)" },
   { keys: "C", description: "Toggle keyboard commenting. Turning it on moves focus into the page." },
   { keys: "↓ → / Tab", description: "Go to the next block while keyboard commenting" },
   { keys: "↑ ← / ⇧Tab", description: "Go to the previous block while keyboard commenting" },
   { keys: "Home / End", description: "Go to the first or last block while keyboard commenting" },
   { keys: "Enter", description: "Comment on the focused block while keyboard commenting" },
   { keys: "Esc", description: "Leave keyboard commenting · close the composer · collapse the expanded view" },
-  { keys: "] / [", description: "Next / previous comment in the list" },
+  { keys: "] / [", description: "Next / previous comment: the stepper scrolls the page to it, and the list stays where it is" },
   { keys: "⌘I / Ctrl+I", description: "Pointing on / off" },
   { keys: "?", description: "These shortcuts (inside the page)" },
 ];

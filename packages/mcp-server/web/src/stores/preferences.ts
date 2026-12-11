@@ -42,9 +42,14 @@ interface PreferencesState {
   /** #430 PR 2 — the Next-up bar (docs/design/attention-hierarchy.md §4).
    *  Default OFF: with it off the UI is exactly what it was before PR 2. */
   nextUpBar: boolean;
+  /** #856 — page review comment mode: an outline follows the element under
+   *  the pointer. Default OFF (reading): clicks and text selections still
+   *  comment, only the hover outline is gone. Per browser (localStorage). */
+  pageCommentMode: boolean;
 
   setTheme: (theme: Theme) => void;
   setNextUpBar: (on: boolean) => void;
+  setPageCommentMode: (on: boolean) => void;
   setFontSize: (size: FontSize) => void;
   toggleContentWidth: () => void;
   toggleSidebar: () => void;
@@ -131,10 +136,16 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => {
     focusedPanel: null,
     editorScheme,
     nextUpBar: lsGet("dp-next-up-bar") === "1",
+    pageCommentMode: lsGet("dp-page-comment-mode") === "1",
 
     setNextUpBar: (on) => {
       lsSet("dp-next-up-bar", on ? "1" : "0");
       set({ nextUpBar: on });
+    },
+
+    setPageCommentMode: (on) => {
+      lsSet("dp-page-comment-mode", on ? "1" : "0");
+      set({ pageCommentMode: on });
     },
 
     setTheme: (theme) => {

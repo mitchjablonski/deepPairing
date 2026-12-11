@@ -3,7 +3,10 @@
  * `page` artifact's sandboxed frame, before any agent markup.
  *
  * It lets the human point at the page instead of describing it:
- *  - hover → a dashed outline on the element under the pointer;
+ *  - hover → a dashed outline on the element under the pointer, ONLY in
+ *    comment mode (#856: `{dp:"mode", hover:true}`; reading is the default,
+ *    with no outline following the pointer — clicks and selections still
+ *    point either way);
  *  - click → an `element` anchor;
  *  - mouseup with a non-empty selection → a `text` anchor (quote + prefix/suffix);
  *  - a click inside a `td`/`th` → a `cell` anchor with its row and column header text;
@@ -925,6 +928,9 @@ var D_SPACES = /\s+/g, D_DATA = /\b(?:data|blob):[^\s"'<>()]*/gi, D_URL = /\b[a-
 function dNorm(v) { return dTrim(dReplace(D_SPACES, dString(v == null ? "" : v), function () { return " "; })); }
 function dClip(v, n) { var t = dString(v == null ? "" : v); return t.length > n ? dSlice(t, 0, n) : t; }
 var annotate = true, scripts = false, suppressClick = false, hoverBox = null, layer = null;
+/** #856 — comment mode: the hover outline follows the pointer only while the
+ *  parent says so. Off (reading) until the first mode message turns it on. */
+var hoverOn = false;
 var current = [], lastFound = null, pending = 0, pinEls = [];
 // #714 gap 7 — per pin: its colour state and the comment id a click on its
 // badge reports back (validated here; nothing else from the parent is used).
@@ -1111,7 +1117,7 @@ function editable(t) {
 var lastHover = null;
 function paintHover(t, alt, interact) {
   lastHover = t;
-  if (!annotate || interact || !t || own(t) || t === document.documentElement || t === document.body) { hideHover(); return; }
+  if (!annotate || !hoverOn || interact || !t || own(t) || t === document.documentElement || t === document.body) { hideHover(); return; }
   if (!hoverBox || !hoverBox.isConnected) {
     hoverBox = mk("dp-annotator-hover");
     important(hoverBox, { position: "absolute", "box-sizing": "border-box", "pointer-events": "none", margin: "0", padding: "0" });
@@ -1137,7 +1143,14 @@ function onMove(e) {
   paintHover(t, !!e.altKey, !!(e.ctrlKey || e.metaKey));
 }
 /** The pointer left the frame: drop any pin preview. */
-function onOut(e) { if (!e.relatedTarget && hoverPin !== null) setHoverPin(null, null); }
+function onOut(e) {
+  if (e.relatedTarget) return;
+  if (hoverPin !== null) setHoverPin(null, null);
+  // #856 — the pointer left the frame: nothing is under it, so comment mode
+  // turning on later must not repaint a stale element (a ghost outline).
+  lastHover = null;
+  hideHover();
+}
 function onKey(e) {
   // #725 — the keyup/keypress of a key we handled is ours too, so the page's
   // listeners never see half a keystroke.
@@ -1255,10 +1268,11 @@ function kbdComment() {
   if (a) { flash(kbdEl); post({ dp: "anchor", anchor: a }); }
 }
 /** Single-key shortcuts forwarded to the parent, only before Run (no page
- *  script then to take a key from): C comment mode, ? shortcut help, ] / [
+ *  script then to take a key from): C keyboard comment mode, H comment mode
+ *  (the hover outline, #856), ? shortcut help, ] / [
  *  next / previous comment in the review queue, Escape (leave the expanded
  *  view). The parent decides what each may do. */
-var FRAME_KEYS = { c: "toggle-kbd", "?": "help", "]": "next", "[": "prev", Escape: "escape" };
+var FRAME_KEYS = { c: "toggle-kbd", h: "toggle-hover", "?": "help", "]": "next", "[": "prev", Escape: "escape" };
 /** Keys whose keydown we handled, until their keyup — by physical key
  *  (e.code), so "?" released after Shift (keyup "/") still matches. The
  *  keyup may never come here (Enter opens the composer, ] / [ focus a queue
@@ -1285,8 +1299,8 @@ function swallowedKey(e) {
   return true;
 }
 function frameKey(k) {
-  // C with Caps Lock (or Shift) is still C.
-  return k === "C" ? "c" : k;
+  // C / H with Caps Lock (or Shift) are still C / H.
+  return k === "C" ? "c" : k === "H" ? "h" : k;
 }
 /** True when the key was ours (handled and stopped). */
 function onKbdKey(e) {
@@ -1679,10 +1693,41 @@ function scrollNearBottom(el) {
   if (r.height > vh - 48) y = r.top + sy - 24;
   try { window.scrollTo(sx, Math.max(0, y)); } catch (e) { /* ignore */ }
 }
-/** {dp:"focus", index[, block]} scrolls to a pin; {dp:"focus", anchor,
+/** #858 — put an element's top "at" (0..0.9) of the way down THIS frame's
+ *  viewport: the stepper asks for a spot in the part of the frame you can
+ *  see, clear of the bar docked over its bottom. */
+var scrollSpacer = null;
+/** A spot near the END of the document can't scroll up past the document's
+ *  end, so the docked stepper would cover it: an invisible spacer in our own
+ *  layer (absolutely positioned, so it only extends the scroll range) makes
+ *  room below. Hidden again by any other kind of focus. */
+function setScrollRoom(bottom) {
+  if (bottom === null) {
+    if (scrollSpacer) important(scrollSpacer, { display: "none" });
+    return;
+  }
+  var l = ensureLayer();
+  if (!scrollSpacer || scrollSpacer.parentNode !== l) {
+    scrollSpacer = mk("dp-annotator-spacer");
+    l.appendChild(scrollSpacer);
+  }
+  important(scrollSpacer, { position: "absolute", display: "block", left: "0", top: Math.max(0, Math.round(bottom) - 1) + "px",
+    width: "1px", height: "1px", margin: "0", padding: "0", border: "0", "pointer-events": "none", visibility: "hidden" });
+}
+function scrollToFraction(el, at) {
+  if (!el || !el.getBoundingClientRect) return;
+  var r = el.getBoundingClientRect();
+  var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+  var sx = window.scrollX || window.pageXOffset || 0, sy = window.scrollY || window.pageYOffset || 0;
+  var y = Math.max(0, r.top + sy - at * vh);
+  setScrollRoom(y + vh);
+  try { window.scrollTo(sx, y); } catch (e) { /* ignore */ }
+}
+/** {dp:"focus", index[, block | at]} scrolls to a pin; {dp:"focus", anchor,
  *  block} (a spot that has no pin yet: the composer just opened on it)
- *  re-finds the anchor and scrolls to it. block "end" = near the bottom edge. */
-function focusPin(index, anchorArg, block) {
+ *  re-finds the anchor and scrolls to it. block "end" = near the bottom edge;
+ *  at (a number in 0..0.9) = that fraction down the viewport. */
+function focusPin(index, anchorArg, block, at) {
   var i = typeof index === "number" && index >= 0 && index < current.length ? Math.floor(index) : -1;
   var a = i >= 0 ? current[i] : anchorArg && typeof anchorArg === "object" ? anchorArg : null;
   if (!a) return;
@@ -1690,8 +1735,12 @@ function focusPin(index, anchorArg, block) {
   var hit = null;
   try { hit = core.findAnchor(a); } catch (e) { hit = null; }
   if (hit && hit.el) {
-    if (block === "end") scrollNearBottom(hit.el);
-    else if (hit.el.scrollIntoView) hit.el.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (typeof at === "number" && at >= 0 && at <= 0.9) scrollToFraction(hit.el, at);
+    else {
+      setScrollRoom(null);
+      if (block === "end") scrollNearBottom(hit.el);
+      else if (hit.el.scrollIntoView) hit.el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
   }
   if (i < 0) { schedule(); return; }
   reconcile(false);
@@ -1872,7 +1921,7 @@ function onMessage(e) {
     reconcile(true);
     scheduleOutline();
   } else if (d.dp === "focus") {
-    focusPin(d.index, d.anchor, d.block);
+    focusPin(d.index, d.anchor, d.block, d.at);
   } else if (d.dp === "changes") {
     var list = Array.isArray(d.marks) ? d.marks.slice(0, 300) : [];
     changes = [];
@@ -1896,6 +1945,12 @@ function onMessage(e) {
     var wasDark = dark;
     dark = d.dark === true;
     if (!annotate) { hideHover(); hideSelBtn(); }
+    // #856 — comment mode on/off: drop the outline at once when reading;
+    // repaint it under a still pointer when comment mode turns on.
+    var wasHover = hoverOn;
+    hoverOn = d.hover === true;
+    if (!hoverOn) hideHover();
+    else if (!wasHover && !touchRecent() && lastHover && lastHover.isConnected) paintHover(lastHover, false, modHeld);
     syncBadges();
     setKbd(d.kbd === true && annotate);
     if (dark !== wasDark) drawKbd();
