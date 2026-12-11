@@ -66,7 +66,7 @@ it("the dialog shows the revoked state instead of offering Allow, and no 'Allowe
   world = new StanceWorld("dp-sx-stale-") as World;
   const w = await world.wrapper();
   holdStance(world.store(w.sessionId), "global mutable state");
-  await w.call("present_code_change", { filePath: "src/config.ts", changeType: "modify", before: "let config = {};", after: "export function loadConfig() {}", reasoning: "Remove global mutable state" });
+  await w.call("present_code_change", { filePath: "src/config.ts", changeType: "modify", before: "let config = {};", after: "export function loadConfig() {}", reasoning: "Keep global mutable state" });
   const block = await world.newestBlock();
   const id = ((await (await world.grant(block.id)).json()) as { allowance: { id: string } }).allowance.id;
   expect((await world.revoke(id)).status).toBe(200);

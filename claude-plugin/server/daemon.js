@@ -22059,7 +22059,13 @@ var PreflightNearMissSchema = external_exports.object({
    * Why this counts as "almost flagged" — short human-readable note. The
    * UI surfaces it as: "Your past stance on `${concept}` is adjacent."
    */
-  why: external_exports.string().optional()
+  why: external_exports.string().optional(),
+  /**
+   * #866 — set when a session stance fully matched, but only in a removing or
+   * replacing context ("remove X", "don't switch to X"). The proposal was
+   * admitted for review instead of refused; `why` names the cue.
+   */
+  negated: external_exports.boolean().optional()
 });
 var PreflightBlockSummarySchema = external_exports.object({
   source: external_exports.enum(["session", "team"]),
@@ -29290,11 +29296,19 @@ var SHORT_STOPWORDS2 = /* @__PURE__ */ new Set([
   "its"
 ]);
 function stemToken(raw2) {
-  const t = raw2.toLowerCase();
-  if (t.length <= 4) return t;
-  if (t.endsWith("ing") && t.length >= 6) return t.slice(0, -3);
-  if (t.endsWith("ed") && t.length >= 5) return t.slice(0, -2);
-  if (t.endsWith("s") && !t.endsWith("ss") && t.length >= 5) return t.slice(0, -1);
+  let t = raw2.toLowerCase();
+  if (t.length <= 3) return t;
+  let verbal = false;
+  if (t.endsWith("ies") && t.length >= 5) t = t.slice(0, -3) + "y";
+  else if (t.endsWith("ing") && t.length >= 6) {
+    t = t.slice(0, -3);
+    verbal = true;
+  } else if (t.endsWith("ed") && t.length >= 5) {
+    t = t.slice(0, -2);
+    verbal = true;
+  } else if (t.endsWith("s") && !/(?:ss|us|is)$/.test(t)) t = t.slice(0, -1);
+  if (verbal && t.length >= 4 && /([b-df-hj-np-tv-z])\1$/.test(t) && !/(?:ll|ss|zz)$/.test(t)) t = t.slice(0, -1);
+  if (t.endsWith("e") && t.length >= 5) t = t.slice(0, -1);
   return t;
 }
 var CONCEPT_ALIAS_GROUPS = [
@@ -29312,15 +29326,33 @@ var CONCEPT_ALIAS_GROUPS = [
   // "auth" intentionally excluded (ambiguous).
   ["authn", "authentication", "authenticate", "authenticat", "login", "signin"],
   // AUTHORIZATION side — never shares a representative with authentication.
-  ["authz", "authorization", "authorize", "authoriz"]
+  ["authz", "authorization", "authorize", "authoriz"],
   // (A billing/pricing group was deliberately NOT added — see the FALSE-POSITIVE
   // DISCIPLINE note above: its candidate members were not mutually substitutable.)
+  //
+  // #866 slice 1 — GENERIC ABBREVIATIONS. Each is a written-out word and its
+  // standard short form, so the members are the same word, not merely related
+  // ones (the same bar as above). Written without reference to any test corpus;
+  // deliberately short. "db" is 2 characters, so it is also on SHORT_TOKENS
+  // (below), which lets it past the tokenizer's 3-character floor.
+  ["database", "db"],
+  ["configuration", "config", "cfg"],
+  ["graphql", "gql"],
+  ["linter", "lint"],
+  ["repository", "repo"],
+  ["kubernetes", "k8s"],
+  ["package", "pkg"]
+];
+var SHORT_TOKENS = /* @__PURE__ */ new Set(["db"]);
+var PHRASE_ABBREVIATIONS = [
+  [/\bobject[- ]relational (?:mapper|mapping)s?\b/g, "orm"],
+  [/\blocal[- ]storage\b/g, "localstorage"]
 ];
 var CONCEPT_ALIASES = Object.freeze(
   Object.fromEntries(
     CONCEPT_ALIAS_GROUPS.flatMap((group) => {
       const rep = group[0];
-      return group.map((member) => [member, rep]);
+      return group.flatMap((member) => [[member, rep], [stemToken(member), rep]]);
     })
   )
 );
@@ -29328,12 +29360,52 @@ function aliasCanonical(token) {
   return CONCEPT_ALIASES[token] ?? token;
 }
 function meaningfulTokens(s) {
-  return s.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3 && !SHORT_STOPWORDS2.has(t)).map(stemToken).map(aliasCanonical);
+  let lower = s.toLowerCase();
+  for (const [re, abbr] of PHRASE_ABBREVIATIONS) lower = lower.replace(re, abbr);
+  return lower.split(/[^a-z0-9]+/).filter((t) => (t.length >= 3 || SHORT_TOKENS.has(t)) && !SHORT_STOPWORDS2.has(t)).map(stemToken).map(aliasCanonical);
+}
+var PreparedProposal = class {
+  raw;
+  lower;
+  _tokens;
+  _segments;
+  constructor(raw2) {
+    this.raw = raw2;
+    this.lower = raw2.trim().toLowerCase();
+  }
+  /** Every meaningful token of the whole string. */
+  get tokens() {
+    return this._tokens ??= new Set(meaningfulTokens(this.raw));
+  }
+  /** The string's lines and sentences, each tokenized. */
+  get segments() {
+    return this._segments ??= splitSegments(this.raw).map((text) => ({ text, tokens: new Set(meaningfulTokens(text)) }));
+  }
+};
+function splitSegments(text) {
+  return text.split(/\r?\n|[.;!?](?=\s|$)/).filter((s) => s.trim());
+}
+var TokenCache = class {
+  map = /* @__PURE__ */ new Map();
+  distinct(s) {
+    let v2 = this.map.get(s);
+    if (!v2) {
+      v2 = [...new Set(meaningfulTokens(s))];
+      this.map.set(s, v2);
+    }
+    return v2;
+  }
+};
+function conceptSegmentMatch(conceptTokens, proposal) {
+  if (conceptTokens.length === 0) return null;
+  const all = proposal.tokens;
+  if (!conceptTokens.every((t) => all.has(t))) return null;
+  return proposal.segments.find((seg) => conceptTokens.every((t) => seg.tokens.has(t))) ?? null;
 }
 function tokenCoverage(concept, proposal) {
   const tokens = meaningfulTokens(concept);
   if (tokens.length === 0) return 0;
-  const pset = new Set(meaningfulTokens(proposal));
+  const pset = typeof proposal === "string" ? new Set(meaningfulTokens(proposal)) : proposal.tokens;
   const hits = tokens.filter((t) => pset.has(t)).length;
   return hits / tokens.length;
 }
@@ -29394,6 +29466,8 @@ function scopeHit(pref, proposalPaths, opts) {
   return proposalPaths.some((p) => pref.scope.paths.some((g) => matchesGlob(p, g, opts)));
 }
 function findTeamPreferenceViolation(proposalStrings, prefs, proposalPaths = [], globOpts = {}) {
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache2 = new TokenCache();
   for (const pref of prefs) {
     if (pref.kind === "prefer") continue;
     if (pref.scope?.paths?.length) {
@@ -29401,11 +29475,12 @@ function findTeamPreferenceViolation(proposalStrings, prefs, proposalPaths = [],
       if (!scopeHit(pref, proposalPaths, globOpts)) continue;
     }
     if (pref.kind === "avoid") {
-      if (!containmentBlockAllowed(pref.concept)) continue;
-      for (const proposal of proposalStrings) {
-        if (!proposal.trim()) continue;
-        if (conceptMatchesProposal(pref.concept, proposal)) {
-          return { proposal, pref, via: "avoid" };
+      const tokens = cache2.distinct(pref.concept);
+      if (tokens.length < 2) continue;
+      for (const p of prepared) {
+        if (!p.lower) continue;
+        if (conceptSegmentMatch(tokens, p)) {
+          return { proposal: p.raw, pref, via: "avoid" };
         }
       }
     }
@@ -29415,11 +29490,14 @@ function findTeamPreferenceViolation(proposalStrings, prefs, proposalPaths = [],
       const required2 = pref.concept.slice(0, forIdx).trim();
       const domain2 = pref.concept.slice(forIdx + 5).trim();
       if (!required2 || !domain2) continue;
-      for (const proposal of proposalStrings) {
-        if (!proposal.trim()) continue;
-        const mentionsDomain = conceptMatchesProposal(domain2, proposal);
+      const domainTokens = cache2.distinct(domain2);
+      const requiredTokens = cache2.distinct(required2);
+      for (const p of prepared) {
+        if (!p.lower) continue;
+        const proposal = p.raw;
+        const mentionsDomain = domainTokens.length > 0 && domainTokens.every((t) => p.tokens.has(t));
         if (!mentionsDomain) continue;
-        const hasRequired = conceptMatchesProposal(required2, proposal);
+        const hasRequired = requiredTokens.length > 0 && requiredTokens.every((t) => p.tokens.has(t));
         if (!hasRequired) {
           return { proposal, pref, via: "require" };
         }
@@ -29442,9 +29520,20 @@ function containsAsPhraseUnicode(haystack, needle) {
 }
 function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   const clean = (s) => s.trim().toLowerCase();
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache2 = new TokenCache();
+  let firstNegated = null;
   for (const rej of rejected) {
     const rejNormalized = clean(rej.description);
     if (!rejNormalized) continue;
+    const stanceText = `${rej.description} ${rej.concept ?? ""}`;
+    const take = (m, contexts) => {
+      if (!opts.negationGuard) return m;
+      const cue = negatedContextCue(contexts, stanceText);
+      if (!cue) return m;
+      firstNegated ??= { ...m, negated: { cue } };
+      return null;
+    };
     if (rej.origin === "page_rule_out") {
       if (opts.rawEditTextFrom === void 0) continue;
       for (let idx = opts.rawEditTextFrom; idx < proposalStrings.length; idx++) {
@@ -29454,26 +29543,91 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
       continue;
     }
     const specificNoun = rejNormalized.includes(":") ? rejNormalized.split(":").slice(1).join(":").trim() : rejNormalized;
-    for (let idx = 0; idx < proposalStrings.length; idx++) {
-      const proposal = proposalStrings[idx];
-      const p = clean(proposal);
+    const conceptTokens = rej.concept ? cache2.distinct(rej.concept) : [];
+    for (let idx = 0; idx < prepared.length; idx++) {
+      const pp = prepared[idx];
+      const proposal = pp.raw;
+      const p = pp.lower;
       if (!p) continue;
       const rawEditText = opts.rawEditText || opts.rawEditTextFrom !== void 0 && idx >= opts.rawEditTextFrom;
       if (containsAsPhrase(p, rejNormalized)) {
-        return { proposal, rejected: rej, via: "surface" };
+        const m = take({ proposal, rejected: rej, via: "surface" }, opts.negationGuard ? phraseContexts(pp, rejNormalized) : []);
+        if (m) return m;
       }
-      if (containsAsPhrase(specificNoun, p) && (!rawEditText || tokenCoverage(specificNoun, p) >= REVERSE_EDIT_MIN_COVERAGE)) {
-        return { proposal, rejected: rej, via: "surface" };
+      if (p.length <= specificNoun.length && containsAsPhrase(specificNoun, p) && (!rawEditText || tokenCoverage(specificNoun, pp) >= REVERSE_EDIT_MIN_COVERAGE)) {
+        const m = take({ proposal, rejected: rej, via: "surface" }, [{ text: p, start: 0, end: p.length }]);
+        if (m) return m;
       }
       if (containsAsPhrase(p, specificNoun)) {
-        return { proposal, rejected: rej, via: "surface" };
+        const m = take({ proposal, rejected: rej, via: "surface" }, opts.negationGuard ? phraseContexts(pp, specificNoun) : []);
+        if (m) return m;
       }
-      if (rej.concept && containmentBlockAllowed(rej.concept) && conceptMatchesProposal(rej.concept, proposal)) {
-        return { proposal, rejected: rej, via: "concept" };
+      if (conceptTokens.length >= 2) {
+        const seg = conceptSegmentMatch(conceptTokens, pp);
+        if (seg) {
+          const located = opts.negationGuard ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, conceptTokens)) : [];
+          const contexts = located.every((c) => c !== null) ? located : [];
+          const m = take({ proposal, rejected: rej, via: "concept", segment: seg.text }, contexts);
+          if (m) return m;
+        }
       }
     }
   }
-  return null;
+  return firstNegated;
+}
+var NEGATION_CUE = /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
+function cueText(text) {
+  return text.toLowerCase().replace(/’/g, "'");
+}
+function negationCueHits(text) {
+  return [...cueText(text).matchAll(NEGATION_CUE)].map((m) => ({ cue: m[0].replace(/\s+/g, " "), start: m.index, end: m.index + m[0].length }));
+}
+function negationCues(text) {
+  return negationCueHits(text).map((h) => h.cue);
+}
+var CLAUSE_BREAK = /[,:;–—]|(?<![a-z0-9])but(?![a-z0-9])/;
+var NEGATION_WHOLE_PROPOSAL_MAX = 400;
+function negatedContextCue(contexts, stanceText) {
+  if (contexts.length === 0) return null;
+  const ownCues = new Set(negationCues(stanceText));
+  const ownTokens = new Set(meaningfulTokens(stanceText));
+  const isOwn = (cue) => {
+    if (ownCues.has(cue)) return true;
+    const toks = meaningfulTokens(cue);
+    return toks.length > 0 && toks.every((t) => ownTokens.has(t));
+  };
+  let first = null;
+  for (const ctx of contexts) {
+    const lower = cueText(ctx.text);
+    const hit = negationCueHits(ctx.text).find((h) => !isOwn(h.cue) && h.start < ctx.end && (h.end > ctx.start || !CLAUSE_BREAK.test(lower.slice(h.end, ctx.start))));
+    if (!hit) return null;
+    first ??= hit.cue;
+  }
+  return first;
+}
+function phraseContexts(pp, phrase) {
+  const esc4 = phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^|[^a-z0-9])(${esc4})(?=[^a-z0-9]|$)`, "g");
+  const spansIn = (text) => [...text.toLowerCase().matchAll(re)].map((m) => {
+    const start = m.index + m[1].length;
+    return { text, start, end: start + m[2].length };
+  });
+  const hits = pp.segments.flatMap((g) => spansIn(g.text));
+  if (hits.length > 0) return hits;
+  return pp.lower.length <= NEGATION_WHOLE_PROPOSAL_MAX ? spansIn(pp.lower) : [];
+}
+function conceptContext(text, conceptTokens) {
+  const want = new Set(conceptTokens);
+  const first = /* @__PURE__ */ new Map();
+  for (const m of text.toLowerCase().matchAll(/[a-z0-9]+/g)) {
+    const w = m[0];
+    if (!(w.length >= 3 || SHORT_TOKENS.has(w)) || SHORT_STOPWORDS2.has(w)) continue;
+    const t = aliasCanonical(stemToken(w));
+    if (want.has(t) && !first.has(t)) first.set(t, { start: m.index, end: m.index + w.length });
+  }
+  if (first.size < want.size) return null;
+  const spans = [...first.values()];
+  return { text, start: Math.min(...spans.map((x) => x.start)), end: Math.max(...spans.map((x) => x.end)) };
 }
 var STANDALONE_TOOL_LABELS = {
   present_page: "present page",
@@ -29489,6 +29643,7 @@ function runPreflight(input) {
   const displayTool = preflightDisplayTool(toolName, standalone);
   const globOpts = { projectRelativePaths };
   const coverageTexts = proposalConcepts.length ? [...proposalStrings, ...proposalConcepts] : proposalStrings;
+  const coveragePrepared = coverageTexts.map((t) => new PreparedProposal(t));
   const considered = [];
   for (const rej of rejectedApproaches) {
     if (considered.length >= CONSIDERED_CAP) break;
@@ -29515,7 +29670,7 @@ function runPreflight(input) {
     if (rej.origin === "page_rule_out") continue;
     const conceptText = rej.concept ?? rej.description;
     const cov = Math.max(
-      ...coverageTexts.map((p) => tokenCoverage(conceptText, p)),
+      ...coveragePrepared.map((p) => tokenCoverage(conceptText, p)),
       0
     );
     if (cov >= NEAR_MISS_THRESHOLD && cov < 1) {
@@ -29533,7 +29688,7 @@ function runPreflight(input) {
       if (!scopeHit(pref, proposalPaths, globOpts)) continue;
     }
     const cov = Math.max(
-      ...coverageTexts.map((p) => tokenCoverage(pref.concept, p)),
+      ...coveragePrepared.map((p) => tokenCoverage(pref.concept, p)),
       0
     );
     if (cov >= NEAR_MISS_THRESHOLD && cov < 1) {
@@ -29557,9 +29712,10 @@ function runPreflight(input) {
       });
     }
   }
+  let caution;
   if (rejectedApproaches.length > 0) {
-    let match2 = findRejectedApproachMatch(proposalStrings, rejectedApproaches, { rawEditText, rawEditTextFrom });
-    if (!match2 && proposalConcepts.length > 0) {
+    let match2 = findRejectedApproachMatch(proposalStrings, rejectedApproaches, { rawEditText, rawEditTextFrom, negationGuard: true });
+    if ((!match2 || match2.negated) && proposalConcepts.length > 0) {
       for (const rej of rejectedApproaches) {
         if (!rej.concept) continue;
         const cc = findConceptToConceptMatch(proposalConcepts, [rej.concept]);
@@ -29569,7 +29725,16 @@ function runPreflight(input) {
         }
       }
     }
-    if (match2) {
+    if (match2?.negated) {
+      caution = buildCaution(match2, match2.negated.cue);
+      nearMisses.push({
+        source: "session",
+        concept: match2.rejected.concept ?? match2.rejected.description,
+        reason: match2.rejected.reason,
+        negated: true,
+        why: `Matched this stance, but in a removing or replacing context ("${match2.negated.cue}"), so it was admitted for your review instead of refused.`
+      });
+    } else if (match2) {
       const reasonLine = match2.rejected.reason ? `
 Prior rejection reason: "${match2.rejected.reason}"` : "";
       const conceptLine = match2.via === "concept" && match2.rejected.concept ? `
@@ -29687,6 +29852,31 @@ Team rationale: "${pref.rationale}"${attribution}.${scope}
       consideredCount: considered.length,
       consideredConcepts: considered,
       nearMisses
+    },
+    ...caution ? { caution } : {}
+  };
+}
+function buildCaution(match2, cue) {
+  const rej = match2.rejected;
+  const reasonLine = rej.reason ? `
+Prior rejection reason: "${rej.reason}"` : "";
+  const conceptLine = rej.concept && rej.concept !== rej.description ? `
+Matched on underlying concept: "${rej.concept}".` : "";
+  const message = `REJECTED_APPROACH_ASK: this change mentions your stance "${rej.description}", but in a removing or replacing context ("${cue}"). It looks like it may move away from that approach rather than bring it back, so it is paused for your review instead of refused.${reasonLine}${conceptLine}
+
+Allow it if it removes or replaces the rejected approach; deny it if it brings that approach back.`;
+  const note = `Also, this change mentions your stance "${rej.description}" in a removing or replacing context ("${cue}"); on its own that would have been a question for you, not a refusal.${reasonLine}`;
+  return {
+    source: "session",
+    message,
+    note,
+    match: {
+      proposal: match2.proposal,
+      description: rej.description,
+      ...rej.reason ? { reason: rej.reason } : {},
+      ...rej.concept ? { concept: rej.concept } : {},
+      via: match2.via,
+      cue
     }
   };
 }
@@ -34341,6 +34531,9 @@ function formatPreflightTraceSummary(trace) {
     );
   }
   let out = ` Preflight: ${clauses.join("; ")}.`;
+  for (const n of nm.filter((x) => x.negated)) {
+    out += ` Stance check (not a block): this mentions your pair's rejected approach "${n.concept}" in a removing or replacing context, so it was admitted instead of refused${n.reason ? ` (their reason: "${n.reason}")` : ""}. If it actually brings that approach back, withdraw it and propose an alternative.`;
+  }
   const globals = nm.filter((n) => n.source === "global");
   const shown = globals.slice(0, MAX_NUDGES_SPELLED_OUT);
   const nudges = shown.map((n) => {
