@@ -10,6 +10,12 @@ import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global
 import { projectHashOf, BASE_PORT, PORT_SPAN } from "../../project-root.js";
 import { clearContextBankCache } from "../../store/context-bank.js";
 import { upsertProject } from "../../store/project-registry.js";
+import { DaemonClient } from "../client.js";
+
+const COMPANION = "companion-secret-848";
+const full = (root: string) => ({
+  Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(root), "X-DeepPairing-Companion": COMPANION,
+});
 
 const made: Array<{ daemon: Daemon; fx: GlobalStoreFixture }> = [];
 
@@ -20,6 +26,7 @@ function makeDaemon(sub?: string) {
   const daemon = createDaemon({
     projectRoot,
     authToken: "test-token",
+    companionToken: COMPANION,
     log: () => {},
     exitProcess: () => {},
     releaseListenSocket: () => {},
@@ -61,9 +68,7 @@ describe("GET /api/inbox", () => {
     store.createArtifact({ id: "dec_1", type: "decision", title: "Where do keys live?", content: { stakes: "high" } });
     store.createArtifact({ id: "x_1", type: "explainer", title: "How sessions work", content: {} });
     const read = async () => {
-      const res = await daemon.app.request("/api/inbox?fresh=1", {
-        headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(root) },
-      });
+      const res = await daemon.app.request("/api/inbox?fresh=1", { headers: full(root) });
       return res.json() as Promise<{ items: Array<{ artifactId: string; isSelf: boolean; live: boolean; tier: string }>; totals: { actionable: number } }>;
     };
     const before = await read();
@@ -112,9 +117,7 @@ describe("GET /api/inbox", () => {
       server = serve({ fetch: peer.daemon.app.fetch, port: peerPort }, () => resolve());
     });
     try {
-      const res = await self.daemon.app.request("/api/inbox?fresh=1", {
-        headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(self.root) },
-      });
+      const res = await self.daemon.app.request("/api/inbox?fresh=1", { headers: full(self.root) });
       const body = await res.json() as { items: Array<Record<string, unknown>> };
       const low = body.items.find((i) => i.artifactId === "plan_low")!;
       const up = body.items.find((i) => i.artifactId === "plan_up")!;
@@ -123,8 +126,85 @@ describe("GET /api/inbox", () => {
         isSelf: false, live: true, verified: true, port: peerPort,
         projectRoot: peer.root, projectHash: projectHashOf(peer.root),
       });
+
+      // Click-time check: the peer is probed NOW, by canonical hash + guard.
+      const verify = (q: string, headers: Record<string, string> = full(self.root)) =>
+        self.daemon.app.request(`/api/inbox/verify?${q}`, { headers });
+      expect(await (await verify(`port=${peerPort}&hash=${projectHashOf(peer.root)}`)).json()).toEqual({ verified: true });
+      // The case-distinct sibling's hash on the same port is a different project.
+      expect(await (await verify(`port=${peerPort}&hash=${projectHashOf(self.root)}`)).json()).toEqual({ verified: false });
+      expect(await (await verify(`port=3900&hash=${projectHashOf(peer.root)}`)).json()).toEqual({ verified: false });
+      expect(await (await verify(`port=${peerPort}&hash=nothex!!`)).json()).toEqual({ verified: false });
+      // Companion-only, like the rows it serves.
+      const { "X-DeepPairing-Companion": _c, ...bearerOnly } = full(self.root);
+      expect((await verify(`port=${peerPort}&hash=${projectHashOf(peer.root)}`, bearerOnly)).status).toBe(403);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("the bearer alone (the wrapper path) gets aggregate counts and nothing identifying", async () => {
+    const { daemon, root } = makeDaemon("wrapper-view");
+    const store = daemon.createSession("s_scope");
+    store.createArtifact({ id: "plan_secret", type: "plan", title: "Rotate the signing key", content: {}, presentedBy: "key-agent" } as never);
+    const res = await daemon.app.request("/api/inbox?fresh=1", {
+      headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(root) },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(["generatedAt", "scope", "totals"]);
+    expect(body.scope).toBe("counts");
+    expect(body.totals).toMatchObject({ actionable: 1, items: 1 });
+    const text = JSON.stringify(body);
+    for (const leak of ["Rotate the signing key", "key-agent", "plan_secret", "s_scope", root, "wrapper-view", projectHashOf(root)]) {
+      expect(text).not.toContain(leak);
+    }
+    // A wrong companion credential is the same as none.
+    const wrong = await daemon.app.request("/api/inbox", {
+      headers: { ...full(root), "X-DeepPairing-Companion": "x".repeat(COMPANION.length) },
+    });
+    expect((await wrong.json() as { scope: string }).scope).toBe("counts");
+    // With it: the full rows.
+    const rows = await (await daemon.app.request("/api/inbox", { headers: full(root) })).json() as { scope: string; items: Array<{ title: string }> };
+    expect(rows.scope).toBe("full");
+    expect(rows.items.map((i) => i.title)).toEqual(["Rotate the signing key"]);
+  });
+
+  it("a wrapper client (DaemonClient) never receives the companion credential", async () => {
+    const { daemon, root } = makeDaemon("wrapper-client");
+    const port = BASE_PORT + PORT_SPAN - 3;
+    let server!: ServerType;
+    await new Promise<void>((resolve) => {
+      server = serve({ fetch: daemon.app.fetch, port }, () => resolve());
+    });
+    // A recording fake around the real fetch: every byte the wrapper reads.
+    const seen: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await realFetch(input, init);
+      seen.push(await res.clone().text());
+      return res;
+    }) as typeof fetch;
+    try {
+      const client = new DaemonClient(port, "s_wrapper", root, "test-token");
+      await client.register({ title: "Wrapper session" });
+      await client.createArtifact({ id: "plan_w", type: "plan", title: "A plan", content: {} } as never);
+      await client.getArtifacts();
+      for (const p of ["/api/daemon-info", "/api/projects?fresh=1"]) await fetch(`http://localhost:${port}${p}`);
+      await fetch(`http://localhost:${port}/api/inbox?fresh=1`, {
+        headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(root) },
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    expect(seen.length).toBeGreaterThanOrEqual(6);
+    for (const body of seen) expect(body).not.toContain(COMPANION);
+    // Nor is it written beside the bearer.
+    const files = fs.readdirSync(path.join(root, ".deeppairing"), { recursive: true }) as string[];
+    for (const f of files) {
+      const full = path.join(root, ".deeppairing", f);
+      if (fs.statSync(full).isFile()) expect(fs.readFileSync(full, "utf8")).not.toContain(COMPANION);
     }
   });
 });

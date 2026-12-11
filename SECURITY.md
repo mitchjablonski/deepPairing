@@ -172,6 +172,44 @@ model assumes:
   localhost-only; per-port one daemon at a time, eviction requires the
   daemon's own pid in `X-DeepPairing-Confirm-Pid`.
 
+### The cross-project inbox (`GET /api/inbox`)
+
+The companion's project switcher lists what is waiting on you in every
+project in `~/.deeppairing/projects.json`. This daemon reads those projects
+from disk. It never asks another daemon for their items.
+
+- **Scope.** Titles, worker and session labels, roots, project names and
+  hashes from other projects are for the companion only. A caller holding
+  only the daemon bearer, which is what agent wrappers get from
+  `daemon.json`, receives aggregate counts and nothing that identifies a
+  project or an item.
+- **The companion credential.** The daemon mints a second random token at
+  start and keeps it in memory. It is injected only into the `index.html`
+  the daemon serves (`window.__dpCompanionToken`), and the page moves it into
+  a closure on first use. It is never written to `daemon.json`, the token
+  sidecar, the project registry or logs, and it is never returned to a
+  wrapper or over MCP. The full rows require the bearer, the project hash
+  and this credential.
+- **What it does not do.** This credential keeps companion-only data away
+  from wrapper clients by design. It is not a defense against code running
+  as your user: anything that can reach the loopback port can `GET /` and
+  read it from the HTML, just as it can read the bearer from `daemon.json`.
+  The VS Code webview loads the extension's copy of the page, so it does not
+  get this credential and shows counts only, with a pointer to the browser
+  companion.
+- **Links to other projects.** A row for another project is a link only
+  when that project's live daemon matched the registry by canonical
+  identity (`projectHashOf(path.resolve(root))`) and advertises
+  `deepLinkProjectGuard`. That flag means its companion drops a deep link
+  whose `project=` hash is not its own before anything binds. At click time
+  the page asks its own daemon to probe that port again. It opens the link
+  in a new tab with `noopener,noreferrer` only if the probe still reports
+  the expected project and the guard. Otherwise the row is shown disabled
+  with a hint. This protection holds only for a destination daemon that
+  both advertises and enforces the check. Older daemons are never linked.
+- **No writes to other projects.** The inbox only reads. You act on an item
+  in that project's own companion.
+
 ### Hooks (what the plugin runs on your machine)
 
 deepPairing installs three Claude Code hooks, all local-only, network-free, and fail-open:

@@ -26673,7 +26673,7 @@ import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs32 from "node:fs";
 import path39 from "node:path";
 import { spawn } from "node:child_process";
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes5, timingSafeEqual } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -46094,13 +46094,14 @@ function mermaidRendererCsp(host) {
   ].join("; ");
 }
 function mountStaticUi(app, opts) {
-  const { webDistPath, authToken, projectHash, log: log2 } = opts;
+  const { webDistPath, authToken, projectHash, companionToken, log: log2 } = opts;
   if (!fs28.existsSync(webDistPath)) return;
   const serveInjectedIndex = (indexPath) => {
     const html = fs28.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
-    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};</script>`;
+    const companionJson = companionToken ? ` window.__dpCompanionToken = ${JSON.stringify(companionToken)};` : "";
+    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};${companionJson}</script>`;
     let injected;
     if (html.includes("</head>")) {
       injected = html.replace("</head>", `${injection}</head>`);
@@ -48558,6 +48559,23 @@ function shouldAutoOpenBrowser(env) {
 // src/store/inbox.ts
 import path36 from "node:path";
 var INBOX_MAX_ITEMS = 60;
+var COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
+function inboxCountsOnly(inbox) {
+  const t = inbox.totals;
+  return {
+    scope: "counts",
+    generatedAt: inbox.generatedAt,
+    totals: {
+      items: t.items,
+      actionable: t.actionable,
+      waitingOnAgent: t.waitingOnAgent,
+      projectsChecked: t.projectsChecked,
+      sessionsChecked: t.sessionsChecked,
+      liveProjects: t.liveProjects,
+      offlineProjects: t.offlineProjects
+    }
+  };
+}
 function projectIdentity(root) {
   return projectHashOf(path36.resolve(root));
 }
@@ -49365,6 +49383,7 @@ var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "secret_warning"
 ]);
 function createDaemon(deps) {
+  const companionToken = deps.companionToken ?? randomBytes5(32).toString("hex");
   const {
     projectRoot: projectRoot2,
     authToken: daemonAuthToken2,
@@ -49751,13 +49770,24 @@ function createDaemon(deps) {
     const payload = await readProjectsSweep(c.req.query("fresh") === "1");
     return c.json(payload);
   });
-  app.get("/api/inbox", async (c) => {
+  function hasCompanionToken(header) {
+    if (!header) return false;
+    const a = Buffer.from(header);
+    const b = Buffer.from(companionToken);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+  function inboxGate(c) {
     if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
       return c.json({ error: "Authorization required to read the inbox.", code: ERROR_CODES.daemon_auth_required }, 401);
     }
     if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
       return c.json({ error: "Project mismatch", code: ERROR_CODES.project_hash_mismatch }, 403);
     }
+    return null;
+  }
+  app.get("/api/inbox", async (c) => {
+    const refused2 = inboxGate(c);
+    if (refused2) return refused2;
     const fresh = c.req.query("fresh") === "1";
     let peers = [];
     try {
@@ -49789,12 +49819,29 @@ function createDaemon(deps) {
       } catch {
       }
     }
-    return c.json(buildInbox({
+    const inbox = buildInbox({
       bank,
       peers,
       self: { projectRoot: projectRoot2, projectHash: daemonProjectHash, port: boundPort, version: version2, sessions: selfSessions },
       portWindow: { base: BASE_PORT, span: PORT_SPAN }
-    }));
+    });
+    if (hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) return c.json({ scope: "full", ...inbox });
+    return c.json(inboxCountsOnly(inbox));
+  });
+  app.get("/api/inbox/verify", async (c) => {
+    const refused2 = inboxGate(c);
+    if (refused2) return refused2;
+    if (!hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) {
+      return c.json({ error: "Companion credential required.", code: ERROR_CODES.daemon_auth_required }, 403);
+    }
+    const port = Number(c.req.query("port"));
+    const hash2 = c.req.query("hash") ?? "";
+    if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash2)) {
+      return c.json({ verified: false });
+    }
+    const identity = await probeDaemonIdentity(port, 1500);
+    const verified = !!identity && projectHashOf(identity.projectRoot) === hash2 && identity.deepLinkProjectGuard === true;
+    return c.json({ verified });
   });
   async function sweepProjects() {
     const probes = [];
@@ -49952,6 +49999,7 @@ function createDaemon(deps) {
     webDistPath,
     authToken: daemonAuthToken2,
     projectHash: daemonProjectHash,
+    companionToken,
     log: log2
   });
   function cleanup() {

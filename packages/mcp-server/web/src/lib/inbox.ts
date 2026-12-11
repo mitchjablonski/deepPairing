@@ -50,6 +50,12 @@ export interface InboxTotals {
 
 export interface Inbox {
   generatedAt: string;
+  /**
+   * The daemon served counts only: this page holds no companion credential
+   * (the VS Code webview, or anything that isn't the served companion).
+   * Rows are companion-only (#848 scope).
+   */
+  countsOnly?: boolean;
   items: InboxItem[];
   totals: InboxTotals;
   truncated?: number;
@@ -108,8 +114,9 @@ function normalizeItem(raw: unknown): InboxItem | null {
 export function normalizeInbox(raw: unknown): Inbox | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  if (!Array.isArray(r.items)) return null;
-  const items = r.items.map(normalizeItem).filter((i): i is InboxItem => i !== null);
+  const countsOnly = r.scope === "counts";
+  if (!countsOnly && !Array.isArray(r.items)) return null;
+  const items = countsOnly ? [] : (r.items as unknown[]).map(normalizeItem).filter((i): i is InboxItem => i !== null);
   const t = (r.totals && typeof r.totals === "object" ? r.totals : {}) as Record<string, unknown>;
   const inbox: Inbox = {
     generatedAt: str(r.generatedAt, 64) ?? new Date(0).toISOString(),
@@ -124,6 +131,7 @@ export function normalizeInbox(raw: unknown): Inbox | null {
       offlineProjects: count(t.offlineProjects),
     },
   };
+  if (countsOnly) inbox.countsOnly = true;
   if (count(r.truncated) > 0) inbox.truncated = count(r.truncated);
   if (Array.isArray(r.degradedProjects)) {
     const names = r.degradedProjects.map((n) => str(n, 200)).filter((n): n is string => !!n);

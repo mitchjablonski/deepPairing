@@ -14,21 +14,37 @@ import type { Artifact } from "@deeppairing/shared";
  */
 interface FakeDaemon {
   projects: unknown[];
-  inbox: unknown;
+  inbox: { totals: unknown } & Record<string, unknown>;
   calls: string[];
+  /** What each peer port answers to the click-time probe right now. */
+  peerHashByPort: Record<number, string>;
+  /** Companion credential the fake daemon expects (as the real one does). */
+  companionToken: string;
 }
 
 function installFakeDaemon(state: FakeDaemon): void {
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost:29001");
     state.calls.push(url.pathname + url.search);
-    const body =
-      url.pathname === "/api/projects" ? { projects: state.projects }
-      : url.pathname === "/api/inbox" ? state.inbox
-      : {};
+    const headers = new Headers(init?.headers);
+    const companion = headers.get("X-DeepPairing-Companion") === state.companionToken;
+    let body: unknown = {};
+    if (url.pathname === "/api/projects") body = { projects: state.projects };
+    else if (url.pathname === "/api/inbox") {
+      body = companion
+        ? { scope: "full", ...state.inbox }
+        : { scope: "counts", generatedAt: state.inbox.generatedAt, totals: state.inbox.totals };
+    } else if (url.pathname === "/api/inbox/verify") {
+      if (!companion) return new Response("{}", { status: 403 });
+      const port = Number(url.searchParams.get("port"));
+      body = { verified: state.peerHashByPort[port] === url.searchParams.get("hash") };
+    }
     return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
   });
 }
+
+/** A recording fake for window.open (the peer tab). */
+let opened: Array<{ url: string; target?: string; features?: string }> = [];
 
 const projects = [
   { projectRoot: "/src/auth", projectHash: "aaaa0001", port: 29001, label: "auth-service", isSelf: true },
@@ -74,11 +90,18 @@ beforeEach(() => {
   setCurrentHost("localhost:29001");
   useInboxStore.getState().reset();
   useArtifactStore.setState({ artifacts: [] });
-  daemon = { projects, inbox: inboxOf([]), calls: [] };
+  daemon = { projects, inbox: inboxOf([]), calls: [], peerHashByPort: { 29002: "bbbb0002" }, companionToken: "comp-848" };
   installFakeDaemon(daemon);
+  (window as unknown as { __dpCompanionToken?: string }).__dpCompanionToken = "comp-848";
+  opened = [];
+  vi.stubGlobal("open", (url: string, target?: string, features?: string) => {
+    opened.push({ url, target, features });
+    return null;
+  });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  delete (window as unknown as { __dpCompanionToken?: string }).__dpCompanionToken;
   setCurrentHost("");
 });
 
@@ -118,16 +141,12 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(within(rows[0]!).getByText("high stakes")).toBeInTheDocument();
     expect(within(rows[0]!).getByText("api-agent")).toBeInTheDocument();
 
-    // Another project: a real link in a new, isolated tab, at the focus view.
-    expect(rows[0]!.tagName).toBe("A");
-    expect(rows[0]!.getAttribute("target")).toBe("_blank");
-    expect(rows[0]!.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(rows[0]!.getAttribute("href")).toBe(
-      "http://localhost:29002/?session=s_bill&artifact=dec_idem&view=focus&project=bbbb0002",
-    );
-    // This project: in place.
+    // Another project: a button (no link to bypass the check); this project: in place.
+    expect(rows[0]!.tagName).toBe("BUTTON");
+    expect(rows[0]!.getAttribute("data-dest")).toBe("peer");
     expect(rows[1]!.getAttribute("data-dest")).toBe("here");
-    expect(rows[1]!.getAttribute("target")).toBeNull();
+    // The companion read carried the credential, and the page dropped it from window.
+    expect((window as unknown as { __dpCompanionToken?: string }).__dpCompanionToken).toBeUndefined();
 
     const review = within(panel).getByRole("region", { name: "Review when you can" });
     // A live peer whose daemon can't confirm the link: listed, not linked.
@@ -194,10 +213,52 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     unmount();
 
     useInboxStore.getState().reset();
+    // A fresh page load gets a fresh injection.
+    (window as unknown as { __dpCompanionToken?: string }).__dpCompanionToken = "comp-848";
     daemon.inbox = inboxOf([item({ artifactId: "off", live: false, port: undefined })]);
     render(<ProjectSwitcher />);
     expect(await screen.findByTestId("project-switcher")).toBeInTheDocument();
     // Offline work is listed, but not counted: nothing there can take an answer.
     expect(screen.queryByTestId("inbox-count")).not.toBeInTheDocument();
+  });
+
+  it("a peer row opens only after the click-time check, in an isolated new tab", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
+    render(<ProjectSwitcher />);
+    await screen.findByTestId("inbox-count");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    await userEvent.click(await screen.findByTestId("inbox-row"));
+    await waitFor(() => expect(opened).toHaveLength(1));
+    expect(daemon.calls).toContain("/api/inbox/verify?port=29002&hash=bbbb0002");
+    expect(opened[0]).toEqual({
+      url: "http://localhost:29002/?session=s_bill&artifact=dec_idem&view=focus&project=bbbb0002",
+      target: "_blank",
+      features: "noopener,noreferrer",
+    });
+  });
+
+  it("a peer whose port no longer answers as that project is disabled, not opened", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
+    daemon.peerHashByPort = { 29002: "cccc0003" };
+    render(<ProjectSwitcher />);
+    await screen.findByTestId("inbox-count");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    await userEvent.click(await screen.findByTestId("inbox-row"));
+    const row = await screen.findByText(/Couldn't confirm billing-api still runs there/);
+    expect(row.closest("[data-testid=inbox-row]")!.getAttribute("data-dest")).toBe("unverified");
+    expect(opened).toHaveLength(0);
+  });
+
+  it("without the companion credential (the VS Code webview): counts only, and a pointer to the browser", async () => {
+    delete (window as unknown as { __dpCompanionToken?: string }).__dpCompanionToken;
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision", title: "Where should idempotency keys live?" })]);
+    render(<ProjectSwitcher />);
+    const badge = await screen.findByTestId("inbox-count");
+    expect(badge.textContent).toBe("1");
+    expect(badge.getAttribute("aria-label")).toBe("1 item needs you across your projects");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    expect(await screen.findByTestId("inbox-counts-only")).toHaveTextContent("Open the companion in a browser to see the details.");
+    expect(screen.queryByText("Where should idempotency keys live?")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inbox-row")).not.toBeInTheDocument();
   });
 });

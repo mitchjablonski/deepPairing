@@ -103,6 +103,39 @@ export interface InboxPayload {
 
 export const INBOX_MAX_ITEMS = 60;
 
+/** #848 — the header carrying the companion credential (static-ui.ts). */
+export const COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
+
+/** What a non-companion caller (a wrapper holding only the bearer) gets. */
+export interface InboxCountsPayload {
+  scope: "counts";
+  generatedAt: string;
+  totals: InboxPayload["totals"];
+}
+
+/**
+ * #848 (Sol's scope ruling) — the wrapper view: aggregate counts ONLY. No
+ * titles, worker or session labels, roots, project names or hashes, ports,
+ * versions, or which projects are degraded. Built field by field so a new
+ * InboxPayload field can never leak through by spread.
+ */
+export function inboxCountsOnly(inbox: InboxPayload): InboxCountsPayload {
+  const t = inbox.totals;
+  return {
+    scope: "counts",
+    generatedAt: inbox.generatedAt,
+    totals: {
+      items: t.items,
+      actionable: t.actionable,
+      waitingOnAgent: t.waitingOnAgent,
+      projectsChecked: t.projectsChecked,
+      sessionsChecked: t.sessionsChecked,
+      liveProjects: t.liveProjects,
+      offlineProjects: t.offlineProjects,
+    },
+  };
+}
+
 /**
  * Canonical project identity: the daemon's own rule. The registry keys a root
  * by `path.resolve` (project-registry.ts upsertProject) and a daemon's identity

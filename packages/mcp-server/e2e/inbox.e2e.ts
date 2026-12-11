@@ -151,7 +151,6 @@ test("one amber count; peer rows open the peer's focus view; answered items leav
   test.setTimeout(120_000);
   const alpha = daemons.alpha!;
   const beta = daemons.beta!;
-  const betaHash = ((await (await fetch(`${beta.base}/api/daemon-info`)).json()) as { projectHash: string }).projectHash;
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${alpha.base}/?session=s_alpha`);
@@ -167,12 +166,7 @@ test("one amber count; peer rows open the peer's focus view; answered items leav
   await expect(row(page, "dec_beta")).toContainText("Pick an option");
   await expect(row(page, "dec_beta")).toContainText("high stakes");
   await expect(row(page, "dec_beta")).toContainText("api-agent");
-  await expect(row(page, "dec_beta")).toHaveAttribute("target", "_blank");
-  await expect(row(page, "dec_beta")).toHaveAttribute("rel", "noopener noreferrer");
-  await expect(row(page, "dec_beta")).toHaveAttribute(
-    "href",
-    `${beta.base}/?session=s_beta&artifact=dec_beta&view=focus&project=${betaHash}`,
-  );
+  await expect(row(page, "dec_beta")).toHaveAttribute("data-dest", "peer");
   await expect(row(page, "plan_alpha")).toHaveAttribute("data-dest", "here");
   await expect(page.getByRole("region", { name: "Review when you can" }).getByTestId("inbox-row")).toHaveCount(1);
   const offline = page.getByRole("region", { name: "Offline projects" });
@@ -180,8 +174,12 @@ test("one amber count; peer rows open the peer's focus view; answered items leav
   await expect(offline).toContainText("start Claude Code in docs-site");
   await shot(page, "inbox-dark-desktop.png");
 
-  // 1. Answer the peer's decision in ITS tab, opened from the row.
+  // 1. Answer the peer's decision in ITS tab, opened from the row — after the
+  //    click-time identity check this page's daemon runs against beta's port.
+  const verified = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/inbox/verify");
   const [peerTab] = await Promise.all([context.waitForEvent("page"), row(page, "dec_beta").click()]);
+  expect(await (await verified).json()).toEqual({ verified: true });
+  await peerTab.waitForURL(`${beta.base}/?session=s_beta&artifact=dec_beta&view=focus`);
   await expect(peerTab.getByTestId("focus-view")).toBeVisible({ timeout: 20_000 });
   await expect(peerTab.locator("[data-dp-pane]")).toHaveAttribute("data-artifact-id", "dec_beta");
   // noopener: the peer page has no handle back to this one.
@@ -228,6 +226,25 @@ test("phone and light theme", async ({ page }) => {
   await expect(page.getByTestId("project-switcher")).toBeVisible({ timeout: 30_000 });
   await openInbox(page);
   await shot(page, "inbox-light-desktop.png");
+});
+
+test("the companion page alone holds the companion credential; the bearer alone gets counts", async ({ page }) => {
+  const alpha = daemons.alpha!;
+  const html = await (await fetch(`${alpha.base}/`)).text();
+  expect(html).toMatch(/window\.__dpCompanionToken = "[0-9a-f]{64}"/);
+  expect(fs.readFileSync(path.join(alpha.root, ".deeppairing", "daemon.json"), "utf8")).not.toContain("__dpCompanionToken");
+  const companion = /window\.__dpCompanionToken = "([0-9a-f]{64})"/.exec(html)![1]!;
+  expect(fs.readFileSync(path.join(alpha.root, ".deeppairing", "daemon.json"), "utf8")).not.toContain(companion);
+  const hash = ((await (await fetch(`${alpha.base}/api/daemon-info`)).json()) as { projectHash: string }).projectHash;
+  const wrapperView = await (await fetch(`${alpha.base}/api/inbox`, {
+    headers: { Authorization: `Bearer ${alpha.token}`, "X-Project-Hash": hash },
+  })).json() as Record<string, unknown>;
+  expect(wrapperView.scope).toBe("counts");
+  expect(wrapperView).not.toHaveProperty("items");
+  // The page itself removed the credential from window after its first read.
+  await page.goto(`${alpha.base}/?session=s_alpha`);
+  await expect(page.getByTestId("project-switcher")).toBeVisible({ timeout: 30_000 });
+  expect(await page.evaluate(() => (window as unknown as { __dpCompanionToken?: string }).__dpCompanionToken)).toBeUndefined();
 });
 
 test("a link whose project no longer owns the port binds nothing", async ({ page }) => {

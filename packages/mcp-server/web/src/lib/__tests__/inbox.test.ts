@@ -57,6 +57,13 @@ describe("normalizeInbox — the payload is untrusted", () => {
     expect(inbox.totals.actionable).toBe(0);
   });
 
+  it("a counts-only answer keeps the number and no rows", () => {
+    const inbox = normalizeInbox({ scope: "counts", generatedAt: "x", totals: { actionable: 4 }, items: [base()] })!;
+    expect(inbox.countsOnly).toBe(true);
+    expect(inbox.items).toEqual([]);
+    expect(actionableCount(inbox)).toBe(4);
+  });
+
   it("null for an unreadable payload", () => {
     expect(normalizeInbox(null)).toBeNull();
     expect(normalizeInbox({ items: "no" })).toBeNull();

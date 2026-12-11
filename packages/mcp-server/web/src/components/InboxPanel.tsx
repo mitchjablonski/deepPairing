@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
+import { useInboxStore } from "../stores/inbox";
 import {
   askLabel,
   groupInbox,
@@ -65,7 +66,12 @@ function Row({
   onOpenHere: (item: InboxItem) => boolean;
   onNavigate: () => void;
 }) {
-  const dest = inboxDestination(item);
+  const verifyPeer = useInboxStore((s) => s.verifyPeer);
+  const [checking, setChecking] = useState(false);
+  // The click-time check said no: this row stays disabled until the next read.
+  const [refused, setRefused] = useState(false);
+  const linked = inboxDestination(item);
+  const dest = linked.kind === "peer" && refused ? ({ kind: "unverified" } as const) : linked;
   const clickable = dest.kind === "here" || dest.kind === "peer";
   const age = inboxAge(item.createdAt, now);
   const hint =
@@ -74,7 +80,9 @@ function Row({
       : dest.kind === "peer"
         ? `Opens in ${item.projectName}'s companion (new tab)`
         : dest.kind === "unverified"
-          ? `Open ${item.projectName}'s companion to act; its daemon can't confirm a direct link`
+          ? refused
+            ? `Couldn't confirm ${item.projectName} still runs there; open its companion to act`
+            : `Open ${item.projectName}'s companion to act; its daemon can't confirm a direct link`
           : `Offline: start Claude Code in ${item.projectName} to act`;
 
   const inner = (
@@ -167,22 +175,39 @@ function Row({
       </a>
     );
   }
-  // Another project: a real link in a NEW, isolated tab (noopener, noreferrer)
-  // — never a navigation of this tab, so no composer draft here is lost.
+  // Another project. A button, not a link, so no click path skips the
+  // click-time check: this page's daemon probes that port NOW (still the
+  // expected project, still enforcing the deep-link project check), and only
+  // then is the peer's focus view opened in a NEW, isolated tab (noopener,
+  // noreferrer) — never a navigation of this tab, so no composer draft here
+  // is lost. The destination re-checks `project=` before it binds anything.
+  const href = dest.href;
+  const open = async () => {
+    if (checking) return;
+    setChecking(true);
+    const ok = await verifyPeer(item);
+    setChecking(false);
+    if (!ok) {
+      setRefused(true);
+      return;
+    }
+    window.open(href, "_blank", "noopener,noreferrer");
+    onNavigate();
+  };
   return (
-    <a
-      href={dest.href}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={onNavigate}
+    <button
+      type="button"
+      onClick={() => void open()}
+      disabled={checking}
+      aria-busy={checking}
       title={hint}
-      className={`${base} hover:bg-surface-hover cursor-pointer`}
+      className={`${base} hover:bg-surface-hover cursor-pointer disabled:cursor-progress`}
       data-testid="inbox-row"
       data-artifact-id={item.artifactId}
       data-dest="peer"
     >
       {inner}
-    </a>
+    </button>
   );
 }
 
@@ -267,7 +292,7 @@ export function InboxPanel({
       <div className="px-3 py-2 flex items-center justify-between gap-2 border-b border-border-subtle">
         <span className="text-xs font-semibold text-text-primary">
           Needs you
-          {count > 0 && (
+          {count > 0 && !inbox?.countsOnly && (
             <span className="text-text-muted font-normal">
               {" "}· {count} across {projectCount} project{projectCount === 1 ? "" : "s"}
             </span>
@@ -287,13 +312,21 @@ export function InboxPanel({
           </button>
         </span>
       </div>
+      {inbox?.countsOnly && (
+        <div className="px-3 py-2 text-2xs text-text-secondary border-b border-border-subtle" data-testid="inbox-counts-only">
+          {count > 0
+            ? `${count} item${count === 1 ? "" : "s"} need${count === 1 ? "s" : ""} you across your projects. `
+            : ""}
+          Open the companion in a browser to see the details.
+        </div>
+      )}
       {error && (
         <div className="px-3 py-1.5 text-2xs text-accent-red border-b border-border-subtle" role="status">
           Couldn't refresh the inbox{inbox ? "; showing the last list" : ""}.
         </div>
       )}
       <div className="overflow-y-auto overscroll-contain max-h-[min(55vh,480px)]" data-testid="inbox-list">
-        {empty ? (
+        {inbox?.countsOnly ? null : empty ? (
           <div className="px-4 py-5 text-center" data-testid="inbox-empty">
             <div className="text-sm text-text-primary">{inbox ? "Nothing needs you" : loading ? "Checking projects…" : "No inbox yet"}</div>
             {t && (

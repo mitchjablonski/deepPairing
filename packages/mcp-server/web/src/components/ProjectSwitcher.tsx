@@ -136,7 +136,9 @@ export function ProjectSwitcher() {
   // project, or another (even offline) project with items waiting.
   if (projects.length <= 1 && !hasElsewhere) return null;
 
-  const countLabel = `${count} item${count === 1 ? "" : "s"} need${count === 1 ? "s" : ""} you across ${projectCount} project${projectCount === 1 ? "" : "s"}`;
+  const countLabel = `${count} item${count === 1 ? "" : "s"} need${count === 1 ? "s" : ""} you across ${
+    inbox?.countsOnly ? "your projects" : `${projectCount} project${projectCount === 1 ? "" : "s"}`
+  }`;
 
   return (
     <div className="relative shrink-0">
