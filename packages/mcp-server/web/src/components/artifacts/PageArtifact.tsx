@@ -30,6 +30,8 @@ import {
   acceptOutlineActive,
   acceptOutlineMessage,
   acceptPinsStatusReport,
+  acceptPinPositions,
+  type PinPositions,
   askAnchor,
   buildChangesMessage,
   isReadyMessage,
@@ -64,6 +66,8 @@ import {
 import { commentPriorVersion } from "../../stores/artifact";
 import { PageRuleOutControl } from "./PageRuleOutControl";
 import { PageCommentStepper, type PageCommentStepperControl } from "./PageCommentStepper";
+import { PageMarginRail } from "./PageMarginRail";
+import { MARGIN_RAIL_WIDTH, marginRailFits } from "../../lib/marginRail";
 import { frameFocusFraction, scrollParentOf, useCommentNav, useCommentNavStore } from "../../stores/commentNav";
 import { PageShortcutHelp } from "./PageShortcutHelp";
 import { pageOptsIntoDark } from "../../lib/pageTheme";
@@ -81,19 +85,38 @@ export const REVIEW_RAIL_MIN_WIDTH = 1152;
  *  composer must exist exactly once (one draft writer, one focus target), so
  *  rail-vs-below can't be a CSS show/hide of two copies. No ResizeObserver
  *  (old engines, jsdom) → narrow, the layout that always fits. */
-function useWideContainer(ref: RefObject<HTMLElement | null>, min: number): boolean {
-  const [wide, setWide] = useState(false);
+function useWideContainer(ref: RefObject<HTMLElement | null>, min: number): ContainerFit {
+  const [fit, setFit] = useState<ContainerFit>(NARROW_FIT);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver !== "function") return;
-    const check = () => setWide(el.getBoundingClientRect().width >= min);
+    const check = () => {
+      const w = el.getBoundingClientRect().width;
+      const wide = w >= min;
+      // #858 stage 2 — and whether the margin rail fits beside the frame,
+      // with and without the outline column. Re-renders only on a change.
+      const next: ContainerFit = {
+        wide,
+        marginWithOutline: marginRailFits(w, { outline: true, reviewRail: wide }),
+        marginNoOutline: marginRailFits(w, { outline: false, reviewRail: wide }),
+      };
+      setFit((f) =>
+        f.wide === next.wide && f.marginWithOutline === next.marginWithOutline && f.marginNoOutline === next.marginNoOutline ? f : next,
+      );
+    };
     check();
     const ro = new ResizeObserver(check);
     ro.observe(el);
     return () => ro.disconnect();
   }, [ref, min]);
-  return wide;
+  return fit;
 }
+interface ContainerFit {
+  wide: boolean;
+  marginWithOutline: boolean;
+  marginNoOutline: boolean;
+}
+const NARROW_FIT: ContainerFit = { wide: false, marginWithOutline: false, marginNoOutline: false };
 
 interface FrameBox {
   /** The iframe's box inside its wrapper (px). */
@@ -288,6 +311,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
    *  only when its key matches the list on screen, so a delete + add while a
    *  report is in flight can't be misattributed. */
   const pinsKey = useMemo(() => askTextHash(anchoredKey) ?? "0", [anchoredKey]);
+  const pinsKeyRef = useRef(pinsKey);
+  pinsKeyRef.current = pinsKey;
   // #727 — pins go at each comment's effective spot (its latest re-anchor).
   const anchors = useMemo(() => anchored.map(pinAnchor), [anchored]);
   const pinIds = useMemo(() => anchored.map((c) => c.id), [anchored]);
@@ -392,7 +417,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const filterRef = useRef(filter);
   filterRef.current = filter;
   const containerRef = useRef<HTMLDivElement>(null);
-  const wide = useWideContainer(containerRef, REVIEW_RAIL_MIN_WIDTH);
+  const fit = useWideContainer(containerRef, REVIEW_RAIL_MIN_WIDTH);
+  const wide = fit.wide;
   const wideRef = useRef(wide);
   wideRef.current = wide;
   // Where the iframe sits inside its wrapper, measured for the pin preview
@@ -871,16 +897,52 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
    *  its own): the reply box, then the thread, then the dock itself. */
   const escapeDock = useRef<() => boolean>(() => false);
   const [frameOnScreen, setFrameOnScreen] = useState(true);
-  const measureFrame = useCallback(() => {
-    const f = iframeRef.current?.getBoundingClientRect();
+  /** The part of the screen the review shows (its scroller's box, in the
+   *  window) and the top of the docked bar, if any. */
+  const reviewViewport = useCallback(() => {
     const bar = stepperRef.current?.getBoundingClientRect();
     const scroller = reviewScroller();
     const box =
       scroller && scroller !== document.scrollingElement
         ? scroller.getBoundingClientRect()
         : { top: 0, bottom: window.innerHeight };
-    return frameFocusFraction(f ?? { top: 0, bottom: 0 }, { top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight) }, bar ? bar.top : null);
+    return { top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight), barTop: bar ? bar.top : null };
   }, [reviewScroller]);
+  const measureFrame = useCallback(() => {
+    const f = iframeRef.current?.getBoundingClientRect();
+    const v = reviewViewport();
+    return frameFocusFraction(f ?? { top: 0, bottom: 0 }, v, v.barTop);
+  }, [reviewViewport]);
+  // #858 stage 2 — is the current comment's pin itself on screen? The frame
+  // reports where its pins are (for the margin rail); a pin near the top of
+  // a page whose frame is half scrolled away can't be scrolled into the part
+  // you can see, so "Show on page" is offered then too.
+  const [pinOnScreen, setPinOnScreen] = useState(true);
+  const lastPositionsRef = useRef<PinPositions | null>(null);
+  /** Re-checked on each positions report, each move and each review scroll. */
+  const checkPinOnScreen = useCallback(() => {
+    const p = lastPositionsRef.current;
+    if (!p || (p.key !== undefined && p.key !== pinsKeyRef.current)) return setPinOnScreen(true);
+    const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
+    const entry = id ? queueRef.current.find((e) => e.comment.id === id) : undefined;
+    const top = entry ? p.tops[entry.index] : null;
+    const f = iframeRef.current?.getBoundingClientRect();
+    if (top === null || top === undefined || !f || !(f.height > 0)) return setPinOnScreen(true);
+    const v = reviewViewport();
+    const y = f.top + top;
+    const h = p.heights[entry!.index] ?? 0;
+    setPinOnScreen(y + Math.max(h, 16) > v.top + 8 && y < Math.min(v.bottom, v.barTop ?? Infinity) - 8);
+  }, [reviewViewport]);
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      const p = acceptPinPositions(event, iframeRef.current?.contentWindow);
+      if (!p) return;
+      lastPositionsRef.current = p;
+      checkPinOnScreen();
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [checkPinOnScreen]);
   const placeActivePin = useCallback(() => {
     const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
     const entry = id ? queueRef.current.find((e) => e.comment.id === id) : undefined;
@@ -888,7 +950,10 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const { at, visible } = measureFrame();
     postToFrame({ dp: "focus", index: entry.index, at });
     setFrameOnScreen(visible);
-  }, [postToFrame, measureFrame]);
+    // The frame answers with fresh positions if the pin moved; if it couldn't
+    // move (already at the page's top), check against the last ones now.
+    checkPinOnScreen();
+  }, [postToFrame, measureFrame, checkPinOnScreen]);
   useEffect(() => {
     if (nav.nonce) placeActivePin();
   }, [nav.nonce, placeActivePin]);
@@ -1464,6 +1529,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const check = () => {
       raf = 0;
       setFrameOnScreen(measureFrame().visible);
+      checkPinOnScreen();
       measureDockMax();
     };
     const onScroll = () => {
@@ -1476,7 +1542,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
     };
-  }, [stepperShown, measureFrame, measureDockMax]);
+  }, [stepperShown, measureFrame, measureDockMax, checkPinOnScreen]);
   // After the dock closes, focus goes to the first of these rows that is on
   // screen in the review scroller, else the first row (or filter) that is:
   // never to a row scrolled out of view. Run once the dock is gone.
@@ -1525,6 +1591,20 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!stepperControlRef.current?.dismissInner(false)) closeDock();
     return true;
   };
+  // #858 stage 2 — the margin rail beside the frame, when the panel has room
+  // (with the outline column when the page has headings). The stepper is
+  // there either way.
+  const marginRail = queue.length > 0 && (headings.length > 0 ? fit.marginWithOutline : fit.marginNoOutline);
+  /** A rail marker picked: it becomes the current comment (the stepper, if
+   *  open, follows); the frame scrolls only if its anchor isn't in view. */
+  const pickFromRail = useCallback((id: string, inView: boolean) => {
+    const store = useCommentNavStore.getState();
+    if (inView) store.highlight(artifactIdRef.current, id, "rail");
+    else store.jumpTo(artifactIdRef.current, id, { origin: "rail" });
+  }, []);
+  const openFromRail = useCallback((id: string) => {
+    useCommentNavStore.getState().jumpTo(artifactIdRef.current, id, { origin: "rail", open: true });
+  }, []);
   /** "← List": back to where you were in the list, focus on the row you
    *  entered from (or a visible one). */
   const backToList = useCallback(() => {
@@ -1556,7 +1636,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         onStep={stepComment}
         onClose={() => closeDock()}
         onBackToList={nav.listScrollTop !== null ? backToList : undefined}
-        onShowOnPage={frameOnScreen || stepperEntry.missing ? undefined : showOnPage}
+        onShowOnPage={(frameOnScreen && pinOnScreen) || stepperEntry.missing ? undefined : showOnPage}
         action={action}
         onResolve={action ? () => onResolve(c.id, action.kind === "resolve") : undefined}
         onReply={
@@ -1918,8 +1998,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         )}
         <div
           className={`grid gap-3 items-start grid-cols-1 ${headings.length > 0 ? "@3xl:grid-cols-[14rem_minmax(0,1fr)]" : ""}`}
-          style={wide ? { gridTemplateColumns: `${headings.length > 0 ? "14rem " : ""}minmax(0,1fr) 18rem` } : undefined}
+          style={
+            wide || marginRail
+              ? {
+                  gridTemplateColumns: `${headings.length > 0 ? "14rem " : ""}minmax(0,1fr)${marginRail ? ` ${MARGIN_RAIL_WIDTH}px` : ""}${wide ? " 18rem" : ""}`,
+                }
+              : undefined
+          }
           data-testid="page-review-grid"
+          data-margin-rail={marginRail ? "on" : "off"}
         >
           {headings.length > 0 && (
             <div className="hidden @3xl:block self-stretch">
@@ -1960,6 +2047,16 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               </div>
             )}
           </div>
+          {marginRail && (
+            <PageMarginRail
+              entries={queue}
+              activeId={highlightId}
+              iframeRef={iframeRef}
+              pinsKey={pinsKey}
+              onPick={pickFromRail}
+              onOpen={openFromRail}
+            />
+          )}
           <div
             className={wide ? "sticky top-2 max-h-[calc(70vh+2rem)] overflow-y-auto space-y-3 pr-0.5" : "col-span-full space-y-3"}
             role={wide ? "complementary" : undefined}

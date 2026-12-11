@@ -1861,7 +1861,8 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
         const composer = within(column).getByTestId("page-anchor-composer");
         expect(composer).toHaveAttribute("data-placement", "rail");
         expect(within(column).getByTestId("page-annotations")).toHaveAttribute("data-variant", "rail");
-        expect(screen.getByTestId("page-review-grid").style.gridTemplateColumns).toBe("minmax(0,1fr) 18rem");
+        // #858 stage 2 — room for the margin rail beside the frame too.
+        expect(screen.getByTestId("page-review-grid").style.gridTemplateColumns).toBe("minmax(0,1fr) 208px 18rem");
         expect(document.activeElement).toBe(within(composer).getByLabelText("Comment on the selected spot", { selector: "textarea" }));
         // Wide: the frame isn't asked to scroll for a spot the reviewer just clicked.
         expect(win.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ dp: "focus" }), "*");

@@ -931,7 +931,7 @@ var annotate = true, scripts = false, suppressClick = false, hoverBox = null, la
 /** #856 — comment mode: the hover outline follows the pointer only while the
  *  parent says so. Off (reading) until the first mode message turns it on. */
 var hoverOn = false;
-var current = [], lastFound = null, pending = 0, pinEls = [];
+var current = [], lastFound = null, pending = 0, pinEls = [], pinBoxes = [];
 // #714 gap 7 — per pin: its colour state and the comment id a click on its
 // badge reports back (validated here; nothing else from the parent is used).
 var pinStates = [], pinIds = [], hoverPin = null;
@@ -1531,6 +1531,7 @@ function drawPins() {
   var hoverStill = false;
   var found = [];
   pinEls = [];
+  pinBoxes = [];
   for (var j = 0; j < current.length; j++) {
     var hit = null;
     try { hit = core.findAnchor(current[j]); } catch (e) { hit = null; }
@@ -1565,6 +1566,7 @@ function drawPins() {
       "pointer-events": "none", cursor: "default" });
     pin.appendChild(badge);
     l.appendChild(pin);
+    pinBoxes[j] = pin;
     var ok = !!id && !!badgeIds && !!badgeOk && !placeBadge(badge, r, hit);
     if (badgeOk) badgeOk.set(badge, ok);
     var live = ok && badgesLive();
@@ -1675,6 +1677,33 @@ function reconcile(force, forceChanges) {
     lastChangesFound = cf;
     post({ dp: "changes-status", found: cf });
   }
+  postPositions();
+}
+/** #858 stage 2 — where each pin sits in THIS frame's viewport (CSS px, its
+ *  outline box: top and height; null = not drawn), for the parent's margin
+ *  rail, which lines comment markers up with their anchors. Display-only;
+ *  sent only when something moved, at most once per animation frame while
+ *  the page scrolls. Never any page text. */
+var lastPositions = "", positionsFrame = 0;
+function postPositions() {
+  var tops = [], heights = [];
+  for (var j = 0; j < current.length; j++) {
+    var b = pinBoxes[j];
+    if (!b || !b.isConnected || !b.getBoundingClientRect) { tops.push(null); heights.push(null); continue; }
+    var r = b.getBoundingClientRect();
+    tops.push(Math.round(r.top));
+    heights.push(Math.round(r.height));
+  }
+  var vh = Math.round(window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0);
+  var sig = JSON.stringify([pinsKey, tops, heights, vh]);
+  if (sig === lastPositions) return;
+  lastPositions = sig;
+  post(withKey({ dp: "pin-positions", tops: tops, heights: heights, vh: vh }));
+}
+function schedulePositions() {
+  if (positionsFrame || !current.length) return;
+  var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
+  positionsFrame = raf(function () { positionsFrame = 0; postPositions(); });
 }
 function schedule() {
   if ((!current.length && !(showChanges && changes.length) && !kbd) || pending) return;
@@ -2060,7 +2089,7 @@ function onClick(e) {
 function onAuxClick(e) {
   if (closestLink(targetEl(e))) e.preventDefault();
 }
-function onResize() { schedule(); scheduleActive(); }
+function onResize() { schedule(); scheduleActive(); schedulePositions(); }
 /** Capture phase so an inner scroll container (a wide table, a diagram) is
  *  seen too; schedule() coalesces bursts into one bounded redraw. */
 function onScroll(e) {
@@ -2068,6 +2097,7 @@ function onScroll(e) {
   if (t && t.nodeType === 1 && own(t)) return;
   schedule();
   scheduleActive();
+  schedulePositions();
 }
 /** #714 gap 12 — render diagnostics: script errors, unhandled rejections,
  *  resources that failed to load (capture phase: element errors don't
