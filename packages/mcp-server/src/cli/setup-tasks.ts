@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cliInvocation } from "../cli-invocation.js";
+import { writeStringAtomic } from "../store/atomic-write.js";
 import { errorMessage } from "@deeppairing/shared";
 import { CHECKPOINT_HOOK_SCRIPT, STOP_HOOK_SCRIPT } from "./hook-scripts.generated.js";
 // P1 — the guardrail backstop's zero-I/O prefilter. The generated hook script is
@@ -902,9 +903,14 @@ type AskScriptInspection =
   | { kind: "unreadable"; scriptPath: string; message: string };
 
 /** #620 review — shared ownership check for both diagnosis and repair of
- *  `.deeppairing/hooks/stance-allow-ask.sh`. Rejects symlinks and non-regular
- *  files on project-owned parent segments and the leaf itself (never lstats
- *  projectRoot, which may sit under a symlinked temp root). */
+ *  `.deeppairing/hooks/stance-allow-ask.sh`. Validates existing project-owned
+ *  parent segments (`.deeppairing`, `.deeppairing/hooks`) and the leaf itself
+ *  with `lstatSync` + `O_NOFOLLOW` + `fstatSync` before read or replacement,
+ *  rejecting symlinks and non-regular files consistently (never lstats
+ *  projectRoot, which may sit under a symlinked temp root). Repair then writes
+ *  via same-directory temp + `renameSync` so hard-linked targets stay intact
+ *  and partial writes never corrupt the hook script; as with userspace paths,
+ *  this does not prevent a concurrent same-UID swap of a parent directory. */
 function inspectStanceAllowAskScript(projectRoot: string): AskScriptInspection {
   const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
   const relParts = STANCE_ALLOW_ASK_REL_PATH.split("/").filter(Boolean);
@@ -987,23 +993,7 @@ export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
     const scriptChanged = inspected.kind === "missing" || inspected.content !== STANCE_ALLOW_ASK_SCRIPT;
     if (scriptChanged) {
       fs.mkdirSync(path.dirname(inspected.scriptPath), { recursive: true });
-      const nofollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
-      const flags = inspected.kind === "missing"
-        ? fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | nofollow
-        : fs.constants.O_WRONLY | nofollow;
-      const fd = fs.openSync(inspected.scriptPath, flags, 0o755);
-      try {
-        if (!fs.fstatSync(fd).isFile()) {
-          return { ok: false, message: `Refusing to modify ${STANCE_ALLOW_ASK_REL_PATH}: path is not a regular file` };
-        }
-        if (inspected.kind === "regular") fs.ftruncateSync(fd, 0);
-        fs.writeFileSync(fd, STANCE_ALLOW_ASK_SCRIPT);
-        if (process.platform !== "win32") {
-          try { fs.fchmodSync(fd, 0o755); } catch { /* best-effort mode bit */ }
-        }
-      } finally {
-        fs.closeSync(fd);
-      }
+      writeStringAtomic(inspected.scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
     }
 
     const hooks = (settings.hooks = settings.hooks ?? {}) as Record<string, unknown>;

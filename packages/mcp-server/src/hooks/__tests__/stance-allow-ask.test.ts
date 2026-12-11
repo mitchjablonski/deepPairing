@@ -12,8 +12,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { doctor } from "../../cli/doctor.js";
+import { isAtomicTmpFile } from "../../store/atomic-write.js";
 import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 import { diagnoseStanceAllowAskHook, ensurePreflightHook, ensureStanceAllowAskHook, removeStanceAllowAskHook } from "../../cli/setup-tasks.js";
 import {
@@ -410,6 +411,61 @@ describe("#503 review — the installer owns only its verified entries", () => {
       expect(parentRepair.ok).toBe(false);
       expect(parentRepair.message).toMatch(/symlink|non-directory/i);
       expect(fs.readFileSync(path.join(outsideDir, "stance-allow-ask.sh"), "utf8")).toBe(parentSentinel);
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+      fx.dispose();
+    }
+  });
+
+  it("replaces owned hook scripts atomically: preserves hard-linked targets and leaves old script intact on failed rename", () => {
+    const fx = withGlobalStore("dp-sx-atomic-");
+    const outsideDir = fs.mkdtempSync(path.join(path.dirname(fx.dir), "dp-sx-hardlink-"));
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      expect(ensurePreflightHook(root).ok).toBe(true);
+      expect(ensureStanceAllowAskHook(root).ok).toBe(true);
+
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const hardlinkTarget = path.join(outsideDir, "hardlink-target.sh");
+      const hardlinkSentinel = "#!/bin/sh\necho keep-hardlink-target\n";
+      fs.writeFileSync(hardlinkTarget, hardlinkSentinel, { mode: 0o755 });
+
+      // 1. Hard-linked stale hook script: repair replaces only the leaf directory entry, leaving the other link's target intact.
+      fs.unlinkSync(scriptPath);
+      let linked = false;
+      try {
+        fs.linkSync(hardlinkTarget, scriptPath);
+        linked = true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "EPERM" && code !== "EXDEV") throw err;
+      }
+      if (linked) {
+        expect(diagnoseStanceAllowAskHook(root, false)).toBe("legacy");
+        const repair = ensureStanceAllowAskHook(root);
+        expect(repair).toMatchObject({ ok: true, changed: true });
+        expect(fs.readFileSync(scriptPath, "utf8")).toBe(STANCE_ALLOW_ASK_SCRIPT);
+        expect(fs.readFileSync(hardlinkTarget, "utf8")).toBe(hardlinkSentinel);
+        expect(fs.lstatSync(scriptPath).ino).not.toBe(fs.lstatSync(hardlinkTarget).ino);
+        expect(diagnoseStanceAllowAskHook(root, false)).toBe("ok");
+      }
+
+      // 2. Failed atomic rename during stale repair preserves the prior script on disk and cleans up temp files.
+      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
+      const renameSpy = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+        throw new Error("simulated rename failure");
+      });
+      try {
+        const failed = ensureStanceAllowAskHook(root);
+        expect(failed.ok).toBe(false);
+        expect(fs.readFileSync(scriptPath, "utf8")).toBe(staleScript);
+        expect(fs.readdirSync(path.dirname(scriptPath)).filter(isAtomicTmpFile)).toEqual([]);
+      } finally {
+        renameSpy.mockRestore();
+      }
     } finally {
       fs.rmSync(outsideDir, { recursive: true, force: true });
       fx.dispose();

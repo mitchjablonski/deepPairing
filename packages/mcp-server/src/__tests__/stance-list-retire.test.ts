@@ -995,4 +995,150 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     await expect(runStanceRetireCommand([targetId], failing)).rejects.toThrow(/lock busy/);
     expect(failing.out.join("")).not.toMatch(/Stance retired/);
   });
+
+  it("refuses retirement under lock without touching preferences or pending queue if a matching row is replaced during confirmation", async () => {
+    const { fx, root } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    const id = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
+
+    const cases = [
+      {
+        label: "changed reason + timestamp",
+        mutated: [
+          {
+            description: CONCEPT,
+            concept: CONCEPT,
+            reason: "replaced reason during prompt",
+            rejectedAt: "2026-12-11T01:00:00.000Z",
+            addedVia: "cli",
+            requestedBy: "user",
+            instanceId: "inst_old",
+          },
+        ],
+      },
+      {
+        label: "same visible text with rotated instanceId",
+        mutated: [
+          {
+            description: CONCEPT,
+            concept: CONCEPT,
+            reason: REASON,
+            rejectedAt: "2026-12-11T00:00:00.000Z",
+            addedVia: "cli",
+            requestedBy: "user",
+            instanceId: "inst_new",
+          },
+        ],
+      },
+      {
+        label: "second duplicate same-ID row added concurrently",
+        mutated: [
+          {
+            description: CONCEPT,
+            concept: CONCEPT,
+            reason: REASON,
+            rejectedAt: "2026-12-11T00:00:00.000Z",
+            addedVia: "cli",
+            requestedBy: "user",
+            instanceId: "inst_old",
+          },
+          {
+            description: CONCEPT,
+            concept: CONCEPT,
+            reason: "extra row sharing ID",
+            rejectedAt: "2026-12-11T02:00:00.000Z",
+            addedVia: "cli",
+            requestedBy: "user",
+            instanceId: "inst_extra",
+          },
+        ],
+      },
+    ];
+
+    for (const c of cases) {
+      fs.writeFileSync(
+        prefsPath,
+        JSON.stringify({
+          globalLedgerPublish: true,
+          rejectedApproaches: [
+            {
+              description: CONCEPT,
+              concept: CONCEPT,
+              reason: REASON,
+              rejectedAt: "2026-12-11T00:00:00.000Z",
+              addedVia: "cli",
+              requestedBy: "user",
+              instanceId: "inst_old",
+            },
+          ],
+        }),
+      );
+      const pendingPayload = JSON.stringify([
+        {
+          kind: "rejected",
+          concept: CONCEPT,
+          description: CONCEPT,
+          rowId: id,
+          instance: { project: path.basename(root), sessionId: "s_concurrent", verdict: "rejected", at: "2026-12-11T00:00:00.000Z" },
+        },
+      ]);
+      fs.writeFileSync(pendingPath, pendingPayload);
+
+      let swappedPrefs = "";
+      const r = retireIo(root, fx, {
+        readLine: async (prompt) => {
+          r.prompts.push(prompt);
+          swappedPrefs = JSON.stringify({
+            globalLedgerPublish: true,
+            rejectedApproaches: c.mutated,
+          });
+          fs.writeFileSync(prefsPath, swappedPrefs);
+          return "retire";
+        },
+      });
+      expect(await runStanceRetireCommand([id], r), c.label).toBe(1);
+      expect(r.out.join(""), c.label).not.toMatch(/Stance retired/);
+      expect(r.err.join(""), c.label).toContain("changed while waiting for confirmation");
+      expect(fs.readFileSync(prefsPath, "utf-8"), c.label).toBe(swappedPrefs);
+      expect(fs.readFileSync(pendingPath, "utf-8"), c.label).toBe(pendingPayload);
+    }
+  });
+
+  it("retireStance removes only target rows losslessly, preserving unrelated raw entries verbatim (#855)", async () => {
+    const { fx, root } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const targetRow = {
+      description: CONCEPT,
+      concept: CONCEPT,
+      reason: REASON,
+      rejectedAt: "2026-12-11T00:00:00.000Z",
+      addedVia: "cli",
+      requestedBy: "user",
+      instanceId: "inst_target",
+    };
+    const futureRow = {
+      description: "keep future row",
+      concept: "keep future concept",
+      reason: "do not rewrite",
+      futureMeta: { nested: [1, 2], flag: true },
+    };
+    const hiddenEmptyRow = { description: "", reason: "hidden by normalizer" };
+    const legacyStringRow = "legacy plain string entry";
+
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        rejectedApproaches: [targetRow, futureRow, hiddenEmptyRow, legacyStringRow],
+      }),
+    );
+
+    const id = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
+    const r = retireIo(root, fx);
+    expect(await runStanceRetireCommand([id], r)).toBe(0);
+    expect(r.out.join("")).toContain("Stance retired.");
+
+    const rawAfter = JSON.parse(fs.readFileSync(prefsPath, "utf-8")) as { rejectedApproaches: unknown[] };
+    expect(rawAfter.rejectedApproaches).toEqual([futureRow, hiddenEmptyRow, legacyStringRow]);
+  });
 });

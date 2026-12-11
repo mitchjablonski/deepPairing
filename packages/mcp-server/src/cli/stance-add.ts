@@ -8,6 +8,8 @@ import {
   listProjectStances,
   parseStanceArguments,
   recordStance,
+  stanceIdOf,
+  stanceProvenance,
   STANCE_USAGE,
 } from "../store/stance-add.js";
 
@@ -204,6 +206,12 @@ function formatRetireStanceOutcome(
       text: `Nothing was retired. No stance with id "${sanitize(outcome.id)}" in ${scope}. Run \`deeppairing stance list\` to see current IDs.`,
     };
   }
+  if (outcome.status === "changed") {
+    return {
+      ok: false,
+      text: `Nothing was retired. Stance "${sanitize(outcome.id)}" in ${scope} changed while waiting for confirmation. Run \`deeppairing stance list\` and try again.`,
+    };
+  }
   const row = outcome.row;
   const name = sanitize(row.concept ?? row.description);
   const reason = row.reason ? `"${sanitize(row.reason)}"` : "(no reason recorded)";
@@ -248,26 +256,37 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
   const scope = `Project ${safeText(path.basename(root))} (${safeText(root)})`;
   const store = await io.openStore(root);
   try {
-    const stances = await listProjectStances(store);
-    const target = stances.find((s) => s.id === id);
-    if (!target) {
+    const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+    const matchingRows = rejectedApproaches.filter((r) => stanceIdOf(r) === id);
+    if (matchingRows.length === 0) {
       const { text } = formatRetireStanceOutcome({ status: "not_found", id }, scope, safeText);
       io.writeErr(`  ✗ ${text}\n`);
       return 1;
     }
 
-    const previewReason = target.reason ? `"${safeText(target.reason)}"` : "(no reason recorded)";
-    const kindNote = target.scope === "page_rule_out" ? " (project-local page rule-out)" : "";
-    const previewLines = [
-      "  About to retire this stance from THIS project (.deeppairing/preferences.json):",
-      `    ID:         ${target.id}`,
-      `    Concept:    "${safeText(target.concept)}"`,
-      ...(target.description !== target.concept ? [`    Detail:     "${safeText(target.description)}"`] : []),
-      `    Reason:     ${previewReason}`,
-      `    Provenance: ${safeText(target.provenance)}`,
-      `    Scope:      ${scope} only${kindNote}. Cross-project ledger unchanged.`,
-      "  Future proposals naming it will no longer be blocked in this project.",
+    const expectedRows = structuredClone(matchingRows);
+    const noun = matchingRows.length === 1 ? "this stance" : `${matchingRows.length} matching stances`;
+    const previewLines: string[] = [
+      `  About to retire ${noun} from THIS project (.deeppairing/preferences.json):`,
     ];
+    for (let i = 0; i < matchingRows.length; i++) {
+      const row = matchingRows[i]!;
+      const concept = row.concept ?? row.description;
+      const previewReason = row.reason ? `"${safeText(row.reason)}"` : "(no reason recorded)";
+      const kindNote = row.origin === "page_rule_out" ? " (project-local page rule-out)" : "";
+      if (matchingRows.length > 1) previewLines.push(`    [${i + 1}/${matchingRows.length}]`);
+      previewLines.push(
+        `    ID:         ${id}`,
+        `    Concept:    "${safeText(concept)}"`,
+        ...(row.description !== concept ? [`    Detail:     "${safeText(row.description)}"`] : []),
+        `    Reason:     ${previewReason}`,
+        `    Provenance: ${safeText(stanceProvenance(row))}`,
+        `    Scope:      ${scope} only${kindNote}. Cross-project ledger unchanged.`,
+      );
+    }
+    previewLines.push(
+      `  Future proposals naming ${matchingRows.length === 1 ? "it" : "them"} will no longer be blocked in this project.`,
+    );
     io.write(`${previewLines.join("\n")}\n`);
 
     const confirm = (await io.readLine("  Type retire to permanently delete this stance: "))?.trim();
@@ -276,7 +295,7 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
       return 1;
     }
 
-    const outcome = await store.retireStance(id);
+    const outcome = await store.retireStance(id, { expectedRows });
     const { ok, text } = formatRetireStanceOutcome(outcome, scope, safeText);
     if (ok) {
       io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);

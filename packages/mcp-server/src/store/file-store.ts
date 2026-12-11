@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { retirementFeedback, type RetirementInput, type RetirementOutcome } from "./retirement.js";
 import { classifyStaleResolve, classifyClosedDecision, type DecisionResolveOutcome, type ResolutionAnnouncement } from "./decision-resolve-guard.js";
@@ -35,7 +36,7 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
@@ -3341,33 +3342,67 @@ export class FileStore implements IStore {
     return Number.isFinite(entryAt) && Number.isFinite(rowAt) && entryAt < rowAt;
   }
 
+  private static canonicalRejectedApproach(r: RejectedApproach): Record<string, unknown> {
+    return {
+      description: r.description,
+      reason: r.reason ?? null,
+      rejectedAt: r.rejectedAt ?? null,
+      sourceArtifactId: r.sourceArtifactId ?? null,
+      concept: r.concept ?? null,
+      sourceAnchor: r.sourceAnchor ?? null,
+      origin: r.origin ?? null,
+      addedVia: r.addedVia ?? null,
+      requestedBy: r.requestedBy ?? null,
+      instanceId: r.instanceId ?? null,
+    };
+  }
+
+  private static rejectedApproachSetsEqual(a: RejectedApproach[], b: RejectedApproach[]): boolean {
+    if (a.length !== b.length) return false;
+    return a.every((row, i) =>
+      isDeepStrictEqual(
+        FileStore.canonicalRejectedApproach(row),
+        FileStore.canonicalRejectedApproach(b[i]!),
+      ),
+    );
+  }
+
   /**
-   * #620 — retire a stance by deterministic `stanceIdOf` (`deeppairing stance
-   * retire <id>`) as ONE project-local preferences transaction. Drops any
-   * un-flushed pending rejection mirror backed solely by the retired
-   * publishable row (preserving siblings), and never writes a global
-   * counter-approval (use `deeppairing philosophy remove` or the companion's
-   * Ledger drawer for already-published cross-project advisories).
+   * #620 / #855 — retire a stance by deterministic `stanceIdOf` (`deeppairing
+   * stance retire <id>`) as ONE project-local preferences transaction using
+   * lossless `removeRejectedApproachRows`. When `options.expectedRows` is
+   * provided, verifies under the preferences lock that the live matching set is
+   * still identical (count and all normalized fields including `reason`,
+   * `rejectedAt`, provenance, `sourceAnchor`, and `instanceId`); otherwise
+   * refuses without writing `preferences.json` or touching the mirror queue.
    */
-  retireStance(id: string): RetireStanceResult {
+  retireStance(id: string, options?: RetireStanceOptions): RetireStanceResult {
     const targetId = id.trim().toLowerCase();
     let matchedRow: RejectedApproach | null = null;
     let retired = 0;
+    let changed = false;
     let onlyPageRuleOuts = false;
     let retiredPublishable: RejectedApproach[] = [];
     let survivingPublishable: RejectedApproach[] = [];
     let queueCleanupError: unknown = null;
     const retireLocal = () => this.mutatePreferences((prefs) => {
-      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
-      const gone = rejected.filter((r) => stanceIdOf(r) === targetId);
+      const currentMatches = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? [])
+        .filter((r) => stanceIdOf(r) === targetId);
+      if (currentMatches.length === 0) return false;
+      if (options?.expectedRows && !FileStore.rejectedApproachSetsEqual(currentMatches, options.expectedRows)) {
+        changed = true;
+        return false;
+      }
+      const { removed: gone, kept: keep } = this.removeRejectedApproachRows(
+        prefs,
+        (r) => stanceIdOf(r) === targetId,
+      );
       if (gone.length === 0) return false;
-      const keep = rejected.filter((r) => stanceIdOf(r) !== targetId);
       retired = gone.length;
       matchedRow = { ...gone[0]! };
       onlyPageRuleOuts = gone.every((r) => r.origin === "page_rule_out");
       retiredPublishable = gone.filter(FileStore.isPublishableRow);
       survivingPublishable = keep.filter(FileStore.isPublishableRow);
-      prefs.rejectedApproaches = keep;
       return true;
     });
     if (!this.isDemoSession) {
@@ -3389,6 +3424,7 @@ export class FileStore implements IStore {
     } else {
       retireLocal();
     }
+    if (changed) return { status: "changed", id: targetId };
     const row = matchedRow as RejectedApproach | null;
     if (!row || retired === 0) return { status: "not_found", id: targetId };
     return {
@@ -4206,7 +4242,7 @@ export class FileStore implements IStore {
     const store = new FileStore(projectRoot, "preferences", FileStore.preferencesOnly);
     return Object.freeze({
       getSessionMemory: (options?: { readOnly?: boolean }) => store.getSessionMemory(options),
-      retireStance: (id: string) => store.retireStance(id),
+      retireStance: (id: string, options?: RetireStanceOptions) => store.retireStance(id, options),
       dispose: () => store.dispose(),
     });
   }

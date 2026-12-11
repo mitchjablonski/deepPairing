@@ -341,9 +341,16 @@ export type AddStanceResult =
    *  an ordinary stance (its page-only scoping dropped). */
   | { status: "widened"; row: RejectedApproach }
   | { status: "cap_reached"; count: number };
+export interface RetireStanceOptions {
+  /** Snapshot of every matching normalized row shown to the human before
+   *  confirmation; verified under the preferences lock before mutating. */
+  expectedRows?: RejectedApproach[];
+}
+
 export type RetireStanceResult =
   | { status: "retired"; row: RejectedApproach; retired: number; id: string; queueCleanupWarning?: string }
-  | { status: "not_found"; id: string };
+  | { status: "not_found"; id: string }
+  | { status: "changed"; id: string };
 
 /** `user` = the door says a human asked (the MCP tool accepts nothing else; the
  *  CLI says so only from a TTY outside Claude Code). `unknown` = the CLI could
@@ -726,7 +733,7 @@ export interface IStore {
    * project-local preferences transaction under the preferences lock, dropping
    * any pending rejection mirror backed solely by the retired publishable row.
    */
-  retireStance?(id: string): MaybePromise<RetireStanceResult>;
+  retireStance?(id: string, options?: RetireStanceOptions): MaybePromise<RetireStanceResult>;
   recordApprovedPattern(params: {
     description: string;
     concept?: string;
