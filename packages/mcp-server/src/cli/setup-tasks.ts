@@ -916,7 +916,13 @@ export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
       entry.hooks[0]?.command === STANCE_ALLOW_ASK_COMMAND && entry?.matcher === STANCE_ALLOW_ASK_MATCHER;
     const { rows: kept, removed } = withoutAskEntries(rows);
     if (removed === 1 && rows.some(isCanonical)) {
-      return { ok: true, changed: scriptChanged, message: "Bash `stance allow` ask hook already configured" };
+      return {
+        ok: true,
+        changed: scriptChanged,
+        message: scriptChanged
+          ? "Updated the Bash `stance allow` / `stance retire` ask hook (.deeppairing/hooks/stance-allow-ask.sh)"
+          : "Bash `stance allow` / `stance retire` ask hook already configured",
+      };
     }
     hooks.PreToolUse = [...kept, { matcher: STANCE_ALLOW_ASK_MATCHER, hooks: [{ type: "command", command: STANCE_ALLOW_ASK_COMMAND }] }];
     fs.mkdirSync(claudeDir, { recursive: true });
@@ -946,15 +952,26 @@ export function removeStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
   }
 }
 
-/** #503 review — doctor's view of the Bash ask row (same per-mode truth as
- *  diagnoseLocalHooks: the plugin declares it natively). */
+/** #503 review / #620 — doctor's view of the Bash ask row (same per-mode truth
+ *  as diagnoseLocalHooks: the plugin declares it natively). Flags stale local
+ *  scripts whose contents differ from STANCE_ALLOW_ASK_SCRIPT as "legacy" so
+ *  `doctor --fix` repairs older allow-only installs. */
 export function diagnoseStanceAllowAskHook(projectRoot: string, pluginManaged: boolean): LocalHookState {
   const settings = readJsonOrNull(path.join(projectRoot, ".claude", "settings.local.json"));
   const rows = Array.isArray(settings?.hooks?.PreToolUse) ? (settings.hooks.PreToolUse as AskHookRow[]) : [];
   const present = withoutAskEntries(rows).removed > 0;
-  const scriptPresent = fs.existsSync(path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH));
   if (pluginManaged) return present ? "redundant" : "ok";
-  return present && scriptPresent ? "ok" : "missing";
+  const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
+  let scriptContent: string | null = null;
+  try {
+    const stat = fs.lstatSync(scriptPath);
+    if (stat.isFile()) scriptContent = fs.readFileSync(scriptPath, "utf-8");
+  } catch {
+    scriptContent = null;
+  }
+  if (!present || scriptContent === null) return "missing";
+  if (scriptContent !== STANCE_ALLOW_ASK_SCRIPT) return "legacy";
+  return "ok";
 }
 
 /**

@@ -13,6 +13,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { doctor } from "../../cli/doctor.js";
+import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 import { diagnoseStanceAllowAskHook, ensurePreflightHook, ensureStanceAllowAskHook, removeStanceAllowAskHook } from "../../cli/setup-tasks.js";
 import {
   STANCE_ALLOW_ASK_COMMAND,
@@ -272,5 +274,67 @@ describe("#503 review — the installer owns only its verified entries", () => {
     expect(removeStanceAllowAskHook(p.root)).toMatchObject({ ok: true, changed: true });
     expect(diagnoseStanceAllowAskHook(p.root, true)).toBe("ok");
     expect(p.read().hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "my-audit" }] }]);
+  });
+
+  it("diagnoseStanceAllowAskHook flags a stale allow-only script as legacy and doctor --fix upgrades it while preserving unrelated hooks", async () => {
+    const fx = withGlobalStore("dp-sx-upgrade-");
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      expect(ensurePreflightHook(root).ok).toBe(true);
+      expect(ensureStanceAllowAskHook(root).ok).toBe(true);
+
+      const settingsPath = path.join(root, ".claude", "settings.local.json");
+      const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      settings.customSetting = { keepMe: true };
+      settings.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: "my-own-audit" }] });
+      fs.writeFileSync(settingsPath, JSON.stringify(settings));
+
+      // Simulate an older allow-only script installed on disk before `stance retire` was added.
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      expect(staleScript).not.toBe(STANCE_ALLOW_ASK_SCRIPT);
+      fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
+
+      const installedCmd = STANCE_ALLOW_ASK_COMMAND;
+      expect(asks(run(installedCmd, bash("deeppairing stance allow blk_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+      expect(run(installedCmd, bash("deeppairing stance retire st_1"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
+
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("legacy");
+      expect(diagnoseStanceAllowAskHook(root, true)).toBe("redundant");
+
+      const lines: string[] = [];
+      const orig = console.log;
+      console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+      try {
+        await doctor(root, { fix: true, yes: true, pluginManaged: false });
+      } finally {
+        console.log = orig;
+      }
+      const docOut = lines.join("\n").replace(new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g"), "");
+      expect(docOut).toContain("is an older install");
+      expect(docOut).toContain("Update the Bash ask hook script");
+
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("ok");
+      expect(fs.readFileSync(scriptPath, "utf8")).toBe(STANCE_ALLOW_ASK_SCRIPT);
+      expect(asks(run(installedCmd, bash("deeppairing stance allow blk_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+      expect(asks(run(installedCmd, bash("deeppairing stance retire st_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+
+      const afterSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      expect(afterSettings.customSetting).toEqual({ keepMe: true });
+      expect(afterSettings.hooks.PreToolUse.some((e: { matcher: string }) => e.matcher === "Write|Edit|MultiEdit|NotebookEdit")).toBe(true);
+      expect(afterSettings.hooks.PreToolUse.some((e: { hooks: Array<{ command: string }> }) => e.hooks.some((h) => h.command === "my-own-audit"))).toBe(true);
+      expect(
+        afterSettings.hooks.PreToolUse.filter((e: { hooks: Array<{ command: string }> }) => e.hooks[0]?.command === STANCE_ALLOW_ASK_COMMAND),
+      ).toHaveLength(1);
+
+      // Direct ensureStanceAllowAskHook repair returns changed=true on stale script, then changed=false once current.
+      fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
+      expect(ensureStanceAllowAskHook(root)).toMatchObject({ ok: true, changed: true });
+      expect(ensureStanceAllowAskHook(root)).toMatchObject({ ok: true, changed: false });
+    } finally {
+      fx.dispose();
+    }
   });
 });
