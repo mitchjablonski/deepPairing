@@ -32646,9 +32646,11 @@ Matched on underlying concept: "${rej.concept}".` : "";
   const message = `REJECTED_APPROACH_ASK: this change mentions your stance "${rej.description}", but in a removing or replacing context ("${cue}"). It looks like it may move away from that approach rather than bring it back, so it is paused for your review instead of refused.${reasonLine}${conceptLine}
 
 Allow it if it removes or replaces the rejected approach; deny it if it brings that approach back.`;
+  const note = `Also, this change mentions your stance "${rej.description}" in a removing or replacing context ("${cue}"); on its own that would have been a question for you, not a refusal.${reasonLine}`;
   return {
     source: "session",
     message,
+    note,
     match: {
       proposal: match.proposal,
       description: rej.description,
@@ -33011,6 +33013,9 @@ function notifyResourcesListChanged(server) {
   }
 }
 var MAX_NUDGES_SPELLED_OUT = 2;
+function hasNegatedStanceMatch(trace) {
+  return !!trace?.nearMisses?.some((n) => n.negated);
+}
 function formatPreflightTraceSummary(trace) {
   if (!trace) return "";
   const nm = trace.nearMisses ?? [];
@@ -38963,7 +38968,7 @@ async function handlePresentFindings(ctx, args) {
   );
   const outwardNote = externalReview ? ` These are findings on someone else's PR: once your pair approves them they MAY be posted to it on their word \u2014 and nothing posts without it. Anything drawn from their own ledger or private history goes in with audience: "internal" and never leaves the machine.` : "";
   const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
-  const elicitAction = await ctx.helpers.tryElicit(
+  const elicitAction = hasNegatedStanceMatch(pre.trace) ? null : await ctx.helpers.tryElicit(
     `Findings: "${artifact.title}"
 
 Accept to approve these findings.
@@ -43466,7 +43471,7 @@ async function handlePresentSpec(ctx, args) {
   await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
   await ctx.helpers.autoNameSession(artifact.title);
   const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
-  const elicitAction = await ctx.helpers.tryElicit(
+  const elicitAction = hasNegatedStanceMatch(pre.trace) ? null : await ctx.helpers.tryElicit(
     `Spec: "${artifact.title}"
 
 Accept to approve these requirements as-is.
@@ -43652,7 +43657,7 @@ async function handlePresentPlan(ctx, args) {
   await maybeEmitTaskHandle(ctx.server, artifact, ctx.store);
   ctx.broadcast({ type: "plan_review_request", artifactId: id, title });
   const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
-  const elicitAction = await ctx.helpers.tryElicit(
+  const elicitAction = hasNegatedStanceMatch(pre.trace) ? null : await ctx.helpers.tryElicit(
     `Plan: "${args?.title}" (${args?.steps?.length ?? 0} steps)
 
 ` + (coexistenceNote ? `${coexistenceNote.trim()}
@@ -43779,7 +43784,8 @@ async function handlePresentCodeChange(ctx, args) {
   const changedLines2 = effectiveBefore.split("\n").length + after.split("\n").length;
   const isSmallEdit = changedLines2 <= 20;
   const isConfident = (confidence ?? "").toLowerCase() !== "low";
-  if (isSmallEdit && isConfident) {
+  const cautioned = hasNegatedStanceMatch(pre.trace);
+  if (isSmallEdit && isConfident && !cautioned) {
     const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
     const elicitAction = await ctx.helpers.tryElicit(
       `Apply ${changeType} to ${filePath}?

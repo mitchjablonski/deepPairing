@@ -44,8 +44,14 @@ One exception to "every gate stops": a rejected-approach match found only in a
 removing or replacing context ("remove X", "don't switch to X", "replace X with
 Y") is an ask in both modes (#866). Its reason starts with
 `REJECTED_APPROACH_ASK`, names the stance and the cue word, and its fire is
-recorded as `kind: "ask"`. If a guardrail or fence also fires on the same call,
-that gate's own decision applies, with the stance note leading the reason.
+recorded as `kind: "ask"`. If a guardrail, fence or state gate also fires on
+the same call, that gate governs: its decision and its reason come first, and
+the stance appears after it as a short note with no Allow/Deny wording (so a
+strict stop's 1,800-character cap trims the note, never the stop reason).
+
+`present_*` proposals with such a caution skip the opt-in terminal quick-approve
+prompt (`DEEPPAIRING_TERMINAL_APPROVE`), which can't show the caution; they go
+to review in the companion, where the preflight breadcrumb names the stance.
 
 Strict guardrail stops neither consult nor write the 30-minute ask dedup stamp,
 including stamps left by an earlier default session. Every matching retry must

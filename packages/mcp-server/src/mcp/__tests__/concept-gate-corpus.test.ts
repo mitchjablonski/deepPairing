@@ -21,7 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runPreflight, runPreflightGuarded, findRejectedApproachMatch, meaningfulTokens, stemToken } from "../preflight-validator.js";
-import { evaluatePreflightHook, hookGateRecord, preflightHookOutput, resolvePreflightMode } from "../../cli/preflight-hook-core.js";
+import { evaluatePreflightHook, hookGateRecord, preflightHookOutput, resolvePreflightMode, sanitizeStrictReason } from "../../cli/preflight-hook-core.js";
 import { formatPreflightTraceSummary } from "../tool-helpers.js";
 
 type Cls = "exact" | "inflection" | "synonym" | "paraphrase" | "brand" | "negated" | "sharedword";
@@ -324,5 +324,64 @@ describe("#866 negation guard", () => {
     expect(out.hookSpecificOutput.permissionDecisionReason).toContain('REJECTED_APPROACH_ASK');
     expect(out.hookSpecificOutput.permissionDecisionReason).toContain('"switch to GraphQL"');
     expect(hookGateRecord(d, config.mode)?.decision).toBe("ask");
+  });
+});
+
+describe("#866 negation caution alongside a governing strict stop", () => {
+  // The governing gate here is the deeppairing-state class (an edit to
+  // .deeppairing/team.json), which fires in every project and strict-stops.
+  it("a guardrail strict stop keeps its own reason first, no Allow wording, and truncation cuts the caution", () => {
+    const longReason = "We chose REST deliberately. ".repeat(80); // ~2,200 chars: forces the strict cap
+    const root = fs.mkdtempSync(path.join(home, "neg-guard-"));
+    fs.mkdirSync(path.join(root, ".deeppairing"));
+    fs.writeFileSync(path.join(root, ".deeppairing", "preferences.json"), JSON.stringify({
+      rejectedApproaches: [{ description: "switch to GraphQL", concept: "switch to GraphQL", reason: longReason }],
+    }));
+    const config = resolvePreflightMode("strict-stop");
+    const d = evaluatePreflightHook({
+      toolName: "Edit",
+      toolInput: { file_path: path.join(root, ".deeppairing", "team.json"), old_string: "x", new_string: "// Keep REST; do not switch to GraphQL\n{}" },
+      projectRoot: root,
+      mode: config.mode,
+      env: {},
+    });
+    expect(d.fire).toBe(true);
+    expect(d.source).toBe("guardrail");
+    expect(d.askOnly).toBeUndefined();
+    const out = preflightHookOutput(d, config);
+    expect(out.hookSpecificOutput.permissionDecision).toBe("deny");
+    const reason = out.hookSpecificOutput.permissionDecisionReason;
+    // The governing stop leads, intact.
+    expect(reason.startsWith(sanitizeStrictReason(d.reason!.split("\n\n")[0]!))).toBe(true);
+    expect(reason.startsWith("Edit to ")).toBe(true);
+    expect(reason).toContain("stopped before execution (strict-stop mode)");
+    expect(reason.indexOf("[DEEPPAIRING_STATE]")).toBeLessThan(reason.indexOf("Also, this change mentions"));
+    // The caution is a neutral note: no Allow/Deny instruction under a stop.
+    expect(reason).not.toMatch(/\bAllow it\b|deny it/i);
+    expect(reason).toContain('Also, this change mentions your stance "switch to GraphQL"');
+    expect(reason).not.toContain("REJECTED_APPROACH_ASK");
+    // Truncation lands in the caution's tail, never in the stop reason.
+    expect(reason.length).toBeLessThanOrEqual(1800);
+    expect(reason.endsWith("…")).toBe(true);
+    expect(hookGateRecord(d, config.mode)?.decision).toBe("deny");
+  });
+
+  it("in ask mode the governing gate's reason still leads, with the neutral note after it", () => {
+    const root = fs.mkdtempSync(path.join(home, "neg-guard-ask-"));
+    fs.mkdirSync(path.join(root, ".deeppairing"));
+    fs.writeFileSync(path.join(root, ".deeppairing", "preferences.json"), JSON.stringify({
+      rejectedApproaches: [{ description: "switch to GraphQL", concept: "switch to GraphQL", reason: "REST is fine" }],
+    }));
+    const d = evaluatePreflightHook({
+      toolName: "Edit",
+      toolInput: { file_path: path.join(root, ".deeppairing", "team.json"), old_string: "x", new_string: "// Keep REST; do not switch to GraphQL" },
+      projectRoot: root,
+      mode: "ask",
+      env: {},
+    });
+    expect(d).toMatchObject({ fire: true, source: "guardrail" });
+    expect(d.reason!.startsWith("Allow this edit to")).toBe(true);
+    expect(d.reason!.indexOf("[DEEPPAIRING_STATE")).toBeLessThan(d.reason!.indexOf("Also, this change mentions"));
+    expect(d.reason).not.toMatch(/\bAllow it\b/);
   });
 });

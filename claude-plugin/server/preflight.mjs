@@ -711,9 +711,11 @@ Matched on underlying concept: "${rej.concept}".` : "";
   const message = `REJECTED_APPROACH_ASK: this change mentions your stance "${rej.description}", but in a removing or replacing context ("${cue}"). It looks like it may move away from that approach rather than bring it back, so it is paused for your review instead of refused.${reasonLine}${conceptLine}
 
 Allow it if it removes or replaces the rejected approach; deny it if it brings that approach back.`;
+  const note = `Also, this change mentions your stance "${rej.description}" in a removing or replacing context ("${cue}"); on its own that would have been a question for you, not a refusal.${reasonLine}`;
   return {
     source: "session",
     message,
+    note,
     match: {
       proposal: match.proposal,
       description: rej.description,
@@ -2126,9 +2128,9 @@ ${state.reason}`, source: result.block.source, ...stance ? { stance } : {} } : {
       via: c.match.via
     };
     const rest = state ?? evaluateRemainingGates(args);
-    if (rest.fire) return { ...rest, reason: `${c.message}
+    if (rest.fire) return { ...rest, reason: rest.reason ? `${rest.reason}
 
-${rest.reason ?? ""}`.trimEnd() };
+${c.note}` : c.note };
     return { fire: true, reason: c.message, source: "session", stance, askOnly: true };
   }
   if (state) return state;

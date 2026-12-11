@@ -1078,10 +1078,12 @@ function evaluateHookGates(args: {
       ? { ...state, reason: `${reason}\n\n${state.reason}`, source: result.block.source, ...(stance ? { stance } : {}) }
       : { fire: true, reason, source: result.block.source, ...(stance ? { stance } : {}) };
   }
-  // #866 — a stance matched only in a removing/replacing context. Its note
-  // leads the prompt like a block's would; any other gate that fires keeps its
-  // own decision (so strict-stop still stops a guardrail or fence fire), and
-  // alone it is an ask in every mode.
+  // #866 — a stance matched only in a removing/replacing context. Alone it is
+  // an ask in every mode, with Allow/Deny wording. When another gate also fires,
+  // THAT gate governs: its decision and its reason come first (a strict stop
+  // has no Allow control, and the 1,800-char strict cap must cut the caution,
+  // never the governing reason), and the caution rides after it as a neutral
+  // note with no Allow wording.
   if (result.caution) {
     const c = result.caution;
     const stance: HookStanceMatch = {
@@ -1091,7 +1093,7 @@ function evaluateHookGates(args: {
       via: c.match.via,
     };
     const rest = state ?? evaluateRemainingGates(args);
-    if (rest.fire) return { ...rest, reason: `${c.message}\n\n${rest.reason ?? ""}`.trimEnd() };
+    if (rest.fire) return { ...rest, reason: rest.reason ? `${rest.reason}\n\n${c.note}` : c.note };
     return { fire: true, reason: c.message, source: "session", stance, askOnly: true };
   }
   if (state) return state;

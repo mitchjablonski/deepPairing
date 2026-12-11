@@ -957,8 +957,13 @@ export type PreflightResult =
  */
 export interface PreflightCaution {
   source: "session";
-  /** The human-facing ask text for the hook. Names the stance and the cue. */
+  /** The human-facing ask text for the hook. Names the stance and the cue,
+   *  and says what Allow and Deny mean — use it only when it IS the ask. */
   message: string;
+  /** The same facts with no Allow/Deny wording, for when another gate governs
+   *  the call (a strict stop has no Allow control). Appended after that
+   *  gate's own reason. */
+  note: string;
   match: {
     proposal: string;
     description: string;
@@ -1294,9 +1299,13 @@ function buildCaution(match: RejectedApproachMatch, cue: string): PreflightCauti
     `("${cue}"). It looks like it may move away from that approach rather than bring it back, so it is paused for your ` +
     `review instead of refused.${reasonLine}${conceptLine}\n\n` +
     `Allow it if it removes or replaces the rejected approach; deny it if it brings that approach back.`;
+  const note =
+    `Also, this change mentions your stance "${rej.description}" in a removing or replacing context ("${cue}"); ` +
+    `on its own that would have been a question for you, not a refusal.${reasonLine}`;
   return {
     source: "session",
     message,
+    note,
     match: {
       proposal: match.proposal,
       description: rej.description,

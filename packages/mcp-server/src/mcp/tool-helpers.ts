@@ -458,6 +458,17 @@ const MAX_NUDGES_SPELLED_OUT = 2;
  * in the near-miss list: the whole value of an advisory is the question it
  * asks, and it must be unmistakably NOT a block.
  */
+/**
+ * #866 — true when the preflight admitted this proposal although it matched a
+ * stance in a removing/replacing context. The inline elicitation (Accept /
+ * Decline) can't show that caution, so every present_* quick-approve path
+ * skips itself for such a proposal: the human reviews it in the companion,
+ * where the preflight breadcrumb names the stance before any approval.
+ */
+export function hasNegatedStanceMatch(trace: PreflightTracePartial | undefined): boolean {
+  return !!trace?.nearMisses?.some((n) => n.negated);
+}
+
 export function formatPreflightTraceSummary(trace: PreflightTracePartial): string {
   if (!trace) return "";
   const nm = trace.nearMisses ?? [];
