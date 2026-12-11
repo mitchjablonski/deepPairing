@@ -6,7 +6,7 @@ deepPairing puts the consequential choices a coding agent makes in front of a hu
 
 *Synthetic plan captured in the Companion from a source build of main.*
 
-No account and no telemetry. Review data stays on your machine until you share an exported page or post a PR review yourself.
+No account and no telemetry. Review data stays local by default. You can share an export, post a PR review, or [invite a reader to a standalone session](docs/remote-review.md).
 
 ## Get started
 
