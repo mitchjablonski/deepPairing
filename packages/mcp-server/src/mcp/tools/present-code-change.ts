@@ -3,7 +3,7 @@ import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentCodeChangeInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle, maybeUpdateTaskStatus } from "../tasks-probe.js";
-import { persistPreflightTrace, formatPreflightTraceSummary, notifyResourcesListChanged, hashPresentArgs, buildDedupResponse, formatStyleWarnings } from "../tool-helpers.js";
+import { persistPreflightTrace, formatPreflightTraceSummary, hasNegatedStanceMatch, notifyResourcesListChanged, hashPresentArgs, buildDedupResponse, formatStyleWarnings } from "../tool-helpers.js";
 import { sessionOwesDebrief } from "../../debrief-gate.js";
 import type { ToolContext, ToolResult } from "./types.js";
 import type { Artifact, ProposalSnapshot } from "@deeppairing/shared";
@@ -156,7 +156,12 @@ export async function handlePresentCodeChange(ctx: ToolContext, args: any): Prom
   const changedLines = effectiveBefore.split("\n").length + after.split("\n").length;
   const isSmallEdit = changedLines <= 20;
   const isConfident = (confidence ?? "").toLowerCase() !== "low";
-  if (isSmallEdit && isConfident) {
+  // #866 — a stance matched in a removing/replacing context was admitted for
+  // review, not refused. The inline Accept prompt can't show that caution, so a
+  // cautioned edit skips the fast path and goes to full review in the
+  // companion, where the breadcrumb names the stance before any approval.
+  const cautioned = hasNegatedStanceMatch(pre.trace);
+  if (isSmallEdit && isConfident && !cautioned) {
     const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
     const elicitAction = await ctx.helpers.tryElicit(
       `Apply ${changeType} to ${filePath}?\n\n` +

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { findRejectedApproachMatch, meaningfulTokens, containmentBlockAllowed } from "../mcp/preflight-validator.js";
 import { scanForSecrets } from "../secret-scan.js";
 import type { IStore, RejectedApproach, StanceAddedVia, StanceRequestedBy } from "./store-interface.js";
@@ -21,11 +22,13 @@ import type { IStore, RejectedApproach, StanceAddedVia, StanceRequestedBy } from
  * all treat it like any other stance. The only addition is provenance
  * (`addedVia`, `requestedBy`), which nothing matches on.
  *
- * ADD-ONLY. An existing row with the same key is reported and never rewritten
- * (its reason is not replaced); there is no remove/retire/weaken path here.
- * Correction and removal stay where they were: "Retire this stance" in the
- * companion gate log (human, behind a confirm), or a hand edit of
- * preferences.json (an agent Edit/Write there always asks).
+ * ADD-ONLY FOR `record_stance` / `stance add` (nothing here removes, retires,
+ * deletes, or weakens a stance — see stance-add-620.test.ts). An existing row
+ * with the same key is reported and never rewritten (its reason is not
+ * replaced). Listing helpers (`stanceIdOf`, `listProjectStances`) live here so
+ * IDs match `stance add` receipts; terminal retirement (`deeppairing stance
+ * retire <id>`) lives solely in `cli/stance-add.ts` + `FileStore.retireStance`
+ * and stays strictly project-local.
  *
  * HUMAN REQUEST ONLY, BY CONTRACT NOT BY PROOF. The MCP door accepts only
  * `requestedBy: "user"` and the human's verbatim `<what> -- <why>` text; it is
@@ -77,6 +80,8 @@ export const RECOVERY_PROBES: readonly string[] = [
   "deeppairing stance allow",
   "deeppairing stance exceptions revoke",
   "deeppairing stance add",
+  "deeppairing stance list",
+  "deeppairing stance retire",
   "deeppairing philosophy remove",
   "deeppairing philosophy publish off",
   "Allow this proposal once",
@@ -182,12 +187,13 @@ export function describeStanceCoverage(concept: string): string[] {
   ];
   if (specific) lines.push(`Catches: the part after the colon, "${specific}", on its own (the part before it is treated as a category).`);
   if (containmentBlockAllowed(concept)) {
-    lines.push(`Catches: text containing all of these words in any order, with simple word forms (state/states): ${tokens.join(", ")}.`);
+    lines.push(`Catches: one line or sentence containing all of these words in any order, with simple word forms (state/states, query/queries, skip/skipping, handle/handling) and a few standard abbreviations (db/database, config/configuration, gql/graphql, lint/linter): ${tokens.join(", ")}. The words spread across different lines or sentences don't count.`);
   } else {
     lines.push("Single-word stance: only the word itself, or a proposal naming exactly this concept, is caught.");
   }
   lines.push("Also caught: a short proposal field (a title or option name) made only of words from this phrase, in order.");
-  lines.push("Won't catch: rewordings that use different words (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
+  lines.push(`Asks instead of refusing: a match in a removing or replacing context, when the word ("remove", "replace", "stop", "prevent", "don't", "instead of", …) comes before the match in the same clause. A word that trails the match ("… to avoid noisy logs") doesn't count. A direct edit pauses for your answer even in strict-stop mode; a present_* proposal is admitted with a note naming this stance. A proposal that names "${concept}" as its own concept is still refused.`);
+  lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
   return lines;
 }
 
@@ -230,6 +236,49 @@ export async function recordStance(
   return { status: result.status, row: result.row };
 }
 
+/**
+ * Deterministic identifier for a project stance row (`st_<10 hex>`), derived
+ * solely from fields that never change on missing-reason fills (`description`,
+ * `concept`, `origin`). Case/order-insensitive across reloads because
+ * `normalizeRejectedApproaches` preserves the persisted row fields.
+ */
+export function stanceIdOf(row: Pick<RejectedApproach, "description" | "concept" | "origin">): string {
+  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
+  return `st_${crypto.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+}
+
+export interface StanceListItem {
+  id: string;
+  concept: string;
+  description: string;
+  reason: string | null;
+  rejectedAt: string | null;
+  scope: "project" | "page_rule_out";
+  provenance: string;
+  addedVia?: StanceAddedVia;
+  requestedBy?: StanceRequestedBy;
+  sourceArtifactId?: string;
+}
+
+/** Project-local stance listing, formatted identically for human and JSON callers. */
+export async function listProjectStances(
+  store: Pick<IStore, "getSessionMemory">,
+): Promise<StanceListItem[]> {
+  const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+  return rejectedApproaches.map((r) => ({
+    id: stanceIdOf(r),
+    concept: r.concept ?? r.description,
+    description: r.description,
+    reason: r.reason ?? null,
+    rejectedAt: r.rejectedAt ?? null,
+    scope: r.origin === "page_rule_out" ? "page_rule_out" : "project",
+    provenance: stanceProvenance(r),
+    ...(r.addedVia ? { addedVia: r.addedVia } : {}),
+    ...(r.requestedBy ? { requestedBy: r.requestedBy } : {}),
+    ...(r.sourceArtifactId ? { sourceArtifactId: r.sourceArtifactId } : {}),
+  }));
+}
+
 /** How a project stance came to exist, for listings and readback. */
 export function stanceProvenance(r: RejectedApproach): string {
   const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
@@ -240,9 +289,14 @@ export function stanceProvenance(r: RejectedApproach): string {
 }
 
 /** The text both doors print after a write. `scope` names the project. */
-export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: string): { ok: boolean; text: string } {
+export function formatRecordStanceOutcome(
+  outcome: RecordStanceOutcome,
+  scope: string,
+  options?: { includeCliRetireHint?: boolean },
+): { ok: boolean; text: string } {
   if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
   const row = outcome.row;
+  const id = stanceIdOf(row);
   const name = row.concept ?? row.description;
   if (outcome.status === "reason_added") {
     return {
@@ -265,15 +319,20 @@ export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: s
     return {
       ok: true,
       text:
-        `Nothing changed: ${scope} already has the stance "${name}"` +
+        `Nothing changed: ${scope} already has the stance "${name}" (${id})` +
         (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") +
-        `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it ("Retire this stance" in the companion's gate log) and add it again.`,
+        `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` +
+        (options?.includeCliRetireHint
+          ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)`
+          : `retire it in the companion ("Retire this stance" in the gate log)`) +
+        " and add it again.",
     };
   }
   return {
     ok: true,
     text: [
       "Stance recorded.",
+      `  ID:      ${id}`,
       `  Concept: "${name}"`,
       `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
       `  Scope:   ${scope} only (.deeppairing/preferences.json). ` +
@@ -281,7 +340,9 @@ export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: s
           ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger."
           : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
       ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      `To correct or remove it: "Retire this stance" in the companion's gate log when it fires, or delete its row from .deeppairing/preferences.json yourself (an agent edit there always asks).`,
+      options?.includeCliRetireHint
+        ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
+        : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`,
     ].join("\n"),
   };
 }

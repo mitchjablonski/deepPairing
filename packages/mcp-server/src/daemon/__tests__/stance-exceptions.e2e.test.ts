@@ -20,7 +20,7 @@ const codeArgs = (over: Record<string, unknown> = {}) => ({
   changeType: "modify",
   before: "let config = {};",
   after: "export function loadConfig() { return {}; }",
-  reasoning: "Remove global mutable state from the config loader",
+  reasoning: "Keep global mutable state from the config loader",
   ...over,
 });
 const OPTIONS = [
@@ -28,7 +28,7 @@ const OPTIONS = [
   { id: "b", title: "Keep the module", description: "status quo", pros: ["no churn"], cons: ["hard to test"], effort: "low", risk: "low", recommendation: false },
 ];
 const optionArgs = (over: Record<string, unknown> = {}) => ({
-  context: "How do we remove global mutable state from config?", title: "Config ownership", options: OPTIONS, ...over,
+  context: "How do we keep global mutable state in config?", title: "Config ownership", options: OPTIONS, ...over,
 });
 
 async function blockedThenAllowed(args = codeArgs(), tool = "present_code_change", sessionId?: string) {
@@ -93,7 +93,7 @@ describe("#470 admission (§6) — the allowed proposal, exactly once", () => {
     await w.call("present_options", { context: "Which config owner?", title: "Config owner", options: OPTIONS });
     const v1 = artifactsOf(w.sessionId)[0]!;
     holdStance(world.store(w.sessionId), STANCE);
-    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Remove global mutable state: which owner?", options: OPTIONS } };
+    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Keep global mutable state: which owner?", options: OPTIONS } };
     expect((await w.call("revise_artifact", revise)).isError).toBe(true);
     const allowanceId = await world.allowNewest();
     const res = await w.call("revise_artifact", revise);
@@ -248,7 +248,7 @@ describe("#470 binding (§2) — adversarial 2 and 3", () => {
     await w.call("present_findings", { title: "F", summary: "Inspect", findings: [{ category: "A", detail: "d", significance: "low" }] });
     holdStance(store, STANCE);
     const target = artifactsOf(w.sessionId).find((a) => a.type === "research")!;
-    const revise = { artifactId: target.id, mode: "supersede", reason: "r", content: { summary: "Remove global mutable state", findings: [{ category: "A", detail: "d", significance: "low", evidence: [{ filePath: "src/a.ts", lineStart: 1, lineEnd: 1, snippet: "let a = 1;", explanation: "where it lives" }] }] } };
+    const revise = { artifactId: target.id, mode: "supersede", reason: "r", content: { summary: "Keep global mutable state", findings: [{ category: "A", detail: "d", significance: "low", evidence: [{ filePath: "src/a.ts", lineStart: 1, lineEnd: 1, snippet: "let a = 1;", explanation: "where it lives" }] }] } };
     expect((await w.call("revise_artifact", revise)).isError).toBe(true);
     const block = await world.newestBlock();
     expect(block).toMatchObject({ toolName: "revise_artifact", eligible: false, ineligibleReason: "unsupported_tool" });
@@ -262,9 +262,9 @@ describe("#470 binding (§2) — adversarial 2 and 3", () => {
     await w.call("present_plan", { title: "Plan", steps: [{ description: "extract", reasoning: "reuse" }], estimatedChanges: 1 });
     holdStance(world.store(w.sessionId), STANCE);
     const [spec, plan] = ["spec", "plan"].map((t) => artifactsOf(w.sessionId).find((a) => a.type === t)!);
-    await w.call("revise_artifact", { artifactId: spec!.id, mode: "supersede", reason: "r", content: { title: "Spec", objective: "remove global mutable state", requirements: [{ id: "R1", statement: "works", rationale: "core", acceptanceCriteria: ["ok"] }] } });
+    await w.call("revise_artifact", { artifactId: spec!.id, mode: "supersede", reason: "r", content: { title: "Spec", objective: "keep global mutable state", requirements: [{ id: "R1", statement: "works", rationale: "core", acceptanceCriteria: ["ok"] }] } });
     expect(await world.newestBlock()).toMatchObject({ eligible: false, ineligibleReason: "unsupported_tool" });
-    await w.call("revise_artifact", { artifactId: plan!.id, mode: "supersede", reason: "r", content: { title: "Plan", steps: [{ description: "remove global mutable state", reasoning: "testability" }], estimatedChanges: 1 } });
+    await w.call("revise_artifact", { artifactId: plan!.id, mode: "supersede", reason: "r", content: { title: "Plan", steps: [{ description: "keep global mutable state", reasoning: "testability" }], estimatedChanges: 1 } });
     expect(await world.newestBlock()).toMatchObject({ eligible: false, ineligibleReason: "unsupported_tool" });
   });
 
@@ -275,7 +275,7 @@ describe("#470 binding (§2) — adversarial 2 and 3", () => {
     await w.call("present_spec", { title: "Spec", objective: "ship", requirements: [R("R1")] });
     holdStance(world.store(w.sessionId), STANCE);
     const spec = artifactsOf(w.sessionId).find((a) => a.type === "spec")!;
-    const content = (requirements: unknown[], edgePaths?: unknown[]) => ({ title: "Spec", objective: "remove global mutable state", requirements, ...(edgePaths ? { edgePaths } : {}) });
+    const content = (requirements: unknown[], edgePaths?: unknown[]) => ({ title: "Spec", objective: "keep global mutable state", requirements, ...(edgePaths ? { edgePaths } : {}) });
     const blocksBefore = (await world.blocks()).length;
     for (const bad of [content([R("R1"), R("R1")]), content([R("R1")], [{ id: "4", path: "p", risk: "r" }])]) {
       const res = await w.call("revise_artifact", { artifactId: spec.id, mode: "supersede", reason: "r", content: bad });
@@ -293,10 +293,10 @@ describe("#470 binding (§2) — adversarial 2 and 3", () => {
     world = new StanceWorld();
     const { w, allowanceId } = await blockedThenAllowed();
     for (const args of [
-      codeArgs({ reasoning: "Remove global mutable state from the config loader." }),
-      codeArgs({ reasoning: "From the config loader, remove global mutable state" }),
-      codeArgs({ reasoning: "Remove global mutable state from the config loader and the cache" }),
-      codeArgs({ reasoning: "remove global mutable state from the config loader" }),
+      codeArgs({ reasoning: "Keep global mutable state from the config loader." }),
+      codeArgs({ reasoning: "From the config loader, keep global mutable state" }),
+      codeArgs({ reasoning: "Keep global mutable state from the config loader and the cache" }),
+      codeArgs({ reasoning: "keep global mutable state from the config loader" }),
     ]) {
       expect((await w.call("present_code_change", args)).isError).toBe(true);
     }
@@ -320,7 +320,7 @@ describe("#470 multiple stances (§6 step 3)", () => {
     const store = world.store(w.sessionId);
     holdStance(store, STANCE);
     holdStance(store, "singleton registry");
-    const args = codeArgs({ reasoning: "Remove global mutable state and the singleton registry" });
+    const args = codeArgs({ reasoning: "Keep global mutable state and the singleton registry" });
     expect((await w.call("present_code_change", args)).isError).toBe(true);
     const a = await world.allowNewest();
     const second = await w.call("present_code_change", args);

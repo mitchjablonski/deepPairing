@@ -374,11 +374,13 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
     expect(screen.getByTestId("page-anchor-missing")).toHaveTextContent(/not found in this version/i);
     expect(within(screen.getByTestId("page-annotations")).getByText(/a sentence from v1/)).toBeInTheDocument();
 
+    pinsStatus(win, [true]);
     await userEvent.click(screen.getByTestId("page-annotation"));
-    // Narrow (the composer docks below the frame): the pin goes near the frame's bottom, next to the composer.
-    expect(win.postMessage).toHaveBeenCalledWith({ dp: "focus", index: 0, block: "end" }, "*");
-    // An explicit open from the companion still focuses the composer.
-    expect(document.activeElement).toBe(screen.getByLabelText("Comment on the selected spot"));
+    // #858 — the frame scrolls to the pin, placed in the upper part of the frame, clear of the stepper.
+    expect(win.postMessage).toHaveBeenCalledWith({ dp: "focus", index: 0, at: expect.any(Number) }, "*");
+    // The row opens the stepper, never the composer above the list.
+    expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("page-comment-stepper")).toHaveAttribute("data-comment-id", "cmt_old");
   });
 
   it("drops anchors while pointing is off (after Run), and accepts them again when it is back on", async () => {

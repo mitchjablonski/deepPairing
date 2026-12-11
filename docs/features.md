@@ -154,10 +154,18 @@ So you never have to make the same call twice:
     mutable state for config -- keep configuration explicit` (or
     `deeppairing stance add …` from a source install) records the same kind
     of project stance a rejected artifact does. The reason after ` -- ` is
-    required. It shows you the concept and reason it saved, its scope (this
+    required. It shows you the ID, concept and reason it saved, its scope (this
     project only) and what it will and won't catch. It only adds: an
-    existing stance is never rewritten, and you correct or remove one with
-    **Retire this stance** in the gate log or by editing
+    existing stance is never rewritten, and you list or remove project-local
+    stances with `deeppairing stance list` (`--json` supported; lists
+    `.deeppairing/preferences.json` stances and omits `team.json` rules) and
+    `deeppairing stance retire <id>` (from your own interactive terminal outside
+    Claude Code, with both stdin and stdout on a TTY and a typed `retire`
+    confirmation after showing the stance; removes the stance from
+    `.deeppairing/preferences.json` and drops its un-flushed pending mirror while
+    leaving the cross-project ledger unchanged — use `deeppairing philosophy
+    remove` or the Ledger drawer for published cross-project advisories), **Retire
+    this stance** in the gate log, or editing
     `.deeppairing/preferences.json` yourself. A stance that would match
     deepPairing's own recovery commands is refused, and an add is refused
     once the project has 200 stances (counting every source). The agent is told to call it only with your
@@ -168,13 +176,22 @@ So you never have to make the same call twice:
     add` in your own terminal publishes like any other when publishing is on
     (the CLI guesses "your own terminal" from a TTY outside Claude Code, a
     best-effort heuristic, not proof).
-  - **What counts as a match.** Every word of the concept (after light
-    stemming, so *state*/*states* match) must appear in the proposal, or the
-    rejected phrase itself must. A small, hand-audited **synonym list** widens
-    that: *delete*↔*remove*, *directory*↔*folder*, *cache*↔*memoize*,
+  - **What counts as a match.** Every word of the concept must appear in
+    one line or sentence of the proposal, or the rejected phrase itself must.
+    Words spread across different lines or sentences don't count, so a
+    whole-file `Write` that says "skip" near the top and "failing" further
+    down doesn't trip *"skip the failing test"*. Light stemming lets simple
+    word forms meet (*state*/*states*, *query*/*queries*, *skip*/*skipping*,
+    *handle*/*handling*, *jwt*/*jwts*). A small, hand-audited **synonym list**
+    widens that: *delete*↔*remove*, *directory*↔*folder*, *cache*↔*memoize*,
     *env*↔*environment*, *authentication*↔*login*↔*signin*, and
-    *authorization*↔*authz*. Authentication and authorization are kept
-    apart on purpose. That's the whole list. It is not semantic understanding.
+    *authorization*↔*authz*, plus a few standard abbreviations:
+    *db*↔*database*, *config*↔*configuration*, *gql*↔*graphql*,
+    *lint*↔*linter*, *repo*↔*repository*, *k8s*↔*kubernetes*,
+    *pkg*↔*package*, *ORM*↔*object-relational mapper*, and
+    *localStorage*↔*local storage*. Authentication and authorization are kept
+    apart on purpose. That's the whole list. It is not semantic understanding:
+    a true paraphrase that shares no words with the concept still gets through.
     Reject *"global mutable state for config"*, and *"keep config in global
     mutable states"* is caught, while *"a module-level mutable settings
     object"* is not. A partial overlap, such as *"global state for config"*,
@@ -183,9 +200,22 @@ So you never have to make the same call twice:
     you reject a finding, plan, or spec without typing one, the stance is
     just its title, and only that phrase (word-bounded) is matched. None of
     the rewordings above would be caught.
-  - **False positives: allow once, or retire.** A proposal to *remove* global
-    mutable state from config is refused too, because it contains every word
-    of the concept. You have two ways out:
+  - **Removing or replacing it asks instead.** A proposal to *remove* global
+    mutable state from config contains every word of the concept, but it moves
+    away from the approach. When every line or sentence the match sits in
+    carries a removing or replacing word (*remove*, *replace*, *stop*,
+    *prevent*, *don't*, *instead of*, *move off*, …) before the match and in
+    the same clause, the gate doesn't refuse (a word that trails the match, as
+    in *"… to avoid noisy logs"*, or sits in an earlier clause doesn't count): a direct edit gets a
+    permission prompt naming the stance (even with
+    `DEEPPAIRING_PREFLIGHT_MODE=strict-stop`), and a `present_*` proposal is
+    admitted with a "matched your stance in a removing or replacing context"
+    note in its preflight trace. It's never let through silently. The cost is
+    a softer catch: *"replace X with the rejected thing"* also asks instead of
+    being refused. A proposal that names the stance as its own concept is
+    still refused.
+  - **False positives: allow once, or retire.** For any other wrong refusal,
+    you have two ways out:
     - **Allow this proposal once** (the block card's main button, or
       `deeppairing stance allow <blockId>` in your own terminal). You see
       exactly what would be created, give a reason, and that exact proposal

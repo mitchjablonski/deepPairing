@@ -16751,7 +16751,13 @@ var PreflightNearMissSchema = external_exports.object({
    * Why this counts as "almost flagged" — short human-readable note. The
    * UI surfaces it as: "Your past stance on `${concept}` is adjacent."
    */
-  why: external_exports.string().optional()
+  why: external_exports.string().optional(),
+  /**
+   * #866 — set when a session stance fully matched, but only in a removing or
+   * replacing context ("remove X", "don't switch to X"). The proposal was
+   * admitted for review instead of refused; `why` names the cue.
+   */
+  negated: external_exports.boolean().optional()
 });
 var PreflightBlockSummarySchema = external_exports.object({
   source: external_exports.enum(["session", "team"]),
@@ -17989,7 +17995,7 @@ import fs13 from "node:fs";
 import path10 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 var STANCE_ALLOW_ASK_MATCHER = "Bash";
@@ -18001,9 +18007,9 @@ var ASK_JSON = JSON.stringify({
   }
 });
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` (#470). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" (case-insensitive, any
+# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -18049,7 +18055,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+allow([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
@@ -18613,6 +18619,68 @@ function withoutOwnedEntries(rows, owned) {
 function withoutAskEntries(rows) {
   return withoutOwnedEntries(rows, HOOK_MARKERS.StanceAllowAsk);
 }
+function inspectStanceAllowAskScript(projectRoot) {
+  const scriptPath = path9.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
+  const relParts = STANCE_ALLOW_ASK_REL_PATH.split("/").filter(Boolean);
+  let cur = projectRoot;
+  for (let i = 0; i < relParts.length - 1; i++) {
+    cur = path9.join(cur, relParts[i]);
+    let st;
+    try {
+      st = fs12.lstatSync(cur);
+    } catch (err) {
+      if (err.code === "ENOENT") return { kind: "missing", scriptPath };
+      return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `parent path ${relParts.slice(0, i + 1).join("/")} is a symlink or non-directory`
+      };
+    }
+  }
+  let stat;
+  try {
+    stat = fs12.lstatSync(scriptPath);
+  } catch (err) {
+    if (err.code === "ENOENT") return { kind: "missing", scriptPath };
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return {
+      kind: "non_regular",
+      scriptPath,
+      detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink or non-regular file`
+    };
+  }
+  try {
+    const nofollow = typeof fs12.constants.O_NOFOLLOW === "number" ? fs12.constants.O_NOFOLLOW : 0;
+    const fd = fs12.openSync(scriptPath, fs12.constants.O_RDONLY | nofollow);
+    try {
+      const fdStat = fs12.fstatSync(fd);
+      if (!fdStat.isFile()) {
+        return {
+          kind: "non_regular",
+          scriptPath,
+          detail: `${STANCE_ALLOW_ASK_REL_PATH} is a non-regular file`
+        };
+      }
+      return { kind: "regular", scriptPath, content: fs12.readFileSync(fd, "utf-8") };
+    } finally {
+      fs12.closeSync(fd);
+    }
+  } catch (err) {
+    if (err.code === "ELOOP") {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink`
+      };
+    }
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+}
 function ensureStanceAllowAskHook(projectRoot, opts = {}) {
   try {
     const claudeDir = path9.join(projectRoot, ".claude");
@@ -18620,17 +18688,56 @@ function ensureStanceAllowAskHook(projectRoot, opts = {}) {
     const read = readAskSettings(settingsPath);
     if (!read.ok) return { ok: false, message: read.message };
     const settings = read.settings;
-    const scriptPath = path9.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
-    fs12.mkdirSync(path9.dirname(scriptPath), { recursive: true });
-    const current = fs12.existsSync(scriptPath) ? fs12.readFileSync(scriptPath, "utf-8") : null;
-    const scriptChanged = current !== STANCE_ALLOW_ASK_SCRIPT;
-    if (scriptChanged) fs12.writeFileSync(scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 493 });
+    const inspected = inspectStanceAllowAskScript(projectRoot);
+    if (inspected.kind === "non_regular") {
+      return { ok: false, message: `Refusing to modify ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.detail}` };
+    }
+    if (inspected.kind === "unreadable") {
+      return { ok: false, message: `Failed to inspect ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.message}` };
+    }
+    const scriptChanged = inspected.kind === "missing" || inspected.content !== STANCE_ALLOW_ASK_SCRIPT;
+    if (scriptChanged) {
+      fs12.mkdirSync(path9.dirname(inspected.scriptPath), { recursive: true });
+      if (inspected.kind === "missing") {
+        const nofollow = typeof fs12.constants.O_NOFOLLOW === "number" ? fs12.constants.O_NOFOLLOW : 0;
+        const fd = fs12.openSync(
+          inspected.scriptPath,
+          fs12.constants.O_WRONLY | fs12.constants.O_CREAT | fs12.constants.O_EXCL | nofollow,
+          493
+        );
+        let wrote = false;
+        try {
+          fs12.writeFileSync(fd, STANCE_ALLOW_ASK_SCRIPT);
+          if (process.platform !== "win32") {
+            try {
+              fs12.fchmodSync(fd, 493);
+            } catch {
+            }
+          }
+          wrote = true;
+        } finally {
+          fs12.closeSync(fd);
+          if (!wrote) {
+            try {
+              fs12.unlinkSync(inspected.scriptPath);
+            } catch {
+            }
+          }
+        }
+      } else {
+        writeStringAtomic(inspected.scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 493 });
+      }
+    }
     const hooks = settings.hooks = settings.hooks ?? {};
     const rows = hooks.PreToolUse ?? [];
     const isCanonical = (entry2) => Array.isArray(entry2?.hooks) && entry2.hooks.length === 1 && entry2.hooks[0]?.type === "command" && entry2.hooks[0]?.command === STANCE_ALLOW_ASK_COMMAND && entry2?.matcher === STANCE_ALLOW_ASK_MATCHER;
     const { rows: kept, removed } = withoutAskEntries(rows);
     if (removed === 1 && rows.some(isCanonical)) {
-      return { ok: true, changed: scriptChanged, message: "Bash `stance allow` ask hook already configured" };
+      return {
+        ok: true,
+        changed: scriptChanged,
+        message: scriptChanged ? "Updated the Bash `stance allow` / `stance retire` ask hook (.deeppairing/hooks/stance-allow-ask.sh)" : "Bash `stance allow` / `stance retire` ask hook already configured"
+      };
     }
     hooks.PreToolUse = [...kept, { matcher: STANCE_ALLOW_ASK_MATCHER, hooks: [{ type: "command", command: STANCE_ALLOW_ASK_COMMAND }] }];
     fs12.mkdirSync(claudeDir, { recursive: true });
@@ -18660,9 +18767,11 @@ function diagnoseStanceAllowAskHook(projectRoot, pluginManaged) {
   const settings = readJsonOrNull(path9.join(projectRoot, ".claude", "settings.local.json"));
   const rows = Array.isArray(settings?.hooks?.PreToolUse) ? settings.hooks.PreToolUse : [];
   const present = withoutAskEntries(rows).removed > 0;
-  const scriptPresent = fs12.existsSync(path9.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH));
   if (pluginManaged) return present ? "redundant" : "ok";
-  return present && scriptPresent ? "ok" : "missing";
+  const inspected = inspectStanceAllowAskScript(projectRoot);
+  if (!present || inspected.kind !== "regular") return "missing";
+  if (inspected.content !== STANCE_ALLOW_ASK_SCRIPT) return "legacy";
+  return "ok";
 }
 function isPluginManaged() {
   if (process.env.CLAUDE_PLUGIN_ROOT) return true;
@@ -19324,7 +19433,7 @@ async function doctor(cwd, opts = {}) {
   {
     switch (diagnoseStanceAllowAskHook(cwd, pluginManaged)) {
       case "ok":
-        console.log(`  ${green("\u2713")} Bash \`stance allow\` ask hook ${pluginManaged ? pluginHookSource : "configured"}`);
+        console.log(`  ${green("\u2713")} Bash \`stance allow\` / \`stance retire\` ask hook ${pluginManaged ? pluginHookSource : "configured"}`);
         break;
       case "redundant":
         console.log(`  ${yellow("!")} Local Bash \`stance allow\` ask hook overlaps the installed plugin declaration \u2014 redundant only if the plugin is enabled for this project`);
@@ -19337,10 +19446,20 @@ async function doctor(cwd, opts = {}) {
           }
         });
         break;
-      default:
-        console.log(`  ${yellow("!")} Bash \`stance allow\` ask hook NOT configured (the agent's shell could run \`stance allow\` without a prompt)`);
+      case "legacy":
+        console.log(`  ${yellow("!")} Bash ask hook (.deeppairing/hooks/stance-allow-ask.sh) is an older install (doesn't match current \`stance allow\` / \`stance retire\` script)`);
         fixes.push({
-          label: "Add the Bash `stance allow` ask hook to .claude/settings.local.json",
+          label: "Update the Bash ask hook script (.deeppairing/hooks/stance-allow-ask.sh)",
+          apply: () => {
+            const r = ensureStanceAllowAskHook(cwd, { backup: true });
+            return { ok: r.ok, message: r.message };
+          }
+        });
+        break;
+      default:
+        console.log(`  ${yellow("!")} Bash \`stance allow\` / \`stance retire\` ask hook NOT configured (the agent's shell could run \`stance allow\` or \`stance retire\` without a prompt)`);
+        fixes.push({
+          label: "Add the Bash `stance allow` / `stance retire` ask hook to .claude/settings.local.json",
           apply: () => {
             const r = ensureStanceAllowAskHook(cwd, { backup: true });
             return { ok: r.ok, message: r.message };

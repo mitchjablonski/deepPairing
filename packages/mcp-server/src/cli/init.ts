@@ -769,6 +769,12 @@ async function openSeedStore(projectRoot: string): Promise<import("../store/file
   return new FileStore(projectRoot, `session_${safeProjectName}_${projectHash}`);
 }
 
+/** Open only project preferences for CLI `stance list` / `stance retire`, without creating a session directory. */
+async function openPreferencesStore(projectRoot: string): Promise<import("../store/file-store.js").ProjectPreferencesStoreView> {
+  const { FileStore } = await import("../store/file-store.js");
+  return FileStore.openPreferencesStore(projectRoot);
+}
+
 /**
  * P5 — `deeppairing philosophy {export|import|publish}`. The Philosophy
  * Ledger at `~/.deeppairing/philosophy/v1.json` compounds across every
@@ -1538,6 +1544,9 @@ ${helpInvocations}
                                           marketplace install has no \`dp\` binary.)
     dp stance add <what> -- <why>          Record a stance in THIS project from the terminal (add-only;
                                            the reason is required and quoted back when it fires)
+    dp stance list [--json]                List stances in THIS project with IDs (omits team.json rules)
+    dp stance retire <id>                  Retire a stance in THIS project by ID (interactive only:
+                                           shows the stance and asks for a typed "retire")
     dp stance allow <blockId>              Allow ONE blocked proposal past your stance, once (interactive
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
@@ -1709,20 +1718,34 @@ ${helpInvocations}
     console.error(`  ${red("✗")} list failed: ${errorMessage(err)}`);
     process.exit(1);
   });
-} else if (cmd === "stance" && args[1] === "add") {
-  // #620 — add-only, project-local; shares store/stance-add.ts with the
+} else if (cmd === "stance" && (args[1] === "add" || args[1] === "list" || args[1] === "retire")) {
+  // #620 — project-local stance commands; shares store/stance-add.ts with the
   // record_stance MCP tool behind /deeppairing:reject.
-  import("./stance-add.js").then(async ({ runStanceAddCommand }) => {
-    process.exitCode = await runStanceAddCommand(args.slice(2), {
+  const sub = args[1];
+  import("./stance-add.js").then(async ({ runStanceAddCommand, runStanceListCommand, runStanceRetireCommand }) => {
+    const baseIo = {
       projectRoot: cwd,
       env: process.env,
       stdinIsTTY: !!process.stdin.isTTY,
-      write: (t) => { process.stdout.write(t); },
-      writeErr: (t) => { process.stderr.write(t); },
-      openStore: (root) => openSeedStore(root),
-    });
+      write: (t: string) => { process.stdout.write(t); },
+      writeErr: (t: string) => { process.stderr.write(t); },
+    };
+    process.exitCode = await (sub === "add"
+      ? runStanceAddCommand(args.slice(2), { ...baseIo, openStore: openSeedStore })
+      : sub === "list"
+        ? runStanceListCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore })
+        : runStanceRetireCommand(args.slice(2), {
+          ...baseIo,
+          stdoutIsTTY: !!process.stdout.isTTY,
+          readLine: async (prompt) => {
+            const { createInterface } = await import("node:readline/promises");
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            try { return await rl.question(prompt); } catch { return null; } finally { rl.close(); }
+          },
+          openStore: openPreferencesStore,
+        }));
   }).catch((err) => {
-    console.error(`  ${red("✗")} stance add failed: ${errorMessage(err)}`);
+    console.error(`  ${red("✗")} stance ${sub} failed: ${errorMessage(err)}`);
     process.exitCode = 1;
   });
 } else if (cmd === "stance") {

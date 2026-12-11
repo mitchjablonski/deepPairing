@@ -18,7 +18,7 @@ let world: StanceWorld | undefined;
 afterEach(async () => { await world?.dispose(); world = undefined; });
 
 const STANCE = "global mutable state";
-const ARGS = { filePath: "src/config.ts", changeType: "modify", before: "let config = {};\nconst a = 1;", after: "export function loadConfig() { return {}; }\nconst a = 1;", reasoning: "Remove global mutable state from the config loader" };
+const ARGS = { filePath: "src/config.ts", changeType: "modify", before: "let config = {};\nconst a = 1;", after: "export function loadConfig() { return {}; }\nconst a = 1;", reasoning: "Keep global mutable state from the config loader" };
 const ANSI = /\x1b\[/;
 
 function terminal(target: { dir: string }, over: Partial<StanceIo> & { answers?: string[] } = {}) {
@@ -286,7 +286,7 @@ describe("#503 review round 2 (Sol) — every displayed field is safe; a success
       { id: "a", title: "Inject", description: "d", pros: [`fast${BAD}`], cons: [BAD], effort: "low", risk: "low", recommendation: true },
       { id: "b", title: "Keep", description: "d", pros: ["x"], cons: ["y"], effort: "low", risk: "low", recommendation: false },
     ];
-    await w.call("present_options", { context: "Remove global mutable state?", title: "Owner", options });
+    await w.call("present_options", { context: "Keep global mutable state?", title: "Owner", options });
     const t = terminal(world);
     expect(await runStanceCommand(["allow", (await world.newestBlock()).id], t.io)).toBe(0);
     expect(t.paged[0]).not.toMatch(CONTROLS);

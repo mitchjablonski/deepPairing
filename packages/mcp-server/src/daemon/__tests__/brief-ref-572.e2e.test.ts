@@ -32,7 +32,7 @@ const OPTIONS = [
 ];
 /** Matches the stance (blocked once it's held). */
 const blockedArgs = (over: Record<string, unknown> = {}) => ({
-  context: "How do we remove global mutable state from config?", title: "Config ownership", options: OPTIONS, ...over,
+  context: "How do we keep global mutable state in config?", title: "Config ownership", options: OPTIONS, ...over,
 });
 /** Never matches the stance. */
 const plainArgs = (over: Record<string, unknown> = {}) => ({
@@ -258,7 +258,7 @@ describe("#572 matrix — supersede, tune or replay: pin carried and hash-bound"
     const briefRef = { artifactId: "art_brief1", edgePathIds: ["wake"] };
     await w.call("present_options", plainArgs({ briefRef }));
     const v1 = newestDecision(w.sessionId);
-    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Remove global mutable state: which owner?", options: OPTIONS } };
+    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Keep global mutable state: which owner?", options: OPTIONS } };
     const { block } = await blockThenAllow(w, revise, "revise_artifact");
     expect(block.snapshot!.briefRef).toEqual(briefRef);
     const res = await w.call("revise_artifact", revise);
@@ -276,7 +276,7 @@ describe("#572 matrix — supersede, tune or replay: pin carried and hash-bound"
     await w.call("present_options", plainArgs({ briefRef: { artifactId: "art_brief1" } }));
     const v1 = newestDecision(w.sessionId);
     const before = reviseInheritedHash(v1);
-    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Remove global mutable state: which owner?", options: OPTIONS } };
+    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Keep global mutable state: which owner?", options: OPTIONS } };
     await blockThenAllow(w, revise, "revise_artifact");
     // The daemon store's own record changes underneath the allowance.
     v1.briefRef = { artifactId: "art_brief1", requirementIds: ["REQ-2"] };
@@ -466,7 +466,7 @@ describe("#601 review — supersede carries a shape-valid legacy pin unchanged, 
     seedSpec(w.sessionId, "art_brief1");
     const pin = LEGACY_PINS[0]!;
     const v1 = await cardWithLegacyPin(w, pin, "legacy admitted");
-    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Remove global mutable state: which owner?", options: OPTIONS } };
+    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Keep global mutable state: which owner?", options: OPTIONS } };
     const { block } = await blockThenAllow(w, revise, "revise_artifact");
     expect(block.snapshot!.briefRef).toEqual(pin);
     const res = await w.call("revise_artifact", revise);
@@ -483,7 +483,7 @@ describe("#601 review — supersede carries a shape-valid legacy pin unchanged, 
     const w = await world.wrapper();
     seedSpec(w.sessionId, "art_brief1");
     const v1 = await cardWithLegacyPin(w, LEGACY_PINS[0]!, "legacy changed");
-    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Remove global mutable state: which owner?", options: OPTIONS } };
+    const revise = { artifactId: v1.id, mode: "supersede", reason: "Name the removal", content: { context: "Keep global mutable state: which owner?", options: OPTIONS } };
     await blockThenAllow(w, revise, "revise_artifact");
     v1.briefRef = { artifactId: "art_brief1", requirementIds: ["REQ-1", "REQ-1", "REQ-1"] };
     const res = await w.call("revise_artifact", revise);

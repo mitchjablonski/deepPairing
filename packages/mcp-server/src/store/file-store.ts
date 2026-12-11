@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { retirementFeedback, type RetirementInput, type RetirementOutcome } from "./retirement.js";
 import { classifyStaleResolve, classifyClosedDecision, type DecisionResolveOutcome, type ResolutionAnnouncement } from "./decision-resolve-guard.js";
@@ -35,12 +36,12 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
 
-import { isPublishableStance } from "./stance-add.js";
+import { isPublishableStance, stanceIdOf } from "./stance-add.js";
 import { decisionApprovalKeys } from "./decision-approval.js";
 import { PageRevisionFeedbackConflictError, provePageRevisionFeedback, type PageRevisionFeedbackProof } from "./page-revision-feedback.js";
 
@@ -88,6 +89,16 @@ interface PendingLedgerMirror {
   concept: string;
   /** The local row it mirrors (rejected / approved), for the no-resurrect check. */
   description?: string;
+  /** #620 — deterministic stanceIdOf(row) of the local stance row that produced
+   *  this rejected mirror, so deferred eligibility and retirement match the
+   *  exact row (preserving verified human reason_added updates on mcp rows)
+   *  while legacy queue entries without rowId fall back to publishability + row match. */
+  rowId?: string;
+  /** Per-row lifetime token (`RejectedApproach.instanceId`) so retiring and
+   *  re-adding the same public stance ID cannot reactivate an old queued mirror. */
+  rowInstanceId?: string;
+  /** Stored row's `rejectedAt` timestamp when available, as an additional lifetime check. */
+  rowRejectedAt?: string;
   instance: { project: string; sessionId: string; verdict: "rejected" | "approved"; reason?: string; at: string };
   /** The ledger's monotonic removal sequence seen BEFORE the first attempt;
    *  a removal of this concept after it wins over the replay. */
@@ -164,8 +175,13 @@ export class ParentSupersededError extends Error {
 export type SessionSnapshotView = Pick<FileStore,
   "getSessionId" | "getArtifacts" | "getComments" | "getCommentsForArtifact" | "getDecision" | "getSessionMemory" | "getFullState">;
 
+/** #620 — Narrow project-preferences view for CLI `stance list` / `stance retire`:
+ *  never creates a session directory, loads session files, or replays mirrors. */
+export type ProjectPreferencesStoreView = Pick<FileStore, "getSessionMemory" | "previewStanceRetire" | "retireStance" | "dispose">;
+
 export class FileStore implements IStore {
   private static readonly sessionSnapshot = Symbol("sessionSnapshot");
+  private static readonly preferencesOnly = Symbol("preferencesOnly");
   private readonly snapshotOnly: boolean;
   private basePath: string;
   private projectHint: string;
@@ -243,8 +259,14 @@ export class FileStore implements IStore {
   // FileStore.ledgerDigest(projectRoot) for the agent-facing moat surface.
   readonly projectRoot: string;
 
-  constructor(projectRoot: string, sessionId?: string, mode?: typeof FileStore.sessionSnapshot) {
+  constructor(
+    projectRoot: string,
+    sessionId?: string,
+    mode?: typeof FileStore.sessionSnapshot | typeof FileStore.preferencesOnly,
+  ) {
     this.snapshotOnly = mode === FileStore.sessionSnapshot;
+    const preferencesOnly = mode === FileStore.preferencesOnly;
+    const noSessionDir = this.snapshotOnly || preferencesOnly;
     this.projectRoot = projectRoot;
     this.basePath = path.join(projectRoot, ".deeppairing");
     // Project hint for the global philosophy ledger — basename only so the
@@ -254,11 +276,11 @@ export class FileStore implements IStore {
     // infra, secrets). The agent gets these on first tool call so it knows
     // to escalate for changes in those paths even when global autonomy is
     // "autonomous" — zero user configuration.
-    this.guardrails = this.snapshotOnly ? [] : senseProjectGuardrails(projectRoot);
+    this.guardrails = noSessionDir ? [] : senseProjectGuardrails(projectRoot);
     // N6.2: load committable team preferences from .deeppairing/team.json.
     // Cached for the lifetime of the FileStore — the file is meant to be
     // edited via PR, so a session reload is the right reload point.
-    this.teamPreferences = this.snapshotOnly ? [] : loadTeamPreferences(this.basePath);
+    this.teamPreferences = noSessionDir ? [] : loadTeamPreferences(this.basePath);
     this.sessionId = sessionId ?? `session_${Date.now()}`;
     // Prevent path traversal via sessionId
     if (this.sessionId.includes("..") || this.sessionId.includes("/") || this.sessionId.includes("\\")) {
@@ -266,14 +288,16 @@ export class FileStore implements IStore {
     }
     this.isDemoSession = this.sessionId.startsWith("demo_");
     if (this.isDemoSession) this.demoPreferences = {};
-    if (!this.snapshotOnly) this.ensureDir();
-    this.load();
-    if (!this.snapshotOnly) this.captureRecordBaselines();
-    this.loadPreferences();
-    this.loadSessionPrefs();
+    if (!noSessionDir) this.ensureDir();
+    if (!preferencesOnly) {
+      this.load();
+      if (!this.snapshotOnly) this.captureRecordBaselines();
+      this.loadPreferences();
+      this.loadSessionPrefs();
+    }
     // #486 — a mirror queued by an earlier process (a daemon that restarted
     // before its retries succeeded) is replayed once this store is up.
-    if (!this.snapshotOnly && !this.isDemoSession && fs.existsSync(this.ledgerMirrorPendingPath())) {
+    if (!noSessionDir && !this.isDemoSession && fs.existsSync(this.ledgerMirrorPendingPath())) {
       this.scheduleMirrorReplay(0, 0);
     }
   }
@@ -2854,6 +2878,7 @@ export class FileStore implements IStore {
     // lock is busy this throws before anything is written anywhere, so a
     // failed rejection never leaves a cross-project instance behind without
     // the local row the preflight gate actually reads.
+    let savedRow: RejectedApproach | null = null;
     this.mutatePreferences((prefs) => {
       const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
       // Dedupe on the EXACT description. P3 note (deliberate, not an oversight):
@@ -2882,22 +2907,27 @@ export class FileStore implements IStore {
         // and every other proposal naming the phrase are gated too, and the row
         // becomes publishable under this project's opt-in like any other.
         if (origin !== "page_rule_out" && existing.origin === "page_rule_out") { delete existing.origin; changed = true; }
+        if (!existing.instanceId) { existing.instanceId = nanoid(10); changed = true; }
         if (changed) {
           existing.rejectedAt = existing.rejectedAt ?? new Date().toISOString();
           prefs.rejectedApproaches = rejected;
         }
+        savedRow = { ...existing };
         return changed;
       }
-      rejected.push({
+      const row: RejectedApproach = {
         description,
         reason: reason || undefined,
         concept: concept || undefined,
         rejectedAt: new Date().toISOString(),
+        instanceId: nanoid(10),
         sourceArtifactId,
         ...(sourceAnchor ? { sourceAnchor } : {}),
         ...(origin ? { origin } : {}),
-      });
+      };
+      rejected.push(row);
       prefs.rejectedApproaches = rejected;
+      savedRow = { ...row };
       return true;
     });
 
@@ -2943,7 +2973,14 @@ export class FileStore implements IStore {
         // say out loud, and an unbounded one published into a shared file is
         // both a storage and a disclosure hazard. Applied at EVERY publish site
         // or an approval and its rejection would bucket under different keys.
-        this.mirrorToLedger("rejected", conceptKey, description, reason);
+        const rowRef = savedRow as RejectedApproach | null;
+        this.mirrorToLedger(
+          "rejected",
+          conceptKey,
+          description,
+          reason,
+          rowRef ? { rowId: stanceIdOf(rowRef), rowInstanceId: rowRef.instanceId, rowRejectedAt: rowRef.rejectedAt } : undefined,
+        );
       } catch (err) {
         // Non-fatal — a failed mirror doesn't break the session — but never
         // silent (#406). A busy lock is queued and retried (#486).
@@ -2990,6 +3027,7 @@ export class FileStore implements IStore {
           existing.requestedBy = requestedBy;
           if (!existing.reason) existing.reason = reason;
           existing.rejectedAt = existing.rejectedAt ?? new Date().toISOString();
+          existing.instanceId = nanoid(10);
           prefs.rejectedApproaches = rejected;
           result = { status: "widened", row: { ...existing } };
           return true;
@@ -3000,12 +3038,13 @@ export class FileStore implements IStore {
         // matches doesn't change; its concept and provenance stay as they were.
         existing.reason = reason;
         existing.rejectedAt = existing.rejectedAt ?? new Date().toISOString();
+        existing.instanceId = existing.instanceId ?? nanoid(10);
         prefs.rejectedApproaches = rejected;
         result = { status: "reason_added", row: { ...existing } };
         return true;
       }
       if (rejected.length >= maxRows) { result = { status: "cap_reached", count: rejected.length }; return false; }
-      const row: RejectedApproach = { description: concept, concept, reason, rejectedAt: new Date().toISOString(), addedVia, requestedBy };
+      const row: RejectedApproach = { description: concept, concept, reason, rejectedAt: new Date().toISOString(), instanceId: nanoid(10), addedVia, requestedBy };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result = { status: "recorded", row: { ...row } };
@@ -3016,17 +3055,33 @@ export class FileStore implements IStore {
     const out = result as AddStanceResult | null;
     if (!out) throw new Error("addStance: the preferences transaction produced no result");
     if (this.isDemoSession || !this.globalLedgerPublishEnabled()) return out;
-    let mirror: { key: string; description: string } | null = null;
+    let mirror: { key: string; description: string; rowId: string; rowInstanceId?: string; rowRejectedAt?: string } | null = null;
     if ((out.status === "recorded" || out.status === "widened") && isPublishableStance(addedVia, requestedBy)) {
       // A widened page rule-out publishes like a new stance: keyed on the
       // phrase the human just typed, never on anything the agent wrote.
-      mirror = { key: concept, description: concept };
+      mirror = {
+        key: concept,
+        description: concept,
+        rowId: stanceIdOf(out.row),
+        rowInstanceId: out.row.instanceId,
+        rowRejectedAt: out.row.rejectedAt,
+      };
     } else if (out.status === "reason_added" && out.row.origin !== "page_rule_out" && out.row.concept?.trim() && isPublishableStance(addedVia, requestedBy)) {
-      mirror = { key: out.row.concept.trim(), description: out.row.description };
+      mirror = {
+        key: out.row.concept.trim(),
+        description: out.row.description,
+        rowId: stanceIdOf(out.row),
+        rowInstanceId: out.row.instanceId,
+        rowRejectedAt: out.row.rejectedAt,
+      };
     }
     if (mirror) {
       try {
-        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason);
+        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason, {
+          rowId: mirror.rowId,
+          rowInstanceId: mirror.rowInstanceId,
+          rowRejectedAt: mirror.rowRejectedAt,
+        });
       } catch (err) {
         FileStore.logLedgerMirrorFailure("rejected", err);
       }
@@ -3132,6 +3187,9 @@ export class FileStore implements IStore {
             // retire of a different row) doesn't strip a stance's provenance.
             ...(isStanceAddedVia((entry as any)?.addedVia) ? { addedVia: (entry as any).addedVia } : {}),
             ...(isStanceRequestedBy((entry as any)?.requestedBy) ? { requestedBy: (entry as any).requestedBy } : {}),
+            ...(typeof (entry as { instanceId?: unknown } | null)?.instanceId === "string" && (entry as { instanceId: string }).instanceId
+              ? { instanceId: (entry as { instanceId: string }).instanceId }
+              : {}),
             // #680 slice 4 — same: a later write must not strip a page stance's anchor.
             ...withSourceAnchor((entry as { sourceAnchor?: unknown } | null)?.sourceAnchor),
             ...(isRejectedApproachOrigin((entry as { origin?: unknown } | null)?.origin) ? { origin: "page_rule_out" as const } : {}),
@@ -3236,7 +3294,7 @@ export class FileStore implements IStore {
     // only if the concept was published at all (onlyIfConceptExists), and a
     // waiting replay re-checks the (now retired) local row before appending.
     if (conceptKey && !this.isDemoSession) {
-      this.cancelQueuedRejections(capConceptLength(conceptKey), description, retireLocal);
+      this.cancelQueuedRejections({ concept: capConceptLength(conceptKey), description }, retireLocal);
     } else {
       retireLocal();
     }
@@ -3255,6 +3313,169 @@ export class FileStore implements IStore {
       }
     }
     return { retired };
+  }
+
+  private static isPublishableRow(r: RejectedApproach): boolean {
+    return r.origin !== "page_rule_out" && isPublishableStance(r.addedVia, r.requestedBy);
+  }
+
+  private static rowMatchesQueuedRejection(
+    r: RejectedApproach,
+    e: Pick<PendingLedgerMirror, "concept" | "description">,
+  ): boolean {
+    const conceptKey = r.concept?.trim() || r.description.trim();
+    if (!conceptKey || capConceptLength(conceptKey) !== e.concept) return false;
+    if (e.description === undefined) return true;
+    return (
+      r.description === e.description ||
+      (r.concept === e.description && normalizeConceptKey(r.description) === normalizeConceptKey(e.description))
+    );
+  }
+
+  private static queuedEntryPredatesRow(
+    entry: Pick<PendingLedgerMirror, "instance">,
+    r: RejectedApproach,
+  ): boolean {
+    if (!r.rejectedAt || !entry.instance?.at) return false;
+    const entryAt = Date.parse(entry.instance.at);
+    const rowAt = Date.parse(r.rejectedAt);
+    return Number.isFinite(entryAt) && Number.isFinite(rowAt) && entryAt < rowAt;
+  }
+
+  private static canonicalRejectedApproach(r: RejectedApproach): Record<string, unknown> {
+    return {
+      description: r.description,
+      reason: r.reason ?? null,
+      rejectedAt: r.rejectedAt ?? null,
+      sourceArtifactId: r.sourceArtifactId ?? null,
+      concept: r.concept ?? null,
+      sourceAnchor: r.sourceAnchor ?? null,
+      origin: r.origin ?? null,
+      addedVia: r.addedVia ?? null,
+      requestedBy: r.requestedBy ?? null,
+      instanceId: r.instanceId ?? null,
+    };
+  }
+
+  private static rejectedApproachSetsEqual(a: RejectedApproach[], b: RejectedApproach[]): boolean {
+    if (a.length !== b.length) return false;
+    return a.every((row, i) =>
+      isDeepStrictEqual(
+        FileStore.canonicalRejectedApproach(row),
+        FileStore.canonicalRejectedApproach(b[i]!),
+      ),
+    );
+  }
+
+  private rawMatchingStanceRows(prefs: Record<string, unknown>, targetId: string): StanceRetirePreview {
+    const rawList: unknown = prefs.rejectedApproaches;
+    if (!Array.isArray(rawList)) return { normalized: [], raw: [] };
+    const normalized: RejectedApproach[] = [];
+    const raw: unknown[] = [];
+    for (const entry of rawList) {
+      const view = this.normalizeRejectedApproaches([entry])[0];
+      if (view && stanceIdOf(view) === targetId) {
+        normalized.push(view);
+        raw.push(entry);
+      }
+    }
+    return { normalized, raw };
+  }
+
+  private static rawMultisetsEqual(a: unknown[], b: unknown[]): boolean {
+    if (a.length !== b.length) return false;
+    const matched = new Array<boolean>(b.length).fill(false);
+    for (const itemA of a) {
+      const idx = b.findIndex((itemB, i) => !matched[i] && isDeepStrictEqual(itemA, itemB));
+      if (idx === -1) return false;
+      matched[idx] = true;
+    }
+    return true;
+  }
+
+  previewStanceRetire(id: string): StanceRetirePreview {
+    const targetId = id.trim().toLowerCase();
+    const prefs = this.readPreferences({ readOnly: true });
+    const { normalized, raw } = this.rawMatchingStanceRows(prefs, targetId);
+    return { normalized: structuredClone(normalized), raw: structuredClone(raw) };
+  }
+
+  /**
+   * #620 / #855 — retire a stance by deterministic `stanceIdOf` (`deeppairing
+   * stance retire <id>`) as ONE project-local preferences transaction using
+   * lossless `removeRejectedApproachRows`. When `options.expectedRawRows` is
+   * provided, verifies under the preferences lock that the live raw matching
+   * multiset matches what was previewed (catching extra metadata changes and
+   * legacy string-vs-object replacements); falls back to normalized
+   * `expectedRows` only for stubs without raw preview support. Otherwise refuses
+   * without writing `preferences.json` or touching the mirror queue.
+   */
+  retireStance(id: string, options?: RetireStanceOptions): RetireStanceResult {
+    const targetId = id.trim().toLowerCase();
+    let matchedRow: RejectedApproach | null = null;
+    let retired = 0;
+    let changed = false;
+    let onlyPageRuleOuts = false;
+    let retiredPublishable: RejectedApproach[] = [];
+    let survivingPublishable: RejectedApproach[] = [];
+    let queueCleanupError: unknown = null;
+    const retireLocal = () => this.mutatePreferences((prefs) => {
+      const { normalized: currentMatches, raw: currentRaw } = this.rawMatchingStanceRows(prefs, targetId);
+      if (currentMatches.length === 0) return false;
+      if (options?.expectedRawRows !== undefined) {
+        if (!FileStore.rawMultisetsEqual(currentRaw, options.expectedRawRows)) {
+          changed = true;
+          return false;
+        }
+      } else if (options?.expectedRows !== undefined) {
+        if (!FileStore.rejectedApproachSetsEqual(currentMatches, options.expectedRows)) {
+          changed = true;
+          return false;
+        }
+      }
+      const { removed: gone, kept: keep } = this.removeRejectedApproachRows(
+        prefs,
+        (r) => stanceIdOf(r) === targetId,
+      );
+      if (gone.length === 0) return false;
+      retired = gone.length;
+      matchedRow = { ...gone[0]! };
+      onlyPageRuleOuts = gone.every((r) => r.origin === "page_rule_out");
+      retiredPublishable = gone.filter(FileStore.isPublishableRow);
+      survivingPublishable = keep.filter(FileStore.isPublishableRow);
+      return true;
+    });
+    if (!this.isDemoSession) {
+      this.cancelQueuedRejections(
+        () => {
+          if (retired === 0 || onlyPageRuleOuts) return null;
+          return (e) => {
+            if (e.rowId !== undefined) return e.rowId === targetId;
+            if (retiredPublishable.length === 0) return false;
+            return (
+              retiredPublishable.some((r) => FileStore.rowMatchesQueuedRejection(r, e)) &&
+              !survivingPublishable.some((s) => FileStore.rowMatchesQueuedRejection(s, e))
+            );
+          };
+        },
+        retireLocal,
+        (err) => { queueCleanupError = err; },
+      );
+    } else {
+      retireLocal();
+    }
+    if (changed) return { status: "changed", id: targetId };
+    const row = matchedRow as RejectedApproach | null;
+    if (!row || retired === 0) return { status: "not_found", id: targetId };
+    return {
+      status: "retired",
+      row,
+      retired,
+      id: targetId,
+      ...(queueCleanupError && !onlyPageRuleOuts
+        ? { queueCleanupWarning: errorMessage(queueCleanupError, "pending ledger mirror queue cleanup failed") }
+        : {}),
+    };
   }
 
   /**
@@ -3362,14 +3583,27 @@ export class FileStore implements IStore {
    * withdrawal or retire that completed while a writer waited for the lock
    * always wins.
    */
-  private mirrorStillEligible(entry: Pick<PendingLedgerMirror, "kind" | "concept" | "description">): boolean {
+  private mirrorStillEligible(
+    entry: Pick<PendingLedgerMirror, "kind" | "concept" | "description" | "rowId" | "rowInstanceId" | "rowRejectedAt" | "instance">,
+  ): boolean {
     const prefs = FileStore.salvageRecord(
       "preferences.json", this.loadJsonFile<unknown>(path.join(this.basePath, "preferences.json"), {}), {} as Record<string, unknown>);
     if (prefs.globalLedgerPublish !== true) return false;
     if (entry.kind === "rejected") {
-      return this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []).some((r) =>
-        (entry.description !== undefined && r.description === entry.description) ||
-        (!!r.concept && capConceptLength(r.concept) === entry.concept));
+      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
+      if (entry.rowId) {
+        return rejected.some((r) =>
+          r.origin !== "page_rule_out" &&
+          stanceIdOf(r) === entry.rowId &&
+          (entry.rowInstanceId !== undefined
+            ? r.instanceId === entry.rowInstanceId
+            : !FileStore.queuedEntryPredatesRow(entry, r)) &&
+          (entry.rowRejectedAt === undefined || r.rejectedAt === entry.rowRejectedAt));
+      }
+      return rejected.some((r) =>
+        FileStore.isPublishableRow(r) &&
+        FileStore.rowMatchesQueuedRejection(r, entry) &&
+        !FileStore.queuedEntryPredatesRow(entry, r));
     }
     if (entry.kind === "approved" && entry.description !== undefined) {
       return Array.isArray(prefs.approvedPatterns) && (prefs.approvedPatterns as unknown[]).includes(entry.description);
@@ -3386,7 +3620,13 @@ export class FileStore implements IStore {
     };
   }
 
-  private mirrorToLedger(kind: "rejected" | "approved" | "override", conceptKey: string, description: string | undefined, reason?: string): void {
+  private mirrorToLedger(
+    kind: "rejected" | "approved" | "override",
+    conceptKey: string,
+    description: string | undefined,
+    reason?: string,
+    rowMeta?: { rowId?: string; rowInstanceId?: string; rowRejectedAt?: string },
+  ): void {
     const concept = capConceptLength(conceptKey);
     // Captured BEFORE the attempt: a removal that lands after this point must
     // win over a later replay of this mirror (monotonic, not a clock).
@@ -3398,7 +3638,16 @@ export class FileStore implements IStore {
       ...(reason ? { reason } : {}),
       at: new Date().toISOString(),
     };
-    const entry: PendingLedgerMirror = { kind, concept, ...(description ? { description } : {}), instance, removalSeq };
+    const entry: PendingLedgerMirror = {
+      kind,
+      concept,
+      ...(description ? { description } : {}),
+      ...(rowMeta?.rowId ? { rowId: rowMeta.rowId } : {}),
+      ...(rowMeta?.rowInstanceId ? { rowInstanceId: rowMeta.rowInstanceId } : {}),
+      ...(rowMeta?.rowRejectedAt ? { rowRejectedAt: rowMeta.rowRejectedAt } : {}),
+      instance,
+      removalSeq,
+    };
     let outcome: string;
     try {
       outcome = getGlobalStore().recordInstance(concept, instance, this.mirrorOptions(entry, false));
@@ -3445,7 +3694,9 @@ export class FileStore implements IStore {
   private writePendingMirrors(entries: PendingLedgerMirror[]): void {
     const file = this.ledgerMirrorPendingPath();
     if (entries.length === 0) {
-      try { fs.unlinkSync(file); } catch { /* already gone */ }
+      try { fs.unlinkSync(file); } catch (err) {
+        if (errorCode(err) !== "ENOENT") throw err;
+      }
       return;
     }
     writeJsonAtomic(file, entries);
@@ -3538,24 +3789,41 @@ export class FileStore implements IStore {
    *  slip in between and drop the entry itself (which would make the retire
    *  think nothing was queued and publish a stray counter-approval).
    *  Returns how many were dropped, or "unknown" if the queue lock was busy. */
-  private cancelQueuedRejections(concept: string, description: string | undefined, retireLocal: () => void): number | "unknown" {
+  private cancelQueuedRejections(
+    matcher: { concept: string; description?: string } | (() => ((entry: PendingLedgerMirror) => boolean) | null),
+    retireLocal: () => void,
+    onCleanupError?: (err: unknown) => void,
+  ): number | "unknown" {
     if (!fs.existsSync(this.ledgerMirrorPendingPath())) { retireLocal(); return 0; }
     let cancelled: number | "unknown" = "unknown";
+    let localCommitted = false;
+    const commitLocal = () => { retireLocal(); localCommitted = true; };
     try {
       this.withMirrorQueue(() => {
-        retireLocal(); // first: a busy preferences lock must not cancel anything
+        commitLocal(); // first: a busy preferences lock must not cancel anything
+        const matches = typeof matcher === "function"
+          ? matcher()
+          : (e: PendingLedgerMirror) =>
+              e.concept === matcher.concept ||
+              (matcher.description !== undefined && e.description === matcher.description);
+        if (!matches) { cancelled = 0; return; }
         const entries = this.readPendingMirrors();
-        const keep = entries.filter((e) => !(e.kind === "rejected" &&
-          (e.concept === concept || (description !== undefined && e.description === description))));
+        const keep = entries.filter((e) => !(e.kind === "rejected" && matches(e)));
         if (keep.length !== entries.length) this.writePendingMirrors(keep);
         cancelled = entries.length - keep.length;
       });
     } catch (err) {
-      // Only a busy QUEUE lock is "couldn't tell"; anything else (a busy
-      // preferences lock → 503) propagates unchanged.
+      if (localCommitted) {
+        onCleanupError?.(err);
+        console.error("[deepPairing] retired locally, but could not clean up the ledger mirror queue:", err);
+        return "unknown";
+      }
+      // Only a busy QUEUE lock before local retire lets us still commit local;
+      // anything else (a busy preferences lock → 503) propagates unchanged.
       if (!isFileLockError(err) || err.path !== `${this.ledgerMirrorPendingPath()}.lock`) throw err;
-      console.error(`[deepPairing] could not check the ledger mirror queue (busy) — the retire's cross-project counter is skipped:`, err);
-      retireLocal();
+      onCleanupError?.(err);
+      console.error("[deepPairing] could not check the ledger mirror queue (busy) — the retire's cross-project counter is skipped:", err);
+      commitLocal();
     }
     return cancelled;
   }
@@ -4005,6 +4273,18 @@ export class FileStore implements IStore {
       getDecision: (decisionId: string) => store.getDecision(decisionId),
       getSessionMemory: () => store.getSessionMemory(),
       getFullState: () => store.getFullState(),
+    });
+  }
+
+  /** Narrow project-preferences store for CLI `stance list` / `stance retire`:
+   *  no session dir, no session file loads, and no background mirror replay. */
+  static openPreferencesStore(projectRoot: string): ProjectPreferencesStoreView {
+    const store = new FileStore(projectRoot, "preferences", FileStore.preferencesOnly);
+    return Object.freeze({
+      getSessionMemory: (options?: { readOnly?: boolean }) => store.getSessionMemory(options),
+      previewStanceRetire: (id: string) => store.previewStanceRetire(id),
+      retireStance: (id: string, options?: RetireStanceOptions) => store.retireStance(id, options),
+      dispose: () => store.dispose(),
     });
   }
 

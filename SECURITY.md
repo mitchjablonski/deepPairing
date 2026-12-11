@@ -224,7 +224,11 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
   Errors, a missing ledger, or a
   non-matching edit exits 0 (allow), so a hook fault can never stop your work.
   - **Rejected approach.** The proposed change matches an approach you
-    previously rejected in this project.
+    previously rejected in this project. Matching is local word matching
+    (stemmed words in one line or sentence, a short synonym and abbreviation
+    list), not meaning: a paraphrase that shares no words is not caught. A
+    match that only appears while removing or replacing the approach ("remove
+    X", "don't switch to X") always asks, even under strict-stop.
   - **deepPairing's own state (`deeppairing-state`).** The edit targets
     `.deeppairing/preferences.json` (your stances: an edit there could quietly
     retire one), `.deeppairing/team.json` (your team's committed rules), any
@@ -325,10 +329,10 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     rejection there and it sticks across sessions.
 - **PreToolUse, `Bash` only (`hooks/stance-allow-ask.sh`)** — a POSIX
   `sh` + `awk` script, so no `node` start per shell command. If the agent's
-  `Bash` command contains the words `stance allow` (any case, any whitespace
-  between) or the grant route's path `preflight-blocks/…/exception`, it
-  returns `permissionDecision: "ask"` with "The agent is trying to grant a
-  stance allowance from the shell. Only allow this if you asked for it." Before
+  `Bash` command contains the words `stance allow` or `stance retire` (any
+  case, any whitespace between) or the grant route's path
+  `preflight-blocks/…/exception`, it returns `permissionDecision: "ask"` with
+  "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it." Before
   matching it decodes JSON escapes and normalises what a shell would: quotes
   and backslashes are dropped, and `$IFS`/`${IFS}` and a backslash-newline
   count as whitespace. For every other command it prints nothing and exits 0.

@@ -1,8 +1,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { IStore } from "../store/store-interface.js";
-import { formatRecordStanceOutcome, parseStanceArguments, recordStance, STANCE_USAGE } from "../store/stance-add.js";
+import type { IStore, RejectedApproach, RetireStanceOptions, RetireStanceResult } from "../store/store-interface.js";
+import { safeText } from "./stance-allow.js";
+import {
+  formatRecordStanceOutcome,
+  listProjectStances,
+  parseStanceArguments,
+  recordStance,
+  stanceIdOf,
+  stanceProvenance,
+  STANCE_USAGE,
+} from "../store/stance-add.js";
 
 /**
  * #620 — `deeppairing stance add <what> -- <why>` for source installs. Same
@@ -67,17 +76,55 @@ function envNamesRoot(env: NodeJS.ProcessEnv): boolean {
   return false;
 }
 
+export interface StanceListIo {
+  projectRoot: string;
+  env: NodeJS.ProcessEnv;
+  write: (text: string) => void;
+  writeErr: (text: string) => void;
+  openStore: (projectRoot: string) => Promise<Pick<IStore, "getSessionMemory"> & { dispose?: () => void }>;
+  homeDir?: string;
+}
+
+export interface StanceRetireIo {
+  projectRoot: string;
+  env: NodeJS.ProcessEnv;
+  stdinIsTTY: boolean;
+  stdoutIsTTY: boolean;
+  write: (text: string) => void;
+  writeErr: (text: string) => void;
+  readLine: (prompt: string) => Promise<string | null>;
+  openStore: (
+    projectRoot: string,
+  ) => Promise<
+    Pick<IStore, "getSessionMemory" | "previewStanceRetire"> &
+      Required<Pick<IStore, "retireStance">> & { dispose?: () => void }
+  >;
+  homeDir?: string;
+}
+
+export function resolveStanceProjectRoot(
+  projectRoot: string,
+  env: NodeJS.ProcessEnv,
+  homeDir?: string,
+): string | null {
+  return envNamesRoot(env) ? projectRoot : findStanceProjectRoot(projectRoot, homeDir ?? os.homedir());
+}
+
+function noProjectMessage(projectRoot: string, prefix = ""): string {
+  return (
+    `  ✗ ${prefix}No deepPairing project at or above ${projectRoot} (no .deeppairing/ with sessions, preferences.json or daemon.json).\n` +
+    "    Run this from your project once deepPairing has started there (or after `deeppairing init`).\n"
+  );
+}
+
 export async function runStanceAddCommand(args: string[], io: StanceAddIo): Promise<number> {
   if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
     io.writeErr(`  Usage: stance add ${STANCE_USAGE}\n  Example: stance add "global mutable state for config" -- "keep configuration explicit"\n`);
     return args.length === 0 ? 1 : 0;
   }
-  const root = envNamesRoot(io.env) ? io.projectRoot : findStanceProjectRoot(io.projectRoot, io.homeDir ?? os.homedir());
+  const root = resolveStanceProjectRoot(io.projectRoot, io.env, io.homeDir);
   if (!root) {
-    io.writeErr(
-      `  ✗ Nothing was recorded. No deepPairing project at or above ${io.projectRoot} (no .deeppairing/ with sessions, preferences.json or daemon.json).\n` +
-      "    Run this from your project once deepPairing has started there (or after `deeppairing init`).\n",
-    );
+    io.writeErr(noProjectMessage(io.projectRoot, "Nothing was recorded. "));
     return 1;
   }
   const { what, why } = parseStanceArguments(args);
@@ -85,9 +132,192 @@ export async function runStanceAddCommand(args: string[], io: StanceAddIo): Prom
   const store = await io.openStore(root);
   try {
     const outcome = await recordStance(store, { what, why, addedVia: "cli", requestedBy });
-    const { ok, text } = formatRecordStanceOutcome(outcome, `Project ${path.basename(root)} (${root})`);
+    const { ok, text } = formatRecordStanceOutcome(outcome, `Project ${path.basename(root)} (${root})`, { includeCliRetireHint: true });
     if (ok) io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
     else io.writeErr(`  ✗ ${text}\n`);
+    return ok ? 0 : 1;
+  } finally {
+    store.dispose?.();
+  }
+}
+
+export async function runStanceListCommand(args: string[], io: StanceListIo): Promise<number> {
+  if (args.includes("--help") || args.includes("-h")) {
+    io.writeErr(
+      "  Usage: stance list [--json]\n  Lists project stances stored in .deeppairing/preferences.json (omits team.json rules).\n",
+    );
+    return 0;
+  }
+  const json = args.includes("--json");
+  if (args.some((a) => a !== "--json")) {
+    io.writeErr("  Usage: stance list [--json]\n");
+    return 1;
+  }
+  const root = resolveStanceProjectRoot(io.projectRoot, io.env, io.homeDir);
+  if (!root) {
+    io.writeErr(noProjectMessage(io.projectRoot));
+    return 1;
+  }
+  const store = await io.openStore(root);
+  try {
+    const stances = await listProjectStances(store);
+    if (json) {
+      io.write(`${JSON.stringify({ projectRoot: root, projectName: path.basename(root), count: stances.length, stances }, null, 2)}\n`);
+      return 0;
+    }
+    const scope = `Project ${safeText(path.basename(root))} (${safeText(root)})`;
+    if (stances.length === 0) {
+      io.write(`  No stances recorded for ${scope}.\n`);
+      return 0;
+    }
+    const lines = [`  Stances for ${scope} (${stances.length}):`];
+    for (const s of stances) {
+      const reason = s.reason ? `"${safeText(s.reason)}"` : "(no reason recorded)";
+      const kind = s.scope === "page_rule_out" ? " (page rule-out)" : "";
+      lines.push(`  ${s.id}  "${safeText(s.concept)}" — ${reason} [${safeText(s.provenance)}]${kind}`);
+    }
+    lines.push("  To retire one: deeppairing stance retire <id>");
+    io.write(`${lines.join("\n")}\n`);
+    return 0;
+  } finally {
+    store.dispose?.();
+  }
+}
+
+function retireSafetyRefusal(args: string[], io: StanceRetireIo): string | null {
+  if (args.some((a) => a.startsWith("-"))) {
+    return "`stance retire` takes no flags. Run it yourself in your own terminal.";
+  }
+  if (io.env.CLAUDECODE === "1") {
+    return "`stance retire` refuses to run inside Claude Code. Run it yourself in your own terminal, or retire the stance in the companion.";
+  }
+  if (io.env.CI) return "`stance retire` refuses to run in CI.";
+  if (!io.stdinIsTTY || !io.stdoutIsTTY) {
+    return "`stance retire` needs an interactive terminal (stdin and stdout must be a TTY).";
+  }
+  return null;
+}
+
+function formatRetireStanceOutcome(
+  outcome: RetireStanceResult,
+  scope: string,
+  sanitize: (s: string) => string = (s) => s,
+): { ok: boolean; text: string } {
+  if (outcome.status === "not_found") {
+    return {
+      ok: false,
+      text: `Nothing was retired. No stance with id "${sanitize(outcome.id)}" in ${scope}. Run \`deeppairing stance list\` to see current IDs.`,
+    };
+  }
+  if (outcome.status === "changed") {
+    return {
+      ok: false,
+      text: `Nothing was retired. Stance "${sanitize(outcome.id)}" in ${scope} changed while waiting for confirmation. Run \`deeppairing stance list\` and try again.`,
+    };
+  }
+  const row = outcome.row;
+  const name = sanitize(row.concept ?? row.description);
+  const reason = row.reason ? `"${sanitize(row.reason)}"` : "(no reason recorded)";
+  const kindNote = row.origin === "page_rule_out"
+    ? " (project-local page rule-out)"
+    : "";
+  return {
+    ok: true,
+    text: [
+      "Stance retired.",
+      `  ID:      ${outcome.id}`,
+      `  Concept: "${name}"`,
+      `  Reason:  ${reason}`,
+      `  Scope:   ${scope} only (.deeppairing/preferences.json)${kindNote}. Cross-project ledger unchanged.`,
+      "Future proposals naming it are no longer blocked in this project. To remove an already-published cross-project advisory, run `deeppairing philosophy remove` or use the companion's Ledger drawer.",
+    ].join("\n"),
+  };
+}
+
+export async function runStanceRetireCommand(args: string[], io: StanceRetireIo): Promise<number> {
+  if (args.includes("--help") || args.includes("-h")) {
+    io.writeErr(
+      "  Usage: stance retire <id>\n  Interactive only: shows the matching stance and asks for a typed \"retire\" confirmation.\n  Run `deeppairing stance list` to see current stance IDs.\n",
+    );
+    return 0;
+  }
+  const refusal = retireSafetyRefusal(args, io);
+  if (refusal) {
+    io.writeErr(`  ✗ Nothing was retired. ${refusal}\n`);
+    return 1;
+  }
+  if (args.length !== 1 || !args[0]?.trim()) {
+    io.writeErr("  Usage: stance retire <id>\n  Run `deeppairing stance list` to see current stance IDs.\n");
+    return 1;
+  }
+  const root = resolveStanceProjectRoot(io.projectRoot, io.env, io.homeDir);
+  if (!root) {
+    io.writeErr(noProjectMessage(io.projectRoot, "Nothing was retired. "));
+    return 1;
+  }
+  const id = args[0].trim().toLowerCase();
+  const scope = `Project ${safeText(path.basename(root))} (${safeText(root)})`;
+  const store = await io.openStore(root);
+  try {
+    let matchingRows: RejectedApproach[];
+    let retireOptions: RetireStanceOptions;
+    if (store.previewStanceRetire) {
+      const preview = await store.previewStanceRetire(id);
+      matchingRows = preview.normalized;
+      retireOptions = { expectedRawRows: structuredClone(preview.raw) };
+    } else {
+      const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+      matchingRows = rejectedApproaches.filter((r) => stanceIdOf(r) === id);
+      retireOptions = { expectedRows: structuredClone(matchingRows) };
+    }
+    if (matchingRows.length === 0) {
+      const { text } = formatRetireStanceOutcome({ status: "not_found", id }, scope, safeText);
+      io.writeErr(`  ✗ ${text}\n`);
+      return 1;
+    }
+
+    const noun = matchingRows.length === 1 ? "this stance" : `${matchingRows.length} matching stances`;
+    const previewLines: string[] = [
+      `  About to retire ${noun} from THIS project (.deeppairing/preferences.json):`,
+    ];
+    for (let i = 0; i < matchingRows.length; i++) {
+      const row = matchingRows[i]!;
+      const concept = row.concept ?? row.description;
+      const previewReason = row.reason ? `"${safeText(row.reason)}"` : "(no reason recorded)";
+      const kindNote = row.origin === "page_rule_out" ? " (project-local page rule-out)" : "";
+      if (matchingRows.length > 1) previewLines.push(`    [${i + 1}/${matchingRows.length}]`);
+      previewLines.push(
+        `    ID:         ${id}`,
+        `    Concept:    "${safeText(concept)}"`,
+        ...(row.description !== concept ? [`    Detail:     "${safeText(row.description)}"`] : []),
+        `    Reason:     ${previewReason}`,
+        `    Provenance: ${safeText(stanceProvenance(row))}`,
+        `    Scope:      ${scope} only${kindNote}. Cross-project ledger unchanged.`,
+      );
+    }
+    previewLines.push(
+      `  Future proposals naming ${matchingRows.length === 1 ? "it" : "them"} will no longer be blocked in this project.`,
+    );
+    io.write(`${previewLines.join("\n")}\n`);
+
+    const confirm = (await io.readLine("  Type retire to permanently delete this stance: "))?.trim();
+    if (confirm !== "retire") {
+      io.writeErr("  ✗ Nothing was retired. Not confirmed.\n");
+      return 1;
+    }
+
+    const outcome = await store.retireStance(id, retireOptions);
+    const { ok, text } = formatRetireStanceOutcome(outcome, scope, safeText);
+    if (ok) {
+      io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
+      if (outcome.status === "retired" && outcome.queueCleanupWarning) {
+        io.writeErr(
+          `  ! Retired locally, but pending cross-project mirror queue cleanup failed (${safeText(outcome.queueCleanupWarning)}). Deferred replay will skip the retired stance.\n`,
+        );
+      }
+    } else {
+      io.writeErr(`  ✗ ${text}\n`);
+    }
     return ok ? 0 : 1;
   } finally {
     store.dispose?.();

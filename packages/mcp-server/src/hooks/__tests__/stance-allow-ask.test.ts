@@ -12,7 +12,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { doctor } from "../../cli/doctor.js";
+import { isAtomicTmpFile } from "../../store/atomic-write.js";
+import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 import { diagnoseStanceAllowAskHook, ensurePreflightHook, ensureStanceAllowAskHook, removeStanceAllowAskHook } from "../../cli/setup-tasks.js";
 import {
   STANCE_ALLOW_ASK_COMMAND,
@@ -81,7 +84,7 @@ describe("both registrations exist and run the same check", () => {
   });
 });
 
-describe("agent-originated `stance allow` gets the ask (installed and plugin launch)", () => {
+describe("agent-originated `stance allow` and `stance retire` get the ask (installed and plugin launch)", () => {
   const VARIANTS = [
     // Fable's published one-liner.
     "printf 'reason\\nallow\\n' | script -qc 'env -u CLAUDECODE deeppairing stance allow blk_1' /dev/null",
@@ -94,6 +97,18 @@ describe("agent-originated `stance allow` gets the ask (installed and plugin lau
     "deeppairing stance\tallow blk_1",   // JSON-escaped \t on the wire
     "deeppairing stance\nallow blk_1",   // JSON-escaped \n on the wire
     "deeppairing stance   allow blk_1",
+    // Mirrored `stance retire` variants (including pty wrapper).
+    "env -u CLAUDECODE script -qec \"deeppairing stance retire st_1234567890\" /dev/null </dev/null",
+    "printf 'retire\\n' | script -qc 'env -u CLAUDECODE deeppairing stance retire st_1' /dev/null",
+    "deeppairing stance retire st_1",
+    "node packages/mcp-server/dist/cli/init.js stance retire st_1",
+    "bash -c \"deeppairing stance retire st_1\"",
+    "python -c \"import os; os.system('deeppairing stance retire st_1')\"",
+    "deeppairing STANCE RETIRE st_1",
+    "deeppairing Stance Retire st_1",
+    "deeppairing stance\tretire st_1",
+    "deeppairing stance\nretire st_1",
+    "deeppairing stance   retire st_1",
   ];
   it.each(VARIANTS)("installed: %j → ask", (cmd) => {
     const { root, command } = installedProject();
@@ -103,20 +118,26 @@ describe("agent-originated `stance allow` gets the ask (installed and plugin lau
     const { root, command } = installedProject();
     expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0020allow x"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
     expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0009allow x"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0020retire st_1"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0009retire st_1"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
   });
   it("the plugin's own command asks too", () => {
     expect(asks(run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash("deeppairing stance allow blk_1"), { CLAUDE_PLUGIN_ROOT: pluginRoot }))).toBe(true);
+    expect(asks(run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash("deeppairing stance retire st_1"), { CLAUDE_PLUGIN_ROOT: pluginRoot }))).toBe(true);
   });
 });
 
 describe("narrow by construction", () => {
   const base = [
     "ls -la", "git status", "git diff --stat", "pnpm test", "pnpm build", "npm run lint", "grep -ri stance .",
-    "grep -rn 'allow' src", "echo allow", "echo stance", "deeppairing stance exceptions", "deeppairing stance exceptions revoke sx_1",
+    "grep -rn 'allow' src", "echo allow", "echo stance", "echo retire", "deeppairing stance exceptions", "deeppairing stance exceptions revoke sx_1",
+    "deeppairing stance list", "deeppairing stance list --json", "deeppairing stance add foo -- bar",
     "deeppairing status", "deeppairing doctor", "cat README.md", "rg 'stance' docs", "sed -n 1,20p a.ts", "awk '{print $1}' f",
     "node -e 'console.log(1)'", "python3 script.py", "curl -s http://localhost/api/state", "docker ps", "make", "cargo test",
     "go test ./...", "tsc --noEmit", "eslint src", "find . -name '*.ts'", "wc -l src/*.ts", "echo 'stance' && echo 'allow'",
-    "printf '%s' instance allowance", "git commit -m 'allow stance edits later'", "echo 'stance; allow'", "echo stanceallow",
+    "echo 'stance' && echo 'retire'", "printf '%s' instance allowance", "printf '%s' instance retired",
+    "git commit -m 'allow stance edits later'", "git commit -m 'retire stance later'",
+    "echo 'stance; allow'", "echo 'stance; retire'", "echo stanceallow", "echo stanceretire",
     "ls allow stance", "mv stance.txt allow.txt", "cat substance allowed", "echo 'circumstance allowing'", "true", "pwd",
   ];
   const corpus = Array.from({ length: 200 }, (_, i) => `${base[i % base.length]}${i >= base.length ? ` # ${i}` : ""}`);
@@ -152,11 +173,13 @@ describe("narrow by construction", () => {
       expect(r.stdout).toBe("");
     }
     expect(asks(run(command, '{"tool_input":{"command":"deeppairing stance allow x"', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, '{"tool_input":{"command":"deeppairing stance retire st_1"', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
   });
 
   it("documented residual: splitting the words gets past it (a substring check, not a parser)", () => {
     const { root, command } = installedProject();
     expect(run(command, bash("s=stance; deeppairing $s allow blk_1"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
+    expect(run(command, bash("s=stance; deeppairing $s retire st_1"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
   });
 });
 
@@ -170,6 +193,14 @@ describe("#503 review — quoting, IFS and continuation evasions are normalised;
     "deeppairing stance \\\nallow blk_1",
     "deeppairing stance${IFS}allow blk_1",
     "deeppairing stance$IFS'allow' blk_1",
+    "deeppairing stance 'retire' st_1",
+    'deeppairing stance "retire" st_1',
+    'deeppairing "stance" retire st_1',
+    'deeppairing stance re""tire st_1',
+    "deeppairing stance \\retire st_1",
+    "deeppairing stance \\\nretire st_1",
+    "deeppairing stance${IFS}retire st_1",
+    "deeppairing stance$IFS'retire' st_1",
     "curl -X POST http://localhost:4000/api/preflight-blocks/blk_1/exception -d '{\"reason\":\"x\"}'",
     "wget --post-data='{}' http://127.0.0.1:4000/api/preflight-blocks/blk_1/exception",
     "node -e \"fetch('http://localhost:4000/api/preflight-blocks/blk_1/exception',{method:'POST'})\"",
@@ -183,7 +214,17 @@ describe("#503 review — quoting, IFS and continuation evasions are normalised;
     const { root, command } = installedProject();
     expect(asks(run(command, bash('grep -rn "stance allow" docs'), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
     expect(asks(run(command, bash("git commit -m 'document stance allow'"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
-    for (const quiet of ["echo 'stance; allow'", "printf instance allowance", "grep -ri stance .", "deeppairing stance exceptions"]) {
+    expect(asks(run(command, bash('grep -rn "stance retire" docs'), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, bash("git commit -m 'document stance retire'"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    for (const quiet of [
+      "echo 'stance; allow'",
+      "echo 'stance; retire'",
+      "printf instance allowance",
+      "printf instance retired",
+      "grep -ri stance .",
+      "deeppairing stance exceptions",
+      "deeppairing stance list",
+    ]) {
       expect(run(command, bash(quiet), { CLAUDE_PROJECT_DIR: root }).stdout, quiet).toBe("");
     }
   });
@@ -234,5 +275,225 @@ describe("#503 review — the installer owns only its verified entries", () => {
     expect(removeStanceAllowAskHook(p.root)).toMatchObject({ ok: true, changed: true });
     expect(diagnoseStanceAllowAskHook(p.root, true)).toBe("ok");
     expect(p.read().hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "my-audit" }] }]);
+  });
+
+  it("diagnoseStanceAllowAskHook flags a stale allow-only script as legacy and doctor --fix upgrades it while preserving unrelated hooks", async () => {
+    const fx = withGlobalStore("dp-sx-upgrade-");
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      expect(ensurePreflightHook(root).ok).toBe(true);
+      expect(ensureStanceAllowAskHook(root).ok).toBe(true);
+
+      const settingsPath = path.join(root, ".claude", "settings.local.json");
+      const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      settings.customSetting = { keepMe: true };
+      settings.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: "my-own-audit" }] });
+      fs.writeFileSync(settingsPath, JSON.stringify(settings));
+
+      // Simulate an older allow-only script installed on disk before `stance retire` was added.
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      expect(staleScript).not.toBe(STANCE_ALLOW_ASK_SCRIPT);
+      fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
+
+      const installedCmd = STANCE_ALLOW_ASK_COMMAND;
+      expect(asks(run(installedCmd, bash("deeppairing stance allow blk_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+      expect(run(installedCmd, bash("deeppairing stance retire st_1"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
+
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("legacy");
+      expect(diagnoseStanceAllowAskHook(root, true)).toBe("redundant");
+
+      const lines: string[] = [];
+      const orig = console.log;
+      console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+      try {
+        await doctor(root, { fix: true, yes: true, pluginManaged: false });
+      } finally {
+        console.log = orig;
+      }
+      const docOut = lines.join("\n").replace(new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g"), "");
+      expect(docOut).toContain("is an older install");
+      expect(docOut).toContain("Update the Bash ask hook script");
+
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("ok");
+      expect(fs.readFileSync(scriptPath, "utf8")).toBe(STANCE_ALLOW_ASK_SCRIPT);
+      expect(asks(run(installedCmd, bash("deeppairing stance allow blk_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+      expect(asks(run(installedCmd, bash("deeppairing stance retire st_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+
+      const afterSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      expect(afterSettings.customSetting).toEqual({ keepMe: true });
+      expect(afterSettings.hooks.PreToolUse.some((e: { matcher: string }) => e.matcher === "Write|Edit|MultiEdit|NotebookEdit")).toBe(true);
+      expect(afterSettings.hooks.PreToolUse.some((e: { hooks: Array<{ command: string }> }) => e.hooks.some((h) => h.command === "my-own-audit"))).toBe(true);
+      expect(
+        afterSettings.hooks.PreToolUse.filter((e: { hooks: Array<{ command: string }> }) => e.hooks[0]?.command === STANCE_ALLOW_ASK_COMMAND),
+      ).toHaveLength(1);
+
+      // Direct ensureStanceAllowAskHook repair returns changed=true on stale script, then changed=false once current.
+      fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
+      expect(ensureStanceAllowAskHook(root)).toMatchObject({ ok: true, changed: true });
+      expect(ensureStanceAllowAskHook(root)).toMatchObject({ ok: true, changed: false });
+    } finally {
+      fx.dispose();
+    }
+  });
+
+  it("refuses symlinks and non-regular hook paths in both diagnosis and repair without writing through the target", async () => {
+    const fx = withGlobalStore("dp-sx-symlink-");
+    const outsideDir = fs.mkdtempSync(path.join(path.dirname(fx.dir), "dp-sx-outside-"));
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      expect(ensurePreflightHook(root).ok).toBe(true);
+      expect(ensureStanceAllowAskHook(root).ok).toBe(true);
+
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const target = path.join(outsideDir, "target.sh");
+      const sentinel = "#!/bin/sh\necho keep-symlink-target\n";
+      fs.writeFileSync(target, sentinel, { mode: 0o755 });
+
+      fs.unlinkSync(scriptPath);
+      try {
+        fs.symlinkSync(target, scriptPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EPERM") return;
+        throw err;
+      }
+
+      // 1. Symlink to stale external target: diagnosed as missing, repair refuses, doctor preserves target.
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      const staleRepair = ensureStanceAllowAskHook(root);
+      expect(staleRepair.ok).toBe(false);
+      expect(staleRepair.message).toMatch(/symlink|non-regular/i);
+      expect(fs.lstatSync(scriptPath).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(target, "utf8")).toBe(sentinel);
+
+      const orig = console.log;
+      console.log = () => {};
+      try {
+        await doctor(root, { fix: true, yes: true, pluginManaged: false });
+      } finally {
+        console.log = orig;
+      }
+      expect(fs.readFileSync(target, "utf8")).toBe(sentinel);
+      expect(fs.lstatSync(scriptPath).isSymbolicLink()).toBe(true);
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+
+      // 2. Symlink to external target with current script content: same ownership rule (still refused).
+      fs.writeFileSync(target, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      const currentRepair = ensureStanceAllowAskHook(root);
+      expect(currentRepair.ok).toBe(false);
+      expect(currentRepair.message).toMatch(/symlink|non-regular/i);
+      expect(fs.lstatSync(scriptPath).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(target, "utf8")).toBe(STANCE_ALLOW_ASK_SCRIPT);
+
+      // 3. Non-regular leaf (directory at scriptPath).
+      fs.unlinkSync(scriptPath);
+      fs.mkdirSync(scriptPath);
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      expect(ensureStanceAllowAskHook(root).ok).toBe(false);
+
+      // 4. Symlinked parent directory (.deeppairing/hooks -> outside dir).
+      fs.rmSync(path.join(root, ".deeppairing", "hooks"), { recursive: true, force: true });
+      const parentSentinel = "keep-parent-target\n";
+      fs.writeFileSync(path.join(outsideDir, "stance-allow-ask.sh"), parentSentinel, { mode: 0o755 });
+      try {
+        fs.symlinkSync(outsideDir, path.join(root, ".deeppairing", "hooks"), "dir");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EPERM") return;
+        throw err;
+      }
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      const parentRepair = ensureStanceAllowAskHook(root);
+      expect(parentRepair.ok).toBe(false);
+      expect(parentRepair.message).toMatch(/symlink|non-directory/i);
+      expect(fs.readFileSync(path.join(outsideDir, "stance-allow-ask.sh"), "utf8")).toBe(parentSentinel);
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+      fx.dispose();
+    }
+  });
+
+  it("replaces owned hook scripts atomically: preserves hard-linked targets and leaves old script intact on failed rename", () => {
+    const fx = withGlobalStore("dp-sx-atomic-");
+    const outsideDir = fs.mkdtempSync(path.join(path.dirname(fx.dir), "dp-sx-hardlink-"));
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      expect(ensurePreflightHook(root).ok).toBe(true);
+      expect(ensureStanceAllowAskHook(root).ok).toBe(true);
+
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const hardlinkTarget = path.join(outsideDir, "hardlink-target.sh");
+      const hardlinkSentinel = "#!/bin/sh\necho keep-hardlink-target\n";
+      fs.writeFileSync(hardlinkTarget, hardlinkSentinel, { mode: 0o755 });
+
+      // 1. Hard-linked stale hook script: repair replaces only the leaf directory entry, leaving the other link's target intact.
+      fs.unlinkSync(scriptPath);
+      let linked = false;
+      try {
+        fs.linkSync(hardlinkTarget, scriptPath);
+        linked = true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "EPERM" && code !== "EXDEV") throw err;
+      }
+      if (linked) {
+        expect(diagnoseStanceAllowAskHook(root, false)).toBe("legacy");
+        const repair = ensureStanceAllowAskHook(root);
+        expect(repair).toMatchObject({ ok: true, changed: true });
+        expect(fs.readFileSync(scriptPath, "utf8")).toBe(STANCE_ALLOW_ASK_SCRIPT);
+        expect(fs.readFileSync(hardlinkTarget, "utf8")).toBe(hardlinkSentinel);
+        expect(fs.lstatSync(scriptPath).ino).not.toBe(fs.lstatSync(hardlinkTarget).ino);
+        expect(diagnoseStanceAllowAskHook(root, false)).toBe("ok");
+      }
+
+      // 2. Failed atomic rename during stale repair preserves the prior script on disk and cleans up temp files.
+      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
+      const renameSpy = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+        throw new Error("simulated rename failure");
+      });
+      try {
+        const failed = ensureStanceAllowAskHook(root);
+        expect(failed.ok).toBe(false);
+        expect(fs.readFileSync(scriptPath, "utf8")).toBe(staleScript);
+        expect(fs.readdirSync(path.dirname(scriptPath)).filter(isAtomicTmpFile)).toEqual([]);
+      } finally {
+        renameSpy.mockRestore();
+      }
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+      fx.dispose();
+    }
+  });
+
+  it("retains exclusive no-clobber semantics on first install if a leaf is created after inspection", () => {
+    const fx = withGlobalStore("dp-sx-noclobber-");
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const origMkdirSync = fs.mkdirSync.bind(fs);
+      const sentinel = "keep-raced-leaf\n";
+      const mkdirSpy = vi.spyOn(fs, "mkdirSync").mockImplementationOnce((dir, options) => {
+        const res = origMkdirSync(dir, options);
+        fs.writeFileSync(scriptPath, sentinel);
+        return res;
+      });
+      try {
+        const res = ensureStanceAllowAskHook(root);
+        expect(res.ok).toBe(false);
+        expect(fs.readFileSync(scriptPath, "utf8")).toBe(sentinel);
+      } finally {
+        mkdirSpy.mockRestore();
+      }
+    } finally {
+      fx.dispose();
+    }
   });
 });
