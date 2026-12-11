@@ -895,6 +895,79 @@ function withoutAskEntries(rows: AskHookRow[]): { rows: AskHookRow[]; removed: n
   return withoutOwnedEntries(rows, HOOK_MARKERS.StanceAllowAsk);
 }
 
+type AskScriptInspection =
+  | { kind: "missing"; scriptPath: string }
+  | { kind: "non_regular"; scriptPath: string; detail: string }
+  | { kind: "regular"; scriptPath: string; content: string }
+  | { kind: "unreadable"; scriptPath: string; message: string };
+
+/** #620 review — shared ownership check for both diagnosis and repair of
+ *  `.deeppairing/hooks/stance-allow-ask.sh`. Rejects symlinks and non-regular
+ *  files on project-owned parent segments and the leaf itself (never lstats
+ *  projectRoot, which may sit under a symlinked temp root). */
+function inspectStanceAllowAskScript(projectRoot: string): AskScriptInspection {
+  const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
+  const relParts = STANCE_ALLOW_ASK_REL_PATH.split("/").filter(Boolean);
+  let cur = projectRoot;
+  for (let i = 0; i < relParts.length - 1; i++) {
+    cur = path.join(cur, relParts[i]!);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing", scriptPath };
+      return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `parent path ${relParts.slice(0, i + 1).join("/")} is a symlink or non-directory`,
+      };
+    }
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(scriptPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing", scriptPath };
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return {
+      kind: "non_regular",
+      scriptPath,
+      detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink or non-regular file`,
+    };
+  }
+  try {
+    const nofollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+    const fd = fs.openSync(scriptPath, fs.constants.O_RDONLY | nofollow);
+    try {
+      const fdStat = fs.fstatSync(fd);
+      if (!fdStat.isFile()) {
+        return {
+          kind: "non_regular",
+          scriptPath,
+          detail: `${STANCE_ALLOW_ASK_REL_PATH} is a non-regular file`,
+        };
+      }
+      return { kind: "regular", scriptPath, content: fs.readFileSync(fd, "utf-8") };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ELOOP") {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink`,
+      };
+    }
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+}
+
 export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepairOptions = {}): SetupResult {
   try {
     const claudeDir = path.join(projectRoot, ".claude");
@@ -903,11 +976,35 @@ export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
     if (!read.ok) return { ok: false, message: read.message };
     const settings = read.settings;
 
-    const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
-    fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
-    const current = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, "utf-8") : null;
-    const scriptChanged = current !== STANCE_ALLOW_ASK_SCRIPT;
-    if (scriptChanged) fs.writeFileSync(scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
+    const inspected = inspectStanceAllowAskScript(projectRoot);
+    if (inspected.kind === "non_regular") {
+      return { ok: false, message: `Refusing to modify ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.detail}` };
+    }
+    if (inspected.kind === "unreadable") {
+      return { ok: false, message: `Failed to inspect ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.message}` };
+    }
+
+    const scriptChanged = inspected.kind === "missing" || inspected.content !== STANCE_ALLOW_ASK_SCRIPT;
+    if (scriptChanged) {
+      fs.mkdirSync(path.dirname(inspected.scriptPath), { recursive: true });
+      const nofollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+      const flags = inspected.kind === "missing"
+        ? fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | nofollow
+        : fs.constants.O_WRONLY | nofollow;
+      const fd = fs.openSync(inspected.scriptPath, flags, 0o755);
+      try {
+        if (!fs.fstatSync(fd).isFile()) {
+          return { ok: false, message: `Refusing to modify ${STANCE_ALLOW_ASK_REL_PATH}: path is not a regular file` };
+        }
+        if (inspected.kind === "regular") fs.ftruncateSync(fd, 0);
+        fs.writeFileSync(fd, STANCE_ALLOW_ASK_SCRIPT);
+        if (process.platform !== "win32") {
+          try { fs.fchmodSync(fd, 0o755); } catch { /* best-effort mode bit */ }
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
 
     const hooks = (settings.hooks = settings.hooks ?? {}) as Record<string, unknown>;
     const rows = (hooks.PreToolUse ?? []) as AskHookRow[];
@@ -961,16 +1058,9 @@ export function diagnoseStanceAllowAskHook(projectRoot: string, pluginManaged: b
   const rows = Array.isArray(settings?.hooks?.PreToolUse) ? (settings.hooks.PreToolUse as AskHookRow[]) : [];
   const present = withoutAskEntries(rows).removed > 0;
   if (pluginManaged) return present ? "redundant" : "ok";
-  const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
-  let scriptContent: string | null = null;
-  try {
-    const stat = fs.lstatSync(scriptPath);
-    if (stat.isFile()) scriptContent = fs.readFileSync(scriptPath, "utf-8");
-  } catch {
-    scriptContent = null;
-  }
-  if (!present || scriptContent === null) return "missing";
-  if (scriptContent !== STANCE_ALLOW_ASK_SCRIPT) return "legacy";
+  const inspected = inspectStanceAllowAskScript(projectRoot);
+  if (!present || inspected.kind !== "regular") return "missing";
+  if (inspected.content !== STANCE_ALLOW_ASK_SCRIPT) return "legacy";
   return "ok";
 }
 

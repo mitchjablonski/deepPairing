@@ -337,4 +337,82 @@ describe("#503 review — the installer owns only its verified entries", () => {
       fx.dispose();
     }
   });
+
+  it("refuses symlinks and non-regular hook paths in both diagnosis and repair without writing through the target", async () => {
+    const fx = withGlobalStore("dp-sx-symlink-");
+    const outsideDir = fs.mkdtempSync(path.join(path.dirname(fx.dir), "dp-sx-outside-"));
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      expect(ensurePreflightHook(root).ok).toBe(true);
+      expect(ensureStanceAllowAskHook(root).ok).toBe(true);
+
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const target = path.join(outsideDir, "target.sh");
+      const sentinel = "#!/bin/sh\necho keep-symlink-target\n";
+      fs.writeFileSync(target, sentinel, { mode: 0o755 });
+
+      fs.unlinkSync(scriptPath);
+      try {
+        fs.symlinkSync(target, scriptPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EPERM") return;
+        throw err;
+      }
+
+      // 1. Symlink to stale external target: diagnosed as missing, repair refuses, doctor preserves target.
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      const staleRepair = ensureStanceAllowAskHook(root);
+      expect(staleRepair.ok).toBe(false);
+      expect(staleRepair.message).toMatch(/symlink|non-regular/i);
+      expect(fs.lstatSync(scriptPath).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(target, "utf8")).toBe(sentinel);
+
+      const orig = console.log;
+      console.log = () => {};
+      try {
+        await doctor(root, { fix: true, yes: true, pluginManaged: false });
+      } finally {
+        console.log = orig;
+      }
+      expect(fs.readFileSync(target, "utf8")).toBe(sentinel);
+      expect(fs.lstatSync(scriptPath).isSymbolicLink()).toBe(true);
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+
+      // 2. Symlink to external target with current script content: same ownership rule (still refused).
+      fs.writeFileSync(target, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      const currentRepair = ensureStanceAllowAskHook(root);
+      expect(currentRepair.ok).toBe(false);
+      expect(currentRepair.message).toMatch(/symlink|non-regular/i);
+      expect(fs.lstatSync(scriptPath).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(target, "utf8")).toBe(STANCE_ALLOW_ASK_SCRIPT);
+
+      // 3. Non-regular leaf (directory at scriptPath).
+      fs.unlinkSync(scriptPath);
+      fs.mkdirSync(scriptPath);
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      expect(ensureStanceAllowAskHook(root).ok).toBe(false);
+
+      // 4. Symlinked parent directory (.deeppairing/hooks -> outside dir).
+      fs.rmSync(path.join(root, ".deeppairing", "hooks"), { recursive: true, force: true });
+      const parentSentinel = "keep-parent-target\n";
+      fs.writeFileSync(path.join(outsideDir, "stance-allow-ask.sh"), parentSentinel, { mode: 0o755 });
+      try {
+        fs.symlinkSync(outsideDir, path.join(root, ".deeppairing", "hooks"), "dir");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EPERM") return;
+        throw err;
+      }
+      expect(diagnoseStanceAllowAskHook(root, false)).toBe("missing");
+      const parentRepair = ensureStanceAllowAskHook(root);
+      expect(parentRepair.ok).toBe(false);
+      expect(parentRepair.message).toMatch(/symlink|non-directory/i);
+      expect(fs.readFileSync(path.join(outsideDir, "stance-allow-ask.sh"), "utf8")).toBe(parentSentinel);
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+      fx.dispose();
+    }
+  });
 });
