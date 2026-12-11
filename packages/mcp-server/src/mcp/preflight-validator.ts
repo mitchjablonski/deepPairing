@@ -68,17 +68,36 @@ export const SHORT_STOPWORDS: ReadonlySet<string> = new Set([
  *   - "rail" (≤4 chars) is returned untouched, so it never equals "guardrail"
  *     (no suffix rule fires on "guardrail" → it stays "guardrail"). The
  *     rail∈guardrail false positive that was specifically patched stays dead.
- *   - Short acronyms (sql/orm/jwt/api/css, ≤4 chars) pass through verbatim, so
+ *   - Short acronyms (sql/orm/jwt/api/css, ≤3 chars) pass through verbatim, so
  *     they remain decisive tokens instead of being canonicalized away.
+ *
+ * #866 slice 1 — five more inflection rules, each measured against a labeled
+ * corpus (inflection recall 6/12 → 11/12 with no new false block):
+ *   - `-ies` → `-y` (queries → query, directories → directory);
+ *   - a 4-char plural loses its `-s` (jwts → jwt, orms → orm), but not
+ *     `-ss`/`-us`/`-is` (bus, this) — the ≤3-char passthrough still protects
+ *     acronyms, and "rail" (no suffix) still never equals "guardrail";
+ *   - a doubled final consonant left by `-ing`/`-ed` is undoubled (skipping →
+ *     skip, mapped → map), ONLY after one of those strips and never for
+ *     ll/ss/zz — so "adding" stays "add" (the strip leaves "add", 3 chars, which
+ *     is below the undouble floor);
+ *   - a trailing `-e` is dropped from 5+-char stems so the verb and its `-ing`
+ *     form meet (handle/handling → handl, store/storing → stor).
  */
 export function stemToken(raw: string): string {
-  const t = raw.toLowerCase();
-  // Short words & acronyms: leave alone (precision guard; "rail" stays "rail").
-  if (t.length <= 4) return t;
-  if (t.endsWith("ing") && t.length >= 6) return t.slice(0, -3); // hosting → host
-  if (t.endsWith("ed") && t.length >= 5) return t.slice(0, -2);  // hosted → host
-  // Plural / 3rd-person "s", but NOT a doubled "ss" (class, address stay put).
-  if (t.endsWith("s") && !t.endsWith("ss") && t.length >= 5) return t.slice(0, -1); // hosts → host
+  let t = raw.toLowerCase();
+  // Short words & acronyms: leave alone (precision guard).
+  if (t.length <= 3) return t;
+  let verbal = false;
+  if (t.endsWith("ies") && t.length >= 5) t = t.slice(0, -3) + "y"; // queries → query
+  else if (t.endsWith("ing") && t.length >= 6) { t = t.slice(0, -3); verbal = true; } // hosting → host
+  else if (t.endsWith("ed") && t.length >= 5) { t = t.slice(0, -2); verbal = true; } // hosted → host
+  // Plural / 3rd-person "s", but NOT "ss" (class), "us" (status), "is" (axis).
+  else if (t.endsWith("s") && !/(?:ss|us|is)$/.test(t)) t = t.slice(0, -1); // hosts → host, jwts → jwt
+  // skipping → skipp → skip; never ll/ss/zz (calling → call, passed → pass).
+  if (verbal && t.length >= 4 && /([b-df-hj-np-tv-z])\1$/.test(t) && !/(?:ll|ss|zz)$/.test(t)) t = t.slice(0, -1);
+  // handle / handling → handl; cache / caching → cach.
+  if (t.endsWith("e") && t.length >= 5) t = t.slice(0, -1);
   return t;
 }
 
@@ -145,18 +164,51 @@ const CONCEPT_ALIAS_GROUPS: readonly (readonly string[])[] = [
   ["authz", "authorization", "authorize", "authoriz"],
   // (A billing/pricing group was deliberately NOT added — see the FALSE-POSITIVE
   // DISCIPLINE note above: its candidate members were not mutually substitutable.)
+  //
+  // #866 slice 1 — GENERIC ABBREVIATIONS. Each is a written-out word and its
+  // standard short form, so the members are the same word, not merely related
+  // ones (the same bar as above). Written without reference to any test corpus;
+  // deliberately short. "db" is 2 characters, so it is also on SHORT_TOKENS
+  // (below), which lets it past the tokenizer's 3-character floor.
+  ["database", "db"],
+  ["configuration", "config", "cfg"],
+  ["graphql", "gql"],
+  ["linter", "lint"],
+  ["repository", "repo"],
+  ["kubernetes", "k8s"],
+  ["package", "pkg"],
+];
+
+/**
+ * #866 slice 1 — 2-character tokens that are kept despite the tokenizer's
+ * ≥3-character floor. Only abbreviations with an alias group above belong
+ * here; every other 2-char token stays noise.
+ */
+const SHORT_TOKENS: ReadonlySet<string> = new Set(["db"]);
+
+/**
+ * #866 slice 1 — multi-word spellings of a single dev term, rewritten to that
+ * term before splitting (a per-token alias can't see across a space). Same bar
+ * as the abbreviation groups: the phrase IS the term. Applied to stances and
+ * proposals alike inside meaningfulTokens.
+ */
+const PHRASE_ABBREVIATIONS: readonly (readonly [RegExp, string])[] = [
+  [/\bobject[- ]relational (?:mapper|mapping)s?\b/g, "orm"],
+  [/\blocal[- ]storage\b/g, "localstorage"],
 ];
 
 /**
  * Frozen token→representative map, built symmetrically from the groups above:
  * every member of a group maps to that group's first member (its representative),
- * so any two synonyms in the same group canonicalize to the same string.
+ * so any two synonyms in the same group canonicalize to the same string. Each
+ * member is registered both as written and as stemToken reduces it, so a group
+ * can list plain words and still meet the stemmed tokens the tokenizer emits.
  */
 const CONCEPT_ALIASES: Readonly<Record<string, string>> = Object.freeze(
   Object.fromEntries(
     CONCEPT_ALIAS_GROUPS.flatMap((group) => {
       const rep = group[0]!;
-      return group.map((member) => [member, rep] as const);
+      return group.flatMap((member) => [[member, rep], [stemToken(member), rep]] as const);
     }),
   ),
 );
@@ -190,12 +242,99 @@ export function aliasCanonical(token: string): string {
  * single-token hard-block floor) is preserved.
  */
 export function meaningfulTokens(s: string): string[] {
-  return s
-    .toLowerCase()
+  let lower = s.toLowerCase();
+  for (const [re, abbr] of PHRASE_ABBREVIATIONS) lower = lower.replace(re, abbr);
+  return lower
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 3 && !SHORT_STOPWORDS.has(t))
+    .filter((t) => (t.length >= 3 || SHORT_TOKENS.has(t)) && !SHORT_STOPWORDS.has(t))
     .map(stemToken)
     .map(aliasCanonical);
+}
+
+// ---------------------------------------------------------------------
+// #866 slice 1 — LOCALITY + tokenize-once.
+//
+// The concept lane used to accept a stance's words ANYWHERE in a proposal
+// string, at any distance and in any order. For a present_* option title that
+// is fine; for a whole-file Write (the PreToolUse hook passes the entire file
+// as one string) it meant any 100 KB test file that said "skip" on one line and
+// "failing" two hundred lines later tripped the stance "skip the failing test".
+// Measured on 300 real repo files: 28 such (stance, file) fires; requiring the
+// words to co-occur inside ONE line or sentence removed all 28 and lost no
+// recall on the labeled corpus.
+//
+// A segment is a line, or a sentence ended by `.`, `;`, `!` or `?` followed by
+// whitespace or the end of the text. "console.log" and "moment.js" stay whole
+// (no whitespace after the dot).
+//
+// The proposal is tokenized ONCE per call (PreparedProposal) and reused across
+// every stance — the matcher used to re-tokenize the whole proposal per stance,
+// about 1.3 s for a large Write at the 200-stance cap.
+// ---------------------------------------------------------------------
+
+/** One line or sentence of a proposal string, tokenized. */
+export interface ProposalSegment {
+  text: string;
+  tokens: ReadonlySet<string>;
+}
+
+/** A proposal string, tokenized once (lazily) for every stance in one call. */
+export class PreparedProposal {
+  readonly raw: string;
+  readonly lower: string;
+  private _tokens?: ReadonlySet<string>;
+  private _segments?: readonly ProposalSegment[];
+  constructor(raw: string) {
+    this.raw = raw;
+    this.lower = raw.trim().toLowerCase();
+  }
+  /** Every meaningful token of the whole string. */
+  get tokens(): ReadonlySet<string> {
+    return (this._tokens ??= new Set(meaningfulTokens(this.raw)));
+  }
+  /** The string's lines and sentences, each tokenized. */
+  get segments(): readonly ProposalSegment[] {
+    return (this._segments ??= splitSegments(this.raw).map((text) => ({ text, tokens: new Set(meaningfulTokens(text)) })));
+  }
+}
+
+/** Split text into lines and sentences (see the LOCALITY note above). */
+export function splitSegments(text: string): string[] {
+  return text.split(/\r?\n|[.;!?](?=\s|$)/).filter((s) => s.trim());
+}
+
+/** Distinct stance tokens, memoized per call (stances repeat across proposals). */
+class TokenCache {
+  private readonly map = new Map<string, readonly string[]>();
+  distinct(s: string): readonly string[] {
+    let v = this.map.get(s);
+    if (!v) {
+      v = [...new Set(meaningfulTokens(s))];
+      this.map.set(s, v);
+    }
+    return v;
+  }
+}
+
+/**
+ * The first segment of `proposal` that holds EVERY token of `concept`, or null.
+ * The locality-scoped form of conceptMatchesProposal, used by the session and
+ * team concept lanes.
+ */
+function conceptSegmentMatch(conceptTokens: readonly string[], proposal: PreparedProposal): ProposalSegment | null {
+  if (conceptTokens.length === 0) return null;
+  // Cheap whole-string prefilter: a segment can't hold a token the string lacks.
+  const all = proposal.tokens;
+  if (!conceptTokens.every((t) => all.has(t))) return null;
+  return proposal.segments.find((seg) => conceptTokens.every((t) => seg.tokens.has(t))) ?? null;
+}
+
+/**
+ * True when every token of `concept` co-occurs inside one line or sentence of
+ * `proposal`. Exported for tests and callers that hold a single string.
+ */
+export function conceptMatchesProposalLocally(concept: string, proposal: string): boolean {
+  return conceptSegmentMatch([...new Set(meaningfulTokens(concept))], new PreparedProposal(proposal)) !== null;
 }
 
 /**
@@ -207,10 +346,10 @@ export function meaningfulTokens(s: string): string[] {
  * (B) — now compares STEMMED token sets (was substring `.includes`), so a
  * near-miss survives morphology the same way a full match does.
  */
-function tokenCoverage(concept: string, proposal: string): number {
+function tokenCoverage(concept: string, proposal: string | PreparedProposal): number {
   const tokens = meaningfulTokens(concept);
   if (tokens.length === 0) return 0;
-  const pset = new Set(meaningfulTokens(proposal));
+  const pset = typeof proposal === "string" ? new Set(meaningfulTokens(proposal)) : proposal.tokens;
   const hits = tokens.filter((t) => pset.has(t)).length;
   return hits / tokens.length;
 }
@@ -414,6 +553,9 @@ export function findTeamPreferenceViolation(
   proposalPaths: string[] = [],
   globOpts: GlobOptions = {},
 ): { proposal: string; pref: TeamPreference; via: "avoid" | "require" } | null {
+  // #866 — tokenize each proposal once for every pref (lazily).
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache = new TokenCache();
   for (const pref of prefs) {
     if (pref.kind === "prefer") continue; // 'prefer' is taste, never blocks
 
@@ -430,11 +572,13 @@ export function findTeamPreferenceViolation(
       // Floored to ≥2 meaningful tokens (containmentBlockAllowed): a single-token
       // team-avoid ("orm"/"any") can't hard-block ordinary prose; it still blocks
       // via exact concept↔concept key (runPreflight Lane-2 fallback).
-      if (!containmentBlockAllowed(pref.concept)) continue;
-      for (const proposal of proposalStrings) {
-        if (!proposal.trim()) continue;
-        if (conceptMatchesProposal(pref.concept, proposal)) {
-          return { proposal, pref, via: "avoid" };
+      const tokens = cache.distinct(pref.concept);
+      if (tokens.length < 2) continue;
+      // #866 — locality: the words must co-occur in one line or sentence.
+      for (const p of prepared) {
+        if (!p.lower) continue;
+        if (conceptSegmentMatch(tokens, p)) {
+          return { proposal: p.raw, pref, via: "avoid" };
         }
       }
     }
@@ -445,11 +589,14 @@ export function findTeamPreferenceViolation(
       const required = pref.concept.slice(0, forIdx).trim();
       const domain = pref.concept.slice(forIdx + 5).trim();
       if (!required || !domain) continue;
-      for (const proposal of proposalStrings) {
-        if (!proposal.trim()) continue;
-        const mentionsDomain = conceptMatchesProposal(domain, proposal);
+      const domainTokens = cache.distinct(domain);
+      const requiredTokens = cache.distinct(required);
+      for (const p of prepared) {
+        if (!p.lower) continue;
+        const proposal = p.raw;
+        const mentionsDomain = domainTokens.length > 0 && domainTokens.every((t) => p.tokens.has(t));
         if (!mentionsDomain) continue;
-        const hasRequired = conceptMatchesProposal(required, proposal);
+        const hasRequired = requiredTokens.length > 0 && requiredTokens.every((t) => p.tokens.has(t));
         if (!hasRequired) {
           return { proposal, pref, via: "require" };
         }
@@ -509,8 +656,11 @@ export function findRejectedApproachMatch(
   proposalStrings: string[],
   rejected: RejectedApproach[],
   opts: { rawEditText?: boolean; rawEditTextFrom?: number } = {},
-): { proposal: string; rejected: RejectedApproach; via: "surface" | "concept" } | null {
+): RejectedApproachMatch | null {
   const clean = (s: string) => s.trim().toLowerCase();
+  // #866 — every proposal string is tokenized at most once for all stances.
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache = new TokenCache();
   for (const rej of rejected) {
     const rejNormalized = clean(rej.description);
     if (!rejNormalized) continue;
@@ -536,9 +686,11 @@ export function findRejectedApproachMatch(
     const specificNoun = rejNormalized.includes(":")
       ? rejNormalized.split(":").slice(1).join(":").trim()
       : rejNormalized;
-    for (let idx = 0; idx < proposalStrings.length; idx++) {
-      const proposal = proposalStrings[idx]!;
-      const p = clean(proposal);
+    const conceptTokens = rej.concept ? cache.distinct(rej.concept) : [];
+    for (let idx = 0; idx < prepared.length; idx++) {
+      const pp = prepared[idx]!;
+      const proposal = pp.raw;
+      const p = pp.lower;
       if (!p) continue;
       // #680 — `rawEditTextFrom`: strings from this index on are raw text (a
       // page's body blocks); the ones before it (title, summary) are named
@@ -574,9 +726,16 @@ export function findRejectedApproachMatch(
       // use. So raw text must also cover enough of the stance to stand for it.
       // "redis" still asks under "redis cache"; a lone word from a long stance
       // doesn't. The concept lane below remains the catch for a paraphrase.
+      //
+      // #866 — only a proposal no longer than the noun can sit inside it. The
+      // length check also keeps a whole-file Write from being compiled into a
+      // regex: a large enough file threw "Regular expression too large", which
+      // the per-entry guard then read as every stance being malformed, so the
+      // edit went through with no stance checked at all.
       if (
+        p.length <= specificNoun.length &&
         containsAsPhrase(specificNoun, p) &&
-        (!rawEditText || tokenCoverage(specificNoun, p) >= REVERSE_EDIT_MIN_COVERAGE)
+        (!rawEditText || tokenCoverage(specificNoun, pp) >= REVERSE_EDIT_MIN_COVERAGE)
       ) {
         return { proposal, rejected: rej, via: "surface" };
       }
@@ -592,12 +751,25 @@ export function findRejectedApproachMatch(
       // Floored to ≥2 meaningful tokens so a single-token rejected concept
       // ("get"/"orm") can't hard-block ordinary prose (containmentBlockAllowed);
       // single-token concepts still block via exact concept↔concept key.
-      if (rej.concept && containmentBlockAllowed(rej.concept) && conceptMatchesProposal(rej.concept, proposal)) {
-        return { proposal, rejected: rej, via: "concept" };
+      // #866 — and the tokens must co-occur in ONE line or sentence of the
+      // proposal (see the LOCALITY note above), not anywhere in a whole file.
+      if (conceptTokens.length >= 2) {
+        const seg = conceptSegmentMatch(conceptTokens, pp);
+        if (seg) return { proposal, rejected: rej, via: "concept", segment: seg.text };
       }
     }
   }
   return null;
+}
+
+/** What findRejectedApproachMatch found. */
+export interface RejectedApproachMatch {
+  proposal: string;
+  rejected: RejectedApproach;
+  via: "surface" | "concept";
+  /** #866 — for a concept-lane match, the line or sentence that held every
+   *  stance token. */
+  segment?: string;
 }
 
 // ---------------------------------------------------------------------
@@ -713,6 +885,8 @@ export function runPreflight(input: PreflightInput): PreflightResult {
   // and precise, so a partial token overlap here is a strong "adjacent stance"
   // signal. Union it into the texts the coverage pass scans.
   const coverageTexts = proposalConcepts.length ? [...proposalStrings, ...proposalConcepts] : proposalStrings;
+  // #866 — tokenized once for every stance below (was once per stance).
+  const coveragePrepared = coverageTexts.map((t) => new PreparedProposal(t));
 
   // Y1' — build the trace's "considered" list FIRST. Includes every
   // session-rejected approach + every team pref whose scope (if any) the
@@ -753,7 +927,7 @@ export function runPreflight(input: PreflightInput): PreflightResult {
     if (rej.origin === "page_rule_out") continue;
     const conceptText = rej.concept ?? rej.description;
     const cov = Math.max(
-      ...coverageTexts.map((p) => tokenCoverage(conceptText, p)),
+      ...coveragePrepared.map((p) => tokenCoverage(conceptText, p)),
       0,
     );
     if (cov >= NEAR_MISS_THRESHOLD && cov < 1) {
@@ -771,7 +945,7 @@ export function runPreflight(input: PreflightInput): PreflightResult {
       if (!scopeHit(pref, proposalPaths, globOpts)) continue;
     }
     const cov = Math.max(
-      ...coverageTexts.map((p) => tokenCoverage(pref.concept, p)),
+      ...coveragePrepared.map((p) => tokenCoverage(pref.concept, p)),
       0,
     );
     if (cov >= NEAR_MISS_THRESHOLD && cov < 1) {

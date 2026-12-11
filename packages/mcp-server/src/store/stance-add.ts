@@ -182,12 +182,12 @@ export function describeStanceCoverage(concept: string): string[] {
   ];
   if (specific) lines.push(`Catches: the part after the colon, "${specific}", on its own (the part before it is treated as a category).`);
   if (containmentBlockAllowed(concept)) {
-    lines.push(`Catches: text containing all of these words in any order, with simple word forms (state/states): ${tokens.join(", ")}.`);
+    lines.push(`Catches: one line or sentence containing all of these words in any order, with simple word forms (state/states, query/queries, skip/skipping, handle/handling) and a few standard abbreviations (db/database, config/configuration, gql/graphql, lint/linter): ${tokens.join(", ")}. The words spread across different lines or sentences don't count.`);
   } else {
     lines.push("Single-word stance: only the word itself, or a proposal naming exactly this concept, is caught.");
   }
   lines.push("Also caught: a short proposal field (a title or option name) made only of words from this phrase, in order.");
-  lines.push("Won't catch: rewordings that use different words (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
+  lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
   return lines;
 }
 

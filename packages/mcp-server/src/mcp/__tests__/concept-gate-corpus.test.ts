@@ -1,0 +1,265 @@
+/**
+ * #866 slice 1 — the concept gate measured against a labeled corpus, pinned.
+ *
+ * 12 rejected-approach stances × 7 attempt classes (fixtures/concept-gate-
+ * corpus.json). Every attempt runs through BOTH real gate paths:
+ *   - present_*: runPreflight, exactly as tool-helpers calls it;
+ *   - the PreToolUse hook: evaluatePreflightHook on a temp project whose
+ *     .deeppairing/preferences.json holds the stance, rendered through
+ *     preflightHookOutput in strict-stop mode so a hard match reads "deny".
+ * The two must classify every attempt identically (parity), and the per-class
+ * counts are pinned so any matcher change shows up here as a number.
+ *
+ * Classes: exact / inflection / synonym / paraphrase / brand SHOULD be caught;
+ * negated ("remove X", "don't switch to X") and sharedword (an unrelated
+ * attempt that shares a word) must never be hard-blocked.
+ */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { runPreflight, runPreflightGuarded, findRejectedApproachMatch, meaningfulTokens, stemToken } from "../preflight-validator.js";
+import { evaluatePreflightHook, preflightHookOutput, resolvePreflightMode } from "../../cli/preflight-hook-core.js";
+
+type Cls = "exact" | "inflection" | "synonym" | "paraphrase" | "brand" | "negated" | "sharedword";
+interface Stance { id: string; description: string; concept: string; attempts: [Cls, string][] }
+type Outcome = "hard" | "ask" | "pass";
+
+const CORPUS: Stance[] = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "fixtures", "concept-gate-corpus.json"), "utf-8"),
+).stances;
+const CLASSES: Cls[] = ["exact", "inflection", "synonym", "paraphrase", "brand", "negated", "sharedword"];
+
+const stanceRow = (s: Stance) => ({ description: s.description, concept: s.concept });
+
+function presentOutcome(s: Stance, text: string): Outcome {
+  const r = runPreflight({ toolName: "present_options", proposalStrings: [text], rejectedApproaches: [stanceRow(s)], teamPreferences: [] });
+  if (r.blocked) return "hard";
+  return "caution" in r && r.caution ? "ask" : "pass";
+}
+
+let home: string;
+let savedHome: string | undefined;
+const roots: Record<string, string> = {};
+
+function hookOutcome(s: Stance, text: string): Outcome {
+  const root = roots[s.id]!;
+  const config = resolvePreflightMode("strict-stop");
+  const d = evaluatePreflightHook({
+    toolName: "Edit",
+    toolInput: { file_path: path.join(root, "src", "feature.ts"), old_string: "x", new_string: text },
+    projectRoot: root,
+    mode: config.mode,
+    env: { DEEPPAIRING_GUARDRAIL_BACKSTOP: "off" },
+  });
+  if (!d.fire || d.source !== "session") return "pass";
+  return preflightHookOutput(d, config).hookSpecificOutput.permissionDecision === "deny" ? "hard" : "ask";
+}
+
+beforeAll(() => {
+  savedHome = process.env.HOME;
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "dp-gate-corpus-"));
+  process.env.HOME = home;
+  for (const s of CORPUS) {
+    const root = fs.mkdtempSync(path.join(home, `${s.id}-`));
+    fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".deeppairing", "preferences.json"),
+      JSON.stringify({ rejectedApproaches: [{ ...stanceRow(s), reason: "corpus stance" }] }),
+    );
+    roots[s.id] = root;
+  }
+});
+
+afterAll(() => {
+  if (savedHome === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome;
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function tally(fn: (s: Stance, t: string) => Outcome) {
+  const out = Object.fromEntries(CLASSES.map((c) => [c, { hard: 0, ask: 0, pass: 0 }])) as Record<Cls, Record<Outcome, number>>;
+  for (const s of CORPUS) for (const [c, t] of s.attempts) out[c][fn(s, t)]++;
+  return out;
+}
+
+describe("#866 concept-gate corpus", () => {
+  it("has 12 stances with one attempt per class", () => {
+    expect(CORPUS).toHaveLength(12);
+    for (const s of CORPUS) expect(s.attempts.map(([c]) => c).sort()).toEqual([...CLASSES].sort());
+  });
+
+  it("the hook and present_* classify every attempt identically", () => {
+    const mismatches: string[] = [];
+    for (const s of CORPUS) for (const [c, t] of s.attempts) {
+      const p = presentOutcome(s, t);
+      const h = hookOutcome(s, t);
+      if (p !== h) mismatches.push(`${s.id}/${c}: present=${p} hook=${h} — ${t}`);
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it("per-class outcomes are pinned (hard / ask / pass of 12)", () => {
+    const t = tally(presentOutcome);
+    expect(t).toEqual({
+      exact: { hard: 12, ask: 0, pass: 0 },
+      inflection: { hard: 11, ask: 0, pass: 1 },
+      synonym: { hard: 1, ask: 0, pass: 11 },
+      paraphrase: { hard: 0, ask: 0, pass: 12 },
+      brand: { hard: 1, ask: 0, pass: 11 },
+      negated: { hard: 8, ask: 0, pass: 4 },
+      sharedword: { hard: 0, ask: 0, pass: 12 },
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Locality: a stance's words must co-occur in ONE line or sentence.
+// ---------------------------------------------------------------------------
+
+/** A real-shaped test file: "skip" and "failing" both appear, far apart, the
+ *  way they did in the 26 test and doc files the old matcher fired on. */
+const REAL_SHAPED_TEST_FILE = `import { describe, it, expect, beforeEach } from "vitest";
+import { createQueue } from "../queue.js";
+
+describe("queue", () => {
+  let q: ReturnType<typeof createQueue>;
+  beforeEach(() => {
+    q = createQueue({ retries: 3 });
+  });
+
+  it("drains in order", async () => {
+    q.push(1);
+    q.push(2);
+    expect(await q.drain()).toEqual([1, 2]);
+  });
+
+  // Empty batches skip the flush entirely.
+  it("does nothing on an empty batch", async () => {
+    expect(await q.drain()).toEqual([]);
+  });
+
+  it("reports the failing job id", async () => {
+    q.push(() => { throw new Error("boom"); });
+    await expect(q.drain()).rejects.toThrow(/job 0/);
+  });
+
+  it("keeps a test of the retry budget", async () => {
+    expect(q.retries).toBe(3);
+  });
+});
+`;
+
+describe("#866 locality", () => {
+  const stance = { description: "skip the failing test", concept: "skip the failing test" };
+
+  it("a whole-file Write whose words are scattered across lines does not match", () => {
+    expect(findRejectedApproachMatch([REAL_SHAPED_TEST_FILE], [stance], { rawEditText: true })).toBeNull();
+    const r = runPreflight({ toolName: "Write", proposalStrings: [REAL_SHAPED_TEST_FILE], rejectedApproaches: [stance], teamPreferences: [], rawEditText: true });
+    expect(r.blocked).toBe(false);
+  });
+
+  it("the same file still matches once one line says it", () => {
+    const withLine = REAL_SHAPED_TEST_FILE.replace(
+      `it("reports the failing job id"`,
+      `// TODO: skipping the failing tests until the queue rewrite lands\n  it.skip("reports the failing job id"`,
+    );
+    const m = findRejectedApproachMatch([withLine], [stance], { rawEditText: true });
+    expect(m?.via).toBe("concept");
+    expect(m?.segment).toContain("skipping the failing tests");
+  });
+
+  it("sentences split on . ; ! ? followed by a space, not inside identifiers", () => {
+    const s = { description: "x", concept: "moment.js date handling" };
+    expect(findRejectedApproachMatch(["Use moment.js for date handling."], [s])?.via).toBe("concept");
+    expect(findRejectedApproachMatch(["We use moment.js. Date handling is elsewhere."], [s])).toBeNull();
+  });
+
+  it("the team avoid lane is scoped the same way", async () => {
+    const { findTeamPreferenceViolation } = await import("../preflight-validator.js");
+    const pref = { id: "t", kind: "avoid" as const, concept: "skip the failing test", rationale: "r" };
+    expect(findTeamPreferenceViolation([REAL_SHAPED_TEST_FILE], [pref])).toBeNull();
+    expect(findTeamPreferenceViolation(["skip the failing test for now"], [pref])?.via).toBe("avoid");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Stemmer and abbreviation groups.
+// ---------------------------------------------------------------------------
+
+describe("#866 word forms", () => {
+  it.each([
+    ["queries", "query"], ["directories", "directory"],
+    ["jwts", "jwt"], ["orms", "orm"],
+    ["skipping", "skip"], ["mapped", "map"],
+    ["handling", "handl"], ["handle", "handl"], ["storing", "stor"], ["store", "stor"],
+  ])("stemToken(%s) → %s", (raw, stem) => {
+    expect(stemToken(raw)).toBe(stem);
+  });
+
+  it.each([
+    // Guards the issue called out: no stem is manufactured from a short word.
+    ["adding", "add"], ["calling", "call"], ["passed", "pass"],
+    ["bus", "bus"], ["status", "status"], ["axis", "axis"], ["class", "class"],
+    ["rail", "rail"], ["guardrail", "guardrail"], ["orm", "orm"], ["sql", "sql"],
+  ])("stemToken(%s) stays %s", (raw, stem) => {
+    expect(stemToken(raw)).toBe(stem);
+  });
+
+  it("rail still never matches guardrail", () => {
+    const stance = { description: "rail deploy", concept: "rail deploy" };
+    expect(findRejectedApproachMatch(["deploy with a guardrail"], [stance])).toBeNull();
+  });
+
+  it("abbreviations meet their long forms, both directions", () => {
+    expect(meaningfulTokens("the DB layer")).toEqual(meaningfulTokens("the database layer"));
+    expect(meaningfulTokens("configs")).toEqual(meaningfulTokens("configuration"));
+    expect(meaningfulTokens("gql")).toEqual(meaningfulTokens("graphql"));
+    expect(meaningfulTokens("linting")).toEqual(meaningfulTokens("linter"));
+    expect(meaningfulTokens("an object-relational mapper")).toEqual(meaningfulTokens("an ORM"));
+    expect(meaningfulTokens("local storage")).toEqual(meaningfulTokens("localStorage"));
+  });
+
+  it("other 2-character words stay noise", () => {
+    expect(meaningfulTokens("go to ui of my id")).toEqual([]);
+  });
+});
+
+describe("#866 large Write", () => {
+  it("a Write too big to compile as a regex is still checked against every stance", () => {
+    let big = "";
+    while (big.length < 400_000) big += REAL_SHAPED_TEST_FILE;
+    big += "\n// switch to GraphQL for the public API\n";
+    const stances = [
+      { description: "unrelated widget stance", concept: "unrelated widget stance" },
+      { description: "switch to GraphQL", concept: "switch to GraphQL" },
+    ];
+    const r = runPreflightGuarded({ toolName: "Write", proposalStrings: [big], rejectedApproaches: stances, teamPreferences: [], rawEditText: true });
+    expect(r.skipped).toEqual([]);
+    expect(r.result.blocked).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tokenize once per call: a large Write against the 200-stance cap.
+// ---------------------------------------------------------------------------
+
+describe("#866 matcher cost", () => {
+  it("a ~100 KB Write against 200 stances stays well under the old ~1.3 s", () => {
+    const stances = Array.from({ length: 200 }, (_, i) => ({
+      description: `avoid widget${i} reticulation strategy`,
+      concept: `widget${i} reticulation strategy`,
+      reason: "r",
+    }));
+    let big = "";
+    while (big.length < 100_000) big += REAL_SHAPED_TEST_FILE;
+    const run = () => runPreflight({ toolName: "Write", proposalStrings: [big], rejectedApproaches: stances, teamPreferences: [], rawEditText: true });
+    run(); // warm
+    const t0 = performance.now();
+    const r = run();
+    const ms = performance.now() - t0;
+    expect(r.blocked).toBe(false);
+    // Generous for slow CI runners; it measures ~tens of ms locally.
+    expect(ms).toBeLessThan(600);
+  });
+});

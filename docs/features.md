@@ -168,13 +168,22 @@ So you never have to make the same call twice:
     add` in your own terminal publishes like any other when publishing is on
     (the CLI guesses "your own terminal" from a TTY outside Claude Code, a
     best-effort heuristic, not proof).
-  - **What counts as a match.** Every word of the concept (after light
-    stemming, so *state*/*states* match) must appear in the proposal, or the
-    rejected phrase itself must. A small, hand-audited **synonym list** widens
-    that: *delete*↔*remove*, *directory*↔*folder*, *cache*↔*memoize*,
+  - **What counts as a match.** Every word of the concept must appear in
+    one line or sentence of the proposal, or the rejected phrase itself must.
+    Words spread across different lines or sentences don't count, so a
+    whole-file `Write` that says "skip" near the top and "failing" further
+    down doesn't trip *"skip the failing test"*. Light stemming lets simple
+    word forms meet (*state*/*states*, *query*/*queries*, *skip*/*skipping*,
+    *handle*/*handling*, *jwt*/*jwts*). A small, hand-audited **synonym list**
+    widens that: *delete*↔*remove*, *directory*↔*folder*, *cache*↔*memoize*,
     *env*↔*environment*, *authentication*↔*login*↔*signin*, and
-    *authorization*↔*authz*. Authentication and authorization are kept
-    apart on purpose. That's the whole list. It is not semantic understanding.
+    *authorization*↔*authz*, plus a few standard abbreviations:
+    *db*↔*database*, *config*↔*configuration*, *gql*↔*graphql*,
+    *lint*↔*linter*, *repo*↔*repository*, *k8s*↔*kubernetes*,
+    *pkg*↔*package*, *ORM*↔*object-relational mapper*, and
+    *localStorage*↔*local storage*. Authentication and authorization are kept
+    apart on purpose. That's the whole list. It is not semantic understanding:
+    a true paraphrase that shares no words with the concept still gets through.
     Reject *"global mutable state for config"*, and *"keep config in global
     mutable states"* is caught, while *"a module-level mutable settings
     object"* is not. A partial overlap, such as *"global state for config"*,
