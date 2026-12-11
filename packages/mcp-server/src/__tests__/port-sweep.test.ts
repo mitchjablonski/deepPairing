@@ -12,9 +12,15 @@ import os from "node:os";
 import path from "node:path";
 import { isDaemonRunning, probeDaemonIdentity } from "../daemon/lifecycle.js";
 
-function fakeDaemon(port: number, projectRoot: string, pid = 99999, startedAt = "2026-04-19T00:00:00.000Z") {
+function fakeDaemon(
+  port: number,
+  projectRoot: string,
+  pid = 99999,
+  startedAt = "2026-04-19T00:00:00.000Z",
+  extra: Record<string, unknown> = {},
+) {
   const app = new Hono();
-  app.get("/api/daemon-info", (c) => c.json({ pid, projectRoot, startedAt }));
+  app.get("/api/daemon-info", (c) => c.json({ pid, projectRoot, startedAt, ...extra }));
   app.get("/api/state", (c) => c.json({ ok: true }));
   return serve({ fetch: app.fetch, port });
 }
@@ -101,6 +107,58 @@ describe("port sweep adoption", () => {
     await new Promise((r) => setTimeout(r, 50));
 
     const identity = await probeDaemonIdentity(TEST_RANGE_START);
+    expect(identity).toEqual({ pid: 4242, projectRoot: "/some/project", startedAt: "2026-01-01T00:00:00.000Z" });
+  });
+
+  // #849 — the probe used to drop the peer's counts, so /api/projects always
+  // showed a live peer's "waiting" badge as 0.
+  it("probeDaemonIdentity carries a peer's pendingCount and unansweredQuestionCount", async () => {
+    servers.push(fakeDaemon(TEST_RANGE_START, "/some/project", 4242, "2026-01-01T00:00:00.000Z", {
+      version: "0.1.99",
+      pendingCount: 3,
+      unansweredQuestionCount: 0,
+    }));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const identity = await probeDaemonIdentity(TEST_RANGE_START);
+    expect(identity).toEqual({
+      pid: 4242,
+      projectRoot: "/some/project",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      version: "0.1.99",
+      pendingCount: 3,
+      unansweredQuestionCount: 0,
+    });
+  });
+
+  it("probeDaemonIdentity leaves the counts undefined for an older peer that omits them", async () => {
+    servers.push(fakeDaemon(TEST_RANGE_START, "/some/project", 4242));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const identity = await probeDaemonIdentity(TEST_RANGE_START);
+    expect(identity).not.toBeNull();
+    expect(identity!.pendingCount).toBeUndefined();
+    expect(identity!.unansweredQuestionCount).toBeUndefined();
+    expect("pendingCount" in identity!).toBe(false);
+  });
+
+  it.each([
+    ["negative", -1],
+    ["fractional", 1.5],
+    ["numeric string", "3"],
+    ["huge", 1e12],
+    ["unsafe huge", Number.MAX_SAFE_INTEGER + 2],
+    ["null", null],
+    ["object", { n: 1 }],
+  ])("probeDaemonIdentity rejects a %s count from an untrusted peer", async (_label, bad) => {
+    servers.push(fakeDaemon(TEST_RANGE_START, "/some/project", 4242, "2026-01-01T00:00:00.000Z", {
+      pendingCount: bad,
+      unansweredQuestionCount: bad,
+    }));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const identity = await probeDaemonIdentity(TEST_RANGE_START);
+    // The peer is still identified; only the malformed counts are dropped.
     expect(identity).toEqual({ pid: 4242, projectRoot: "/some/project", startedAt: "2026-01-01T00:00:00.000Z" });
   });
 });

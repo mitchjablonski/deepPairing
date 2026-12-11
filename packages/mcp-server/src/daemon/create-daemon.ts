@@ -73,11 +73,12 @@ import { summarizeProject } from "../store/context-bank.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 // Static on purpose — see the note in client.ts (a dynamic import of
 // lifecycle.ts broke the plugin bundle's module initialisation order).
-import { probeDaemonIdentity } from "./lifecycle.js";
+import { probeDaemonIdentity, type DaemonIdentity } from "./lifecycle.js";
 import { PageWatcher, type PageWatchDeps } from "./page-watch.js";
 import { StandaloneCloseout } from "./standalone-closeout.js";
 import { reviewEndedOnConnect } from "./socket-review-state.js";
 import { isStandaloneSessionForProject } from "../standalone-session-id.js";
+import { isDraftAwaitingReview } from "../mcp/tools/types.js";
 
 /**
  * Cross-platform "open URL in default browser" without pulling in an npm
@@ -730,7 +731,8 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // #570 — informational debriefs, like explainers, do not await a verdict.
   // A parity test pins this set to the server/web pending classifiers.
   // #680 — a draft `page` awaits a verdict too.
-  const PENDING_REVIEWABLE = new Set(["research", "spec", "plan", "decision", "code_change", "changeset", "page"]);
+  // #849 — the set + predicate now live in ONE place (mcp/tools/types.ts
+  // isDraftAwaitingReview), shared with the context bank's "needs you" count.
   // #711 — a review whose End marker is durable owes nothing, even while its
   // warm store stays installed. state() throws on a damaged marker, which the
   // callers' per-store catch turns into a skip (fail closed, like the catalog).
@@ -749,7 +751,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
         // ran getEngagementMetrics — all unused here, and this runs per
         // /api/daemon-info poll across every session.
         for (const a of store.getArtifacts()) {
-          if (a.status === "draft" && PENDING_REVIEWABLE.has(a.type)) n++;
+          if (isDraftAwaitingReview(a)) n++;
         }
       } catch { /* skip a store that can't render state */ }
     }
@@ -830,7 +832,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   });
 
   async function sweepProjects(): Promise<unknown> {
-    const probes: Array<Promise<{ port: number; identity: any | null }>> = [];
+    const probes: Array<Promise<{ port: number; identity: DaemonIdentity | null }>> = [];
     for (let port = BASE_PORT; port < BASE_PORT + PORT_SPAN; port++) {
       probes.push(probeDaemonIdentity(port, 300).then((identity) => ({ port, identity })));
     }
@@ -838,7 +840,8 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     const projects = results
       .filter((r) => r.identity !== null)
       .map((r) => {
-        const root = r.identity!.projectRoot as string;
+        const identity = r.identity!;
+        const root = identity.projectRoot;
         const segs = root.split(/[\\/]/).filter(Boolean);
         // Context-bank enrichment — the two numbers the switcher wants but the
         // identity probe can't give: when this project last saw activity, and
@@ -857,7 +860,9 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           isSelf: r.port === boundPort,
           // MP1 — per-project "agent waiting" count (from each peer's
           // /api/daemon-info). Drives the switcher badge + global indicator.
-          pendingCount: typeof r.identity.pendingCount === "number" ? r.identity.pendingCount : 0,
+          // #849 — probeDaemonIdentity validates + carries it; an older peer
+          // that omits it reads as 0.
+          pendingCount: identity.pendingCount ?? 0,
           lastActivity: bank.lastActivity,
           openDecisionCount: bank.openDecisionCount,
         };

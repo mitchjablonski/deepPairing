@@ -340,6 +340,13 @@ describe("displayCounts — the badge and the lanes must agree", () => {
 });
 
 describe("normalizeBank — hostile payloads at SESSION level", () => {
+  it.each([
+    [undefined, 0], [null, 0], ["2", 0], [-1, 0], [1.5, 0], [Infinity, 0], [2, 2],
+  ])("normalizes a missing-decision receipt count of %s to %i", (value, expected) => {
+    const bank = normalizeBank({ projects: [{ sessions: [{ missingDecisionReceiptCount: value }] }] });
+    expect(bank?.projects[0]?.sessions[0]?.missingDecisionReceiptCount).toBe(expected);
+  });
+
   it("survives sessions:[null] instead of taking the whole app down", () => {
     // Proven: an un-filtered null session threw inside maxStakesRank, and
     // because the bank mounts from App the root ErrorBoundary replaced the
