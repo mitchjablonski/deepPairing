@@ -7,11 +7,16 @@ placeholders, not observations or claims that the pilot has started.
 
 ## Approval record
 
-- Protocol commit and approved product release/commit:
+- Protocol commit and approved product release/commit (frozen: tag v0.1.84
+  at 238628ee1ba237b5f745431253d1f7b7cacb93d5; npm `deeppairing`,
+  `@deeppairing/mcp-server`, `@deeppairing/shared` at 0.1.84):
+- Accepted plugin source commit(s) for the marketplace path:
+- How the standalone version is held during windows; npm releases checked:
 - Approved by/date; reference to #434 decision (no private details):
-- Facilitator/custodian and access list (private):
+- Facilitator and custodian: the maintainer (Mitch); access list (private):
 - Enrollment window; participant windows; analysis/publication dates:
-- Approved recruitment channel/message and target count:
+- Recruitment channel (decided: direct asks, no public post); approved
+  message and exact count (private):
 - Restricted storage and withdrawal contact (private):
 - Exact deletion deadline and custodian confirmation procedure:
 - Approved consent text; optional observation scope:
@@ -21,7 +26,7 @@ placeholders, not observations or claims that the pilot has started.
 ## Consent checklist (private, separate from observations)
 
 - Purpose, duration, requested fields, and voluntary participation explained:
-- Existing model-provider data flow explained:
+- Existing model-provider data flow for the participant's agent explained:
 - Local files explained: project `.deeppairing/sessions/*` and
   `.deeppairing/daemon.log`, generated HTML in `.deeppairing/exports/`;
   global `~/.deeppairing/philosophy/v1.json` and
@@ -34,18 +39,34 @@ placeholders, not observations or claims that the pilot has started.
   metadata inspected before sharing; study exports still require an approved
   amendment and specific consent; `/deeppairing:post-pr` uses participant's
   GitHub identity:
-- Employer-code restriction and not using share/post-pr on employer code unless
-  normally permitted explained:
+- Employer-code restriction and not using share/post-pr (or the CLI's
+  `export`/`post-pr-review`) on employer code unless normally permitted
+  explained:
+- Plugin path: `.deeppairing/hooks/checkpoint.mjs`, its row in
+  `.claude/settings.local.json`, the `.gitignore` line and
+  `.deeppairing/hooks-state.json` explained:
+- Standalone path only: the instruction file and block `setup-agent` writes,
+  its `.deeppairing-backup-*` copy, the daemon's `.deeppairing/` files, the
+  `.gitignore` line, `~/.deeppairing/projects.json`, any token file, and the
+  Claude Code hooks it installs when `.claude/` exists explained:
+- Capability differences for the participant's agent explained as expected,
+  not as failures:
 - Withdrawal/end cleanup confirms each affected store has no active writers
   before backup/restore/edit/delete, including a pre-existing shared daemon;
   only pilot-owned processes may be stopped; if a shared writer cannot be
   safely and voluntarily stopped, defer that store's cleanup and record the
   exception; inventory/remove only pilot-created records and HTML exports,
   preserving unrelated/pre-existing exports and the exports directory;
-  preserve pre-existing global
+  remove a directory only if the pilot created it and it is then empty;
+  restore replaced rows/scripts surgically from the local snapshot, never a
+  whole file over newer edits; preserve pre-existing global
   files; keep a pre-existing plugin install at participant's choice or restore
   its pre-pilot state/preferences:
 - No raw code/transcripts/recordings requested; storage/access explained:
+- Second human scorer sees only the sanitized event text needed for coding;
+  no agent receives participant records; consent to that minimum access:
+- Local pre-pilot snapshot of files the pilot may change, kept on the
+  participant's machine and never collected, explained:
 - Withdrawal method, aggregation cutoff and exact deletion date supplied:
 - Permission to retain/disclose anonymous cohort counts after withdrawal:
 - Aggregate-only publication plan and separate observation opt-in explained:
@@ -54,7 +75,34 @@ placeholders, not observations or claims that the pilot has started.
 
 ## Participant/task observation (private)
 
-- Random participant code; window start/end; product version:
+- Random participant code; window start/end; product version and source
+  commit:
+- Agent; agent version; install path (Claude Code plugin / standalone `npx`):
+- Standalone `--agent` value and instruction file written:
+- Plugin footprint inventory before the pilot (existed / absent / n/a):
+  `.deeppairing/`; `.deeppairing/preferences.json`;
+  `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
+  `.claude/`; checkpoint row in `.claude/settings.local.json`:
+- Plugin footprint after the pilot (added / removed / left at participant's
+  choice / could not isolate):
+- Standalone footprint inventory before the pilot (existed / absent / n/a):
+  instruction file; deepPairing block; `.deeppairing/`;
+  `.deeppairing/preferences.json`; `.deeppairing/hooks/`;
+  `.gitignore` line; `.claude/` and `.claude/settings.local.json`;
+  `~/.deeppairing/projects.json` entry; participant kept local backups:
+- Standalone footprint after the pilot (added / removed / left at
+  participant's choice / could not isolate):
+- Newer npm release during this window: yes / no / unknown:
+- Launcher: deepPairing block command text or installed plugin version:
+- Running daemon at first activation (`/api/daemon-info`): version;
+  `projectRoot` matched yes / no; unverifiable:
+- Running daemon during use or at end interview (`/api/daemon-info`):
+  version; `projectRoot` matched yes / no; unverifiable:
+- Version mismatch or unverifiable; agreed hold or documented deviation:
+- Pilot-added `preferences.json` rows removed; changed rows restored from
+  the snapshot; later participant edits kept:
+- Local pre-pilot snapshot taken by participant (not collected): yes / no:
+- Capability differences observed for this agent (expected, not deviations):
 - Suitable task category; real / synthetic / personal:
 - Baseline workflow and recent comparable task (self-report, not control):
 - Activation attempted / completed / abandoned / missing:
@@ -62,7 +110,10 @@ placeholders, not observations or claims that the pilot has started.
 - Assistance: none / type and count; support blocker and resolution:
 - Feedback delivery: answered / acknowledged / pending / unknown:
 - Concrete decision-value event (sanitized); observed / reported / inferred:
-- Before-state and specific after-state; scorer A / B independent rubric codes:
+- Before-state and specific after-state; scorer A (maintainer) / B (second
+  human) independent rubric codes:
+- Second human scorer available and consented: yes / no (no makes the coding
+  inconclusive):
 - Scorer agreement / disagreement and conservative resolution:
 - Review/reading minutes and measurement method; interruption count/method:
 - Participant estimate of avoided rework, explicitly counterfactual:
@@ -78,6 +129,7 @@ placeholders, not observations or claims that the pilot has started.
 ## Aggregate report (privacy-reviewed before publication)
 
 - Protocol commit, product version(s), observation window:
+- Participants by agent and install path, small groups suppressed/combined:
 - Fixed enrolled N (frozen at enrollment close; all four gates use N):
 - Withdrawals: any / none / unavailable; any makes gate outcome inconclusive:
 - Anonymous cohort-count retention/disclosure permitted; otherwise unavailable:
@@ -87,7 +139,8 @@ placeholders, not observations or claims that the pilot has started.
 - Activation count/N; unassisted count; within-20-minute count; missing times:
 - Voluntary repeat count/N and count/known-opportunity participants:
 - Decision-value count/N, split observed/reported; inferred claims separate:
-- Perceived-value event rubric; independent scorer agreement and disagreements:
+- Perceived-value event rubric; independent human scorer agreement and
+  disagreements; inconclusive if no second human scorer:
 - Low-burden (1-2) count/N; rating distribution and missing answers:
 - Review-time/interruptions summary, sources, missingness, comparability limits:
 - Baseline comparison limitations; no causal time-savings claim:
@@ -97,6 +150,8 @@ placeholders, not observations or claims that the pilot has started.
   evaluate gates after withdrawal or insufficient opportunity coverage:
 - Outcome: go / narrow / pivot-stop / inconclusive; rationale:
 - Version changes, protocol deviations, exploratory analyses:
+- Per-agent results: exploratory descriptive only; not gates, not a Narrow
+  category, no change to N:
 - Small-sample/selection/self-report limitations; no PMF claim:
 - Evidence-linked follow-ups to #430/#431/#432 or bounded new issues:
 - Custodian privacy check and Mitch's publication approval:
