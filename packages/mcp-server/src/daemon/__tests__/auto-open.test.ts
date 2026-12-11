@@ -95,6 +95,13 @@ describe("resolveAutoOpenMode (#871)", () => {
     expect(resolveAutoOpenMode(raw)).toEqual({ mode, invalid });
   });
 
+  it("the default is first (#871)", () => {
+    expect(DEFAULT_AUTO_OPEN_MODE).toBe("first");
+    const store = new FakeAutoOpenState();
+    expect(start(store, "aaaa0001", T0, true, {})).toMatchObject({ open: true, mode: "first" });
+    expect(start(store, "aaaa0001", T0 + 10 * AUTO_OPEN_COALESCE_MS, true, {})).toMatchObject({ open: false, reason: "not-first-start" });
+  });
+
   it("unset, empty and unknown values use the default; unknown is flagged", () => {
     expect(resolveAutoOpenMode(undefined)).toEqual({ mode: DEFAULT_AUTO_OPEN_MODE, invalid: false });
     expect(resolveAutoOpenMode("")).toEqual({ mode: DEFAULT_AUTO_OPEN_MODE, invalid: false });
