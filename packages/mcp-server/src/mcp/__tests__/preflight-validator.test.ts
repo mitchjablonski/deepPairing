@@ -400,14 +400,14 @@ describe("stemToken — conservative inflectional stemmer", () => {
 
 describe("meaningfulTokens", () => {
   it("keeps 3-char acronyms and drops function-word stopwords", () => {
-    // NB: the stemmer strips only a trailing "s" (not "-es"), so
-    // "queries" → "querie" — a deliberate under-stem (misses route to
-    // near-miss; an over-stem would risk a false-positive hard block).
-    expect(meaningfulTokens("use the orm for queries").sort()).toEqual(["orm", "querie"].sort());
+    // #866 — "-ies" → "-y", so "queries" meets "query" (it used to stem to
+    // "querie" and miss "the report query").
+    expect(meaningfulTokens("use the orm for queries").sort()).toEqual(["orm", "query"].sort());
   });
 
-  it("splits on punctuation and stems (console.log debug → console, log, debug)", () => {
-    expect(meaningfulTokens("console.log debug").sort()).toEqual(["console", "debug", "log"].sort());
+  it("splits on punctuation and stems (console.log debug → consol, log, debug)", () => {
+    // #866 — a trailing "-e" drops from 5+-char stems so verb forms meet.
+    expect(meaningfulTokens("console.log debug").sort()).toEqual(["consol", "debug", "log"].sort());
   });
 });
 

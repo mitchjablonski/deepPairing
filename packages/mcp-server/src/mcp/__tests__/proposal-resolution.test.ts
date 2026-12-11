@@ -32,7 +32,7 @@ function recordingReader(artifacts: Artifact[]) {
 }
 
 describe("call fingerprint (§2)", () => {
-  const args = { filePath: "src/a.ts", after: "x", reasoning: "Remove global mutable state" };
+  const args = { filePath: "src/a.ts", after: "x", reasoning: "Keep global mutable state" };
   it("is computed from RAW args: identical raw calls match even when history changed", () => {
     expect(callFingerprint("present_code_change", args)).toBe(callFingerprint("present_code_change", { ...args }));
   });

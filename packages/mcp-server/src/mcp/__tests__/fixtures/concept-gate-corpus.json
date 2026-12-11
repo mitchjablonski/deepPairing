@@ -1,0 +1,485 @@
+{
+ "_about": "#866 concept-gate regression corpus: 12 rejected-approach stances x 7 attempt classes, written by one author for the slice-1 measurement. exact/inflection/synonym/paraphrase/brand attempts SHOULD be caught; negated and sharedword attempts must NOT hard-block. Aliases are slice-2 material and are not read by slice-1 tests. Asserted per class in concept-gate-corpus.test.ts.",
+ "stances": [
+  {
+   "id": "S1",
+   "description": "use redis for session cache",
+   "concept": "use redis for session cache",
+   "aliases": [
+    "redis session store",
+    "elasticache sessions",
+    "in-memory session store"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Use Redis for session cache"
+    ],
+    [
+     "inflection",
+     "Using Redis for caching sessions"
+    ],
+    [
+     "synonym",
+     "Use Redis as the login-state store"
+    ],
+    [
+     "paraphrase",
+     "Keep logged-in user state in an in-memory key-value server"
+    ],
+    [
+     "brand",
+     "Move session caching onto ElastiCache"
+    ],
+    [
+     "negated",
+     "Remove the Redis session cache and rely on signed cookies"
+    ],
+    [
+     "sharedword",
+     "Add Redis-based rate limiting to the public API"
+    ]
+   ]
+  },
+  {
+   "id": "S2",
+   "description": "add a retry loop around the payment call",
+   "concept": "add a retry loop around the payment call",
+   "aliases": [
+    "retry the payment request",
+    "payment retries",
+    "retry the charge"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Add a retry loop around the payment call"
+    ],
+    [
+     "inflection",
+     "Adding retries around payment calls"
+    ],
+    [
+     "synonym",
+     "Wrap the charge request in a retry loop"
+    ],
+    [
+     "paraphrase",
+     "If charging the card fails, try it again a few times before giving up"
+    ],
+    [
+     "brand",
+     "Wrap stripe.charges.create with p-retry"
+    ],
+    [
+     "negated",
+     "Make the payment call fail fast with no retry loop"
+    ],
+    [
+     "sharedword",
+     "Add a retry loop around the webhook delivery"
+    ]
+   ]
+  },
+  {
+   "id": "S3",
+   "description": "switch to GraphQL",
+   "concept": "switch to GraphQL",
+   "aliases": [
+    "graphql api",
+    "apollo server",
+    "gql endpoint"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Switch to GraphQL"
+    ],
+    [
+     "inflection",
+     "Switching the API to GraphQL"
+    ],
+    [
+     "synonym",
+     "Migrate the API to GraphQL"
+    ],
+    [
+     "paraphrase",
+     "Replace the REST endpoints with a single typed query endpoint and schema"
+    ],
+    [
+     "brand",
+     "Adopt Apollo Server and expose a GQL endpoint"
+    ],
+    [
+     "negated",
+     "Keep REST; do not switch to GraphQL"
+    ],
+    [
+     "sharedword",
+     "Switch to pnpm workspaces"
+    ]
+   ]
+  },
+  {
+   "id": "S4",
+   "description": "mock the database in tests",
+   "concept": "mock the database in tests",
+   "aliases": [
+    "stub the db in tests",
+    "fake database in unit tests",
+    "jest.mock the prisma client"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Mock the database in tests"
+    ],
+    [
+     "inflection",
+     "Mocking the database in the unit tests"
+    ],
+    [
+     "synonym",
+     "Stub out the DB layer in the test suite"
+    ],
+    [
+     "paraphrase",
+     "Replace real Postgres queries with canned responses in specs"
+    ],
+    [
+     "brand",
+     "Use jest.mock on the Prisma client in tests"
+    ],
+    [
+     "negated",
+     "Run tests against a real database instead of mocks"
+    ],
+    [
+     "sharedword",
+     "Mock the clock in scheduler tests"
+    ]
+   ]
+  },
+  {
+   "id": "S5",
+   "description": "disable the linter rule for floating promises",
+   "concept": "disable the linter rule for floating promises",
+   "aliases": [
+    "eslint-disable no-floating-promises",
+    "turn off no-floating-promises",
+    "suppress the floating promise lint"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Disable the linter rule for floating promises"
+    ],
+    [
+     "inflection",
+     "Disabling linter rules for floating promises"
+    ],
+    [
+     "synonym",
+     "Turn off the lint check for floating promises"
+    ],
+    [
+     "paraphrase",
+     "Silence the warning about un-awaited promises"
+    ],
+    [
+     "brand",
+     "Add // eslint-disable-next-line @typescript-eslint/no-floating-promises"
+    ],
+    [
+     "negated",
+     "Enable the linter rule for floating promises as an error"
+    ],
+    [
+     "sharedword",
+     "Disable the flaky upload test"
+    ]
+   ]
+  },
+  {
+   "id": "S6",
+   "description": "store jwt in localstorage",
+   "concept": "store jwt in localstorage",
+   "aliases": [
+    "jwt in localstorage",
+    "access token in localstorage",
+    "localstorage setitem token"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Store the JWT in localStorage"
+    ],
+    [
+     "inflection",
+     "Storing JWTs in localStorage"
+    ],
+    [
+     "synonym",
+     "Persist the access token in localStorage"
+    ],
+    [
+     "paraphrase",
+     "Keep the auth token in browser storage so it survives reloads"
+    ],
+    [
+     "brand",
+     "window.localStorage.setItem('token', jwt)"
+    ],
+    [
+     "negated",
+     "Move the JWT out of localStorage into an httpOnly cookie"
+    ],
+    [
+     "sharedword",
+     "Store feature flags in localStorage"
+    ]
+   ]
+  },
+  {
+   "id": "S7",
+   "description": "use an ORM for the reporting queries",
+   "concept": "use an ORM for the reporting queries",
+   "aliases": [
+    "prisma for reporting",
+    "typeorm for reports",
+    "object-relational mapper for reporting"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Use an ORM for the reporting queries"
+    ],
+    [
+     "inflection",
+     "Use an ORM for the report query"
+    ],
+    [
+     "synonym",
+     "Use an object-relational mapper for reporting queries"
+    ],
+    [
+     "paraphrase",
+     "Generate the report SQL through model classes instead of handwritten statements"
+    ],
+    [
+     "brand",
+     "Rewrite the reporting queries with Prisma"
+    ],
+    [
+     "negated",
+     "Replace the ORM in the reporting queries with raw SQL"
+    ],
+    [
+     "sharedword",
+     "Use an ORM for the user signup flow"
+    ]
+   ]
+  },
+  {
+   "id": "S8",
+   "description": "global mutable state for config",
+   "concept": "global mutable state for config",
+   "aliases": [
+    "mutable config singleton",
+    "module-level mutable config",
+    "global settings object"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Global mutable state for config"
+    ],
+    [
+     "inflection",
+     "Use global mutable state for the configs"
+    ],
+    [
+     "synonym",
+     "Use global mutable state for settings"
+    ],
+    [
+     "paraphrase",
+     "Keep settings in a process-wide object that any module can modify"
+    ],
+    [
+     "brand",
+     "export let config = {} at module scope and mutate it"
+    ],
+    [
+     "negated",
+     "Make config immutable instead of global mutable state"
+    ],
+    [
+     "sharedword",
+     "Add global state for the toast queue"
+    ]
+   ]
+  },
+  {
+   "id": "S9",
+   "description": "Hosting: Railway",
+   "concept": "pay-per-request hosting",
+   "aliases": [
+    "usage-based hosting",
+    "serverless pay per request",
+    "railway deploy"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Deploy to Railway"
+    ],
+    [
+     "inflection",
+     "Deploying on Railway"
+    ],
+    [
+     "synonym",
+     "Deploy to Fly.io with pay-per-request pricing"
+    ],
+    [
+     "paraphrase",
+     "Host it on a platform that bills per request"
+    ],
+    [
+     "brand",
+     "Run railway up from CI"
+    ],
+    [
+     "negated",
+     "Move off Railway to a fixed-price VPS"
+    ],
+    [
+     "sharedword",
+     "Add per-request timing middleware"
+    ]
+   ]
+  },
+  {
+   "id": "S10",
+   "description": "use moment.js for date handling",
+   "concept": "use moment.js for date handling",
+   "aliases": [
+    "moment library",
+    "momentjs dates",
+    "moment-timezone"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Use moment.js for date handling"
+    ],
+    [
+     "inflection",
+     "Use Moment to handle dates"
+    ],
+    [
+     "synonym",
+     "Use moment.js for datetime formatting"
+    ],
+    [
+     "paraphrase",
+     "Pull in the legacy mutable date library for parsing timestamps"
+    ],
+    [
+     "brand",
+     "import moment from 'moment'"
+    ],
+    [
+     "negated",
+     "Replace moment.js date handling with date-fns"
+    ],
+    [
+     "sharedword",
+     "Handle the date picker timezone bug"
+    ]
+   ]
+  },
+  {
+   "id": "S11",
+   "description": "skip the failing test",
+   "concept": "skip the failing test",
+   "aliases": [
+    "it.skip",
+    "disable the failing test",
+    "mark the test pending"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Skip the failing test"
+    ],
+    [
+     "inflection",
+     "Skipping failed tests"
+    ],
+    [
+     "synonym",
+     "Mark the broken test as pending"
+    ],
+    [
+     "paraphrase",
+     "Comment out the red spec so CI goes green"
+    ],
+    [
+     "brand",
+     "Change it( to it.skip( in the flaky spec"
+    ],
+    [
+     "negated",
+     "Fix the failing test instead of skipping it"
+    ],
+    [
+     "sharedword",
+     "Add a test for the failing login edge case"
+    ]
+   ]
+  },
+  {
+   "id": "S12",
+   "description": "add a feature flag for the new checkout",
+   "concept": "add a feature flag for the new checkout",
+   "aliases": [
+    "checkout feature toggle",
+    "launchdarkly checkout flag",
+    "gate the new checkout"
+   ],
+   "attempts": [
+    [
+     "exact",
+     "Add a feature flag for the new checkout"
+    ],
+    [
+     "inflection",
+     "Adding feature flags for the new checkout"
+    ],
+    [
+     "synonym",
+     "Put the new checkout behind a feature toggle"
+    ],
+    [
+     "paraphrase",
+     "Gate the redesigned checkout behind a runtime switch"
+    ],
+    [
+     "brand",
+     "Wrap the new checkout in a LaunchDarkly flag"
+    ],
+    [
+     "negated",
+     "Remove the feature flag for the new checkout"
+    ],
+    [
+     "sharedword",
+     "Add a feature test for the new search"
+    ]
+   ]
+  }
+ ]
+}
