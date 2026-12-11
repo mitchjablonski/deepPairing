@@ -458,6 +458,17 @@ const MAX_NUDGES_SPELLED_OUT = 2;
  * in the near-miss list: the whole value of an advisory is the question it
  * asks, and it must be unmistakably NOT a block.
  */
+/**
+ * #866 — true when the preflight admitted this proposal although it matched a
+ * stance in a removing/replacing context. The inline elicitation (Accept /
+ * Decline) can't show that caution, so every present_* quick-approve path
+ * skips itself for such a proposal: the human reviews it in the companion,
+ * where the preflight breadcrumb names the stance before any approval.
+ */
+export function hasNegatedStanceMatch(trace: PreflightTracePartial | undefined): boolean {
+  return !!trace?.nearMisses?.some((n) => n.negated);
+}
+
 export function formatPreflightTraceSummary(trace: PreflightTracePartial): string {
   if (!trace) return "";
   const nm = trace.nearMisses ?? [];
@@ -475,6 +486,13 @@ export function formatPreflightTraceSummary(trace: PreflightTracePartial): strin
     );
   }
   let out = ` Preflight: ${clauses.join("; ")}.`;
+  // #866 — a stance matched only in a removing/replacing context: admitted,
+  // but the agent is told exactly which stance and why it wasn't refused.
+  for (const n of nm.filter((x) => x.negated)) {
+    out += ` Stance check (not a block): this mentions your pair's rejected approach "${n.concept}" in a removing or replacing context, ` +
+      `so it was admitted instead of refused${n.reason ? ` (their reason: "${n.reason}")` : ""}. ` +
+      `If it actually brings that approach back, withdraw it and propose an alternative.`;
+  }
   const globals = nm.filter((n) => n.source === "global");
   // Q2 review LOW — cap the concatenation. Every additional nudge dilutes the
   // ones the agent should actually weigh, and a ledger with many adjacent
