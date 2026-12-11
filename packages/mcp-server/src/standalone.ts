@@ -147,16 +147,23 @@ async function main() {
   // are told apart. Read locally from the session transcript and refreshed on
   // rename; the label itself is never logged.
   if (!label && derived.mode === "split" && claudeSessionIdEnv) {
-    let pending: Promise<void> = Promise.resolve();
+    let lastFailure = "";
     watchTranscriptLabel({
       sessionId: claudeSessionIdEnv,
       cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
       configDir: claudeConfigDir(),
-      onLabel: (derivedLabel) => {
-        pending = pending
-          .then(() => client.setSessionLabel(derivedLabel))
-          .then(() => log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`))
-          .catch((err) => log(`Session label update failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`));
+      publish: async (derivedLabel) => {
+        try {
+          await client.setSessionLabel(derivedLabel);
+          lastFailure = "";
+          log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`);
+        } catch (err) {
+          // Retried on the next poll; log a repeated failure once.
+          const message = err instanceof Error ? err.message : String(err);
+          if (message !== lastFailure) log(`Session label update failed (non-fatal, will retry): ${message}`);
+          lastFailure = message;
+          throw err;
+        }
       },
     });
   }

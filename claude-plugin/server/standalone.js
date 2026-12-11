@@ -46172,6 +46172,8 @@ var DaemonClient = class {
    * Only this wrapper's process holds it; a fresh register replaces it.
    */
   registrationToken;
+  /** #857 — the derived label replayed as `derivedLabel` on (re-)registration. */
+  derivedLabel;
   // CC6 — when constructed with the wrapper's projectRoot we can stamp
   // every outbound request with X-Project-Hash. Today this is belt-and-
   // suspenders: the AA4 middleware enforces the header on a single global
@@ -46399,10 +46401,11 @@ var DaemonClient = class {
     const headers = { "Content-Type": "application/json" };
     if (this.projectHash) headers["X-Project-Hash"] = this.projectHash;
     if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
+    const body = JSON.stringify({ ...meta3 ?? {}, ...this.derivedLabel ? { derivedLabel: this.derivedLabel } : {} });
     let res = await fetch(`${this.baseUrl}/register`, {
       method: "POST",
       headers,
-      body: JSON.stringify(meta3 ?? {})
+      body
     });
     if (res.status === 401) {
       const rotated = await this.refreshAuthTokenFromDaemonInfo();
@@ -46411,15 +46414,15 @@ var DaemonClient = class {
         res = await fetch(`${this.baseUrl}/register`, {
           method: "POST",
           headers,
-          body: JSON.stringify(meta3 ?? {})
+          body
         });
       }
     }
     if (res.status === 403) {
       this.lastRegisterMeta = void 0;
-      const body = await res.json().catch(() => ({}));
-      const code = body.code ?? "project_mismatch";
-      const explanation = code === "project_hash_mismatch" ? `The daemon on this port serves a different project. Either restart the wrapper to bind to the right daemon, or run \`${cliInvocation("doctor --fix")}\` to evict the squatter.` : body.error ?? "Daemon serves a different project. Restart the wrapper.";
+      const body2 = await res.json().catch(() => ({}));
+      const code = body2.code ?? "project_mismatch";
+      const explanation = code === "project_hash_mismatch" ? `The daemon on this port serves a different project. Either restart the wrapper to bind to the right daemon, or run \`${cliInvocation("doctor --fix")}\` to evict the squatter.` : body2.error ?? "Daemon serves a different project. Restart the wrapper.";
       throw new Error(
         `[deepPairing] Daemon project mismatch (${code}). ${explanation}`
       );
@@ -46435,15 +46438,13 @@ var DaemonClient = class {
     await this.post("/rename", { title });
   }
   /**
-   * #857 — replace the session's display label after registration. Kept in the
-   * replayed register meta so a daemon restart re-registers with it.
+   * #857 — replace the session's DERIVED display label (the Claude Code session
+   * name) after registration. Sent as `derivedLabel` on every (re-)registration
+   * so a daemon restart keeps it; the daemon ranks an explicit `label` above it.
    */
   async setSessionLabel(label) {
+    this.derivedLabel = label;
     await this.post("/label", { label: label ?? null });
-    if (this.lastRegisterMeta) {
-      const { label: _previous, ...rest } = this.lastRegisterMeta;
-      this.lastRegisterMeta = label ? { ...rest, label } : rest;
-    }
   }
   async unregister() {
     await this.post("/unregister");
@@ -47120,6 +47121,8 @@ var SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 var HEAD_BYTES = 256 * 1024;
 var TAIL_BYTES = 1024 * 1024;
 var MAX_META_LINE = 16 * 1024;
+var MAX_SCANNED_PROJECT_DIRS = 2e3;
+var MAX_SCAN_BACKOFF_MS = 5 * 6e4;
 var FIELD = {
   "custom-title": "customTitle",
   "agent-name": "agentName",
@@ -47146,9 +47149,10 @@ function locateTranscript(opts) {
   const fileName = `${opts.sessionId}.jsonl`;
   const direct = path23.join(projects, claudeProjectSlug(opts.cwd), fileName);
   if (isRegularFile(direct)) return direct;
+  if (opts.scan === false) return void 0;
   let entries;
   try {
-    entries = fs20.readdirSync(projects, { withFileTypes: true });
+    entries = fs20.readdirSync(projects, { withFileTypes: true }).slice(0, MAX_SCANNED_PROJECT_DIRS);
   } catch {
     return void 0;
   }
@@ -47166,12 +47170,24 @@ var TranscriptNameReader = class {
   file;
   offset = 0;
   latest = {};
-  /** The current derived label, or undefined when the transcript has no name yet. */
+  identity;
+  /**
+   * The current derived label (undefined while the transcript has no name), or
+   * `gone` when the path no longer holds the regular file first opened: it was
+   * removed, replaced (even by one of equal size) or swapped for a non-file.
+   */
   read() {
     let fd;
     try {
+      const before = fs20.lstatSync(this.file);
+      if (!before.isFile()) return "gone";
       fd = fs20.openSync(this.file, "r");
-      const size = fs20.fstatSync(fd).size;
+      const stat = fs20.fstatSync(fd);
+      const identity = `${stat.dev}:${stat.ino}`;
+      if (!stat.isFile() || identity !== `${before.dev}:${before.ino}`) return "gone";
+      if (this.identity !== void 0 && identity !== this.identity) return "gone";
+      this.identity = identity;
+      const size = stat.size;
       if (size < this.offset) {
         this.offset = 0;
         this.latest = {};
@@ -47185,12 +47201,13 @@ var TranscriptNameReader = class {
           this.offset = this.scan(fd, start, size, start > this.offset);
         }
       }
-    } catch {
-      return this.current();
+    } catch (err) {
+      if (err?.code === "ENOENT") return "gone";
+      return { label: this.current() };
     } finally {
       if (fd !== void 0) fs20.closeSync(fd);
     }
-    return this.current();
+    return { label: this.current() };
   }
   current() {
     for (const kind of PRECEDENCE) {
@@ -47237,27 +47254,65 @@ var TranscriptNameReader = class {
   }
 };
 function watchTranscriptLabel(opts) {
+  const intervalMs = opts.intervalMs ?? 1e4;
+  const now = opts.now ?? Date.now;
   let reader;
-  let last;
+  let desired;
+  let acknowledged;
+  let inFlight;
   let stopped = false;
+  let scanBackoffMs = intervalMs;
+  let nextScanAt = 0;
+  const resolveReader = () => {
+    const scan = now() >= nextScanAt;
+    const file2 = locateTranscript({ ...opts, scan });
+    if (file2) {
+      scanBackoffMs = intervalMs;
+      nextScanAt = 0;
+      return new TranscriptNameReader(file2);
+    }
+    if (scan) {
+      nextScanAt = now() + scanBackoffMs;
+      scanBackoffMs = Math.min(scanBackoffMs * 2, MAX_SCAN_BACKOFF_MS);
+    }
+    return void 0;
+  };
+  const observe = () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      reader ??= resolveReader();
+      if (!reader) {
+        desired = void 0;
+        return;
+      }
+      const result = reader.read();
+      if (result !== "gone") {
+        desired = result.label;
+        return;
+      }
+      reader = void 0;
+    }
+    desired = void 0;
+  };
   const poll = () => {
     if (stopped) return;
-    if (!reader) {
-      const file2 = locateTranscript(opts);
-      if (!file2) return;
-      reader = new TranscriptNameReader(file2);
-    }
-    const label = reader.read();
-    if (label !== last) {
-      last = label;
-      opts.onLabel(label);
-    }
+    observe();
+    if (inFlight || desired === acknowledged) return;
+    const sending = desired;
+    inFlight = opts.publish(sending).then(() => {
+      acknowledged = sending;
+    }, () => {
+    }).finally(() => {
+      inFlight = void 0;
+    });
   };
   poll();
-  const timer = setInterval(poll, opts.intervalMs ?? 1e4);
+  const timer = setInterval(poll, intervalMs);
   timer.unref?.();
   return {
     poll,
+    idle: async () => {
+      while (inFlight) await inFlight;
+    },
     stop: () => {
       stopped = true;
       clearInterval(timer);
@@ -47325,13 +47380,22 @@ async function main() {
   });
   log(`Session registered: ${sessionId} (${projectName})`);
   if (!label && derived.mode === "split" && claudeSessionIdEnv) {
-    let pending = Promise.resolve();
+    let lastFailure = "";
     watchTranscriptLabel({
       sessionId: claudeSessionIdEnv,
       cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
       configDir: claudeConfigDir(),
-      onLabel: (derivedLabel) => {
-        pending = pending.then(() => client.setSessionLabel(derivedLabel)).then(() => log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`)).catch((err) => log(`Session label update failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`));
+      publish: async (derivedLabel) => {
+        try {
+          await client.setSessionLabel(derivedLabel);
+          lastFailure = "";
+          log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (message !== lastFailure) log(`Session label update failed (non-fatal, will retry): ${message}`);
+          lastFailure = message;
+          throw err;
+        }
       }
     });
   }

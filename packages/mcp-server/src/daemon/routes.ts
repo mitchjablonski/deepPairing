@@ -308,7 +308,12 @@ type StoreLookup = { ok: true; store: FileStore } | { ok: false; response: Respo
 
 export interface SessionMeta {
   title: string;
+  /** The displayed label: `explicitLabel` when set, else `derivedLabel`. */
   label?: string;
+  /** #857 — from the latest registration's DEEPPAIRING_SESSION_LABEL. Wins. */
+  explicitLabel?: string;
+  /** #857 — the Claude Code session name a wrapper derived. Never beats explicit. */
+  derivedLabel?: string;
   project: string;
   registeredAt: string;
   /**
@@ -546,6 +551,8 @@ export function createDaemonRoutes(
   const lastActivityBroadcastAt = new Map<string, number>();
   const AGENT_ACTIVITY_THROTTLE_MS = 5_000;
   const handledStandaloneActivity = new WeakSet<Context>();
+  /** #857 — admitted writes that are metadata only and never signal activity. */
+  const silentActivity = new WeakSet<Context>();
   function noteActivity(sid: string): void {
     const now = Date.now();
     // Per-session-split — stamp lastActivity on EVERY successful internal
@@ -567,7 +574,7 @@ export function createDaemonRoutes(
     await next();
     // Exact standalone reads are silent. Guarded writers signal only while
     // they hold admission, before End could commit.
-    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || (c.req.method === "POST" &&
+    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || silentActivity.has(c) || (c.req.method === "POST" &&
       /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page|reply-comment)$/.test(c.req.path))) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
@@ -621,7 +628,7 @@ export function createDaemonRoutes(
     try {
       const response = await run();
       if (response.status < 400) {
-        noteActivity(sessionId);
+        if (!silentActivity.has(c)) noteActivity(sessionId);
         handledStandaloneActivity.add(c);
       }
       return response;
@@ -641,16 +648,25 @@ export function createDaemonRoutes(
 
   // --- Session lifecycle ---
 
-  function installSession(sessionId: string, meta: { title?: string; project?: string; label?: unknown }): FileStore {
+  function installSession(sessionId: string, meta: { title?: string; project?: string; label?: unknown; derivedLabel?: unknown }): FileStore {
     let store = sessions.get(sessionId);
     if (!store) {
       store = createSession(sessionId);
       sessions.set(sessionId, store);
     }
-    const label = normalizeSessionLabel(meta.label);
+    // #857 — the latest registration owns the explicit label; a derived label
+    // (same Claude session, same transcript) carries over unless the
+    // registration brings its own.
+    const explicitLabel = normalizeSessionLabel(meta.label);
+    const derivedLabel = typeof meta.derivedLabel === "string"
+      ? normalizeSessionLabel(meta.derivedLabel)
+      : sessionMeta.get(sessionId)?.derivedLabel;
+    const label = explicitLabel ?? derivedLabel;
     sessionMeta.set(sessionId, {
       title: meta.title ?? sessionId,
       ...(label ? { label } : {}),
+      ...(explicitLabel ? { explicitLabel } : {}),
+      ...(derivedLabel ? { derivedLabel } : {}),
       project: meta.project ?? "",
       registeredAt: new Date().toISOString(),
       lastActivity: new Date().toISOString(),
@@ -1026,7 +1042,7 @@ export function createDaemonRoutes(
     // while rejecting non-object bodies.
     const parsedReg = await readJsonObject(c, { allowEmpty: true });
     if (!parsedReg.ok) return parsedReg.res;
-    const body = parsedReg.body as { expectedProjectRoot?: string; title?: string; project?: string; label?: unknown };
+    const body = parsedReg.body as { expectedProjectRoot?: string; title?: string; project?: string; label?: unknown; derivedLabel?: unknown };
     // Y3' — project binding handshake. When the wrapper provides
     // `expectedProjectRoot`, refuse if it doesn't match the daemon's own
     // root. Both response and the 403 echo `projectRoot` so the wrapper
@@ -1103,9 +1119,10 @@ export function createDaemonRoutes(
     });
   });
 
-  // #857 — update the display label after registration (the wrapper derives
-  // it from the Claude Code session name, which can appear or change later).
-  // Memory-only display metadata, normalized like the register-time label.
+  // #857 — update the DERIVED display label after registration (the wrapper
+  // derives it from the Claude Code session name, which can appear or change
+  // later). Memory-only display metadata, normalized like the register-time
+  // label, and ranked below an explicit label.
   app.post("/api/internal/sessions/:sessionId/label", async (c) => {
     const sessionId = c.req.param("sessionId");
     const parsed = await readJsonObject(c);
@@ -1115,10 +1132,25 @@ export function createDaemonRoutes(
     // re-registers (replaying its label) instead of labeling nothing.
     const r = requireStore(c, sessionId);
     if (!r.ok) return r.response;
+    // Metadata only: admitted like any session write, but it is not agent
+    // activity, so it must not reorder the companion's session list.
+    silentActivity.add(c);
     return withSessionWrite(c, r.store, () => {
+      // A wrapper whose registration a newer split registration evicted no
+      // longer speaks for the session.
+      const token = c.req.header(REGISTRATION_HEADER);
+      if (stanceExceptions && token && stanceExceptions.resolveToken(token)?.sessionId !== sessionId) {
+        return c.json({ status: "ignored" });
+      }
       const meta = sessionMeta.get(sessionId);
-      if (meta && label) meta.label = label;
-      else if (meta) delete meta.label;
+      if (meta) {
+        if (label) meta.derivedLabel = label;
+        else delete meta.derivedLabel;
+        // An explicit label from any registration always wins.
+        const shown = meta.explicitLabel ?? meta.derivedLabel;
+        if (shown) meta.label = shown;
+        else delete meta.label;
+      }
       return c.json({ status: "labeled" });
     });
   });

@@ -70,6 +70,8 @@ export class DaemonClient implements IStore {
    * Only this wrapper's process holds it; a fresh register replaces it.
    */
   private registrationToken: string | undefined;
+  /** #857 — the derived label replayed as `derivedLabel` on (re-)registration. */
+  private derivedLabel: string | undefined;
 
   // CC6 — when constructed with the wrapper's projectRoot we can stamp
   // every outbound request with X-Project-Hash. Today this is belt-and-
@@ -400,10 +402,11 @@ export class DaemonClient implements IStore {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.projectHash) headers["X-Project-Hash"] = this.projectHash;
     if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
+    const body = JSON.stringify({ ...(meta ?? {}), ...(this.derivedLabel ? { derivedLabel: this.derivedLabel } : {}) });
     let res = await fetch(`${this.baseUrl}/register`, {
       method: "POST",
       headers,
-      body: JSON.stringify(meta ?? {}),
+      body,
     });
     // IV1 — register() also needs 401 recovery. When the 404-recovery
     // path in request() calls register() against a respawned daemon,
@@ -418,7 +421,7 @@ export class DaemonClient implements IStore {
         res = await fetch(`${this.baseUrl}/register`, {
           method: "POST",
           headers,
-          body: JSON.stringify(meta ?? {}),
+          body,
         });
       }
     }
@@ -466,15 +469,15 @@ export class DaemonClient implements IStore {
   }
 
   /**
-   * #857 — replace the session's display label after registration. Kept in the
-   * replayed register meta so a daemon restart re-registers with it.
+   * #857 — replace the session's DERIVED display label (the Claude Code session
+   * name) after registration. Sent as `derivedLabel` on every (re-)registration
+   * so a daemon restart keeps it; the daemon ranks an explicit `label` above it.
    */
   async setSessionLabel(label: string | undefined): Promise<void> {
+    // Desired state first: if this call triggers (or a later call needs) a
+    // re-registration, it carries the newest derived label, never an older one.
+    this.derivedLabel = label;
     await this.post("/label", { label: label ?? null });
-    if (this.lastRegisterMeta) {
-      const { label: _previous, ...rest } = this.lastRegisterMeta;
-      this.lastRegisterMeta = label ? { ...rest, label } : rest;
-    }
   }
 
   async unregister(): Promise<void> {

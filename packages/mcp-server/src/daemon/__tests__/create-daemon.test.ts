@@ -746,6 +746,75 @@ it("#857 updates a registered session's label after registration and replays it 
   expect(daemon.sessionMeta.has("s_never_registered")).toBe(false);
 });
 
+it("#857 an explicit label always beats a derived one across interleaved registrations", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_precedence_857";
+  const headers = { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "Content-Type": "application/json" };
+  const post = (action: string, body: object, token?: string) =>
+    daemon.app.request(`/api/internal/sessions/${sessionId}/${action}`, {
+      method: "POST", headers: { ...headers, ...(token ? { "X-DeepPairing-Registration": token } : {}) }, body: JSON.stringify(body),
+    });
+  const register = async (body: object, splitMode: boolean) => {
+    const response = await post("register", { expectedProjectRoot: tmpDir, title: "Project", splitMode, ...body });
+    expect(response.status).toBe(200);
+    return (await response.json()).registrationToken as string;
+  };
+  const shown = () => daemon.sessionMeta.get(sessionId)?.label;
+
+  // Fallback mode: both wrappers stay live. A derives, B sets the env label.
+  const a = await register({}, false);
+  expect((await post("label", { label: "Generated" }, a)).status).toBe(200);
+  expect(shown()).toBe("Generated");
+  const b = await register({ label: "Lead" }, false);
+  expect(shown()).toBe("Lead");
+  // A's later derived update and clear, live token or none, never touch it.
+  expect((await post("label", { label: "Renamed" }, a)).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  expect((await post("label", { label: null }, a)).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  expect((await post("label", { label: "Legacy" })).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  // A re-registration that replays a derived label does not outrank B either…
+  await register({ label: "Lead", derivedLabel: "Replayed" }, false);
+  expect(shown()).toBe("Lead");
+  // …and the derived name is shown again only once no registration names it.
+  await register({}, false);
+  expect(shown()).toBe("Replayed");
+  expect(b).toBeTruthy();
+
+  // Split mode: a newer registration evicts the older; the evicted wrapper's
+  // derived update is ignored.
+  const older = await register({}, true);
+  const newer = await register({ label: "Lead" }, true);
+  expect(await (await post("label", { label: "Stale" }, older)).json()).toEqual({ status: "ignored" });
+  expect((await post("label", { label: "Current" }, newer)).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  expect(daemon.sessionMeta.get(sessionId)?.derivedLabel).toBe("Current");
+  // The catalog serves only the displayed label, never the source fields.
+  const response = await daemon.app.request("/api/active-sessions", { headers });
+  const entry = (await response.json()).sessions.find((s: { sessionId: string }) => s.sessionId === sessionId);
+  expect(entry.label).toBe("Lead");
+  expect(entry).not.toHaveProperty("explicitLabel");
+  expect(entry).not.toHaveProperty("derivedLabel");
+});
+
+it("#857 a label update is silent for activity ordering", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_activity_857";
+  const headers = { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "Content-Type": "application/json" };
+  const post = (action: string, body: object) => daemon.app.request(`/api/internal/sessions/${sessionId}/${action}`, {
+    method: "POST", headers, body: JSON.stringify(body),
+  });
+  expect((await post("register", { expectedProjectRoot: tmpDir, title: "Project" })).status).toBe(200);
+  const idle = "2026-01-01T00:00:00.000Z";
+  daemon.sessionMeta.get(sessionId)!.lastActivity = idle;
+  expect((await post("label", { label: "Named" })).status).toBe(200);
+  expect(daemon.sessionMeta.get(sessionId)).toMatchObject({ label: "Named", lastActivity: idle });
+  // Control: an ordinary session write does count as activity.
+  expect((await post("rename", { title: "Other" })).status).toBe(200);
+  expect(daemon.sessionMeta.get(sessionId)!.lastActivity).not.toBe(idle);
+});
+
 it("internal register never warms or creates a standalone review", async () => {
   const { tmpDir, daemon } = makeDaemon();
   const sessionId = createStandaloneSessionId(tmpDir);

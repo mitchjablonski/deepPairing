@@ -24,6 +24,13 @@ const customTitle = (t: string) => line({ type: "custom-title", customTitle: t, 
 const agentName = (t: string) => line({ type: "agent-name", agentName: t, sessionId: SID });
 const aiTitle = (t: string) => line({ type: "ai-title", aiTitle: t, sessionId: SID });
 
+/** The reader's label, failing the test if it reports the file gone. */
+function labelOf(reader: TranscriptNameReader): string | undefined {
+  const result = reader.read();
+  if (result === "gone") throw new Error("transcript reported gone");
+  return result.label;
+}
+
 let configDir: string;
 let cwd: string;
 let transcript: string;
@@ -76,25 +83,25 @@ describe("TranscriptNameReader", () => {
   it("prefers a chosen name over the generated title, and the latest entry wins", () => {
     fs.writeFileSync(transcript, message("hello") + aiTitle("Generated title"));
     const reader = new TranscriptNameReader(transcript);
-    expect(reader.read()).toBe("Generated title");
+    expect(labelOf(reader)).toBe("Generated title");
     fs.appendFileSync(transcript, agentName("worker-two"));
-    expect(reader.read()).toBe("worker-two");
+    expect(labelOf(reader)).toBe("worker-two");
     fs.appendFileSync(transcript, customTitle("First name") + message("more") + customTitle("Renamed"));
-    expect(reader.read()).toBe("Renamed");
+    expect(labelOf(reader)).toBe("Renamed");
     fs.appendFileSync(transcript, aiTitle("Newer generated"));
-    expect(reader.read()).toBe("Renamed");
+    expect(labelOf(reader)).toBe("Renamed");
   });
 
   it("never takes a name from message content", () => {
     fs.writeFileSync(transcript,
       message('{"type":"custom-title","customTitle":"spoof"}') +
       line({ type: "assistant", message: { content: [{ type: "text", text: "custom-title" }] }, customTitle: "spoof" }));
-    expect(new TranscriptNameReader(transcript).read()).toBeUndefined();
+    expect(labelOf(new TranscriptNameReader(transcript))).toBeUndefined();
   });
 
   it("sanitizes and length-limits the derived name", () => {
     fs.writeFileSync(transcript, customTitle(`‮evil\u0000 ${"x".repeat(200)}`));
-    const label = new TranscriptNameReader(transcript).read();
+    const label = labelOf(new TranscriptNameReader(transcript));
     expect(label).toMatch(/^evil x+$/);
     expect(Array.from(label!)).toHaveLength(80);
   });
@@ -103,49 +110,176 @@ describe("TranscriptNameReader", () => {
     const full = customTitle("Split line");
     fs.writeFileSync(transcript, message("a") + full.slice(0, 10));
     const reader = new TranscriptNameReader(transcript);
-    expect(reader.read()).toBeUndefined();
+    expect(labelOf(reader)).toBeUndefined();
     fs.appendFileSync(transcript, full.slice(10));
-    expect(reader.read()).toBe("Split line");
+    expect(labelOf(reader)).toBe("Split line");
   });
 
   it("reads only the head and tail of a large transcript", () => {
     const filler = message("y".repeat(4000));
     const chunk = filler.repeat(400); // ~1.6 MB
     fs.writeFileSync(transcript, customTitle("Early name") + chunk + chunk + aiTitle("Late title"));
-    expect(new TranscriptNameReader(transcript).read()).toBe("Early name");
+    expect(labelOf(new TranscriptNameReader(transcript))).toBe("Early name");
     fs.writeFileSync(transcript, chunk + customTitle("Lost in the middle") + chunk + aiTitle("Late title"));
-    expect(new TranscriptNameReader(transcript).read()).toBe("Late title");
+    expect(labelOf(new TranscriptNameReader(transcript))).toBe("Late title");
   });
 
-  it("starts over when the transcript is truncated", () => {
+  it("starts over when the transcript is truncated in place", () => {
     fs.writeFileSync(transcript, customTitle("Old") + message("x"));
     const reader = new TranscriptNameReader(transcript);
-    expect(reader.read()).toBe("Old");
-    fs.writeFileSync(transcript, aiTitle("New"));
-    expect(reader.read()).toBe("New");
+    expect(labelOf(reader)).toBe("Old");
+    fs.truncateSync(transcript, 0);
+    fs.appendFileSync(transcript, aiTitle("New"));
+    expect(labelOf(reader)).toBe("New");
+  });
+
+  it("reports a removed transcript as gone", () => {
+    fs.writeFileSync(transcript, customTitle("Old"));
+    const reader = new TranscriptNameReader(transcript);
+    expect(labelOf(reader)).toBe("Old");
+    fs.rmSync(transcript);
+    expect(reader.read()).toBe("gone");
+  });
+
+  it("reports an equal-size replacement as gone (file identity, not size)", () => {
+    fs.writeFileSync(transcript, customTitle("Aaaa"));
+    const reader = new TranscriptNameReader(transcript);
+    expect(labelOf(reader)).toBe("Aaaa");
+    const replacement = transcript + ".new";
+    fs.writeFileSync(replacement, customTitle("Bbbb"));
+    expect(fs.statSync(replacement).size).toBe(fs.statSync(transcript).size);
+    fs.renameSync(replacement, transcript);
+    expect(reader.read()).toBe("gone");
+    expect(labelOf(new TranscriptNameReader(transcript))).toBe("Bbbb");
+  });
+
+  it("refuses a path that is not a regular file", () => {
+    const target = path.join(configDir, "elsewhere.jsonl");
+    fs.writeFileSync(target, customTitle("Via link"));
+    fs.symlinkSync(target, transcript);
+    expect(new TranscriptNameReader(transcript).read()).toBe("gone");
   });
 });
 
 describe("watchTranscriptLabel", () => {
-  it("reports the first name once the transcript appears, then each rename", () => {
-    const seen: Array<string | undefined> = [];
-    const watch = watchTranscriptLabel({ sessionId: SID, cwd, configDir, onLabel: (l) => seen.push(l), intervalMs: 60_000 });
+  /** A fake publisher: records each call and resolves or fails on demand. */
+  function fakePublisher() {
+    const calls: Array<string | undefined> = [];
+    let failNext = 0;
+    let hold: Promise<void> | undefined;
+    return {
+      calls,
+      failTimes(n: number) { failNext = n; },
+      holdUntil(p: Promise<void>) { hold = p; },
+      publish: async (label: string | undefined) => {
+        calls.push(label);
+        if (hold) { const h = hold; hold = undefined; await h; }
+        if (failNext > 0) { failNext--; throw new Error("daemon unavailable"); }
+      },
+    };
+  }
+  const start = (pub: ReturnType<typeof fakePublisher>, now?: () => number) =>
+    watchTranscriptLabel({ sessionId: SID, cwd, configDir, publish: pub.publish, intervalMs: 60_000, now });
+
+  it("publishes the first name once the transcript appears, then each rename", async () => {
+    const pub = fakePublisher();
+    const watch = start(pub);
     try {
-      expect(seen).toEqual([]);
+      expect(pub.calls).toEqual([]);
       fs.writeFileSync(transcript, message("first prompt"));
       watch.poll();
-      expect(seen).toEqual([]);
+      await watch.idle();
+      expect(pub.calls).toEqual([]);
       fs.appendFileSync(transcript, aiTitle("Generated"));
-      watch.poll();
-      watch.poll();
+      watch.poll(); await watch.idle();
+      watch.poll(); await watch.idle();
       fs.appendFileSync(transcript, customTitle("Reviewer") + customTitle("Reviewer"));
-      watch.poll();
-      expect(seen).toEqual(["Generated", "Reviewer"]);
+      watch.poll(); await watch.idle();
+      expect(pub.calls).toEqual(["Generated", "Reviewer"]);
     } finally {
       watch.stop();
     }
     fs.appendFileSync(transcript, customTitle("After stop"));
     watch.poll();
-    expect(seen).toEqual(["Generated", "Reviewer"]);
+    await watch.idle();
+    expect(pub.calls).toEqual(["Generated", "Reviewer"]);
+  });
+
+  it("retries a failed publish on the next poll until it is acknowledged", async () => {
+    fs.writeFileSync(transcript, customTitle("Worker"));
+    const pub = fakePublisher();
+    pub.failTimes(2);
+    const watch = start(pub);
+    try {
+      await watch.idle();
+      watch.poll(); await watch.idle();
+      watch.poll(); await watch.idle();
+      watch.poll(); await watch.idle();
+      expect(pub.calls).toEqual(["Worker", "Worker", "Worker"]);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it("coalesces changes made while a publish is in flight into the latest name", async () => {
+    fs.writeFileSync(transcript, customTitle("One"));
+    const pub = fakePublisher();
+    let release!: () => void;
+    pub.holdUntil(new Promise<void>((r) => { release = r; }));
+    const watch = start(pub);
+    try {
+      fs.appendFileSync(transcript, customTitle("Two"));
+      watch.poll();
+      fs.appendFileSync(transcript, customTitle("Three"));
+      watch.poll();
+      release();
+      await watch.idle();
+      watch.poll(); await watch.idle();
+      watch.poll(); await watch.idle();
+      expect(pub.calls).toEqual(["One", "Three"]);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it("clears the label when the transcript disappears and follows a recreated one", async () => {
+    fs.writeFileSync(transcript, customTitle("First"));
+    const pub = fakePublisher();
+    const watch = start(pub);
+    try {
+      await watch.idle();
+      fs.rmSync(transcript);
+      watch.poll(); await watch.idle();
+      fs.writeFileSync(transcript, customTitle("Again"));
+      watch.poll(); await watch.idle();
+      // Equal-size replacement with a different name is followed too.
+      const replacement = transcript + ".new";
+      fs.writeFileSync(replacement, customTitle("Other"));
+      fs.renameSync(replacement, transcript);
+      watch.poll(); await watch.idle();
+      expect(pub.calls).toEqual(["First", undefined, "Again", "Other"]);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it("backs off the fallback scan of other project dirs while nothing is found", async () => {
+    let clock = 0;
+    const pub = fakePublisher();
+    const watch = start(pub, () => clock);
+    const other = path.join(configDir, "projects", "-elsewhere");
+    try {
+      // First poll scanned (nothing). Now the transcript appears in another dir.
+      fs.mkdirSync(other);
+      fs.writeFileSync(path.join(other, `${SID}.jsonl`), customTitle("Elsewhere"));
+      clock = 59_000;
+      watch.poll(); await watch.idle();
+      expect(pub.calls).toEqual([]); // still inside the first backoff window
+      clock = 60_000;
+      watch.poll(); await watch.idle();
+      expect(pub.calls).toEqual(["Elsewhere"]);
+    } finally {
+      watch.stop();
+    }
   });
 });

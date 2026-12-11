@@ -12,10 +12,13 @@
  * Each is re-appended as the session runs, so the LATEST entry of a kind is the
  * current name and a rename shows up near the end of the file.
  *
- * Privacy: only those three metadata fields are read; message content is never
- * parsed or kept. The result goes through `normalizeSessionLabel` (control and
- * bidi characters stripped, 80 code points) and is used only as the in-memory
- * session label the localhost companion displays.
+ * Privacy: a bounded window of raw transcript bytes is scanned (head and tail
+ * on the first read, then appended bytes). Lines that look like one of the
+ * three metadata kinds may be JSON-parsed, but only the allowlisted name field
+ * of a record with a matching `type` is retained; nothing else is kept. The
+ * result goes through `normalizeSessionLabel` (control and bidi characters
+ * stripped, 80 code points) and is used only as the in-memory session label
+ * the localhost companion displays.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -29,6 +32,10 @@ const HEAD_BYTES = 256 * 1024;
 const TAIL_BYTES = 1024 * 1024;
 /** A metadata line is tiny; longer lines are message content and are skipped. */
 const MAX_META_LINE = 16 * 1024;
+/** The fallback scan of other project dirs looks at no more than this many. */
+const MAX_SCANNED_PROJECT_DIRS = 2000;
+/** Longest gap between fallback scans while the transcript cannot be found. */
+const MAX_SCAN_BACKOFF_MS = 5 * 60_000;
 
 type NameKind = "custom-title" | "agent-name" | "ai-title";
 const FIELD: Record<NameKind, string> = {
@@ -61,15 +68,16 @@ function isRegularFile(file: string): boolean {
  * Find the transcript for `sessionId`: the cwd's project directory first, then
  * any project directory (the wrapper's cwd can differ from the session's).
  */
-export function locateTranscript(opts: { configDir: string; cwd: string; sessionId: string }): string | undefined {
+export function locateTranscript(opts: { configDir: string; cwd: string; sessionId: string; scan?: boolean }): string | undefined {
   if (!SAFE_SESSION_ID.test(opts.sessionId)) return undefined;
   const projects = path.join(opts.configDir, "projects");
   const fileName = `${opts.sessionId}.jsonl`;
   const direct = path.join(projects, claudeProjectSlug(opts.cwd), fileName);
   if (isRegularFile(direct)) return direct;
+  if (opts.scan === false) return undefined;
   let entries: fs.Dirent[];
   try {
-    entries = fs.readdirSync(projects, { withFileTypes: true });
+    entries = fs.readdirSync(projects, { withFileTypes: true }).slice(0, MAX_SCANNED_PROJECT_DIRS);
   } catch {
     return undefined;
   }
@@ -89,17 +97,31 @@ export function locateTranscript(opts: { configDir: string; cwd: string; session
 export class TranscriptNameReader {
   private offset = 0;
   private latest: Partial<Record<NameKind, string>> = {};
+  private identity: string | undefined;
 
-  constructor(private readonly file: string) {}
+  constructor(readonly file: string) {}
 
-  /** The current derived label, or undefined when the transcript has no name yet. */
-  read(): string | undefined {
+  /**
+   * The current derived label (undefined while the transcript has no name), or
+   * `gone` when the path no longer holds the regular file first opened: it was
+   * removed, replaced (even by one of equal size) or swapped for a non-file.
+   */
+  read(): { label: string | undefined } | "gone" {
     let fd: number | undefined;
     try {
+      const before = fs.lstatSync(this.file);
+      if (!before.isFile()) return "gone";
       fd = fs.openSync(this.file, "r");
-      const size = fs.fstatSync(fd).size;
+      const stat = fs.fstatSync(fd);
+      const identity = `${stat.dev}:${stat.ino}`;
+      // The opened file must be the one lstat saw (no swap in between) and the
+      // one earlier reads came from.
+      if (!stat.isFile() || identity !== `${before.dev}:${before.ino}`) return "gone";
+      if (this.identity !== undefined && identity !== this.identity) return "gone";
+      this.identity = identity;
+      const size = stat.size;
       if (size < this.offset) {
-        // Rewritten or truncated: start over.
+        // Truncated in place: start over.
         this.offset = 0;
         this.latest = {};
       }
@@ -112,12 +134,13 @@ export class TranscriptNameReader {
           this.offset = this.scan(fd, start, size, start > this.offset);
         }
       }
-    } catch {
-      return this.current();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return "gone";
+      return { label: this.current() };
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
-    return this.current();
+    return { label: this.current() };
   }
 
   private current(): string | undefined {
@@ -171,42 +194,86 @@ export class TranscriptNameReader {
 export interface TranscriptLabelWatch {
   /** Run one check now (also used by tests instead of waiting on the timer). */
   poll(): void;
+  /** Resolves once no publish is in flight (tests). */
+  idle(): Promise<void>;
   stop(): void;
 }
 
 /**
- * Watch the Claude Code transcript for `sessionId` and call `onLabel` whenever
- * the derived label changes (including the first time one appears). The
- * transcript may not exist when the wrapper starts, so it is located lazily.
+ * Watch the Claude Code transcript for `sessionId` and publish the derived
+ * label whenever it differs from the last ACKNOWLEDGED one. One publish is in
+ * flight at a time; later changes coalesce into the next poll, and a failed
+ * publish is retried on the next poll. The transcript may not exist when the
+ * wrapper starts and can be removed or replaced later, so it is (re)located
+ * lazily: the cwd's project dir every poll, the bounded fallback scan with
+ * exponential backoff. A transcript that disappears clears the label until
+ * one is found again.
  */
 export function watchTranscriptLabel(opts: {
   sessionId: string;
   cwd: string;
   configDir: string;
-  onLabel: (label: string | undefined) => void;
+  publish: (label: string | undefined) => Promise<void>;
   intervalMs?: number;
+  now?: () => number;
 }): TranscriptLabelWatch {
+  const intervalMs = opts.intervalMs ?? 10_000;
+  const now = opts.now ?? Date.now;
   let reader: TranscriptNameReader | undefined;
-  let last: string | undefined;
+  let desired: string | undefined;
+  let acknowledged: string | undefined;
+  let inFlight: Promise<void> | undefined;
   let stopped = false;
+  let scanBackoffMs = intervalMs;
+  let nextScanAt = 0;
+
+  const resolveReader = (): TranscriptNameReader | undefined => {
+    const scan = now() >= nextScanAt;
+    const file = locateTranscript({ ...opts, scan });
+    if (file) {
+      scanBackoffMs = intervalMs;
+      nextScanAt = 0;
+      return new TranscriptNameReader(file);
+    }
+    if (scan) {
+      nextScanAt = now() + scanBackoffMs;
+      scanBackoffMs = Math.min(scanBackoffMs * 2, MAX_SCAN_BACKOFF_MS);
+    }
+    return undefined;
+  };
+
+  const observe = (): void => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      reader ??= resolveReader();
+      if (!reader) {
+        desired = undefined;
+        return;
+      }
+      const result = reader.read();
+      if (result !== "gone") {
+        desired = result.label;
+        return;
+      }
+      reader = undefined; // removed or replaced: re-resolve once now
+    }
+    desired = undefined;
+  };
+
   const poll = () => {
     if (stopped) return;
-    if (!reader) {
-      const file = locateTranscript(opts);
-      if (!file) return;
-      reader = new TranscriptNameReader(file);
-    }
-    const label = reader.read();
-    if (label !== last) {
-      last = label;
-      opts.onLabel(label);
-    }
+    observe();
+    if (inFlight || desired === acknowledged) return;
+    const sending = desired;
+    inFlight = opts.publish(sending)
+      .then(() => { acknowledged = sending; }, () => { /* retried on the next poll */ })
+      .finally(() => { inFlight = undefined; });
   };
   poll();
-  const timer = setInterval(poll, opts.intervalMs ?? 10_000);
+  const timer = setInterval(poll, intervalMs);
   timer.unref?.();
   return {
     poll,
+    idle: async () => { while (inFlight) await inFlight; },
     stop: () => {
       stopped = true;
       clearInterval(timer);

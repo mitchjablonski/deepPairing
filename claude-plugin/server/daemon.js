@@ -46674,6 +46674,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   const lastActivityBroadcastAt = /* @__PURE__ */ new Map();
   const AGENT_ACTIVITY_THROTTLE_MS = 5e3;
   const handledStandaloneActivity = /* @__PURE__ */ new WeakSet();
+  const silentActivity = /* @__PURE__ */ new WeakSet();
   function noteActivity(sid) {
     const now = Date.now();
     const meta3 = sessionMeta.get(sid);
@@ -46690,7 +46691,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   }
   app.use("/api/internal/sessions/*", async (c, next) => {
     await next();
-    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page|reply-comment)$/.test(c.req.path)) return;
+    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || silentActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page|reply-comment)$/.test(c.req.path)) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
     const store = sessions.get(sid);
@@ -46733,7 +46734,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     try {
       const response = await run();
       if (response.status < 400) {
-        noteActivity(sessionId);
+        if (!silentActivity.has(c)) noteActivity(sessionId);
         handledStandaloneActivity.add(c);
       }
       return response;
@@ -46754,10 +46755,14 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       store = createSession(sessionId);
       sessions.set(sessionId, store);
     }
-    const label = normalizeSessionLabel(meta3.label);
+    const explicitLabel = normalizeSessionLabel(meta3.label);
+    const derivedLabel = typeof meta3.derivedLabel === "string" ? normalizeSessionLabel(meta3.derivedLabel) : sessionMeta.get(sessionId)?.derivedLabel;
+    const label = explicitLabel ?? derivedLabel;
     sessionMeta.set(sessionId, {
       title: meta3.title ?? sessionId,
       ...label ? { label } : {},
+      ...explicitLabel ? { explicitLabel } : {},
+      ...derivedLabel ? { derivedLabel } : {},
       project: meta3.project ?? "",
       registeredAt: (/* @__PURE__ */ new Date()).toISOString(),
       lastActivity: (/* @__PURE__ */ new Date()).toISOString()
@@ -47191,10 +47196,20 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     const label = normalizeSessionLabel(parsed.body.label);
     const r = requireStore(c, sessionId);
     if (!r.ok) return r.response;
+    silentActivity.add(c);
     return withSessionWrite(c, r.store, () => {
+      const token = c.req.header(REGISTRATION_HEADER);
+      if (stanceExceptions && token && stanceExceptions.resolveToken(token)?.sessionId !== sessionId) {
+        return c.json({ status: "ignored" });
+      }
       const meta3 = sessionMeta.get(sessionId);
-      if (meta3 && label) meta3.label = label;
-      else if (meta3) delete meta3.label;
+      if (meta3) {
+        if (label) meta3.derivedLabel = label;
+        else delete meta3.derivedLabel;
+        const shown = meta3.explicitLabel ?? meta3.derivedLabel;
+        if (shown) meta3.label = shown;
+        else delete meta3.label;
+      }
       return c.json({ status: "labeled" });
     });
   });
