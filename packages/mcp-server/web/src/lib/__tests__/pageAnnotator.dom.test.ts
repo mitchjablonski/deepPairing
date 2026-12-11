@@ -1985,9 +1985,9 @@ describe("annotator main — keyboard comment mode and touch (#714 gap 9)", () =
     expect(ev.defaultPrevented).toBe(false);
   });
 
-  it("forwards C, ?, ], [ and Escape to the parent before Run only", () => {
-    for (const k of ["c", "?", "]", "[", "Escape"]) key(k);
-    expect(posted.filter((m) => m?.dp === "key").map((m) => m.key)).toEqual(["toggle-kbd", "help", "next", "prev", "escape"]);
+  it("forwards C, H, ?, ], [ and Escape to the parent before Run only", () => {
+    for (const k of ["c", "H", "?", "]", "[", "Escape"]) key(k);
+    expect(posted.filter((m) => m?.dp === "key").map((m) => m.key)).toEqual(["toggle-kbd", "toggle-hover", "help", "next", "prev", "escape"]);
     mode({ scripts: true });
     posted.length = 0;
     const ev = key("c");
@@ -2004,6 +2004,62 @@ describe("annotator main — keyboard comment mode and touch (#714 gap 9)", () =
     const drawn = Array.from(document.querySelectorAll("dp-annotator-pin, dp-annotator-badge, dp-annotator-kbd"));
     expect(drawn.length).toBe(3);
     expect(drawn.every((el) => el.getAttribute("aria-hidden") === "true")).toBe(true);
+  });
+
+  // #856 — reading is the default: no outline follows the pointer until the
+  // parent turns comment mode on; clicks point either way.
+  const hoverShown = () => {
+    const h = document.querySelector("dp-annotator-hover") as HTMLElement | null;
+    return !!h && h.style.getPropertyValue("display") !== "none";
+  };
+  it("reading mode (the default) paints no hover outline, yet a click still posts an anchor", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    expect(hoverShown()).toBe(false);
+    mode({});
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    expect(hoverShown()).toBe(false);
+    p.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(posted.some((m) => m?.dp === "anchor")).toBe(true);
+  });
+
+  it("comment mode paints the outline (at once under a still pointer) and leaving it hides it", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    mode({ hover: true });
+    expect(hoverShown()).toBe(true);
+    mode({ hover: false });
+    expect(hoverShown()).toBe(false);
+    mode({ hover: true });
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    expect(hoverShown()).toBe(true);
+    mode({ hover: true, annotate: false });
+    expect(hoverShown()).toBe(false);
+  });
+
+  it("comment mode turning on after the pointer left the frame paints no ghost outline", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    p.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: null }));
+    mode({ annotate: true, hover: true });
+    expect(hoverShown()).toBe(false);
+  });
+
+  it("comment mode turning on right after a touch paints no outline", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    const down = new Event("pointerdown", { bubbles: true, cancelable: true }) as Event & { pointerType?: string };
+    Object.defineProperty(down, "pointerType", { value: "touch" });
+    p.dispatchEvent(down);
+    mode({ annotate: true, hover: true });
+    expect(hoverShown()).toBe(false);
+  });
+
+  it("comment mode turning on while Ctrl/Meta is held paints no outline (the click would pass through)", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, ctrlKey: true }));
+    mode({ annotate: true, hover: true });
+    expect(hoverShown()).toBe(false);
   });
 
   it("after a touch, the compatibility mousemove paints no hover outline", () => {

@@ -9,6 +9,7 @@ import { useEffect, useId, useRef } from "react";
  * help lists the same keys.
  */
 export const PAGE_REVIEW_SHORTCUTS: ReadonlyArray<{ keys: string; description: string }> = [
+  { keys: "H", description: "Comment mode on / off: outline the element under the pointer (off = reading, no outline)" },
   { keys: "C", description: "Toggle keyboard commenting. Turning it on moves focus into the page." },
   { keys: "↓ → / Tab", description: "Go to the next block while keyboard commenting" },
   { keys: "↑ ← / ⇧Tab", description: "Go to the previous block while keyboard commenting" },

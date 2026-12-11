@@ -244,14 +244,18 @@ describe("keyboard comment mode messages (#714 gap 9)", () => {
     expect(isKbdOffMessage({ source: frame, data: { dp: "kbd-off" } }, frame)).toBe(true);
     expect(isKbdOffMessage({ source: otherFrame, data: { dp: "kbd-off" } }, frame)).toBe(false);
     expect(isKbdOffMessage({ source: frame, data: { dp: "kbd-off", on: true } }, frame)).toBe(false);
-    for (const key of ["toggle-kbd", "help", "next", "prev", "escape"]) {
+    for (const key of ["toggle-kbd", "toggle-hover", "help", "next", "prev", "escape"]) {
       expect(acceptFrameKey({ source: frame, data: { dp: "key", key } }, frame)).toBe(key);
     }
     expect(acceptFrameKey({ source: frame, data: { dp: "key", key: "approve" } }, frame)).toBeNull();
     expect(acceptFrameKey({ source: frame, data: { dp: "key", key: "help", x: 1 } }, frame)).toBeNull();
     expect(acceptFrameKey({ source: otherFrame, data: { dp: "key", key: "help" } }, frame)).toBeNull();
     expect(buildModeMessage({ annotate: false, scripts: false, kbd: true, dark: true })).toEqual({
-      dp: "mode", annotate: false, scripts: false, kbd: false, dark: true,
+      dp: "mode", annotate: false, scripts: false, kbd: false, dark: true, hover: false,
     });
+    // #856 — comment mode (the hover outline) needs pointing, and is off unless asked for.
+    expect(buildModeMessage({ annotate: true, scripts: false, kbd: false, dark: false, hover: true })).toMatchObject({ hover: true });
+    expect(buildModeMessage({ annotate: false, scripts: false, kbd: false, dark: false, hover: true })).toMatchObject({ hover: false });
+    expect(buildModeMessage({ annotate: true, scripts: false, kbd: false, dark: false })).toMatchObject({ hover: false });
   });
 });
