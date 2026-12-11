@@ -30632,7 +30632,7 @@ function resolveProjectRoot(opts = {}) {
 }
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 var ASK_JSON = JSON.stringify({
@@ -30643,9 +30643,9 @@ var ASK_JSON = JSON.stringify({
   }
 });
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` (#470). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" (case-insensitive, any
+# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -30691,7 +30691,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+allow([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
@@ -42081,7 +42081,7 @@ function stanceProvenance(r) {
   if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
   return "rejected in the companion";
 }
-function formatRecordStanceOutcome(outcome, scope) {
+function formatRecordStanceOutcome(outcome, scope, options) {
   if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
   const row = outcome.row;
   const id = stanceIdOf(row);
@@ -42101,7 +42101,7 @@ function formatRecordStanceOutcome(outcome, scope) {
   if (outcome.status === "exists") {
     return {
       ok: true,
-      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log) and add it again.`
+      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` + (options?.includeCliRetireHint ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)` : `retire it in the companion ("Retire this stance" in the gate log)`) + " and add it again."
     };
   }
   return {
@@ -42113,7 +42113,7 @@ function formatRecordStanceOutcome(outcome, scope) {
       `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
       `  Scope:   ${scope} only (.deeppairing/preferences.json). ` + (outcome.publishable ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger." : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
       ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
+      options?.includeCliRetireHint ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).` : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
     ].join("\n")
   };
 }
