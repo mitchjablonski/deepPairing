@@ -67,7 +67,9 @@ export function stepTarget(entry: CommentNavEntry, dir: 1 | -1): string | null {
   const at = activeIndex(entry);
   if (at >= 0) return order[(at + dir + n) % n]!;
   if (entry.activeId !== null && entry.lastIndex >= 0) {
-    const i = dir === 1 ? Math.min(entry.lastIndex, n - 1) : entry.lastIndex - 1;
+    // Forward: whatever now sits at its old position (past the end → wrap
+    // to the first). Back: the one before that position.
+    const i = dir === 1 ? (entry.lastIndex >= n ? 0 : entry.lastIndex) : entry.lastIndex - 1;
     return order[(i + n) % n]!;
   }
   return order[dir === 1 ? 0 : n - 1]!;

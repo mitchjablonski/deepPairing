@@ -65,6 +65,17 @@ describe("comment navigation store", () => {
     expect(entry().activeId).toBe("c3");
   });
 
+  it("a removed FINAL item: forward wraps to the first, back goes to the one before it", () => {
+    nav().setOrder(A, ["c1", "c2", "c3"]);
+    nav().jumpTo(A, "c3", { open: true });
+    nav().setOrder(A, ["c1", "c2"]);
+    expect(stepTarget(entry(), 1)).toBe("c1");
+    expect(stepTarget(entry(), -1)).toBe("c2");
+    // The only item removed: nothing to resume from but an empty order.
+    nav().setOrder(A, []);
+    expect(stepTarget(entry(), 1)).toBeNull();
+  });
+
   it("refocus re-places the current pin; closeStepper keeps the highlight; reset forgets the page", () => {
     nav().setOrder(A, ["c1"]);
     nav().refocus(A);

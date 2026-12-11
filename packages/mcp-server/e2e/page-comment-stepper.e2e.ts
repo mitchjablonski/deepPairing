@@ -136,3 +136,51 @@ test("#858 phone: a row tap doesn't jump the scroller; the stepper is a bottom b
     await daemon.close(info);
   }
 });
+
+test("#858 expanded review: Show on page → Reply keeps a near-bottom anchor above the dock; ← List returns", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-stepper-expanded";
+  try {
+    await seed(daemon, session);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { pane, rows } = await openReview(page, daemon, session);
+    await pane.getByTestId("page-expand-toggle").click();
+    const area = pane.getByTestId("page-review-area");
+    await expect(area).toHaveAttribute("data-expanded", "true");
+    // The last comment (paragraph 13 of 14: near the document's end).
+    const last = rows.nth(4);
+    await last.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(250);
+    const before = await rowY(last);
+    await last.click();
+    await expect(pane.getByTestId("page-stepper-position")).toHaveText("Comment 5 of 5");
+    await page.waitForTimeout(300);
+    expect(Math.abs((await rowY(last)) - before)).toBeLessThanOrEqual(1);
+    // Expanded is wide enough for the side rail, so the frame is usually on
+    // screen already; Show on page is offered only when it isn't.
+    const show = pane.getByTestId("page-stepper-show");
+    if (await show.isVisible()) await show.click();
+    const reply = pane.getByTestId("page-stepper-reply");
+    await expect(reply).toBeEnabled({ timeout: 15_000 });
+    await reply.click();
+    await expect(pane.getByTestId("page-stepper-reply-box")).toBeVisible();
+    await page.waitForTimeout(600);
+    const anchor = (await pane.frameLocator("iframe").locator("#p13").boundingBox())!;
+    const bar = (await pane.getByTestId("page-comment-stepper").boundingBox())!;
+    // The anchor's first lines are on screen, above the grown dock.
+    expect(anchor.y).toBeGreaterThanOrEqual(0);
+    expect(anchor.y + 40).toBeLessThanOrEqual(bar.y);
+    if (capture) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: `${SHOTS}/expanded-reply-near-end.png` });
+    }
+    await pane.getByTestId("page-stepper-reply-cancel").click();
+    await pane.getByTestId("page-stepper-list").click();
+    await page.waitForTimeout(250);
+    expect(Math.abs((await rowY(last)) - before)).toBeLessThanOrEqual(1);
+    await expect(last).toBeFocused();
+  } finally {
+    await daemon.close(info);
+  }
+});

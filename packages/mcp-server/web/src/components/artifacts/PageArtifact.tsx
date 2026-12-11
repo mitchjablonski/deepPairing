@@ -453,6 +453,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // #714 gap 13 — the expanded (full-window) review, the shortcut popover,
   // and the screen-reader live region.
   const [expanded, setExpanded] = useState(false);
+  // #858 — the element the review scrolls in: the expanded review area is
+  // its own scroller (fixed, inside rootRef); otherwise the pane around us.
+  const reviewAreaRef = useRef<HTMLDivElement>(null);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const reviewScroller = useCallback(
+    (): HTMLElement | null => (expandedRef.current && reviewAreaRef.current) || scrollParentOf(rootRef.current),
+    [],
+  );
   const [helpOpen, setHelpOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   /** Say something in the live region; repeating the same text alternates a
@@ -835,7 +844,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       origin: "list",
       // #727 — while picking a re-anchor spot the stepper stays shut.
       open: !pickRef.current,
-      listScrollTop: scrollParentOf(rootRef.current)?.scrollTop ?? null,
+      listScrollTop: reviewScroller()?.scrollTop ?? null,
     });
   };
   useLayoutEffect(() => {
@@ -843,7 +852,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!keep) return;
     keepRowRef.current = null;
     const row = rowElement(rootRef.current, keep.id);
-    const scroller = scrollParentOf(rootRef.current);
+    const scroller = reviewScroller();
     if (!row || !scroller) return;
     const delta = row.getBoundingClientRect().top - keep.top;
     if (Math.abs(delta) < 1) return;
@@ -856,17 +865,18 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // a quarter of the way down the part of the frame you can see above the
   // docked stepper, so the bar never covers it.
   const stepperRef = useRef<HTMLDivElement>(null);
+  const stepperShownRef = useRef(false);
   const [frameOnScreen, setFrameOnScreen] = useState(true);
   const measureFrame = useCallback(() => {
     const f = iframeRef.current?.getBoundingClientRect();
     const bar = stepperRef.current?.getBoundingClientRect();
-    const scroller = scrollParentOf(rootRef.current);
+    const scroller = reviewScroller();
     const box =
       scroller && scroller !== document.scrollingElement
         ? scroller.getBoundingClientRect()
         : { top: 0, bottom: window.innerHeight };
     return frameFocusFraction(f ?? { top: 0, bottom: 0 }, { top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight) }, bar ? bar.top : null);
-  }, []);
+  }, [reviewScroller]);
   const placeActivePin = useCallback(() => {
     const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
     const entry = id ? queueRef.current.find((e) => e.comment.id === id) : undefined;
@@ -948,6 +958,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     else if (key === "escape") {
       if (pickRef.current) cancelPickRef.current();
       else if (helpOpen) setHelpOpen(false);
+      else if (stepperShownRef.current) useCommentNavStore.getState().closeStepper(artifactIdRef.current);
       else if (expanded) setExpanded(false);
     }
   };
@@ -1430,6 +1441,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // stays clear of it) or while picking a re-anchor spot.
   const stepperEntry = nav.stepperOpen && !draft && !pick ? queue.find((e) => e.comment.id === nav.activeId) : undefined;
   const stepperShown = !!stepperEntry;
+  stepperShownRef.current = stepperShown;
   useEffect(() => {
     if (!stepperShown) return;
     let raf = 0;
@@ -1452,11 +1464,11 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const backToList = useCallback(() => {
     const store = useCommentNavStore.getState();
     const st = store.byArtifact[artifactIdRef.current];
-    const scroller = scrollParentOf(rootRef.current);
+    const scroller = reviewScroller();
     if (scroller && typeof st?.listScrollTop === "number") scroller.scrollTop = st.listScrollTop;
     store.closeStepper(artifactIdRef.current);
     if (st?.activeId) rowElement(rootRef.current, st.activeId)?.focus?.({ preventScroll: true });
-  }, []);
+  }, [reviewScroller]);
   const showOnPage = useCallback(() => {
     frameWrapRef.current?.scrollIntoView?.({ block: "start" });
     placeActivePin();
@@ -1471,6 +1483,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         ref={stepperRef}
         entry={stepperEntry}
         anchor={pinAnchor(c)}
+        thread={threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))}
         position={position}
         total={nav.order.length}
         onStep={stepComment}
@@ -1525,6 +1538,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         role={expanded ? "region" : undefined}
         aria-label={expanded ? `${artifact.title || "Page"} — expanded review` : undefined}
         data-testid="page-review-area"
+        ref={reviewAreaRef}
         data-expanded={expanded ? "true" : "false"}
         onKeyDown={(e) => {
           if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -1533,6 +1547,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             e.preventDefault();
             e.stopPropagation();
             cancelPick();
+            return;
+          }
+          // #858 — then the stepper (focus on a review row after ] / [).
+          if (stepperShown) {
+            e.preventDefault();
+            e.stopPropagation();
+            useCommentNavStore.getState().closeStepper(artifact.id);
             return;
           }
           if (!expanded) return;

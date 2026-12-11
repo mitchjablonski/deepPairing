@@ -17,9 +17,16 @@ import { useCommentNavStore } from "../../stores/commentNav";
 /** A fake daemon: records every request and answers like the comments API. */
 class FakeDaemon {
   requests: { url: string; body: any }[] = [];
+  /** Set → comment POSTs wait until `release()`. */
+  held: Promise<void> | null = null;
+  release = () => {};
+  hold() {
+    this.held = new Promise<void>((r) => { this.release = r; });
+  }
   fetch = async (url: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     this.requests.push({ url: String(url), body });
+    if (this.held && String(url).endsWith("/api/comments")) await this.held;
     const comment = body?.content
       ? { id: `cmt_srv_${this.requests.length}`, sessionId: "sess_1", acknowledged: false, createdAt: new Date().toISOString(), author: "human", ...body }
       : undefined;
@@ -289,5 +296,131 @@ describe("#858 — discoverability", () => {
     seed();
     render(<PageArtifact artifact={pageArtifact} />);
     expect(screen.getByTestId("page-pointing-hint")).toHaveTextContent("] / [ step through the comments.");
+  });
+});
+
+describe("#858 review fixes — reply fencing, expanded review, thread, keyboard", () => {
+  it("a reply that completes after you stepped on never clears the reply you are typing on the next comment", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    daemon.hold();
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    await userEvent.type(screen.getByLabelText("Reply to comment 1"), "reply on A");
+    await userEvent.click(screen.getByTestId("page-stepper-reply-send"));
+    // Still in flight: step to B and start typing there.
+    await userEvent.click(screen.getByTestId("page-stepper-next"));
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    const b = screen.getByLabelText("Reply to comment 2");
+    await userEvent.type(b, "draft on B");
+    // B can't send while A's send is pending.
+    expect(screen.getByTestId("page-stepper-reply-send")).toBeDisabled();
+    await act(async () => {
+      daemon.release();
+      await Promise.resolve();
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByLabelText("Reply to comment 2")).toHaveValue("draft on B");
+    expect(screen.getByTestId("page-stepper-reply-send")).toBeEnabled();
+    expect(daemon.requests.filter((r) => r.url.endsWith("/api/comments")).map((r) => r.body.parentCommentId)).toEqual(["cmt_1"]);
+  });
+
+  it("an edit made while the same comment's send is pending is kept", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    daemon.hold();
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    const box = screen.getByLabelText("Reply to comment 1");
+    await userEvent.type(box, "first");
+    await userEvent.click(screen.getByTestId("page-stepper-reply-send"));
+    await userEvent.type(box, " and more");
+    await act(async () => {
+      daemon.release();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByLabelText("Reply to comment 1")).toHaveValue("first and more");
+  });
+
+  it("expanded review: the list position and Show on page → ← List use the expanded area's own scroller", async () => {
+    seed();
+    const pane = scrollingPane();
+    pane.scrollTop = 333;
+    render(<PageArtifact artifact={pageArtifact} />, { container: pane.appendChild(document.createElement("div")) });
+    fakeFrameWindow();
+    await userEvent.click(screen.getByTestId("page-expand-toggle"));
+    const area = screen.getByTestId("page-review-area");
+    let top = 0;
+    Object.defineProperty(area, "scrollTop", { get: () => top, set: (v: number) => { top = v; }, configurable: true });
+    const frameBox = screen.getByTestId("page-frame-box");
+    frameBox.scrollIntoView = () => { top = 0; };
+    top = 1500;
+    await userEvent.click(rows()[2]!);
+    expect(useCommentNavStore.getState().byArtifact[pageArtifact.id]?.listScrollTop).toBe(1500);
+    // jsdom has no layout: the frame reads as off screen, so Show on page is offered.
+    await userEvent.click(screen.getByTestId("page-stepper-show"));
+    expect(top).toBe(0);
+    await userEvent.click(screen.getByTestId("page-stepper-list"));
+    expect(top).toBe(1500);
+    // The pane behind the expanded review was never touched.
+    expect(pane.scrollTop).toBe(333);
+    pane.remove();
+  });
+
+  it("Thread shows the whole comment and every reply, also for a comment whose spot is gone (no Show on page)", async () => {
+    useArtifactStore.getState().addComment(human("cmt_1", "Not on this page any more"));
+    useArtifactStore.getState().addComment({
+      ...human("cmt_2", ""), parentCommentId: "cmt_1", author: "agent", content: "Fixed in the next version.",
+      target: { artifactId: pageArtifact.id },
+    });
+    useArtifactStore.getState().addComment({
+      ...human("cmt_3", ""), parentCommentId: "cmt_1", content: "Thanks, checking.",
+      target: { artifactId: pageArtifact.id },
+    });
+    render(<PageArtifact artifact={pageArtifact} />);
+    const win = fakeFrameWindow();
+    fromFrame(win, { dp: "ready" });
+    const pins = win.postMessage.mock.calls.map((c) => c[0]).filter((m: any) => m?.dp === "pins").at(-1) as any;
+    fromFrame(win, { dp: "pins-status", found: [false], key: pins.key });
+    await userEvent.click(screen.getByTestId("page-queue-filter-all"));
+    await userEvent.click(rows()[0]!);
+    expect(screen.queryByTestId("page-stepper-show")).not.toBeInTheDocument();
+    const toggle = screen.getByTestId("page-stepper-thread-toggle");
+    expect(toggle).toHaveTextContent("Thread (2)");
+    await userEvent.click(toggle);
+    const replies = within(screen.getByTestId("page-stepper-thread")).getAllByTestId("page-stepper-thread-reply");
+    expect(replies.map((r) => r.textContent)).toEqual(["AgentFixed in the next version.", "YouThanks, checking."]);
+    expect(screen.getByTestId("page-stepper-text").className).not.toMatch(/line-clamp/);
+    // Escape closes the thread first, then the bar.
+    toggle.focus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-stepper-thread")).not.toBeInTheDocument();
+    expect(stepper()).toBeInTheDocument();
+  });
+
+  it("Escape in the reply box closes it and puts focus back on Reply", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-stepper-reply-box")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId("page-stepper-reply"));
+  });
+
+  it("with focus on a review row, ] moves the bar and Escape there closes it", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    rows()[0]!.focus();
+    await userEvent.keyboard("]");
+    expect(screen.getByTestId("page-stepper-position")).toHaveTextContent("Comment 1 of 3");
+    expect(document.activeElement).toBe(rows()[0]);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(rows()[0]).toHaveAttribute("aria-current", "true");
   });
 });

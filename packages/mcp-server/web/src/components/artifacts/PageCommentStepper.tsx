@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { HtmlAnchor } from "@deeppairing/shared";
+import type { Comment, HtmlAnchor } from "@deeppairing/shared";
 import { htmlAnchorKindLabel } from "../../lib/htmlAnchorDisplay";
 import { stateLabel, type QueueEntry } from "../../lib/pageReviewQueue";
 import { PinDot } from "./PageReviewQueue";
@@ -21,6 +21,8 @@ import { PinDot } from "./PageReviewQueue";
 export interface PageCommentStepperProps {
   entry: QueueEntry;
   anchor: HtmlAnchor;
+  /** Every reply in the comment's thread, oldest first ("Thread" shows them). */
+  thread: readonly Comment[];
   /** 1-based position in the step order; 0 = not in the current filter. */
   position: number;
   total: number;
@@ -44,18 +46,26 @@ const BTN =
   "shrink-0 px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed";
 
 export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperProps>(function PageCommentStepper(
-  { entry, anchor, position, total, onStep, onClose, onBackToList, onShowOnPage, action, onResolve, onReply, onResize, offlineReason = null },
+  { entry, anchor, thread, position, total, onStep, onClose, onBackToList, onShowOnPage, action, onResolve, onReply, onResize, offlineReason = null },
   ref,
 ) {
   const id = useId();
   const [replying, setReplying] = useState(false);
+  const [threadOpen, setThreadOpen] = useState(false);
   const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
+  // The comment a reply is being sent for (null = none in flight).
+  const [sendingFor, setSendingFor] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const replyBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreReplyFocus = useRef(false);
   const commentId = entry.comment.id;
-  // A different comment: its own reply box, closed.
+  // The live comment and text, for a send that completes after you moved on.
+  const live = useRef({ commentId, text });
+  live.current = { commentId, text };
+  // A different comment: its own reply box and thread, closed.
   useEffect(() => {
     setReplying(false);
+    setThreadOpen(false);
     setText("");
   }, [commentId]);
   const firstRender = useRef(true);
@@ -66,28 +76,42 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     }
     onResize?.();
     if (replying) textRef.current?.focus?.({ preventScroll: true });
+    else if (restoreReplyFocus.current) replyBtnRef.current?.focus?.({ preventScroll: true });
+    restoreReplyFocus.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [replying]);
+  }, [replying, threadOpen]);
+  const closeReply = () => {
+    restoreReplyFocus.current = true;
+    setReplying(false);
+  };
 
+  const sending = sendingFor === commentId;
   const send = async () => {
     const body = text.trim();
-    if (!body || sending || !onReply || offlineReason) return;
-    setSending(true);
+    if (!body || sendingFor !== null || !onReply || offlineReason) return;
+    // Fenced to what was sent: a completion clears the box only if you are
+    // still on this comment and haven't changed the text since.
+    const sentFor = commentId;
+    const sentText = text;
+    setSendingFor(sentFor);
     try {
       await onReply(body);
-      setText("");
-      setReplying(false);
+      if (live.current.commentId === sentFor && live.current.text === sentText) {
+        setText("");
+        closeReply();
+      }
     } catch {
       // The store surfaced the error; keep the text for a retry.
     } finally {
-      setSending(false);
+      setSendingFor((f) => (f === sentFor ? null : f));
     }
   };
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     e.preventDefault();
     e.stopPropagation();
-    if (replying) setReplying(false);
+    if (replying) closeReply();
+    else if (threadOpen) setThreadOpen(false);
     else onClose();
   };
 
@@ -134,13 +158,43 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
             {quote && <span className="italic truncate max-w-[24ch] sm:max-w-[40ch]">“{quote}”</span>}
             {entry.replies > 0 && <span>· {entry.replies} {entry.replies === 1 ? "reply" : "replies"}</span>}
           </div>
-          <p className="text-xs text-text-primary line-clamp-2 sm:line-clamp-3 break-words" data-testid="page-stepper-text">
+          <p
+            className={`text-xs text-text-primary break-words ${threadOpen ? "whitespace-pre-wrap" : "line-clamp-2 sm:line-clamp-3"}`}
+            data-testid="page-stepper-text"
+          >
             {entry.comment.content}
           </p>
         </div>
       </div>
-      {(onReply || onShowOnPage || (action && onResolve)) && (
-        <div className="flex flex-wrap items-center gap-1.5">
+      {threadOpen && (
+        <ol
+          className="max-h-[40vh] overflow-y-auto space-y-1.5 pl-7 pr-1"
+          aria-label={`Replies to comment ${entry.index + 1}`}
+          data-testid="page-stepper-thread"
+        >
+          {thread.length === 0 ? (
+            <li className="text-2xs text-text-muted italic">No replies yet.</li>
+          ) : (
+            thread.map((r) => (
+              <li key={r.id} className="text-xs border-l-2 border-border-default pl-2" data-testid="page-stepper-thread-reply">
+                <span className="block text-2xs font-semibold text-text-muted">{r.author === "agent" ? "Agent" : "You"}</span>
+                <span className="block text-text-primary whitespace-pre-wrap break-words">{r.content}</span>
+              </li>
+            ))
+          )}
+        </ol>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setThreadOpen((o) => !o)}
+            aria-expanded={threadOpen}
+            title={threadOpen ? "Hide the thread" : "Read the whole comment and every reply"}
+            className={BTN}
+            data-testid="page-stepper-thread-toggle"
+          >
+            {threadOpen ? "Hide thread" : `Thread${entry.replies > 0 ? ` (${entry.replies})` : ""}`}
+          </button>
           {onShowOnPage && (
             <button type="button" onClick={onShowOnPage} title="Scroll up to the page, where this comment's spot is" className={BTN} data-testid="page-stepper-show">
               ↑ Show on page
@@ -149,6 +203,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           <span className="flex-1" />
           {onReply && !replying && (
             <button
+              ref={replyBtnRef}
               type="button"
               onClick={() => setReplying(true)}
               disabled={!!offlineReason}
@@ -173,8 +228,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
               {action.label}
             </button>
           )}
-        </div>
-      )}
+      </div>
       {replying && onReply && (
         <div className="space-y-1.5" data-testid="page-stepper-reply-box">
           <textarea
@@ -193,13 +247,13 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
             className="w-full resize-y rounded border border-border-default bg-surface-primary px-2 py-1.5 text-xs text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
           />
           <div className="flex justify-end gap-1.5">
-            <button type="button" onClick={() => setReplying(false)} className={BTN} data-testid="page-stepper-reply-cancel">
+            <button type="button" onClick={closeReply} className={BTN} data-testid="page-stepper-reply-cancel">
               Cancel
             </button>
             <button
               type="button"
               onClick={() => void send()}
-              disabled={!text.trim() || sending || !!offlineReason}
+              disabled={!text.trim() || sendingFor !== null || !!offlineReason}
               title={offlineReason ?? undefined}
               className={`${BTN} border-accent-blue bg-accent-blue-dim/40 text-text-primary`}
               data-testid="page-stepper-reply-send"

@@ -1696,12 +1696,32 @@ function scrollNearBottom(el) {
 /** #858 — put an element's top "at" (0..0.9) of the way down THIS frame's
  *  viewport: the stepper asks for a spot in the part of the frame you can
  *  see, clear of the bar docked over its bottom. */
+var scrollSpacer = null;
+/** A spot near the END of the document can't scroll up past the document's
+ *  end, so the docked stepper would cover it: an invisible spacer in our own
+ *  layer (absolutely positioned, so it only extends the scroll range) makes
+ *  room below. Hidden again by any other kind of focus. */
+function setScrollRoom(bottom) {
+  if (bottom === null) {
+    if (scrollSpacer) important(scrollSpacer, { display: "none" });
+    return;
+  }
+  var l = ensureLayer();
+  if (!scrollSpacer || scrollSpacer.parentNode !== l) {
+    scrollSpacer = mk("dp-annotator-spacer");
+    l.appendChild(scrollSpacer);
+  }
+  important(scrollSpacer, { position: "absolute", display: "block", left: "0", top: Math.max(0, Math.round(bottom) - 1) + "px",
+    width: "1px", height: "1px", margin: "0", padding: "0", border: "0", "pointer-events": "none", visibility: "hidden" });
+}
 function scrollToFraction(el, at) {
   if (!el || !el.getBoundingClientRect) return;
   var r = el.getBoundingClientRect();
   var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
   var sx = window.scrollX || window.pageXOffset || 0, sy = window.scrollY || window.pageYOffset || 0;
-  try { window.scrollTo(sx, Math.max(0, r.top + sy - at * vh)); } catch (e) { /* ignore */ }
+  var y = Math.max(0, r.top + sy - at * vh);
+  setScrollRoom(y + vh);
+  try { window.scrollTo(sx, y); } catch (e) { /* ignore */ }
 }
 /** {dp:"focus", index[, block | at]} scrolls to a pin; {dp:"focus", anchor,
  *  block} (a spot that has no pin yet: the composer just opened on it)
@@ -1716,8 +1736,11 @@ function focusPin(index, anchorArg, block, at) {
   try { hit = core.findAnchor(a); } catch (e) { hit = null; }
   if (hit && hit.el) {
     if (typeof at === "number" && at >= 0 && at <= 0.9) scrollToFraction(hit.el, at);
-    else if (block === "end") scrollNearBottom(hit.el);
-    else if (hit.el.scrollIntoView) hit.el.scrollIntoView({ block: "center", behavior: "smooth" });
+    else {
+      setScrollRoom(null);
+      if (block === "end") scrollNearBottom(hit.el);
+      else if (hit.el.scrollIntoView) hit.el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
   }
   if (i < 0) { schedule(); return; }
   reconcile(false);
