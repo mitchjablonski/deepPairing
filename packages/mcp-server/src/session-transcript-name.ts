@@ -181,8 +181,9 @@ export class TranscriptNameReader {
     if (skipFirst) lines = lines.slice(1);
     for (const line of lines) {
       if (line.length === 0 || line.length > MAX_META_LINE) continue;
-      const kind = PRECEDENCE.find((k) => line.includes(`"${k}"`));
-      if (!kind) continue;
+      // Cheap prefilter only; the kind comes from the parsed record's `type`,
+      // so a name value that spells another kind cannot mislead it.
+      if (!PRECEDENCE.some((k) => line.includes(`"${k}"`))) continue;
       let entry: unknown;
       try {
         entry = JSON.parse(line);
@@ -191,7 +192,8 @@ export class TranscriptNameReader {
       }
       if (!entry || typeof entry !== "object") continue;
       const record = entry as Record<string, unknown>;
-      if (record.type !== kind) continue;
+      const kind = PRECEDENCE.find((k) => k === record.type);
+      if (!kind) continue;
       const value = record[FIELD[kind]];
       if (typeof value === "string") this.latest[kind] = value;
     }

@@ -92,6 +92,13 @@ describe("TranscriptNameReader", () => {
     expect(labelOf(reader)).toBe("Renamed");
   });
 
+  it("takes the kind from the record's type, not from a name that spells another kind", () => {
+    fs.writeFileSync(transcript, aiTitle("Generated") + agentName("custom-title"));
+    expect(labelOf(new TranscriptNameReader(transcript))).toBe("custom-title");
+    fs.writeFileSync(transcript, aiTitle("ai-title") + customTitle("agent-name"));
+    expect(labelOf(new TranscriptNameReader(transcript))).toBe("agent-name");
+  });
+
   it("never takes a name from message content", () => {
     fs.writeFileSync(transcript,
       message('{"type":"custom-title","customTitle":"spoof"}') +

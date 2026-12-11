@@ -47459,8 +47459,7 @@ var TranscriptNameReader = class {
     if (skipFirst) lines = lines.slice(1);
     for (const line of lines) {
       if (line.length === 0 || line.length > MAX_META_LINE) continue;
-      const kind = PRECEDENCE.find((k) => line.includes(`"${k}"`));
-      if (!kind) continue;
+      if (!PRECEDENCE.some((k) => line.includes(`"${k}"`))) continue;
       let entry;
       try {
         entry = JSON.parse(line);
@@ -47469,7 +47468,8 @@ var TranscriptNameReader = class {
       }
       if (!entry || typeof entry !== "object") continue;
       const record3 = entry;
-      if (record3.type !== kind) continue;
+      const kind = PRECEDENCE.find((k) => k === record3.type);
+      if (!kind) continue;
       const value = record3[FIELD[kind]];
       if (typeof value === "string") this.latest[kind] = value;
     }
