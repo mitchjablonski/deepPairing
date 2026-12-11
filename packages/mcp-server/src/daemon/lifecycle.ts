@@ -122,11 +122,36 @@ async function probeDaemon(port: number, projectRoot: string, timeoutMs = 1500):
   }
 }
 
+/** What a peer daemon's /api/daemon-info tells a prober. The count fields are
+ *  optional: an older daemon omits them, and a malformed value is dropped. */
+export interface DaemonIdentity {
+  pid: number;
+  projectRoot: string;
+  startedAt: string;
+  version?: string;
+  /** MP1 — drafts waiting on the human (the switcher's "waiting" badge). */
+  pendingCount?: number;
+  /** #192 — human questions the agent still owes an answer. */
+  unansweredQuestionCount?: number;
+}
+
+/** #849 — a peer's count is untrusted input: anything on the local machine can
+ *  answer on a sweep port. Accept only a non-negative integer of plausible
+ *  size; everything else (negative, fractional, string, NaN, huge) collapses
+ *  to undefined, which callers treat as "not reported". */
+const MAX_PEER_COUNT = 1_000_000;
+export function parsePeerCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT
+    ? value
+    : undefined;
+}
+
 /** Ask a running daemon who it is. Returns null if unreachable or not a deepPairing daemon.
  *  II1 — /api/daemon-info does NOT include the authToken (that's the whole point —
  *  the token is delivered via the file-system permission boundary, not over HTTP).
- *  This probe is only for "is something there + what project does it serve". */
-export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promise<{ pid: number; projectRoot: string; startedAt: string; version?: string } | null> {
+ *  This probe is only for "is something there + what project does it serve", plus
+ *  the peer's own waiting counts for the project switcher. */
+export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promise<DaemonIdentity | null> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -138,12 +163,20 @@ export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promi
     // #136 — `version` is optional: a pre-#136 daemon answers /api/daemon-info
     // without it, and absence is meaningful (⇒ stale). Only pass through a
     // string; anything else collapses to undefined ("absent").
-    return {
+    const identity: DaemonIdentity = {
       pid: data.pid,
       projectRoot: data.projectRoot,
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : undefined,
     };
+    // #849 — the counts used to be dropped here, so /api/projects always
+    // reported pendingCount 0 for live peers. Only set a key when the peer sent
+    // a valid value, so an older peer's identity keeps its old shape.
+    const pendingCount = parsePeerCount(data.pendingCount);
+    if (pendingCount !== undefined) identity.pendingCount = pendingCount;
+    const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
+    if (unansweredQuestionCount !== undefined) identity.unansweredQuestionCount = unansweredQuestionCount;
+    return identity;
   } catch {
     return null;
   }
