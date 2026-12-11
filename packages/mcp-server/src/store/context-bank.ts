@@ -5,6 +5,8 @@ import { collectUnansweredQuestions, isClosedArtifactStatus, isDemoSessionId } f
 import { salvageArray, salvageLog } from "./salvage.js";
 import { listAllDecisions, type ProjectDecision } from "./session-scan.js";
 import { readProjectRegistry, type ProjectRegistryReadEntry } from "./project-registry.js";
+import { isDraftAwaitingReview } from "../mcp/tools/types.js";
+import { StandaloneCloseout } from "../daemon/standalone-closeout.js";
 
 /**
  * The context bank — a READ-ONLY cross-project read-model.
@@ -149,8 +151,15 @@ export interface BankSession {
   artifactCount: number;
   openDecisions: BankOpenDecision[];
   openDecisionCount: number;
-  /** Changesets + code_changes still awaiting a verdict. */
+  /** Non-decision drafts still awaiting a verdict (plans, specs, findings,
+   *  pages, changesets, code changes). Decisions are counted in openDecisions. */
   draftReviewCount: number;
+  /** #849 — drafts awaiting your verdict, decisions included: the session's
+   *  "needs you" number, computed by the same rule as the daemon's
+   *  /api/daemon-info pendingCount (isDraftAwaitingReview). */
+  pendingCount: number;
+  /** Draft decisions without an open receipt row to display. */
+  missingDecisionReceiptCount: number;
   /** Human questions with no agent answer (see the intent lane, unanswered.ts). */
   unansweredQuestionCount: number;
   salience: SalienceTag[];
@@ -368,7 +377,9 @@ function mentionsId(haystack: string, id: string): boolean {
  * exactly the noise this feature exists to remove.
  *
  * WHOSE TURN IS IT — the split that matters:
- *   - `needsYou`      = open decisions + draft reviews. Work stalled ON YOU.
+ *   - `needsYou`      = drafts awaiting your verdict, by the SAME rule as the
+ *                       daemon's pendingCount (isDraftAwaitingReview, #849).
+ *                       Work stalled ON YOU.
  *   - `waitingOnAgent`= unanswered human questions. You already did your part;
  *                       the agent owes the answer.
  * These must NOT be summed. The bank's headline number is "what needs me", and
@@ -382,7 +393,7 @@ function mentionsId(haystack: string, id: string): boolean {
  * decides what old means.
  */
 export function deriveSalience(input: {
-  /** Open decisions + draft reviews — the loops that are genuinely YOURS. */
+  /** Drafts awaiting your verdict (decisions included) — the loops that are genuinely YOURS. */
   needsYou: number;
   /** Unanswered human questions — the agent's turn, tracked separately. */
   waitingOnAgent: number;
@@ -484,8 +495,10 @@ export function scanProject(
     project.degradedReason = `decisions scan failed: ${String(err)}`;
   }
 
+  const closeout = new StandaloneCloseout(entry.projectRoot, () => undefined);
   for (const sessionId of dirNames) {
     const session = scanSession({
+      readOnly: closeout.readOptions(sessionId)?.readOnly === true,
       sessionId,
       sessionsDir,
       project: entry,
@@ -514,6 +527,7 @@ function groupBySession(decisions: ProjectDecision[]): Record<string, ProjectDec
 }
 
 function scanSession(input: {
+  readOnly: boolean;
   sessionId: string;
   sessionsDir: string;
   project: ProjectRegistryReadEntry;
@@ -521,7 +535,7 @@ function scanSession(input: {
   now: Date;
   staleAfterDays: number;
 }): BankSession | null {
-  const { sessionId, sessionsDir, project, now, staleAfterDays } = input;
+  const { readOnly, sessionId, sessionsDir, project, now, staleAfterDays } = input;
   const dir = path.join(sessionsDir, sessionId);
   const artFile = path.join(dir, "artifacts.json");
   const commentsFile = path.join(dir, "comments.json");
@@ -567,13 +581,21 @@ function scanSession(input: {
     .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
   flagSuperseded(open, artifacts);
 
-  const draftReviewCount = artifacts.filter(
-    (a) => (a.type === "changeset" || a.type === "code_change") && !isClosedArtifactStatus(a.status),
+  // #849 — "needs you" uses the daemon's pendingCount rule verbatim
+  // (isDraftAwaitingReview), so the bank and the switcher badge agree. It used
+  // to count only decisions plus changeset/code_change drafts, so a session with
+  // a draft plan, spec, findings or page read as "quiet".
+  // Ended or unverified reviews stay in history, but cannot accept a verdict.
+  const awaiting = readOnly ? [] : artifacts.filter(isDraftAwaitingReview);
+  const draftReviewCount = awaiting.filter((a) => a.type !== "decision").length;
+  const openArtifactIds = new Set(open.map((decision) => decision.artifactId));
+  const missingDecisionReceiptCount = awaiting.filter(
+    (a) => a.type === "decision" && !openArtifactIds.has(a.id),
   ).length;
 
   let unansweredQuestionCount = 0;
   try {
-    unansweredQuestionCount = collectUnansweredQuestions(comments).length;
+    if (!readOnly) unansweredQuestionCount = collectUnansweredQuestions(comments).length;
   } catch {
     // A shape the thread-walker can't handle must not lose the whole session.
     unansweredQuestionCount = 0;
@@ -582,7 +604,7 @@ function scanSession(input: {
   const lastActivity = deriveLastActivity(artifacts, [artFile, commentsFile, path.join(dir, "decisions.json")]);
   const { oneLiner, rung, quality } = deriveOneLiner(artifacts, open);
   // The turn split — see deriveSalience. Questions are NOT added in here.
-  const needsYou = open.length + draftReviewCount;
+  const needsYou = awaiting.length;
 
   const session: BankSession = {
     sessionId,
@@ -593,9 +615,11 @@ function scanSession(input: {
     derivationQuality: quality,
     lastActivity,
     artifactCount: artifacts.length,
-    openDecisions: open,
-    openDecisionCount: open.length,
+    openDecisions: readOnly ? [] : open,
+    openDecisionCount: readOnly ? 0 : open.length,
     draftReviewCount,
+    pendingCount: needsYou,
+    missingDecisionReceiptCount,
     unansweredQuestionCount,
     salience: deriveSalience({
       needsYou,
