@@ -40,7 +40,7 @@ import { mountStaticUi } from "../http/static-ui.js";
 import { createDaemonRoutes, createActiveSessionRoutes, type SessionMeta } from "./routes.js";
 import { StanceExceptionRegistry, type StanceFaultPoint } from "./stance-exceptions.js";
 import { CompanionPresence } from "./companion-presence.js";
-import { applyTopLevelGuards } from "../http/guards.js";
+import { applyTopLevelGuards, isLoopbackHost } from "../http/guards.js";
 import { runDemoScript } from "../demo-script.js";
 import { recordMetricEvent } from "../store/metrics-store.js";
 import { recordBroadcastMetric } from "../store/metrics-tap.js";
@@ -189,7 +189,7 @@ export interface CreateDaemonDeps {
 
 export interface Daemon {
   /** Local operator integration only. Omitted when remote review is disabled. */
-  remoteReview?: { origin: RemoteReviewOrigin; grants: RemoteReviewGrants<FileStore> };
+  remoteReview?: { origin: RemoteReviewOrigin; grants: RemoteReviewGrants<FileStore>; app: Hono };
   /** The fully-composed Hono app (guards → internal → public → root routes → static UI). */
   app: Hono;
   /** The WS server (noServer: true — it owns no LISTEN socket; see I5). */
@@ -591,27 +591,27 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // --- Build the HTTP app ---
 
   const app = new Hono();
-  const isRemoteHost = (host: unknown): boolean =>
-    remoteReviewOrigin !== undefined && typeof host === "string" && host.toLowerCase() === remoteReviewOrigin.host;
-  const remoteReview = remoteReviewOrigin ? {
-    origin: remoteReviewOrigin,
-    grants: new RemoteReviewGrants({
+  let remoteReview: Daemon["remoteReview"];
+  if (remoteReviewOrigin) {
+    const grants = new RemoteReviewGrants({
       projectRoot,
       getOpenIncarnation: (sessionId) => {
         const store = sessions.get(sessionId);
         return store && standaloneCloseout.state(sessionId).state === "open" ? store : undefined;
       },
-    }),
-  } : undefined;
-  if (remoteReview) {
-    const remoteApp = createRemoteReviewRoutes({
-      ...remoteReview,
-      readSnapshot: (sessionId, store) => projectRemoteReviewSnapshot(sessionId, store.getArtifacts()),
     });
-    // Exclusive dispatch. The public Host never enters local CORS, static UI
-    // or API routes. The proxy must preserve Host; forwarding headers aren't trusted.
+    remoteReview = {
+      origin: remoteReviewOrigin,
+      grants,
+      app: createRemoteReviewRoutes({
+        origin: remoteReviewOrigin,
+        grants,
+        readSnapshot: (sessionId, store) => projectRemoteReviewSnapshot(sessionId, store.getArtifacts()),
+      }),
+    };
+    // The remote namespace belongs only to the separate listener. Refuse it
+    // here rather than letting it fall through to the local SPA.
     app.use("*", async (c, next) => {
-      if (isRemoteHost(c.req.header("Host"))) return remoteApp.fetch(c.req.raw);
       if (c.req.path === "/remote" || c.req.path.startsWith("/remote/")) return c.notFound();
       return next();
     });
@@ -1262,8 +1262,9 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   //      back-compat path (no hash check).
   function attachUpgradeHandler(server: UpgradeCapableServer): void {
     server.on?.("upgrade", (request: any, socket: any, head: any) => {
-      // Raw upgrades bypass the HTTP app, including its exclusive public Host dispatch.
-      if (isRemoteHost(request.headers?.host)) {
+      // With remote review enabled, enforce the same loopback Host boundary
+      // for local HTTP and WebSocket requests. The remote listener has no upgrades.
+      if (remoteReviewOrigin && !isLoopbackHost(request.headers?.host)) {
         socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
         socket.destroy();
         return;

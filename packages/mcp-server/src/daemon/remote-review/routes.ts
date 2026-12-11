@@ -93,7 +93,6 @@ export function createRemoteReviewRoutes<T extends object, Snapshot extends obje
     if ("status" in body) return c.json({ error: "Invalid invitation request." }, body.status);
 
     const result = grants.redeem(body.invitation);
-    if (result.status === "rate-limited") return c.json({ error: "Too many redemption attempts." }, 429);
     if (result.status === "gone") return c.json({ error: "Invitation no longer available." }, 410);
     if (result.status !== "ok") return c.json({ error: "Invitation not accepted." }, 401);
 

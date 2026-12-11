@@ -5,8 +5,6 @@ import { isStandaloneSessionForProject } from "../../standalone-session-id.js";
 export const INVITATION_LIFETIME_MS = 10 * 60_000;
 export const GRANT_LIFETIME_MS = 2 * 60 * 60_000;
 const MAX_RECORDS = 256;
-const REDEEM_WINDOW_MS = 60_000;
-const MAX_REDEEMS_PER_WINDOW = 60;
 const TOKEN = /^([a-f0-9]{32})\.([a-f0-9]{64})$/;
 const UNKNOWN_DIGEST = Buffer.alloc(32);
 
@@ -30,8 +28,6 @@ export class RemoteReviewGrants<T extends object> {
   private readonly invitations = new Map<string, Record<T>>();
   private readonly grants = new Map<string, Record<T>>();
   private readonly now: () => number;
-  private redeemWindowStart = -Infinity;
-  private redeemAttempts = 0;
 
   constructor(private readonly options: GrantOptions<T>) {
     // These deadlines only live in this process and must survive wall-clock adjustments.
@@ -55,17 +51,8 @@ export class RemoteReviewGrants<T extends object> {
 
   redeem(invitation: unknown):
     | { status: "ok"; grant: string }
-    | CredentialFailure
-    | { status: "rate-limited" } {
+    | CredentialFailure {
     const now = this.now();
-    // One small per-daemon budget. The caller never supplies a network identity.
-    if (now - this.redeemWindowStart >= REDEEM_WINDOW_MS) {
-      this.redeemWindowStart = now;
-      this.redeemAttempts = 0;
-    }
-    if (this.redeemAttempts >= MAX_REDEEMS_PER_WINDOW) return { status: "rate-limited" };
-    this.redeemAttempts++;
-
     const match = this.match(this.invitations, invitation);
     if (!match) return { status: "unauthorized" };
     const { id, record } = match;

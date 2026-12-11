@@ -110,12 +110,19 @@ describe("in-memory remote review credentials", () => {
     expect(grants.issue(sessionId).status).toBe("ok");
   });
 
-  it("bounds the rate of attempted redemptions without spending a valid invitation", () => {
-    const { grants, sessionId, advance } = fixture();
+  it("keeps an invitation redeemable after repeated invalid credentials", () => {
+    const { grants, sessionId } = fixture();
     const invitation = issue(grants, sessionId);
-    for (let i = 0; i < 60; i++) expect(grants.redeem(null)).toEqual({ status: "unauthorized" });
-    expect(grants.redeem(invitation)).toEqual({ status: "rate-limited" });
-    advance(60_000);
+    const first = invitation[0] === "a" ? "b" : "a";
+    const last = invitation.endsWith("a") ? "b" : "a";
+    const unknown = first + invitation.slice(1);
+    const wrongSecret = invitation.slice(0, -1) + last;
+
+    for (let i = 0; i < 61; i++) {
+      for (const invalid of [null, unknown, wrongSecret]) {
+        expect(grants.redeem(invalid)).toEqual({ status: "unauthorized" });
+      }
+    }
     expect(grants.redeem(invitation).status).toBe("ok");
   });
 });
