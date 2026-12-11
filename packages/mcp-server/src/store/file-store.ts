@@ -1390,7 +1390,7 @@ export class FileStore implements IStore {
   }
 
   private verdictFeedbackReservations(commentId: string): Artifact[] {
-    return this.artifacts.flatMap((artifact) => artifact.type === "page"
+    return this.artifacts.flatMap((artifact) => (artifact.type === "page" || artifact.type === "decision")
       ? (artifact.statusHistory ?? []).filter((entry) => entry.feedbackCommentId === commentId).map(() => artifact)
       : []);
   }
