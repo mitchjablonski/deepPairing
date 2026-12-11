@@ -1143,7 +1143,14 @@ function onMove(e) {
   paintHover(t, !!e.altKey, !!(e.ctrlKey || e.metaKey));
 }
 /** The pointer left the frame: drop any pin preview. */
-function onOut(e) { if (!e.relatedTarget && hoverPin !== null) setHoverPin(null, null); }
+function onOut(e) {
+  if (e.relatedTarget) return;
+  if (hoverPin !== null) setHoverPin(null, null);
+  // #856 — the pointer left the frame: nothing is under it, so comment mode
+  // turning on later must not repaint a stale element (a ghost outline).
+  lastHover = null;
+  hideHover();
+}
 function onKey(e) {
   // #725 — the keyup/keypress of a key we handled is ours too, so the page's
   // listeners never see half a keystroke.
@@ -1908,7 +1915,7 @@ function onMessage(e) {
     var wasHover = hoverOn;
     hoverOn = d.hover === true;
     if (!hoverOn) hideHover();
-    else if (!wasHover && lastHover && lastHover.isConnected) paintHover(lastHover, false, false);
+    else if (!wasHover && !touchRecent() && lastHover && lastHover.isConnected) paintHover(lastHover, false, modHeld);
     syncBadges();
     setKbd(d.kbd === true && annotate);
     if (dark !== wasDark) drawKbd();

@@ -1,4 +1,4 @@
-import{a as e}from"./chunk-Dy9vhvp_.js";import{t}from"./react-MiZfE901.js";import{a as n}from"./connection-BYrqNsmQ.js";import{t as r}from"./jsx-runtime-DRdVPR4T.js";import{n as i,o as a,s as o,t as s}from"./api-BBKGdiJ_.js";import{S as c,h as l,s as u}from"./artifact-BW2aAva5.js";import{a as d,d as f,n as p,o as m,r as h,s as g,t as _,u as v}from"./schemas-DIAwpD5w.js";import{A as y,C as b,D as x,E as S,F as C,I as ee,L as w,M as te,N as ne,O as re,P as ie,S as T,T as E,W as ae,X as oe,b as se,j as ce,k as le,nt as ue,ot as de,rt as fe,tt as pe,ut as me,v as he,w as ge,x as _e,y as ve}from"./dist-DdUcRZJS.js";import{f as ye,t as be}from"./useOfflineReason-DmPfkgcw.js";import{i as xe,r as Se}from"./preferences-D5Ma3-YD.js";import{B as Ce,K as D,M as we,N as Te,R as Ee,W as De,c as Oe,h as ke,j as Ae,k as je,l as O,o as Me,s as Ne}from"./index-gcAgkLh4.js";import{t as Pe}from"./PrototypeFrame-DCLbzoE3.js";import{t as Fe}from"./ConceptBadge-DXfvvpN9.js";import{r as Ie}from"./NeverSuggestControl-BgaEDL4v.js";import{t as Le}from"./ArtifactStatusActions-B30Q7bn0.js";var k=e(t(),1),Re=String.raw`
+import{a as e}from"./chunk-Dy9vhvp_.js";import{t}from"./react-MiZfE901.js";import{a as n}from"./connection-BYrqNsmQ.js";import{t as r}from"./jsx-runtime-DRdVPR4T.js";import{n as i,o as a,s as o,t as s}from"./api-BBKGdiJ_.js";import{S as c,h as l,s as u}from"./artifact-BW2aAva5.js";import{a as d,d as f,n as p,o as m,r as h,s as g,t as _,u as v}from"./schemas-DIAwpD5w.js";import{A as y,C as b,D as x,E as S,F as C,I as ee,L as w,M as te,N as ne,O as re,P as ie,S as T,T as E,W as ae,X as oe,b as se,j as ce,k as le,nt as ue,ot as de,rt as fe,tt as pe,ut as me,v as he,w as ge,x as _e,y as ve}from"./dist-DdUcRZJS.js";import{f as ye,t as be}from"./useOfflineReason-DmPfkgcw.js";import{i as xe,r as Se}from"./preferences-D5Ma3-YD.js";import{B as Ce,K as D,M as we,N as Te,R as Ee,W as De,c as Oe,h as ke,j as Ae,k as je,l as O,o as Me,s as Ne}from"./index-BDNpuvRP.js";import{t as Pe}from"./PrototypeFrame-DCLbzoE3.js";import{t as Fe}from"./ConceptBadge-DXfvvpN9.js";import{r as Ie}from"./NeverSuggestControl-BgaEDL4v.js";import{t as Le}from"./ArtifactStatusActions-wG1TvP5E.js";var k=e(t(),1),Re=String.raw`
 "use strict";
 var LIMITS = { locator: 512, quote: 280, affix: 32, header: 200, nodeId: 200, href: 512, sectionHeading: 120, sectionId: 200 };
 var SECTION_HEADS = "h1, h2, h3, h4, h5, h6";
@@ -1071,7 +1071,14 @@ function onMove(e) {
   paintHover(t, !!e.altKey, !!(e.ctrlKey || e.metaKey));
 }
 /** The pointer left the frame: drop any pin preview. */
-function onOut(e) { if (!e.relatedTarget && hoverPin !== null) setHoverPin(null, null); }
+function onOut(e) {
+  if (e.relatedTarget) return;
+  if (hoverPin !== null) setHoverPin(null, null);
+  // #856 — the pointer left the frame: nothing is under it, so comment mode
+  // turning on later must not repaint a stale element (a ghost outline).
+  lastHover = null;
+  hideHover();
+}
 function onKey(e) {
   // #725 — the keyup/keypress of a key we handled is ours too, so the page's
   // listeners never see half a keystroke.
@@ -1836,7 +1843,7 @@ function onMessage(e) {
     var wasHover = hoverOn;
     hoverOn = d.hover === true;
     if (!hoverOn) hideHover();
-    else if (!wasHover && lastHover && lastHover.isConnected) paintHover(lastHover, false, false);
+    else if (!wasHover && !touchRecent() && lastHover && lastHover.isConnected) paintHover(lastHover, false, modHeld);
     syncBadges();
     setKbd(d.kbd === true && annotate);
     if (dark !== wasDark) drawKbd();

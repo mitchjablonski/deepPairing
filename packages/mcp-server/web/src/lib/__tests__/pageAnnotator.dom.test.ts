@@ -2018,6 +2018,31 @@ describe("annotator main — keyboard comment mode and touch (#714 gap 9)", () =
     expect(hoverShown()).toBe(false);
   });
 
+  it("comment mode turning on after the pointer left the frame paints no ghost outline", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    p.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: null }));
+    mode({ annotate: true, hover: true });
+    expect(hoverShown()).toBe(false);
+  });
+
+  it("comment mode turning on right after a touch paints no outline", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    const down = new Event("pointerdown", { bubbles: true, cancelable: true }) as Event & { pointerType?: string };
+    Object.defineProperty(down, "pointerType", { value: "touch" });
+    p.dispatchEvent(down);
+    mode({ annotate: true, hover: true });
+    expect(hoverShown()).toBe(false);
+  });
+
+  it("comment mode turning on while Ctrl/Meta is held paints no outline (the click would pass through)", () => {
+    const p = document.querySelector(".intro")!;
+    p.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, ctrlKey: true }));
+    mode({ annotate: true, hover: true });
+    expect(hoverShown()).toBe(false);
+  });
+
   it("after a touch, the compatibility mousemove paints no hover outline", () => {
     const p = document.querySelector(".intro")!;
     const down = new Event("pointerdown", { bubbles: true, cancelable: true }) as Event & { pointerType?: string };
