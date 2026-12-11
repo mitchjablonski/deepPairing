@@ -19,7 +19,7 @@ const codeArgs = {
   changeType: "modify",
   before: "let config = {};",
   after: "export function loadConfig() { return {}; }",
-  reasoning: "Remove global mutable state from the config loader",
+  reasoning: "Keep global mutable state from the config loader",
 };
 
 const prefsRows = (dir: string) =>
