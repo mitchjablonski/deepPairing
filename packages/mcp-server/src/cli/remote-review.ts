@@ -1,5 +1,5 @@
 import { readDaemonInfo } from "../daemon/lifecycle.js";
-import { INVITATION_LIFETIME_MS, INVITATION_TOKEN } from "../daemon/remote-review/grants.js";
+import { GRANT_LIFETIME_MS, INVITATION_LIFETIME_MS, INVITATION_TOKEN } from "../daemon/remote-review/grants.js";
 import { isLocalPort, readOperatorCapability } from "../daemon/remote-review/operator-capability.js";
 import { parseRemoteReviewOrigin } from "../daemon/remote-review/origin.js";
 import { projectHashOf } from "../project-root.js";
@@ -72,7 +72,8 @@ export async function runRemoteReviewCommand(args: string[], io: RemoteIo): Prom
     `Project: ${terminalValue(io.projectRoot)}`,
     `Session: ${sessionId}`,
     `Origin: ${origin}`,
-    `Read-only access. The single-use link can be redeemed for ${INVITATION_LIFETIME_MS / 60_000} minutes.`,
+    `The single-use link can be redeemed for ${INVITATION_LIFETIME_MS / 60_000} minutes.`,
+    `The reader gets up to ${GRANT_LIFETIME_MS / 3_600_000} hours of read-only access after redeeming it.`,
     "",
   ].join("\n"));
   if (await io.readLine(`Type ${confirmation} to create the link: `) !== confirmation) return fail("Invitation canceled.");
@@ -83,7 +84,7 @@ export async function runRemoteReviewCommand(args: string[], io: RemoteIo): Prom
   }
   if (!result.ok) return fail("The invitation was refused. Check the session and request a new preview.");
   const receipt = await result.json().catch(() => null) as { invitation?: unknown } | null;
-  if (typeof receipt?.invitation !== "string" || !INVITATION_TOKEN.test(receipt.invitation)) {
+  if (typeof receipt?.invitation !== "string" || receipt.invitation.length !== 97 || !INVITATION_TOKEN.test(receipt.invitation)) {
     return fail("The invitation receipt was unreadable. Revoke remote access before retrying.");
   }
 

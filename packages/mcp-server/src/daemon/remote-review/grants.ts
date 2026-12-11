@@ -101,14 +101,13 @@ export class RemoteReviewGrants<T extends object> {
   /** Unexpired operator access can keep a standalone daemon alive. Polling does not extend it. */
   hasLiveAccess(): boolean {
     const now = this.now();
-    let active = false;
     for (const records of [this.previews, this.invitations, this.grants]) {
       for (const [id, record] of records) {
         if (record.expiresAt <= now || !this.isCurrent(record)) records.delete(id);
-        else active = true;
+        else return true;
       }
     }
-    return active;
+    return false;
   }
 
   /** Drop preview confirmations, unredeemed invitations, and browser grants for a local review. */
