@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { withFileLock } from "../store/file-lock.js";
+import { randomBytes } from "node:crypto";
 
 /**
  * #152 — should the daemon auto-open the companion UI in a browser on first
@@ -42,11 +43,15 @@ export function shouldAutoOpenBrowser(env: NodeJS.ProcessEnv): boolean {
 // Reopening several agent sessions at once (say 8 after a restart) started 8
 // daemons and opened 8 tabs. The modes:
 //   - `first`: open only while a project's onboarding is not yet handled, and
-//     at most once per AUTO_OPEN_COALESCE_MS across ALL projects. A start that
-//     loses the machine-wide claim is SUPPRESSED, and that also counts as
-//     handled, so later restarts don't hand each earlier loser a tab in turn.
-//     A launch that was ATTEMPTED but failed is not handled: the next start
-//     retries, up to MAX_LAUNCH_ATTEMPTS.
+//     at most one launch per AUTO_OPEN_COALESCE_MS across ALL projects.
+//       * The start that wins the machine-wide CLAIM launches the opener.
+//       * A start that loses is coalesced. It waits on the winning claim:
+//         when that launch succeeds, the loser's onboarding is handled
+//         (suppressed for good), so later restarts don't hand each earlier
+//         loser a tab in turn. When that launch FAILS, or never reports, the
+//         losers are released and their next start may open.
+//       * A launch that fails is not handled either: the project's next start
+//         retries, up to MAX_LAUNCH_ATTEMPTS.
 //   - `always`: one open per daemon start (the pre-#871 behaviour). Touches
 //     no state.
 //   - `never`: never open.
@@ -65,7 +70,7 @@ export const AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
 /** The mode when DEEPPAIRING_AUTO_OPEN is unset, empty or unrecognised. */
 export const DEFAULT_AUTO_OPEN_MODE: AutoOpenMode = "always";
 
-/** Machine-wide coalescing window: at most one auto-open per window. */
+/** Machine-wide coalescing window: at most one launch per window. */
 export const AUTO_OPEN_COALESCE_MS = 2 * 60_000;
 
 /** Launch attempts per project before `first` stops retrying a failed open. */
@@ -81,44 +86,52 @@ export function resolveAutoOpenMode(raw: string | undefined): { mode: AutoOpenMo
 
 /**
  * One project's onboarding record.
- *   - `launching`: a launch was claimed and not yet reported. A daemon that
- *     dies mid-launch leaves this; it counts as a failed attempt.
- *   - `opened`: the launch succeeded. Handled.
- *   - `suppressed`: no tab, by policy (coalesced). Handled.
- *   - `failed`: the launch was attempted and failed. Retried, bounded.
+ *   - `launching`: this project holds attempt `attemptId`, not yet reported.
+ *     A daemon that dies mid-launch leaves it; it counts as a failed attempt.
+ *   - `opened`: a launch succeeded. Handled.
+ *   - `waiting`: coalesced under another project's claim `waitingOn`, whose
+ *     outcome isn't known yet. Not handled.
+ *   - `suppressed`: coalesced under a claim that DID open a tab. Handled.
+ *   - `released`: coalesced under a claim whose launch failed. Not handled.
+ *   - `failed`: this project's own launch failed. Retried, bounded.
  */
 export interface AutoOpenProjectRecord {
   projectRoot?: string;
   firstStartedAt: string;
-  status: "launching" | "opened" | "suppressed" | "failed";
-  /** Launch attempts made so far. */
+  status: "launching" | "opened" | "waiting" | "suppressed" | "released" | "failed";
+  /** This project's own launch attempts so far. */
   attempts: number;
+  /** The latest attempt this project launched (matches a claim id). */
+  attemptId?: string;
+  /** `waiting` only: the claim this project coalesced under. */
+  waitingOn?: string;
   lastAttemptAt?: string;
   lastError?: string;
 }
 
-export interface AutoOpenSnapshot {
-  project: AutoOpenProjectRecord | null;
-  /** The last machine-wide auto-open claim, in ms (null: none). */
-  lastOpenAt: number | null;
+/** The machine-wide claim: the latest launch, and whether it opened yet. */
+export interface AutoOpenClaim {
+  id: string;
+  projectHash: string;
+  claimedAt: number;
+  outcome: "pending" | "opened";
 }
 
-export interface AutoOpenWrite<T> {
-  /** Replace the project record (omit: unchanged). */
-  project?: AutoOpenProjectRecord;
-  /** Replace the machine-wide claim (omit: unchanged; null: clear it). */
-  lastOpenAt?: number | null;
-  result: T;
+export interface AutoOpenState {
+  claim: AutoOpenClaim | null;
+  /** Keyed by project hash (Record, not Map — house rule). */
+  projects: Record<string, AutoOpenProjectRecord>;
 }
 
 /**
  * The persistent state the `first` policy needs. `update` runs `fn` as ONE
  * atomic read-modify-write across processes: several daemons (one per
  * project) start at once after a restart, and each one asks. The policy is
- * the pure `fn`; the store supplies only the atomicity.
+ * the pure `fn`; the store supplies only the atomicity. `fn` returns the
+ * replacement state, or no `state` to leave it unchanged.
  */
 export interface AutoOpenStateStore {
-  update<T>(projectHash: string, fn: (snapshot: AutoOpenSnapshot) => AutoOpenWrite<T>): T;
+  update<T>(fn: (state: AutoOpenState) => { state?: AutoOpenState; result: T }): T;
 }
 
 export type AutoOpenNoOpenReason =
@@ -130,87 +143,164 @@ export type AutoOpenNoOpenReason =
   | "state-error";
 
 export type AutoOpenDecision =
-  | { open: true; mode: AutoOpenMode; invalidMode: boolean; reason: "always" | "first-start" | "retry"; claimedAt?: number }
-  | { open: false; mode: AutoOpenMode; invalidMode: boolean; reason: AutoOpenNoOpenReason; detail?: string };
+  | {
+      open: true;
+      mode: AutoOpenMode;
+      invalidMode: boolean;
+      reason: "always" | "first-start" | "retry";
+      /** `first` only: the claim this launch holds, and when it was taken. */
+      attemptId?: string;
+      claimedAt?: number;
+    }
+  | {
+      open: false;
+      mode: AutoOpenMode;
+      invalidMode: boolean;
+      reason: AutoOpenNoOpenReason;
+      /** `coalesced` only: did the claim it coalesced under open a tab yet? */
+      claimOutcome?: AutoOpenClaim["outcome"];
+      detail?: string;
+    };
 
 export interface DecideAutoOpenInput {
   env: NodeJS.ProcessEnv;
   projectHash: string;
   projectRoot: string;
   store: AutoOpenStateStore;
+  /** Read INSIDE the store's lock, so claim times are ordered like the lock. */
   now: () => number;
   windowMs?: number;
+  /** Attempt id source; tests inject a deterministic one. */
+  newAttemptId?: () => string;
 }
 
 type Planned =
-  | { open: true; reason: "first-start" | "retry" }
-  | { open: false; reason: "not-first-start" | "coalesced" | "retries-exhausted" };
+  | { open: true; reason: "first-start" | "retry"; attemptId: string; claimedAt: number }
+  | { open: false; reason: "not-first-start" | "retries-exhausted" }
+  | { open: false; reason: "coalesced"; claimOutcome: AutoOpenClaim["outcome"] };
 
-/** The pure `first`-mode transition over one snapshot. */
-export function planFirstMode(
-  s: AutoOpenSnapshot,
-  args: { projectRoot: string; nowMs: number; windowMs: number },
-): AutoOpenWrite<Planned> {
-  const { projectRoot, nowMs, windowMs } = args;
-  const p = s.project;
+/** Is the claim still inside the coalescing window at `nowMs`? A claim stamped
+ *  more than a window in the future (the clock moved back a long way) is
+ *  stale; a slightly-future one is still live. */
+function claimLive(claim: AutoOpenClaim | null, nowMs: number, windowMs: number): claim is AutoOpenClaim {
+  return claim !== null && Math.abs(nowMs - claim.claimedAt) < windowMs;
+}
+
+/** The pure `first`-mode transition for one daemon start. */
+export function planStart(
+  state: AutoOpenState,
+  args: { projectHash: string; projectRoot: string; nowMs: number; windowMs: number; attemptId: string },
+): { state?: AutoOpenState; result: Planned } {
+  const { projectHash, projectRoot, nowMs, windowMs, attemptId } = args;
+  const p = state.projects[projectHash];
+  const live = claimLive(state.claim, nowMs, windowMs) ? state.claim : null;
+
   if (p && (p.status === "opened" || p.status === "suppressed")) {
     return { result: { open: false, reason: "not-first-start" } };
   }
+  // Still waiting on a live, unresolved claim: stay coalesced. A wait on a
+  // claim that's gone, or out of its window without reporting, is released.
+  if (p && p.status === "waiting" && live && live.id === p.waitingOn) {
+    return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+  }
   const attempts = p?.attempts ?? 0;
   if (attempts >= MAX_LAUNCH_ATTEMPTS) return { result: { open: false, reason: "retries-exhausted" } };
-  const base: AutoOpenProjectRecord = {
+
+  const firstStartedAt = p?.firstStartedAt ?? new Date(nowMs).toISOString();
+  if (live) {
+    // Coalesced. A project with its own failed attempt keeps its retry; it
+    // just doesn't launch inside someone else's window.
+    if (attempts > 0) return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+    const record: AutoOpenProjectRecord = live.outcome === "opened"
+      ? { projectRoot, firstStartedAt, status: "suppressed", attempts: 0 }
+      : { projectRoot, firstStartedAt, status: "waiting", attempts: 0, waitingOn: live.id };
+    return {
+      state: { ...state, projects: { ...state.projects, [projectHash]: record } },
+      result: { open: false, reason: "coalesced", claimOutcome: live.outcome },
+    };
+  }
+  const record: AutoOpenProjectRecord = {
     projectRoot,
-    firstStartedAt: p?.firstStartedAt ?? new Date(nowMs).toISOString(),
+    firstStartedAt,
     status: "launching",
-    attempts,
-    ...(p?.lastAttemptAt ? { lastAttemptAt: p.lastAttemptAt } : {}),
+    attempts: attempts + 1,
+    attemptId,
+    lastAttemptAt: new Date(nowMs).toISOString(),
     ...(p?.lastError ? { lastError: p.lastError } : {}),
   };
-  // A claim in the future (the clock moved back) counts as stale, or one
-  // skewed write would silence every open until the clock caught up.
-  const last = s.lastOpenAt;
-  if (last !== null && last <= nowMs && nowMs - last < windowMs) {
-    // Suppressed by policy: handled, so it never gets a tab of its own later.
-    // A project with a failed earlier attempt is left to retry, though.
-    if (p && attempts > 0) return { result: { open: false, reason: "coalesced" } };
-    return { project: { ...base, status: "suppressed" }, result: { open: false, reason: "coalesced" } };
-  }
   return {
-    project: { ...base, status: "launching", attempts: attempts + 1, lastAttemptAt: new Date(nowMs).toISOString() },
-    lastOpenAt: nowMs,
-    result: { open: true, reason: attempts > 0 ? "retry" : "first-start" },
+    state: {
+      claim: { id: attemptId, projectHash, claimedAt: nowMs, outcome: "pending" },
+      projects: { ...state.projects, [projectHash]: record },
+    },
+    result: { open: true, reason: attempts > 0 ? "retry" : "first-start", attemptId, claimedAt: nowMs },
   };
 }
 
 /**
- * The #871 policy. Pure over its inputs: env, a state store and a clock are
- * all injected. Never throws: a state store failure is a no-open decision
- * (a broken HOME must neither cause a tab storm nor crash a boot).
+ * The pure transition for a launch outcome. The launching project's record
+ * changes only if it still holds THIS attempt (a late result never overwrites
+ * a newer attempt). Projects waiting on the attempt are resolved either way:
+ * a success makes their suppression final, a failure releases them, and a
+ * failure also frees the claim so the next start of any project can open.
+ */
+export function applyLaunchResult(
+  state: AutoOpenState,
+  args: { projectHash: string; attemptId: string; ok: boolean; error?: string },
+): AutoOpenState {
+  const { projectHash, attemptId, ok, error } = args;
+  const projects: Record<string, AutoOpenProjectRecord> = {};
+  for (const [hash, rec] of Object.entries(state.projects)) {
+    if (rec.status === "waiting" && rec.waitingOn === attemptId) {
+      const { waitingOn: _w, ...rest } = rec;
+      projects[hash] = { ...rest, status: ok ? "suppressed" : "released" };
+    } else {
+      projects[hash] = rec;
+    }
+  }
+  const own = projects[projectHash];
+  if (own && own.status === "launching" && own.attemptId === attemptId) {
+    projects[projectHash] = ok
+      ? { ...own, status: "opened" }
+      : { ...own, status: "failed", ...(error ? { lastError: error.slice(0, 300) } : {}) };
+  }
+  let claim = state.claim;
+  if (claim && claim.id === attemptId) claim = ok ? { ...claim, outcome: "opened" } : null;
+  return { claim, projects };
+}
+
+/**
+ * The #871 policy. Pure over its inputs: env, a state store, a clock and an
+ * id source are all injected. Never throws: a state store failure is a
+ * no-open decision (a broken HOME must neither cause a tab storm nor crash a
+ * boot).
  */
 export function decideAutoOpen(input: DecideAutoOpenInput): AutoOpenDecision {
   const { env, projectHash, projectRoot, store, now } = input;
   const windowMs = input.windowMs ?? AUTO_OPEN_COALESCE_MS;
+  const newAttemptId = input.newAttemptId ?? (() => randomBytes(8).toString("hex"));
   const { mode, invalid: invalidMode } = resolveAutoOpenMode(env[AUTO_OPEN_ENV]);
   if (!shouldAutoOpenBrowser(env)) return { open: false, mode, invalidMode, reason: "env-opt-out" };
   if (mode === "never") return { open: false, mode, invalidMode, reason: "never" };
   if (mode === "always") return { open: true, mode, invalidMode, reason: "always" };
   try {
-    const nowMs = now();
-    const planned = store.update(projectHash, (s) => planFirstMode(s, { projectRoot, nowMs, windowMs }));
-    return planned.open
-      ? { open: true, mode, invalidMode, reason: planned.reason, claimedAt: nowMs }
+    const attemptId = newAttemptId();
+    // The clock is read inside the locked callback: a time sampled before
+    // the lock could be older than a claim another process stamped while we
+    // waited, and that claim would then read as "in the future".
+    const planned = store.update((s) => planStart(s, { projectHash, projectRoot, nowMs: now(), windowMs, attemptId }));
+    if (planned.open) {
+      return { open: true, mode, invalidMode, reason: planned.reason, attemptId: planned.attemptId, claimedAt: planned.claimedAt };
+    }
+    return planned.reason === "coalesced"
+      ? { open: false, mode, invalidMode, reason: "coalesced", claimOutcome: planned.claimOutcome }
       : { open: false, mode, invalidMode, reason: planned.reason };
   } catch (err) {
     return { open: false, mode, invalidMode, reason: "state-error", detail: String(err) };
   }
 }
 
-/**
- * Report how a `first`-mode launch went. Success marks onboarding handled.
- * Failure leaves it unhandled so the next start retries (bounded), and frees
- * the machine-wide claim if it is still this launch's, so a failed launch
- * doesn't silence the next project's. Never throws.
- */
+/** Report how a `first`-mode launch went (see applyLaunchResult). Never throws. */
 export function recordAutoOpenResult(input: {
   store: AutoOpenStateStore;
   projectHash: string;
@@ -219,28 +309,26 @@ export function recordAutoOpenResult(input: {
   error?: string;
 }): void {
   const { store, projectHash, decision, ok, error } = input;
-  if (decision.reason === "always") return;
+  if (!decision.attemptId) return; // `always`: no state
+  const attemptId = decision.attemptId;
   try {
-    store.update(projectHash, (s) => {
-      if (!s.project) return { result: undefined };
-      const project: AutoOpenProjectRecord = ok
-        ? { ...s.project, status: "opened" }
-        : { ...s.project, status: "failed", ...(error ? { lastError: error.slice(0, 300) } : {}) };
-      const freeClaim = !ok && decision.claimedAt !== undefined && s.lastOpenAt === decision.claimedAt;
-      return { project, ...(freeClaim ? { lastOpenAt: null } : {}), result: undefined };
-    });
+    store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, ok, error }), result: undefined }));
   } catch {
-    /* best effort: an unreported launch reads as a failed attempt next start */
+    /* best effort: an unreported launch reads as failed once its window ends */
   }
 }
 
 /** The one log line for a start that did NOT open a tab. Always names the URL. */
 export function describeNoOpen(decision: Extract<AutoOpenDecision, { open: false }>, url: string): string {
+  const minutes = Math.round(AUTO_OPEN_COALESCE_MS / 60_000);
   const why: Record<AutoOpenNoOpenReason, string> = {
     "env-opt-out": "DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0 is set",
     never: `${AUTO_OPEN_ENV}=never`,
     "not-first-start": `this project's first open is already handled; set ${AUTO_OPEN_ENV}=always to open on every start`,
-    coalesced: `another companion was auto-opened in the last ${Math.round(AUTO_OPEN_COALESCE_MS / 60_000)} minutes; open this one from its URL`,
+    // Never claim a tab opened while the other launch is only outstanding.
+    coalesced: decision.claimOutcome === "opened"
+      ? `another project's companion was opened in the last ${minutes} minutes`
+      : `another project's companion launch is in progress; if it fails, this project's next start can open`,
     "retries-exhausted": `${MAX_LAUNCH_ATTEMPTS} earlier launch attempts failed`,
     "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`,
   };
@@ -249,12 +337,9 @@ export function describeNoOpen(decision: Extract<AutoOpenDecision, { open: false
 }
 
 // ---------------------------------------------------------------------------
-// File-backed store under ~/.deeppairing/auto-open/
-//   projects/<projectHash>.json  one AutoOpenProjectRecord per project
-//   last-open.json               { openedAt } — the machine-wide claim
-// Every update runs under ONE O_EXCL lock (state.lock, store/file-lock.ts), and
-// each file is replaced by atomic rename, so lock-free readers (doctor) always
-// see a whole old or new file.
+// File-backed store: ~/.deeppairing/auto-open/state.json, read-modify-written
+// under the O_EXCL lock state.lock (store/file-lock.ts) and replaced by atomic
+// rename, so lock-free readers (doctor) always see a whole old or new file.
 // ---------------------------------------------------------------------------
 
 function realHomeAutoOpenDir(): string {
@@ -285,24 +370,19 @@ export function setAutoOpenStateDirForTests(dir: string | null): void {
   testDirOverride = dir;
 }
 
-/** Lock wait. The critical section is two small reads and at most two atomic
- *  writes, so even 8+ racing daemons clear it in milliseconds. */
+export const AUTO_OPEN_STATE_FILE = "state.json";
+export const AUTO_OPEN_LOCK_FILE = "state.lock";
+
+/** Lock wait. The critical section is one small read and one atomic write,
+ *  so even 8+ racing daemons clear it in milliseconds. */
 const STATE_LOCK_TIMEOUT_MS = 3_000;
 
-const STATUSES = new Set(["launching", "opened", "suppressed", "failed"]);
+const STATUSES = new Set<AutoOpenProjectRecord["status"]>(["launching", "opened", "waiting", "suppressed", "released", "failed"]);
 
-function readProject(file: string): AutoOpenProjectRecord | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(fs.readFileSync(file, "utf-8"));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-    // Present but unreadable/corrupt: treat it as handled, so a damaged file
-    // can never turn into a tab on every start.
-    return { firstStartedAt: new Date(0).toISOString(), status: "suppressed", attempts: 0 };
-  }
+function sanitizeRecord(raw: unknown): AutoOpenProjectRecord {
   const r = raw as Partial<AutoOpenProjectRecord> | null;
-  if (!r || typeof r !== "object" || !STATUSES.has(r.status as string)) {
+  // A damaged entry reads as handled: it must never turn into a tab per start.
+  if (!r || typeof r !== "object" || !STATUSES.has(r.status as AutoOpenProjectRecord["status"])) {
     return { firstStartedAt: new Date(0).toISOString(), status: "suppressed", attempts: 0 };
   }
   return {
@@ -313,24 +393,38 @@ function readProject(file: string): AutoOpenProjectRecord | null {
   };
 }
 
-/** The last recorded claim, in ms; null when absent or unreadable (not coalesced). */
-function readLastOpen(file: string): number | null {
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as { openedAt?: unknown } | null;
-    const t = typeof raw?.openedAt === "string" ? Date.parse(raw.openedAt) : NaN;
-    return Number.isFinite(t) ? t : null;
-  } catch {
-    return null;
-  }
+function sanitizeClaim(raw: unknown): AutoOpenClaim | null {
+  const c = raw as Partial<AutoOpenClaim> | null;
+  if (!c || typeof c !== "object" || typeof c.id !== "string" || typeof c.claimedAt !== "number" || !Number.isFinite(c.claimedAt)) return null;
+  return {
+    id: c.id,
+    projectHash: typeof c.projectHash === "string" ? c.projectHash : "",
+    claimedAt: c.claimedAt,
+    outcome: c.outcome === "opened" ? "opened" : "pending",
+  };
 }
 
-function paths(root: string, projectHash: string) {
-  if (!/^[A-Za-z0-9_-]+$/.test(projectHash)) throw new Error(`invalid project hash: ${projectHash}`);
-  return {
-    project: path.join(root, "projects", `${projectHash}.json`),
-    lastOpen: path.join(root, "last-open.json"),
-    lock: path.join(root, "state.lock"),
-  };
+/**
+ * Read state.json. Missing → empty. Unparseable → empty, after copying the
+ * bad file aside (`state.json.corrupt-<ms>`, when `preserveCorrupt`) so the
+ * next write never destroys the only copy.
+ */
+function readStateFile(file: string, preserveCorrupt: boolean): AutoOpenState {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf-8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT" && preserveCorrupt) {
+      try { fs.copyFileSync(file, `${file}.corrupt-${Date.now()}`); } catch { /* best effort */ }
+    }
+    return { claim: null, projects: {} };
+  }
+  const o = (raw ?? {}) as { claim?: unknown; projects?: unknown };
+  const projects: Record<string, AutoOpenProjectRecord> = {};
+  if (o.projects && typeof o.projects === "object" && !Array.isArray(o.projects)) {
+    for (const [hash, rec] of Object.entries(o.projects as Record<string, unknown>)) projects[hash] = sanitizeRecord(rec);
+  }
+  return { claim: sanitizeClaim(o.claim), projects };
 }
 
 /**
@@ -340,18 +434,14 @@ function paths(root: string, projectHash: string) {
  */
 export function createFileAutoOpenStateStore(dir?: string): AutoOpenStateStore {
   return {
-    update(projectHash, fn) {
+    update(fn) {
       const root = dir ?? autoOpenStateDir();
-      const p = paths(root, projectHash);
-      fs.mkdirSync(path.dirname(p.project), { recursive: true });
-      return withFileLock(p.lock, () => {
-        const write = fn({ project: readProject(p.project), lastOpenAt: readLastOpen(p.lastOpen) });
-        if (write.lastOpenAt !== undefined) {
-          if (write.lastOpenAt === null) fs.rmSync(p.lastOpen, { force: true });
-          else writeJsonAtomic(p.lastOpen, { openedAt: new Date(write.lastOpenAt).toISOString() });
-        }
-        if (write.project) writeJsonAtomic(p.project, write.project);
-        return write.result;
+      fs.mkdirSync(root, { recursive: true });
+      const file = path.join(root, AUTO_OPEN_STATE_FILE);
+      return withFileLock(path.join(root, AUTO_OPEN_LOCK_FILE), () => {
+        const out = fn(readStateFile(file, true));
+        if (out.state) writeJsonAtomic(file, { version: 1, ...out.state });
+        return out.result;
       }, { label: "Auto-open state lock", timeoutMs: STATE_LOCK_TIMEOUT_MS });
     },
   };
@@ -361,14 +451,13 @@ export function createFileAutoOpenStateStore(dir?: string): AutoOpenStateStore {
 export function readAutoOpenState(projectHash: string, dir?: string): {
   dir: string | null;
   project: AutoOpenProjectRecord | null;
-  lastOpenedAt: string | null;
+  claim: AutoOpenClaim | null;
 } {
   try {
     const root = dir ?? autoOpenStateDir();
-    const p = paths(root, projectHash);
-    const last = readLastOpen(p.lastOpen);
-    return { dir: root, project: readProject(p.project), lastOpenedAt: last === null ? null : new Date(last).toISOString() };
+    const state = readStateFile(path.join(root, AUTO_OPEN_STATE_FILE), false);
+    return { dir: root, project: state.projects[projectHash] ?? null, claim: state.claim };
   } catch {
-    return { dir: null, project: null, lastOpenedAt: null };
+    return { dir: null, project: null, claim: null };
   }
 }

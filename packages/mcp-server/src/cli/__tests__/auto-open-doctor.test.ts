@@ -7,6 +7,7 @@ import path from "node:path";
 import { autoOpenDoctorLines } from "../auto-open-doctor.js";
 import { createFileAutoOpenStateStore, decideAutoOpen, DEFAULT_AUTO_OPEN_MODE, recordAutoOpenResult } from "../../daemon/auto-open.js";
 import { projectHashOf } from "../../project-root.js";
+import { ownLockIdentity } from "../../store/file-lock.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
@@ -33,7 +34,8 @@ describe("autoOpenDoctorLines (#871)", () => {
     expect(text).toContain(`doctor's own shell: not set (default ${DEFAULT_AUTO_OPEN_MODE})`);
     expect(text).toContain("1 launch attempt(s) failed (no browser); retries on the next start (2 left)");
     // The failed launch freed its machine-wide claim.
-    expect(text).toContain("Last auto-open on this machine: none recorded");
+    expect(text).toContain("Latest launch on this machine: none recorded");
+    expect(text).toContain("State lock: not held");
   });
 
   it("flags an invalid value without echoing it, and notes a hard opt-out", () => {
@@ -49,5 +51,25 @@ describe("autoOpenDoctorLines (#871)", () => {
     expect(text).toContain("INVALID value (not shown)");
     expect(text).toContain("hard opt-out");
     expect(text).toContain("no start recorded yet");
+  });
+
+  it("reports the state lock read-only: a live holder, and an unverifiable one it won't call safe", () => {
+    const cwd = tmp();
+    const stateDir = tmp();
+    const lock = path.join(stateDir, "state.lock");
+    fs.writeFileSync(lock, JSON.stringify({ ...ownLockIdentity(), createdAt: new Date().toISOString(), nonce: "n" }));
+    let [line] = autoOpenDoctorLines(cwd, { env: {}, homeDir: tmp(), stateDir });
+    let text = line!.details.join("\n");
+    expect(text).toContain(`State lock held: ${lock} (pid ${process.pid}`);
+    expect(text).toContain("clears on its own");
+    expect(line!.mark).toBe("info");
+
+    fs.writeFileSync(lock, "not a lock body");
+    [line] = autoOpenDoctorLines(cwd, { env: {}, homeDir: tmp(), stateDir });
+    text = line!.details.join("\n");
+    expect(line!.mark).toBe("warn");
+    expect(text).toContain("owner not recorded");
+    expect(text).toContain("neither doctor nor a daemon will remove it");
+    expect(fs.existsSync(lock)).toBe(true);
   });
 });

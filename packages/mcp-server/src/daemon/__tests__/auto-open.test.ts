@@ -21,11 +21,10 @@ import {
   resolveAutoOpenMode,
   shouldAutoOpenBrowser,
   type AutoOpenDecision,
-  type AutoOpenProjectRecord,
-  type AutoOpenSnapshot,
+  type AutoOpenState,
   type AutoOpenStateStore,
-  type AutoOpenWrite,
 } from "../auto-open.js";
+
 
 describe("shouldAutoOpenBrowser (#152)", () => {
   it("opens by default — interactive product behavior is wanted", () => {
@@ -57,26 +56,41 @@ describe("shouldAutoOpenBrowser (#152)", () => {
   });
 });
 
-/** In-memory fake with the file store's contract (one atomic update at a
- *  time; JS is single-threaded). A `broken` flag makes every update throw. */
+/**
+ * In-memory fake with the file store's contract: one atomic update at a time
+ * (JS is single-threaded). `broken` makes every update throw. `onEnter` runs
+ * once at the start of the NEXT update, before its callback: it stands for
+ * other processes that win the lock while this caller waits for it.
+ */
 class FakeAutoOpenState implements AutoOpenStateStore {
-  projects: Record<string, AutoOpenProjectRecord> = {};
-  lastOpenAt: number | null = null;
+  state: AutoOpenState = { claim: null, projects: {} };
   broken = false;
-  update<T>(projectHash: string, fn: (s: AutoOpenSnapshot) => AutoOpenWrite<T>): T {
+  onEnter: (() => void) | null = null;
+  update<T>(fn: (s: AutoOpenState) => { state?: AutoOpenState; result: T }): T {
     if (this.broken) throw new Error("EACCES");
-    const w = fn({ project: this.projects[projectHash] ?? null, lastOpenAt: this.lastOpenAt });
-    if (w.lastOpenAt !== undefined) this.lastOpenAt = w.lastOpenAt;
-    if (w.project) this.projects[projectHash] = w.project;
-    return w.result;
+    const hook = this.onEnter;
+    this.onEnter = null;
+    hook?.();
+    const out = fn(this.state);
+    if (out.state) this.state = out.state;
+    return out.result;
   }
+  get projects() { return this.state.projects; }
 }
 
 const FIRST = { DEEPPAIRING_AUTO_OPEN: "first" } as const;
 const T0 = 1_000_000_000_000;
 
-function decide(store: AutoOpenStateStore, env: NodeJS.ProcessEnv, hash: string, nowMs: number): AutoOpenDecision {
-  return decideAutoOpen({ env, projectHash: hash, projectRoot: `/p/${hash}`, store, now: () => nowMs });
+let ids = 0;
+function decide(store: AutoOpenStateStore, env: NodeJS.ProcessEnv, hash: string, now: number | (() => number)): AutoOpenDecision {
+  return decideAutoOpen({
+    env,
+    projectHash: hash,
+    projectRoot: `/p/${hash}`,
+    store,
+    now: typeof now === "number" ? () => now : now,
+    newAttemptId: () => `att${++ids}`,
+  });
 }
 
 /** One start that, when it opens, reports the launch outcome like the daemon. */
@@ -110,12 +124,95 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     expect(start(store, "aaaa0001", T0 + 10 * AUTO_OPEN_COALESCE_MS)).toMatchObject({ open: false, reason: "not-first-start" });
   });
 
-  it("first: a loser of the machine-wide claim is suppressed AND handled, so it never gets a tab later", () => {
+  it("first: a loser coalesced under a claim that OPENED is suppressed for good", () => {
     const store = new FakeAutoOpenState();
     expect(start(store, "aaaa0001", T0).open).toBe(true);
-    expect(start(store, "bbbb0002", T0 + AUTO_OPEN_COALESCE_MS - 1)).toMatchObject({ open: false, reason: "coalesced" });
+    expect(start(store, "bbbb0002", T0 + AUTO_OPEN_COALESCE_MS - 1)).toMatchObject({ open: false, reason: "coalesced", claimOutcome: "opened" });
     expect(store.projects.bbbb0002).toMatchObject({ status: "suppressed", attempts: 0 });
     expect(start(store, "bbbb0002", T0 + 5 * AUTO_OPEN_COALESCE_MS)).toMatchObject({ open: false, reason: "not-first-start" });
+  });
+
+  it("first: a loser waiting on an outstanding claim becomes suppressed when that launch succeeds", () => {
+    const store = new FakeAutoOpenState();
+    const winner = decide(store, FIRST, "aaaa0001", T0);
+    expect(winner.open).toBe(true);
+    const loser = decide(store, FIRST, "bbbb0002", T0 + 1);
+    expect(loser).toMatchObject({ open: false, reason: "coalesced", claimOutcome: "pending" });
+    expect(store.projects.bbbb0002).toMatchObject({ status: "waiting" });
+    // While the claim is outstanding the log must not say a tab opened.
+    if (!loser.open) expect(describeNoOpen(loser, "http://localhost:1")).toContain("launch is in progress");
+    if (winner.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: winner, ok: true });
+    expect(store.projects.bbbb0002).toMatchObject({ status: "suppressed" });
+    expect(start(store, "bbbb0002", T0 + 10 * AUTO_OPEN_COALESCE_MS).open).toBe(false);
+  });
+
+  it("first: a burst whose winning launch FAILS after 7 coalesced releases them; the next start of another opens", () => {
+    const store = new FakeAutoOpenState();
+    const hashes = Array.from({ length: 8 }, (_, i) => `proj000${i}`);
+    const decisions = hashes.map((h, i) => decide(store, FIRST, h, T0 + i));
+    expect(decisions.filter((d) => d.open)).toHaveLength(1);
+    const winnerIndex = decisions.findIndex((d) => d.open);
+    for (const [i, h] of hashes.entries()) if (i !== winnerIndex) expect(store.projects[h]).toMatchObject({ status: "waiting" });
+
+    const winner = decisions[winnerIndex]!;
+    if (winner.open) recordAutoOpenResult({ store, projectHash: hashes[winnerIndex]!, decision: winner, ok: false, error: "no browser" });
+    expect(store.state.claim).toBeNull();
+    const others = hashes.filter((_, i) => i !== winnerIndex);
+    for (const h of others) expect(store.projects[h]).toMatchObject({ status: "released" });
+
+    // Restart everything EXCEPT the winner, still inside the old window:
+    // exactly one of the others opens, the rest wait on it.
+    const again = others.map((h, i) => start(store, h, T0 + 1_000 + i));
+    expect(again.filter((d) => d.open)).toHaveLength(1);
+    expect(again.filter((d) => !d.open && d.reason === "coalesced")).toHaveLength(6);
+    for (const h of others) expect(store.projects[h]!.status === "opened" || store.projects[h]!.status === "suppressed").toBe(true);
+  });
+
+  it("first: a claim that never reports (daemon died mid-launch) releases its waiters once its window ends", () => {
+    const store = new FakeAutoOpenState();
+    expect(decide(store, FIRST, "aaaa0001", T0).open).toBe(true); // no result recorded
+    expect(decide(store, FIRST, "bbbb0002", T0 + 1)).toMatchObject({ open: false, reason: "coalesced" });
+    expect(decide(store, FIRST, "bbbb0002", T0 + 2)).toMatchObject({ open: false, reason: "coalesced" });
+    expect(start(store, "bbbb0002", T0 + AUTO_OPEN_COALESCE_MS + 1)).toMatchObject({ open: true, reason: "first-start" });
+    // The dead launcher's own record counts as a failed attempt and retries later.
+    expect(start(store, "aaaa0001", T0 + 3 * AUTO_OPEN_COALESCE_MS)).toMatchObject({ open: true, reason: "retry" });
+  });
+
+  it("first: the clock is read inside the lock — a start that waited on the lock can't see a 'future' claim and open twice", () => {
+    // A samples the clock, then waits for the lock; B wins it, claims at a
+    // LATER time and persists. Before the fix, A then read B's claim as in the
+    // future (stale) and opened a second tab. The injected clock ticks per
+    // read, so A's time can only be sampled in-lock if A coalesces.
+    const store = new FakeAutoOpenState();
+    let clock = T0;
+    const now = () => ++clock;
+    let bDecision: AutoOpenDecision | null = null;
+    store.onEnter = () => {
+      bDecision = decide(store, FIRST, "bbbb0002", now);
+    };
+    const aDecision = decide(store, FIRST, "aaaa0001", now);
+    expect(bDecision).toMatchObject({ open: true });
+    expect(aDecision).toMatchObject({ open: false, reason: "coalesced" });
+    expect(store.state.claim).toMatchObject({ projectHash: "bbbb0002" });
+  });
+
+  it("first: the open decision returns the in-lock claim time and attempt id", () => {
+    const store = new FakeAutoOpenState();
+    const d = decide(store, FIRST, "aaaa0001", T0);
+    expect(d).toMatchObject({ open: true, claimedAt: T0 });
+    if (d.open) expect(store.state.claim).toMatchObject({ id: d.attemptId, claimedAt: T0, outcome: "pending" });
+  });
+
+  it("first: a late result for an older attempt never overwrites a newer attempt of the same project", () => {
+    const store = new FakeAutoOpenState();
+    const old = decide(store, FIRST, "aaaa0001", T0); // never reports in time
+    const fresh = decide(store, FIRST, "aaaa0001", T0 + 2 * AUTO_OPEN_COALESCE_MS);
+    expect(fresh).toMatchObject({ open: true, reason: "retry" });
+    if (old.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: old, ok: false, error: "late" });
+    expect(store.projects.aaaa0001).toMatchObject({ status: "launching", attempts: 2 });
+    expect(store.state.claim).not.toBeNull(); // the newer claim stays
+    if (fresh.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: fresh, ok: true });
+    expect(store.projects.aaaa0001).toMatchObject({ status: "opened" });
   });
 
   it("first: a new project after the window opens again", () => {
@@ -124,9 +221,9 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     expect(start(store, "cccc0003", T0 + AUTO_OPEN_COALESCE_MS)).toMatchObject({ open: true, reason: "first-start" });
   });
 
-  it("first: a claim in the future (clock moved back) does not silence opens", () => {
+  it("first: a claim far in the future (clock moved back a long way) is stale", () => {
     const store = new FakeAutoOpenState();
-    store.lastOpenAt = T0 + 60 * 60_000;
+    store.state.claim = { id: "x", projectHash: "zzzz", claimedAt: T0 + 60 * 60_000, outcome: "opened" };
     expect(start(store, "aaaa0001", T0).open).toBe(true);
   });
 
@@ -134,8 +231,7 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     const store = new FakeAutoOpenState();
     expect(start(store, "aaaa0001", T0, false)).toMatchObject({ open: true, reason: "first-start" });
     expect(store.projects.aaaa0001).toMatchObject({ status: "failed", attempts: 1, lastError: "no browser" });
-    // The failed launch freed the machine-wide claim: another project isn't coalesced behind a tab that never opened.
-    expect(store.lastOpenAt).toBeNull();
+    expect(store.state.claim).toBeNull();
     expect(start(store, "aaaa0001", T0 + 1)).toMatchObject({ open: true, reason: "retry" });
     expect(store.projects.aaaa0001).toMatchObject({ status: "opened", attempts: 2 });
     expect(start(store, "aaaa0001", T0 + 10 * AUTO_OPEN_COALESCE_MS).open).toBe(false);
@@ -147,14 +243,7 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     expect(start(store, "aaaa0001", T0 + 99)).toMatchObject({ open: false, reason: "retries-exhausted" });
   });
 
-  it("first: a launch that never reported (daemon died mid-launch) counts as a failed attempt", () => {
-    const store = new FakeAutoOpenState();
-    expect(decide(store, FIRST, "aaaa0001", T0).open).toBe(true); // no result recorded
-    expect(store.projects.aaaa0001).toMatchObject({ status: "launching", attempts: 1 });
-    expect(start(store, "aaaa0001", T0 + AUTO_OPEN_COALESCE_MS)).toMatchObject({ open: true, reason: "retry" });
-  });
-
-  it("first: a project with a failed attempt, coalesced behind another, is left to retry", () => {
+  it("first: a project with a failed attempt, coalesced behind another, keeps its retry", () => {
     const store = new FakeAutoOpenState();
     start(store, "aaaa0001", T0, false);
     expect(start(store, "bbbb0002", T0 + 1).open).toBe(true);
@@ -232,19 +321,23 @@ describe("the file-backed auto-open state (#871)", () => {
     expect(start(createFileAutoOpenStateStore(dir), "bbbb0002", T0 + 2)).toMatchObject({ open: false, reason: "coalesced" });
     expect(readAutoOpenState("aaaa0001", dir)).toMatchObject({
       project: { status: "opened", attempts: 2, lastError: "no browser" },
-      lastOpenedAt: new Date(T0 + 1).toISOString(),
+      claim: { projectHash: "aaaa0001", claimedAt: T0 + 1, outcome: "opened" },
     });
     expect(readAutoOpenState("bbbb0002", dir).project).toMatchObject({ status: "suppressed" });
     expect(readAutoOpenState("ffff9999", dir).project).toBeNull();
   });
 
-  it("a corrupt claim file doesn't block opens; a corrupt project file reads as handled", () => {
+  it("a corrupt state file is preserved aside, then starts from empty", () => {
     const dir = tmp();
-    fs.mkdirSync(path.join(dir, "projects"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "last-open.json"), "{not json");
-    fs.writeFileSync(path.join(dir, "projects", "bbbb0002.json"), "{not json");
+    fs.writeFileSync(path.join(dir, "state.json"), "{not json");
     expect(start(createFileAutoOpenStateStore(dir), "aaaa0001", T0).open).toBe(true);
-    expect(start(createFileAutoOpenStateStore(dir), "bbbb0002", T0 + 10 * AUTO_OPEN_COALESCE_MS).open).toBe(false);
+    expect(fs.readdirSync(dir).some((f) => f.startsWith("state.json.corrupt-"))).toBe(true);
+  });
+
+  it("a damaged project entry reads as handled", () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ version: 1, claim: null, projects: { bbbb0002: { status: 7 } } }));
+    expect(start(createFileAutoOpenStateStore(dir), "bbbb0002", T0)).toMatchObject({ open: false, reason: "not-first-start" });
   });
 
   it("the default dir follows the test redirect, never the real home", () => {
@@ -276,7 +369,8 @@ describe("the file-backed auto-open state (#871)", () => {
     const first = await race(dir, hashes);
     expect(first.filter((d) => d.open)).toHaveLength(1);
     expect(first.filter((d) => !d.open && d.reason === "coalesced")).toHaveLength(7);
-    expect(fs.readdirSync(path.join(dir, "projects"))).toHaveLength(8);
+    const state = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf-8")) as AutoOpenState;
+    expect(Object.keys(state.projects)).toHaveLength(8);
 
     const restart = await race(dir, hashes, 2 * AUTO_OPEN_COALESCE_MS);
     expect(restart.filter((d) => d.open)).toHaveLength(0);

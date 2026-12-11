@@ -8,7 +8,7 @@ var __export = (target, all) => {
 
 // src/cli/doctor.ts
 import fs16 from "node:fs";
-import path14 from "node:path";
+import path15 from "node:path";
 import readline from "node:readline";
 
 // src/daemon/lifecycle.ts
@@ -1091,10 +1091,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path15) {
-  if (!path15)
+function getElementAtPath(obj, path16) {
+  if (!path16)
     return obj;
-  return path15.reduce((acc, key) => acc?.[key], obj);
+  return path16.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1503,11 +1503,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path15, issues) {
+function prefixIssues(path16, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path15);
+    iss.path.unshift(path16);
     return iss;
   });
 }
@@ -1654,16 +1654,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path15 = []) => {
+  const processError = (error52, path16 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path16, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path16, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path16, ...issue2.path]);
       } else {
-        const fullpath = [...path15, ...issue2.path];
+        const fullpath = [...path16, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1690,17 +1690,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error52, path15 = []) => {
+  const processError = (error52, path16 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path16, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path16, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path16, ...issue2.path]);
       } else {
-        const fullpath = [...path15, ...issue2.path];
+        const fullpath = [...path16, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1732,8 +1732,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path15 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path15) {
+  const path16 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path16) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -14425,13 +14425,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path15 = ref.slice(1).split("/").filter(Boolean);
-  if (path15.length === 0) {
+  const path16 = ref.slice(1).split("/").filter(Boolean);
+  if (path16.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path15[0] === defsKey) {
-    const key = path15[1];
+  if (path16[0] === defsKey) {
+    const key = path16[1];
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -19021,6 +19021,7 @@ function preflightDoctorLines(report) {
 
 // src/cli/auto-open-doctor.ts
 import os7 from "node:os";
+import path14 from "node:path";
 
 // src/daemon/auto-open.ts
 import fs15 from "node:fs";
@@ -19055,15 +19056,10 @@ function autoOpenStateDir() {
   }
   return realHomeAutoOpenDir();
 }
-var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "suppressed", "failed"]);
-function readProject(file2) {
-  let raw;
-  try {
-    raw = JSON.parse(fs15.readFileSync(file2, "utf-8"));
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
-  }
+var AUTO_OPEN_STATE_FILE = "state.json";
+var AUTO_OPEN_LOCK_FILE = "state.lock";
+var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "waiting", "suppressed", "released", "failed"]);
+function sanitizeRecord(raw) {
   const r = raw;
   if (!r || typeof r !== "object" || !STATUSES.has(r.status)) {
     return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
@@ -19075,31 +19071,43 @@ function readProject(file2) {
     attempts: typeof r.attempts === "number" && Number.isFinite(r.attempts) ? r.attempts : MAX_LAUNCH_ATTEMPTS
   };
 }
-function readLastOpen(file2) {
-  try {
-    const raw = JSON.parse(fs15.readFileSync(file2, "utf-8"));
-    const t = typeof raw?.openedAt === "string" ? Date.parse(raw.openedAt) : NaN;
-    return Number.isFinite(t) ? t : null;
-  } catch {
-    return null;
-  }
-}
-function paths(root, projectHash) {
-  if (!/^[A-Za-z0-9_-]+$/.test(projectHash)) throw new Error(`invalid project hash: ${projectHash}`);
+function sanitizeClaim(raw) {
+  const c = raw;
+  if (!c || typeof c !== "object" || typeof c.id !== "string" || typeof c.claimedAt !== "number" || !Number.isFinite(c.claimedAt)) return null;
   return {
-    project: path13.join(root, "projects", `${projectHash}.json`),
-    lastOpen: path13.join(root, "last-open.json"),
-    lock: path13.join(root, "state.lock")
+    id: c.id,
+    projectHash: typeof c.projectHash === "string" ? c.projectHash : "",
+    claimedAt: c.claimedAt,
+    outcome: c.outcome === "opened" ? "opened" : "pending"
   };
+}
+function readStateFile(file2, preserveCorrupt) {
+  let raw;
+  try {
+    raw = JSON.parse(fs15.readFileSync(file2, "utf-8"));
+  } catch (err) {
+    if (err.code !== "ENOENT" && preserveCorrupt) {
+      try {
+        fs15.copyFileSync(file2, `${file2}.corrupt-${Date.now()}`);
+      } catch {
+      }
+    }
+    return { claim: null, projects: {} };
+  }
+  const o = raw ?? {};
+  const projects = {};
+  if (o.projects && typeof o.projects === "object" && !Array.isArray(o.projects)) {
+    for (const [hash2, rec] of Object.entries(o.projects)) projects[hash2] = sanitizeRecord(rec);
+  }
+  return { claim: sanitizeClaim(o.claim), projects };
 }
 function readAutoOpenState(projectHash, dir) {
   try {
     const root = dir ?? autoOpenStateDir();
-    const p = paths(root, projectHash);
-    const last = readLastOpen(p.lastOpen);
-    return { dir: root, project: readProject(p.project), lastOpenedAt: last === null ? null : new Date(last).toISOString() };
+    const state = readStateFile(path13.join(root, AUTO_OPEN_STATE_FILE), false);
+    return { dir: root, project: state.projects[projectHash] ?? null, claim: state.claim };
   } catch {
-    return { dir: null, project: null, lastOpenedAt: null };
+    return { dir: null, project: null, claim: null };
   }
 }
 
@@ -19121,17 +19129,42 @@ function describeSetting(r) {
 }
 function describeProject(p) {
   if (!p) return "no start recorded yet (its next start in first mode counts as first)";
+  const left = Math.max(0, MAX_LAUNCH_ATTEMPTS - p.attempts);
+  const retries = left > 0 ? `retries on the next start (${left} left)` : "no retries left";
   switch (p.status) {
     case "opened":
       return `opened (first start ${p.firstStartedAt}); later starts don't open`;
     case "suppressed":
-      return `handled without a tab (another companion opened within the window; first start ${p.firstStartedAt})`;
+      return `handled without a tab: another project's companion opened within the window (first start ${p.firstStartedAt})`;
+    case "waiting":
+      return "waiting on another project's companion launch; if it fails or never reports, this project's next start can open";
+    case "released":
+      return "another project's launch failed while this one waited; its next start can open";
+    case "launching":
+      return `launch attempt ${p.attempts} not reported (in progress, or the daemon stopped mid-launch); ${retries}`;
     case "failed":
-    case "launching": {
-      const left = Math.max(0, MAX_LAUNCH_ATTEMPTS - p.attempts);
-      return `${p.attempts} launch attempt(s) failed${p.lastError ? ` (${p.lastError})` : ""}; ${left > 0 ? `retries on the next start (${left} left)` : "no retries left"}`;
-    }
+      return `${p.attempts} launch attempt(s) failed${p.lastError ? ` (${p.lastError})` : ""}; ${retries}`;
   }
+}
+function describeClaim(c) {
+  if (!c) return "none recorded";
+  const at = new Date(c.claimedAt).toISOString();
+  return c.outcome === "opened" ? `opened at ${at}` : `launch claimed at ${at}, not reported as opened`;
+}
+function lockLines(dir) {
+  const reports = inspectLocks([dir], 0).filter((r) => path14.basename(r.path).startsWith(AUTO_OPEN_LOCK_FILE));
+  if (reports.length === 0) return { warn: false, lines: [`State lock: not held (${path14.join(dir, AUTO_OPEN_LOCK_FILE)})`] };
+  let warn = false;
+  const lines = reports.map((r) => {
+    const age = r.ageMs === null ? "?" : `${Math.round(r.ageMs / 1e3)}s`;
+    const owner = r.owner?.pid ? `pid ${r.owner.pid}${r.owner.hostname ? ` on ${r.owner.hostname}` : ""}` : "owner not recorded";
+    const base = `State lock ${r.kind === "lock" ? "" : `(${r.kind} guard) `}held: ${r.path} (${owner}, ${r.state}${r.why ? `: ${r.why}` : ""}, age ${age})`;
+    if (r.state === "alive") return `${base}. A daemon is deciding right now; this clears on its own.`;
+    warn = true;
+    if (r.state === "dead") return `${base}. Its owner is provably gone; the next daemon start breaks it automatically.`;
+    return `${base}. Its owner can't be verified, so neither doctor nor a daemon will remove it, and auto-open in first mode is skipped while it stays. Stop every deepPairing daemon, then delete it by hand.`;
+  });
+  return { warn, lines };
 }
 function autoOpenDoctorLines(cwd, opts = {}) {
   const env = opts.env ?? process.env;
@@ -19152,15 +19185,19 @@ function autoOpenDoctorLines(cwd, opts = {}) {
   if (!shouldAutoOpenBrowser(env)) {
     details.push("doctor's own shell sets DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0: a hard opt-out for a daemon started from it, whatever the setting.");
   }
+  let lockWarn = false;
   if (state.dir) {
     details.push(
       `This project (first mode): ${describeProject(state.project)}`,
-      `Last auto-open on this machine: ${state.lastOpenedAt ?? "none recorded"} (${state.dir})`
+      `Latest launch on this machine: ${describeClaim(state.claim)} (${state.dir})`
     );
+    const lock = lockLines(state.dir);
+    lockWarn = lock.warn;
+    details.push(...lock.lines);
   }
   details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL.");
   return [{
-    mark: anyInvalid ? "warn" : "info",
+    mark: anyInvalid || lockWarn ? "warn" : "info",
     text: `Companion auto-open (${AUTO_OPEN_ENV}) as visible to doctor${anyInvalid ? ": an INVALID value is set" : ""}`,
     details
   }];
@@ -19214,9 +19251,9 @@ function bold(text) {
 }
 async function doctor(cwd, opts = {}) {
   console.log(bold("\n  deepPairing doctor\n"));
-  const dpDir = path14.join(cwd, ".deeppairing");
-  const infoFile = path14.join(dpDir, "daemon.json");
-  const logFile = path14.join(dpDir, "daemon.log");
+  const dpDir = path15.join(cwd, ".deeppairing");
+  const infoFile = path15.join(dpDir, "daemon.json");
+  const logFile = path15.join(dpDir, "daemon.log");
   const fixes = [];
   let info = null;
   if (fs16.existsSync(infoFile)) {
@@ -19460,7 +19497,7 @@ async function doctor(cwd, opts = {}) {
       for (const l of rest) console.log(`    ${dim(l)}`);
     }
   }
-  const gitignorePath = path14.join(cwd, ".gitignore");
+  const gitignorePath = path15.join(cwd, ".gitignore");
   if (fs16.existsSync(gitignorePath)) {
     const content = fs16.readFileSync(gitignorePath, "utf-8");
     if (content.includes(".deeppairing/") || content.includes(".deeppairing")) {
@@ -19478,7 +19515,7 @@ async function doctor(cwd, opts = {}) {
   } else {
     console.log(`  ${dim("\xB7")} No .gitignore in this directory (skipping that check)`);
   }
-  const mcpPath = path14.join(opts.workspaceDir ?? cwd, ".mcp.json");
+  const mcpPath = path15.join(opts.workspaceDir ?? cwd, ".mcp.json");
   const launcher = inspectMcpLauncher(mcpPath);
   if (launcher) {
     const replacement = installedMcpServerConfig();
@@ -19492,7 +19529,7 @@ async function doctor(cwd, opts = {}) {
       });
     }
   }
-  const hookLocalPath = path14.join(cwd, ".claude", "settings.local.json");
+  const hookLocalPath = path15.join(cwd, ".claude", "settings.local.json");
   const pluginManaged = opts.pluginManaged ?? isPluginManaged();
   const pluginHookSource = opts.protectSharedScopes ? "declared by the installed plugin (activation not verified)" : "provided by the plugin";
   if (pluginManaged && opts.protectSharedScopes) {
@@ -19718,7 +19755,7 @@ async function doctor(cwd, opts = {}) {
     console.log(`  ${dim(`\xB7 Could not check philosophy ledger health: ${err}`)}`);
   }
   try {
-    const globalDir = path14.dirname(getGlobalStore().getLedgerPath());
+    const globalDir = path15.dirname(getGlobalStore().getLedgerPath());
     const roots = [dpDir, globalDir];
     const rank = { clear: 0, doctor: 1, recover: 2, break: 3, lock: 4 };
     const locks = inspectLocks(roots).sort((a, b) => rank[a.kind] - rank[b.kind]);
@@ -19736,7 +19773,7 @@ async function doctor(cwd, opts = {}) {
         } else if (lock.state === "dead") {
           fixes.push({
             label: `Remove dead-owner ${what.toLowerCase()} ${lock.path}`,
-            requiresExplicitConfirmation: opts.protectSharedScopes && (lock.path === globalDir || lock.path.startsWith(globalDir + path14.sep)),
+            requiresExplicitConfirmation: opts.protectSharedScopes && (lock.path === globalDir || lock.path.startsWith(globalDir + path15.sep)),
             apply: () => {
               try {
                 const r = clearDeadLockFile(lock.path);

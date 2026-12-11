@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes6, createHash: createHash7 } = __require("crypto");
+    var { randomBytes: randomBytes7, createHash: createHash7 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2826,7 +2826,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key2 = randomBytes6(16).toString("base64");
+      const key2 = randomBytes7(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -24731,16 +24731,16 @@ var handleParsingNestedValues = (form, key2, value) => {
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/url.js
 var splitPath = (path41) => {
-  const paths2 = path41.split("/");
-  if (paths2[0] === "") {
-    paths2.shift();
+  const paths = path41.split("/");
+  if (paths[0] === "") {
+    paths.shift();
   }
-  return paths2;
+  return paths;
 };
 var splitRoutingPath = (routePath) => {
   const { groups, path: path41 } = extractGroupsFromPath(routePath);
-  const paths2 = splitPath(path41);
-  return replaceGroupMarks(paths2, groups);
+  const paths = splitPath(path41);
+  return replaceGroupMarks(paths, groups);
 };
 var extractGroupsFromPath = (path41) => {
   const groups = [];
@@ -24751,17 +24751,17 @@ var extractGroupsFromPath = (path41) => {
   });
   return { groups, path: path41 };
 };
-var replaceGroupMarks = (paths2, groups) => {
+var replaceGroupMarks = (paths, groups) => {
   for (let i = groups.length - 1; i >= 0; i--) {
     const [mark] = groups[i];
-    for (let j = paths2.length - 1; j >= 0; j--) {
-      if (paths2[j].includes(mark)) {
-        paths2[j] = paths2[j].replace(mark, groups[i][1]);
+    for (let j = paths.length - 1; j >= 0; j--) {
+      if (paths[j].includes(mark)) {
+        paths[j] = paths[j].replace(mark, groups[i][1]);
         break;
       }
     }
   }
-  return paths2;
+  return paths;
 };
 var patternCache = {};
 var getPattern = (label, next) => {
@@ -26371,9 +26371,9 @@ var RegExpRouter = class {
       });
       return;
     }
-    const paths2 = checkOptionalParameter(path41) || [path41];
-    for (let i = 0, len = paths2.length; i < len; i++) {
-      const path210 = paths2[i];
+    const paths = checkOptionalParameter(path41) || [path41];
+    for (let i = 0, len = paths.length; i < len; i++) {
+      const path210 = paths[i];
       Object.keys(routes).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
           routes[m][path210] ||= [
@@ -26780,7 +26780,7 @@ import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs33 from "node:fs";
 import path39 from "node:path";
 import { spawn } from "node:child_process";
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -28471,12 +28471,12 @@ function senseProjectGuardrails(projectRoot2) {
   }
   const guardrails = [];
   for (const sensor of GUARDRAIL_RULES) {
-    const paths2 = [
+    const paths = [
       ...sensor.dirs.filter(isDir),
       ...candidates.filter((rel) => matchesGuardrailFile(sensor, rel))
     ];
-    if (paths2.length > 0) {
-      guardrails.push({ category: sensor.category, paths: paths2, rationale: sensor.rationale });
+    if (paths.length > 0) {
+      guardrails.push({ category: sensor.category, paths, rationale: sensor.rationale });
     }
   }
   return guardrails;
@@ -34845,13 +34845,13 @@ var field = (values, key2) => list(values).map((v2) => record2(v2)[key2]);
 function artifactProposal(type, title, value) {
   const c = record2(value);
   let text = [];
-  let paths2 = [];
+  let paths = [];
   let concepts = [];
   let body = [];
   switch (type) {
     case "research":
       text = [title, c.summary, ...field(c.findings, "title"), ...field(c.findings, "recommendation")];
-      paths2 = list(c.findings).flatMap((f) => field(record2(f).evidence, "filePath"));
+      paths = list(c.findings).flatMap((f) => field(record2(f).evidence, "filePath"));
       break;
     case "decision":
       text = [c.context, ...field(c.options, "title"), ...field(c.options, "description")];
@@ -34861,17 +34861,17 @@ function artifactProposal(type, title, value) {
       text = [title, c.objective, ...field(c.requirements, "statement"), ...field(c.requirements, "rationale"), ...field(c.tasks, "description")];
       break;
     case "plan":
-      paths2 = list(c.steps).flatMap((s) => list(record2(s).files).map((f) => typeof f === "string" ? f : record2(f).filePath));
-      text = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths2];
+      paths = list(c.steps).flatMap((s) => list(record2(s).files).map((f) => typeof f === "string" ? f : record2(f).filePath));
+      text = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths];
       break;
     case "code_change":
       text = [c.filePath, c.reasoning];
-      paths2 = [c.filePath];
+      paths = [c.filePath];
       concepts = [record2(c.concept).name];
       break;
     case "changeset":
       text = [title, c.summary, ...list(c.risks)];
-      paths2 = field(c.files, "path");
+      paths = field(c.files, "path");
       break;
     case "debrief":
       text = [title, c.summary, ...field(c.sections, "title"), ...field(c.decisionsMade, "what")];
@@ -34892,7 +34892,7 @@ function artifactProposal(type, title, value) {
   const bodyText = strings(body);
   return {
     text: [...head, ...bodyText],
-    paths: strings(paths2),
+    paths: strings(paths),
     concepts: strings(concepts),
     // A debrief reports what already happened; it is not a fresh proposal.
     // Recalled rejections still surface as advice, but cannot prevent the
@@ -49016,6 +49016,7 @@ function safeHeartbeatTick(tick2, log2, state, escalate) {
 import fs31 from "node:fs";
 import os6 from "node:os";
 import path36 from "node:path";
+import { randomBytes as randomBytes5 } from "node:crypto";
 function shouldAutoOpenBrowser(env) {
   const noOpen = (env.DEEPPAIRING_NO_OPEN ?? "").trim().toLowerCase();
   if (noOpen === "1" || noOpen === "true" || noOpen === "yes") return false;
@@ -49032,67 +49033,102 @@ function resolveAutoOpenMode(raw2) {
   if (v2 === "first" || v2 === "always" || v2 === "never") return { mode: v2, invalid: false };
   return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: true };
 }
-function planFirstMode(s, args) {
-  const { projectRoot: projectRoot2, nowMs, windowMs } = args;
-  const p = s.project;
+function claimLive(claim2, nowMs, windowMs) {
+  return claim2 !== null && Math.abs(nowMs - claim2.claimedAt) < windowMs;
+}
+function planStart(state, args) {
+  const { projectHash, projectRoot: projectRoot2, nowMs, windowMs, attemptId } = args;
+  const p = state.projects[projectHash];
+  const live = claimLive(state.claim, nowMs, windowMs) ? state.claim : null;
   if (p && (p.status === "opened" || p.status === "suppressed")) {
     return { result: { open: false, reason: "not-first-start" } };
   }
+  if (p && p.status === "waiting" && live && live.id === p.waitingOn) {
+    return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+  }
   const attempts = p?.attempts ?? 0;
   if (attempts >= MAX_LAUNCH_ATTEMPTS) return { result: { open: false, reason: "retries-exhausted" } };
-  const base = {
+  const firstStartedAt = p?.firstStartedAt ?? new Date(nowMs).toISOString();
+  if (live) {
+    if (attempts > 0) return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+    const record4 = live.outcome === "opened" ? { projectRoot: projectRoot2, firstStartedAt, status: "suppressed", attempts: 0 } : { projectRoot: projectRoot2, firstStartedAt, status: "waiting", attempts: 0, waitingOn: live.id };
+    return {
+      state: { ...state, projects: { ...state.projects, [projectHash]: record4 } },
+      result: { open: false, reason: "coalesced", claimOutcome: live.outcome }
+    };
+  }
+  const record3 = {
     projectRoot: projectRoot2,
-    firstStartedAt: p?.firstStartedAt ?? new Date(nowMs).toISOString(),
+    firstStartedAt,
     status: "launching",
-    attempts,
-    ...p?.lastAttemptAt ? { lastAttemptAt: p.lastAttemptAt } : {},
+    attempts: attempts + 1,
+    attemptId,
+    lastAttemptAt: new Date(nowMs).toISOString(),
     ...p?.lastError ? { lastError: p.lastError } : {}
   };
-  const last = s.lastOpenAt;
-  if (last !== null && last <= nowMs && nowMs - last < windowMs) {
-    if (p && attempts > 0) return { result: { open: false, reason: "coalesced" } };
-    return { project: { ...base, status: "suppressed" }, result: { open: false, reason: "coalesced" } };
-  }
   return {
-    project: { ...base, status: "launching", attempts: attempts + 1, lastAttemptAt: new Date(nowMs).toISOString() },
-    lastOpenAt: nowMs,
-    result: { open: true, reason: attempts > 0 ? "retry" : "first-start" }
+    state: {
+      claim: { id: attemptId, projectHash, claimedAt: nowMs, outcome: "pending" },
+      projects: { ...state.projects, [projectHash]: record3 }
+    },
+    result: { open: true, reason: attempts > 0 ? "retry" : "first-start", attemptId, claimedAt: nowMs }
   };
+}
+function applyLaunchResult(state, args) {
+  const { projectHash, attemptId, ok, error: error51 } = args;
+  const projects = {};
+  for (const [hash2, rec] of Object.entries(state.projects)) {
+    if (rec.status === "waiting" && rec.waitingOn === attemptId) {
+      const { waitingOn: _w, ...rest } = rec;
+      projects[hash2] = { ...rest, status: ok ? "suppressed" : "released" };
+    } else {
+      projects[hash2] = rec;
+    }
+  }
+  const own2 = projects[projectHash];
+  if (own2 && own2.status === "launching" && own2.attemptId === attemptId) {
+    projects[projectHash] = ok ? { ...own2, status: "opened" } : { ...own2, status: "failed", ...error51 ? { lastError: error51.slice(0, 300) } : {} };
+  }
+  let claim2 = state.claim;
+  if (claim2 && claim2.id === attemptId) claim2 = ok ? { ...claim2, outcome: "opened" } : null;
+  return { claim: claim2, projects };
 }
 function decideAutoOpen(input) {
   const { env, projectHash, projectRoot: projectRoot2, store, now } = input;
   const windowMs = input.windowMs ?? AUTO_OPEN_COALESCE_MS;
+  const newAttemptId = input.newAttemptId ?? (() => randomBytes5(8).toString("hex"));
   const { mode, invalid: invalidMode } = resolveAutoOpenMode(env[AUTO_OPEN_ENV]);
   if (!shouldAutoOpenBrowser(env)) return { open: false, mode, invalidMode, reason: "env-opt-out" };
   if (mode === "never") return { open: false, mode, invalidMode, reason: "never" };
   if (mode === "always") return { open: true, mode, invalidMode, reason: "always" };
   try {
-    const nowMs = now();
-    const planned = store.update(projectHash, (s) => planFirstMode(s, { projectRoot: projectRoot2, nowMs, windowMs }));
-    return planned.open ? { open: true, mode, invalidMode, reason: planned.reason, claimedAt: nowMs } : { open: false, mode, invalidMode, reason: planned.reason };
+    const attemptId = newAttemptId();
+    const planned = store.update((s) => planStart(s, { projectHash, projectRoot: projectRoot2, nowMs: now(), windowMs, attemptId }));
+    if (planned.open) {
+      return { open: true, mode, invalidMode, reason: planned.reason, attemptId: planned.attemptId, claimedAt: planned.claimedAt };
+    }
+    return planned.reason === "coalesced" ? { open: false, mode, invalidMode, reason: "coalesced", claimOutcome: planned.claimOutcome } : { open: false, mode, invalidMode, reason: planned.reason };
   } catch (err) {
     return { open: false, mode, invalidMode, reason: "state-error", detail: String(err) };
   }
 }
 function recordAutoOpenResult(input) {
   const { store, projectHash, decision, ok, error: error51 } = input;
-  if (decision.reason === "always") return;
+  if (!decision.attemptId) return;
+  const attemptId = decision.attemptId;
   try {
-    store.update(projectHash, (s) => {
-      if (!s.project) return { result: void 0 };
-      const project = ok ? { ...s.project, status: "opened" } : { ...s.project, status: "failed", ...error51 ? { lastError: error51.slice(0, 300) } : {} };
-      const freeClaim = !ok && decision.claimedAt !== void 0 && s.lastOpenAt === decision.claimedAt;
-      return { project, ...freeClaim ? { lastOpenAt: null } : {}, result: void 0 };
-    });
+    store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, ok, error: error51 }), result: void 0 }));
   } catch {
   }
 }
 function describeNoOpen(decision, url2) {
+  const minutes = Math.round(AUTO_OPEN_COALESCE_MS / 6e4);
   const why = {
     "env-opt-out": "DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0 is set",
     never: `${AUTO_OPEN_ENV}=never`,
     "not-first-start": `this project's first open is already handled; set ${AUTO_OPEN_ENV}=always to open on every start`,
-    coalesced: `another companion was auto-opened in the last ${Math.round(AUTO_OPEN_COALESCE_MS / 6e4)} minutes; open this one from its URL`,
+    // Never claim a tab opened while the other launch is only outstanding.
+    coalesced: decision.claimOutcome === "opened" ? `another project's companion was opened in the last ${minutes} minutes` : `another project's companion launch is in progress; if it fails, this project's next start can open`,
     "retries-exhausted": `${MAX_LAUNCH_ATTEMPTS} earlier launch attempts failed`,
     "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`
   };
@@ -49112,16 +49148,11 @@ function autoOpenStateDir() {
   }
   return realHomeAutoOpenDir();
 }
+var AUTO_OPEN_STATE_FILE = "state.json";
+var AUTO_OPEN_LOCK_FILE = "state.lock";
 var STATE_LOCK_TIMEOUT_MS = 3e3;
-var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "suppressed", "failed"]);
-function readProject(file2) {
-  let raw2;
-  try {
-    raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
-  }
+var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "waiting", "suppressed", "released", "failed"]);
+function sanitizeRecord2(raw2) {
   const r = raw2;
   if (!r || typeof r !== "object" || !STATUSES.has(r.status)) {
     return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
@@ -49133,37 +49164,46 @@ function readProject(file2) {
     attempts: typeof r.attempts === "number" && Number.isFinite(r.attempts) ? r.attempts : MAX_LAUNCH_ATTEMPTS
   };
 }
-function readLastOpen(file2) {
-  try {
-    const raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
-    const t = typeof raw2?.openedAt === "string" ? Date.parse(raw2.openedAt) : NaN;
-    return Number.isFinite(t) ? t : null;
-  } catch {
-    return null;
-  }
-}
-function paths(root, projectHash) {
-  if (!/^[A-Za-z0-9_-]+$/.test(projectHash)) throw new Error(`invalid project hash: ${projectHash}`);
+function sanitizeClaim(raw2) {
+  const c = raw2;
+  if (!c || typeof c !== "object" || typeof c.id !== "string" || typeof c.claimedAt !== "number" || !Number.isFinite(c.claimedAt)) return null;
   return {
-    project: path36.join(root, "projects", `${projectHash}.json`),
-    lastOpen: path36.join(root, "last-open.json"),
-    lock: path36.join(root, "state.lock")
+    id: c.id,
+    projectHash: typeof c.projectHash === "string" ? c.projectHash : "",
+    claimedAt: c.claimedAt,
+    outcome: c.outcome === "opened" ? "opened" : "pending"
   };
+}
+function readStateFile(file2, preserveCorrupt) {
+  let raw2;
+  try {
+    raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
+  } catch (err) {
+    if (err.code !== "ENOENT" && preserveCorrupt) {
+      try {
+        fs31.copyFileSync(file2, `${file2}.corrupt-${Date.now()}`);
+      } catch {
+      }
+    }
+    return { claim: null, projects: {} };
+  }
+  const o = raw2 ?? {};
+  const projects = {};
+  if (o.projects && typeof o.projects === "object" && !Array.isArray(o.projects)) {
+    for (const [hash2, rec] of Object.entries(o.projects)) projects[hash2] = sanitizeRecord2(rec);
+  }
+  return { claim: sanitizeClaim(o.claim), projects };
 }
 function createFileAutoOpenStateStore(dir) {
   return {
-    update(projectHash, fn) {
+    update(fn) {
       const root = dir ?? autoOpenStateDir();
-      const p = paths(root, projectHash);
-      fs31.mkdirSync(path36.dirname(p.project), { recursive: true });
-      return withFileLock(p.lock, () => {
-        const write = fn({ project: readProject(p.project), lastOpenAt: readLastOpen(p.lastOpen) });
-        if (write.lastOpenAt !== void 0) {
-          if (write.lastOpenAt === null) fs31.rmSync(p.lastOpen, { force: true });
-          else writeJsonAtomic(p.lastOpen, { openedAt: new Date(write.lastOpenAt).toISOString() });
-        }
-        if (write.project) writeJsonAtomic(p.project, write.project);
-        return write.result;
+      fs31.mkdirSync(root, { recursive: true });
+      const file2 = path36.join(root, AUTO_OPEN_STATE_FILE);
+      return withFileLock(path36.join(root, AUTO_OPEN_LOCK_FILE), () => {
+        const out = fn(readStateFile(file2, true));
+        if (out.state) writeJsonAtomic(file2, { version: 1, ...out.state });
+        return out.result;
       }, { label: "Auto-open state lock", timeoutMs: STATE_LOCK_TIMEOUT_MS });
     }
   };
@@ -49883,7 +49923,7 @@ function createDaemon(deps) {
   let boundPort = 0;
   const dpDir2 = path39.join(projectRoot2, ".deeppairing");
   const daemonInfoFile = path39.join(dpDir2, "daemon.json");
-  const instanceId = randomBytes5(12).toString("hex");
+  const instanceId = randomBytes6(12).toString("hex");
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
   const activeSessions = /* @__PURE__ */ new Set();
@@ -49997,7 +50037,7 @@ function createDaemon(deps) {
   const globalClients = /* @__PURE__ */ new Set();
   const demoReplayEvents = /* @__PURE__ */ new Map();
   const sessionRevisions = /* @__PURE__ */ new Map();
-  const revisionEpoch = randomBytes5(6).toString("hex");
+  const revisionEpoch = randomBytes6(6).toString("hex");
   function broadcast(sessionId, event) {
     let outgoing = event;
     if (PAGE_WATCH_SYNC_EVENTS.has(event?.type)) schedulePageWatchSync(sessionId);
@@ -50369,7 +50409,7 @@ function createDaemon(deps) {
       activeSessions.delete(oldest);
       demoReplayEvents.delete(oldest);
     }
-    const sessionId = `demo_${Date.now()}_${randomBytes5(4).toString("hex")}`;
+    const sessionId = `demo_${Date.now()}_${randomBytes6(4).toString("hex")}`;
     const store = createSession(sessionId);
     sessionMeta.set(sessionId, {
       title: "deepPairing demo",

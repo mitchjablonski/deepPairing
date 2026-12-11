@@ -155,7 +155,7 @@ browser:
 | Value | Behaviour |
 | --- | --- |
 | `always` (default) | Open on every daemon start, one tab per project. |
-| `first` | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times. |
+| `first` | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times, and the projects that held back for it can open on their next start. |
 | `never` | Never open. The URL is logged. |
 
 Set it where Claude Code passes environment to deepPairing, usually the `env`
@@ -165,8 +165,8 @@ block of `~/.claude/settings.json`:
 { "env": { "DEEPPAIRING_AUTO_OPEN": "first" } }
 ```
 
-`first` keeps its record in `~/.deeppairing/auto-open/`. Deleting that folder
-makes every project's next start count as its first again.
+`first` keeps its record in `~/.deeppairing/auto-open/state.json`. Deleting that
+folder makes every project's next start count as its first again.
 
 For scripted, CI, or agent-driven starts, set `DEEPPAIRING_NO_OPEN=1` in the
 daemon's environment (the older `DEEPPAIRING_OPEN_BROWSER=0` also still works).

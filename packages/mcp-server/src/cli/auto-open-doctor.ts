@@ -8,7 +8,9 @@
  * Read-only: nothing here writes, repairs or clears anything.
  */
 import os from "node:os";
-import { AUTO_OPEN_COALESCE_MS, AUTO_OPEN_ENV, DEFAULT_AUTO_OPEN_MODE, MAX_LAUNCH_ATTEMPTS, readAutoOpenState, resolveAutoOpenMode, shouldAutoOpenBrowser, type AutoOpenProjectRecord } from "../daemon/auto-open.js";
+import path from "node:path";
+import { AUTO_OPEN_COALESCE_MS, AUTO_OPEN_ENV, AUTO_OPEN_LOCK_FILE, DEFAULT_AUTO_OPEN_MODE, MAX_LAUNCH_ATTEMPTS, readAutoOpenState, resolveAutoOpenMode, shouldAutoOpenBrowser, type AutoOpenClaim, type AutoOpenProjectRecord } from "../daemon/auto-open.js";
+import { inspectLocks } from "../store/file-lock.js";
 import { projectHashOf } from "../project-root.js";
 import { readSettingsEnvValue, settingsEnvFiles, type SettingsEnvReading } from "./preflight-doctor.js";
 
@@ -29,15 +31,40 @@ function describeSetting(r: SettingsEnvReading): { text: string; invalid: boolea
 
 function describeProject(p: AutoOpenProjectRecord | null): string {
   if (!p) return "no start recorded yet (its next start in first mode counts as first)";
+  const left = Math.max(0, MAX_LAUNCH_ATTEMPTS - p.attempts);
+  const retries = left > 0 ? `retries on the next start (${left} left)` : "no retries left";
   switch (p.status) {
     case "opened": return `opened (first start ${p.firstStartedAt}); later starts don't open`;
-    case "suppressed": return `handled without a tab (another companion opened within the window; first start ${p.firstStartedAt})`;
-    case "failed":
-    case "launching": {
-      const left = Math.max(0, MAX_LAUNCH_ATTEMPTS - p.attempts);
-      return `${p.attempts} launch attempt(s) failed${p.lastError ? ` (${p.lastError})` : ""}; ${left > 0 ? `retries on the next start (${left} left)` : "no retries left"}`;
-    }
+    case "suppressed": return `handled without a tab: another project's companion opened within the window (first start ${p.firstStartedAt})`;
+    case "waiting": return "waiting on another project's companion launch; if it fails or never reports, this project's next start can open";
+    case "released": return "another project's launch failed while this one waited; its next start can open";
+    case "launching": return `launch attempt ${p.attempts} not reported (in progress, or the daemon stopped mid-launch); ${retries}`;
+    case "failed": return `${p.attempts} launch attempt(s) failed${p.lastError ? ` (${p.lastError})` : ""}; ${retries}`;
   }
+}
+
+function describeClaim(c: AutoOpenClaim | null): string {
+  if (!c) return "none recorded";
+  const at = new Date(c.claimedAt).toISOString();
+  return c.outcome === "opened" ? `opened at ${at}` : `launch claimed at ${at}, not reported as opened`;
+}
+
+/** Read-only status of the auto-open state lock (outside the project and
+ *  philosophy dirs doctor's lock scan covers). Never clears anything. */
+function lockLines(dir: string): { warn: boolean; lines: string[] } {
+  const reports = inspectLocks([dir], 0).filter((r) => path.basename(r.path).startsWith(AUTO_OPEN_LOCK_FILE));
+  if (reports.length === 0) return { warn: false, lines: [`State lock: not held (${path.join(dir, AUTO_OPEN_LOCK_FILE)})`] };
+  let warn = false;
+  const lines = reports.map((r) => {
+    const age = r.ageMs === null ? "?" : `${Math.round(r.ageMs / 1000)}s`;
+    const owner = r.owner?.pid ? `pid ${r.owner.pid}${r.owner.hostname ? ` on ${r.owner.hostname}` : ""}` : "owner not recorded";
+    const base = `State lock ${r.kind === "lock" ? "" : `(${r.kind} guard) `}held: ${r.path} (${owner}, ${r.state}${r.why ? `: ${r.why}` : ""}, age ${age})`;
+    if (r.state === "alive") return `${base}. A daemon is deciding right now; this clears on its own.`;
+    warn = true;
+    if (r.state === "dead") return `${base}. Its owner is provably gone; the next daemon start breaks it automatically.`;
+    return `${base}. Its owner can't be verified, so neither doctor nor a daemon will remove it, and auto-open in first mode is skipped while it stays. Stop every deepPairing daemon, then delete it by hand.`;
+  });
+  return { warn, lines };
 }
 
 export function autoOpenDoctorLines(
@@ -63,15 +90,19 @@ export function autoOpenDoctorLines(
   if (!shouldAutoOpenBrowser(env)) {
     details.push("doctor's own shell sets DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0: a hard opt-out for a daemon started from it, whatever the setting.");
   }
+  let lockWarn = false;
   if (state.dir) {
     details.push(
       `This project (first mode): ${describeProject(state.project)}`,
-      `Last auto-open on this machine: ${state.lastOpenedAt ?? "none recorded"} (${state.dir})`,
+      `Latest launch on this machine: ${describeClaim(state.claim)} (${state.dir})`,
     );
+    const lock = lockLines(state.dir);
+    lockWarn = lock.warn;
+    details.push(...lock.lines);
   }
   details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL.");
   return [{
-    mark: anyInvalid ? "warn" : "info",
+    mark: anyInvalid || lockWarn ? "warn" : "info",
     text: `Companion auto-open (${AUTO_OPEN_ENV}) as visible to doctor${anyInvalid ? ": an INVALID value is set" : ""}`,
     details,
   }];
