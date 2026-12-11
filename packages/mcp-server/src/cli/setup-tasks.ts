@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cliInvocation } from "../cli-invocation.js";
+import { writeStringAtomic } from "../store/atomic-write.js";
 import { errorMessage } from "@deeppairing/shared";
 import { CHECKPOINT_HOOK_SCRIPT, STOP_HOOK_SCRIPT } from "./hook-scripts.generated.js";
 // P1 — the guardrail backstop's zero-I/O prefilter. The generated hook script is
@@ -895,6 +896,86 @@ function withoutAskEntries(rows: AskHookRow[]): { rows: AskHookRow[]; removed: n
   return withoutOwnedEntries(rows, HOOK_MARKERS.StanceAllowAsk);
 }
 
+type AskScriptInspection =
+  | { kind: "missing"; scriptPath: string }
+  | { kind: "non_regular"; scriptPath: string; detail: string }
+  | { kind: "regular"; scriptPath: string; content: string }
+  | { kind: "unreadable"; scriptPath: string; message: string };
+
+/** #620 review — shared ownership check for both diagnosis and repair of
+ *  `.deeppairing/hooks/stance-allow-ask.sh`. Validates existing project-owned
+ *  parent segments (`.deeppairing`, `.deeppairing/hooks`) and the leaf itself
+ *  with `lstatSync` + `O_NOFOLLOW` + `fstatSync` before read or replacement,
+ *  rejecting symlinks and non-regular files consistently (never lstats
+ *  projectRoot, which may sit under a symlinked temp root). First install
+ *  retains exclusive no-clobber (`O_CREAT | O_EXCL | O_NOFOLLOW`); stale
+ *  owned regular-file repair writes via same-directory temp + `renameSync` so
+ *  hard-linked targets stay intact and partial writes never corrupt the hook
+ *  script; as with userspace paths, this does not prevent a concurrent
+ *  same-UID swap of a parent directory. */
+function inspectStanceAllowAskScript(projectRoot: string): AskScriptInspection {
+  const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
+  const relParts = STANCE_ALLOW_ASK_REL_PATH.split("/").filter(Boolean);
+  let cur = projectRoot;
+  for (let i = 0; i < relParts.length - 1; i++) {
+    cur = path.join(cur, relParts[i]!);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing", scriptPath };
+      return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `parent path ${relParts.slice(0, i + 1).join("/")} is a symlink or non-directory`,
+      };
+    }
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(scriptPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing", scriptPath };
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return {
+      kind: "non_regular",
+      scriptPath,
+      detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink or non-regular file`,
+    };
+  }
+  try {
+    const nofollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+    const fd = fs.openSync(scriptPath, fs.constants.O_RDONLY | nofollow);
+    try {
+      const fdStat = fs.fstatSync(fd);
+      if (!fdStat.isFile()) {
+        return {
+          kind: "non_regular",
+          scriptPath,
+          detail: `${STANCE_ALLOW_ASK_REL_PATH} is a non-regular file`,
+        };
+      }
+      return { kind: "regular", scriptPath, content: fs.readFileSync(fd, "utf-8") };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ELOOP") {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink`,
+      };
+    }
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+}
+
 export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepairOptions = {}): SetupResult {
   try {
     const claudeDir = path.join(projectRoot, ".claude");
@@ -903,11 +984,41 @@ export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
     if (!read.ok) return { ok: false, message: read.message };
     const settings = read.settings;
 
-    const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
-    fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
-    const current = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, "utf-8") : null;
-    const scriptChanged = current !== STANCE_ALLOW_ASK_SCRIPT;
-    if (scriptChanged) fs.writeFileSync(scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
+    const inspected = inspectStanceAllowAskScript(projectRoot);
+    if (inspected.kind === "non_regular") {
+      return { ok: false, message: `Refusing to modify ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.detail}` };
+    }
+    if (inspected.kind === "unreadable") {
+      return { ok: false, message: `Failed to inspect ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.message}` };
+    }
+
+    const scriptChanged = inspected.kind === "missing" || inspected.content !== STANCE_ALLOW_ASK_SCRIPT;
+    if (scriptChanged) {
+      fs.mkdirSync(path.dirname(inspected.scriptPath), { recursive: true });
+      if (inspected.kind === "missing") {
+        const nofollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+        const fd = fs.openSync(
+          inspected.scriptPath,
+          fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | nofollow,
+          0o755,
+        );
+        let wrote = false;
+        try {
+          fs.writeFileSync(fd, STANCE_ALLOW_ASK_SCRIPT);
+          if (process.platform !== "win32") {
+            try { fs.fchmodSync(fd, 0o755); } catch { /* best-effort mode bit */ }
+          }
+          wrote = true;
+        } finally {
+          fs.closeSync(fd);
+          if (!wrote) {
+            try { fs.unlinkSync(inspected.scriptPath); } catch { /* best-effort cleanup */ }
+          }
+        }
+      } else {
+        writeStringAtomic(inspected.scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
+      }
+    }
 
     const hooks = (settings.hooks = settings.hooks ?? {}) as Record<string, unknown>;
     const rows = (hooks.PreToolUse ?? []) as AskHookRow[];
@@ -916,7 +1027,13 @@ export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
       entry.hooks[0]?.command === STANCE_ALLOW_ASK_COMMAND && entry?.matcher === STANCE_ALLOW_ASK_MATCHER;
     const { rows: kept, removed } = withoutAskEntries(rows);
     if (removed === 1 && rows.some(isCanonical)) {
-      return { ok: true, changed: scriptChanged, message: "Bash `stance allow` ask hook already configured" };
+      return {
+        ok: true,
+        changed: scriptChanged,
+        message: scriptChanged
+          ? "Updated the Bash `stance allow` / `stance retire` ask hook (.deeppairing/hooks/stance-allow-ask.sh)"
+          : "Bash `stance allow` / `stance retire` ask hook already configured",
+      };
     }
     hooks.PreToolUse = [...kept, { matcher: STANCE_ALLOW_ASK_MATCHER, hooks: [{ type: "command", command: STANCE_ALLOW_ASK_COMMAND }] }];
     fs.mkdirSync(claudeDir, { recursive: true });
@@ -946,15 +1063,19 @@ export function removeStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
   }
 }
 
-/** #503 review — doctor's view of the Bash ask row (same per-mode truth as
- *  diagnoseLocalHooks: the plugin declares it natively). */
+/** #503 review / #620 — doctor's view of the Bash ask row (same per-mode truth
+ *  as diagnoseLocalHooks: the plugin declares it natively). Flags stale local
+ *  scripts whose contents differ from STANCE_ALLOW_ASK_SCRIPT as "legacy" so
+ *  `doctor --fix` repairs older allow-only installs. */
 export function diagnoseStanceAllowAskHook(projectRoot: string, pluginManaged: boolean): LocalHookState {
   const settings = readJsonOrNull(path.join(projectRoot, ".claude", "settings.local.json"));
   const rows = Array.isArray(settings?.hooks?.PreToolUse) ? (settings.hooks.PreToolUse as AskHookRow[]) : [];
   const present = withoutAskEntries(rows).removed > 0;
-  const scriptPresent = fs.existsSync(path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH));
   if (pluginManaged) return present ? "redundant" : "ok";
-  return present && scriptPresent ? "ok" : "missing";
+  const inspected = inspectStanceAllowAskScript(projectRoot);
+  if (!present || inspected.kind !== "regular") return "missing";
+  if (inspected.content !== STANCE_ALLOW_ASK_SCRIPT) return "legacy";
+  return "ok";
 }
 
 /**

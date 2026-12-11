@@ -324,7 +324,7 @@ export async function runStanceCommand(args: string[], io: StanceIo): Promise<nu
   }
 
   if (sub !== "allow") {
-    io.writeErr("  Usage: stance allow <blockId> | stance exceptions [revoke <id>]\n");
+    io.writeErr("  Usage: stance add <what> -- <why> | stance list [--json] | stance retire <id> | stance allow <blockId> | stance exceptions [revoke <id>]\n");
     return 1;
   }
   const refusal = interactiveRefusal(rest, io);
