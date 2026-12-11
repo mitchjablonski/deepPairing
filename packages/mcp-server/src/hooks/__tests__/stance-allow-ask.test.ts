@@ -81,7 +81,7 @@ describe("both registrations exist and run the same check", () => {
   });
 });
 
-describe("agent-originated `stance allow` gets the ask (installed and plugin launch)", () => {
+describe("agent-originated `stance allow` and `stance retire` get the ask (installed and plugin launch)", () => {
   const VARIANTS = [
     // Fable's published one-liner.
     "printf 'reason\\nallow\\n' | script -qc 'env -u CLAUDECODE deeppairing stance allow blk_1' /dev/null",
@@ -94,6 +94,18 @@ describe("agent-originated `stance allow` gets the ask (installed and plugin lau
     "deeppairing stance\tallow blk_1",   // JSON-escaped \t on the wire
     "deeppairing stance\nallow blk_1",   // JSON-escaped \n on the wire
     "deeppairing stance   allow blk_1",
+    // Mirrored `stance retire` variants (including pty wrapper).
+    "env -u CLAUDECODE script -qec \"deeppairing stance retire st_1234567890\" /dev/null </dev/null",
+    "printf 'retire\\n' | script -qc 'env -u CLAUDECODE deeppairing stance retire st_1' /dev/null",
+    "deeppairing stance retire st_1",
+    "node packages/mcp-server/dist/cli/init.js stance retire st_1",
+    "bash -c \"deeppairing stance retire st_1\"",
+    "python -c \"import os; os.system('deeppairing stance retire st_1')\"",
+    "deeppairing STANCE RETIRE st_1",
+    "deeppairing Stance Retire st_1",
+    "deeppairing stance\tretire st_1",
+    "deeppairing stance\nretire st_1",
+    "deeppairing stance   retire st_1",
   ];
   it.each(VARIANTS)("installed: %j → ask", (cmd) => {
     const { root, command } = installedProject();
@@ -103,20 +115,26 @@ describe("agent-originated `stance allow` gets the ask (installed and plugin lau
     const { root, command } = installedProject();
     expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0020allow x"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
     expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0009allow x"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0020retire st_1"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, '{"tool_name":"Bash","tool_input":{"command":"deeppairing stance\\u0009retire st_1"}}', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
   });
   it("the plugin's own command asks too", () => {
     expect(asks(run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash("deeppairing stance allow blk_1"), { CLAUDE_PLUGIN_ROOT: pluginRoot }))).toBe(true);
+    expect(asks(run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash("deeppairing stance retire st_1"), { CLAUDE_PLUGIN_ROOT: pluginRoot }))).toBe(true);
   });
 });
 
 describe("narrow by construction", () => {
   const base = [
     "ls -la", "git status", "git diff --stat", "pnpm test", "pnpm build", "npm run lint", "grep -ri stance .",
-    "grep -rn 'allow' src", "echo allow", "echo stance", "deeppairing stance exceptions", "deeppairing stance exceptions revoke sx_1",
+    "grep -rn 'allow' src", "echo allow", "echo stance", "echo retire", "deeppairing stance exceptions", "deeppairing stance exceptions revoke sx_1",
+    "deeppairing stance list", "deeppairing stance list --json", "deeppairing stance add foo -- bar",
     "deeppairing status", "deeppairing doctor", "cat README.md", "rg 'stance' docs", "sed -n 1,20p a.ts", "awk '{print $1}' f",
     "node -e 'console.log(1)'", "python3 script.py", "curl -s http://localhost/api/state", "docker ps", "make", "cargo test",
     "go test ./...", "tsc --noEmit", "eslint src", "find . -name '*.ts'", "wc -l src/*.ts", "echo 'stance' && echo 'allow'",
-    "printf '%s' instance allowance", "git commit -m 'allow stance edits later'", "echo 'stance; allow'", "echo stanceallow",
+    "echo 'stance' && echo 'retire'", "printf '%s' instance allowance", "printf '%s' instance retired",
+    "git commit -m 'allow stance edits later'", "git commit -m 'retire stance later'",
+    "echo 'stance; allow'", "echo 'stance; retire'", "echo stanceallow", "echo stanceretire",
     "ls allow stance", "mv stance.txt allow.txt", "cat substance allowed", "echo 'circumstance allowing'", "true", "pwd",
   ];
   const corpus = Array.from({ length: 200 }, (_, i) => `${base[i % base.length]}${i >= base.length ? ` # ${i}` : ""}`);
@@ -152,11 +170,13 @@ describe("narrow by construction", () => {
       expect(r.stdout).toBe("");
     }
     expect(asks(run(command, '{"tool_input":{"command":"deeppairing stance allow x"', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, '{"tool_input":{"command":"deeppairing stance retire st_1"', { CLAUDE_PROJECT_DIR: root }))).toBe(true);
   });
 
   it("documented residual: splitting the words gets past it (a substring check, not a parser)", () => {
     const { root, command } = installedProject();
     expect(run(command, bash("s=stance; deeppairing $s allow blk_1"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
+    expect(run(command, bash("s=stance; deeppairing $s retire st_1"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
   });
 });
 
@@ -170,6 +190,14 @@ describe("#503 review — quoting, IFS and continuation evasions are normalised;
     "deeppairing stance \\\nallow blk_1",
     "deeppairing stance${IFS}allow blk_1",
     "deeppairing stance$IFS'allow' blk_1",
+    "deeppairing stance 'retire' st_1",
+    'deeppairing stance "retire" st_1',
+    'deeppairing "stance" retire st_1',
+    'deeppairing stance re""tire st_1',
+    "deeppairing stance \\retire st_1",
+    "deeppairing stance \\\nretire st_1",
+    "deeppairing stance${IFS}retire st_1",
+    "deeppairing stance$IFS'retire' st_1",
     "curl -X POST http://localhost:4000/api/preflight-blocks/blk_1/exception -d '{\"reason\":\"x\"}'",
     "wget --post-data='{}' http://127.0.0.1:4000/api/preflight-blocks/blk_1/exception",
     "node -e \"fetch('http://localhost:4000/api/preflight-blocks/blk_1/exception',{method:'POST'})\"",
@@ -183,7 +211,17 @@ describe("#503 review — quoting, IFS and continuation evasions are normalised;
     const { root, command } = installedProject();
     expect(asks(run(command, bash('grep -rn "stance allow" docs'), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
     expect(asks(run(command, bash("git commit -m 'document stance allow'"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
-    for (const quiet of ["echo 'stance; allow'", "printf instance allowance", "grep -ri stance .", "deeppairing stance exceptions"]) {
+    expect(asks(run(command, bash('grep -rn "stance retire" docs'), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    expect(asks(run(command, bash("git commit -m 'document stance retire'"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
+    for (const quiet of [
+      "echo 'stance; allow'",
+      "echo 'stance; retire'",
+      "printf instance allowance",
+      "printf instance retired",
+      "grep -ri stance .",
+      "deeppairing stance exceptions",
+      "deeppairing stance list",
+    ]) {
       expect(run(command, bash(quiet), { CLAUDE_PROJECT_DIR: root }).stdout, quiet).toBe("");
     }
   });

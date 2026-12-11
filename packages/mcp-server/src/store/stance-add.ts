@@ -288,7 +288,11 @@ export function stanceProvenance(r: RejectedApproach): string {
 }
 
 /** The text both doors print after a write. `scope` names the project. */
-export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: string): { ok: boolean; text: string } {
+export function formatRecordStanceOutcome(
+  outcome: RecordStanceOutcome,
+  scope: string,
+  options?: { includeCliRetireHint?: boolean },
+): { ok: boolean; text: string } {
   if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
   const row = outcome.row;
   const id = stanceIdOf(row);
@@ -316,7 +320,11 @@ export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: s
       text:
         `Nothing changed: ${scope} already has the stance "${name}" (${id})` +
         (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") +
-        `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log) and add it again.`,
+        `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` +
+        (options?.includeCliRetireHint
+          ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)`
+          : `retire it in the companion ("Retire this stance" in the gate log)`) +
+        " and add it again.",
     };
   }
   return {
@@ -331,7 +339,9 @@ export function formatRecordStanceOutcome(outcome: RecordStanceOutcome, scope: s
           ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger."
           : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
       ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`,
+      options?.includeCliRetireHint
+        ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
+        : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`,
     ].join("\n"),
   };
 }

@@ -87,9 +87,13 @@ export interface StanceRetireIo {
   projectRoot: string;
   env: NodeJS.ProcessEnv;
   stdinIsTTY: boolean;
+  stdoutIsTTY: boolean;
   write: (text: string) => void;
   writeErr: (text: string) => void;
-  openStore: (projectRoot: string) => Promise<Required<Pick<IStore, "retireStance">> & { dispose?: () => void }>;
+  readLine: (prompt: string) => Promise<string | null>;
+  openStore: (
+    projectRoot: string,
+  ) => Promise<Pick<IStore, "getSessionMemory"> & Required<Pick<IStore, "retireStance">> & { dispose?: () => void }>;
   homeDir?: string;
 }
 
@@ -123,7 +127,7 @@ export async function runStanceAddCommand(args: string[], io: StanceAddIo): Prom
   const store = await io.openStore(root);
   try {
     const outcome = await recordStance(store, { what, why, addedVia: "cli", requestedBy });
-    const { ok, text } = formatRecordStanceOutcome(outcome, `Project ${path.basename(root)} (${root})`);
+    const { ok, text } = formatRecordStanceOutcome(outcome, `Project ${path.basename(root)} (${root})`, { includeCliRetireHint: true });
     if (ok) io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
     else io.writeErr(`  ✗ ${text}\n`);
     return ok ? 0 : 1;
@@ -134,7 +138,9 @@ export async function runStanceAddCommand(args: string[], io: StanceAddIo): Prom
 
 export async function runStanceListCommand(args: string[], io: StanceListIo): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
-    io.writeErr("  Usage: stance list [--json]\n");
+    io.writeErr(
+      "  Usage: stance list [--json]\n  Lists project stances stored in .deeppairing/preferences.json (omits team.json rules).\n",
+    );
     return 0;
   }
   const json = args.includes("--json");
@@ -181,7 +187,9 @@ function retireSafetyRefusal(args: string[], io: StanceRetireIo): string | null 
     return "`stance retire` refuses to run inside Claude Code. Run it yourself in your own terminal, or retire the stance in the companion.";
   }
   if (io.env.CI) return "`stance retire` refuses to run in CI.";
-  if (!io.stdinIsTTY) return "`stance retire` needs an interactive terminal (stdin must be a TTY).";
+  if (!io.stdinIsTTY || !io.stdoutIsTTY) {
+    return "`stance retire` needs an interactive terminal (stdin and stdout must be a TTY).";
+  }
   return null;
 }
 
@@ -217,7 +225,9 @@ function formatRetireStanceOutcome(
 
 export async function runStanceRetireCommand(args: string[], io: StanceRetireIo): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
-    io.writeErr("  Usage: stance retire <id>\n  Run `deeppairing stance list` to see current stance IDs.\n");
+    io.writeErr(
+      "  Usage: stance retire <id>\n  Interactive only: shows the matching stance and asks for a typed \"retire\" confirmation.\n  Run `deeppairing stance list` to see current stance IDs.\n",
+    );
     return 0;
   }
   const refusal = retireSafetyRefusal(args, io);
@@ -234,10 +244,40 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
     io.writeErr(noProjectMessage(io.projectRoot, "Nothing was retired. "));
     return 1;
   }
+  const id = args[0].trim().toLowerCase();
+  const scope = `Project ${safeText(path.basename(root))} (${safeText(root)})`;
   const store = await io.openStore(root);
   try {
-    const outcome = await store.retireStance(args[0].trim().toLowerCase());
-    const { ok, text } = formatRetireStanceOutcome(outcome, `Project ${safeText(path.basename(root))} (${safeText(root)})`, safeText);
+    const stances = await listProjectStances(store);
+    const target = stances.find((s) => s.id === id);
+    if (!target) {
+      const { text } = formatRetireStanceOutcome({ status: "not_found", id }, scope, safeText);
+      io.writeErr(`  ✗ ${text}\n`);
+      return 1;
+    }
+
+    const previewReason = target.reason ? `"${safeText(target.reason)}"` : "(no reason recorded)";
+    const kindNote = target.scope === "page_rule_out" ? " (project-local page rule-out)" : "";
+    const previewLines = [
+      "  About to retire this stance from THIS project (.deeppairing/preferences.json):",
+      `    ID:         ${target.id}`,
+      `    Concept:    "${safeText(target.concept)}"`,
+      ...(target.description !== target.concept ? [`    Detail:     "${safeText(target.description)}"`] : []),
+      `    Reason:     ${previewReason}`,
+      `    Provenance: ${safeText(target.provenance)}`,
+      `    Scope:      ${scope} only${kindNote}. Cross-project ledger unchanged.`,
+      "  Future proposals naming it will no longer be blocked in this project.",
+    ];
+    io.write(`${previewLines.join("\n")}\n`);
+
+    const confirm = (await io.readLine("  Type retire to permanently delete this stance: "))?.trim();
+    if (confirm !== "retire") {
+      io.writeErr("  ✗ Nothing was retired. Not confirmed.\n");
+      return 1;
+    }
+
+    const outcome = await store.retireStance(id);
+    const { ok, text } = formatRetireStanceOutcome(outcome, scope, safeText);
     if (ok) {
       io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
       if (outcome.status === "retired" && outcome.queueCleanupWarning) {

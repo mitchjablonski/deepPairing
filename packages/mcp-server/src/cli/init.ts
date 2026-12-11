@@ -1544,8 +1544,9 @@ ${helpInvocations}
                                           marketplace install has no \`dp\` binary.)
     dp stance add <what> -- <why>          Record a stance in THIS project from the terminal (add-only;
                                            the reason is required and quoted back when it fires)
-    dp stance list [--json]                List stances recorded in THIS project with their IDs
-    dp stance retire <id>                  Retire a stance in THIS project by ID from your terminal
+    dp stance list [--json]                List stances in THIS project with IDs (omits team.json rules)
+    dp stance retire <id>                  Retire a stance in THIS project by ID (interactive only:
+                                           shows the stance and asks for a typed "retire")
     dp stance allow <blockId>              Allow ONE blocked proposal past your stance, once (interactive
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
@@ -1733,7 +1734,16 @@ ${helpInvocations}
       ? runStanceAddCommand(args.slice(2), { ...baseIo, openStore: openSeedStore })
       : sub === "list"
         ? runStanceListCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore })
-        : runStanceRetireCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore }));
+        : runStanceRetireCommand(args.slice(2), {
+          ...baseIo,
+          stdoutIsTTY: !!process.stdout.isTTY,
+          readLine: async (prompt) => {
+            const { createInterface } = await import("node:readline/promises");
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            try { return await rl.question(prompt); } catch { return null; } finally { rl.close(); }
+          },
+          openStore: openPreferencesStore,
+        }));
   }).catch((err) => {
     console.error(`  ${red("✗")} stance ${sub} failed: ${errorMessage(err)}`);
     process.exitCode = 1;

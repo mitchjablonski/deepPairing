@@ -10,6 +10,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createMcpServer } from "../mcp/server.js";
 import { FileStore } from "../store/file-store.js";
 import { ownLockIdentity } from "../store/file-lock.js";
 import { getGlobalStore } from "../store/global-store.js";
@@ -97,18 +100,21 @@ function listIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceListIo
 function retireIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceRetireIo> = {}) {
   const out: string[] = [];
   const err: string[] = [];
+  const prompts: string[] = [];
   const state = { opened: 0, roots: [] as string[] };
   const base: StanceRetireIo = {
     projectRoot: root,
     env: {},
     stdinIsTTY: true,
+    stdoutIsTTY: true,
     write: (t) => { out.push(t); },
     writeErr: (t) => { err.push(t); },
+    readLine: async (prompt) => { prompts.push(prompt); return "retire"; },
     openStore: async (r) => { state.opened++; state.roots.push(r); return fx.track(FileStore.openPreferencesStore(r)); },
     homeDir: path.join(os.tmpdir(), "dp-620-no-such-home"),
     ...over,
   };
-  return { ...base, out, err, state };
+  return { ...base, out, err, prompts, state };
 }
 
 describe("#620 deterministic stance IDs and recovery guards", () => {
@@ -842,15 +848,17 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     const missing = retireIo(root, fx);
     expect(await runStanceRetireCommand([], missing)).toBe(1);
     expect(missing.state.opened).toBe(0);
+    expect(missing.prompts).toEqual([]);
 
     const unknown = retireIo(root, fx);
     expect(await runStanceRetireCommand(["st_deadbeef00"], unknown)).toBe(1);
+    expect(unknown.prompts).toEqual([]);
     expect(unknown.err.join("")).toContain("Nothing was retired.");
     expect(unknown.err.join("")).toContain("deeppairing stance list");
     expect(fs.readFileSync(prefsPath, "utf-8")).toBe(before);
   });
 
-  it("refuses inside Claude Code, in CI, without a TTY, or with flags before touching any store", async () => {
+  it("refuses inside Claude Code, in CI, without stdin or stdout TTY, or with flags before touching any store", async () => {
     const { fx, root, store } = project();
     await recordStance(store, { what: CONCEPT, why: REASON, addedVia: "cli", requestedBy: "user" });
     const id = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
@@ -861,14 +869,109 @@ describe("#620 `deeppairing stance retire <id>`", () => {
       [[id], { env: { CLAUDECODE: "1" } }],
       [[id], { env: { CI: "true" } }],
       [[id], { stdinIsTTY: false }],
+      [[id], { stdoutIsTTY: false }],
       [["--force", id], {}],
     ] as Array<[string[], Partial<StanceRetireIo>]>) {
       const r = retireIo(root, fx, over);
       expect(await runStanceRetireCommand(args, r)).toBe(1);
       expect(r.state.opened).toBe(0);
+      expect(r.prompts).toEqual([]);
       expect(r.err.join("")).toContain("Nothing was retired.");
     }
     expect(fs.readFileSync(prefsPath, "utf-8")).toBe(before);
+  });
+
+  it("shows the sanitized row preview before typed 'retire' confirmation and refuses any other input without mutating", async () => {
+    const { fx, root } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+    const evilConcept = "evil\x1b[31mstance";
+    const evilReason = "bidi\u202ereason";
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({
+        globalLedgerPublish: true,
+        rejectedApproaches: [
+          { description: evilConcept, concept: evilConcept, reason: evilReason, addedVia: "cli", requestedBy: "user" },
+        ],
+      }),
+    );
+    const id = stanceIdOf({ description: evilConcept, concept: evilConcept });
+    fs.writeFileSync(
+      pendingPath,
+      JSON.stringify([
+        {
+          kind: "rejected",
+          concept: evilConcept,
+          description: evilConcept,
+          rowId: id,
+          instance: { project: path.basename(root), sessionId: "s_preview", verdict: "rejected", at: new Date().toISOString() },
+        },
+      ]),
+    );
+    const prefsBefore = fs.readFileSync(prefsPath, "utf-8");
+    const pendingBefore = fs.readFileSync(pendingPath, "utf-8");
+
+    for (const reply of ["", "yes", "RETIRE", "allow", null]) {
+      let sawPreviewBeforePrompt = false;
+      const r = retireIo(root, fx, {
+        readLine: async (prompt) => {
+          r.prompts.push(prompt);
+          const shown = r.out.join("");
+          sawPreviewBeforePrompt =
+            shown.includes(`ID:         ${id}`) &&
+            shown.includes('Concept:    "evil⟨ESC⟩[31mstance"') &&
+            shown.includes('Reason:     "bidi⟨U+202E⟩reason"') &&
+            shown.includes("Provenance:");
+          return reply;
+        },
+      });
+      expect(await runStanceRetireCommand([id], r), String(reply)).toBe(1);
+      expect(sawPreviewBeforePrompt).toBe(true);
+      expect(r.prompts).toHaveLength(1);
+      expect(r.out.join("")).not.toMatch(/Stance retired/);
+      expect(r.err.join("")).toContain("Nothing was retired. Not confirmed.");
+      expect(fs.readFileSync(prefsPath, "utf-8")).toBe(prefsBefore);
+      expect(fs.readFileSync(pendingPath, "utf-8")).toBe(pendingBefore);
+    }
+
+    const ok = retireIo(root, fx, { readLine: async (prompt) => { ok.prompts.push(prompt); return "retire"; } });
+    expect(await runStanceRetireCommand([id], ok)).toBe(0);
+    expect(ok.out.join("")).toContain("Stance retired.");
+    expect(prefsOf(root).rejectedApproaches ?? []).toEqual([]);
+    expect(fs.existsSync(pendingPath)).toBe(false);
+  });
+
+  it("drops the CLI retire hint from the agent-facing MCP record_stance receipt while keeping it in human CLI receipts", async () => {
+    const { fx, root, store } = project();
+    const { server } = createMcpServer(store, () => {}, 4000);
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client({ name: "t620-retire-boundary", version: "1" });
+    await client.connect(ct);
+    try {
+      const callRecord = async () => {
+        const res = await client.callTool({ name: "record_stance", arguments: { text: `${CONCEPT} -- ${REASON}`, requestedBy: "user" } });
+        return ((res.content as Array<{ type: string; text?: string }>) ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
+      };
+      const firstMcp = await callRecord();
+      const repeatMcp = await callRecord();
+      for (const reply of [firstMcp, repeatMcp]) {
+        expect(reply).not.toMatch(/stance retire/i);
+        expect(reply).toContain("Retire this stance");
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+
+    const cliFirst = addIo(root, fx);
+    expect(await runStanceAddCommand(["redis for caching", "--", "serverless, no persistent cache"], cliFirst)).toBe(0);
+    expect(cliFirst.out.join("")).toContain("deeppairing stance retire st_");
+
+    const cliRepeat = addIo(root, fx);
+    expect(await runStanceAddCommand(["redis for caching", "--", "different reason"], cliRepeat)).toBe(0);
+    expect(cliRepeat.out.join("")).toContain("deeppairing stance retire st_");
   });
 
   it("surfaces lock failures and keeps `stance add` receipt shape backward-compatible", async () => {
@@ -879,12 +982,17 @@ describe("#620 `deeppairing stance retire <id>`", () => {
       expect(text.startsWith("Stance recorded.")).toBe(true);
     }
 
+    const targetId = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
     const failing = retireIo(root, fx, {
       openStore: async () => ({
+        getSessionMemory: () => ({
+          rejectedApproaches: [{ description: CONCEPT, concept: CONCEPT, reason: REASON, addedVia: "cli", requestedBy: "user" }],
+          approvedPatterns: [],
+        }),
         retireStance: () => { throw Object.assign(new Error("Project preferences lock busy"), { code: "ELOCKED" }); },
       }),
     });
-    await expect(runStanceRetireCommand(["st_0000000000"], failing)).rejects.toThrow(/lock busy/);
+    await expect(runStanceRetireCommand([targetId], failing)).rejects.toThrow(/lock busy/);
     expect(failing.out.join("")).not.toMatch(/Stance retired/);
   });
 });
