@@ -32363,7 +32363,7 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
         if (m) return m;
       }
       if (p.length <= specificNoun.length && containsAsPhrase(specificNoun, p) && (!rawEditText || tokenCoverage(specificNoun, pp) >= REVERSE_EDIT_MIN_COVERAGE)) {
-        const m = take({ proposal, rejected: rej, via: "surface" }, [p]);
+        const m = take({ proposal, rejected: rej, via: "surface" }, [{ text: p, start: 0, end: p.length }]);
         if (m) return m;
       }
       if (containsAsPhrase(p, specificNoun)) {
@@ -32373,7 +32373,7 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
       if (conceptTokens.length >= 2) {
         const seg = conceptSegmentMatch(conceptTokens, pp);
         if (seg) {
-          const contexts = opts.negationGuard ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => g.text) : [];
+          const contexts = opts.negationGuard ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, conceptTokens)) : [];
           const m = take({ proposal, rejected: rej, via: "concept", segment: seg.text }, contexts);
           if (m) return m;
         }
@@ -32382,11 +32382,17 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   }
   return firstNegated;
 }
-var NEGATION_CUE = /(?<![a-z0-9-])(?:no longer|no|not|never|without|none|don['\u2019]?t|doesn['\u2019]?t|won['\u2019]?t|shouldn['\u2019]?t|do not|does not|instead of|rather than|stop(?:s|ped|ping)? using|get(?:ting)? rid of|rip(?:s|ping)? out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating) (?:off|away from)|out of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
-function negationCues(text) {
-  const lower = text.toLowerCase().replace(/\u2019/g, "'").replace(/\s+/g, " ");
-  return [...lower.matchAll(NEGATION_CUE)].map((m) => m[0]);
+var NEGATION_CUE = /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
+function cueText(text) {
+  return text.toLowerCase().replace(/’/g, "'");
 }
+function negationCueHits(text) {
+  return [...cueText(text).matchAll(NEGATION_CUE)].map((m) => ({ cue: m[0].replace(/\s+/g, " "), start: m.index, end: m.index + m[0].length }));
+}
+function negationCues(text) {
+  return negationCueHits(text).map((h) => h.cue);
+}
+var CLAUSE_BREAK = /[,:;–—]|(?<![a-z0-9])but(?![a-z0-9])/;
 var NEGATION_WHOLE_PROPOSAL_MAX = 400;
 function negatedContextCue(contexts, stanceText) {
   if (contexts.length === 0) return null;
@@ -32399,16 +32405,36 @@ function negatedContextCue(contexts, stanceText) {
   };
   let first = null;
   for (const ctx of contexts) {
-    const cue = negationCues(ctx).find((c) => !isOwn(c));
-    if (!cue) return null;
-    first ??= cue;
+    const lower = cueText(ctx.text);
+    const hit = negationCueHits(ctx.text).find((h) => !isOwn(h.cue) && h.start < ctx.end && (h.end > ctx.start || !CLAUSE_BREAK.test(lower.slice(h.end, ctx.start))));
+    if (!hit) return null;
+    first ??= hit.cue;
   }
   return first;
 }
 function phraseContexts(pp, phrase) {
-  const hits = pp.segments.map((g) => g.text).filter((t) => containsAsPhrase(t.toLowerCase(), phrase));
+  const esc4 = phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^|[^a-z0-9])(${esc4})(?=[^a-z0-9]|$)`, "g");
+  const spansIn = (text) => [...text.toLowerCase().matchAll(re)].map((m) => {
+    const start = m.index + m[1].length;
+    return { text, start, end: start + m[2].length };
+  });
+  const hits = pp.segments.flatMap((g) => spansIn(g.text));
   if (hits.length > 0) return hits;
-  return pp.lower.length <= NEGATION_WHOLE_PROPOSAL_MAX ? [pp.lower] : [];
+  return pp.lower.length <= NEGATION_WHOLE_PROPOSAL_MAX ? spansIn(pp.lower) : [];
+}
+function conceptContext(text, conceptTokens) {
+  const want = new Set(conceptTokens);
+  const first = /* @__PURE__ */ new Map();
+  for (const m of text.toLowerCase().matchAll(/[a-z0-9]+/g)) {
+    const w = m[0];
+    if (!(w.length >= 3 || SHORT_TOKENS.has(w)) || SHORT_STOPWORDS2.has(w)) continue;
+    const t = aliasCanonical(stemToken(w));
+    if (want.has(t) && !first.has(t)) first.set(t, { start: m.index, end: m.index + w.length });
+  }
+  if (first.size < want.size) return { text, start: 0, end: text.length };
+  const spans = [...first.values()];
+  return { text, start: Math.min(...spans.map((x) => x.start)), end: Math.max(...spans.map((x) => x.end)) };
 }
 var STANDALONE_TOOL_LABELS = {
   present_page: "present page",
@@ -42213,7 +42239,7 @@ function describeStanceCoverage(concept) {
     lines.push("Single-word stance: only the word itself, or a proposal naming exactly this concept, is caught.");
   }
   lines.push("Also caught: a short proposal field (a title or option name) made only of words from this phrase, in order.");
-  lines.push(`Asks instead of refusing: a match in a removing or replacing context ("remove \u2026", "don't \u2026", "instead of \u2026", "replace \u2026"). A direct edit pauses for your answer even in strict-stop mode; a present_* proposal is admitted with a note naming this stance. A proposal that names "${concept}" as its own concept is still refused.`);
+  lines.push(`Asks instead of refusing: a match in a removing or replacing context, when the word ("remove", "replace", "stop", "prevent", "don't", "instead of", \u2026) comes before the match in the same clause. A word that trails the match ("\u2026 to avoid noisy logs") doesn't count. A direct edit pauses for your answer even in strict-stop mode; a present_* proposal is admitted with a note naming this stance. A proposal that names "${concept}" as its own concept is still refused.`);
   lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
   return lines;
 }

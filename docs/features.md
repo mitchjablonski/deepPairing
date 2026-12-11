@@ -195,8 +195,10 @@ So you never have to make the same call twice:
   - **Removing or replacing it asks instead.** A proposal to *remove* global
     mutable state from config contains every word of the concept, but it moves
     away from the approach. When every line or sentence the match sits in
-    carries a removing or replacing word (*remove*, *replace*, *don't*,
-    *instead of*, *move off*, …), the gate doesn't refuse: a direct edit gets a
+    carries a removing or replacing word (*remove*, *replace*, *stop*,
+    *prevent*, *don't*, *instead of*, *move off*, …) before the match and in
+    the same clause, the gate doesn't refuse (a word that trails the match, as
+    in *"… to avoid noisy logs"*, or sits in an earlier clause doesn't count): a direct edit gets a
     permission prompt naming the stance (even with
     `DEEPPAIRING_PREFLIGHT_MODE=strict-stop`), and a `present_*` proposal is
     admitted with a "matched your stance in a removing or replacing context"

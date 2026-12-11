@@ -41,8 +41,9 @@ gates like the others, and strict-stop's contract is that every gate stops. A
 fence fire never dedups in either mode.
 
 One exception to "every gate stops": a rejected-approach match found only in a
-removing or replacing context ("remove X", "don't switch to X", "replace X with
-Y") is an ask in both modes (#866). Its reason starts with
+removing or replacing context ("remove X", "don't switch to X", "stop doing X",
+"replace X with Y"; the cue word must come before the match, in the same
+clause) is an ask in both modes (#866). Its reason starts with
 `REJECTED_APPROACH_ASK`, names the stance and the cue word, and its fire is
 recorded as `kind: "ask"`. If a guardrail, fence or state gate also fires on
 the same call, that gate governs: its decision and its reason come first, and

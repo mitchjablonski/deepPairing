@@ -385,3 +385,52 @@ describe("#866 negation caution alongside a governing strict stop", () => {
     expect(d.reason).not.toMatch(/\bAllow it\b/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Cue position: a negation cue counts only BEFORE the matched words (or inside
+// them) and in the same clause.
+// ---------------------------------------------------------------------------
+
+describe("#866 negation cue position", () => {
+  const outcome = (concept: string, text: string): Outcome => {
+    const r = runPreflight({ toolName: "present_options", proposalStrings: [text], rejectedApproaches: [{ description: concept, concept }], teamPreferences: [] });
+    if (r.blocked) return "hard";
+    return r.caution ? "ask" : "pass";
+  };
+  const redis = "use redis for session cache";
+
+  it.each([
+    ["a cue trailing the match", "Use Redis for session cache to avoid database load"],
+    ["a cue in an earlier clause (comma)", "Drop the old memcached layer, then use Redis for session cache"],
+    ["a cue in an earlier clause (but)", "We removed the queue but use Redis for session cache now"],
+    ["a cue in an earlier clause (colon)", "Not urgent: use Redis for session cache"],
+  ])("%s does not soften a re-adoption: hard block", (_why, text) => {
+    expect(outcome(redis, text)).toBe("hard");
+  });
+
+  it.each([
+    ["stop before the phrase", redis, "Stop using Redis for session cache"],
+    ["bare stop before the phrase", "polling the database", "Stop polling the database every second"],
+    ["prevent before the phrase", "switch to graphql", "Prevent a switch to GraphQL in the gateway"],
+    ["no longer before the phrase", redis, "We no longer use Redis for session cache"],
+    ["a cue inside the matched span (concept lane)", "global mutable state for config", "Make config immutable instead of global mutable state"],
+  ])("%s: ask", (_why, concept, text) => {
+    expect(outcome(concept, text)).toBe("ask");
+  });
+
+  // Named regressions from the independent gemini-blind-v1 corpus on #866.
+  describe("gemini-blind-v1 regressions", () => {
+    it("s05 exact: a trailing 'avoid' no longer softens an exact re-adoption", () => {
+      expect(outcome("swallowing errors in empty catch blocks",
+        "// Swallowing errors in empty catch blocks to avoid noisy logs\ntry {\n  await uploadTelemetry(batch);\n} catch {\n}")).toBe("hard");
+    });
+    it.each([
+      ["s03", "polling database for job queue", "// Stop polling database for job queue; subscribe via Postgres LISTEN/NOTIFY\nawait pgClient.query(\"LISTEN job_enqueued\");"],
+      ["s05", "swallowing errors in empty catch blocks", "// Stop swallowing errors in empty catch blocks: log and rethrow\ntry {\n  await uploadTelemetry(batch);\n} catch (err) {\n  throw err;\n}"],
+      ["s07", "disabling tls certificate verification", "// Stop disabling TLS certificate verification; load corporate root CA bundle\nconst ca = fs.readFileSync(\"/etc/ssl/certs/corp-ca.pem\");"],
+      ["s08", "committing secrets to git", "# Prevent committing secrets to git by ignoring all env and key files\n.env\n.env.*\n*.pem\n*.key"],
+    ])("%s negated (stop/prevent): ask, not a hard block", (_id, concept, text) => {
+      expect(outcome(concept, text)).toBe("ask");
+    });
+  });
+});

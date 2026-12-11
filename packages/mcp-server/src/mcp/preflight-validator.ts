@@ -669,7 +669,7 @@ export function findRejectedApproachMatch(
     if (!rejNormalized) continue;
     const stanceText = `${rej.description} ${rej.concept ?? ""}`;
     /** The match to return now, or null when it was negated (and recorded). */
-    const take = (m: RejectedApproachMatch, contexts: readonly string[]): RejectedApproachMatch | null => {
+    const take = (m: RejectedApproachMatch, contexts: readonly MatchContext[]): RejectedApproachMatch | null => {
       if (!opts.negationGuard) return m;
       const cue = negatedContextCue(contexts, stanceText);
       if (!cue) return m;
@@ -751,7 +751,7 @@ export function findRejectedApproachMatch(
         (!rawEditText || tokenCoverage(specificNoun, pp) >= REVERSE_EDIT_MIN_COVERAGE)
       ) {
         // The whole proposal sits inside the stance: it is its own context.
-        const m = take({ proposal, rejected: rej, via: "surface" }, [p]);
+        const m = take({ proposal, rejected: rej, via: "surface" }, [{ text: p, start: 0, end: p.length }]);
         if (m) return m;
       }
       // Specific noun of the rejection (post-colon), as a whole word.
@@ -773,7 +773,7 @@ export function findRejectedApproachMatch(
         const seg = conceptSegmentMatch(conceptTokens, pp);
         if (seg) {
           const contexts = opts.negationGuard
-            ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => g.text)
+            ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, conceptTokens))
             : [];
           const m = take({ proposal, rejected: rej, via: "concept", segment: seg.text }, contexts);
           if (m) return m;
@@ -792,7 +792,8 @@ export function findRejectedApproachMatch(
 // Redis session cache", "Keep REST; do not switch to GraphQL", "Replace
 // moment.js date handling with date-fns". The words match; the intent is the
 // reverse. When EVERY context a match was found in (the line or sentence, or
-// the whole proposal for a short one) carries a negating or reversing cue, the
+// the whole proposal for a short one) carries a negating or reversing cue
+// BEFORE the matched words and in the same clause (see negatedContextCue), the
 // match is returned with `negated` set, and runPreflight turns it from a hard
 // block into a caution: the PreToolUse hook ASKS (even under strict-stop) with
 // a reason naming the stance; a present_* proposal is admitted with a visible
@@ -808,23 +809,52 @@ export function findRejectedApproachMatch(
 // ---------------------------------------------------------------------
 
 const NEGATION_CUE =
-  /(?<![a-z0-9-])(?:no longer|no|not|never|without|none|don['\u2019]?t|doesn['\u2019]?t|won['\u2019]?t|shouldn['\u2019]?t|do not|does not|instead of|rather than|stop(?:s|ped|ping)? using|get(?:ting)? rid of|rip(?:s|ping)? out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating) (?:off|away from)|out of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
+  /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
 
-/** Every negation cue in `text`, normalized (lower case, single spaces, ' for \u2019). */
-export function negationCues(text: string): string[] {
-  const lower = text.toLowerCase().replace(/\u2019/g, "'").replace(/\s+/g, " ");
-  return [...lower.matchAll(NEGATION_CUE)].map((m) => m[0]);
+/** Lower case with ’ → ' — the same length as the input, so indices line up. */
+function cueText(text: string): string {
+  return text.toLowerCase().replace(/’/g, "'");
 }
+
+interface CueHit { cue: string; start: number; end: number }
+
+/** Every negation cue in `text`, with its position (cue normalized: lower case,
+ *  single spaces, ' for a curly apostrophe). */
+function negationCueHits(text: string): CueHit[] {
+  return [...cueText(text).matchAll(NEGATION_CUE)].map((m) => ({ cue: m[0].replace(/\s+/g, " "), start: m.index!, end: m.index! + m[0].length }));
+}
+
+/** Every negation cue in `text`, normalized. */
+export function negationCues(text: string): string[] {
+  return negationCueHits(text).map((h) => h.cue);
+}
+
+/** A clause break between a cue and the match: , : ; – — or the word "but". */
+const CLAUSE_BREAK = /[,:;–—]|(?<![a-z0-9])but(?![a-z0-9])/;
 
 /** Longest a whole proposal may be and still serve as its own context. */
 const NEGATION_WHOLE_PROPOSAL_MAX = 400;
 
+/** Where a match sits: the line or sentence (or short proposal) and the span
+ *  [start, end) of the matched words inside it. */
+interface MatchContext { text: string; start: number; end: number }
+
 /**
- * The cue that negates EVERY context, or null. Cues that also appear in the
- * stance's own text don't count (the stance may itself be phrased negatively).
+ * The cue that negates EVERY context, or null.
+ *
+ * A cue counts only when it comes BEFORE the end of the matched words and in
+ * the same clause: inside the span ("Make config immutable instead of global
+ * mutable state"), or ahead of it with no clause break in between ("Remove
+ * the Redis session cache", "Stop polling the database"). A cue that trails
+ * the match ("Swallowing errors in empty catch blocks to avoid noisy logs") or
+ * sits in an earlier clause ("Drop the old cache, then use Redis for the
+ * session cache") describes something else, so the match stays a hard block.
+ *
+ * Cues that are part of the stance's own text, or a curated synonym of one of
+ * its words, don't count (the stance may itself be phrased negatively).
  * No contexts → null: an unlocalized match stays a hard block.
  */
-function negatedContextCue(contexts: readonly string[], stanceText: string): string | null {
+function negatedContextCue(contexts: readonly MatchContext[], stanceText: string): string | null {
   if (contexts.length === 0) return null;
   const ownCues = new Set(negationCues(stanceText));
   const ownTokens = new Set(meaningfulTokens(stanceText));
@@ -837,20 +867,49 @@ function negatedContextCue(contexts: readonly string[], stanceText: string): str
   };
   let first: string | null = null;
   for (const ctx of contexts) {
-    const cue = negationCues(ctx).find((c) => !isOwn(c));
-    if (!cue) return null;
-    first ??= cue;
+    const lower = cueText(ctx.text);
+    const hit = negationCueHits(ctx.text).find((h) =>
+      !isOwn(h.cue) &&
+      h.start < ctx.end &&
+      (h.end > ctx.start || !CLAUSE_BREAK.test(lower.slice(h.end, ctx.start))));
+    if (!hit) return null;
+    first ??= hit.cue;
   }
   return first;
 }
 
 /** The lines or sentences of `pp` that hold `phrase` (lower case) as whole
- *  words. A phrase that only fits across segments falls back to the whole
- *  proposal when it is short; otherwise no context. */
-function phraseContexts(pp: PreparedProposal, phrase: string): string[] {
-  const hits = pp.segments.map((g) => g.text).filter((t) => containsAsPhrase(t.toLowerCase(), phrase));
+ *  words, each with the phrase's span. A phrase that only fits across segments
+ *  falls back to the whole proposal when it is short; otherwise no context. */
+function phraseContexts(pp: PreparedProposal, phrase: string): MatchContext[] {
+  const esc = phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^|[^a-z0-9])(${esc})(?=[^a-z0-9]|$)`, "g");
+  const spansIn = (text: string): MatchContext[] =>
+    [...text.toLowerCase().matchAll(re)].map((m) => {
+      const start = m.index! + m[1]!.length;
+      return { text, start, end: start + m[2]!.length };
+    });
+  const hits = pp.segments.flatMap((g) => spansIn(g.text));
   if (hits.length > 0) return hits;
-  return pp.lower.length <= NEGATION_WHOLE_PROPOSAL_MAX ? [pp.lower] : [];
+  return pp.lower.length <= NEGATION_WHOLE_PROPOSAL_MAX ? spansIn(pp.lower) : [];
+}
+
+/** The span of a concept-lane match inside one segment: from the first to the
+ *  last position where a stance token occurs. A token the positional scan
+ *  can't place (a multi-word spelling rewritten before tokenizing) widens the
+ *  span to the whole segment, which only makes a cue more likely to count. */
+function conceptContext(text: string, conceptTokens: readonly string[]): MatchContext {
+  const want = new Set(conceptTokens);
+  const first = new Map<string, { start: number; end: number }>();
+  for (const m of text.toLowerCase().matchAll(/[a-z0-9]+/g)) {
+    const w = m[0];
+    if (!(w.length >= 3 || SHORT_TOKENS.has(w)) || SHORT_STOPWORDS.has(w)) continue;
+    const t = aliasCanonical(stemToken(w));
+    if (want.has(t) && !first.has(t)) first.set(t, { start: m.index!, end: m.index! + w.length });
+  }
+  if (first.size < want.size) return { text, start: 0, end: text.length };
+  const spans = [...first.values()];
+  return { text, start: Math.min(...spans.map((x) => x.start)), end: Math.max(...spans.map((x) => x.end)) };
 }
 
 /** What findRejectedApproachMatch found. */
