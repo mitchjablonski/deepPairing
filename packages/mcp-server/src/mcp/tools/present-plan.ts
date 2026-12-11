@@ -3,7 +3,7 @@ import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentPlanInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle, maybeUpdateTaskStatus } from "../tasks-probe.js";
-import { persistPreflightTrace, formatPreflightTraceSummary, notifyResourcesListChanged, revisionNudge, linkServedRequest, hashPresentArgs, buildDedupResponse, formatStyleWarnings } from "../tool-helpers.js";
+import { persistPreflightTrace, formatPreflightTraceSummary, hasNegatedStanceMatch, notifyResourcesListChanged, revisionNudge, linkServedRequest, hashPresentArgs, buildDedupResponse, formatStyleWarnings } from "../tool-helpers.js";
 import { resolveProjectRoot } from "../../project-root.js";
 import { planDeclaredFiles, scanSkeletonFences } from "../../skeleton-scope.js";
 import { attachSkeletonSnapshot } from "../skeleton-snapshot.js";
@@ -119,7 +119,8 @@ export async function handlePresentPlan(ctx: ToolContext, args: any): Promise<To
 
   // Try elicitation for quick approval.
   const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
-  const elicitAction = await ctx.helpers.tryElicit(
+  // #866 — a stance caution skips the inline prompt (see hasNegatedStanceMatch).
+  const elicitAction = hasNegatedStanceMatch(pre.trace) ? null : await ctx.helpers.tryElicit(
     `Plan: "${args?.title}" (${args?.steps?.length ?? 0} steps)\n\n` +
     (coexistenceNote ? `${coexistenceNote.trim()}\n\n` : "") +
     `Accept to approve this plan.\n` +

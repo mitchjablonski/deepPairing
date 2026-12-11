@@ -54,6 +54,12 @@ export const PreflightNearMissSchema = z.object({
    * UI surfaces it as: "Your past stance on `${concept}` is adjacent."
    */
   why: z.string().optional(),
+  /**
+   * #866 — set when a session stance fully matched, but only in a removing or
+   * replacing context ("remove X", "don't switch to X"). The proposal was
+   * admitted for review instead of refused; `why` names the cue.
+   */
+  negated: z.boolean().optional(),
 });
 
 export const PreflightBlockSummarySchema = z.object({
