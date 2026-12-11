@@ -5,7 +5,8 @@ import { isStandaloneSessionForProject } from "../../standalone-session-id.js";
 export const INVITATION_LIFETIME_MS = 10 * 60_000;
 export const GRANT_LIFETIME_MS = 2 * 60 * 60_000;
 const MAX_RECORDS = 256;
-const TOKEN = /^([a-f0-9]{32})\.([a-f0-9]{64})$/;
+export const INVITATION_TOKEN = /^([a-f0-9]{32})\.([a-f0-9]{64})$/;
+const PREVIEW_LIFETIME_MS = 5 * 60_000;
 const UNKNOWN_DIGEST = Buffer.alloc(32);
 
 type Binding<T extends object> = { sessionId: string; incarnation: T };
@@ -27,6 +28,7 @@ function digest(secret: string): Buffer {
 export class RemoteReviewGrants<T extends object> {
   private readonly invitations = new Map<string, Record<T>>();
   private readonly grants = new Map<string, Record<T>>();
+  private readonly previews = new Map<string, Binding<T> & { expiresAt: number }>();
   private readonly now: () => number;
 
   constructor(private readonly options: GrantOptions<T>) {
@@ -47,6 +49,28 @@ export class RemoteReviewGrants<T extends object> {
     if (this.invitations.size + this.grants.size >= MAX_RECORDS) return { status: "capacity" };
     const invitation = this.insert(this.invitations, { sessionId, incarnation }, now + INVITATION_LIFETIME_MS);
     return { status: "ok", invitation };
+  }
+
+  preview(sessionId: string): string | undefined {
+    if (!isStandaloneSessionForProject(sessionId, this.options.projectRoot)) return;
+    const incarnation = this.openIncarnation(sessionId);
+    if (!incarnation) return;
+    const now = this.now();
+    for (const [ticket, record] of this.previews) {
+      if (record.expiresAt <= now) this.previews.delete(ticket);
+    }
+    if (this.previews.size >= MAX_RECORDS) return;
+    const ticket = randomBytes(16).toString("hex");
+    this.previews.set(ticket, { sessionId, incarnation, expiresAt: now + PREVIEW_LIFETIME_MS });
+    return ticket;
+  }
+
+  issueConfirmed(sessionId: string, ticket: string): ReturnType<RemoteReviewGrants<T>["issue"]> {
+    const preview = this.previews.get(ticket);
+    if (!preview || preview.sessionId !== sessionId) return { status: "gone" };
+    this.previews.delete(ticket);
+    if (preview.expiresAt <= this.now() || !this.isCurrent(preview)) return { status: "gone" };
+    return this.issue(sessionId);
   }
 
   redeem(invitation: unknown):
@@ -74,9 +98,22 @@ export class RemoteReviewGrants<T extends object> {
     return { status: "ok", sessionId: record.sessionId, incarnation: record.incarnation };
   }
 
-  /** Drop both unredeemed invitations and browser grants for a local review. */
+  /** Unexpired operator access can keep a standalone daemon alive. Polling does not extend it. */
+  hasLiveAccess(): boolean {
+    const now = this.now();
+    let active = false;
+    for (const records of [this.previews, this.invitations, this.grants]) {
+      for (const [id, record] of records) {
+        if (record.expiresAt <= now || !this.isCurrent(record)) records.delete(id);
+        else active = true;
+      }
+    }
+    return active;
+  }
+
+  /** Drop preview confirmations, unredeemed invitations, and browser grants for a local review. */
   revoke(sessionId: string): void {
-    for (const records of [this.invitations, this.grants]) {
+    for (const records of [this.previews, this.invitations, this.grants]) {
       for (const [id, record] of records) {
         if (record.sessionId === sessionId) records.delete(id);
       }
@@ -98,7 +135,7 @@ export class RemoteReviewGrants<T extends object> {
 
   private match(records: Map<string, Record<T>>, token: unknown): { id: string; record: Record<T> } | undefined {
     if (typeof token !== "string" || token.length !== 97) return;
-    const parts = TOKEN.exec(token);
+    const parts = INVITATION_TOKEN.exec(token);
     if (!parts) return;
     const id = parts[1]!;
     const record = records.get(id);

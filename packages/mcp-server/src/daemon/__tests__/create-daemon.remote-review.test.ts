@@ -17,16 +17,17 @@ const listeners: Array<ReturnType<typeof serve>> = [];
 function makeDaemon(enabled = true) {
   fixture = withGlobalStore("dp-daemon-remote-review-");
   const projectRoot = fixture.dir;
+  const exitProcess = vi.fn();
   daemon = createDaemon({
     projectRoot,
     authToken: "private-test-daemon-token",
     log: () => {},
-    exitProcess: () => {},
+    exitProcess,
     releaseListenSocket: () => {},
     env: {},
     ...(enabled ? { remoteReviewOrigin: origin } : {}),
   });
-  return { daemon, projectRoot };
+  return { daemon, projectRoot, exitProcess };
 }
 
 afterEach(async () => {
@@ -156,8 +157,32 @@ describe("daemon remote review dispatch", () => {
       truncated: false,
     });
 
+    const pending = grants.preview(sessionId)!;
     await daemon.standaloneCloseout.end(sessionId);
-    expect((await remoteApp.request("/remote/snapshot", { headers })).status).toBe(410);
+    expect(grants.issueConfirmed(sessionId, pending).status).toBe("gone");
+    expect((await remoteApp.request("/remote/snapshot", { headers })).status).toBe(401);
+  });
+
+  it("keeps an idle daemon available during remote access and shuts down after revoke", () => {
+    vi.useFakeTimers();
+    try {
+      const { daemon, projectRoot, exitProcess } = makeDaemon();
+      const sessionId = createStandaloneSessionId(projectRoot);
+      daemon.createSession(sessionId);
+      daemon.checkAutoShutdown();
+      const grants = daemon.remoteReview!.grants;
+      const issued = grants.issue(sessionId);
+      expect(issued.status).toBe("ok");
+      vi.advanceTimersByTime(60_000);
+      expect(exitProcess).not.toHaveBeenCalled();
+
+      grants.revoke(sessionId);
+      daemon.checkAutoShutdown();
+      vi.advanceTimersByTime(60_000);
+      expect(exitProcess).toHaveBeenCalledExactlyOnceWith(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses non-loopback Host upgrades before opening a local socket", () => {

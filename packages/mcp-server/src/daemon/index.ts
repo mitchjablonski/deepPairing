@@ -410,6 +410,7 @@ async function main() {
     // continue + H2-3 escalation) so a transient ENOSPC at a 30s tick can't
     // kill a healthy daemon.
     daemon.writeDaemonInfo(port);
+    daemon.remoteReview?.enableOperator(port);
     daemon.startHeartbeat(port);
 
     // X7 — hooks-state watcher (through guardWatcher — see factory).

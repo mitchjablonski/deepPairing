@@ -102,6 +102,24 @@ describe("in-memory remote review credentials", () => {
     expect(new RemoteReviewGrants(options).authorize(otherGrant)).toEqual({ status: "unauthorized" });
   });
 
+  it("holds idle only within an open review credential's bounded lifetime", () => {
+    const { grants, sessionId, advance } = fixture();
+    expect(grants.hasLiveAccess()).toBe(false);
+    expect(grants.preview(sessionId)).toBeDefined();
+    expect(grants.hasLiveAccess()).toBe(true);
+    advance(5 * 60_000);
+    expect(grants.hasLiveAccess()).toBe(false);
+
+    const invitation = issue(grants, sessionId);
+    expect(grants.hasLiveAccess()).toBe(true);
+    const grant = redeem(grants, invitation);
+    advance(GRANT_LIFETIME_MS - 1);
+    expect(grants.hasLiveAccess()).toBe(true);
+    expect(grants.authorize(grant).status).toBe("ok");
+    advance(1);
+    expect(grants.hasLiveAccess()).toBe(false);
+  });
+
   it("bounds retained credentials and reclaims expired slots", () => {
     const { grants, sessionId, advance } = fixture();
     for (let i = 0; i < 256; i++) issue(grants, sessionId);

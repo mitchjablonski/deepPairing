@@ -80,6 +80,8 @@ import { reviewEndedOnConnect } from "./socket-review-state.js";
 import { isStandaloneSessionForProject } from "../standalone-session-id.js";
 import { RemoteReviewGrants } from "./remote-review/grants.js";
 import type { RemoteReviewOrigin } from "./remote-review/origin.js";
+import { publishOperatorCapability, removeOperatorCapability } from "./remote-review/operator-capability.js";
+import { createRemoteOperatorRoutes } from "./remote-review/operator-routes.js";
 import { projectRemoteReviewSnapshot } from "./remote-review/projection.js";
 import { createRemoteReviewRoutes } from "./remote-review/routes.js";
 import { isDraftAwaitingReview } from "../mcp/tools/types.js";
@@ -189,7 +191,12 @@ export interface CreateDaemonDeps {
 
 export interface Daemon {
   /** Local operator integration only. Omitted when remote review is disabled. */
-  remoteReview?: { origin: RemoteReviewOrigin; grants: RemoteReviewGrants<FileStore>; app: Hono };
+  remoteReview?: {
+    origin: RemoteReviewOrigin;
+    grants: RemoteReviewGrants<FileStore>;
+    app: Hono;
+    enableOperator: (port: number) => void;
+  };
   /** The fully-composed Hono app (guards → internal → public → root routes → static UI). */
   app: Hono;
   /** The WS server (noServer: true — it owns no LISTEN socket; see I5). */
@@ -265,6 +272,8 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // names THIS instance — a daemon that lost the port, or bound a fallback,
   // must never delete the live daemon's discovery file.
   const instanceId = randomBytes(12).toString("hex");
+  let operatorSecret: string | undefined;
+  let remoteReview: Daemon["remoteReview"];
 
   // --- Session management ---
 
@@ -278,6 +287,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   const activeSessions = new Set<string>();
   const standaloneCloseout: StandaloneCloseout = new StandaloneCloseout(projectRoot, (sessionId) => sessions.get(sessionId),
     undefined, (sessionId, endedAt) => {
+      remoteReview?.grants.revoke(sessionId);
       // The marker is already durable. Each notification is best-effort.
       // #711 gate 4 — tabs open on this review learn End from this push, not
       // by polling; a tab that connects later reads the marker on connect.
@@ -555,7 +565,8 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // hold the daemon open even with no clients so a late click on the printed
     // URL still connects. The 30s cadence (index.ts) re-invokes this, so once
     // the grace expires the normal 60s idle shutdown proceeds on the next tick.
-    if (activeSessions.size === 0 && getClientCount() === 0 && demoGraceActive()) {
+    const keepStandaloneAlive = () => demoGraceActive() || !!remoteReview?.grants.hasLiveAccess();
+    if (activeSessions.size === 0 && getClientCount() === 0 && keepStandaloneAlive()) {
       if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
       return;
     }
@@ -571,7 +582,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           // live ~10 minutes". /api/demo/run also calls checkAutoShutdown() to
           // disarm this timer immediately, but this guard is the backstop for
           // any arm/fire race the eager disarm doesn't cover.
-          if (activeSessions.size === 0 && getClientCount() === 0 && !demoGraceActive()) {
+          if (activeSessions.size === 0 && getClientCount() === 0 && !keepStandaloneAlive()) {
             log("Auto-shutting down (idle)");
             // I5 — same close gap as the signal handlers: free the port before
             // the flush so an incoming daemon can rebind immediately.
@@ -591,7 +602,6 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // --- Build the HTTP app ---
 
   const app = new Hono();
-  let remoteReview: Daemon["remoteReview"];
   if (remoteReviewOrigin) {
     const grants = new RemoteReviewGrants({
       projectRoot,
@@ -603,6 +613,16 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     remoteReview = {
       origin: remoteReviewOrigin,
       grants,
+      enableOperator: (port) => {
+        if (operatorSecret) return;
+        const secret = randomBytes(32).toString("hex");
+        try {
+          publishOperatorCapability(projectRoot, instanceId, { port, secret });
+          operatorSecret = secret;
+        } catch {
+          log("[remote-review] Terminal invitations are unavailable because private operator storage could not be verified.");
+        }
+      },
       app: createRemoteReviewRoutes({
         origin: remoteReviewOrigin,
         grants,
@@ -633,6 +653,15 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // covering the root-level routes (/api/evict, /api/demo/run, the internal
   // routes) — regression-pinned by create-daemon.test.ts.
   applyTopLevelGuards(app, { maxBodyBytes: 64 * 1024 });
+  if (remoteReview) {
+    app.route("/api/remote-review", createRemoteOperatorRoutes({
+      projectRoot,
+      origin: remoteReview.origin,
+      grants: remoteReview.grants,
+      daemonToken: daemonAuthToken,
+      getOperatorSecret: () => operatorSecret,
+    }));
+  }
 
   const companionPresence = new CompanionPresence();
   // Browser hydration acknowledgement only: no durable application mutation,
@@ -1122,6 +1151,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // --- daemon.json / cleanup ---
 
   function cleanup(): void {
+    if (operatorSecret) {
+      removeOperatorCapability(projectRoot, instanceId, operatorSecret);
+      operatorSecret = undefined;
+    }
     // #680 slice 3 — no file-watch record may land after the final flush.
     try { pageWatcher.dispose(); } catch {}
     // Flush acknowledged writes even if a closeout is still draining. This

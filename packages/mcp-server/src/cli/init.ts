@@ -1733,6 +1733,14 @@ ${helpInvocations}
     console.error(`  ${red("✗")} stance failed: ${errorMessage(err)}`);
     process.exitCode = 1;
   });
+} else if (cmd === "remote") {
+  import("./remote-review.js").then(async ({ runRemoteReviewCommand }) => {
+    const { processStanceIo } = await import("./stance-allow.js");
+    process.exitCode = await runRemoteReviewCommand(args.slice(1), processStanceIo(cwd));
+  }).catch(() => {
+    console.error("The terminal remote review command could not complete.");
+    process.exitCode = 1;
+  });
 } else if (cmd === "review-posts") {
   import("./review-posts.js").then(async ({ reviewPostsCommand, reconcileReviewPostCommand }) => {
     console.log(args[2] === "reconcile"

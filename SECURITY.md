@@ -347,6 +347,24 @@ pruned, so a skewed clock or a hand-edited date cannot disarm either gate
 indefinitely. The hooks make no network calls and write no files outside the
 project's `.deeppairing/` directory.
 
+### Optional read-only remote review
+
+The opt-in remote listener serves only the remote review app. Point a reverse
+proxy at that dedicated loopback listener and configure its HTTPS origin on
+the daemon. An invitation grants the reader access to one open standalone
+review. Treat the invitation URL as a secret until it is redeemed or expires.
+Ending the review or using `deeppairing remote revoke <session-id>` clears its
+pending invitations and active browser access. Daemon restart clears all remote
+review credentials.
+
+Invitation issuance uses a separate per-start capability stored in a private
+per-user directory on supported Linux filesystems. The ordinary daemon bearer
+cannot issue invitations. The CLI asks for typed confirmation in an
+interactive terminal. Processes that can run as your OS user can access the
+operator capability. Use a separate OS account or a sandbox if you need
+isolation from code running as that user. The daemon disables issuance when it
+cannot verify private storage, including on native Windows.
+
 ### The committed server bundle (`claude-plugin/server/`)
 
 The plugin ships a self-contained JS bundle so it installs with no build step.
