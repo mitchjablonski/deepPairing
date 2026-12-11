@@ -185,13 +185,12 @@ that assertion for you. See
 
 **Companion web UI** — a deterministic per-project port in `3847-3974`,
 derived from a hash of the project path (check `.deeppairing/daemon.json`
-for this project's actual bound port). Auto-opens only on a project's first
-daemon start, at most one tab every 2 minutes across projects; later starts
-log the URL. Set `DEEPPAIRING_AUTO_OPEN=always` to open on every start, or
-`never`. Opt out
+for this project's actual bound port). Auto-opens on every daemon start by
+default; set `DEEPPAIRING_AUTO_OPEN=first` to open only on a project's first
+start (at most one tab every 2 minutes across projects) or `never`. Opt out
 entirely with `DEEPPAIRING_NO_OPEN=1` (the legacy
 `DEEPPAIRING_OPEN_BROWSER=0` also works). See
-[troubleshooting](../docs/troubleshooting.md#a-browser-window-opens-every-time-the-daemon-starts-or-never-opens).
+[troubleshooting](../docs/troubleshooting.md#a-browser-window-opens-every-time-the-daemon-starts).
 
 ## What the plugin sets up automatically
 

@@ -147,22 +147,22 @@ persists, the daemon's bundled `dist/web` is stale — rebuild with
   for the next free slot if that one is busy. If it can't bind, doctor will
   tell you what's holding the ports.
 
-## A browser window opens every time the daemon starts (or never opens)
+## A browser window opens every time the daemon starts
 
 `DEEPPAIRING_AUTO_OPEN` controls when the daemon opens the companion UI in your
 browser:
 
 | Value | Behaviour |
 | --- | --- |
-| `first` (default) | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times. |
-| `always` | Open on every daemon start, one tab per project (the default before #871). |
+| `always` (default) | Open on every daemon start, one tab per project. |
+| `first` | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times. |
 | `never` | Never open. The URL is logged. |
 
 Set it where Claude Code passes environment to deepPairing, usually the `env`
 block of `~/.claude/settings.json`:
 
 ```json
-{ "env": { "DEEPPAIRING_AUTO_OPEN": "always" } }
+{ "env": { "DEEPPAIRING_AUTO_OPEN": "first" } }
 ```
 
 `first` keeps its record in `~/.deeppairing/auto-open/`. Deleting that folder
