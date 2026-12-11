@@ -1141,4 +1141,100 @@ describe("#620 `deeppairing stance retire <id>`", () => {
     const rawAfter = JSON.parse(fs.readFileSync(prefsPath, "utf-8")) as { rejectedApproaches: unknown[] };
     expect(rawAfter.rejectedApproaches).toEqual([futureRow, hiddenEmptyRow, legacyStringRow]);
   });
+
+  it("refuses retirement under lock when raw matched metadata or legacy string encoding changes, while preserving concurrent unselected-row edits", async () => {
+    const { fx, root } = project();
+    const prefsPath = path.join(root, ".deeppairing", "preferences.json");
+    const pendingPath = path.join(root, ".deeppairing", "ledger-mirror-pending.json");
+
+    // Case 1: Extra unknown metadata changed on matched row during confirmation -> refuse & preserve both files.
+    const metaId = stanceIdOf({ description: CONCEPT, concept: CONCEPT });
+    const metaInitial = [
+      {
+        description: CONCEPT,
+        concept: CONCEPT,
+        reason: REASON,
+        addedVia: "cli",
+        requestedBy: "user",
+        futureMeta: { v: 1 },
+      },
+      { description: "unrelated row", concept: "unrelated", reason: "stay" },
+    ];
+    fs.writeFileSync(prefsPath, JSON.stringify({ globalLedgerPublish: true, rejectedApproaches: metaInitial }));
+    const metaPending = JSON.stringify([
+      {
+        kind: "rejected",
+        concept: CONCEPT,
+        description: CONCEPT,
+        rowId: metaId,
+        instance: { project: path.basename(root), sessionId: "s_raw_meta", verdict: "rejected", at: "2026-12-11T00:00:00.000Z" },
+      },
+    ]);
+    fs.writeFileSync(pendingPath, metaPending);
+    let swappedMetaPrefs = "";
+    const metaRun = retireIo(root, fx, {
+      readLine: async () => {
+        swappedMetaPrefs = JSON.stringify({
+          globalLedgerPublish: true,
+          rejectedApproaches: [
+            { ...metaInitial[0], futureMeta: { v: 2 } },
+            metaInitial[1],
+          ],
+        });
+        fs.writeFileSync(prefsPath, swappedMetaPrefs);
+        return "retire";
+      },
+    });
+    expect(await runStanceRetireCommand([metaId], metaRun)).toBe(1);
+    expect(metaRun.err.join("")).toContain("changed while waiting for confirmation");
+    expect(fs.readFileSync(prefsPath, "utf-8")).toBe(swappedMetaPrefs);
+    expect(fs.readFileSync(pendingPath, "utf-8")).toBe(metaPending);
+
+    // Case 2: Legacy plain string replaced by equivalent normalized object during confirmation -> refuse & preserve both files.
+    const legacyText = "legacy raw stance";
+    const legacyId = stanceIdOf({ description: legacyText });
+    fs.writeFileSync(prefsPath, JSON.stringify({ rejectedApproaches: [legacyText] }));
+    const legacyPending = JSON.stringify([
+      {
+        kind: "rejected",
+        concept: legacyText,
+        description: legacyText,
+        rowId: legacyId,
+        instance: { project: path.basename(root), sessionId: "s_raw_legacy", verdict: "rejected", at: "2026-12-11T00:00:00.000Z" },
+      },
+    ]);
+    fs.writeFileSync(pendingPath, legacyPending);
+    let swappedLegacyPrefs = "";
+    const legacyRun = retireIo(root, fx, {
+      readLine: async () => {
+        swappedLegacyPrefs = JSON.stringify({ rejectedApproaches: [{ description: legacyText }] });
+        fs.writeFileSync(prefsPath, swappedLegacyPrefs);
+        return "retire";
+      },
+    });
+    expect(await runStanceRetireCommand([legacyId], legacyRun)).toBe(1);
+    expect(legacyRun.err.join("")).toContain("changed while waiting for confirmation");
+    expect(fs.readFileSync(prefsPath, "utf-8")).toBe(swappedLegacyPrefs);
+    expect(fs.readFileSync(pendingPath, "utf-8")).toBe(legacyPending);
+
+    // Case 3: Unselected row modified and a new unselected row added while targeted raw row is unchanged -> succeeds & preserves both unselected changes.
+    fs.rmSync(pendingPath, { force: true });
+    const targetObj = { description: CONCEPT, concept: CONCEPT, reason: REASON, futureMeta: { keep: "same" } };
+    const otherInitial = { description: "other rule", concept: "other", reason: "v1", extraTag: "a" };
+    const otherEdited = { description: "other rule", concept: "other", reason: "v2", extraTag: "b" };
+    const otherAdded = { description: "brand new unrelated", concept: "new unrelated", reason: "added concurrently", extraObj: { ok: true } };
+    fs.writeFileSync(prefsPath, JSON.stringify({ rejectedApproaches: [targetObj, otherInitial] }));
+    const concurrentOtherRun = retireIo(root, fx, {
+      readLine: async () => {
+        fs.writeFileSync(prefsPath, JSON.stringify({ rejectedApproaches: [otherEdited, targetObj, otherAdded] }));
+        return "retire";
+      },
+    });
+    expect(await runStanceRetireCommand([metaId], concurrentOtherRun)).toBe(0);
+    expect(concurrentOtherRun.out.join("")).toContain("Stance retired.");
+    expect((JSON.parse(fs.readFileSync(prefsPath, "utf-8")) as { rejectedApproaches: unknown[] }).rejectedApproaches).toEqual([
+      otherEdited,
+      otherAdded,
+    ]);
+  });
 });

@@ -341,9 +341,16 @@ export type AddStanceResult =
    *  an ordinary stance (its page-only scoping dropped). */
   | { status: "widened"; row: RejectedApproach }
   | { status: "cap_reached"; count: number };
+export interface StanceRetirePreview {
+  normalized: RejectedApproach[];
+  raw: unknown[];
+}
+
 export interface RetireStanceOptions {
-  /** Snapshot of every matching normalized row shown to the human before
-   *  confirmation; verified under the preferences lock before mutating. */
+  /** Exact raw entries from preferences.json matching the stance ID at
+   *  preview time; compared as a raw multiset under the preferences lock. */
+  expectedRawRows?: unknown[];
+  /** Fallback normalized snapshot when a caller/stub cannot supply raw rows. */
   expectedRows?: RejectedApproach[];
 }
 
@@ -733,6 +740,7 @@ export interface IStore {
    * project-local preferences transaction under the preferences lock, dropping
    * any pending rejection mirror backed solely by the retired publishable row.
    */
+  previewStanceRetire?(id: string): MaybePromise<StanceRetirePreview>;
   retireStance?(id: string, options?: RetireStanceOptions): MaybePromise<RetireStanceResult>;
   recordApprovedPattern(params: {
     description: string;

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { IStore, RetireStanceResult } from "../store/store-interface.js";
+import type { IStore, RejectedApproach, RetireStanceOptions, RetireStanceResult } from "../store/store-interface.js";
 import { safeText } from "./stance-allow.js";
 import {
   formatRecordStanceOutcome,
@@ -95,7 +95,10 @@ export interface StanceRetireIo {
   readLine: (prompt: string) => Promise<string | null>;
   openStore: (
     projectRoot: string,
-  ) => Promise<Pick<IStore, "getSessionMemory"> & Required<Pick<IStore, "retireStance">> & { dispose?: () => void }>;
+  ) => Promise<
+    Pick<IStore, "getSessionMemory" | "previewStanceRetire"> &
+      Required<Pick<IStore, "retireStance">> & { dispose?: () => void }
+  >;
   homeDir?: string;
 }
 
@@ -256,15 +259,23 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
   const scope = `Project ${safeText(path.basename(root))} (${safeText(root)})`;
   const store = await io.openStore(root);
   try {
-    const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
-    const matchingRows = rejectedApproaches.filter((r) => stanceIdOf(r) === id);
+    let matchingRows: RejectedApproach[];
+    let retireOptions: RetireStanceOptions;
+    if (store.previewStanceRetire) {
+      const preview = await store.previewStanceRetire(id);
+      matchingRows = preview.normalized;
+      retireOptions = { expectedRawRows: structuredClone(preview.raw) };
+    } else {
+      const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+      matchingRows = rejectedApproaches.filter((r) => stanceIdOf(r) === id);
+      retireOptions = { expectedRows: structuredClone(matchingRows) };
+    }
     if (matchingRows.length === 0) {
       const { text } = formatRetireStanceOutcome({ status: "not_found", id }, scope, safeText);
       io.writeErr(`  ✗ ${text}\n`);
       return 1;
     }
 
-    const expectedRows = structuredClone(matchingRows);
     const noun = matchingRows.length === 1 ? "this stance" : `${matchingRows.length} matching stances`;
     const previewLines: string[] = [
       `  About to retire ${noun} from THIS project (.deeppairing/preferences.json):`,
@@ -295,7 +306,7 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
       return 1;
     }
 
-    const outcome = await store.retireStance(id, { expectedRows });
+    const outcome = await store.retireStance(id, retireOptions);
     const { ok, text } = formatRetireStanceOutcome(outcome, scope, safeText);
     if (ok) {
       io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);

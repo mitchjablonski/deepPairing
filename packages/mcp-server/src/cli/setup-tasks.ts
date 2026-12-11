@@ -907,10 +907,12 @@ type AskScriptInspection =
  *  parent segments (`.deeppairing`, `.deeppairing/hooks`) and the leaf itself
  *  with `lstatSync` + `O_NOFOLLOW` + `fstatSync` before read or replacement,
  *  rejecting symlinks and non-regular files consistently (never lstats
- *  projectRoot, which may sit under a symlinked temp root). Repair then writes
- *  via same-directory temp + `renameSync` so hard-linked targets stay intact
- *  and partial writes never corrupt the hook script; as with userspace paths,
- *  this does not prevent a concurrent same-UID swap of a parent directory. */
+ *  projectRoot, which may sit under a symlinked temp root). First install
+ *  retains exclusive no-clobber (`O_CREAT | O_EXCL | O_NOFOLLOW`); stale
+ *  owned regular-file repair writes via same-directory temp + `renameSync` so
+ *  hard-linked targets stay intact and partial writes never corrupt the hook
+ *  script; as with userspace paths, this does not prevent a concurrent
+ *  same-UID swap of a parent directory. */
 function inspectStanceAllowAskScript(projectRoot: string): AskScriptInspection {
   const scriptPath = path.join(projectRoot, STANCE_ALLOW_ASK_REL_PATH);
   const relParts = STANCE_ALLOW_ASK_REL_PATH.split("/").filter(Boolean);
@@ -993,7 +995,29 @@ export function ensureStanceAllowAskHook(projectRoot: string, opts: SettingsRepa
     const scriptChanged = inspected.kind === "missing" || inspected.content !== STANCE_ALLOW_ASK_SCRIPT;
     if (scriptChanged) {
       fs.mkdirSync(path.dirname(inspected.scriptPath), { recursive: true });
-      writeStringAtomic(inspected.scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
+      if (inspected.kind === "missing") {
+        const nofollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+        const fd = fs.openSync(
+          inspected.scriptPath,
+          fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | nofollow,
+          0o755,
+        );
+        let wrote = false;
+        try {
+          fs.writeFileSync(fd, STANCE_ALLOW_ASK_SCRIPT);
+          if (process.platform !== "win32") {
+            try { fs.fchmodSync(fd, 0o755); } catch { /* best-effort mode bit */ }
+          }
+          wrote = true;
+        } finally {
+          fs.closeSync(fd);
+          if (!wrote) {
+            try { fs.unlinkSync(inspected.scriptPath); } catch { /* best-effort cleanup */ }
+          }
+        }
+      } else {
+        writeStringAtomic(inspected.scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 0o755 });
+      }
     }
 
     const hooks = (settings.hooks = settings.hooks ?? {}) as Record<string, unknown>;

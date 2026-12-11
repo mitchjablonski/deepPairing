@@ -471,4 +471,29 @@ describe("#503 review — the installer owns only its verified entries", () => {
       fx.dispose();
     }
   });
+
+  it("retains exclusive no-clobber semantics on first install if a leaf is created after inspection", () => {
+    const fx = withGlobalStore("dp-sx-noclobber-");
+    try {
+      const root = fx.dir;
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
+      const origMkdirSync = fs.mkdirSync.bind(fs);
+      const sentinel = "keep-raced-leaf\n";
+      const mkdirSpy = vi.spyOn(fs, "mkdirSync").mockImplementationOnce((dir, options) => {
+        const res = origMkdirSync(dir, options);
+        fs.writeFileSync(scriptPath, sentinel);
+        return res;
+      });
+      try {
+        const res = ensureStanceAllowAskHook(root);
+        expect(res.ok).toBe(false);
+        expect(fs.readFileSync(scriptPath, "utf8")).toBe(sentinel);
+      } finally {
+        mkdirSpy.mockRestore();
+      }
+    } finally {
+      fx.dispose();
+    }
+  });
 });

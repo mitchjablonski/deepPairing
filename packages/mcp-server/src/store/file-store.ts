@@ -36,7 +36,7 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
@@ -177,7 +177,7 @@ export type SessionSnapshotView = Pick<FileStore,
 
 /** #620 — Narrow project-preferences view for CLI `stance list` / `stance retire`:
  *  never creates a session directory, loads session files, or replays mirrors. */
-export type ProjectPreferencesStoreView = Pick<FileStore, "getSessionMemory" | "retireStance" | "dispose">;
+export type ProjectPreferencesStoreView = Pick<FileStore, "getSessionMemory" | "previewStanceRetire" | "retireStance" | "dispose">;
 
 export class FileStore implements IStore {
   private static readonly sessionSnapshot = Symbol("sessionSnapshot");
@@ -3367,14 +3367,48 @@ export class FileStore implements IStore {
     );
   }
 
+  private rawMatchingStanceRows(prefs: Record<string, unknown>, targetId: string): StanceRetirePreview {
+    const rawList: unknown = prefs.rejectedApproaches;
+    if (!Array.isArray(rawList)) return { normalized: [], raw: [] };
+    const normalized: RejectedApproach[] = [];
+    const raw: unknown[] = [];
+    for (const entry of rawList) {
+      const view = this.normalizeRejectedApproaches([entry])[0];
+      if (view && stanceIdOf(view) === targetId) {
+        normalized.push(view);
+        raw.push(entry);
+      }
+    }
+    return { normalized, raw };
+  }
+
+  private static rawMultisetsEqual(a: unknown[], b: unknown[]): boolean {
+    if (a.length !== b.length) return false;
+    const matched = new Array<boolean>(b.length).fill(false);
+    for (const itemA of a) {
+      const idx = b.findIndex((itemB, i) => !matched[i] && isDeepStrictEqual(itemA, itemB));
+      if (idx === -1) return false;
+      matched[idx] = true;
+    }
+    return true;
+  }
+
+  previewStanceRetire(id: string): StanceRetirePreview {
+    const targetId = id.trim().toLowerCase();
+    const prefs = this.readPreferences({ readOnly: true });
+    const { normalized, raw } = this.rawMatchingStanceRows(prefs, targetId);
+    return { normalized: structuredClone(normalized), raw: structuredClone(raw) };
+  }
+
   /**
    * #620 / #855 — retire a stance by deterministic `stanceIdOf` (`deeppairing
    * stance retire <id>`) as ONE project-local preferences transaction using
-   * lossless `removeRejectedApproachRows`. When `options.expectedRows` is
-   * provided, verifies under the preferences lock that the live matching set is
-   * still identical (count and all normalized fields including `reason`,
-   * `rejectedAt`, provenance, `sourceAnchor`, and `instanceId`); otherwise
-   * refuses without writing `preferences.json` or touching the mirror queue.
+   * lossless `removeRejectedApproachRows`. When `options.expectedRawRows` is
+   * provided, verifies under the preferences lock that the live raw matching
+   * multiset matches what was previewed (catching extra metadata changes and
+   * legacy string-vs-object replacements); falls back to normalized
+   * `expectedRows` only for stubs without raw preview support. Otherwise refuses
+   * without writing `preferences.json` or touching the mirror queue.
    */
   retireStance(id: string, options?: RetireStanceOptions): RetireStanceResult {
     const targetId = id.trim().toLowerCase();
@@ -3386,12 +3420,18 @@ export class FileStore implements IStore {
     let survivingPublishable: RejectedApproach[] = [];
     let queueCleanupError: unknown = null;
     const retireLocal = () => this.mutatePreferences((prefs) => {
-      const currentMatches = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? [])
-        .filter((r) => stanceIdOf(r) === targetId);
+      const { normalized: currentMatches, raw: currentRaw } = this.rawMatchingStanceRows(prefs, targetId);
       if (currentMatches.length === 0) return false;
-      if (options?.expectedRows && !FileStore.rejectedApproachSetsEqual(currentMatches, options.expectedRows)) {
-        changed = true;
-        return false;
+      if (options?.expectedRawRows !== undefined) {
+        if (!FileStore.rawMultisetsEqual(currentRaw, options.expectedRawRows)) {
+          changed = true;
+          return false;
+        }
+      } else if (options?.expectedRows !== undefined) {
+        if (!FileStore.rejectedApproachSetsEqual(currentMatches, options.expectedRows)) {
+          changed = true;
+          return false;
+        }
       }
       const { removed: gone, kept: keep } = this.removeRejectedApproachRows(
         prefs,
@@ -4242,6 +4282,7 @@ export class FileStore implements IStore {
     const store = new FileStore(projectRoot, "preferences", FileStore.preferencesOnly);
     return Object.freeze({
       getSessionMemory: (options?: { readOnly?: boolean }) => store.getSessionMemory(options),
+      previewStanceRetire: (id: string) => store.previewStanceRetire(id),
       retireStance: (id: string, options?: RetireStanceOptions) => store.retireStance(id, options),
       dispose: () => store.dispose(),
     });
