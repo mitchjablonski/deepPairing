@@ -4361,12 +4361,12 @@ var serve = (options, listeningListener) => {
 };
 
 // src/daemon/index.ts
-import crypto8 from "node:crypto";
+import crypto9 from "node:crypto";
 import fs33 from "node:fs";
 import path39 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 var STANCE_ALLOW_ASK_MATCHER = "Bash";
@@ -4378,9 +4378,9 @@ var ASK_JSON = JSON.stringify({
   }
 });
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` (#470). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" (case-insensitive, any
+# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -4426,7 +4426,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+allow([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
@@ -4434,7 +4434,7 @@ exit 0
 `;
 
 // src/cli/setup-tasks.ts
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path2 from "node:path";
@@ -4478,6 +4478,41 @@ function formatCliInvocation(args) {
   }
   if (args.cliPath) return `node "${args.cliPath}"${suffix}`;
   return `node packages/mcp-server/dist/cli/init.js${suffix}`;
+}
+
+// src/store/atomic-write.ts
+import fs2 from "node:fs";
+import { randomBytes } from "node:crypto";
+function writeJsonAtomic(filePath, value, indent = 2, opts) {
+  writeStringAtomic(filePath, JSON.stringify(value, null, indent), opts);
+}
+function writeStringAtomic(filePath, data, opts) {
+  const tmp = filePath + ".tmp." + process.pid + "." + Date.now() + "." + randomBytes(4).toString("hex");
+  try {
+    if (opts?.mode !== void 0) {
+      const O_NOFOLLOW2 = fs2.constants.O_NOFOLLOW ?? 0;
+      const fd = fs2.openSync(
+        tmp,
+        fs2.constants.O_WRONLY | fs2.constants.O_CREAT | fs2.constants.O_EXCL | O_NOFOLLOW2,
+        opts.mode
+      );
+      try {
+        fs2.fchmodSync(fd, opts.mode);
+        fs2.writeFileSync(fd, data);
+      } finally {
+        fs2.closeSync(fd);
+      }
+    } else {
+      fs2.writeFileSync(tmp, data);
+    }
+    fs2.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      fs2.unlinkSync(tmp);
+    } catch {
+    }
+    throw err;
+  }
 }
 
 // ../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
@@ -23422,20 +23457,20 @@ function writeHookSettings(settingsPath, settings, opts) {
     try {
       let original;
       try {
-        original = fs2.readFileSync(settingsPath);
+        original = fs3.readFileSync(settingsPath);
       } catch (err) {
         if (err.code !== "ENOENT") throw err;
       }
       if (original?.equals(Buffer.from(next))) return;
       if (original) {
         const backupPath = `${settingsPath}.deeppairing-backup-${randomUUID()}`;
-        const mode = fs2.statSync(settingsPath).mode & 384;
-        const fd = fs2.openSync(backupPath, "wx", mode);
+        const mode = fs3.statSync(settingsPath).mode & 384;
+        const fd = fs3.openSync(backupPath, "wx", mode);
         try {
-          fs2.writeFileSync(fd, original);
-          fs2.fsyncSync(fd);
+          fs3.writeFileSync(fd, original);
+          fs3.fsyncSync(fd);
         } finally {
-          fs2.closeSync(fd);
+          fs3.closeSync(fd);
         }
         console.error(`[deepPairing] Settings backup: ${backupPath}`);
       }
@@ -23443,7 +23478,7 @@ function writeHookSettings(settingsPath, settings, opts) {
       throw new Error(`Settings backup failed; original settings were not overwritten: ${errorMessage(err)}`);
     }
   }
-  fs2.writeFileSync(settingsPath, next);
+  fs3.writeFileSync(settingsPath, next);
 }
 function scopeFiles(projectRoot2) {
   return [
@@ -23454,8 +23489,8 @@ function scopeFiles(projectRoot2) {
 }
 function readJsonOrNull(filePath) {
   try {
-    if (!fs2.existsSync(filePath)) return null;
-    return JSON.parse(fs2.readFileSync(filePath, "utf-8"));
+    if (!fs3.existsSync(filePath)) return null;
+    return JSON.parse(fs3.readFileSync(filePath, "utf-8"));
   } catch {
     return null;
   }
@@ -23497,10 +23532,10 @@ var HOOK_MARKERS = {
 function ensureDeepPairingDir(projectRoot2) {
   const dpDir2 = path2.join(projectRoot2, ".deeppairing");
   try {
-    if (fs2.existsSync(dpDir2)) {
+    if (fs3.existsSync(dpDir2)) {
       return { ok: true, changed: false, message: ".deeppairing/ already exists" };
     }
-    fs2.mkdirSync(dpDir2, { recursive: true });
+    fs3.mkdirSync(dpDir2, { recursive: true });
     return { ok: true, changed: true, message: "Created .deeppairing/" };
   } catch (err) {
     return { ok: false, message: `Could not create .deeppairing/: ${errorMessage(err)}` };
@@ -23509,15 +23544,15 @@ function ensureDeepPairingDir(projectRoot2) {
 function ensureGitignoreEntry(projectRoot2) {
   const gitignorePath = path2.join(projectRoot2, ".gitignore");
   try {
-    if (!fs2.existsSync(gitignorePath)) {
+    if (!fs3.existsSync(gitignorePath)) {
       return { ok: true, changed: false, message: "No .gitignore present (skipped)" };
     }
-    const content = fs2.readFileSync(gitignorePath, "utf-8");
+    const content = fs3.readFileSync(gitignorePath, "utf-8");
     if (content.includes(".deeppairing/") || content.includes(".deeppairing")) {
       return { ok: true, changed: false, message: ".gitignore already lists .deeppairing/" };
     }
     const sep = content.endsWith("\n") ? "" : "\n";
-    fs2.appendFileSync(gitignorePath, `${sep}.deeppairing/
+    fs3.appendFileSync(gitignorePath, `${sep}.deeppairing/
 `);
     return { ok: true, changed: true, message: "Added .deeppairing/ to .gitignore" };
   } catch (err) {
@@ -23531,13 +23566,13 @@ function ensureStopHook(projectRoot2, opts = {}) {
   const settingsPath = path2.join(claudeDir, "settings.local.json");
   const scriptPath = path2.join(projectRoot2, STOP_SCRIPT_REL_PATH);
   try {
-    fs2.mkdirSync(path2.dirname(scriptPath), { recursive: true });
-    fs2.writeFileSync(scriptPath, STOP_HOOK_SCRIPT);
-    fs2.chmodSync(scriptPath, 493);
+    fs3.mkdirSync(path2.dirname(scriptPath), { recursive: true });
+    fs3.writeFileSync(scriptPath, STOP_HOOK_SCRIPT);
+    fs3.chmodSync(scriptPath, 493);
     let settings = {};
-    if (fs2.existsSync(settingsPath)) {
+    if (fs3.existsSync(settingsPath)) {
       try {
-        settings = JSON.parse(fs2.readFileSync(settingsPath, "utf-8"));
+        settings = JSON.parse(fs3.readFileSync(settingsPath, "utf-8"));
       } catch {
         return { ok: false, message: ".claude/settings.local.json is malformed; refusing to overwrite" };
       }
@@ -23564,7 +23599,7 @@ function ensureStopHook(projectRoot2, opts = {}) {
       matcher: "",
       hooks: [{ type: "command", command: STOP_HOOK_COMMAND }]
     });
-    fs2.mkdirSync(claudeDir, { recursive: true });
+    fs3.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     let msg = hadLegacy ? "Added Stop hook (replaced legacy flat-shape entry that triggered /doctor warnings)" : beforeDpCount > 1 ? `Added Stop hook (replaced ${beforeDpCount} stale deepPairing entries)` : beforeDpCount === 1 ? "Replaced stale Stop hook entry with the current canonical version" : "Added Stop hook to .claude/settings.local.json";
     const otherScopes = detectCrossScopeDpEntries(projectRoot2, "Stop", HOOK_MARKERS.Stop).filter((s) => s.scope !== "project-local" && s.count > 0);
@@ -23584,13 +23619,13 @@ function ensureCheckpointHook(projectRoot2, opts = {}) {
   const settingsPath = path2.join(claudeDir, "settings.local.json");
   const scriptPath = path2.join(projectRoot2, CHECKPOINT_SCRIPT_REL_PATH);
   try {
-    fs2.mkdirSync(path2.dirname(scriptPath), { recursive: true });
-    fs2.writeFileSync(scriptPath, CHECKPOINT_HOOK_SCRIPT);
-    fs2.chmodSync(scriptPath, 493);
+    fs3.mkdirSync(path2.dirname(scriptPath), { recursive: true });
+    fs3.writeFileSync(scriptPath, CHECKPOINT_HOOK_SCRIPT);
+    fs3.chmodSync(scriptPath, 493);
     let settings = {};
-    if (fs2.existsSync(settingsPath)) {
+    if (fs3.existsSync(settingsPath)) {
       try {
-        settings = JSON.parse(fs2.readFileSync(settingsPath, "utf-8"));
+        settings = JSON.parse(fs3.readFileSync(settingsPath, "utf-8"));
       } catch {
         return { ok: false, message: ".claude/settings.local.json is malformed; refusing to overwrite" };
       }
@@ -23616,7 +23651,7 @@ function ensureCheckpointHook(projectRoot2, opts = {}) {
       matcher: "Write|Edit|MultiEdit",
       hooks: [{ type: "command", command: CANONICAL_CMD }]
     });
-    fs2.mkdirSync(claudeDir, { recursive: true });
+    fs3.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     let msg = beforeDpCount > 1 ? `Added PostToolUse checkpoint hook (replaced ${beforeDpCount} stale entries)` : beforeDpCount === 1 ? "Replaced stale checkpoint hook entry with the current canonical version" : "Added PostToolUse checkpoint hook (.deeppairing/hooks/checkpoint.mjs)";
     const otherScopes = detectCrossScopeDpEntries(projectRoot2, "PostToolUse", HOOK_MARKERS.PostToolUse).filter((s) => s.scope !== "project-local" && s.count > 0);
@@ -23649,7 +23684,7 @@ function resolvePreflightCoreUrl() {
     path2.join(here, "../../dist/cli/preflight-hook-core.js")
     // src/cli via tsx, after a build
   ];
-  const found = candidates.find((c) => fs2.existsSync(c));
+  const found = candidates.find((c) => fs3.existsSync(c));
   return { url: pathToFileURL(found ?? distCandidate).href, exists: Boolean(found) };
 }
 function resolveGuardrailRulesUrl() {
@@ -23662,7 +23697,7 @@ function resolveGuardrailRulesUrl() {
     path2.join(here, "../../dist/guardrail-rules.js")
     // src/cli via tsx, after a build
   ];
-  const found = candidates.find((c) => fs2.existsSync(c));
+  const found = candidates.find((c) => fs3.existsSync(c));
   return pathToFileURL(found ?? distCandidate).href;
 }
 function resolvePreflightDiagnosticsUrl() {
@@ -23675,7 +23710,7 @@ function resolvePreflightDiagnosticsUrl() {
     path2.join(here, "../../dist/hooks/preflight-diagnostics.js")
     // src/cli via tsx, after a build
   ];
-  const found = candidates.find((c) => fs2.existsSync(c));
+  const found = candidates.find((c) => fs3.existsSync(c));
   return pathToFileURL(found ?? distCandidate).href;
 }
 function preflightHookScript(coreUrl, rulesUrl, diagUrl) {
@@ -23862,9 +23897,9 @@ function ensurePreflightHook(projectRoot2, opts = {}) {
   const scriptPath = path2.join(projectRoot2, PREFLIGHT_SCRIPT_REL_PATH);
   try {
     const core2 = resolvePreflightCoreUrl();
-    fs2.mkdirSync(path2.dirname(scriptPath), { recursive: true });
-    fs2.writeFileSync(scriptPath, preflightHookScript(core2.url, resolveGuardrailRulesUrl(), resolvePreflightDiagnosticsUrl()));
-    fs2.chmodSync(scriptPath, 493);
+    fs3.mkdirSync(path2.dirname(scriptPath), { recursive: true });
+    fs3.writeFileSync(scriptPath, preflightHookScript(core2.url, resolveGuardrailRulesUrl(), resolvePreflightDiagnosticsUrl()));
+    fs3.chmodSync(scriptPath, 493);
     const inactiveNote = core2.exists ? "" : " (matcher core not built yet \u2014 gate inactive until next build)";
     const read = readAskSettings(settingsPath);
     if (!read.ok) return { ok: false, message: read.message };
@@ -23880,7 +23915,7 @@ function ensurePreflightHook(projectRoot2, opts = {}) {
       ...kept,
       { matcher: PREFLIGHT_MATCHER, hooks: [{ type: "command", command: PREFLIGHT_HOOK_COMMAND }] }
     ];
-    fs2.mkdirSync(claudeDir, { recursive: true });
+    fs3.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     return { ok: true, changed: true, message: `Installed PreToolUse preflight hook${inactiveNote}` };
   } catch (err) {
@@ -23889,10 +23924,10 @@ function ensurePreflightHook(projectRoot2, opts = {}) {
 }
 var isPlainObject2 = (v2) => !!v2 && typeof v2 === "object" && !Array.isArray(v2);
 function readAskSettings(settingsPath) {
-  if (!fs2.existsSync(settingsPath)) return { ok: true, settings: {} };
+  if (!fs3.existsSync(settingsPath)) return { ok: true, settings: {} };
   let settings;
   try {
-    settings = JSON.parse(fs2.readFileSync(settingsPath, "utf-8"));
+    settings = JSON.parse(fs3.readFileSync(settingsPath, "utf-8"));
   } catch {
     return { ok: false, message: ".claude/settings.local.json is malformed; refusing to overwrite" };
   }
@@ -23924,6 +23959,68 @@ function withoutOwnedEntries(rows, owned) {
 function withoutAskEntries(rows) {
   return withoutOwnedEntries(rows, HOOK_MARKERS.StanceAllowAsk);
 }
+function inspectStanceAllowAskScript(projectRoot2) {
+  const scriptPath = path2.join(projectRoot2, STANCE_ALLOW_ASK_REL_PATH);
+  const relParts = STANCE_ALLOW_ASK_REL_PATH.split("/").filter(Boolean);
+  let cur = projectRoot2;
+  for (let i = 0; i < relParts.length - 1; i++) {
+    cur = path2.join(cur, relParts[i]);
+    let st;
+    try {
+      st = fs3.lstatSync(cur);
+    } catch (err) {
+      if (err.code === "ENOENT") return { kind: "missing", scriptPath };
+      return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `parent path ${relParts.slice(0, i + 1).join("/")} is a symlink or non-directory`
+      };
+    }
+  }
+  let stat;
+  try {
+    stat = fs3.lstatSync(scriptPath);
+  } catch (err) {
+    if (err.code === "ENOENT") return { kind: "missing", scriptPath };
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return {
+      kind: "non_regular",
+      scriptPath,
+      detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink or non-regular file`
+    };
+  }
+  try {
+    const nofollow = typeof fs3.constants.O_NOFOLLOW === "number" ? fs3.constants.O_NOFOLLOW : 0;
+    const fd = fs3.openSync(scriptPath, fs3.constants.O_RDONLY | nofollow);
+    try {
+      const fdStat = fs3.fstatSync(fd);
+      if (!fdStat.isFile()) {
+        return {
+          kind: "non_regular",
+          scriptPath,
+          detail: `${STANCE_ALLOW_ASK_REL_PATH} is a non-regular file`
+        };
+      }
+      return { kind: "regular", scriptPath, content: fs3.readFileSync(fd, "utf-8") };
+    } finally {
+      fs3.closeSync(fd);
+    }
+  } catch (err) {
+    if (err.code === "ELOOP") {
+      return {
+        kind: "non_regular",
+        scriptPath,
+        detail: `${STANCE_ALLOW_ASK_REL_PATH} is a symlink`
+      };
+    }
+    return { kind: "unreadable", scriptPath, message: errorMessage(err) };
+  }
+}
 function ensureStanceAllowAskHook(projectRoot2, opts = {}) {
   try {
     const claudeDir = path2.join(projectRoot2, ".claude");
@@ -23931,20 +24028,59 @@ function ensureStanceAllowAskHook(projectRoot2, opts = {}) {
     const read = readAskSettings(settingsPath);
     if (!read.ok) return { ok: false, message: read.message };
     const settings = read.settings;
-    const scriptPath = path2.join(projectRoot2, STANCE_ALLOW_ASK_REL_PATH);
-    fs2.mkdirSync(path2.dirname(scriptPath), { recursive: true });
-    const current = fs2.existsSync(scriptPath) ? fs2.readFileSync(scriptPath, "utf-8") : null;
-    const scriptChanged = current !== STANCE_ALLOW_ASK_SCRIPT;
-    if (scriptChanged) fs2.writeFileSync(scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 493 });
+    const inspected = inspectStanceAllowAskScript(projectRoot2);
+    if (inspected.kind === "non_regular") {
+      return { ok: false, message: `Refusing to modify ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.detail}` };
+    }
+    if (inspected.kind === "unreadable") {
+      return { ok: false, message: `Failed to inspect ${STANCE_ALLOW_ASK_REL_PATH}: ${inspected.message}` };
+    }
+    const scriptChanged = inspected.kind === "missing" || inspected.content !== STANCE_ALLOW_ASK_SCRIPT;
+    if (scriptChanged) {
+      fs3.mkdirSync(path2.dirname(inspected.scriptPath), { recursive: true });
+      if (inspected.kind === "missing") {
+        const nofollow = typeof fs3.constants.O_NOFOLLOW === "number" ? fs3.constants.O_NOFOLLOW : 0;
+        const fd = fs3.openSync(
+          inspected.scriptPath,
+          fs3.constants.O_WRONLY | fs3.constants.O_CREAT | fs3.constants.O_EXCL | nofollow,
+          493
+        );
+        let wrote = false;
+        try {
+          fs3.writeFileSync(fd, STANCE_ALLOW_ASK_SCRIPT);
+          if (process.platform !== "win32") {
+            try {
+              fs3.fchmodSync(fd, 493);
+            } catch {
+            }
+          }
+          wrote = true;
+        } finally {
+          fs3.closeSync(fd);
+          if (!wrote) {
+            try {
+              fs3.unlinkSync(inspected.scriptPath);
+            } catch {
+            }
+          }
+        }
+      } else {
+        writeStringAtomic(inspected.scriptPath, STANCE_ALLOW_ASK_SCRIPT, { mode: 493 });
+      }
+    }
     const hooks = settings.hooks = settings.hooks ?? {};
     const rows = hooks.PreToolUse ?? [];
     const isCanonical = (entry) => Array.isArray(entry?.hooks) && entry.hooks.length === 1 && entry.hooks[0]?.type === "command" && entry.hooks[0]?.command === STANCE_ALLOW_ASK_COMMAND && entry?.matcher === STANCE_ALLOW_ASK_MATCHER;
     const { rows: kept, removed } = withoutAskEntries(rows);
     if (removed === 1 && rows.some(isCanonical)) {
-      return { ok: true, changed: scriptChanged, message: "Bash `stance allow` ask hook already configured" };
+      return {
+        ok: true,
+        changed: scriptChanged,
+        message: scriptChanged ? "Updated the Bash `stance allow` / `stance retire` ask hook (.deeppairing/hooks/stance-allow-ask.sh)" : "Bash `stance allow` / `stance retire` ask hook already configured"
+      };
     }
     hooks.PreToolUse = [...kept, { matcher: STANCE_ALLOW_ASK_MATCHER, hooks: [{ type: "command", command: STANCE_ALLOW_ASK_COMMAND }] }];
-    fs2.mkdirSync(claudeDir, { recursive: true });
+    fs3.mkdirSync(claudeDir, { recursive: true });
     writeHookSettings(settingsPath, settings, opts);
     return { ok: true, changed: true, message: "Installed the Bash `stance allow` ask hook (.deeppairing/hooks/stance-allow-ask.sh)" };
   } catch (err) {
@@ -23955,14 +24091,14 @@ function isPluginManaged() {
   if (process.env.CLAUDE_PLUGIN_ROOT) return true;
   try {
     const here = path2.dirname(fileURLToPath2(import.meta.url));
-    return fs2.existsSync(path2.join(here, "..", ".claude-plugin", "plugin.json"));
+    return fs3.existsSync(path2.join(here, "..", ".claude-plugin", "plugin.json"));
   } catch {
     return false;
   }
 }
 function runDaemonStartupSetup(projectRoot2, opts = {}) {
   const results = [ensureDeepPairingDir(projectRoot2), ensureGitignoreEntry(projectRoot2)];
-  if (opts.standalone && !fs2.existsSync(path2.join(projectRoot2, ".claude"))) {
+  if (opts.standalone && !fs3.existsSync(path2.join(projectRoot2, ".claude"))) {
     results.push({
       ok: true,
       changed: false,
@@ -23990,41 +24126,6 @@ function runDaemonStartupSetup(projectRoot2, opts = {}) {
 import fs4 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
-
-// src/store/atomic-write.ts
-import fs3 from "node:fs";
-import { randomBytes } from "node:crypto";
-function writeJsonAtomic(filePath, value, indent = 2, opts) {
-  writeStringAtomic(filePath, JSON.stringify(value, null, indent), opts);
-}
-function writeStringAtomic(filePath, data, opts) {
-  const tmp = filePath + ".tmp." + process.pid + "." + Date.now() + "." + randomBytes(4).toString("hex");
-  try {
-    if (opts?.mode !== void 0) {
-      const O_NOFOLLOW2 = fs3.constants.O_NOFOLLOW ?? 0;
-      const fd = fs3.openSync(
-        tmp,
-        fs3.constants.O_WRONLY | fs3.constants.O_CREAT | fs3.constants.O_EXCL | O_NOFOLLOW2,
-        opts.mode
-      );
-      try {
-        fs3.fchmodSync(fd, opts.mode);
-        fs3.writeFileSync(fd, data);
-      } finally {
-        fs3.closeSync(fd);
-      }
-    } else {
-      fs3.writeFileSync(tmp, data);
-    }
-    fs3.renameSync(tmp, filePath);
-  } catch (err) {
-    try {
-      fs3.unlinkSync(tmp);
-    } catch {
-    }
-    throw err;
-  }
-}
 
 // src/store/salvage.ts
 var salvageLogged = /* @__PURE__ */ new Set();
@@ -26886,6 +26987,7 @@ var TOOL_ERROR_RETRYABLE = {
 
 // src/store/file-store.ts
 import fs18 from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 // src/store/retirement.ts
 function retirementFeedback(comments, artifactId) {
@@ -27026,7 +27128,7 @@ function closedResolveBody(outcome, decisionId) {
 
 // src/store/file-store.ts
 import path18 from "node:path";
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
 import { webcrypto as crypto3 } from "node:crypto";
@@ -30308,8 +30410,13 @@ function isRejectedApproachOrigin(v2) {
 }
 
 // src/store/stance-add.ts
+import crypto4 from "node:crypto";
 function isPublishableStance(addedVia, requestedBy) {
   return addedVia !== "mcp" && requestedBy !== "unknown";
+}
+function stanceIdOf(row) {
+  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
+  return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
 }
 
 // src/store/decision-approval.ts
@@ -30413,9 +30520,9 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
 
 // src/hooks/checkpoint-stamps.ts
 import path17 from "node:path";
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 function checkpointFileKey(absolutePath) {
-  return crypto4.createHash("sha256").update(absolutePath).digest("hex");
+  return crypto5.createHash("sha256").update(absolutePath).digest("hex");
 }
 function checkpointReceiptPath(dpDir2, sessionId, absolutePath) {
   return path17.join(dpDir2, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
@@ -30493,6 +30600,7 @@ var ParentSupersededError = class extends Error {
 };
 var FileStore = class _FileStore {
   static sessionSnapshot = /* @__PURE__ */ Symbol("sessionSnapshot");
+  static preferencesOnly = /* @__PURE__ */ Symbol("preferencesOnly");
   snapshotOnly;
   basePath;
   projectHint;
@@ -30569,23 +30677,27 @@ var FileStore = class _FileStore {
   projectRoot;
   constructor(projectRoot2, sessionId, mode) {
     this.snapshotOnly = mode === _FileStore.sessionSnapshot;
+    const preferencesOnly = mode === _FileStore.preferencesOnly;
+    const noSessionDir = this.snapshotOnly || preferencesOnly;
     this.projectRoot = projectRoot2;
     this.basePath = path18.join(projectRoot2, ".deeppairing");
     this.projectHint = path18.basename(projectRoot2);
-    this.guardrails = this.snapshotOnly ? [] : senseProjectGuardrails(projectRoot2);
-    this.teamPreferences = this.snapshotOnly ? [] : loadTeamPreferences(this.basePath);
+    this.guardrails = noSessionDir ? [] : senseProjectGuardrails(projectRoot2);
+    this.teamPreferences = noSessionDir ? [] : loadTeamPreferences(this.basePath);
     this.sessionId = sessionId ?? `session_${Date.now()}`;
     if (this.sessionId.includes("..") || this.sessionId.includes("/") || this.sessionId.includes("\\")) {
       throw new Error("Invalid session ID");
     }
     this.isDemoSession = this.sessionId.startsWith("demo_");
     if (this.isDemoSession) this.demoPreferences = {};
-    if (!this.snapshotOnly) this.ensureDir();
-    this.load();
-    if (!this.snapshotOnly) this.captureRecordBaselines();
-    this.loadPreferences();
-    this.loadSessionPrefs();
-    if (!this.snapshotOnly && !this.isDemoSession && fs18.existsSync(this.ledgerMirrorPendingPath())) {
+    if (!noSessionDir) this.ensureDir();
+    if (!preferencesOnly) {
+      this.load();
+      if (!this.snapshotOnly) this.captureRecordBaselines();
+      this.loadPreferences();
+      this.loadSessionPrefs();
+    }
+    if (!noSessionDir && !this.isDemoSession && fs18.existsSync(this.ledgerMirrorPendingPath())) {
       this.scheduleMirrorReplay(0, 0);
     }
   }
@@ -31257,7 +31369,7 @@ var FileStore = class _FileStore {
         let markerAdded = false;
         if (!warning) {
           const at = (artifact.statusHistory ?? []).at(-1)?.at;
-          const markerId = `cmt_retire_${crypto5.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
+          const markerId = `cmt_retire_${crypto6.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
           marker = this.comments.find((c) => c.id === markerId);
           if (!marker) marker = this.addComment({ id: markerId, artifactId: artifact.id, author: "agent", content: input.door === "withdraw" ? "Withdrawn." : `${disarmed ? "Un-armed" : input.mode === "obsolete" ? "Overcome by new information" : "Retracted"}: ${input.reason}` });
           markerAdded = !persistedCommentIds.has(marker.id) || this.unannouncedRetirements.get(transitionKey) === marker.id;
@@ -32115,7 +32227,7 @@ var FileStore = class _FileStore {
       const comment = comments.find((c) => c.id === commentId);
       if (!comment || resolvedAt === null && (!comment.humanResolvedAt || !Number.isFinite(Date.parse(comment.humanResolvedAt)))) return false;
       comment.humanResolvedAt = resolvedAt === null ? null : resolvedAt ?? (/* @__PURE__ */ new Date()).toISOString();
-      comment.humanResolutionToken = crypto5.randomUUID();
+      comment.humanResolutionToken = crypto6.randomUUID();
       if (resolvedAt === null && comment.acknowledged) {
         comment.acknowledged = false;
         requeued = true;
@@ -32621,6 +32733,7 @@ var FileStore = class _FileStore {
       } catch {
       }
     }
+    let savedRow = null;
     this.mutatePreferences((prefs) => {
       const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
       const existing = rejected.find((r) => r.description === description);
@@ -32646,29 +32759,44 @@ var FileStore = class _FileStore {
           delete existing.origin;
           changed = true;
         }
+        if (!existing.instanceId) {
+          existing.instanceId = nanoid3(10);
+          changed = true;
+        }
         if (changed) {
           existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
           prefs.rejectedApproaches = rejected;
         }
+        savedRow = { ...existing };
         return changed;
       }
-      rejected.push({
+      const row = {
         description,
         reason: reason || void 0,
         concept: concept || void 0,
         rejectedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        instanceId: nanoid3(10),
         sourceArtifactId,
         ...sourceAnchor ? { sourceAnchor } : {},
         ...origin ? { origin } : {}
-      });
+      };
+      rejected.push(row);
       prefs.rejectedApproaches = rejected;
+      savedRow = { ...row };
       return true;
     });
     const conceptKey = concept?.trim() || description.trim();
     if (origin === "page_rule_out") return;
     if (conceptKey && !this.isDemoSession && this.globalLedgerPublishEnabled()) {
       try {
-        this.mirrorToLedger("rejected", conceptKey, description, reason);
+        const rowRef = savedRow;
+        this.mirrorToLedger(
+          "rejected",
+          conceptKey,
+          description,
+          reason,
+          rowRef ? { rowId: stanceIdOf(rowRef), rowInstanceId: rowRef.instanceId, rowRejectedAt: rowRef.rejectedAt } : void 0
+        );
       } catch (err) {
         _FileStore.logLedgerMirrorFailure("rejected", err);
       }
@@ -32705,6 +32833,7 @@ var FileStore = class _FileStore {
           existing.requestedBy = requestedBy;
           if (!existing.reason) existing.reason = reason;
           existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+          existing.instanceId = nanoid3(10);
           prefs.rejectedApproaches = rejected;
           result2 = { status: "widened", row: { ...existing } };
           return true;
@@ -32715,6 +32844,7 @@ var FileStore = class _FileStore {
         }
         existing.reason = reason;
         existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+        existing.instanceId = existing.instanceId ?? nanoid3(10);
         prefs.rejectedApproaches = rejected;
         result2 = { status: "reason_added", row: { ...existing } };
         return true;
@@ -32723,7 +32853,7 @@ var FileStore = class _FileStore {
         result2 = { status: "cap_reached", count: rejected.length };
         return false;
       }
-      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), addedVia, requestedBy };
+      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result2 = { status: "recorded", row: { ...row } };
@@ -32734,13 +32864,29 @@ var FileStore = class _FileStore {
     if (this.isDemoSession || !this.globalLedgerPublishEnabled()) return out;
     let mirror = null;
     if ((out.status === "recorded" || out.status === "widened") && isPublishableStance(addedVia, requestedBy)) {
-      mirror = { key: concept, description: concept };
+      mirror = {
+        key: concept,
+        description: concept,
+        rowId: stanceIdOf(out.row),
+        rowInstanceId: out.row.instanceId,
+        rowRejectedAt: out.row.rejectedAt
+      };
     } else if (out.status === "reason_added" && out.row.origin !== "page_rule_out" && out.row.concept?.trim() && isPublishableStance(addedVia, requestedBy)) {
-      mirror = { key: out.row.concept.trim(), description: out.row.description };
+      mirror = {
+        key: out.row.concept.trim(),
+        description: out.row.description,
+        rowId: stanceIdOf(out.row),
+        rowInstanceId: out.row.instanceId,
+        rowRejectedAt: out.row.rejectedAt
+      };
     }
     if (mirror) {
       try {
-        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason);
+        this.mirrorToLedger("rejected", mirror.key, mirror.description, reason, {
+          rowId: mirror.rowId,
+          rowInstanceId: mirror.rowInstanceId,
+          rowRejectedAt: mirror.rowRejectedAt
+        });
       } catch (err) {
         _FileStore.logLedgerMirrorFailure("rejected", err);
       }
@@ -32775,13 +32921,48 @@ var FileStore = class _FileStore {
    *  description (compensation for a verdict that 409'd after recording). No
    *  ledger mirror, no counter-instance: this undoes, it does not override. */
   retractRejectedApproach(description) {
-    this.mutatePreferences((prefs) => {
-      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
-      const keep = rejected.filter((r) => r.description !== description);
-      if (keep.length === rejected.length) return false;
-      prefs.rejectedApproaches = keep;
-      return true;
-    });
+    this.mutatePreferences((prefs) => this.removeRejectedApproachRows(prefs, (r) => r.description === description).removed.length > 0);
+  }
+  /**
+   * #855 — remove rejected-approach rows from preferences.json WITHOUT
+   * rewriting the rows that stay. Every remover (companion retire, verdict
+   * compensation, CLI `stance retire`) goes through here instead of writing
+   * back `normalizeRejectedApproaches(...)` output: that read-path normalizer
+   * drops empty-description rows, migrates legacy strings and strips fields it
+   * doesn't know (ones a newer deepPairing wrote), so a retire used to silently
+   * rewrite stances nobody touched.
+   *
+   * Each RAW entry is matched on its normalized view (so matching sees exactly
+   * what the gate and the UI see); a matching entry is removed, and every other
+   * entry, including ones the normalizer would hide, is put back as the very
+   * value that was read, so it serializes byte for byte as before.
+   *
+   * Call it inside a `mutatePreferences` callback and return
+   * `removed.length > 0` from that callback. When nothing matches, or when
+   * `rejectedApproaches` is absent or not an array, it changes nothing, so the
+   * transaction writes nothing (a corrupt preferences.json reads as `{}` after
+   * loadJsonFile backs it up to `.corrupt`, so it always lands here as "absent").
+   *
+   * Returns the normalized views of the removed rows and of the visible rows
+   * that stay (for callers that reason about the survivors).
+   */
+  removeRejectedApproachRows(prefs, matches) {
+    const raw2 = prefs.rejectedApproaches;
+    if (!Array.isArray(raw2)) return { removed: [], kept: [] };
+    const removed = [];
+    const kept = [];
+    const keepRaw = [];
+    for (const entry of raw2) {
+      const view = this.normalizeRejectedApproaches([entry])[0];
+      if (view && matches(view)) {
+        removed.push(view);
+        continue;
+      }
+      if (view) kept.push(view);
+      keepRaw.push(entry);
+    }
+    if (removed.length > 0) prefs.rejectedApproaches = keepRaw;
+    return { removed, kept };
   }
   /** Migrate legacy string[] into RejectedApproach[] so downstream code sees one shape. */
   normalizeRejectedApproaches(raw2) {
@@ -32797,6 +32978,7 @@ var FileStore = class _FileStore {
         // retire of a different row) doesn't strip a stance's provenance.
         ...isStanceAddedVia(entry?.addedVia) ? { addedVia: entry.addedVia } : {},
         ...isStanceRequestedBy(entry?.requestedBy) ? { requestedBy: entry.requestedBy } : {},
+        ...typeof entry?.instanceId === "string" && entry.instanceId ? { instanceId: entry.instanceId } : {},
         // #680 slice 4 — same: a later write must not strip a page stance's anchor.
         ...withSourceAnchor(entry?.sourceAnchor),
         ...isRejectedApproachOrigin(entry?.origin) ? { origin: "page_rule_out" } : {}
@@ -32863,20 +33045,17 @@ var FileStore = class _FileStore {
     let retired = 0;
     let onlyPageRuleOuts = false;
     const retireLocal = () => this.mutatePreferences((prefs) => {
-      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
-      const keep = rejected.filter(
-        (r) => !(description && r.description === description || concept && r.concept === concept)
+      const { removed: gone } = this.removeRejectedApproachRows(
+        prefs,
+        (r) => !!(description && r.description === description || concept && r.concept === concept)
       );
-      retired = rejected.length - keep.length;
-      const gone = rejected.filter((r) => !keep.includes(r));
+      retired = gone.length;
       onlyPageRuleOuts = gone.length > 0 && gone.every((r) => r.origin === "page_rule_out");
-      if (retired === 0) return false;
-      prefs.rejectedApproaches = keep;
-      return true;
+      return retired > 0;
     });
     const conceptKey = concept?.trim() || description?.trim() || "";
     if (conceptKey && !this.isDemoSession) {
-      this.cancelQueuedRejections(capConceptLength(conceptKey), description, retireLocal);
+      this.cancelQueuedRejections({ concept: capConceptLength(conceptKey), description }, retireLocal);
     } else {
       retireLocal();
     }
@@ -32888,6 +33067,148 @@ var FileStore = class _FileStore {
       }
     }
     return { retired };
+  }
+  static isPublishableRow(r) {
+    return r.origin !== "page_rule_out" && isPublishableStance(r.addedVia, r.requestedBy);
+  }
+  static rowMatchesQueuedRejection(r, e) {
+    const conceptKey = r.concept?.trim() || r.description.trim();
+    if (!conceptKey || capConceptLength(conceptKey) !== e.concept) return false;
+    if (e.description === void 0) return true;
+    return r.description === e.description || r.concept === e.description && normalizeConceptKey2(r.description) === normalizeConceptKey2(e.description);
+  }
+  static queuedEntryPredatesRow(entry, r) {
+    if (!r.rejectedAt || !entry.instance?.at) return false;
+    const entryAt = Date.parse(entry.instance.at);
+    const rowAt = Date.parse(r.rejectedAt);
+    return Number.isFinite(entryAt) && Number.isFinite(rowAt) && entryAt < rowAt;
+  }
+  static canonicalRejectedApproach(r) {
+    return {
+      description: r.description,
+      reason: r.reason ?? null,
+      rejectedAt: r.rejectedAt ?? null,
+      sourceArtifactId: r.sourceArtifactId ?? null,
+      concept: r.concept ?? null,
+      sourceAnchor: r.sourceAnchor ?? null,
+      origin: r.origin ?? null,
+      addedVia: r.addedVia ?? null,
+      requestedBy: r.requestedBy ?? null,
+      instanceId: r.instanceId ?? null
+    };
+  }
+  static rejectedApproachSetsEqual(a, b) {
+    if (a.length !== b.length) return false;
+    return a.every(
+      (row, i) => isDeepStrictEqual(
+        _FileStore.canonicalRejectedApproach(row),
+        _FileStore.canonicalRejectedApproach(b[i])
+      )
+    );
+  }
+  rawMatchingStanceRows(prefs, targetId) {
+    const rawList = prefs.rejectedApproaches;
+    if (!Array.isArray(rawList)) return { normalized: [], raw: [] };
+    const normalized = [];
+    const raw2 = [];
+    for (const entry of rawList) {
+      const view = this.normalizeRejectedApproaches([entry])[0];
+      if (view && stanceIdOf(view) === targetId) {
+        normalized.push(view);
+        raw2.push(entry);
+      }
+    }
+    return { normalized, raw: raw2 };
+  }
+  static rawMultisetsEqual(a, b) {
+    if (a.length !== b.length) return false;
+    const matched = new Array(b.length).fill(false);
+    for (const itemA of a) {
+      const idx = b.findIndex((itemB, i) => !matched[i] && isDeepStrictEqual(itemA, itemB));
+      if (idx === -1) return false;
+      matched[idx] = true;
+    }
+    return true;
+  }
+  previewStanceRetire(id) {
+    const targetId = id.trim().toLowerCase();
+    const prefs = this.readPreferences({ readOnly: true });
+    const { normalized, raw: raw2 } = this.rawMatchingStanceRows(prefs, targetId);
+    return { normalized: structuredClone(normalized), raw: structuredClone(raw2) };
+  }
+  /**
+   * #620 / #855 — retire a stance by deterministic `stanceIdOf` (`deeppairing
+   * stance retire <id>`) as ONE project-local preferences transaction using
+   * lossless `removeRejectedApproachRows`. When `options.expectedRawRows` is
+   * provided, verifies under the preferences lock that the live raw matching
+   * multiset matches what was previewed (catching extra metadata changes and
+   * legacy string-vs-object replacements); falls back to normalized
+   * `expectedRows` only for stubs without raw preview support. Otherwise refuses
+   * without writing `preferences.json` or touching the mirror queue.
+   */
+  retireStance(id, options) {
+    const targetId = id.trim().toLowerCase();
+    let matchedRow = null;
+    let retired = 0;
+    let changed = false;
+    let onlyPageRuleOuts = false;
+    let retiredPublishable = [];
+    let survivingPublishable = [];
+    let queueCleanupError = null;
+    const retireLocal = () => this.mutatePreferences((prefs) => {
+      const { normalized: currentMatches, raw: currentRaw } = this.rawMatchingStanceRows(prefs, targetId);
+      if (currentMatches.length === 0) return false;
+      if (options?.expectedRawRows !== void 0) {
+        if (!_FileStore.rawMultisetsEqual(currentRaw, options.expectedRawRows)) {
+          changed = true;
+          return false;
+        }
+      } else if (options?.expectedRows !== void 0) {
+        if (!_FileStore.rejectedApproachSetsEqual(currentMatches, options.expectedRows)) {
+          changed = true;
+          return false;
+        }
+      }
+      const { removed: gone, kept: keep } = this.removeRejectedApproachRows(
+        prefs,
+        (r) => stanceIdOf(r) === targetId
+      );
+      if (gone.length === 0) return false;
+      retired = gone.length;
+      matchedRow = { ...gone[0] };
+      onlyPageRuleOuts = gone.every((r) => r.origin === "page_rule_out");
+      retiredPublishable = gone.filter(_FileStore.isPublishableRow);
+      survivingPublishable = keep.filter(_FileStore.isPublishableRow);
+      return true;
+    });
+    if (!this.isDemoSession) {
+      this.cancelQueuedRejections(
+        () => {
+          if (retired === 0 || onlyPageRuleOuts) return null;
+          return (e) => {
+            if (e.rowId !== void 0) return e.rowId === targetId;
+            if (retiredPublishable.length === 0) return false;
+            return retiredPublishable.some((r) => _FileStore.rowMatchesQueuedRejection(r, e)) && !survivingPublishable.some((s) => _FileStore.rowMatchesQueuedRejection(s, e));
+          };
+        },
+        retireLocal,
+        (err) => {
+          queueCleanupError = err;
+        }
+      );
+    } else {
+      retireLocal();
+    }
+    if (changed) return { status: "changed", id: targetId };
+    const row = matchedRow;
+    if (!row || retired === 0) return { status: "not_found", id: targetId };
+    return {
+      status: "retired",
+      row,
+      retired,
+      id: targetId,
+      ...queueCleanupError && !onlyPageRuleOuts ? { queueCleanupWarning: errorMessage(queueCleanupError, "pending ledger mirror queue cleanup failed") } : {}
+    };
   }
   /**
    * Get session memory context for the agent.
@@ -32987,7 +33308,11 @@ var FileStore = class _FileStore {
     );
     if (prefs.globalLedgerPublish !== true) return false;
     if (entry.kind === "rejected") {
-      return this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []).some((r) => entry.description !== void 0 && r.description === entry.description || !!r.concept && capConceptLength(r.concept) === entry.concept);
+      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
+      if (entry.rowId) {
+        return rejected.some((r) => r.origin !== "page_rule_out" && stanceIdOf(r) === entry.rowId && (entry.rowInstanceId !== void 0 ? r.instanceId === entry.rowInstanceId : !_FileStore.queuedEntryPredatesRow(entry, r)) && (entry.rowRejectedAt === void 0 || r.rejectedAt === entry.rowRejectedAt));
+      }
+      return rejected.some((r) => _FileStore.isPublishableRow(r) && _FileStore.rowMatchesQueuedRejection(r, entry) && !_FileStore.queuedEntryPredatesRow(entry, r));
     }
     if (entry.kind === "approved" && entry.description !== void 0) {
       return Array.isArray(prefs.approvedPatterns) && prefs.approvedPatterns.includes(entry.description);
@@ -33002,7 +33327,7 @@ var FileStore = class _FileStore {
       ...replay ? { replayedFromSeq: entry.removalSeq ?? 0 } : {}
     };
   }
-  mirrorToLedger(kind, conceptKey, description, reason) {
+  mirrorToLedger(kind, conceptKey, description, reason, rowMeta) {
     const concept = capConceptLength(conceptKey);
     const removalSeq = getGlobalStore().removalSeq();
     const instance = {
@@ -33012,7 +33337,16 @@ var FileStore = class _FileStore {
       ...reason ? { reason } : {},
       at: (/* @__PURE__ */ new Date()).toISOString()
     };
-    const entry = { kind, concept, ...description ? { description } : {}, instance, removalSeq };
+    const entry = {
+      kind,
+      concept,
+      ...description ? { description } : {},
+      ...rowMeta?.rowId ? { rowId: rowMeta.rowId } : {},
+      ...rowMeta?.rowInstanceId ? { rowInstanceId: rowMeta.rowInstanceId } : {},
+      ...rowMeta?.rowRejectedAt ? { rowRejectedAt: rowMeta.rowRejectedAt } : {},
+      instance,
+      removalSeq
+    };
     let outcome;
     try {
       outcome = getGlobalStore().recordInstance(concept, instance, this.mirrorOptions(entry, false));
@@ -33059,7 +33393,8 @@ var FileStore = class _FileStore {
     if (entries.length === 0) {
       try {
         fs18.unlinkSync(file2);
-      } catch {
+      } catch (err) {
+        if (errorCode(err) !== "ENOENT") throw err;
       }
       return;
     }
@@ -33148,24 +33483,40 @@ var FileStore = class _FileStore {
    *  slip in between and drop the entry itself (which would make the retire
    *  think nothing was queued and publish a stray counter-approval).
    *  Returns how many were dropped, or "unknown" if the queue lock was busy. */
-  cancelQueuedRejections(concept, description, retireLocal) {
+  cancelQueuedRejections(matcher, retireLocal, onCleanupError) {
     if (!fs18.existsSync(this.ledgerMirrorPendingPath())) {
       retireLocal();
       return 0;
     }
     let cancelled = "unknown";
+    let localCommitted = false;
+    const commitLocal = () => {
+      retireLocal();
+      localCommitted = true;
+    };
     try {
       this.withMirrorQueue(() => {
-        retireLocal();
+        commitLocal();
+        const matches = typeof matcher === "function" ? matcher() : (e) => e.concept === matcher.concept || matcher.description !== void 0 && e.description === matcher.description;
+        if (!matches) {
+          cancelled = 0;
+          return;
+        }
         const entries = this.readPendingMirrors();
-        const keep = entries.filter((e) => !(e.kind === "rejected" && (e.concept === concept || description !== void 0 && e.description === description)));
+        const keep = entries.filter((e) => !(e.kind === "rejected" && matches(e)));
         if (keep.length !== entries.length) this.writePendingMirrors(keep);
         cancelled = entries.length - keep.length;
       });
     } catch (err) {
+      if (localCommitted) {
+        onCleanupError?.(err);
+        console.error("[deepPairing] retired locally, but could not clean up the ledger mirror queue:", err);
+        return "unknown";
+      }
       if (!isFileLockError(err) || err.path !== `${this.ledgerMirrorPendingPath()}.lock`) throw err;
-      console.error(`[deepPairing] could not check the ledger mirror queue (busy) \u2014 the retire's cross-project counter is skipped:`, err);
-      retireLocal();
+      onCleanupError?.(err);
+      console.error("[deepPairing] could not check the ledger mirror queue (busy) \u2014 the retire's cross-project counter is skipped:", err);
+      commitLocal();
     }
     return cancelled;
   }
@@ -33553,6 +33904,17 @@ var FileStore = class _FileStore {
       getDecision: (decisionId) => store.getDecision(decisionId),
       getSessionMemory: () => store.getSessionMemory(),
       getFullState: () => store.getFullState()
+    });
+  }
+  /** Narrow project-preferences store for CLI `stance list` / `stance retire`:
+   *  no session dir, no session file loads, and no background mirror replay. */
+  static openPreferencesStore(projectRoot2) {
+    const store = new _FileStore(projectRoot2, "preferences", _FileStore.preferencesOnly);
+    return Object.freeze({
+      getSessionMemory: (options) => store.getSessionMemory(options),
+      previewStanceRetire: (id) => store.previewStanceRetire(id),
+      retireStance: (id, options) => store.retireStance(id, options),
+      dispose: () => store.dispose()
     });
   }
   static searchAll = searchAll;
@@ -42501,7 +42863,7 @@ function skeletonDriftForExport(artifacts, roots) {
 }
 
 // src/export/html-export.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 import fs26 from "node:fs";
 import path31 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
@@ -42600,7 +42962,7 @@ async function assembleSessionHtml(state, options = {}) {
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const token = crypto6.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
+  const token = crypto7.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
   const day = generatedAt.slice(0, 10);
   return `deeppairing-session-${day}-${token}.html`;
 }
@@ -48501,7 +48863,7 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
 // src/daemon/page-watch.ts
 import fs31 from "node:fs";
 import path37 from "node:path";
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 
 // src/page-watch-timing.ts
 var PAGE_WATCH_QUIET_MS = 2e3;
@@ -48525,7 +48887,7 @@ function defaultSleep(ms) {
   });
 }
 function sha256(s) {
-  return crypto7.createHash("sha256").update(s).digest("hex");
+  return crypto8.createHash("sha256").update(s).digest("hex");
 }
 function readerReason(text) {
   const m = /refused — ([\s\S]*?)(?: The artifact was NOT created\.)?$/.exec(text);
@@ -50243,7 +50605,7 @@ var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(pr
 var dpDir = path39.join(projectRoot, ".deeppairing");
 var logFile = path39.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
-var daemonAuthToken = crypto8.randomBytes(32).toString("hex");
+var daemonAuthToken = crypto9.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
