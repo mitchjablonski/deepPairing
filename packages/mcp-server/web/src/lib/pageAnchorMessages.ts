@@ -410,7 +410,7 @@ export function isKbdOffMessage(event: FrameMessage, frame: Window | null | unde
 }
 
 /** The single-key shortcuts the annotator forwards (before Run only). */
-export const PageFrameKeySchema = z.object({ dp: z.literal("key"), key: z.enum(["toggle-kbd", "help", "next", "prev", "escape"]) }).strict();
+export const PageFrameKeySchema = z.object({ dp: z.literal("key"), key: z.enum(["toggle-kbd", "toggle-hover", "help", "next", "prev", "escape"]) }).strict();
 export type PageFrameKey = z.infer<typeof PageFrameKeySchema>["key"];
 
 /** A valid `{dp:"key", key}` from this frame → the key; else null. The parent
@@ -423,10 +423,12 @@ export function acceptFrameKey(event: FrameMessage, frame: Window | null | undef
 }
 
 /** The `{dp:"mode"}` message: pointing, whether the page's scripts run,
- *  keyboard comment mode (only meaningful while pointing) and whether the
- *  page renders dark (the annotator's cursor colours). */
-export function buildModeMessage(m: { annotate: boolean; scripts: boolean; kbd: boolean; dark: boolean }): {
-  dp: "mode"; annotate: boolean; scripts: boolean; kbd: boolean; dark: boolean;
+ *  keyboard comment mode (only meaningful while pointing), whether the
+ *  page renders dark (the annotator's cursor colours) and #856 comment mode
+ *  (`hover`: the outline follows the pointer; off = reading, the default;
+ *  only meaningful while pointing). */
+export function buildModeMessage(m: { annotate: boolean; scripts: boolean; kbd: boolean; dark: boolean; hover?: boolean }): {
+  dp: "mode"; annotate: boolean; scripts: boolean; kbd: boolean; dark: boolean; hover: boolean;
 } {
-  return { dp: "mode", annotate: m.annotate, scripts: m.scripts, kbd: m.kbd && m.annotate, dark: m.dark };
+  return { dp: "mode", annotate: m.annotate, scripts: m.scripts, kbd: m.kbd && m.annotate, dark: m.dark, hover: m.hover === true && m.annotate };
 }

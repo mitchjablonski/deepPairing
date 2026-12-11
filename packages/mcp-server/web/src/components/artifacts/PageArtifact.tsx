@@ -48,7 +48,7 @@ import { usePageAskVersions } from "../../hooks/usePageAskVersions";
 import { usePageLineage, usePageVersionDiff } from "../../hooks/usePageVersionDiff";
 import { PageChangeLine, PageRemovedList } from "./PageChangeSummary";
 import type { ChangeLocator } from "../../lib/pageVersionDiff";
-import type { PageOutlineHeading } from "../../lib/pageAnchorMessages";
+import type { PageFrameKey, PageOutlineHeading } from "../../lib/pageAnchorMessages";
 import { htmlAnchorKindLabel, isPageListedComment, sameHtmlAnchor } from "../../lib/htmlAnchorDisplay";
 import { AnchorContext, PageReviewQueue, canReanchor, type QueueFilterChoice } from "./PageReviewQueue";
 import {
@@ -419,6 +419,12 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const kbdOn = kbd && annotate && !readOnly && !running;
   const kbdOnRef = useRef(kbdOn);
   kbdOnRef.current = kbdOn;
+  // #856 — comment mode: the hover outline follows the pointer. Off by
+  // default (reading); a per-browser preference. Picking a new spot for a
+  // comment ("Move here") shows the outline too, whatever the mode.
+  const commentMode = usePreferencesStore((s) => s.pageCommentMode);
+  const setCommentMode = usePreferencesStore((s) => s.setPageCommentMode);
+  const hoverOutline = annotate && !readOnly && (commentMode || pick !== null);
   // #714 gap 13 — the expanded (full-window) review, the shortcut popover,
   // and the screen-reader live region.
   const [expanded, setExpanded] = useState(false);
@@ -488,8 +494,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // `scripts` tells the annotator whether the page's own scripts run (buttons
   // only have an action then).
   const sendMode = useCallback(
-    () => postToFrame(buildModeMessage({ annotate, scripts: running, kbd: kbdOn, dark: pageDark })),
-    [postToFrame, annotate, running, kbdOn, pageDark],
+    () => postToFrame(buildModeMessage({ annotate, scripts: running, kbd: kbdOn, dark: pageDark, hover: hoverOutline })),
+    [postToFrame, annotate, running, kbdOn, pageDark, hoverOutline],
   );
   // Locators only (tag + clipped text + occurrence), each Zod-validated.
   const sendChanges = useCallback(
@@ -506,7 +512,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const runningRef = useRef(running);
   runningRef.current = running;
   /** #714 gap 9 — what a key forwarded from the frame does (set below). */
-  const frameKeyRef = useRef<(key: "toggle-kbd" | "help" | "next" | "prev" | "escape") => void>(() => {});
+  const frameKeyRef = useRef<(key: PageFrameKey) => void>(() => {});
   const rootRef = useRef<HTMLDivElement>(null);
   const hintId = useId();
 
@@ -847,10 +853,26 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!annotate || running) setKbd(false);
   }, [annotate, running]);
 
+  /** #856 — comment mode on/off (the toolbar toggle, or H). Turning it on
+   *  also turns pointing on, so the outline it shows is a promise a click
+   *  keeps. */
+  const toggleCommentMode = useCallback(() => {
+    if (readOnly) return;
+    const next = !(commentMode && annotate);
+    setCommentMode(next);
+    if (next) setAnnotate(true);
+    announce(
+      next
+        ? "Comment mode on. An outline follows the element under the pointer; click it to comment."
+        : "Comment mode off. Reading: no outline follows the pointer. Click or select text to comment.",
+    );
+  }, [readOnly, commentMode, annotate, setCommentMode, announce]);
+
   /** #727 — set once cancelPick exists (below). */
   const cancelPickRef = useRef<() => void>(() => {});
   frameKeyRef.current = (key) => {
     if (key === "toggle-kbd") toggleKbd();
+    else if (key === "toggle-hover") toggleCommentMode();
     else if (key === "help") setHelpOpen((o) => !o);
     else if (key === "next") stepComment(1);
     else if (key === "prev") stepComment(-1);
@@ -866,9 +888,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || e.repeat || !pageKeyTargetOk(e)) return;
-      // C with Caps Lock (or Shift) is still C.
-      const k = e.key === "C" ? "c" : e.key;
-      if (k !== "c" && k !== "]" && k !== "[") return;
+      // C / H with Caps Lock (or Shift) are still C / H.
+      const k = e.key === "C" ? "c" : e.key === "H" ? "h" : e.key;
+      if (k !== "c" && k !== "h" && k !== "]" && k !== "[") return;
       const root = rootRef.current;
       if (!root || !root.isConnected || root.closest("[inert]")) return;
       if (useArtifactStore.getState().selectedArtifactId !== artifactIdRef.current) return;
@@ -878,12 +900,18 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         toggleKbd();
         return;
       }
+      if (k === "h") {
+        if (readOnly) return;
+        e.preventDefault();
+        toggleCommentMode();
+        return;
+      }
       e.preventDefault();
       stepComment(k === "]" ? 1 : -1);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readOnly, toggleKbd, stepComment]);
+  }, [readOnly, toggleKbd, toggleCommentMode, stepComment]);
 
   // #714 gap 13 — announce a comment you just posted on the page (a new
   // anchored root after the first render), and the pins this version can't
@@ -1543,6 +1571,23 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           </button>
           <button
             type="button"
+            onClick={toggleCommentMode}
+            aria-pressed={commentMode && annotate}
+            aria-describedby={hintId}
+            aria-keyshortcuts="H"
+            title={
+              commentMode && annotate
+                ? "Comment mode: an outline follows the element under the pointer. Switch off to read without it (H)"
+                : "Reading: no outline follows the pointer. Switch on to outline elements as you hover and pick one to comment on (H)"
+            }
+            className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-elevated text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)]"
+            data-testid="page-comment-mode-toggle"
+          >
+            {commentMode && annotate ? "Comment mode: on" : "Comment mode: off"}
+            <kbd aria-hidden="true" className="ml-1 font-mono text-[9px] text-text-muted">H</kbd>
+          </button>
+          <button
+            type="button"
             onClick={toggleKbd}
             disabled={running}
             aria-pressed={kbdOn}
@@ -1560,7 +1605,10 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           </button>
           <span id={hintId} data-testid="page-pointing-hint">
             {annotate
-              ? "Click a spot or select text to comment. In-page links, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one."
+              ? (commentMode
+                  ? "Comment mode: an outline follows the pointer (H to hide it). "
+                  : "Reading: no outline follows the pointer (H for comment mode). ") +
+                "Click a spot or select text to comment. In-page links, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one."
               : "Pointing is off: clicks go to the page. Turn it on to comment on a spot."}
             {kbdOn && " Keyboard commenting: arrow keys or Tab move between blocks, Enter comments, Escape leaves."}
             {running && ` Scripts are running: to switch pointing, use this toggle or press ${pointingShortcutLabel()} outside the page.`}
