@@ -37,6 +37,8 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { PACKAGE_NAME } from "../cli-invocation.js";
+import { compareServerVersions, SERVER_VERSION } from "../version.js";
 
 export const SETUP_AGENT_TARGETS = {
   codex: "AGENTS.md",
@@ -51,7 +53,8 @@ export type SetupAgentName = keyof typeof SETUP_AGENT_TARGETS;
 export const BLOCK_START = "<!-- deeppairing:start -->";
 export const BLOCK_END = "<!-- deeppairing:end -->";
 
-export const SETUP_AGENT_USAGE = "Usage: deeppairing setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run]";
+export const SETUP_AGENT_USAGE =
+  "Usage: deeppairing setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run] [--track-latest]";
 
 const CURSOR_FRONTMATTER = `---
 description: deepPairing review loop. Run the deepPairing guide at the start of a task.
@@ -315,6 +318,106 @@ export function setupAgent(opts: SetupAgentOptions): SetupAgentResult {
   return { ...base, action, diff, ...(backupPath ? { backupPath } : {}) };
 }
 
+export interface PinnedAgentBlockFinding {
+  file: string;
+  agents: SetupAgentName[];
+  pinnedVersion: string;
+  currentVersion: string;
+  text: string;
+  detail: string;
+}
+
+const ESCAPED_PACKAGE_NAME = PACKAGE_NAME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const PINNED_CLI_PATTERN = new RegExp(
+  `(?:^|[\\s\`"'])${ESCAPED_PACKAGE_NAME}@(\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?)(?=[\\s\`"']|$)`,
+);
+
+/**
+ * #854 — read-only inspection of existing agent instruction blocks for `doctor`.
+ * Reports blocks pinned to an installed version strictly older than `currentVersion`.
+ * Checks existing path segments with `lstatSync` before reading so static
+ * symlinks and non-regular files are skipped cleanly (read-only check; does not
+ * claim atomicity against concurrent same-UID parent directory swaps).
+ */
+export function inspectPinnedAgentBlocks(
+  projectRoot: string,
+  currentVersion: string = SERVER_VERSION,
+  renderUpdateCmd?: (agentHint: string) => string,
+): PinnedAgentBlockFinding[] {
+  const byFile = new Map<string, SetupAgentName[]>();
+  for (const [agent, rel] of Object.entries(SETUP_AGENT_TARGETS) as Array<[SetupAgentName, string]>) {
+    const list = byFile.get(rel);
+    if (list) list.push(agent);
+    else byFile.set(rel, [agent]);
+  }
+
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync(projectRoot);
+  } catch {
+    return [];
+  }
+
+  const findings: PinnedAgentBlockFinding[] = [];
+  for (const [file, agents] of byFile) {
+    try {
+      const target = path.join(rootReal, file);
+      if (!isInside(rootReal, target)) continue;
+      let current = rootReal;
+      let missing = false;
+      let unsafe = false;
+      for (const segment of file.split("/")) {
+        current = path.join(current, segment);
+        let stat: fs.Stats;
+        try {
+          stat = fs.lstatSync(current);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+            missing = true;
+            break;
+          }
+          unsafe = true;
+          break;
+        }
+        const isTarget = current === target;
+        if (stat.isSymbolicLink() || (isTarget ? !stat.isFile() : !stat.isDirectory())) {
+          unsafe = true;
+          break;
+        }
+      }
+      if (missing || unsafe) continue;
+
+      const text = decodeUtf8(fs.readFileSync(target), file);
+      if (count(text, BLOCK_START) !== 1 || count(text, BLOCK_END) !== 1) continue;
+      const start = text.indexOf(BLOCK_START);
+      const end = text.indexOf(BLOCK_END);
+      if (end < start) continue;
+
+      const block = text.slice(start + BLOCK_START.length, end);
+      const match = PINNED_CLI_PATTERN.exec(block);
+      if (!match) continue;
+
+      const pinnedVersion = match[1]!;
+      const cmp = compareServerVersions(pinnedVersion, currentVersion);
+      if (!Number.isFinite(cmp) || cmp >= 0) continue;
+
+      const agentHint = agents.length === 1 ? agents[0]! : "<agent>";
+      const updateCmd = renderUpdateCmd ? renderUpdateCmd(agentHint) : `deeppairing setup-agent --agent ${agentHint}`;
+      findings.push({
+        file,
+        agents,
+        pinnedVersion,
+        currentVersion,
+        text: `${file} pins deepPairing CLI v${pinnedVersion} (running v${currentVersion})`,
+        detail: `Informational — re-run \`${updateCmd}\` to update the pin (or add --track-latest to resolve npm latest at each fresh guide entry; the guide itself still pins commands for that task).`,
+      });
+    } catch {
+      // Read-only diagnostic: skip unreadable or invalid files without failing doctor.
+    }
+  }
+  return findings;
+}
+
 /**
  * Parse argv (after `setup-agent`), run, and render the human-readable report.
  * `cwd` is the directory the command runs in; the root is resolved from it.
@@ -322,19 +425,21 @@ export function setupAgent(opts: SetupAgentOptions): SetupAgentResult {
 export function runSetupAgentCommand(
   cwd: string,
   args: string[],
-  guideCommand: string,
+  guideCommand: string | ((opts: { trackLatest: boolean }) => string),
   io: { writeErr?: (line: string) => void; env?: NodeJS.ProcessEnv } = {},
 ): string {
   const { values } = parseArgs({
     args,
-    options: { agent: { type: "string" }, "dry-run": { type: "boolean" } },
+    options: { agent: { type: "string" }, "dry-run": { type: "boolean" }, "track-latest": { type: "boolean" } },
     strict: true,
   });
   const agent = values.agent;
   if (!agent || !isSetupAgentName(agent)) throw new Error(SETUP_AGENT_USAGE);
+  const trackLatest = values["track-latest"] === true;
+  const resolvedGuide = typeof guideCommand === "function" ? guideCommand({ trackLatest }) : guideCommand;
   const { root, warning } = resolveSetupRoot(cwd, io.env);
   if (warning) (io.writeErr ?? ((line: string) => { process.stderr.write(`${line}\n`); }))(`deepPairing: warning: ${warning}`);
-  const result = setupAgent({ projectRoot: root, agent, guideCommand, dryRun: values["dry-run"] === true });
+  const result = setupAgent({ projectRoot: root, agent, guideCommand: resolvedGuide, dryRun: values["dry-run"] === true });
   const lines: string[] = [];
   if (result.action === "unchanged") {
     lines.push(`${result.absolutePath} already has the current deepPairing block. Nothing to do.`);
@@ -343,7 +448,7 @@ export function runSetupAgentCommand(
   } else {
     lines.push(`${result.action === "created" ? "Created" : "Updated"} ${result.absolutePath} with the deepPairing block.`);
     if (result.backupPath) lines.push(`Backup of the previous file: ${result.backupPath}`);
-    lines.push(`Your agent will now run \`${guideCommand}\` at the start of a task.`);
+    lines.push(`Your agent will now run \`${resolvedGuide}\` at the start of a task.`);
   }
   for (const warning of result.warnings) lines.push(`Warning: ${warning}`);
   return lines.join("\n");

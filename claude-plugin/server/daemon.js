@@ -4444,6 +4444,11 @@ import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// src/version.ts
+var SERVER_VERSION = "0.1.84";
+
+// src/cli-invocation.ts
 var __thisFile = fileURLToPath(import.meta.url);
 var __thisDir = path.dirname(__thisFile);
 var PACKAGE_NAME = "@deeppairing/mcp-server";
@@ -4458,7 +4463,7 @@ function resolveCompiledCliPath() {
   ];
   return candidates.find((p) => fs.existsSync(p)) ?? null;
 }
-function cliInvocation(subcommand = "") {
+function cliInvocation(subcommand = "", options) {
   if (subcommand === "doctor" || subcommand.startsWith("doctor ")) {
     const doctorEntry = path.join(__thisDir, "doctor.mjs");
     if (fs.existsSync(doctorEntry)) {
@@ -4468,13 +4473,15 @@ function cliInvocation(subcommand = "") {
   return formatCliInvocation({
     installed: isInstalledPackage(),
     cliPath: resolveCompiledCliPath(),
-    subcommand
+    subcommand,
+    version: options?.pinVersion ? options.version ?? SERVER_VERSION : null
   });
 }
 function formatCliInvocation(args) {
   const suffix = args.subcommand ? ` ${args.subcommand}` : "";
   if (args.installed) {
-    return `npx -y -p ${PACKAGE_NAME} deeppairing${suffix}`;
+    const pkg = args.version ? `${PACKAGE_NAME}@${args.version}` : PACKAGE_NAME;
+    return `npx -y -p ${pkg} deeppairing${suffix}`;
   }
   if (args.cliPath) return `node "${args.cliPath}"${suffix}`;
   return `node packages/mcp-server/dist/cli/init.js${suffix}`;
@@ -43159,9 +43166,6 @@ function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()
   const day = generatedAt.slice(0, 10);
   return `deeppairing-session-${day}-${token}.html`;
 }
-
-// src/version.ts
-var SERVER_VERSION = "0.1.84";
 
 // src/store/rejected-option-recorder.ts
 var MAX_REASON_LEN = 240;
