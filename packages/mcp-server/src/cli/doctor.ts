@@ -15,6 +15,7 @@ import { ensureGitignoreEntry, ensureStopHook, ensureCheckpointHook, ensurePrefl
 import { inspectLocks, clearDeadLockFile } from "../store/file-lock.js";
 import { buildPreflightDoctorReport, preflightDoctorLines } from "./preflight-doctor.js";
 import { sessionCatalogDoctorLines } from "./session-catalog-doctor.js";
+import { inspectPinnedAgentBlocks } from "./setup-agent.js";
 
 function green(text: string): string {
   return `\x1b[32m${text}\x1b[0m`;
@@ -546,6 +547,22 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
     }
   } catch (err) {
     console.log(`  ${dim(`· Could not check preflight diagnostics: ${err}`)}`);
+  }
+
+  // #854 — informational only: report agent instruction blocks pinned to an
+  // older CLI version. Never a warning/error and never mutates under --fix.
+  try {
+    const stalePins = inspectPinnedAgentBlocks(
+      opts.workspaceDir ?? cwd,
+      SERVER_VERSION,
+      (agentHint) => cliInvocation(`setup-agent --agent ${agentHint}`, { pinVersion: true }),
+    );
+    for (const pin of stalePins) {
+      console.log(`  ${dim("·")} ${pin.text}`);
+      console.log(`    ${dim(pin.detail)}`);
+    }
+  } catch {
+    // Non-fatal informational check.
   }
 
   // #538 — report-only: a linked worktree of an initialised checkout has no
