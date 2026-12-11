@@ -19034,7 +19034,7 @@ function shouldAutoOpenBrowser(env) {
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
 var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
-var DEFAULT_AUTO_OPEN_MODE = "always";
+var DEFAULT_AUTO_OPEN_MODE = "first";
 var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
 var MAX_LAUNCH_ATTEMPTS = 3;
 function resolveAutoOpenMode(raw) {
