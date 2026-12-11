@@ -69,7 +69,8 @@ import {
 } from "./watchdog.js";
 import { shouldAutoOpenBrowser } from "./auto-open.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
-import { summarizeProject } from "../store/context-bank.js";
+import { summarizeProject, getContextBank, type ContextBank } from "../store/context-bank.js";
+import { buildInbox, type InboxLiveSession, type InboxPeer } from "../store/inbox.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 // Static on purpose — see the note in client.ts (a dynamic import of
 // lifecycle.ts broke the plugin bundle's module initialisation order).
@@ -813,22 +814,85 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // instead of each launching their own 128-probe fan-out.
   let projectsSweepInFlight: Promise<unknown> | null = null;
 
-  app.get("/api/projects", async (c) => {
-    const fresh = c.req.query("fresh") === "1";
+  async function readProjectsSweep(fresh: boolean): Promise<unknown> {
     // fresh=1 bypasses the TTL but still rides a <2s-old result — CORS blocks
     // cross-origin READS, not request execution, so without this floor a
     // drive-by page could force back-to-back 128-probe sweeps.
     const maxAge = fresh ? 2_000 : PROJECTS_SWEEP_TTL_MS;
     if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return c.json(projectsSweepCache.payload as any);
+      return projectsSweepCache.payload;
     }
     if (!projectsSweepInFlight) {
       projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
     }
-    const payload = await projectsSweepInFlight;
+    return projectsSweepInFlight;
+  }
+
+  app.get("/api/projects", async (c) => {
+    const payload = await readProjectsSweep(c.req.query("fresh") === "1");
     return c.json(payload as any);
+  });
+
+  // #848 — the CROSS-PROJECT INBOX: every item waiting on the human, across
+  // every registered project (store/inbox.ts). A derived read over two things
+  // this daemon already serves: the context bank's DISK scan (item data — no
+  // daemon-to-daemon fetch) and the /api/projects sweep above (which projects
+  // are live, on which loopback port). Same caches and floors as both, so a
+  // poll costs no new scan work.
+  //
+  // Gated HARDER than its inputs: it returns other projects' pending titles,
+  // so it needs the bearer (the origin-bound credential the companion and the
+  // VS Code webview already hold) AND this daemon's X-Project-Hash. Checked
+  // here, not inherited from mount-order middleware.
+  app.get("/api/inbox", async (c) => {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken}`) {
+      return c.json({ error: "Authorization required to read the inbox.", code: ERROR_CODES.daemon_auth_required }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch", code: ERROR_CODES.project_hash_mismatch }, 403);
+    }
+    const fresh = c.req.query("fresh") === "1";
+    let peers: InboxPeer[] = [];
+    try {
+      const sweep = (await readProjectsSweep(fresh)) as { projects?: InboxPeer[] };
+      peers = sweep.projects ?? [];
+    } catch (err) {
+      // No sweep = every peer reads as offline; the list itself still renders.
+      log(`[inbox] project sweep failed: ${err}`);
+    }
+    let bank: ContextBank;
+    try {
+      bank = getContextBank({ fresh });
+    } catch (err) {
+      log(`[inbox] bank read failed, using this project only: ${err}`);
+      bank = { generatedAt: new Date().toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
+    }
+    const selfSessions: InboxLiveSession[] = [];
+    for (const [sessionId, store] of sessions.entries()) {
+      try {
+        const meta = sessionMeta.get(sessionId);
+        // A wrapper that registered without a title gets its session id as one.
+        const named = [meta?.label, meta?.title].find((t) => t && t.trim() && t !== sessionId);
+        const label = (named ?? "").trim().slice(0, 200);
+        selfSessions.push({
+          sessionId,
+          ...(label ? { label } : {}),
+          artifacts: store.getArtifacts(),
+          unansweredQuestionCount: collectUnansweredQuestions(store.getComments()).length,
+          ended: endedStandalone(store),
+        });
+      } catch {
+        // A store that can't render (damaged end marker) falls back to its disk row.
+      }
+    }
+    return c.json(buildInbox({
+      bank,
+      peers,
+      self: { projectRoot, projectHash: daemonProjectHash, port: boundPort, version, sessions: selfSessions },
+      portWindow: { base: BASE_PORT, span: PORT_SPAN },
+    }));
   });
 
   async function sweepProjects(): Promise<unknown> {
@@ -863,6 +927,9 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           // #849 — probeDaemonIdentity validates + carries it; an older peer
           // that omits it reads as 0.
           pendingCount: identity.pendingCount ?? 0,
+          // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
+          // skip views it does not have (focus view, ?artifact=). Optional.
+          ...(typeof identity.version === "string" ? { version: identity.version } : {}),
           lastActivity: bank.lastActivity,
           openDecisionCount: bank.openDecisionCount,
         };

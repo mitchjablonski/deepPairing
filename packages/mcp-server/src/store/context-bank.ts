@@ -7,6 +7,8 @@ import { listAllDecisions, type ProjectDecision } from "./session-scan.js";
 import { readProjectRegistry, type ProjectRegistryReadEntry } from "./project-registry.js";
 import { isDraftAwaitingReview } from "../mcp/tools/types.js";
 import { StandaloneCloseout } from "../daemon/standalone-closeout.js";
+import { pendingItemsOf, type BankPendingItem } from "./pending-items.js";
+export type { BankPendingItem } from "./pending-items.js";
 
 /**
  * The context bank — a READ-ONLY cross-project read-model.
@@ -160,6 +162,12 @@ export interface BankSession {
   pendingCount: number;
   /** Draft decisions without an open receipt row to display. */
   missingDecisionReceiptCount: number;
+  /**
+   * #848 — the items behind `pendingCount`, for the cross-project inbox.
+   * Optional (older snapshots have none). Served ONLY by the bearer-gated
+   * /api/inbox; GET /api/context-bank strips it (see withoutInboxDetail).
+   */
+  pending?: BankPendingItem[];
   /** Human questions with no agent answer (see the intent lane, unanswered.ts). */
   unansweredQuestionCount: number;
   salience: SalienceTag[];
@@ -620,6 +628,7 @@ function scanSession(input: {
     draftReviewCount,
     pendingCount: needsYou,
     missingDecisionReceiptCount,
+    pending: pendingItemsOf(awaiting),
     unansweredQuestionCount,
     salience: deriveSalience({
       needsYou,
@@ -765,6 +774,23 @@ export function getContextBank(
   const bank = buildContextBank(options);
   cache = { at: nowMs, key, bank };
   return bank;
+}
+
+/**
+ * #848 — the bank as GET /api/context-bank serves it: without the per-item
+ * `pending` detail. Those titles (plans, specs, pages from every registered
+ * project) are served only by the bearer-gated /api/inbox, so the hash-only
+ * bank route does not widen what it hands out. Copies; never mutates the
+ * shared cached bank.
+ */
+export function withoutInboxDetail(bank: ContextBank): ContextBank {
+  return {
+    ...bank,
+    projects: bank.projects.map((p) => ({
+      ...p,
+      sessions: p.sessions.map(({ pending: _pending, ...rest }) => rest),
+    })),
+  };
 }
 
 /** Drop the cached scan (tests, and any write that invalidates the model). */
