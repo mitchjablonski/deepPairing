@@ -37,6 +37,8 @@ export interface CommentNavEntry {
   /** The review scroller's scrollTop when the stepper was opened from the
    *  list: "← List" goes back to it. null = not entered from the list. */
   listScrollTop: number | null;
+  /** The row the stepper was entered from ("← List" focuses it). */
+  entryId: string | null;
   /** Bumped by each move that should scroll the frame to the active pin. */
   nonce: number;
 }
@@ -48,6 +50,7 @@ export const EMPTY_COMMENT_NAV: CommentNavEntry = Object.freeze({
   stepperOpen: false,
   origin: null,
   listScrollTop: null,
+  entryId: null,
   nonce: 0,
 }) as CommentNavEntry;
 
@@ -130,6 +133,7 @@ export const useCommentNavStore = create<CommentNavState>((set, get) => {
         origin: opts.origin ?? e.origin,
         stepperOpen: opts.open ?? e.stepperOpen,
         listScrollTop: opts.listScrollTop !== undefined ? opts.listScrollTop : e.listScrollTop,
+        entryId: opts.listScrollTop !== undefined ? id : e.entryId,
         nonce: e.nonce + 1,
       });
     },
@@ -156,7 +160,7 @@ export const useCommentNavStore = create<CommentNavState>((set, get) => {
         activeId: id,
         lastIndex: at >= 0 ? at : id === null ? -1 : e.lastIndex,
         origin: origin ?? e.origin,
-        ...(id === null ? { stepperOpen: false, listScrollTop: null } : {}),
+        ...(id === null ? { stepperOpen: false, listScrollTop: null, entryId: null } : {}),
       });
     },
     refocus: (artifactId) => {
@@ -172,7 +176,7 @@ export const useCommentNavStore = create<CommentNavState>((set, get) => {
     closeStepper: (artifactId) => {
       const e = entryOf(artifactId);
       if (!e.stepperOpen && e.listScrollTop === null) return;
-      put(artifactId, { ...e, stepperOpen: false, listScrollTop: null });
+      put(artifactId, { ...e, stepperOpen: false, listScrollTop: null, entryId: null });
     },
     reset: (artifactId) =>
       set((s) => {

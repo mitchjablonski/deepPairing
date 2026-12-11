@@ -173,7 +173,8 @@ describe("#858 — a list row opens the stepper, never the composer above the li
     await userEvent.click(screen.getByTestId("page-stepper-list"));
     expect(pane.scrollTop).toBe(1200);
     expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
-    expect(document.activeElement).toBe(rows()[1]);
+    // Focus goes to the row you entered from; the current comment stays highlighted.
+    expect(document.activeElement).toBe(rows()[0]);
     expect(rows()[1]).toHaveAttribute("aria-current", "true");
     pane.remove();
   });
@@ -422,5 +423,127 @@ describe("#858 review fixes — reply fencing, expanded review, thread, keyboard
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
     expect(rows()[0]).toHaveAttribute("aria-current", "true");
+  });
+});
+
+const rect = (top: number, bottom: number) =>
+  ({ top, bottom, left: 0, right: 100, width: 100, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect;
+
+describe("#858 second review — dismissal order, focus, dock height, draft revision", () => {
+  it("← List: an entry row outside the restored view isn't focused; the first row on screen is", async () => {
+    seed();
+    const pane = scrollingPane();
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(rect(0, 800));
+    render(<PageArtifact artifact={pageArtifact} />, { container: pane.appendChild(document.createElement("div")) });
+    fakeFrameWindow();
+    await userEvent.click(rows()[0]!);
+    vi.spyOn(rows()[0]!, "getBoundingClientRect").mockReturnValue(rect(-300, -200));
+    vi.spyOn(rows()[1]!, "getBoundingClientRect").mockReturnValue(rect(100, 200));
+    await userEvent.click(screen.getByTestId("page-stepper-list"));
+    expect(document.activeElement).toBe(rows()[1]);
+    pane.remove();
+  });
+
+  it("✕ closes the dock and puts focus on the current comment's row", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    press("]");
+    await userEvent.click(screen.getByTestId("page-stepper-close"));
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(rows()[1]);
+  });
+
+  it("Escape from a review row closes the reply box first (its draft kept), then the dock; focus stays on the row", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    await userEvent.type(screen.getByLabelText("Reply to comment 1"), "half a reply");
+    rows()[0]!.focus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-stepper-reply-box")).not.toBeInTheDocument();
+    expect(stepper()).toBeInTheDocument();
+    expect(document.activeElement).toBe(rows()[0]);
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    expect(screen.getByLabelText("Reply to comment 1")).toHaveValue("half a reply");
+    rows()[0]!.focus();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  it("Escape forwarded from the page follows the same order: thread, then dock", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    const win = fakeFrameWindow();
+    press("]");
+    await userEvent.click(screen.getByTestId("page-stepper-thread-toggle"));
+    fromFrame(win, { dp: "key", key: "escape" });
+    expect(screen.queryByTestId("page-stepper-thread")).not.toBeInTheDocument();
+    expect(stepper()).toBeInTheDocument();
+    fromFrame(win, { dp: "key", key: "escape" });
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+  });
+
+  it("a long root comment scrolls inside the dock body; the dock is capped and its controls sit outside the body", async () => {
+    useArtifactStore.getState().addComment({ ...human("cmt_1", "Cache invalidation"), content: "Long comment. ".repeat(400) });
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    await userEvent.click(screen.getByTestId("page-stepper-thread-toggle"));
+    const dock = stepper();
+    expect(dock.style.maxHeight).toMatch(/px$|vh$/);
+    expect(dock.className).toMatch(/flex-col/);
+    const body = screen.getByTestId("page-stepper-body");
+    expect(body.className).toMatch(/overflow-y-auto/);
+    expect(body.className).toMatch(/min-h-0/);
+    expect(body).toContainElement(screen.getByTestId("page-stepper-text"));
+    for (const control of ["page-stepper-close", "page-stepper-next", "page-stepper-thread-toggle", "page-stepper-reply"]) {
+      expect(body).not.toContainElement(screen.getByTestId(control));
+    }
+  });
+
+  it("a send's completion keeps text you changed away and back to the same words", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    daemon.hold();
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    const box = screen.getByLabelText("Reply to comment 1");
+    await userEvent.type(box, "same words");
+    await userEvent.click(screen.getByTestId("page-stepper-reply-send"));
+    await userEvent.type(box, "!{Backspace}");
+    expect(box).toHaveValue("same words");
+    await act(async () => {
+      daemon.release();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByLabelText("Reply to comment 1")).toHaveValue("same words");
+  });
+
+  it("a send's completion keeps an identical new draft typed after leaving and coming back to the comment", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    daemon.hold();
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    await userEvent.type(screen.getByLabelText("Reply to comment 1"), "same words");
+    await userEvent.click(screen.getByTestId("page-stepper-reply-send"));
+    await userEvent.click(screen.getByTestId("page-stepper-next"));
+    await userEvent.click(screen.getByTestId("page-stepper-prev"));
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    await userEvent.type(screen.getByLabelText("Reply to comment 1"), "same words");
+    await act(async () => {
+      daemon.release();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByLabelText("Reply to comment 1")).toHaveValue("same words");
+    expect(screen.getByTestId("page-stepper-reply-box")).toBeInTheDocument();
   });
 });

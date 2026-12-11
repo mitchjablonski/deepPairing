@@ -63,7 +63,7 @@ import {
 } from "../../lib/pageReviewQueue";
 import { commentPriorVersion } from "../../stores/artifact";
 import { PageRuleOutControl } from "./PageRuleOutControl";
-import { PageCommentStepper } from "./PageCommentStepper";
+import { PageCommentStepper, type PageCommentStepperControl } from "./PageCommentStepper";
 import { frameFocusFraction, scrollParentOf, useCommentNav, useCommentNavStore } from "../../stores/commentNav";
 import { PageShortcutHelp } from "./PageShortcutHelp";
 import { pageOptsIntoDark } from "../../lib/pageTheme";
@@ -866,6 +866,10 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // docked stepper, so the bar never covers it.
   const stepperRef = useRef<HTMLDivElement>(null);
   const stepperShownRef = useRef(false);
+  const stepperControlRef = useRef<PageCommentStepperControl | null>(null);
+  /** #858 — one Escape order for the dock from anywhere (the dock handles
+   *  its own): the reply box, then the thread, then the dock itself. */
+  const escapeDock = useRef<() => boolean>(() => false);
   const [frameOnScreen, setFrameOnScreen] = useState(true);
   const measureFrame = useCallback(() => {
     const f = iframeRef.current?.getBoundingClientRect();
@@ -958,7 +962,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     else if (key === "escape") {
       if (pickRef.current) cancelPickRef.current();
       else if (helpOpen) setHelpOpen(false);
-      else if (stepperShownRef.current) useCommentNavStore.getState().closeStepper(artifactIdRef.current);
+      else if (escapeDock.current()) return;
       else if (expanded) setExpanded(false);
     }
   };
@@ -1442,12 +1446,25 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const stepperEntry = nav.stepperOpen && !draft && !pick ? queue.find((e) => e.comment.id === nav.activeId) : undefined;
   const stepperShown = !!stepperEntry;
   stepperShownRef.current = stepperShown;
+  // The dock's height cap: two thirds of the review scroller's visible box.
+  const [dockMax, setDockMax] = useState<number | null>(null);
+  const measureDockMax = useCallback(() => {
+    const scroller = reviewScroller();
+    const box =
+      scroller && scroller !== document.scrollingElement ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    const h = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
+    setDockMax(h > 0 ? Math.max(160, Math.floor(h * (2 / 3))) : null);
+  }, [reviewScroller]);
+  useLayoutEffect(() => {
+    if (stepperShown) measureDockMax();
+  }, [stepperShown, expanded, measureDockMax]);
   useEffect(() => {
     if (!stepperShown) return;
     let raf = 0;
     const check = () => {
       raf = 0;
       setFrameOnScreen(measureFrame().visible);
+      measureDockMax();
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(check);
@@ -1459,16 +1476,58 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
     };
-  }, [stepperShown, measureFrame]);
-  /** "← List": back to where you were in the list, focus on the row. */
+  }, [stepperShown, measureFrame, measureDockMax]);
+  // After the dock closes, focus goes to the first of these rows that is on
+  // screen in the review scroller, else the first row (or filter) that is:
+  // never to a row scrolled out of view. Run once the dock is gone.
+  const pendingFocusRef = useRef<(string | null | undefined)[] | null>(null);
+  useLayoutEffect(() => {
+    const ids = pendingFocusRef.current;
+    if (!ids || stepperShown) return;
+    pendingFocusRef.current = null;
+    const root = rootRef.current;
+    if (!root) return;
+    const scroller = reviewScroller();
+    const box =
+      scroller && scroller !== document.scrollingElement ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    const top = Math.max(box.top, 0);
+    const bottom = Math.min(box.bottom, window.innerHeight);
+    const onScreen = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      // No layout (jsdom): everything counts as on screen.
+      if (!(bottom > top) || (r.width === 0 && r.height === 0)) return true;
+      // At least part of it showing (a row taller than the view still counts).
+      return r.bottom > top + 8 && r.top < bottom - 8;
+    };
+    const preferred = ids.map((id) => (id ? rowElement(root, id) : null)).find((el): el is HTMLElement => !!el && onScreen(el));
+    const firstOnScreen = (sel: string) => Array.from(root.querySelectorAll<HTMLElement>(sel)).find(onScreen);
+    const fallback = firstOnScreen('[data-testid="page-annotation"]') ?? firstOnScreen('[data-testid^="page-queue-filter-"]');
+    (preferred ?? fallback)?.focus?.({ preventScroll: true });
+  });
+  /** Close the dock. Focus moves to a visible row only if it was in the
+   *  dock (which is about to go); from a row or the page it stays put. */
+  const closeDock = useCallback((ids?: (string | null | undefined)[]) => {
+    const store = useCommentNavStore.getState();
+    const st = store.byArtifact[artifactIdRef.current];
+    const active = document.activeElement;
+    const inDock = !!active && !!stepperRef.current?.contains(active);
+    store.closeStepper(artifactIdRef.current);
+    if (inDock) pendingFocusRef.current = ids ?? [st?.activeId, st?.entryId];
+  }, []);
+  escapeDock.current = () => {
+    if (!stepperShownRef.current) return false;
+    if (!stepperControlRef.current?.dismissInner(false)) closeDock();
+    return true;
+  };
+  /** "← List": back to where you were in the list, focus on the row you
+   *  entered from (or a visible one). */
   const backToList = useCallback(() => {
     const store = useCommentNavStore.getState();
     const st = store.byArtifact[artifactIdRef.current];
     const scroller = reviewScroller();
     if (scroller && typeof st?.listScrollTop === "number") scroller.scrollTop = st.listScrollTop;
-    store.closeStepper(artifactIdRef.current);
-    if (st?.activeId) rowElement(rootRef.current, st.activeId)?.focus?.({ preventScroll: true });
-  }, [reviewScroller]);
+    closeDock([st?.entryId]);
+  }, [reviewScroller, closeDock]);
   const showOnPage = useCallback(() => {
     frameWrapRef.current?.scrollIntoView?.({ block: "start" });
     placeActivePin();
@@ -1481,13 +1540,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     return (
       <PageCommentStepper
         ref={stepperRef}
+        controlRef={stepperControlRef}
+        maxHeight={dockMax}
         entry={stepperEntry}
         anchor={pinAnchor(c)}
         thread={threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))}
         position={position}
         total={nav.order.length}
         onStep={stepComment}
-        onClose={() => useCommentNavStore.getState().closeStepper(artifact.id)}
+        onClose={() => closeDock()}
         onBackToList={nav.listScrollTop !== null ? backToList : undefined}
         onShowOnPage={frameOnScreen || stepperEntry.missing ? undefined : showOnPage}
         action={action}
@@ -1550,10 +1611,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             return;
           }
           // #858 — then the stepper (focus on a review row after ] / [).
-          if (stepperShown) {
+          if (escapeDock.current()) {
             e.preventDefault();
             e.stopPropagation();
-            useCommentNavStore.getState().closeStepper(artifact.id);
             return;
           }
           if (!expanded) return;

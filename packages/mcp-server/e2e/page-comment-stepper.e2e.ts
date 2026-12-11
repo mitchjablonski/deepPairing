@@ -184,3 +184,50 @@ test("#858 expanded review: Show on page → Reply keeps a near-bottom anchor ab
     await daemon.close(info);
   }
 });
+
+test("#858 a long root comment on a short viewport: the dock stays within the scroller, its body scrolls, close stays reachable", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-stepper-long-root";
+  try {
+    await daemon.post(session, "register", { title: "Long comment review" });
+    await daemon.post(session, "artifacts", { id: "stepper-page", type: "page", title: "Cache notes", content: { title: "Cache notes", html: HTML } });
+    await daemon.post(session, "comments", {
+      id: "long", artifactId: "stepper-page", author: "human",
+      content: Array.from({ length: 60 }, (_, i) => `Line ${i + 1}: this comment is long on purpose, to overflow the dock.`).join("\n"),
+      target: { htmlAnchor: { kind: "element", locator: "#p3", quote: PARAS[2]!.slice(0, 40), version: 1 } },
+    });
+    await page.setViewportSize({ width: 1024, height: 520 });
+    await page.goto(`${daemon.baseURL}/?session=${session}`);
+    const pane = page.locator('[data-dp-pane][data-artifact-id="stepper-page"]:not([inert])');
+    const row = pane.getByTestId("page-annotation");
+    await expect(row).toHaveCount(1, { timeout: 15_000 });
+    await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await row.click();
+    await pane.getByTestId("page-stepper-thread-toggle").click();
+    const dock = pane.getByTestId("page-comment-stepper");
+    await page.waitForTimeout(300);
+    const m = await dock.evaluate((el) => {
+      let n = el.parentElement;
+      while (n && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement;
+      const sb = n ? n.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      const d = el.getBoundingClientRect();
+      const body = el.querySelector('[data-testid="page-stepper-body"]') as HTMLElement;
+      return { dockTop: d.top, dockBottom: d.bottom, sTop: Math.max(sb.top, 0), sBottom: Math.min(sb.bottom, innerHeight), bodyScrolls: body.scrollHeight > body.clientHeight + 1 };
+    });
+    expect(m.dockTop).toBeGreaterThanOrEqual(m.sTop);
+    expect(m.dockBottom).toBeLessThanOrEqual(m.sBottom + 1);
+    expect(m.bodyScrolls).toBe(true);
+    await expect(pane.getByTestId("page-stepper-close")).toBeInViewport();
+    await expect(pane.getByTestId("page-stepper-thread-toggle")).toBeInViewport();
+    if (capture) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: `${SHOTS}/long-root-short-viewport.png` });
+    }
+    await pane.getByTestId("page-stepper-close").click();
+    await expect(dock).toHaveCount(0);
+    await expect(row).toBeFocused();
+  } finally {
+    await daemon.close(info);
+  }
+});

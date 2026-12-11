@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { Comment, HtmlAnchor } from "@deeppairing/shared";
 import { htmlAnchorKindLabel } from "../../lib/htmlAnchorDisplay";
 import { stateLabel, type QueueEntry } from "../../lib/pageReviewQueue";
@@ -18,7 +18,21 @@ import { PinDot } from "./PageReviewQueue";
  * itself, so nothing is ever inserted above the comment list.
  */
 
+/** What the page can ask of the dock (Escape from outside it). */
+export interface PageCommentStepperControl {
+  /** Close the innermost open layer (the reply box, then the thread) and
+   *  return true; false when only the dock itself is left to close. Focus
+   *  moves to the layer's button only when `restoreFocus` (Escape pressed
+   *  inside the dock); from the list or the page it stays where it is. */
+  dismissInner: (restoreFocus?: boolean) => boolean;
+}
+
 export interface PageCommentStepperProps {
+  /** Imperative handle for the page's own Escape routing. */
+  controlRef?: RefObject<PageCommentStepperControl | null>;
+  /** The most the dock may grow to (px): about two thirds of the review
+   *  scroller, so its controls always stay on screen. */
+  maxHeight?: number | null;
   entry: QueueEntry;
   anchor: HtmlAnchor;
   /** Every reply in the comment's thread, oldest first ("Thread" shows them). */
@@ -46,7 +60,7 @@ const BTN =
   "shrink-0 px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed";
 
 export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperProps>(function PageCommentStepper(
-  { entry, anchor, thread, position, total, onStep, onClose, onBackToList, onShowOnPage, action, onResolve, onReply, onResize, offlineReason = null },
+  { entry, anchor, thread, position, total, onStep, onClose, onBackToList, onShowOnPage, action, onResolve, onReply, onResize, offlineReason = null, controlRef, maxHeight = null },
   ref,
 ) {
   const id = useId();
@@ -57,13 +71,16 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   const [sendingFor, setSendingFor] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const replyBtnRef = useRef<HTMLButtonElement>(null);
-  const restoreReplyFocus = useRef(false);
+  const threadBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef<"reply" | "thread" | null>(null);
   const commentId = entry.comment.id;
-  // The live comment and text, for a send that completes after you moved on.
-  const live = useRef({ commentId, text });
-  live.current = { commentId, text };
+  // The draft's revision: bumped by every edit and every move to another
+  // comment. A send's completion clears the box only if the revision it was
+  // sent at is still current, so text typed (or re-typed) since is kept.
+  const draftRev = useRef(0);
   // A different comment: its own reply box and thread, closed.
   useEffect(() => {
+    draftRev.current++;
     setReplying(false);
     setThreadOpen(false);
     setText("");
@@ -76,27 +93,39 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     }
     onResize?.();
     if (replying) textRef.current?.focus?.({ preventScroll: true });
-    else if (restoreReplyFocus.current) replyBtnRef.current?.focus?.({ preventScroll: true });
-    restoreReplyFocus.current = false;
+    else if (restoreFocus.current === "reply") replyBtnRef.current?.focus?.({ preventScroll: true });
+    if (restoreFocus.current === "thread") threadBtnRef.current?.focus?.({ preventScroll: true });
+    restoreFocus.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replying, threadOpen]);
   const closeReply = () => {
-    restoreReplyFocus.current = true;
+    restoreFocus.current = "reply";
     setReplying(false);
   };
+  const closeThread = () => {
+    restoreFocus.current = "thread";
+    setThreadOpen(false);
+  };
+  /** One dismissal order everywhere: reply box, then thread, then the dock. */
+  const dismissInner = (restore = true): boolean => {
+    if (replying) closeReply();
+    else if (threadOpen) closeThread();
+    else return false;
+    if (!restore) restoreFocus.current = null;
+    return true;
+  };
+  useImperativeHandle(controlRef, () => ({ dismissInner }));
 
   const sending = sendingFor === commentId;
   const send = async () => {
     const body = text.trim();
     if (!body || sendingFor !== null || !onReply || offlineReason) return;
-    // Fenced to what was sent: a completion clears the box only if you are
-    // still on this comment and haven't changed the text since.
     const sentFor = commentId;
-    const sentText = text;
+    const sentRev = draftRev.current;
     setSendingFor(sentFor);
     try {
       await onReply(body);
-      if (live.current.commentId === sentFor && live.current.text === sentText) {
+      if (draftRev.current === sentRev) {
         setText("");
         closeReply();
       }
@@ -110,9 +139,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     if (e.key !== "Escape" || e.defaultPrevented) return;
     e.preventDefault();
     e.stopPropagation();
-    if (replying) closeReply();
-    else if (threadOpen) setThreadOpen(false);
-    else onClose();
+    if (!dismissInner()) onClose();
   };
 
   const quote = anchor.quote.trim();
@@ -123,11 +150,14 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
       role="region"
       aria-labelledby={`${id}-title`}
       onKeyDown={onKeyDown}
-      className="sticky bottom-0 z-30 mt-3 -mx-0.5 rounded-t-lg sm:rounded-lg border border-accent-blue/40 bg-surface-elevated shadow-[0_-4px_16px_rgba(0,0,0,0.25)] px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-1.5"
+      // A flex column capped to the scroller: the header (step, List, close)
+      // and the actions stay put; only the comment and thread body scrolls.
+      style={{ maxHeight: maxHeight && maxHeight > 0 ? `${maxHeight}px` : "60vh" }}
+      className="sticky bottom-0 z-30 mt-3 -mx-0.5 flex flex-col gap-1.5 rounded-t-lg sm:rounded-lg border border-accent-blue/40 bg-surface-elevated shadow-[0_-4px_16px_rgba(0,0,0,0.25)] px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       data-testid="page-comment-stepper"
       data-comment-id={commentId}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      <div className="shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <div className="flex items-center gap-1" role="group" aria-label="Step through comments">
           <button type="button" onClick={() => onStep(-1)} disabled={total === 0} aria-label="Previous comment" aria-keyshortcuts="[" title="Previous comment ( [ )" className={BTN} data-testid="page-stepper-prev">
             ‹
@@ -149,6 +179,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           ✕
         </button>
       </div>
+      <div className="min-h-0 flex-1 overflow-y-auto space-y-1.5 pr-1" data-testid="page-stepper-body">
       <div className="flex items-start gap-2 min-w-0">
         <PinDot n={entry.index + 1} state={entry.state} />
         <div className="flex-1 min-w-0 space-y-0.5">
@@ -168,7 +199,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
       </div>
       {threadOpen && (
         <ol
-          className="max-h-[40vh] overflow-y-auto space-y-1.5 pl-7 pr-1"
+          className="space-y-1.5 pl-7"
           aria-label={`Replies to comment ${entry.index + 1}`}
           data-testid="page-stepper-thread"
         >
@@ -184,10 +215,12 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           )}
         </ol>
       )}
-      <div className="flex flex-wrap items-center gap-1.5">
+      </div>
+      <div className="shrink-0 flex flex-wrap items-center gap-1.5">
           <button
+            ref={threadBtnRef}
             type="button"
-            onClick={() => setThreadOpen((o) => !o)}
+            onClick={() => (threadOpen ? closeThread() : setThreadOpen(true))}
             aria-expanded={threadOpen}
             title={threadOpen ? "Hide the thread" : "Read the whole comment and every reply"}
             className={BTN}
@@ -230,11 +263,14 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           )}
       </div>
       {replying && onReply && (
-        <div className="space-y-1.5" data-testid="page-stepper-reply-box">
+        <div className="shrink-0 space-y-1.5" data-testid="page-stepper-reply-box">
           <textarea
             ref={textRef}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              draftRev.current++;
+              setText(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
