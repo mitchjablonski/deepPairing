@@ -70,10 +70,13 @@ at the end interview. The check is read-only:
 3. A healthy result is one JSON object with `"version":"0.1.84"` and a
    `projectRoot` equal to the participant's project.
 
-A launcher that resolves a newer version restarts an older daemon, so a
-newer launcher shows up in this check. Also record the launcher itself: the
-command text in the deepPairing block, or the installed plugin version. Do
-not run a separate `npx` command for this. Record only the version and
+This check proves the daemon's version only. A newer launcher normally
+restarts an older daemon, but it can adopt the running one if it cannot
+re-confirm the daemon's identity, so a matching daemon does not prove the
+launcher's version. Also record the launcher itself: the command text in the
+deepPairing block, or the installed plugin version. Do not run a separate
+`npx` command for this. If the launcher's actual version cannot be
+established, treat it as unverifiable and use the pause path below. Record only the version and
 whether `projectRoot` matched, not the output, which contains a path.
 
 If the version is not 0.1.84, record the mismatch. If the check cannot run
