@@ -14,12 +14,17 @@ to this session may also appear. To share a fixed revision, use an
 ## Set up the host once
 
 Remote review is off by default. Issuing links requires a Linux host where
-the daemon can verify private per-user storage. Use a separate, dedicated
-HTTPS hostname for this project's reader. You supply the TLS reverse proxy.
+the daemon can verify private per-user storage. Your home directory and
+its parents must be owned by you or root and must not allow group or other users to write. A home directory
+under a shared writable parent such as `/tmp` disables issuance. Use a
+dedicated HTTPS hostname for this project's reader and supply the TLS
+reverse proxy.
 
-1. In the environment that starts the project's daemon, set the public
-   origin and an unused loopback port. Replace the example hostname with
-   yours. Use a DNS name without a path, trailing slash, query or fragment.
+1. Set these variables only for this project's daemon. Use a dedicated
+   shell for the example below. Avoid shell profiles and shared agent
+   settings. If two projects try to bind the same remote port, the second
+   daemon fails to start. Choose a different port and hostname per project.
+   Use your DNS name without a path, trailing slash, query or fragment.
    The port must be between 1024 and 65535 and outside the daemon discovery
    range (3847–3974 by default).
 
@@ -36,6 +41,8 @@ HTTPS hostname for this project's reader. You supply the TLS reverse proxy.
 3. Start the daemon with those settings. An already running daemon needs
    a restart, which affects other sessions in this project. Coordinate
    before restarting it. Keep the daemon running while the reader uses it.
+   A live invitation or browser grant can keep an otherwise idle daemon
+   running for up to two hours and ten minutes from issuance.
 
 ## Invite and revoke
 
@@ -66,5 +73,7 @@ on its next access check. Revocation cannot recall text a reader already
 saw or saved. To disable the listener, remove the settings and restart.
 
 The Bash hook asks about recognized invite commands in supported permission
-modes. `bypassPermissions` removes that prompt. Code running as your OS user
-may access the same authority. See the [trust boundary](../SECURITY.md#optional-read-only-remote-review).
+modes. `bypassPermissions` removes that prompt. An agent running commands
+as your OS user can access the same authority, even if the hook does not
+recognize the command. Use a separate account or sandbox for isolation.
+See the [trust boundary](../SECURITY.md#optional-read-only-remote-review).
