@@ -45,7 +45,15 @@ export function classifyModeValue(value: unknown): ModeReading {
   return { kind: "invalid" };
 }
 
-function readSettingsMode(file: string): ModeReading {
+/** One settings file's `env` value for `name`: what doctor can see, never the
+ *  effective value. Shared with the auto-open doctor lines (#871). */
+export type SettingsEnvReading =
+  | { kind: "no-file" }
+  | { kind: "unreadable" }
+  | { kind: "unset" }
+  | { kind: "value"; value: unknown };
+
+export function readSettingsEnvValue(file: string, name: string): SettingsEnvReading {
   let raw: string;
   try {
     raw = fs.readFileSync(file, "utf-8");
@@ -58,11 +66,25 @@ function readSettingsMode(file: string): ModeReading {
     const env = parsed && typeof parsed === "object" ? parsed.env : undefined;
     if (env === undefined) return { kind: "unset" };
     if (!env || typeof env !== "object" || Array.isArray(env)) return { kind: "unreadable" };
-    const has = Object.prototype.hasOwnProperty.call(env, PREFLIGHT_MODE_ENV);
-    return has ? classifyModeValue((env as Record<string, unknown>)[PREFLIGHT_MODE_ENV]) : { kind: "unset" };
+    const has = Object.prototype.hasOwnProperty.call(env, name);
+    return has ? { kind: "value", value: (env as Record<string, unknown>)[name] } : { kind: "unset" };
   } catch {
     return { kind: "unreadable" };
   }
+}
+
+/** The settings files doctor reads env blocks from, labelled, in a fixed order. */
+export function settingsEnvFiles(cwd: string, home: string): Array<[string, string]> {
+  return [
+    ["settings env, user", path.join(home, ".claude", "settings.json")],
+    ["settings env, project", path.join(cwd, ".claude", "settings.json")],
+    ["settings env, local", path.join(cwd, ".claude", "settings.local.json")],
+  ];
+}
+
+function readSettingsMode(file: string): ModeReading {
+  const r = readSettingsEnvValue(file, PREFLIGHT_MODE_ENV);
+  return r.kind === "value" ? classifyModeValue(r.value) : r;
 }
 
 /** Every source doctor can read, in a fixed order, each labelled. */
@@ -72,11 +94,7 @@ export function preflightModeSources(
 ): ModeSource[] {
   const home = opts.homeDir ?? os.homedir();
   const env = opts.env ?? process.env;
-  const files: Array<[string, string]> = [
-    ["settings env, user", path.join(home, ".claude", "settings.json")],
-    ["settings env, project", path.join(cwd, ".claude", "settings.json")],
-    ["settings env, local", path.join(cwd, ".claude", "settings.local.json")],
-  ];
+  const files = settingsEnvFiles(cwd, home);
   const out: ModeSource[] = files.map(([label, p]) => ({ label, path: p, reading: readSettingsMode(p) }));
   out.push({
     label: "doctor's own shell",

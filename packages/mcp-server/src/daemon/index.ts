@@ -398,7 +398,7 @@ async function main() {
     log(`Daemon running on http://localhost:${port}`);
 
     // H4/#152 — auto-open the companion UI (env-gated; see factory).
-    daemon.maybeAutoOpenBrowser(port);
+    void daemon.maybeAutoOpenBrowser(port);
 
     // R4 — opt-in install-health ping (env-gated; see factory).
     daemon.scheduleInstallHealthPing();

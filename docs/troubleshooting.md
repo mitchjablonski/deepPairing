@@ -149,10 +149,34 @@ persists, the daemon's bundled `dist/web` is stale — rebuild with
 
 ## A browser window opens every time the daemon starts
 
-That's the intended interactive behavior: on a fresh start the daemon opens
-the companion UI once. For scripted, CI, or agent-driven starts, set
-`DEEPPAIRING_NO_OPEN=1` in the daemon's environment to suppress it (the
-older `DEEPPAIRING_OPEN_BROWSER=0` opt-out also still works).
+`DEEPPAIRING_AUTO_OPEN` controls when the daemon opens the companion UI in your
+browser:
+
+| Value | Behaviour |
+| --- | --- |
+| `always` (default) | Open on every daemon start, one tab per project. |
+| `first` | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times. |
+| `never` | Never open. The URL is logged. |
+
+Set it where Claude Code passes environment to deepPairing, usually the `env`
+block of `~/.claude/settings.json`:
+
+```json
+{ "env": { "DEEPPAIRING_AUTO_OPEN": "first" } }
+```
+
+`first` keeps its record in `~/.deeppairing/auto-open/`. Deleting that folder
+makes every project's next start count as its first again.
+
+For scripted, CI, or agent-driven starts, set `DEEPPAIRING_NO_OPEN=1` in the
+daemon's environment (the older `DEEPPAIRING_OPEN_BROWSER=0` also still works).
+Both are hard opt-outs: they win over any `DEEPPAIRING_AUTO_OPEN` value.
+
+Whatever the setting, you can always reach a companion yourself: ask the agent
+for it (`get_companion_url`), run `deeppairing open`, or read the URL from
+`.deeppairing/daemon.log`. `deeppairing doctor` shows the setting as each
+settings file and doctor's own shell see it, plus this project's recorded
+auto-open state.
 
 ## `deepPairing daemon did not become ready within …ms`
 

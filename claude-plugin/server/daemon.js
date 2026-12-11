@@ -4362,8 +4362,8 @@ var serve = (options, listeningListener) => {
 
 // src/daemon/index.ts
 import crypto9 from "node:crypto";
-import fs33 from "node:fs";
-import path39 from "node:path";
+import fs34 from "node:fs";
+import path40 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
@@ -5281,10 +5281,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path40) {
-  if (!path40)
+function getElementAtPath(obj2, path41) {
+  if (!path41)
     return obj2;
-  return path40.reduce((acc, key2) => acc?.[key2], obj2);
+  return path41.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -5693,11 +5693,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path40, issues) {
+function prefixIssues(path41, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path40);
+    iss.path.unshift(path41);
     return iss;
   });
 }
@@ -5844,16 +5844,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path40 = []) => {
+  const processError = (error52, path41 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path40, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path41, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else {
-        const fullpath = [...path40, ...issue2.path];
+        const fullpath = [...path41, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -5880,17 +5880,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result2 = { errors: [] };
-  const processError = (error52, path40 = []) => {
+  const processError = (error52, path41 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path40, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path41, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else {
-        const fullpath = [...path40, ...issue2.path];
+        const fullpath = [...path41, ...issue2.path];
         if (fullpath.length === 0) {
           result2.errors.push(mapper(issue2));
           continue;
@@ -5922,8 +5922,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path40 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path40) {
+  const path41 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path41) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18615,13 +18615,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path40 = ref.slice(1).split("/").filter(Boolean);
-  if (path40.length === 0) {
+  const path41 = ref.slice(1).split("/").filter(Boolean);
+  if (path41.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path40[0] === defsKey) {
-    const key2 = path40[1];
+  if (path41[0] === defsKey) {
+    const key2 = path41[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -24724,38 +24724,38 @@ var handleParsingNestedValues = (form, key2, value) => {
 };
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/url.js
-var splitPath = (path40) => {
-  const paths = path40.split("/");
-  if (paths[0] === "") {
-    paths.shift();
+var splitPath = (path41) => {
+  const paths2 = path41.split("/");
+  if (paths2[0] === "") {
+    paths2.shift();
   }
-  return paths;
+  return paths2;
 };
 var splitRoutingPath = (routePath) => {
-  const { groups, path: path40 } = extractGroupsFromPath(routePath);
-  const paths = splitPath(path40);
-  return replaceGroupMarks(paths, groups);
+  const { groups, path: path41 } = extractGroupsFromPath(routePath);
+  const paths2 = splitPath(path41);
+  return replaceGroupMarks(paths2, groups);
 };
-var extractGroupsFromPath = (path40) => {
+var extractGroupsFromPath = (path41) => {
   const groups = [];
-  path40 = path40.replace(/\{[^}]+\}/g, (match2, index) => {
+  path41 = path41.replace(/\{[^}]+\}/g, (match2, index) => {
     const mark = `@${index}`;
     groups.push([mark, match2]);
     return mark;
   });
-  return { groups, path: path40 };
+  return { groups, path: path41 };
 };
-var replaceGroupMarks = (paths, groups) => {
+var replaceGroupMarks = (paths2, groups) => {
   for (let i = groups.length - 1; i >= 0; i--) {
     const [mark] = groups[i];
-    for (let j = paths.length - 1; j >= 0; j--) {
-      if (paths[j].includes(mark)) {
-        paths[j] = paths[j].replace(mark, groups[i][1]);
+    for (let j = paths2.length - 1; j >= 0; j--) {
+      if (paths2[j].includes(mark)) {
+        paths2[j] = paths2[j].replace(mark, groups[i][1]);
         break;
       }
     }
   }
-  return paths;
+  return paths2;
 };
 var patternCache = {};
 var getPattern = (label, next) => {
@@ -24800,8 +24800,8 @@ var getPath = (request) => {
       const queryIndex = url2.indexOf("?", i);
       const hashIndex = url2.indexOf("#", i);
       const end = queryIndex === -1 ? hashIndex === -1 ? void 0 : hashIndex : hashIndex === -1 ? queryIndex : Math.min(queryIndex, hashIndex);
-      const path40 = url2.slice(start, end);
-      return tryDecodeURI(path40.includes("%25") ? path40.replace(/%25/g, "%2525") : path40);
+      const path41 = url2.slice(start, end);
+      return tryDecodeURI(path41.includes("%25") ? path41.replace(/%25/g, "%2525") : path41);
     } else if (charCode === 63 || charCode === 35) {
       break;
     }
@@ -24818,11 +24818,11 @@ var mergePath = (base, sub, ...rest) => {
   }
   return `${base?.[0] === "/" ? "" : "/"}${base}${sub === "/" ? "" : `${base?.at(-1) === "/" ? "" : "/"}${sub?.[0] === "/" ? sub.slice(1) : sub}`}`;
 };
-var checkOptionalParameter = (path40) => {
-  if (path40.charCodeAt(path40.length - 1) !== 63 || !path40.includes(":")) {
+var checkOptionalParameter = (path41) => {
+  if (path41.charCodeAt(path41.length - 1) !== 63 || !path41.includes(":")) {
     return null;
   }
-  const segments = path40.split("/");
+  const segments = path41.split("/");
   const results = [];
   let basePath = "";
   segments.forEach((segment) => {
@@ -24963,9 +24963,9 @@ var HonoRequest = class {
    */
   path;
   bodyCache = {};
-  constructor(request, path40 = "/", matchResult = [[]]) {
+  constructor(request, path41 = "/", matchResult = [[]]) {
     this.raw = request;
-    this.path = path40;
+    this.path = path41;
     this.#matchResult = matchResult;
     this.#validatedData = {};
   }
@@ -25717,8 +25717,8 @@ var Hono = class _Hono {
         return this;
       };
     });
-    this.on = (method, path40, ...handlers) => {
-      for (const p of [path40].flat()) {
+    this.on = (method, path41, ...handlers) => {
+      for (const p of [path41].flat()) {
         this.#path = p;
         for (const m of [method].flat()) {
           handlers.map((handler) => {
@@ -25775,8 +25775,8 @@ var Hono = class _Hono {
    * app.route("/api", app2) // GET /api/user
    * ```
    */
-  route(path40, app) {
-    const subApp = this.basePath(path40);
+  route(path41, app) {
+    const subApp = this.basePath(path41);
     app.routes.map((r) => {
       let handler;
       if (app.errorHandler === errorHandler) {
@@ -25802,9 +25802,9 @@ var Hono = class _Hono {
    * const api = new Hono().basePath('/api')
    * ```
    */
-  basePath(path40) {
+  basePath(path41) {
     const subApp = this.#clone();
-    subApp._basePath = mergePath(this._basePath, path40);
+    subApp._basePath = mergePath(this._basePath, path41);
     return subApp;
   }
   /**
@@ -25878,7 +25878,7 @@ var Hono = class _Hono {
    * })
    * ```
    */
-  mount(path40, applicationHandler, options) {
+  mount(path41, applicationHandler, options) {
     let replaceRequest;
     let optionHandler;
     if (options) {
@@ -25905,7 +25905,7 @@ var Hono = class _Hono {
       return [c.env, executionContext];
     };
     replaceRequest ||= (() => {
-      const mergedPath = mergePath(this._basePath, path40);
+      const mergedPath = mergePath(this._basePath, path41);
       const pathPrefixLength = mergedPath === "/" ? 0 : mergedPath.length;
       return (request) => {
         const url2 = new URL(request.url);
@@ -25920,19 +25920,19 @@ var Hono = class _Hono {
       }
       await next();
     };
-    this.#addRoute(METHOD_NAME_ALL, mergePath(path40, "*"), handler);
+    this.#addRoute(METHOD_NAME_ALL, mergePath(path41, "*"), handler);
     return this;
   }
-  #addRoute(method, path40, handler, baseRoutePath) {
+  #addRoute(method, path41, handler, baseRoutePath) {
     method = method.toUpperCase();
-    path40 = mergePath(this._basePath, path40);
+    path41 = mergePath(this._basePath, path41);
     const r = {
       basePath: baseRoutePath !== void 0 ? mergePath(this._basePath, baseRoutePath) : this._basePath,
-      path: path40,
+      path: path41,
       method,
       handler
     };
-    this.router.add(method, path40, [handler, r]);
+    this.router.add(method, path41, [handler, r]);
     this.routes.push(r);
   }
   #handleError(err, c) {
@@ -25945,10 +25945,10 @@ var Hono = class _Hono {
     if (method === "HEAD") {
       return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
     }
-    const path40 = this.getPath(request, { env });
-    const matchResult = this.router.match(method, path40);
+    const path41 = this.getPath(request, { env });
+    const matchResult = this.router.match(method, path41);
     const c = new Context(request, {
-      path: path40,
+      path: path41,
       matchResult,
       env,
       executionCtx,
@@ -26048,7 +26048,7 @@ var Hono = class _Hono {
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/matcher.js
 var emptyParam = [];
-function match(method, path40) {
+function match(method, path41) {
   const matchers = this.buildAllMatchers();
   const match2 = ((method2, path210) => {
     const matcher = matchers[method2] || matchers[METHOD_NAME_ALL];
@@ -26064,7 +26064,7 @@ function match(method, path40) {
     return [matcher[1][index], match3];
   });
   this.match = match2;
-  return match2(method, path40);
+  return match2(method, path41);
 }
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/node.js
@@ -26179,12 +26179,12 @@ var Node = class _Node {
 var Trie = class {
   #context = { varIndex: 0 };
   #root = new Node();
-  insert(path40, index, pathErrorCheckOnly) {
+  insert(path41, index, pathErrorCheckOnly) {
     const paramAssoc = [];
     const groups = [];
     for (let i = 0; ; ) {
       let replaced = false;
-      path40 = path40.replace(/\{[^}]+\}/g, (m) => {
+      path41 = path41.replace(/\{[^}]+\}/g, (m) => {
         const mark = `@\\${i}`;
         groups[i] = [mark, m];
         i++;
@@ -26195,7 +26195,7 @@ var Trie = class {
         break;
       }
     }
-    const tokens = path40.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
+    const tokens = path41.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
     for (let i = groups.length - 1; i >= 0; i--) {
       const [mark] = groups[i];
       for (let j = tokens.length - 1; j >= 0; j--) {
@@ -26234,9 +26234,9 @@ var Trie = class {
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/router.js
 var nullMatcher = [/^$/, [], /* @__PURE__ */ Object.create(null)];
 var wildcardRegExpCache = /* @__PURE__ */ Object.create(null);
-function buildWildcardRegExp(path40) {
-  return wildcardRegExpCache[path40] ??= new RegExp(
-    path40 === "*" ? "" : `^${path40.replace(
+function buildWildcardRegExp(path41) {
+  return wildcardRegExpCache[path41] ??= new RegExp(
+    path41 === "*" ? "" : `^${path41.replace(
       /\/\*$|([.\\+*[^\]$()])/g,
       (_, metaChar) => metaChar ? `\\${metaChar}` : "(?:|/.*)"
     )}$`
@@ -26258,17 +26258,17 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   );
   const staticMap = /* @__PURE__ */ Object.create(null);
   for (let i = 0, j = -1, len = routesWithStaticPathFlag.length; i < len; i++) {
-    const [pathErrorCheckOnly, path40, handlers] = routesWithStaticPathFlag[i];
+    const [pathErrorCheckOnly, path41, handlers] = routesWithStaticPathFlag[i];
     if (pathErrorCheckOnly) {
-      staticMap[path40] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
+      staticMap[path41] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
     } else {
       j++;
     }
     let paramAssoc;
     try {
-      paramAssoc = trie.insert(path40, j, pathErrorCheckOnly);
+      paramAssoc = trie.insert(path41, j, pathErrorCheckOnly);
     } catch (e) {
-      throw e === PATH_ERROR ? new UnsupportedPathError(path40) : e;
+      throw e === PATH_ERROR ? new UnsupportedPathError(path41) : e;
     }
     if (pathErrorCheckOnly) {
       continue;
@@ -26302,12 +26302,12 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   }
   return [regexp, handlerMap, staticMap];
 }
-function findMiddleware(middleware, path40) {
+function findMiddleware(middleware, path41) {
   if (!middleware) {
     return void 0;
   }
   for (const k of Object.keys(middleware).sort((a, b) => b.length - a.length)) {
-    if (buildWildcardRegExp(k).test(path40)) {
+    if (buildWildcardRegExp(k).test(path41)) {
       return [...middleware[k]];
     }
   }
@@ -26321,7 +26321,7 @@ var RegExpRouter = class {
     this.#middleware = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
     this.#routes = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
   }
-  add(method, path40, handler) {
+  add(method, path41, handler) {
     const middleware = this.#middleware;
     const routes = this.#routes;
     if (!middleware || !routes) {
@@ -26336,18 +26336,18 @@ var RegExpRouter = class {
         });
       });
     }
-    if (path40 === "/*") {
-      path40 = "*";
+    if (path41 === "/*") {
+      path41 = "*";
     }
-    const paramCount = (path40.match(/\/:/g) || []).length;
-    if (/\*$/.test(path40)) {
-      const re = buildWildcardRegExp(path40);
+    const paramCount = (path41.match(/\/:/g) || []).length;
+    if (/\*$/.test(path41)) {
+      const re = buildWildcardRegExp(path41);
       if (method === METHOD_NAME_ALL) {
         Object.keys(middleware).forEach((m) => {
-          middleware[m][path40] ||= findMiddleware(middleware[m], path40) || findMiddleware(middleware[METHOD_NAME_ALL], path40) || [];
+          middleware[m][path41] ||= findMiddleware(middleware[m], path41) || findMiddleware(middleware[METHOD_NAME_ALL], path41) || [];
         });
       } else {
-        middleware[method][path40] ||= findMiddleware(middleware[method], path40) || findMiddleware(middleware[METHOD_NAME_ALL], path40) || [];
+        middleware[method][path41] ||= findMiddleware(middleware[method], path41) || findMiddleware(middleware[METHOD_NAME_ALL], path41) || [];
       }
       Object.keys(middleware).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
@@ -26365,9 +26365,9 @@ var RegExpRouter = class {
       });
       return;
     }
-    const paths = checkOptionalParameter(path40) || [path40];
-    for (let i = 0, len = paths.length; i < len; i++) {
-      const path210 = paths[i];
+    const paths2 = checkOptionalParameter(path41) || [path41];
+    for (let i = 0, len = paths2.length; i < len; i++) {
+      const path210 = paths2[i];
       Object.keys(routes).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
           routes[m][path210] ||= [
@@ -26392,13 +26392,13 @@ var RegExpRouter = class {
     const routes = [];
     let hasOwnRoute = method === METHOD_NAME_ALL;
     [this.#middleware, this.#routes].forEach((r) => {
-      const ownRoute = r[method] ? Object.keys(r[method]).map((path40) => [path40, r[method][path40]]) : [];
+      const ownRoute = r[method] ? Object.keys(r[method]).map((path41) => [path41, r[method][path41]]) : [];
       if (ownRoute.length !== 0) {
         hasOwnRoute ||= true;
         routes.push(...ownRoute);
       } else if (method !== METHOD_NAME_ALL) {
         routes.push(
-          ...Object.keys(r[METHOD_NAME_ALL]).map((path40) => [path40, r[METHOD_NAME_ALL][path40]])
+          ...Object.keys(r[METHOD_NAME_ALL]).map((path41) => [path41, r[METHOD_NAME_ALL][path41]])
         );
       }
     });
@@ -26418,13 +26418,13 @@ var SmartRouter = class {
   constructor(init) {
     this.#routers = init.routers;
   }
-  add(method, path40, handler) {
+  add(method, path41, handler) {
     if (!this.#routes) {
       throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
     }
-    this.#routes.push([method, path40, handler]);
+    this.#routes.push([method, path41, handler]);
   }
-  match(method, path40) {
+  match(method, path41) {
     if (!this.#routes) {
       throw new Error("Fatal error");
     }
@@ -26439,7 +26439,7 @@ var SmartRouter = class {
         for (let i2 = 0, len2 = routes.length; i2 < len2; i2++) {
           router.add(...routes[i2]);
         }
-        res = router.match(method, path40);
+        res = router.match(method, path41);
       } catch (e) {
         if (e instanceof UnsupportedPathError) {
           continue;
@@ -26489,10 +26489,10 @@ var Node2 = class _Node2 {
     }
     this.#patterns = [];
   }
-  insert(method, path40, handler) {
+  insert(method, path41, handler) {
     this.#order = ++this.#order;
     let curNode = this;
-    const parts = splitRoutingPath(path40);
+    const parts = splitRoutingPath(path41);
     const possibleKeys = [];
     for (let i = 0, len = parts.length; i < len; i++) {
       const p = parts[i];
@@ -26541,12 +26541,12 @@ var Node2 = class _Node2 {
       }
     }
   }
-  search(method, path40) {
+  search(method, path41) {
     const handlerSets = [];
     this.#params = emptyParams;
     const curNode = this;
     let curNodes = [curNode];
-    const parts = splitPath(path40);
+    const parts = splitPath(path41);
     const curNodesQueue = [];
     const len = parts.length;
     let partOffsets = null;
@@ -26588,13 +26588,13 @@ var Node2 = class _Node2 {
           if (matcher instanceof RegExp) {
             if (partOffsets === null) {
               partOffsets = new Array(len);
-              let offset = path40[0] === "/" ? 1 : 0;
+              let offset = path41[0] === "/" ? 1 : 0;
               for (let p = 0; p < len; p++) {
                 partOffsets[p] = offset;
                 offset += parts[p].length + 1;
               }
             }
-            const restPathString = path40.substring(partOffsets[i]);
+            const restPathString = path41.substring(partOffsets[i]);
             const m = matcher.exec(restPathString);
             if (m) {
               params[name] = m[0];
@@ -26647,18 +26647,18 @@ var TrieRouter = class {
   constructor() {
     this.#node = new Node2();
   }
-  add(method, path40, handler) {
-    const results = checkOptionalParameter(path40);
+  add(method, path41, handler) {
+    const results = checkOptionalParameter(path41);
     if (results) {
       for (let i = 0, len = results.length; i < len; i++) {
         this.#node.insert(method, results[i], handler);
       }
       return;
     }
-    this.#node.insert(method, path40, handler);
+    this.#node.insert(method, path41, handler);
   }
-  match(method, path40) {
-    return this.#node.search(method, path40);
+  match(method, path41) {
+    return this.#node.search(method, path41);
   }
 };
 
@@ -26771,8 +26771,8 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/daemon/create-daemon.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
-import fs32 from "node:fs";
-import path38 from "node:path";
+import fs33 from "node:fs";
+import path39 from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes as randomBytes5 } from "node:crypto";
 
@@ -28465,12 +28465,12 @@ function senseProjectGuardrails(projectRoot2) {
   }
   const guardrails = [];
   for (const sensor of GUARDRAIL_RULES) {
-    const paths = [
+    const paths2 = [
       ...sensor.dirs.filter(isDir),
       ...candidates.filter((rel) => matchesGuardrailFile(sensor, rel))
     ];
-    if (paths.length > 0) {
-      guardrails.push({ category: sensor.category, paths, rationale: sensor.rationale });
+    if (paths2.length > 0) {
+      guardrails.push({ category: sensor.category, paths: paths2, rationale: sensor.rationale });
     }
   }
   return guardrails;
@@ -34372,7 +34372,7 @@ function formatStyleWarnings(type, content) {
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`);
+  const lines = shown.map(({ path: path41, v: v2 }) => `- ${path41}: ${v2.message}`);
   return styleBlock(result2.score, lines, rest);
 }
 function formatProseStyleWarnings(label, text, mode = "strict") {
@@ -34386,7 +34386,7 @@ function formatProseStyleWarnings(label, text, mode = "strict") {
   const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  return styleBlock(result2.score, shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`), rest);
+  return styleBlock(result2.score, shown.map(({ path: path41, v: v2 }) => `- ${path41}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -34652,13 +34652,13 @@ var field = (values, key2) => list(values).map((v2) => record2(v2)[key2]);
 function artifactProposal(type, title, value) {
   const c = record2(value);
   let text = [];
-  let paths = [];
+  let paths2 = [];
   let concepts = [];
   let body = [];
   switch (type) {
     case "research":
       text = [title, c.summary, ...field(c.findings, "title"), ...field(c.findings, "recommendation")];
-      paths = list(c.findings).flatMap((f) => field(record2(f).evidence, "filePath"));
+      paths2 = list(c.findings).flatMap((f) => field(record2(f).evidence, "filePath"));
       break;
     case "decision":
       text = [c.context, ...field(c.options, "title"), ...field(c.options, "description")];
@@ -34668,17 +34668,17 @@ function artifactProposal(type, title, value) {
       text = [title, c.objective, ...field(c.requirements, "statement"), ...field(c.requirements, "rationale"), ...field(c.tasks, "description")];
       break;
     case "plan":
-      paths = list(c.steps).flatMap((s) => list(record2(s).files).map((f) => typeof f === "string" ? f : record2(f).filePath));
-      text = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths];
+      paths2 = list(c.steps).flatMap((s) => list(record2(s).files).map((f) => typeof f === "string" ? f : record2(f).filePath));
+      text = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths2];
       break;
     case "code_change":
       text = [c.filePath, c.reasoning];
-      paths = [c.filePath];
+      paths2 = [c.filePath];
       concepts = [record2(c.concept).name];
       break;
     case "changeset":
       text = [title, c.summary, ...list(c.risks)];
-      paths = field(c.files, "path");
+      paths2 = field(c.files, "path");
       break;
     case "debrief":
       text = [title, c.summary, ...field(c.sections, "title"), ...field(c.decisionsMade, "what")];
@@ -34699,7 +34699,7 @@ function artifactProposal(type, title, value) {
   const bodyText = strings(body);
   return {
     text: [...head, ...bodyText],
-    paths: strings(paths),
+    paths: strings(paths2),
     concepts: strings(concepts),
     // A debrief reports what already happened; it is not a fresh proposal.
     // Recalled rejections still surface as advice, but cannot prevent the
@@ -34802,9 +34802,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path40) {
+function receivedSize(input, path41) {
   let cur = input;
-  for (const seg of path40) {
+  for (const seg of path41) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -34827,8 +34827,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path40) {
-  return path40.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path41) {
+  return path41.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw2 = err.issues;
@@ -34854,9 +34854,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path40 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path41 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path40}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path41}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -40932,7 +40932,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path40 = sanitizePath(file2.path, projectRoot2);
+  const path41 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc3(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -40949,7 +40949,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc3(path40)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc3(path41)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -41109,9 +41109,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path40 = sanitizePath(e.filePath, projectRoot2);
+    const path41 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path40 ? `<p class="anchor"><code>${esc3(path40 + range)}</code></p>` : "";
+    let anchor = path41 ? `<p class="anchor"><code>${esc3(path41 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -41268,9 +41268,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path40 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path41 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc3(path40)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc3(path41)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -48820,17 +48820,166 @@ function safeHeartbeatTick(tick2, log2, state, escalate) {
 }
 
 // src/daemon/auto-open.ts
+import fs31 from "node:fs";
+import os6 from "node:os";
+import path36 from "node:path";
 function shouldAutoOpenBrowser(env) {
   const noOpen = (env.DEEPPAIRING_NO_OPEN ?? "").trim().toLowerCase();
   if (noOpen === "1" || noOpen === "true" || noOpen === "yes") return false;
   const openFlag = env.DEEPPAIRING_OPEN_BROWSER;
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
+var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
+var DEFAULT_AUTO_OPEN_MODE = "always";
+var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
+var MAX_LAUNCH_ATTEMPTS = 3;
+function resolveAutoOpenMode(raw2) {
+  const v2 = (raw2 ?? "").trim().toLowerCase();
+  if (v2 === "") return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: false };
+  if (v2 === "first" || v2 === "always" || v2 === "never") return { mode: v2, invalid: false };
+  return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: true };
+}
+function planFirstMode(s, args) {
+  const { projectRoot: projectRoot2, nowMs, windowMs } = args;
+  const p = s.project;
+  if (p && (p.status === "opened" || p.status === "suppressed")) {
+    return { result: { open: false, reason: "not-first-start" } };
+  }
+  const attempts = p?.attempts ?? 0;
+  if (attempts >= MAX_LAUNCH_ATTEMPTS) return { result: { open: false, reason: "retries-exhausted" } };
+  const base = {
+    projectRoot: projectRoot2,
+    firstStartedAt: p?.firstStartedAt ?? new Date(nowMs).toISOString(),
+    status: "launching",
+    attempts,
+    ...p?.lastAttemptAt ? { lastAttemptAt: p.lastAttemptAt } : {},
+    ...p?.lastError ? { lastError: p.lastError } : {}
+  };
+  const last = s.lastOpenAt;
+  if (last !== null && last <= nowMs && nowMs - last < windowMs) {
+    if (p && attempts > 0) return { result: { open: false, reason: "coalesced" } };
+    return { project: { ...base, status: "suppressed" }, result: { open: false, reason: "coalesced" } };
+  }
+  return {
+    project: { ...base, status: "launching", attempts: attempts + 1, lastAttemptAt: new Date(nowMs).toISOString() },
+    lastOpenAt: nowMs,
+    result: { open: true, reason: attempts > 0 ? "retry" : "first-start" }
+  };
+}
+function decideAutoOpen(input) {
+  const { env, projectHash, projectRoot: projectRoot2, store, now } = input;
+  const windowMs = input.windowMs ?? AUTO_OPEN_COALESCE_MS;
+  const { mode, invalid: invalidMode } = resolveAutoOpenMode(env[AUTO_OPEN_ENV]);
+  if (!shouldAutoOpenBrowser(env)) return { open: false, mode, invalidMode, reason: "env-opt-out" };
+  if (mode === "never") return { open: false, mode, invalidMode, reason: "never" };
+  if (mode === "always") return { open: true, mode, invalidMode, reason: "always" };
+  try {
+    const nowMs = now();
+    const planned = store.update(projectHash, (s) => planFirstMode(s, { projectRoot: projectRoot2, nowMs, windowMs }));
+    return planned.open ? { open: true, mode, invalidMode, reason: planned.reason, claimedAt: nowMs } : { open: false, mode, invalidMode, reason: planned.reason };
+  } catch (err) {
+    return { open: false, mode, invalidMode, reason: "state-error", detail: String(err) };
+  }
+}
+function recordAutoOpenResult(input) {
+  const { store, projectHash, decision, ok, error: error51 } = input;
+  if (decision.reason === "always") return;
+  try {
+    store.update(projectHash, (s) => {
+      if (!s.project) return { result: void 0 };
+      const project = ok ? { ...s.project, status: "opened" } : { ...s.project, status: "failed", ...error51 ? { lastError: error51.slice(0, 300) } : {} };
+      const freeClaim = !ok && decision.claimedAt !== void 0 && s.lastOpenAt === decision.claimedAt;
+      return { project, ...freeClaim ? { lastOpenAt: null } : {}, result: void 0 };
+    });
+  } catch {
+  }
+}
+function describeNoOpen(decision, url2) {
+  const why = {
+    "env-opt-out": "DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0 is set",
+    never: `${AUTO_OPEN_ENV}=never`,
+    "not-first-start": `this project's first open is already handled; set ${AUTO_OPEN_ENV}=always to open on every start`,
+    coalesced: `another companion was auto-opened in the last ${Math.round(AUTO_OPEN_COALESCE_MS / 6e4)} minutes; open this one from its URL`,
+    "retries-exhausted": `${MAX_LAUNCH_ATTEMPTS} earlier launch attempts failed`,
+    "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`
+  };
+  const invalid = decision.invalidMode ? ` (${AUTO_OPEN_ENV} has an unrecognised value; using ${DEFAULT_AUTO_OPEN_MODE})` : "";
+  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}`;
+}
+function realHomeAutoOpenDir() {
+  return path36.join(os6.homedir(), ".deeppairing", "auto-open");
+}
+var testDirOverride = null;
+function autoOpenStateDir() {
+  if (testDirOverride) return testDirOverride;
+  if (process.env.VITEST || process.env.NODE_ENV === "test") {
+    throw new Error(
+      `The auto-open state refused to open the real ~/.deeppairing/auto-open under test (${realHomeAutoOpenDir()}). Call setAutoOpenStateDirForTests(<tmpDir>).`
+    );
+  }
+  return realHomeAutoOpenDir();
+}
+var STATE_LOCK_TIMEOUT_MS = 3e3;
+var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "suppressed", "failed"]);
+function readProject(file2) {
+  let raw2;
+  try {
+    raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
+  }
+  const r = raw2;
+  if (!r || typeof r !== "object" || !STATUSES.has(r.status)) {
+    return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
+  }
+  return {
+    ...r,
+    firstStartedAt: typeof r.firstStartedAt === "string" ? r.firstStartedAt : (/* @__PURE__ */ new Date(0)).toISOString(),
+    status: r.status,
+    attempts: typeof r.attempts === "number" && Number.isFinite(r.attempts) ? r.attempts : MAX_LAUNCH_ATTEMPTS
+  };
+}
+function readLastOpen(file2) {
+  try {
+    const raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
+    const t = typeof raw2?.openedAt === "string" ? Date.parse(raw2.openedAt) : NaN;
+    return Number.isFinite(t) ? t : null;
+  } catch {
+    return null;
+  }
+}
+function paths(root, projectHash) {
+  if (!/^[A-Za-z0-9_-]+$/.test(projectHash)) throw new Error(`invalid project hash: ${projectHash}`);
+  return {
+    project: path36.join(root, "projects", `${projectHash}.json`),
+    lastOpen: path36.join(root, "last-open.json"),
+    lock: path36.join(root, "state.lock")
+  };
+}
+function createFileAutoOpenStateStore(dir) {
+  return {
+    update(projectHash, fn) {
+      const root = dir ?? autoOpenStateDir();
+      const p = paths(root, projectHash);
+      fs31.mkdirSync(path36.dirname(p.project), { recursive: true });
+      return withFileLock(p.lock, () => {
+        const write = fn({ project: readProject(p.project), lastOpenAt: readLastOpen(p.lastOpen) });
+        if (write.lastOpenAt !== void 0) {
+          if (write.lastOpenAt === null) fs31.rmSync(p.lastOpen, { force: true });
+          else writeJsonAtomic(p.lastOpen, { openedAt: new Date(write.lastOpenAt).toISOString() });
+        }
+        if (write.project) writeJsonAtomic(p.project, write.project);
+        return write.result;
+      }, { label: "Auto-open state lock", timeoutMs: STATE_LOCK_TIMEOUT_MS });
+    }
+  };
+}
 
 // src/daemon/lifecycle.ts
-import path36 from "node:path";
+import path37 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-var __thisDir2 = path36.dirname(fileURLToPath3(import.meta.url));
+var __thisDir2 = path37.dirname(fileURLToPath3(import.meta.url));
 var MAX_PEER_COUNT = 1e6;
 function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
@@ -48861,8 +49010,8 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
 }
 
 // src/daemon/page-watch.ts
-import fs31 from "node:fs";
-import path37 from "node:path";
+import fs32 from "node:fs";
+import path38 from "node:path";
 import crypto8 from "node:crypto";
 
 // src/page-watch-timing.ts
@@ -48875,7 +49024,7 @@ var PAGE_WATCH_MISSING_RECHECK_MS = 50;
 var MISSING = "missing";
 function statSig(p) {
   try {
-    const st = fs31.statSync(p);
+    const st = fs32.statSync(p);
     return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
   } catch {
     return MISSING;
@@ -48912,7 +49061,7 @@ var PageWatcher = class {
     this.deps = deps;
     let real = deps.projectRoot;
     try {
-      real = fs31.realpathSync(deps.projectRoot);
+      real = fs32.realpathSync(deps.projectRoot);
     } catch {
     }
     this.rootReal = real;
@@ -49099,8 +49248,8 @@ var PageWatcher = class {
   }
   start(sessionId, a) {
     const sourcePath = sourceOf(a);
-    if (!sourcePath || path37.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
-    const absPath = path37.resolve(this.rootReal, sourcePath);
+    if (!sourcePath || path38.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
+    const absPath = path38.resolve(this.rootReal, sourcePath);
     const entry = {
       sessionId,
       artifactId: a.id,
@@ -49119,10 +49268,10 @@ var PageWatcher = class {
       grace: null
     };
     this.entries.set(this.key(sessionId, a.id), entry);
-    const dir = path37.dirname(absPath);
-    const base = path37.basename(absPath);
+    const dir = path38.dirname(absPath);
+    const base = path38.basename(absPath);
     try {
-      const watchFn = this.deps.watch ?? ((d, l) => fs31.watch(d, l));
+      const watchFn = this.deps.watch ?? ((d, l) => fs32.watch(d, l));
       const w = watchFn(dir, (_event, filename) => {
         const name = filename == null ? null : String(filename);
         if (name === null || name === base) this.onChange(entry);
@@ -49293,7 +49442,7 @@ var PageWatcher = class {
       this.deps.beforeGraceRead?.(entry.absPath);
     } else {
       try {
-        fs31.lstatSync(entry.absPath);
+        fs32.lstatSync(entry.absPath);
       } catch {
         return;
       }
@@ -49480,13 +49629,25 @@ function reviewEndedOnConnect(closeout, projectRoot2, sessionId) {
 }
 
 // src/daemon/create-daemon.ts
-async function defaultOpenBrowser(url2) {
+var OPEN_SETTLE_MS = 1e4;
+function defaultOpenBrowser(url2) {
   const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
   const args = process.platform === "win32" ? ["/c", "start", "", url2] : [url2];
-  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-  child.on("error", () => {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    const timer = setTimeout(() => resolve(), OPEN_SETTLE_MS);
+    timer.unref();
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("exit", (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`${cmd} exited with ${code ?? signal}`));
+    });
+    child.unref();
   });
-  child.unref();
 }
 var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "artifact_created",
@@ -49515,7 +49676,9 @@ function createDaemon(deps) {
     env = process.env,
     version: version2 = SERVER_VERSION,
     openBrowser = defaultOpenBrowser,
-    watch = (dir, listener) => fs32.watch(dir, listener),
+    autoOpenState = createFileAutoOpenStateStore(),
+    autoOpenClock = Date.now,
+    watch = (dir, listener) => fs33.watch(dir, listener),
     heartbeatIntervalMs = 3e4,
     hooksPollIntervalMs = 750,
     stanceExceptionClock,
@@ -49525,8 +49688,8 @@ function createDaemon(deps) {
   } = deps;
   const daemonProjectHash = projectHashOf(projectRoot2);
   let boundPort = 0;
-  const dpDir2 = path38.join(projectRoot2, ".deeppairing");
-  const daemonInfoFile = path38.join(dpDir2, "daemon.json");
+  const dpDir2 = path39.join(projectRoot2, ".deeppairing");
+  const daemonInfoFile = path39.join(dpDir2, "daemon.json");
   const instanceId = randomBytes5(12).toString("hex");
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
@@ -49957,11 +50120,11 @@ function createDaemon(deps) {
     return c.json({ status: "stopping", pid: process.pid });
   });
   app.get("/api/skill-status", (c) => {
-    const claudeMdPath = path38.join(projectRoot2, "CLAUDE.md");
+    const claudeMdPath = path39.join(projectRoot2, "CLAUDE.md");
     let claudeMdHasMarker = false;
     try {
-      if (fs32.existsSync(claudeMdPath)) {
-        claudeMdHasMarker = fs32.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+      if (fs33.existsSync(claudeMdPath)) {
+        claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
       }
     } catch {
     }
@@ -49997,17 +50160,17 @@ function createDaemon(deps) {
       return c.json({ error: "Demo requests must come from the companion UI." }, 403);
     }
     const MAX_DEMO_SESSIONS = 5;
-    const sessionRoot = path38.resolve(dpDir2, "sessions");
-    const diskIds = fs32.existsSync(sessionRoot) ? fs32.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
+    const sessionRoot = path39.resolve(dpDir2, "sessions");
+    const diskIds = fs33.existsSync(sessionRoot) ? fs33.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
     const demoIds = [.../* @__PURE__ */ new Set([...diskIds, ...Array.from(sessions.keys()).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id))])].sort();
     while (demoIds.length >= MAX_DEMO_SESSIONS) {
       const oldest = demoIds.shift();
       demoRuns.get(oldest)?.();
       demoRuns.delete(oldest);
       sessions.get(oldest)?.dispose();
-      const demoDir = path38.resolve(sessionRoot, oldest);
-      if (path38.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
-      fs32.rmSync(demoDir, { recursive: true, force: true });
+      const demoDir = path39.resolve(sessionRoot, oldest);
+      if (path39.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
+      fs33.rmSync(demoDir, { recursive: true, force: true });
       sessions.delete(oldest);
       sessionMeta.delete(oldest);
       activeSessions.delete(oldest);
@@ -50033,10 +50196,10 @@ function createDaemon(deps) {
     { epoch: revisionEpoch, counts: sessionRevisions },
     (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot2) ? standaloneCloseout.state(sessionId) : void 0
   ));
-  const __thisDir3 = path38.dirname(fileURLToPath4(import.meta.url));
-  const monorepoWebDist = path38.join(__thisDir3, "../../dist/web");
-  const webDistCandidates = [monorepoWebDist, path38.join(__thisDir3, "web")];
-  const webDistPath = webDistCandidates.find((p) => fs32.existsSync(p)) ?? monorepoWebDist;
+  const __thisDir3 = path39.dirname(fileURLToPath4(import.meta.url));
+  const monorepoWebDist = path39.join(__thisDir3, "../../dist/web");
+  const webDistCandidates = [monorepoWebDist, path39.join(__thisDir3, "web")];
+  const webDistPath = webDistCandidates.find((p) => fs33.existsSync(p)) ?? monorepoWebDist;
   mountStaticUi(app, {
     webDistPath,
     authToken: daemonAuthToken2,
@@ -50057,8 +50220,8 @@ function createDaemon(deps) {
       }
     }
     try {
-      const info = JSON.parse(fs32.readFileSync(daemonInfoFile, "utf-8"));
-      if (info?.pid === process.pid && info?.instanceId === instanceId) fs32.unlinkSync(daemonInfoFile);
+      const info = JSON.parse(fs33.readFileSync(daemonInfoFile, "utf-8"));
+      if (info?.pid === process.pid && info?.instanceId === instanceId) fs33.unlinkSync(daemonInfoFile);
     } catch {
     }
     try {
@@ -50082,7 +50245,7 @@ function createDaemon(deps) {
   function writeDaemonInfo(port) {
     const discovery = { pid: process.pid, instanceId, port, startedAt: startedAt2, projectRoot: projectRoot2, version: version2 };
     try {
-      fs32.mkdirSync(dpDir2, { recursive: true });
+      fs33.mkdirSync(dpDir2, { recursive: true });
       if (resolveTokenPlacement() === "in-repo") {
         writeFile0600(daemonInfoFile, { ...discovery, authToken: daemonAuthToken2 });
         return;
@@ -50358,11 +50521,11 @@ function createDaemon(deps) {
         gateFiresSeen.delete(oldest);
       }
     };
-    const hooksStatePath = path38.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const hooksStatePath = path39.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const broadcastNewFires = () => {
       try {
-        if (!fs32.existsSync(hooksStatePath)) return;
-        const raw2 = JSON.parse(fs32.readFileSync(hooksStatePath, "utf-8"));
+        if (!fs33.existsSync(hooksStatePath)) return;
+        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string" && !gateFiresSeen.has(f.id)) {
@@ -50412,8 +50575,8 @@ function createDaemon(deps) {
       }
     };
     try {
-      if (fs32.existsSync(hooksStatePath)) {
-        const raw2 = JSON.parse(fs32.readFileSync(hooksStatePath, "utf-8"));
+      if (fs33.existsSync(hooksStatePath)) {
+        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string") noteGateSeen(f.id);
@@ -50424,10 +50587,10 @@ function createDaemon(deps) {
     } catch {
     }
     try {
-      const hooksDir = path38.dirname(hooksStatePath);
-      fs32.mkdirSync(hooksDir, { recursive: true });
+      const hooksDir = path39.dirname(hooksStatePath);
+      fs33.mkdirSync(hooksDir, { recursive: true });
       const watcher = watch(hooksDir, (_event, filename) => {
-        if (filename === "hooks-state.json" || filename === path38.basename(hooksStatePath)) {
+        if (filename === "hooks-state.json" || filename === path39.basename(hooksStatePath)) {
           broadcastNewFires();
         }
       });
@@ -50439,13 +50602,13 @@ function createDaemon(deps) {
     if (hooksPollIntervalMs > 0 && !hooksPollTimer) {
       let lastStat = "";
       try {
-        const st = fs32.statSync(hooksStatePath);
+        const st = fs33.statSync(hooksStatePath);
         lastStat = `${st.mtimeMs}:${st.size}`;
       } catch {
       }
       hooksPollTimer = setInterval(() => {
         try {
-          const st = fs32.statSync(hooksStatePath);
+          const st = fs33.statSync(hooksStatePath);
           const sig = `${st.mtimeMs}:${st.size}`;
           if (sig === lastStat) return;
           lastStat = sig;
@@ -50485,11 +50648,25 @@ function createDaemon(deps) {
     }
   }
   function maybeAutoOpenBrowser(port) {
-    if (shouldAutoOpenBrowser(env)) {
-      openBrowser(`http://localhost:${port}`).catch((err) => {
-        log2(`Failed to auto-open browser: ${err}`);
-      });
+    const url2 = `http://localhost:${port}`;
+    const decision = decideAutoOpen({
+      env,
+      projectHash: daemonProjectHash,
+      projectRoot: projectRoot2,
+      store: autoOpenState,
+      now: autoOpenClock
+    });
+    if (decision.open) {
+      return openBrowser(url2).then(
+        () => recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, ok: true }),
+        (err) => {
+          log2(`Failed to auto-open browser: ${err}. Companion UI: ${url2}`);
+          recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, ok: false, error: String(err) });
+        }
+      );
     }
+    log2(describeNoOpen(decision, url2));
+    return Promise.resolve();
   }
   let pingTimer = null;
   let evictTimer = null;
@@ -50497,11 +50674,11 @@ function createDaemon(deps) {
     const pingDecision = decidePing(env);
     if (pingDecision.shouldSend) {
       pingTimer = setTimeout(() => {
-        const claudeMdPath = path38.join(projectRoot2, "CLAUDE.md");
+        const claudeMdPath = path39.join(projectRoot2, "CLAUDE.md");
         let claudeMdHasMarker = false;
         try {
-          if (fs32.existsSync(claudeMdPath)) {
-            claudeMdHasMarker = fs32.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+          if (fs33.existsSync(claudeMdPath)) {
+            claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
           }
         } catch {
         }
@@ -50602,21 +50779,21 @@ function createDaemon(deps) {
 // src/daemon/index.ts
 var MAX_PORT_ATTEMPTS = 10;
 var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(process.cwd()).projectRoot;
-var dpDir = path39.join(projectRoot, ".deeppairing");
-var logFile = path39.join(dpDir, "daemon.log");
+var dpDir = path40.join(projectRoot, ".deeppairing");
+var logFile = path40.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
 var daemonAuthToken = crypto9.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
   try {
-    const stat = fs33.statSync(logFile);
+    const stat = fs34.statSync(logFile);
     if (stat.size < LOG_MAX_BYTES) return;
     for (let i = LOG_KEEP_FILES - 1; i >= 1; i--) {
       const src = i === 1 ? logFile : `${logFile}.${i - 1}`;
       const dst = `${logFile}.${i}`;
       try {
-        if (fs33.existsSync(src)) fs33.renameSync(src, dst);
+        if (fs34.existsSync(src)) fs34.renameSync(src, dst);
       } catch {
       }
     }
@@ -50627,9 +50804,9 @@ function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [daemon] ${msg}
 `;
   try {
-    fs33.mkdirSync(path39.dirname(logFile), { recursive: true });
+    fs34.mkdirSync(path40.dirname(logFile), { recursive: true });
     maybeRotateLog();
-    fs33.appendFileSync(logFile, line);
+    fs34.appendFileSync(logFile, line);
   } catch {
   }
 }
@@ -50774,7 +50951,7 @@ Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
   daemon.startHeartbeat(port);
   daemon.startHooksWatcher();
   log(`Daemon running on http://localhost:${port}`);
-  daemon.maybeAutoOpenBrowser(port);
+  void daemon.maybeAutoOpenBrowser(port);
   daemon.scheduleInstallHealthPing();
   process.on("exit", () => daemon.cleanup());
 }
