@@ -146,9 +146,10 @@ async function main() {
   // (renamed, agent or generated title) so concurrent sessions in one folder
   // are told apart. Read locally from the session transcript and refreshed on
   // rename; the label itself is never logged.
+  let labelWatch: { stop(): void } | undefined;
   if (!label && derived.mode === "split" && claudeSessionIdEnv) {
     let lastFailure = "";
-    watchTranscriptLabel({
+    labelWatch = watchTranscriptLabel({
       sessionId: claudeSessionIdEnv,
       cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
       configDir: claudeConfigDir(),
@@ -192,7 +193,9 @@ async function main() {
   // stdin closing unregisters, so a session's allowances end with it.
   installWrapperShutdown({
     proc: process,
-    unregister: () => client.unregister(),
+    // #857 — the label watcher ends with the connection: no refresh (and no
+    // recovery) after the wrapper starts shutting down.
+    unregister: () => { labelWatch?.stop(); return client.unregister(); },
     flush: () => client.forceFlush(),
     log,
   });

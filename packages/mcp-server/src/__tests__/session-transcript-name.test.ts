@@ -124,6 +124,16 @@ describe("TranscriptNameReader", () => {
     expect(labelOf(new TranscriptNameReader(transcript))).toBe("Late title");
   });
 
+  it("reads the whole first window of a file just over the tail size", () => {
+    const filler = message("y".repeat(4000));
+    // ~1.1 MiB: larger than the tail window, smaller than head + tail.
+    fs.writeFileSync(transcript, customTitle("Head only") + filler.repeat(280));
+    const size = fs.statSync(transcript).size;
+    expect(size).toBeGreaterThan(1024 * 1024);
+    expect(size).toBeLessThan(1.25 * 1024 * 1024);
+    expect(labelOf(new TranscriptNameReader(transcript))).toBe("Head only");
+  });
+
   it("starts over when the transcript is truncated in place", () => {
     fs.writeFileSync(transcript, customTitle("Old") + message("x"));
     const reader = new TranscriptNameReader(transcript);
@@ -216,6 +226,24 @@ describe("watchTranscriptLabel", () => {
       watch.poll(); await watch.idle();
       watch.poll(); await watch.idle();
       expect(pub.calls).toEqual(["Worker", "Worker", "Worker"]);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it("republishes a revert to the acknowledged name after a failed publish", async () => {
+    fs.writeFileSync(transcript, customTitle("A"));
+    const pub = fakePublisher();
+    const watch = start(pub);
+    try {
+      await watch.idle();
+      fs.appendFileSync(transcript, customTitle("B"));
+      pub.failTimes(1);
+      watch.poll(); await watch.idle();
+      fs.appendFileSync(transcript, customTitle("A"));
+      watch.poll(); await watch.idle();
+      watch.poll(); await watch.idle();
+      expect(pub.calls).toEqual(["A", "B", "A"]);
     } finally {
       watch.stop();
     }

@@ -656,10 +656,10 @@ export function createDaemonRoutes(
     }
     // #857 — the latest registration owns the explicit label; a derived label
     // (same Claude session, same transcript) carries over unless the
-    // registration brings its own.
+    // registration brings its own (`null` replays a clear).
     const explicitLabel = normalizeSessionLabel(meta.label);
-    const derivedLabel = typeof meta.derivedLabel === "string"
-      ? normalizeSessionLabel(meta.derivedLabel)
+    const derivedLabel = meta.derivedLabel === null ? undefined
+      : typeof meta.derivedLabel === "string" ? normalizeSessionLabel(meta.derivedLabel)
       : sessionMeta.get(sessionId)?.derivedLabel;
     const label = explicitLabel ?? derivedLabel;
     sessionMeta.set(sessionId, {

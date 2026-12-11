@@ -46174,6 +46174,8 @@ var DaemonClient = class {
   registrationToken;
   /** #857 — the derived label replayed as `derivedLabel` on (re-)registration. */
   derivedLabel;
+  /** Once a derived label was ever set, a clear is replayed as `null`. */
+  derivedLabelSet = false;
   // CC6 — when constructed with the wrapper's projectRoot we can stamp
   // every outbound request with X-Project-Hash. Today this is belt-and-
   // suspenders: the AA4 middleware enforces the header on a single global
@@ -46401,7 +46403,7 @@ var DaemonClient = class {
     const headers = { "Content-Type": "application/json" };
     if (this.projectHash) headers["X-Project-Hash"] = this.projectHash;
     if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
-    const body = JSON.stringify({ ...meta3 ?? {}, ...this.derivedLabel ? { derivedLabel: this.derivedLabel } : {} });
+    const body = JSON.stringify({ ...meta3 ?? {}, ...this.derivedLabelSet ? { derivedLabel: this.derivedLabel ?? null } : {} });
     let res = await fetch(`${this.baseUrl}/register`, {
       method: "POST",
       headers,
@@ -46444,7 +46446,12 @@ var DaemonClient = class {
    */
   async setSessionLabel(label) {
     this.derivedLabel = label;
-    await this.post("/label", { label: label ?? null });
+    this.derivedLabelSet = true;
+    await this.request("/label", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: label ?? null })
+    }, true);
   }
   async unregister() {
     await this.post("/unregister");
@@ -47150,16 +47157,23 @@ function locateTranscript(opts) {
   const direct = path23.join(projects, claudeProjectSlug(opts.cwd), fileName);
   if (isRegularFile(direct)) return direct;
   if (opts.scan === false) return void 0;
-  let entries;
+  let dir;
   try {
-    entries = fs20.readdirSync(projects, { withFileTypes: true }).slice(0, MAX_SCANNED_PROJECT_DIRS);
+    dir = fs20.opendirSync(projects);
+    for (let seen = 0; seen < MAX_SCANNED_PROJECT_DIRS; seen++) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      if (!entry.isDirectory()) continue;
+      const candidate = path23.join(projects, entry.name, fileName);
+      if (isRegularFile(candidate)) return candidate;
+    }
   } catch {
     return void 0;
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const candidate = path23.join(projects, entry.name, fileName);
-    if (isRegularFile(candidate)) return candidate;
+  } finally {
+    try {
+      dir?.closeSync();
+    } catch {
+    }
   }
   return void 0;
 }
@@ -47196,6 +47210,8 @@ var TranscriptNameReader = class {
         if (this.offset === 0 && size > HEAD_BYTES + TAIL_BYTES) {
           this.scan(fd, 0, HEAD_BYTES, false);
           this.offset = this.scan(fd, size - TAIL_BYTES, size, true);
+        } else if (this.offset === 0) {
+          this.offset = this.scan(fd, 0, size, false);
         } else {
           const start = Math.max(this.offset, size - TAIL_BYTES);
           this.offset = this.scan(fd, start, size, start > this.offset);
@@ -47253,6 +47269,7 @@ var TranscriptNameReader = class {
     return start + lastNewline + 1;
   }
 };
+var UNCONFIRMED = /* @__PURE__ */ Symbol("unconfirmed");
 function watchTranscriptLabel(opts) {
   const intervalMs = opts.intervalMs ?? 1e4;
   const now = opts.now ?? Date.now;
@@ -47301,6 +47318,7 @@ function watchTranscriptLabel(opts) {
     inFlight = opts.publish(sending).then(() => {
       acknowledged = sending;
     }, () => {
+      acknowledged = UNCONFIRMED;
     }).finally(() => {
       inFlight = void 0;
     });
@@ -47379,9 +47397,10 @@ async function main() {
     splitMode: derived.mode === "split"
   });
   log(`Session registered: ${sessionId} (${projectName})`);
+  let labelWatch;
   if (!label && derived.mode === "split" && claudeSessionIdEnv) {
     let lastFailure = "";
-    watchTranscriptLabel({
+    labelWatch = watchTranscriptLabel({
       sessionId: claudeSessionIdEnv,
       cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
       configDir: claudeConfigDir(),
@@ -47418,7 +47437,12 @@ async function main() {
   const mcp = createMcpServer(client, noop, port, { projectRoot });
   installWrapperShutdown({
     proc: process,
-    unregister: () => client.unregister(),
+    // #857 — the label watcher ends with the connection: no refresh (and no
+    // recovery) after the wrapper starts shutting down.
+    unregister: () => {
+      labelWatch?.stop();
+      return client.unregister();
+    },
     flush: () => client.forceFlush(),
     log
   });

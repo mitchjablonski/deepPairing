@@ -32,7 +32,7 @@ const HEAD_BYTES = 256 * 1024;
 const TAIL_BYTES = 1024 * 1024;
 /** A metadata line is tiny; longer lines are message content and are skipped. */
 const MAX_META_LINE = 16 * 1024;
-/** The fallback scan of other project dirs looks at no more than this many. */
+/** The fallback scan of other project dirs reads no more than this many entries. */
 const MAX_SCANNED_PROJECT_DIRS = 2000;
 /** Longest gap between fallback scans while the transcript cannot be found. */
 const MAX_SCAN_BACKOFF_MS = 5 * 60_000;
@@ -75,16 +75,21 @@ export function locateTranscript(opts: { configDir: string; cwd: string; session
   const direct = path.join(projects, claudeProjectSlug(opts.cwd), fileName);
   if (isRegularFile(direct)) return direct;
   if (opts.scan === false) return undefined;
-  let entries: fs.Dirent[];
+  // Bounded iteration: never list more than MAX_SCANNED_PROJECT_DIRS entries.
+  let dir: fs.Dir | undefined;
   try {
-    entries = fs.readdirSync(projects, { withFileTypes: true }).slice(0, MAX_SCANNED_PROJECT_DIRS);
+    dir = fs.opendirSync(projects);
+    for (let seen = 0; seen < MAX_SCANNED_PROJECT_DIRS; seen++) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      if (!entry.isDirectory()) continue;
+      const candidate = path.join(projects, entry.name, fileName);
+      if (isRegularFile(candidate)) return candidate;
+    }
   } catch {
     return undefined;
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const candidate = path.join(projects, entry.name, fileName);
-    if (isRegularFile(candidate)) return candidate;
+  } finally {
+    try { dir?.closeSync(); } catch { /* already closed */ }
   }
   return undefined;
 }
@@ -129,6 +134,9 @@ export class TranscriptNameReader {
         if (this.offset === 0 && size > HEAD_BYTES + TAIL_BYTES) {
           this.scan(fd, 0, HEAD_BYTES, false);
           this.offset = this.scan(fd, size - TAIL_BYTES, size, true);
+        } else if (this.offset === 0) {
+          // First read of a file within head+tail: read all of it.
+          this.offset = this.scan(fd, 0, size, false);
         } else {
           const start = Math.max(this.offset, size - TAIL_BYTES);
           this.offset = this.scan(fd, start, size, start > this.offset);
@@ -191,6 +199,8 @@ export class TranscriptNameReader {
   }
 }
 
+const UNCONFIRMED = Symbol("unconfirmed");
+
 export interface TranscriptLabelWatch {
   /** Run one check now (also used by tests instead of waiting on the timer). */
   poll(): void;
@@ -221,7 +231,10 @@ export function watchTranscriptLabel(opts: {
   const now = opts.now ?? Date.now;
   let reader: TranscriptNameReader | undefined;
   let desired: string | undefined;
-  let acknowledged: string | undefined;
+  // UNCONFIRMED after a failed publish: the daemon (or a re-registration
+  // replaying the client's desired label) may hold the attempted value, so the
+  // next poll republishes whatever is desired, even a revert to the last ACK.
+  let acknowledged: string | undefined | typeof UNCONFIRMED;
   let inFlight: Promise<void> | undefined;
   let stopped = false;
   let scanBackoffMs = intervalMs;
@@ -265,7 +278,7 @@ export function watchTranscriptLabel(opts: {
     if (inFlight || desired === acknowledged) return;
     const sending = desired;
     inFlight = opts.publish(sending)
-      .then(() => { acknowledged = sending; }, () => { /* retried on the next poll */ })
+      .then(() => { acknowledged = sending; }, () => { acknowledged = UNCONFIRMED; })
       .finally(() => { inFlight = undefined; });
   };
   poll();

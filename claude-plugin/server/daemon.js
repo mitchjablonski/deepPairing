@@ -46756,7 +46756,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       sessions.set(sessionId, store);
     }
     const explicitLabel = normalizeSessionLabel(meta3.label);
-    const derivedLabel = typeof meta3.derivedLabel === "string" ? normalizeSessionLabel(meta3.derivedLabel) : sessionMeta.get(sessionId)?.derivedLabel;
+    const derivedLabel = meta3.derivedLabel === null ? void 0 : typeof meta3.derivedLabel === "string" ? normalizeSessionLabel(meta3.derivedLabel) : sessionMeta.get(sessionId)?.derivedLabel;
     const label = explicitLabel ?? derivedLabel;
     sessionMeta.set(sessionId, {
       title: meta3.title ?? sessionId,

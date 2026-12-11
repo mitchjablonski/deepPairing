@@ -72,6 +72,8 @@ export class DaemonClient implements IStore {
   private registrationToken: string | undefined;
   /** #857 — the derived label replayed as `derivedLabel` on (re-)registration. */
   private derivedLabel: string | undefined;
+  /** Once a derived label was ever set, a clear is replayed as `null`. */
+  private derivedLabelSet = false;
 
   // CC6 — when constructed with the wrapper's projectRoot we can stamp
   // every outbound request with X-Project-Hash. Today this is belt-and-
@@ -402,7 +404,7 @@ export class DaemonClient implements IStore {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.projectHash) headers["X-Project-Hash"] = this.projectHash;
     if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
-    const body = JSON.stringify({ ...(meta ?? {}), ...(this.derivedLabel ? { derivedLabel: this.derivedLabel } : {}) });
+    const body = JSON.stringify({ ...(meta ?? {}), ...(this.derivedLabelSet ? { derivedLabel: this.derivedLabel ?? null } : {}) });
     let res = await fetch(`${this.baseUrl}/register`, {
       method: "POST",
       headers,
@@ -477,7 +479,16 @@ export class DaemonClient implements IStore {
     // Desired state first: if this call triggers (or a later call needs) a
     // re-registration, it carries the newest derived label, never an older one.
     this.derivedLabel = label;
-    await this.post("/label", { label: label ?? null });
+    this.derivedLabelSet = true;
+    // isRetry=true: a label refresh never starts daemon or registration
+    // recovery (a stopped or disposed wrapper must not re-register against a
+    // lost daemon). The watcher retries it; the agent's own next call recovers
+    // and replays this desired label.
+    await this.request("/label", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: label ?? null }),
+    }, true);
   }
 
   async unregister(): Promise<void> {

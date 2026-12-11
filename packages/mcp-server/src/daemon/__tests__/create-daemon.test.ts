@@ -25,6 +25,7 @@ import crypto from "node:crypto";
 import type { DecisionOption } from "@deeppairing/shared";
 import { createDaemon, type CreateDaemonDeps, type Daemon } from "../create-daemon.js";
 import { DaemonClient } from "../client.js";
+import { watchTranscriptLabel } from "../../session-transcript-name.js";
 import { FileStore } from "../../store/file-store.js";
 import { ownLockIdentity } from "../../store/file-lock.js";
 import type { IStore } from "../../store/store-interface.js";
@@ -723,10 +724,13 @@ it("#857 updates a registered session's label after registration and replays it 
     await client.setSessionLabel("Renamed");
     expect(await catalogLabel()).toBe("Renamed");
 
-    // Daemon forgets the session (restart): the next call re-registers with the latest label.
+    // Daemon forgets the session (restart). A label refresh never starts
+    // recovery itself; the agent's next call re-registers with the latest label.
     daemon.sessions.get(sessionId)?.dispose();
     daemon.sessions.delete(sessionId);
     daemon.sessionMeta.delete(sessionId);
+    await expect(client.setSessionLabel("Renamed")).rejects.toMatchObject({ code: "session_not_registered" });
+    expect(daemon.sessions.has(sessionId)).toBe(false);
     await client.getArtifacts();
     expect(await catalogLabel()).toBe("Renamed");
 
@@ -744,6 +748,69 @@ it("#857 updates a registered session's label after registration and replays it 
   });
   expect(response.status).toBe(404);
   expect(daemon.sessionMeta.has("s_never_registered")).toBe(false);
+});
+
+it("#857 a revert after a lost label receipt reaches the daemon, and a failed clear replays on re-registration", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_revert_857";
+  const claudeSessionId = "0b7e2a5c-1111-4222-8333-944445555777";
+  const configDir = path.join(tmpDir, "claude-config");
+  const transcriptDir = path.join(configDir, "projects", "-work");
+  fs.mkdirSync(transcriptDir, { recursive: true });
+  const transcript = path.join(transcriptDir, `${claudeSessionId}.jsonl`);
+  const title = (t: string) => JSON.stringify({ type: "custom-title", customTitle: t, sessionId: claudeSessionId }) + "\n";
+  const shown = () => daemon.sessionMeta.get(sessionId)?.label;
+  // Fake transport to the in-process daemon. `mode` drops a /label request
+  // outright, or applies it and loses the response.
+  let mode: "ok" | "drop" | "lose-receipt" = "ok";
+  vi.stubGlobal("fetch", (async (url, init) => {
+    const req = new Request(url, init);
+    if (req.url.endsWith("/label") && mode !== "ok") {
+      if (mode === "lose-receipt") await daemon.app.request(req);
+      throw new TypeError("socket closed");
+    }
+    return daemon.app.request(req);
+  }) as typeof fetch);
+  const client = new DaemonClient(25002, sessionId, tmpDir, "test-token");
+  const watch = watchTranscriptLabel({
+    sessionId: claudeSessionId, cwd: "/work", configDir, intervalMs: 60_000,
+    publish: (label) => client.setSessionLabel(label),
+  });
+  try {
+    await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    fs.writeFileSync(transcript, title("A"));
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("A");
+
+    // B is applied but its receipt is lost; the transcript then returns to A.
+    mode = "lose-receipt";
+    fs.appendFileSync(transcript, title("B"));
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("B");
+    mode = "ok";
+    fs.appendFileSync(transcript, title("A"));
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("A");
+
+    // Registration recovery after a restart shows A, not the attempted B.
+    daemon.sessions.get(sessionId)?.dispose();
+    daemon.sessions.delete(sessionId);
+    daemon.sessionMeta.delete(sessionId);
+    await client.getArtifacts();
+    expect(shown()).toBe("A");
+
+    // The transcript disappears and the clear is dropped; a re-registration
+    // against the retained metadata replays the clear.
+    mode = "drop";
+    fs.rmSync(transcript);
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("A");
+    await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    expect(shown()).toBeUndefined();
+  } finally {
+    watch.stop();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("#857 an explicit label always beats a derived one across interleaved registrations", async () => {
