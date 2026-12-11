@@ -2,18 +2,23 @@
 // from this daemon's in-memory stores for its own project, and an answered
 // item leaves on the next read.
 import { describe, it, expect, afterEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { serve, type ServerType } from "@hono/node-server";
 import { createDaemon, type Daemon } from "../create-daemon.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
-import { projectHashOf } from "../../project-root.js";
+import { projectHashOf, BASE_PORT, PORT_SPAN } from "../../project-root.js";
 import { clearContextBankCache } from "../../store/context-bank.js";
 import { upsertProject } from "../../store/project-registry.js";
 
 const made: Array<{ daemon: Daemon; fx: GlobalStoreFixture }> = [];
 
-function makeDaemon() {
+function makeDaemon(sub?: string) {
   const fx = withGlobalStore("dp-inbox-route-");
+  const projectRoot = sub ? path.join(fx.dir, sub) : fx.dir;
+  fs.mkdirSync(projectRoot, { recursive: true });
   const daemon = createDaemon({
-    projectRoot: fx.dir,
+    projectRoot,
     authToken: "test-token",
     log: () => {},
     exitProcess: () => {},
@@ -21,7 +26,7 @@ function makeDaemon() {
     env: {},
   });
   made.push({ daemon, fx });
-  return { daemon, root: fx.dir };
+  return { daemon, root: projectRoot };
 }
 
 afterEach(() => {
@@ -84,5 +89,42 @@ describe("GET /api/inbox", () => {
     const sessions = body.projects.flatMap((p) => p.sessions);
     expect(sessions.length).toBeGreaterThan(0);
     for (const s of sessions) expect(s).not.toHaveProperty("pending");
+  });
+
+  it("two daemons on case-distinct POSIX roots stay two projects", async () => {
+    const self = makeDaemon("proj");
+    const peer = makeDaemon("Proj");
+    const selfStore = self.daemon.createSession("s_low");
+    selfStore.createArtifact({ id: "plan_low", type: "plan", title: "lower", content: {} });
+    selfStore.forceFlush();
+    const peerStore = peer.daemon.createSession("s_up");
+    peerStore.createArtifact({ id: "plan_up", type: "plan", title: "upper", content: {} });
+    peerStore.forceFlush();
+    upsertProject(self.root);
+    upsertProject(peer.root);
+    expect(projectHashOf(self.root)).not.toBe(projectHashOf(peer.root));
+
+    // The peer answers the sweep inside this worker's window (the last slot
+    // but one keeps clear of the #849 test's port).
+    const peerPort = BASE_PORT + PORT_SPAN - 2;
+    let server!: ServerType;
+    await new Promise<void>((resolve) => {
+      server = serve({ fetch: peer.daemon.app.fetch, port: peerPort }, () => resolve());
+    });
+    try {
+      const res = await self.daemon.app.request("/api/inbox?fresh=1", {
+        headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(self.root) },
+      });
+      const body = await res.json() as { items: Array<Record<string, unknown>> };
+      const low = body.items.find((i) => i.artifactId === "plan_low")!;
+      const up = body.items.find((i) => i.artifactId === "plan_up")!;
+      expect(low).toMatchObject({ isSelf: true, projectRoot: self.root, projectHash: projectHashOf(self.root) });
+      expect(up).toMatchObject({
+        isSelf: false, live: true, verified: true, port: peerPort,
+        projectRoot: peer.root, projectHash: projectHashOf(peer.root),
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

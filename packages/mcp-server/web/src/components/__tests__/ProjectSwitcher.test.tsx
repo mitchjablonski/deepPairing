@@ -48,6 +48,7 @@ const item = (over: Record<string, unknown>) => ({
   port: 29002,
   version: "0.1.84",
   isSelf: false,
+  verified: true,
   createdAt: new Date(Date.now() - 42 * 60_000).toISOString(),
   ...over,
 });
@@ -100,7 +101,7 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
       [
         item({ artifactId: "dec_idem", type: "decision", stakes: "high", title: "Where should idempotency keys live?", presentedBy: "api-agent" }),
         item({ artifactId: "plan_ttl", projectRoot: "/src/auth", projectName: "auth-service", isSelf: true, port: 29001, sessionId: "s_auth", createdAt: new Date(Date.now() - 18 * 60_000).toISOString() }),
-        item({ artifactId: "spec_push", type: "spec", tier: "review", version: "0.1.80", title: "Push permission" }),
+        item({ artifactId: "spec_push", type: "spec", tier: "review", version: "0.1.80", verified: false, title: "Push permission" }),
         item({ artifactId: "dec_docs", type: "decision", live: false, port: undefined, projectRoot: "/src/docs", projectName: "docs-site" }),
       ],
       { waitingOnAgent: 2 },
@@ -129,7 +130,11 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(rows[1]!.getAttribute("target")).toBeNull();
 
     const review = within(panel).getByRole("region", { name: "Review when you can" });
-    expect(within(review).getByText(/older daemon \(v0\.1\.80\)/)).toBeInTheDocument();
+    // A live peer whose daemon can't confirm the link: listed, not linked.
+    const unverified = within(review).getByTestId("inbox-row");
+    expect(unverified.tagName).toBe("DIV");
+    expect(unverified.getAttribute("data-dest")).toBe("unverified");
+    expect(within(unverified).getByText(/its daemon can't confirm a direct link/)).toBeInTheDocument();
 
     const offline = within(panel).getByRole("region", { name: "Offline projects" });
     const off = within(offline).getByTestId("inbox-row");

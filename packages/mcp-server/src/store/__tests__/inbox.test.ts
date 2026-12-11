@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Artifact } from "@deeppairing/shared";
 import { buildContextBank, clearContextBankCache, withoutInboxDetail } from "../context-bank.js";
 import { upsertProject, setProjectRegistryPathForTests } from "../project-registry.js";
-import { buildInbox, INBOX_MAX_ITEMS, type InboxPeer, type InboxSelf } from "../inbox.js";
+import { buildInbox, projectIdentity, INBOX_MAX_ITEMS, type InboxPeer, type InboxSelf } from "../inbox.js";
 import { pendingItemOf, pendingItemsOf, INBOX_TITLE_MAX } from "../pending-items.js";
 import { PENDING_DRAFT_TYPES } from "../../mcp/tools/types.js";
 // The web attention model, pinned: the inbox's tier must equal its Decide tier.
@@ -62,11 +62,14 @@ function writeSession(root: string, sessionId: string, artifacts: ArtIn[], comme
 }
 
 const bank = () => buildContextBank({ now: NOW });
-const peerOf = (root: string, port: number, version = "0.1.84"): InboxPeer => ({
-  projectRoot: root, projectHash: "abcd1234", port, version,
+// What the /api/projects sweep reports for a peer: its hash is derived from
+// the root it reported (create-daemon.ts sweepProjects).
+const peerOf = (root: string, port: number, guard = true): InboxPeer => ({
+  projectRoot: root, projectHash: projectIdentity(root), port, version: "0.1.86",
+  ...(guard ? { deepLinkProjectGuard: true } : {}),
 });
 const selfOf = (root: string, sessions: InboxSelf["sessions"] = []): InboxSelf => ({
-  projectRoot: root, projectHash: "5e1f5e1f", port: WINDOW.base, version: "0.1.84", sessions,
+  projectRoot: root, projectHash: projectIdentity(root), port: WINDOW.base, version: "0.1.86", sessions,
 });
 
 describe("pending items — the isDraftAwaitingReview rule, itemized", () => {
@@ -155,13 +158,57 @@ describe("buildInbox — the join", () => {
     // Live first; blocking before review; oldest first.
     expect(inbox.items.map((i) => i.artifactId)).toEqual(["dec_idem", "plan_ttl", "res_audit", "dec_docs"]);
     const byId = Object.fromEntries(inbox.items.map((i) => [i.artifactId, i]));
-    expect(byId.dec_idem).toMatchObject({ live: true, port: WINDOW.base + 5, isSelf: false, projectName: "billing-api", stakes: "high" });
-    expect(byId.plan_ttl).toMatchObject({ live: true, isSelf: true, port: WINDOW.base });
-    expect(byId.dec_docs).toMatchObject({ live: false, isSelf: false });
+    expect(byId.dec_idem).toMatchObject({ live: true, verified: true, port: WINDOW.base + 5, isSelf: false, projectName: "billing-api", stakes: "high" });
+    expect(byId.plan_ttl).toMatchObject({ live: true, verified: true, isSelf: true, port: WINDOW.base });
+    expect(byId.dec_docs).toMatchObject({ live: false, verified: false, isSelf: false });
     expect(byId.dec_docs).not.toHaveProperty("port");
     // A one-liner that is just some artifact's title never labels a row.
     expect(byId.res_audit).not.toHaveProperty("sessionLabel");
     expect(inbox.totals).toMatchObject({ items: 4, actionable: 3, projectsChecked: 3, liveProjects: 2, offlineProjects: 1 });
+  });
+
+  it("a live peer that doesn't guard deep links is listed but unverified", () => {
+    const self = project("self");
+    const old = project("old");
+    writeSession(old, "s", [{ id: "p", type: "plan" }]);
+    const inbox = buildInbox({ bank: bank(), peers: [peerOf(old, WINDOW.base + 3, false)], self: selfOf(self), portWindow: WINDOW, now: NOW });
+    expect(inbox.items[0]).toMatchObject({ artifactId: "p", live: true, verified: false, port: WINDOW.base + 3 });
+  });
+
+  it("case-distinct POSIX roots are two projects: no merge, no false self, own daemon each", () => {
+    const lower = project("billing");
+    const upper = project("Billing");
+    // On a case-insensitive filesystem the two dirs are one; nothing to test.
+    if (fs.realpathSync(lower) === fs.realpathSync(upper) || fs.statSync(lower).ino === fs.statSync(upper).ino) return;
+    writeSession(lower, "s_low", [{ id: "p_low", type: "plan" }]);
+    writeSession(upper, "s_up", [{ id: "p_up", type: "plan" }]);
+    const inbox = buildInbox({
+      bank: bank(),
+      peers: [peerOf(upper, WINDOW.base + 7)],
+      self: selfOf(lower),
+      portWindow: WINDOW,
+      now: NOW,
+    });
+    const byId = Object.fromEntries(inbox.items.map((i) => [i.artifactId, i]));
+    expect(byId.p_low).toMatchObject({ isSelf: true, port: WINDOW.base, projectRoot: lower });
+    expect(byId.p_up).toMatchObject({ isSelf: false, port: WINDOW.base + 7, projectRoot: upper, verified: true });
+    expect(byId.p_up!.projectHash).not.toBe(byId.p_low!.projectHash);
+    expect(inbox.totals.projectsChecked).toBe(2);
+    // A sweep that only found the lower-case daemon must not attach it to Billing.
+    const onlyLower = buildInbox({
+      bank: bank(), peers: [peerOf(lower, WINDOW.base + 9)], self: selfOf(path.join(tmp, "elsewhere")), portWindow: WINDOW, now: NOW,
+    });
+    const up = onlyLower.items.find((i) => i.artifactId === "p_up")!;
+    expect(up).toMatchObject({ live: false, verified: false });
+  });
+
+  it("a sweep entry whose reported hash doesn't match its root is not trusted", () => {
+    const self = project("self");
+    const peer = project("peer");
+    writeSession(peer, "s", [{ id: "p", type: "plan" }]);
+    const forged = { ...peerOf(peer, WINDOW.base + 4), projectHash: "00000000" };
+    const inbox = buildInbox({ bank: bank(), peers: [forged], self: selfOf(self), portWindow: WINDOW, now: NOW });
+    expect(inbox.items[0]).toMatchObject({ live: false, verified: false });
   });
 
   it("never trusts the sweep beyond its window or the registry", () => {

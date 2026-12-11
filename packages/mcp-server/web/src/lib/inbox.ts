@@ -32,6 +32,9 @@ export interface InboxItem {
   port?: number;
   version?: string;
   isSelf: boolean;
+  /** The server matched this row's live daemon by canonical identity, and
+   *  that daemon guards deep links by project (see inboxDestination). */
+  verified: boolean;
   demo?: boolean;
 }
 
@@ -84,6 +87,7 @@ function normalizeItem(raw: unknown): InboxItem | null {
     projectHash: typeof r.projectHash === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(r.projectHash) ? r.projectHash : "",
     live,
     isSelf: r.isSelf === true,
+    verified: r.verified === true,
   };
   if (live) item.port = r.port as number;
   const createdAt = str(r.createdAt, 64);
@@ -184,54 +188,47 @@ export function actionableProjectCount(inbox: Inbox | null, settledHere: Readonl
   if (!inbox) return 0;
   const roots = new Set<string>();
   for (const i of inbox.items) {
-    if (i.live && !i.demo && !(i.isSelf && settledHere.has(i.artifactId))) roots.add(i.projectRoot.toLowerCase());
+    // The server's canonical (path.resolve'd) root, compared exactly — never
+    // case-folded: case-distinct Linux roots are distinct projects.
+    if (i.live && !i.demo && !(i.isSelf && settledHere.has(i.artifactId))) roots.add(i.projectRoot);
   }
   return roots.size;
 }
 
-/** The first version with the focus view (#838) and `?artifact=` (#841). */
-export const FOCUS_VIEW_MIN_VERSION = "0.1.84";
-
-/** Plain MAJOR.MINOR.PATCH compare; prerelease/build suffixes are ignored. */
-export function versionAtLeast(version: string | undefined, min: string): boolean {
-  if (!version) return false;
-  const parse = (v: string) => v.split(/[-+]/)[0]!.split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const a = parse(version);
-  const b = parse(min);
-  for (let i = 0; i < 3; i++) {
-    const d = (a[i] ?? 0) - (b[i] ?? 0);
-    if (d !== 0) return d > 0;
-  }
-  return true;
-}
-
 export type InboxDestination =
   | { kind: "here"; href: string }
-  | { kind: "peer"; href: string; focus: boolean }
+  | { kind: "peer"; href: string }
+  | { kind: "unverified" }
   | { kind: "offline" };
 
+const VALID_HASH = /^[0-9a-f]{8}$/;
+
 /**
- * Where a row goes. Built ONLY from validated parts:
+ * Where a row goes. A link is built ONLY from validated parts, and only to a
+ * VERIFIED destination:
  *   - here:  a same-origin relative link (the caller prefers selecting it in
  *            place when the live store already has the artifact);
- *   - peer:  `http://localhost:<int port>/?session=…&artifact=…&view=focus`
- *            plus `project=<hash>` so the destination can refuse a port that
- *            has since been taken by a different project. An older daemon
- *            (no focus view) gets the full companion at the session;
+ *   - peer:  `http://localhost:<int port>/?session=…&artifact=…&view=focus
+ *            &project=<hash>` — only when the server verified the live daemon
+ *            (canonical identity match + it refuses a deep link for another
+ *            project) AND the hash is well formed. The destination re-checks
+ *            `project=` before it binds anything (main.tsx);
+ *   - unverified: live, but that daemon can't confirm the link (older daemon,
+ *            identity not proven, malformed hash) — listed, not linked;
  *   - offline: nothing — only a project's own daemon can take the answer.
+ * The inbox never writes to a peer: acting happens on the destination's own
+ * review path.
  */
 export function inboxDestination(item: InboxItem): InboxDestination {
   const session = `session=${encodeURIComponent(item.sessionId)}`;
   const artifact = `artifact=${encodeURIComponent(item.artifactId)}`;
   if (item.isSelf) return { kind: "here", href: `?${session}&${artifact}` };
   if (!item.live || !isValidPort(item.port)) return { kind: "offline" };
-  const project = item.projectHash ? `&project=${encodeURIComponent(item.projectHash)}` : "";
-  const origin = `http://localhost:${item.port}/`;
-  if (versionAtLeast(item.version, FOCUS_VIEW_MIN_VERSION)) {
-    return { kind: "peer", focus: true, href: `${origin}?${session}&${artifact}&view=focus${project}` };
-  }
-  // Pre-#841 daemons ignore ?artifact=; land on the session instead.
-  return { kind: "peer", focus: false, href: `${origin}?${session}${project}` };
+  if (!item.verified || !VALID_HASH.test(item.projectHash)) return { kind: "unverified" };
+  return {
+    kind: "peer",
+    href: `http://localhost:${item.port}/?${session}&${artifact}&view=focus&project=${item.projectHash}`,
+  };
 }
 
 /** Variant B's verb labels, borrowed into A (the design review's pick). */
@@ -297,7 +294,8 @@ export function checkProjectParam(search: string, ownHash: string | undefined | 
   const wanted = params.get("project");
   if (wanted === null) return null;
   params.delete("project");
-  if (ownHash && wanted !== ownHash) {
+  // Fail closed: a page that can't name its own project can't confirm it.
+  if (!ownHash || wanted !== ownHash) {
     params.delete("session");
     params.delete("artifact");
     params.delete("view");

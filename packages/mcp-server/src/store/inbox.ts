@@ -3,6 +3,7 @@ import type { Artifact } from "@deeppairing/shared";
 import { isDemoSessionId } from "@deeppairing/shared";
 import type { ContextBank } from "./context-bank.js";
 import { pendingItemsOf, type BankPendingItem } from "./pending-items.js";
+import { projectHashOf } from "../project-root.js";
 
 /**
  * #848 — THE CROSS-PROJECT INBOX, server side: one list of everything waiting
@@ -31,6 +32,8 @@ export interface InboxPeer {
   projectHash: string;
   port: number;
   version?: string;
+  /** The peer's companion refuses a deep link for another project (#848). */
+  deepLinkProjectGuard?: boolean;
 }
 
 export interface InboxLiveSession {
@@ -66,6 +69,13 @@ export interface InboxItem extends BankPendingItem {
   version?: string;
   /** This daemon's own project. */
   isSelf: boolean;
+  /**
+   * A row may act directly: this project, or a live peer whose daemon (a) was
+   * matched to the registry entry by canonical project identity and (b) says
+   * its companion refuses a deep link for any other project. Anything else is
+   * listed, but not linked.
+   */
+  verified: boolean;
   /** A demo / sample session (labelled, never hidden, never counted). */
   demo?: true;
 }
@@ -93,11 +103,15 @@ export interface InboxPayload {
 
 export const INBOX_MAX_ITEMS = 60;
 
-/** Windows/posix-tolerant root compare (same rule as web/src/lib/bank.ts samePath). */
-export function sameRoot(a: string | undefined | null, b: string | undefined | null): boolean {
-  if (!a || !b) return false;
-  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  return norm(a) === norm(b);
+/**
+ * Canonical project identity: the daemon's own rule. The registry keys a root
+ * by `path.resolve` (project-registry.ts upsertProject) and a daemon's identity
+ * is `projectHashOf(projectRoot)` (project-root.ts) — exact, case-sensitive,
+ * platform separators. Never a hand-rolled compare: two Linux projects that
+ * differ only in case are two projects.
+ */
+export function projectIdentity(root: string): string {
+  return projectHashOf(path.resolve(root));
 }
 
 function validPort(port: unknown, window: { base: number; span: number }): port is number {
@@ -134,19 +148,26 @@ export function buildInbox(input: {
   let offlineProjects = 0;
   let sawSelf = false;
 
+  const selfId = self.projectHash || projectIdentity(self.projectRoot);
   const liveSelf = new Map<string, InboxLiveSession>();
   for (const s of self.sessions) liveSelf.set(s.sessionId, s);
 
   for (const project of bank.projects) {
     if (project.stale) continue;
-    const isSelf = sameRoot(project.projectRoot, self.projectRoot);
+    const id = projectIdentity(project.projectRoot);
+    const isSelf = id === selfId;
     if (isSelf) sawSelf = true;
     // A peer counts as live only when the sweep found a daemon for a root the
     // LOCAL registry already knows, on a port inside our own window.
     const peer = isSelf
-      ? { projectRoot: self.projectRoot, projectHash: self.projectHash, port: self.port, version: self.version }
-      : input.peers.find((p) => sameRoot(p.projectRoot, project.projectRoot) && validPort(p.port, portWindow));
+      ? { projectRoot: self.projectRoot, projectHash: selfId, port: self.port, version: self.version, deepLinkProjectGuard: true }
+      : input.peers.find((p) =>
+          typeof p.projectRoot === "string" &&
+          projectIdentity(p.projectRoot) === id &&
+          p.projectHash === id &&
+          validPort(p.port, portWindow));
     const live = !!peer;
+    const verified = isSelf || (live && peer?.deepLinkProjectGuard === true);
     projectsChecked++;
     if (live) liveProjects++;
     else offlineProjects++;
@@ -167,6 +188,7 @@ export function buildInbox(input: {
           ...(live && peer ? { port: peer.port } : {}),
           ...(peer?.version ? { version: peer.version } : {}),
           isSelf,
+          verified,
           ...(demo ? { demo: true as const } : {}),
         });
       }
@@ -225,6 +247,7 @@ export function buildInbox(input: {
           port: self.port,
           version: self.version,
           isSelf: true,
+          verified: true,
           ...(demo ? { demo: true as const } : {}),
         });
       }

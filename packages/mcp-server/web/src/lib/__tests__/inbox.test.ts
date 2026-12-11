@@ -7,7 +7,6 @@ import {
   inboxAge,
   inboxDestination,
   normalizeInbox,
-  versionAtLeast,
   type Inbox,
   type InboxItem,
 } from "../inbox";
@@ -25,6 +24,7 @@ const base = (over: Partial<InboxItem> = {}): InboxItem => ({
   port: 29005,
   version: "0.1.84",
   isSelf: false,
+  verified: true,
   createdAt: "2026-12-10T11:00:00.000Z",
   ...over,
 });
@@ -64,22 +64,21 @@ describe("normalizeInbox — the payload is untrusted", () => {
 });
 
 describe("inboxDestination — links built only from validated parts", () => {
-  it("a current peer opens its focus view, with the project check", () => {
+  it("a verified peer opens its focus view, with the project check", () => {
     const d = inboxDestination(base({ sessionId: "s/1&x", artifactId: "a?b" }));
     expect(d).toEqual({
       kind: "peer",
-      focus: true,
       href: "http://localhost:29005/?session=s%2F1%26x&artifact=a%3Fb&view=focus&project=abcd1234",
     });
   });
 
-  it("an older daemon gets the full companion at the session", () => {
-    expect(inboxDestination(base({ version: "0.1.80" }))).toEqual({
-      kind: "peer",
-      focus: false,
-      href: "http://localhost:29005/?session=s1&project=abcd1234",
-    });
-    expect(inboxDestination(base({ version: undefined }))).toMatchObject({ focus: false });
+  it("an unverified, hashless or malformed-hash peer gets no link", () => {
+    expect(inboxDestination(base({ verified: false }))).toEqual({ kind: "unverified" });
+    expect(inboxDestination(base({ projectHash: "" }))).toEqual({ kind: "unverified" });
+    expect(inboxDestination(base({ projectHash: "ABCD-123" }))).toEqual({ kind: "unverified" });
+    // The wire field defaults to unverified.
+    const { verified: _v, ...legacy } = base();
+    expect(normalizeInbox({ items: [legacy], totals: {} })!.items[0]!.verified).toBe(false);
   });
 
   it("this project opens in place; an offline one goes nowhere", () => {
@@ -144,20 +143,19 @@ describe("the destination's project check", () => {
     });
   });
 
+  it("fails closed when the page can't name its own project", () => {
+    expect(checkProjectParam("?session=s1&artifact=a1&view=focus&project=abcd1234", null)).toEqual({
+      mismatch: true,
+      search: "",
+    });
+  });
+
   it("does nothing without the param", () => {
     expect(checkProjectParam("?session=s1", "abcd1234")).toBeNull();
   });
 });
 
 describe("small helpers", () => {
-  it("versionAtLeast", () => {
-    expect(versionAtLeast("0.1.84", "0.1.84")).toBe(true);
-    expect(versionAtLeast("0.1.100", "0.1.84")).toBe(true);
-    expect(versionAtLeast("0.1.83", "0.1.84")).toBe(false);
-    expect(versionAtLeast("0.2.0-rc.1", "0.1.84")).toBe(true);
-    expect(versionAtLeast(undefined, "0.1.84")).toBe(false);
-  });
-
   it("inboxAge", () => {
     const now = Date.parse("2026-12-10T12:00:00.000Z");
     expect(inboxAge("2026-12-10T11:59:40.000Z", now)).toBe("now");

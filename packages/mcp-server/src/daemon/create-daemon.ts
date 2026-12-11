@@ -789,7 +789,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // wrapper's ensureDaemon can tell "this daemon is running OLD code" and
     // restart it instead of silently adopting the stale process. This is the
     // authoritative source (daemon.json mirrors it for a no-HTTP probe).
-    return c.json({ pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount() });
+    // #848 — deepLinkProjectGuard: this daemon's companion strips a deep link
+    // whose `project=` is not its hash (web/src/main.tsx), so an inbox in
+    // another project may link here directly.
+    return c.json({ pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
   });
 
   // MP1 (multi-project spike) — discover every live deepPairing daemon so the
@@ -930,6 +933,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
           // skip views it does not have (focus view, ?artifact=). Optional.
           ...(typeof identity.version === "string" ? { version: identity.version } : {}),
+          ...(identity.deepLinkProjectGuard ? { deepLinkProjectGuard: true } : {}),
           lastActivity: bank.lastActivity,
           openDecisionCount: bank.openDecisionCount,
         };

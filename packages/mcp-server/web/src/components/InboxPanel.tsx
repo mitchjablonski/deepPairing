@@ -66,16 +66,16 @@ function Row({
   onNavigate: () => void;
 }) {
   const dest = inboxDestination(item);
-  const clickable = dest.kind !== "offline";
+  const clickable = dest.kind === "here" || dest.kind === "peer";
   const age = inboxAge(item.createdAt, now);
   const hint =
     dest.kind === "here"
       ? "Opens here"
       : dest.kind === "peer"
-        ? dest.focus
-          ? `Opens in ${item.projectName}'s companion (new tab)`
-          : `Opens ${item.projectName}'s companion (new tab); its daemon (v${item.version ?? "?"}) has no focus view`
-        : `Offline: start Claude Code in ${item.projectName} to act`;
+        ? `Opens in ${item.projectName}'s companion (new tab)`
+        : dest.kind === "unverified"
+          ? `Open ${item.projectName}'s companion to act; its daemon can't confirm a direct link`
+          : `Offline: start Claude Code in ${item.projectName} to act`;
 
   const inner = (
     <>
@@ -120,11 +120,6 @@ function Row({
             <span className="px-1 rounded text-[9px] font-semibold bg-surface-hover text-text-muted">demo</span>
           )}
         </span>
-        {dest.kind === "peer" && !dest.focus && (
-          <span className="block text-2xs text-text-muted italic mt-0.5">
-            older daemon{item.version ? ` (v${item.version})` : ""} · opens the full companion
-          </span>
-        )}
         {!clickable && <span className="block text-2xs text-text-muted italic mt-0.5">{hint}</span>}
       </span>
       <span className="flex flex-col items-end shrink-0 gap-0.5">
@@ -139,14 +134,14 @@ function Row({
   );
 
   const base = "w-full flex items-start gap-2 text-left px-3 py-1.5";
-  if (dest.kind === "offline") {
+  if (dest.kind === "offline" || dest.kind === "unverified") {
     return (
       <div
         className={`${base} cursor-default opacity-80`}
         aria-disabled="true"
         data-testid="inbox-row"
         data-artifact-id={item.artifactId}
-        data-dest="offline"
+        data-dest={dest.kind}
       >
         {inner}
       </div>

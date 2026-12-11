@@ -48558,10 +48558,8 @@ function shouldAutoOpenBrowser(env) {
 // src/store/inbox.ts
 import path36 from "node:path";
 var INBOX_MAX_ITEMS = 60;
-function sameRoot(a, b) {
-  if (!a || !b) return false;
-  const norm2 = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  return norm2(a) === norm2(b);
+function projectIdentity(root) {
+  return projectHashOf(path36.resolve(root));
 }
 function validPort(port, window) {
   return Number.isInteger(port) && port >= window.base && port < window.base + window.span;
@@ -48580,14 +48578,17 @@ function buildInbox(input) {
   let liveProjects = 0;
   let offlineProjects = 0;
   let sawSelf = false;
+  const selfId = self2.projectHash || projectIdentity(self2.projectRoot);
   const liveSelf = /* @__PURE__ */ new Map();
   for (const s of self2.sessions) liveSelf.set(s.sessionId, s);
   for (const project of bank.projects) {
     if (project.stale) continue;
-    const isSelf = sameRoot(project.projectRoot, self2.projectRoot);
+    const id = projectIdentity(project.projectRoot);
+    const isSelf = id === selfId;
     if (isSelf) sawSelf = true;
-    const peer = isSelf ? { projectRoot: self2.projectRoot, projectHash: self2.projectHash, port: self2.port, version: self2.version } : input.peers.find((p) => sameRoot(p.projectRoot, project.projectRoot) && validPort(p.port, portWindow2));
+    const peer = isSelf ? { projectRoot: self2.projectRoot, projectHash: selfId, port: self2.port, version: self2.version, deepLinkProjectGuard: true } : input.peers.find((p) => typeof p.projectRoot === "string" && projectIdentity(p.projectRoot) === id && p.projectHash === id && validPort(p.port, portWindow2));
     const live = !!peer;
+    const verified = isSelf || live && peer?.deepLinkProjectGuard === true;
     projectsChecked++;
     if (live) liveProjects++;
     else offlineProjects++;
@@ -48607,6 +48608,7 @@ function buildInbox(input) {
           ...live && peer ? { port: peer.port } : {},
           ...peer?.version ? { version: peer.version } : {},
           isSelf,
+          verified,
           ...demo ? { demo: true } : {}
         });
       }
@@ -48657,6 +48659,7 @@ function buildInbox(input) {
           port: self2.port,
           version: self2.version,
           isSelf: true,
+          verified: true,
           ...demo ? { demo: true } : {}
         });
       }
@@ -48710,6 +48713,7 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
     if (pendingCount !== void 0) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
@@ -49726,7 +49730,7 @@ function createDaemon(deps) {
     return n;
   }
   app.get("/api/daemon-info", (c) => {
-    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount() });
+    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
   });
   const PROJECTS_SWEEP_TTL_MS = 35e3;
   let projectsSweepCache = null;
@@ -49817,6 +49821,7 @@ function createDaemon(deps) {
         // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
         // skip views it does not have (focus view, ?artifact=). Optional.
         ...typeof identity.version === "string" ? { version: identity.version } : {},
+        ...identity.deepLinkProjectGuard ? { deepLinkProjectGuard: true } : {},
         lastActivity: bank.lastActivity,
         openDecisionCount: bank.openDecisionCount
       };

@@ -133,6 +133,9 @@ export interface DaemonIdentity {
   pendingCount?: number;
   /** #192 — human questions the agent still owes an answer. */
   unansweredQuestionCount?: number;
+  /** #848 — the peer's companion refuses a deep link whose `project=` hash
+   *  is not its own. Only a peer that says so can be an inbox link target. */
+  deepLinkProjectGuard?: true;
 }
 
 /** #849 — a peer's count is untrusted input: anything on the local machine can
@@ -176,6 +179,7 @@ export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promi
     if (pendingCount !== undefined) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== undefined) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
