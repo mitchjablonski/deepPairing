@@ -772,9 +772,11 @@ export function findRejectedApproachMatch(
       if (conceptTokens.length >= 2) {
         const seg = conceptSegmentMatch(conceptTokens, pp);
         if (seg) {
-          const contexts = opts.negationGuard
+          const located = opts.negationGuard
             ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, conceptTokens))
             : [];
+          // An unprovable span anywhere → no contexts → the match stays hard.
+          const contexts = located.every((c): c is MatchContext => c !== null) ? located : [];
           const m = take({ proposal, rejected: rej, via: "concept", segment: seg.text }, contexts);
           if (m) return m;
         }
@@ -895,10 +897,12 @@ function phraseContexts(pp: PreparedProposal, phrase: string): MatchContext[] {
 }
 
 /** The span of a concept-lane match inside one segment: from the first to the
- *  last position where a stance token occurs. A token the positional scan
- *  can't place (a multi-word spelling rewritten before tokenizing) widens the
- *  span to the whole segment, which only makes a cue more likely to count. */
-function conceptContext(text: string, conceptTokens: readonly string[]): MatchContext {
+ *  last position where a stance token occurs. Null when the positional scan
+ *  can't place every token (a multi-word spelling such as "object-relational
+ *  mapper" is rewritten to "orm" before tokenizing): the span can't be proven,
+ *  so the caller keeps the hard match rather than let a cue anywhere on the
+ *  line soften it. */
+function conceptContext(text: string, conceptTokens: readonly string[]): MatchContext | null {
   const want = new Set(conceptTokens);
   const first = new Map<string, { start: number; end: number }>();
   for (const m of text.toLowerCase().matchAll(/[a-z0-9]+/g)) {
@@ -907,7 +911,7 @@ function conceptContext(text: string, conceptTokens: readonly string[]): MatchCo
     const t = aliasCanonical(stemToken(w));
     if (want.has(t) && !first.has(t)) first.set(t, { start: m.index!, end: m.index! + w.length });
   }
-  if (first.size < want.size) return { text, start: 0, end: text.length };
+  if (first.size < want.size) return null;
   const spans = [...first.values()];
   return { text, start: Math.min(...spans.map((x) => x.start)), end: Math.max(...spans.map((x) => x.end)) };
 }

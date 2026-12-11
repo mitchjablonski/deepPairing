@@ -434,3 +434,22 @@ describe("#866 negation cue position", () => {
     });
   });
 });
+
+describe("#866 negation guard: unprovable concept span", () => {
+  const outcome = (concept: string, text: string): Outcome => {
+    const r = runPreflight({ toolName: "present_options", proposalStrings: [text], rejectedApproaches: [{ description: concept, concept }], teamPreferences: [] });
+    if (r.blocked) return "hard";
+    return r.caution ? "ask" : "pass";
+  };
+
+  it("a multi-word alias (object-relational mapper → orm) with a negation elsewhere on the line stays a hard block", () => {
+    // "orm" comes from a rewritten phrase, so its position can't be proven;
+    // the "Remove" cue elsewhere on the line must not soften the match.
+    expect(outcome("orm for reporting queries", "Remove the cron job and use an object-relational mapper for reporting queries")).toBe("hard");
+    expect(outcome("orm for reporting queries", "Don't hand-write SQL; use an object-relational mapper for reporting queries")).toBe("hard");
+  });
+
+  it("control: the same line spelled with the plain token still softens when the cue precedes it", () => {
+    expect(outcome("orm for reporting queries", "Remove the ORM for reporting queries")).toBe("ask");
+  });
+});

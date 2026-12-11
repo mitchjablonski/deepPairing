@@ -438,7 +438,8 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
       if (conceptTokens.length >= 2) {
         const seg = conceptSegmentMatch(conceptTokens, pp);
         if (seg) {
-          const contexts = opts.negationGuard ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, conceptTokens)) : [];
+          const located = opts.negationGuard ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, conceptTokens)) : [];
+          const contexts = located.every((c) => c !== null) ? located : [];
           const m = take({ proposal, rejected: rej, via: "concept", segment: seg.text }, contexts);
           if (m) return m;
         }
@@ -497,7 +498,7 @@ function conceptContext(text, conceptTokens) {
     const t = aliasCanonical(stemToken(w));
     if (want.has(t) && !first.has(t)) first.set(t, { start: m.index, end: m.index + w.length });
   }
-  if (first.size < want.size) return { text, start: 0, end: text.length };
+  if (first.size < want.size) return null;
   const spans = [...first.values()];
   return { text, start: Math.min(...spans.map((x) => x.start)), end: Math.max(...spans.map((x) => x.end)) };
 }
