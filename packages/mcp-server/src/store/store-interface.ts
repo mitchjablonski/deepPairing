@@ -314,6 +314,8 @@ export interface RejectedApproach {
   /** #620 — who asked for it, SELF-REPORTED by that door. Names the door's
    *  claim, never authenticates anyone. */
   requestedBy?: StanceRequestedBy;
+  /** #620 — internal per-row lifetime token (never part of deterministic stanceIdOf). */
+  instanceId?: string;
 }
 
 export type StanceAddedVia = "cli" | "mcp";
@@ -339,6 +341,24 @@ export type AddStanceResult =
    *  an ordinary stance (its page-only scoping dropped). */
   | { status: "widened"; row: RejectedApproach }
   | { status: "cap_reached"; count: number };
+export interface StanceRetirePreview {
+  normalized: RejectedApproach[];
+  raw: unknown[];
+}
+
+export interface RetireStanceOptions {
+  /** Exact raw entries from preferences.json matching the stance ID at
+   *  preview time; compared as a raw multiset under the preferences lock. */
+  expectedRawRows?: unknown[];
+  /** Fallback normalized snapshot when a caller/stub cannot supply raw rows. */
+  expectedRows?: RejectedApproach[];
+}
+
+export type RetireStanceResult =
+  | { status: "retired"; row: RejectedApproach; retired: number; id: string; queueCleanupWarning?: string }
+  | { status: "not_found"; id: string }
+  | { status: "changed"; id: string };
+
 /** `user` = the door says a human asked (the MCP tool accepts nothing else; the
  *  CLI says so only from a TTY outside Claude Code). `unknown` = the CLI could
  *  not tell. Self-reported either way. */
@@ -715,6 +735,13 @@ export interface IStore {
    * not carry it; FileStore and DaemonClient do.
    */
   addStance?(params: AddStanceParams): MaybePromise<AddStanceResult>;
+  /**
+   * #620 — retire a project stance by deterministic ID (`stanceIdOf`) as ONE
+   * project-local preferences transaction under the preferences lock, dropping
+   * any pending rejection mirror backed solely by the retired publishable row.
+   */
+  previewStanceRetire?(id: string): MaybePromise<StanceRetirePreview>;
+  retireStance?(id: string, options?: RetireStanceOptions): MaybePromise<RetireStanceResult>;
   recordApprovedPattern(params: {
     description: string;
     concept?: string;
@@ -741,7 +768,7 @@ export interface IStore {
     description?: string;
     concept?: string;
   }): MaybePromise<{ retired: number }>;
-  getSessionMemory(): MaybePromise<{ rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] }>;
+  getSessionMemory(options?: { readOnly?: boolean }): MaybePromise<{ rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] }>;
   /**
    * III8 — per-project opt-in to PUBLISH this project's rejections /
    * approvals into the cross-project ~/.deeppairing/philosophy ledger.

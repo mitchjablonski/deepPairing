@@ -513,11 +513,11 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
       });
   }
 
-  // #470 / #503 review — the narrow Bash `stance allow` ask row.
+  // #470 / #503 review / #620 — the narrow Bash `stance allow` / `stance retire` ask row.
   {
     switch (diagnoseStanceAllowAskHook(cwd, pluginManaged)) {
       case "ok":
-        console.log(`  ${green("✓")} Bash \`stance allow\` ask hook ${pluginManaged ? pluginHookSource : "configured"}`);
+        console.log(`  ${green("✓")} Bash \`stance allow\` / \`stance retire\` ask hook ${pluginManaged ? pluginHookSource : "configured"}`);
         break;
       case "redundant":
         console.log(`  ${yellow("!")} Local Bash \`stance allow\` ask hook overlaps the installed plugin declaration — redundant only if the plugin is enabled for this project`);
@@ -527,10 +527,17 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
           apply: () => { const r = removeStanceAllowAskHook(cwd, { backup: true }); return { ok: r.ok, message: r.message }; },
         });
         break;
-      default:
-        console.log(`  ${yellow("!")} Bash \`stance allow\` ask hook NOT configured (the agent's shell could run \`stance allow\` without a prompt)`);
+      case "legacy":
+        console.log(`  ${yellow("!")} Bash ask hook (.deeppairing/hooks/stance-allow-ask.sh) is an older install (doesn't match current \`stance allow\` / \`stance retire\` script)`);
         fixes.push({
-          label: "Add the Bash `stance allow` ask hook to .claude/settings.local.json",
+          label: "Update the Bash ask hook script (.deeppairing/hooks/stance-allow-ask.sh)",
+          apply: () => { const r = ensureStanceAllowAskHook(cwd, { backup: true }); return { ok: r.ok, message: r.message }; },
+        });
+        break;
+      default:
+        console.log(`  ${yellow("!")} Bash \`stance allow\` / \`stance retire\` ask hook NOT configured (the agent's shell could run \`stance allow\` or \`stance retire\` without a prompt)`);
+        fixes.push({
+          label: "Add the Bash `stance allow` / `stance retire` ask hook to .claude/settings.local.json",
           apply: () => { const r = ensureStanceAllowAskHook(cwd, { backup: true }); return { ok: r.ok, message: r.message }; },
         });
     }
