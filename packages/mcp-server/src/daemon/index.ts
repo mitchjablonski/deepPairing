@@ -30,7 +30,9 @@ import { canonicalProjectDir } from "../git-worktree.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
 import { cliInvocation } from "../cli-invocation.js";
 import { createDaemon } from "./create-daemon.js";
+import { parseRemoteReviewOrigin } from "./remote-review/origin.js";
 
+const remoteReviewOrigin = parseRemoteReviewOrigin(process.env.DEEPPAIRING_PUBLIC_URL);
 const MAX_PORT_ATTEMPTS = 10;
 // #532 — the wrapper always passes the (already canonical) root; a bare
 // launch from a git linked worktree resolves to its main checkout too.
@@ -146,6 +148,7 @@ const daemon = createDaemon({
   authToken: daemonAuthToken,
   log,
   startedAt,
+  remoteReviewOrigin,
   exitProcess: (code) => process.exit(code),
   releaseListenSocket,
 });
@@ -183,6 +186,9 @@ setInterval(() => daemon.checkAutoShutdown(), 30000);
 async function main() {
   log(`Daemon starting (PID ${process.pid})`);
   log(`Project root: ${projectRoot}`);
+  if (remoteReviewOrigin) {
+    log("Read-only remote review is enabled. To disable it, remove DEEPPAIRING_PUBLIC_URL and restart the daemon. Until restart, remote grants remain live unless revoked, expired, or ended.");
+  }
 
   // Graceful shutdown — installed FIRST, before the port is bound or
   // daemon.json is written (#423). They used to be installed as the LAST step

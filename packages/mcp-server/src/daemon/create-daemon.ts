@@ -78,6 +78,10 @@ import { PageWatcher, type PageWatchDeps } from "./page-watch.js";
 import { StandaloneCloseout } from "./standalone-closeout.js";
 import { reviewEndedOnConnect } from "./socket-review-state.js";
 import { isStandaloneSessionForProject } from "../standalone-session-id.js";
+import { RemoteReviewGrants } from "./remote-review/grants.js";
+import type { RemoteReviewOrigin } from "./remote-review/origin.js";
+import { projectRemoteReviewSnapshot } from "./remote-review/projection.js";
+import { createRemoteReviewRoutes } from "./remote-review/routes.js";
 import { isDraftAwaitingReview } from "../mcp/tools/types.js";
 
 /**
@@ -145,6 +149,8 @@ export interface CreateDaemonDeps {
   releaseListenSocket: (opts?: { closeWs?: boolean }) => void;
   /** Daemon start timestamp; index.ts stamps it once at import time. */
   startedAt?: string;
+  /** Parsed once at startup. An omitted origin keeps the local route surface unchanged. */
+  remoteReviewOrigin?: RemoteReviewOrigin;
   /** Env consulted by the auto-open (#152) and install-health-ping (R4)
    *  GUARDS — injectable so the guard call sites are testable. */
   env?: NodeJS.ProcessEnv;
@@ -182,6 +188,8 @@ export interface CreateDaemonDeps {
 }
 
 export interface Daemon {
+  /** Local operator integration only. Omitted when remote review is disabled. */
+  remoteReview?: { origin: RemoteReviewOrigin; grants: RemoteReviewGrants<FileStore> };
   /** The fully-composed Hono app (guards → internal → public → root routes → static UI). */
   app: Hono;
   /** The WS server (noServer: true — it owns no LISTEN socket; see I5). */
@@ -231,6 +239,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     exitProcess,
     releaseListenSocket,
     startedAt = new Date().toISOString(),
+    remoteReviewOrigin,
     env = process.env,
     version = SERVER_VERSION,
     openBrowser = defaultOpenBrowser,
@@ -582,6 +591,31 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // --- Build the HTTP app ---
 
   const app = new Hono();
+  const isRemoteHost = (host: unknown): boolean =>
+    remoteReviewOrigin !== undefined && typeof host === "string" && host.toLowerCase() === remoteReviewOrigin.host;
+  const remoteReview = remoteReviewOrigin ? {
+    origin: remoteReviewOrigin,
+    grants: new RemoteReviewGrants({
+      projectRoot,
+      getOpenIncarnation: (sessionId) => {
+        const store = sessions.get(sessionId);
+        return store && standaloneCloseout.state(sessionId).state === "open" ? store : undefined;
+      },
+    }),
+  } : undefined;
+  if (remoteReview) {
+    const remoteApp = createRemoteReviewRoutes({
+      ...remoteReview,
+      readSnapshot: (sessionId, store) => projectRemoteReviewSnapshot(sessionId, store.getArtifacts()),
+    });
+    // Exclusive dispatch. The public Host never enters local CORS, static UI
+    // or API routes. The proxy must preserve Host; forwarding headers aren't trusted.
+    app.use("*", async (c, next) => {
+      if (isRemoteHost(c.req.header("Host"))) return remoteApp.fetch(c.req.raw);
+      if (c.req.path === "/remote" || c.req.path.startsWith("/remote/")) return c.notFound();
+      return next();
+    });
+  }
 
   // CORS for localhost
   app.use("/*", cors({
@@ -1228,6 +1262,12 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   //      back-compat path (no hash check).
   function attachUpgradeHandler(server: UpgradeCapableServer): void {
     server.on?.("upgrade", (request: any, socket: any, head: any) => {
+      // Raw upgrades bypass the HTTP app, including its exclusive public Host dispatch.
+      if (isRemoteHost(request.headers?.host)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
       if (!request.url?.startsWith("/ws")) {
         socket.destroy();
         return;
@@ -1774,6 +1814,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   }
 
   return {
+    ...(remoteReview ? { remoteReview } : {}),
     app,
     wss,
     attachUpgradeHandler,

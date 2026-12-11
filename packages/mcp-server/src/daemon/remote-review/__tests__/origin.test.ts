@@ -15,6 +15,13 @@ describe("remote review startup origin", () => {
   });
 
   it.each([
+    "https://localhost", "https://LOCALHOST.:8443", "https://127.0.0.1",
+    "https://127.200.0.7:9000", "https://127.1", "https://[::1]", "https://[0:0:0:0:0:0:0:1]",
+  ])("rejects canonical loopback hosts: %s", (value) => {
+    expect(() => parseRemoteReviewOrigin(value)).toThrow(/dedicated non-loopback host/);
+  });
+
+  it.each([
     "", "http://review.example.test", "https://*.example.test",
     "https://user:password@review.example.test", "https://review.example.test/",
     "https://review.example.test/review/..", "https://review.example.test?x=1",
