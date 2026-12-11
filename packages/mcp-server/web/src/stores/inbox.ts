@@ -6,9 +6,10 @@ import { normalizeInbox, type Inbox, type InboxItem } from "../lib/inbox";
  * #848 — the cross-project inbox store. Read-only: GET /api/inbox, plus the
  * click-time identity check for a peer row (GET /api/inbox/verify).
  *
- * FETCH POSTURE: the switcher polls every 30s while the tab is visible (riding
- * the daemon's 35s sweep cache and 20s bank cache, so a poll does no new scan
- * work), and opening the dropdown reads `fresh` (2s floors server-side). A
+ * FETCH POSTURE: the switcher polls every 30s while the tab is visible, and
+ * opening the dropdown reads `fresh` (2s floors server-side). Polls are NOT
+ * scan-free: the daemon re-walks every registered project's sessions when its
+ * inbox cache (35s, shared by every tab) has expired — about every other poll. A
  * failed read keeps the last good inbox and records the error; it never
  * empties a list the human is looking at.
  *
@@ -59,6 +60,7 @@ interface InboxState {
 }
 
 let inFlight: Promise<void> | null = null;
+let requestSeq = 0;
 
 export const useInboxStore = create<InboxState>((set) => ({
   inbox: null,
@@ -67,8 +69,12 @@ export const useInboxStore = create<InboxState>((set) => ({
   loadedAt: null,
 
   load: ({ fresh } = {}) => {
-    // Coalesce: a poll that lands during an open-refresh rides it.
+    // Coalesce: a poll that lands during an in-flight read rides it.
     if (inFlight && !fresh) return inFlight;
+    // #848 (Sol) — only the NEWEST request may land. A slow older poll that
+    // answers after a newer open-refresh must not overwrite its rows (or
+    // replace a newer success with its error).
+    const id = ++requestSeq;
     const run = (async () => {
       set({ loading: true });
       try {
@@ -76,8 +82,10 @@ export const useInboxStore = create<InboxState>((set) => ({
         if (!res.ok) throw new Error(`Request failed (${res.status})`);
         const inbox = normalizeInbox(await res.json());
         if (!inbox) throw new Error("The daemon returned an unreadable inbox");
+        if (id !== requestSeq) return;
         set({ inbox, loading: false, error: null, loadedAt: Date.now() });
       } catch (err) {
+        if (id !== requestSeq) return;
         set({ loading: false, error: err instanceof Error ? err.message : "Couldn't load the inbox" });
       }
     })();
@@ -104,6 +112,7 @@ export const useInboxStore = create<InboxState>((set) => ({
 
   reset: () => {
     inFlight = null;
+    requestSeq++;
     companionToken = undefined;
     set({ inbox: null, loading: false, error: null, loadedAt: null });
   },

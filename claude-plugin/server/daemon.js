@@ -49082,6 +49082,7 @@ function shouldAutoOpenBrowser(env) {
 // src/store/inbox.ts
 import path36 from "node:path";
 var INBOX_MAX_ITEMS = 60;
+var INBOX_BANK_TTL_MS = 35e3;
 var COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
 function inboxCountsOnly(inbox) {
   const t = inbox.totals;
@@ -49235,12 +49236,16 @@ var MAX_PEER_COUNT = 1e6;
 function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
 }
+function isGuardedDeepLinkTarget(identity, expectedHash) {
+  if (!identity || identity.deepLinkProjectGuard !== true || !identity.projectHash) return false;
+  if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
+  return expectedHash === void 0 || identity.projectHash === expectedHash;
+}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal });
-    clearTimeout(timer);
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -49250,6 +49255,7 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
     const pendingCount = parsePeerCount(data.pendingCount);
     if (pendingCount !== void 0) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
@@ -49258,6 +49264,8 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
     return identity;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -50321,7 +50329,7 @@ function createDaemon(deps) {
     }
     let bank;
     try {
-      bank = getContextBank({ fresh });
+      bank = getContextBank({ fresh, ttlMs: INBOX_BANK_TTL_MS });
     } catch (err) {
       log2(`[inbox] bank read failed, using this project only: ${err}`);
       bank = { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
@@ -50363,7 +50371,7 @@ function createDaemon(deps) {
       return c.json({ verified: false });
     }
     const identity = await probeDaemonIdentity(port, 1500);
-    const verified = !!identity && projectHashOf(identity.projectRoot) === hash2 && identity.deepLinkProjectGuard === true;
+    const verified = isGuardedDeepLinkTarget(identity, hash2);
     return c.json({ verified });
   });
   async function sweepProjects() {
@@ -50391,7 +50399,9 @@ function createDaemon(deps) {
         // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
         // skip views it does not have (focus view, ?artifact=). Optional.
         ...typeof identity.version === "string" ? { version: identity.version } : {},
-        ...identity.deepLinkProjectGuard ? { deepLinkProjectGuard: true } : {},
+        // #848 — guarded only when the peer's reported hash agrees with
+        // the hash of the root it reports (isGuardedDeepLinkTarget).
+        ...isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {},
         lastActivity: bank.lastActivity,
         openDecisionCount: bank.openDecisionCount
       };

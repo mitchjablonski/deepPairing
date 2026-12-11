@@ -161,7 +161,7 @@ test("one amber count; peer rows open the peer's focus view; answered items leav
   await expect(page.getByTestId("open-context-bank")).toHaveText("Threads");
 
   await openInbox(page);
-  const blocking = page.getByRole("region", { name: "Blocking an agent" });
+  const blocking = page.getByRole("region", { name: "Decisions and approvals" });
   await expect(blocking.getByTestId("inbox-row")).toHaveCount(2);
   await expect(row(page, "dec_beta")).toContainText("Pick an option");
   await expect(row(page, "dec_beta")).toContainText("high stakes");
@@ -171,14 +171,19 @@ test("one amber count; peer rows open the peer's focus view; answered items leav
   await expect(page.getByRole("region", { name: "Review when you can" }).getByTestId("inbox-row")).toHaveCount(1);
   const offline = page.getByRole("region", { name: "Offline projects" });
   await expect(offline.getByTestId("inbox-row")).toHaveAttribute("data-dest", "offline");
-  await expect(offline).toContainText("start Claude Code in docs-site");
+  await expect(offline).toContainText("nothing is serving docs-site right now");
   await shot(page, "inbox-dark-desktop.png");
 
   // 1. Answer the peer's decision in ITS tab, opened from the row — after the
   //    click-time identity check this page's daemon runs against beta's port.
   const verified = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/inbox/verify");
-  const [peerTab] = await Promise.all([context.waitForEvent("page"), row(page, "dec_beta").click()]);
+  await row(page, "dec_beta").click();
   expect(await (await verified).json()).toEqual({ verified: true });
+  // The panel stays open and offers a real link; the human's click opens it.
+  const openPeer = page.getByTestId("inbox-open-peer");
+  await expect(openPeer).toHaveText("Open in billing-api ↗");
+  await expect(openPeer).toHaveAttribute("rel", "noopener noreferrer");
+  const [peerTab] = await Promise.all([context.waitForEvent("page"), openPeer.click()]);
   await peerTab.waitForURL(`${beta.base}/?session=s_beta&artifact=dec_beta&view=focus`);
   await expect(peerTab.getByTestId("focus-view")).toBeVisible({ timeout: 20_000 });
   await expect(peerTab.locator("[data-dp-pane]")).toHaveAttribute("data-artifact-id", "dec_beta");

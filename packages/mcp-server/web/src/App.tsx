@@ -987,7 +987,7 @@ function LiveApp() {
           a line of code, so the always-present bands (header, session nav, the
           waiting banner) each shed vertical padding WITHOUT losing function —
           every control, count and jump affordance stays. */}
-      <header className="flex items-center justify-between px-3 sm:px-4 py-1.5 border-b border-border-default bg-surface-secondary">
+      <header className="flex items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-border-default bg-surface-secondary">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <h1 className="text-sm font-bold shrink-0">deepPairing</h1>
           <ProjectSwitcher />
@@ -1008,11 +1008,10 @@ function LiveApp() {
             <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M1.5 3.5h9v6h-9zM1.5 3.5 3 1.5h6l1.5 2" />
             </svg>
-            {/* The label stays at EVERY width. Below 1100px the icon-only form
-                put two naked amber pills side by side (this one and the project
-                switcher's), which is the one arrangement that makes them
-                genuinely indistinguishable. */}
-            <span>Threads</span>
+            {/* #848 (Gemini) — with no count on it any more, the label can
+                fold on phones (the icon and aria-label stay), which gives the
+                390px header back the room it overlapped into. */}
+            <span className="hidden sm:inline">Threads</span>
             {/* #848 — no count here any more. The ONE amber "needs you"
                 number is the inbox count on the project switcher: this chip
                 counted sessions while the switcher counted items, and two

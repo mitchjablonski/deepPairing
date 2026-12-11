@@ -103,6 +103,15 @@ export interface InboxPayload {
 
 export const INBOX_MAX_ITEMS = 60;
 
+/**
+ * #848 — the inbox reads the bank with this TTL, longer than the companion's
+ * 30s poll (the /api/projects sweep's D6 rule): every tab's polls share one
+ * walk per window, so a visible tab costs one disk walk per ~60s, not one per
+ * poll. `fresh` (opening the dropdown, refresh) still goes to the 2s floor.
+ * The cost of that walk is measured in __tests__/inbox-cost.test.ts.
+ */
+export const INBOX_BANK_TTL_MS = 35_000;
+
 /** #848 — the header carrying the companion credential (static-ui.ts). */
 export const COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
 

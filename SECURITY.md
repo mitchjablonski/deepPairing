@@ -199,14 +199,29 @@ from disk. It never asks another daemon for their items.
   companion.
 - **Links to other projects.** A row for another project is a link only
   when that project's live daemon matched the registry by canonical
-  identity (`projectHashOf(path.resolve(root))`) and advertises
+  identity (`projectHashOf(path.resolve(root))`), reports a `projectHash`
+  equal to the hash of the root it reports, and advertises
   `deepLinkProjectGuard`. That flag means its companion drops a deep link
-  whose `project=` hash is not its own before anything binds. At click time
-  the page asks its own daemon to probe that port again. It opens the link
-  in a new tab with `noopener,noreferrer` only if the probe still reports
-  the expected project and the guard. Otherwise the row is shown disabled
-  with a hint. This protection holds only for a destination daemon that
-  both advertises and enforces the check. Older daemons are never linked.
+  whose `project=` hash is not its own before anything binds. A daemon that
+  reports no hash or a disagreeing one stays listed but is not linked.
+- **Click-time check.** Clicking such a row asks the page's own daemon to
+  probe that port again with the same rule and the expected hash. The probe
+  has a 1.5s budget covering the whole response, body included, and refuses
+  redirects. If it passes, the row offers a link the user clicks to open
+  the project in a new tab (`rel="noopener noreferrer"`); the page never
+  opens the tab by script. If it fails, the row is disabled with a hint
+  until the next inbox refresh.
+- **What the identity check is.** It checks that the things a peer says
+  about itself agree with each other and with the registry. It is not peer
+  authentication: any local process can listen on a port in the window and
+  answer with matching values. The protection holds only for a destination
+  daemon that both advertises and enforces the deep-link check. Older
+  daemons are never linked.
+- **Cost.** The inbox walks every registered project's session files on
+  disk. The result is cached for 35 seconds, longer than the companion's
+  30-second poll, so all tabs share one walk per window. Opening the
+  dropdown or pressing refresh asks for a fresh read, limited to one walk
+  every 2 seconds.
 - **No writes to other projects.** The inbox only reads. You act on an item
   in that project's own companion.
 

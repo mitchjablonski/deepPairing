@@ -87,8 +87,9 @@ export function ProjectSwitcher() {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount read
   }, []);
-  // B1 — 30s background poll, paused while the tab is hidden (PP3); both
-  // endpoints ride daemon-side caches, so a poll costs no new scan.
+  // B1 — 30s background poll, paused while the tab is hidden (PP3). Both
+  // endpoints are cached daemon-side for 35s and shared by every tab; a poll
+  // after expiry costs one disk walk (#848 inbox-cost test).
   usePollingWhenVisible(refresh, 30000);
   useEffect(() => {
     if (open) refresh(true);
@@ -153,7 +154,7 @@ export function ProjectSwitcher() {
         title={count > 0 ? countLabel : "Needs you, and switch project"}
       >
         <span className="w-1.5 h-1.5 rounded-full bg-accent-green shrink-0" />
-        <span className="font-medium max-w-[96px] sm:max-w-[160px] truncate">
+        <span className="font-medium max-w-[72px] sm:max-w-[160px] truncate">
           {switching ? "Switching…" : current?.label ?? "Select project"}
         </span>
         {/* THE amber number (#848). Hidden at 0 — never an amber zero. */}
@@ -175,8 +176,15 @@ export function ProjectSwitcher() {
           <div
             role="dialog"
             aria-label="Needs you, across projects"
+            data-testid="inbox-dialog"
+            // #848 (Sol/Astra) — ONE scroll budget for the whole surface: the
+            // pending rows AND the project list scroll together inside the
+            // viewport, so the last row and the last project are always
+            // reachable (wheel, touch, keyboard focus) on a short laptop or a
+            // phone. The panel header stays pinned.
             className="fixed left-2 right-2 top-11 sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[440px]
-                       z-50 bg-surface-elevated border border-border-default rounded-lg shadow-xl overflow-hidden flex flex-col max-h-[85vh]"
+                       z-50 bg-surface-elevated border border-border-default rounded-lg shadow-xl
+                       overflow-y-auto overscroll-contain max-h-[calc(100dvh-3.5rem)]"
           >
             <InboxPanel
               inbox={inbox}
@@ -191,7 +199,7 @@ export function ProjectSwitcher() {
               onNavigate={() => setOpen(false)}
             />
             {projects.length > 0 && (
-              <div className="border-t border-border-default shrink-0">
+              <div className="border-t border-border-default" data-testid="inbox-projects">
                 <div className="px-3 pt-1.5 pb-1 text-[9px] font-semibold text-text-muted uppercase tracking-wide">
                   Switch project ({projects.length})
                 </div>

@@ -70,11 +70,11 @@ import {
 import { shouldAutoOpenBrowser } from "./auto-open.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { summarizeProject, getContextBank, type ContextBank } from "../store/context-bank.js";
-import { buildInbox, inboxCountsOnly, COMPANION_TOKEN_HEADER, type InboxLiveSession, type InboxPeer } from "../store/inbox.js";
+import { buildInbox, inboxCountsOnly, COMPANION_TOKEN_HEADER, INBOX_BANK_TTL_MS, type InboxLiveSession, type InboxPeer } from "../store/inbox.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 // Static on purpose — see the note in client.ts (a dynamic import of
 // lifecycle.ts broke the plugin bundle's module initialisation order).
-import { probeDaemonIdentity, type DaemonIdentity } from "./lifecycle.js";
+import { probeDaemonIdentity, isGuardedDeepLinkTarget, type DaemonIdentity } from "./lifecycle.js";
 import { PageWatcher, type PageWatchDeps } from "./page-watch.js";
 import { StandaloneCloseout } from "./standalone-closeout.js";
 import { reviewEndedOnConnect } from "./socket-review-state.js";
@@ -847,17 +847,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     return c.json(payload as any);
   });
 
-  // #848 — the CROSS-PROJECT INBOX: every item waiting on the human, across
-  // every registered project (store/inbox.ts). A derived read over two things
-  // this daemon already serves: the context bank's DISK scan (item data — no
-  // daemon-to-daemon fetch) and the /api/projects sweep above (which projects
-  // are live, on which loopback port). Same caches and floors as both, so a
-  // poll costs no new scan work.
-  //
-  // Gated HARDER than its inputs: it returns other projects' pending titles,
-  // so it needs the bearer (the origin-bound credential the companion and the
-  // VS Code webview already hold) AND this daemon's X-Project-Hash. Checked
-  // here, not inherited from mount-order middleware.
+  // #848 — the companion credential check (constant-time).
   function hasCompanionToken(header: string | undefined): boolean {
     if (!header) return false;
     const a = Buffer.from(header);
@@ -879,8 +869,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
 
   // #848 — the CROSS-PROJECT INBOX (store/inbox.ts). A derived read over the
   // context bank's DISK scan (item data — no daemon-to-daemon fetch) and the
-  // /api/projects sweep above (which projects are live, on which port). Same
-  // caches and floors as both, so a poll costs no new scan work.
+  // /api/projects sweep above (which projects are live, on which port). The
+  // bank walk is cached for INBOX_BANK_TTL_MS (> the 30s poll) and the sweep
+  // for 35s, so polls share one walk per window; a poll that lands after
+  // expiry DOES re-walk (see store/__tests__/inbox-cost.test.ts).
   //
   // SCOPE (Sol, #869): other projects' titles, worker labels, roots, names and
   // hashes are COMPANION-ONLY. Bearer + hash alone (what a wrapper holds) gets
@@ -899,7 +891,9 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     }
     let bank: ContextBank;
     try {
-      bank = getContextBank({ fresh });
+      // INBOX_BANK_TTL_MS (35s) outlives the 30s poll: one walk per window
+      // for every tab, measured at ~130-175ms for 30 projects x 50 sessions.
+      bank = getContextBank({ fresh, ttlMs: INBOX_BANK_TTL_MS });
     } catch (err) {
       log(`[inbox] bank read failed, using this project only: ${err}`);
       bank = { generatedAt: new Date().toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
@@ -949,9 +943,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       return c.json({ verified: false });
     }
     const identity = await probeDaemonIdentity(port, 1500);
-    const verified = !!identity &&
-      projectHashOf(identity.projectRoot) === hash &&
-      identity.deepLinkProjectGuard === true;
+    const verified = isGuardedDeepLinkTarget(identity, hash);
     return c.json({ verified });
   });
 
@@ -990,7 +982,9 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
           // skip views it does not have (focus view, ?artifact=). Optional.
           ...(typeof identity.version === "string" ? { version: identity.version } : {}),
-          ...(identity.deepLinkProjectGuard ? { deepLinkProjectGuard: true } : {}),
+          // #848 — guarded only when the peer's reported hash agrees with
+          // the hash of the root it reports (isGuardedDeepLinkTarget).
+          ...(isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {}),
           lastActivity: bank.lastActivity,
           openDecisionCount: bank.openDecisionCount,
         };

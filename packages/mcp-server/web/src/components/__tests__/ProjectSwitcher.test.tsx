@@ -134,7 +134,7 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     await userEvent.click(screen.getByTestId("project-switcher"));
     const panel = await screen.findByTestId("inbox-panel");
 
-    const blocking = within(panel).getByRole("region", { name: "Blocking an agent" });
+    const blocking = within(panel).getByRole("region", { name: "Decisions and approvals" });
     const rows = within(blocking).getAllByTestId("inbox-row");
     expect(rows.map((r) => r.getAttribute("data-artifact-id"))).toEqual(["dec_idem", "plan_ttl"]);
     expect(within(rows[0]!).getByText("Pick an option")).toBeInTheDocument();
@@ -159,7 +159,7 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     const off = within(offline).getByTestId("inbox-row");
     expect(off.tagName).toBe("DIV");
     expect(off.getAttribute("aria-disabled")).toBe("true");
-    expect(within(off).getByText(/start Claude Code in docs-site/)).toBeInTheDocument();
+    expect(within(off).getByText(/nothing is serving docs-site right now/)).toBeInTheDocument();
 
     expect(screen.getByTestId("inbox-waiting-on-agents").textContent).toMatch(/2 questions you asked are waiting on agents/);
     // The project list stays below.
@@ -222,31 +222,41 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(screen.queryByTestId("inbox-count")).not.toBeInTheDocument();
   });
 
-  it("a peer row opens only after the click-time check, in an isolated new tab", async () => {
+  it("a peer row checks first, then offers a real link the human opens (panel stays open)", async () => {
     daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
     render(<ProjectSwitcher />);
     await screen.findByTestId("inbox-count");
     await userEvent.click(screen.getByTestId("project-switcher"));
     await userEvent.click(await screen.findByTestId("inbox-row"));
-    await waitFor(() => expect(opened).toHaveLength(1));
+    const link = await screen.findByTestId("inbox-open-peer");
     expect(daemon.calls).toContain("/api/inbox/verify?port=29002&hash=bbbb0002");
-    expect(opened[0]).toEqual({
-      url: "http://localhost:29002/?session=s_bill&artifact=dec_idem&view=focus&project=bbbb0002",
-      target: "_blank",
-      features: "noopener,noreferrer",
-    });
+    // Nothing was script-opened: the tab opens from the human's own click.
+    expect(opened).toHaveLength(0);
+    expect(screen.getByTestId("inbox-panel")).toBeInTheDocument();
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("http://localhost:29002/?session=s_bill&artifact=dec_idem&view=focus&project=bbbb0002");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link).toHaveTextContent("Open in billing-api ↗");
   });
 
-  it("a peer whose port no longer answers as that project is disabled, not opened", async () => {
+  it("a refused peer row is disabled, then recovers on refresh", async () => {
     daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
     daemon.peerHashByPort = { 29002: "cccc0003" };
     render(<ProjectSwitcher />);
     await screen.findByTestId("inbox-count");
     await userEvent.click(screen.getByTestId("project-switcher"));
     await userEvent.click(await screen.findByTestId("inbox-row"));
-    const row = await screen.findByText(/Couldn't confirm billing-api still runs there/);
-    expect(row.closest("[data-testid=inbox-row]")!.getAttribute("data-dest")).toBe("unverified");
+    const hint = await screen.findByText(/Couldn't confirm billing-api still runs there/);
+    expect(hint.closest("[data-testid=inbox-row]")!.getAttribute("data-dest")).toBe("unverified");
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
     expect(opened).toHaveLength(0);
+
+    daemon.peerHashByPort = { 29002: "bbbb0002" };
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    await waitFor(() => expect(screen.getByTestId("inbox-row").getAttribute("data-dest")).toBe("peer"));
+    await userEvent.click(screen.getByTestId("inbox-row"));
+    expect(await screen.findByTestId("inbox-open-peer")).toBeInTheDocument();
   });
 
   it("without the companion credential (the VS Code webview): counts only, and a pointer to the browser", async () => {

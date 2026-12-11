@@ -12,8 +12,14 @@ import {
 
 /**
  * #848 — the cross-project inbox, variant A: the project switcher's dropdown
- * leads with everything waiting on you, grouped "Blocking an agent" /
+ * leads with everything waiting on you, grouped "Decisions and approvals" /
  * "Review when you can" / "Offline projects", with the project list below.
+ *
+ * Honest labels (attentionCopy.ts contract, Sol #620): the "blocking" tier is
+ * inferred from the artifact TYPE, not from proof that an agent is stopped and
+ * waiting, so the group is named for what the items are, not for a wait we
+ * can't see. An offline row says nothing is serving it, without prescribing a
+ * client (a standalone review has no Claude Code to start).
  *
  * Every string here (titles, project and session names, worker labels) is
  * rendered as React TEXT — it comes from other projects' files.
@@ -48,6 +54,9 @@ function KindGlyph({ item }: { item: InboxItem }) {
   );
 }
 
+/** How long a click-time verification stays good for its link. */
+const VERIFIED_LINK_TTL_MS = 20_000;
+
 /** A session one-liner derived from this very item's title adds nothing. */
 function echoesTitle(label: string, title: string): boolean {
   const a = label.replace(/…$/, "").trim().toLowerCase();
@@ -67,9 +76,24 @@ function Row({
   onNavigate: () => void;
 }) {
   const verifyPeer = useInboxStore((s) => s.verifyPeer);
+  const loadedAt = useInboxStore((s) => s.loadedAt);
   const [checking, setChecking] = useState(false);
-  // The click-time check said no: this row stays disabled until the next read.
+  // The click-time check said no: disabled until the next successful read.
   const [refused, setRefused] = useState(false);
+  // The click-time check said yes: an explicit link the human clicks THEMSELF
+  // (a real user gesture — never a script-opened tab a popup blocker can eat).
+  const [verifiedAt, setVerifiedAt] = useState<number | null>(null);
+  useEffect(() => {
+    // A fresh inbox read is a fresh chance: refused rows recover, and an old
+    // verification is not carried over to new data.
+    setRefused(false);
+    setVerifiedAt(null);
+  }, [loadedAt]);
+  useEffect(() => {
+    if (verifiedAt === null) return;
+    const t = setTimeout(() => setVerifiedAt(null), VERIFIED_LINK_TTL_MS);
+    return () => clearTimeout(t);
+  }, [verifiedAt]);
   const linked = inboxDestination(item);
   const dest = linked.kind === "peer" && refused ? ({ kind: "unverified" } as const) : linked;
   const clickable = dest.kind === "here" || dest.kind === "peer";
@@ -81,9 +105,9 @@ function Row({
         ? `Opens in ${item.projectName}'s companion (new tab)`
         : dest.kind === "unverified"
           ? refused
-            ? `Couldn't confirm ${item.projectName} still runs there; open its companion to act`
+            ? `Couldn't confirm ${item.projectName} still runs there. Refresh to retry, or open its companion to act`
             : `Open ${item.projectName}'s companion to act; its daemon can't confirm a direct link`
-          : `Offline: start Claude Code in ${item.projectName} to act`;
+          : `Offline: nothing is serving ${item.projectName} right now; act on it once its companion is running again`;
 
   const inner = (
     <>
@@ -175,29 +199,50 @@ function Row({
       </a>
     );
   }
-  // Another project. A button, not a link, so no click path skips the
-  // click-time check: this page's daemon probes that port NOW (still the
-  // expected project, still enforcing the deep-link project check), and only
-  // then is the peer's focus view opened in a NEW, isolated tab (noopener,
-  // noreferrer) — never a navigation of this tab, so no composer draft here
-  // is lost. The destination re-checks `project=` before it binds anything.
+  // Another project, in two steps so no path skips the click-time check:
+  //  1. the row is a button: this page's daemon probes that port NOW (still
+  //     the expected project, still enforcing the deep-link project check);
+  //  2. only then does the row offer a real link, opened by the human's own
+  //     click in a NEW, isolated tab (noopener, noreferrer). The panel stays
+  //     open meanwhile, so nothing is lost if they don't follow it. The
+  //     destination re-checks `project=` before it binds anything.
   const href = dest.href;
-  const open = async () => {
+  if (verifiedAt !== null) {
+    return (
+      <div
+        className={`${base} bg-surface-hover/50`}
+        data-testid="inbox-row"
+        data-artifact-id={item.artifactId}
+        data-dest="peer-verified"
+      >
+        <span className="flex-1 min-w-0 flex flex-col gap-1">
+          <span className="flex items-start gap-2">{inner}</span>
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={onNavigate}
+            className="self-start ml-7 px-2 py-0.5 rounded text-2xs font-medium bg-accent-blue-dim text-accent-blue hover:underline"
+            data-testid="inbox-open-peer"
+          >
+            Open in {item.projectName} ↗
+          </a>
+        </span>
+      </div>
+    );
+  }
+  const check = async () => {
     if (checking) return;
     setChecking(true);
     const ok = await verifyPeer(item);
     setChecking(false);
-    if (!ok) {
-      setRefused(true);
-      return;
-    }
-    window.open(href, "_blank", "noopener,noreferrer");
-    onNavigate();
+    if (ok) setVerifiedAt(Date.now());
+    else setRefused(true);
   };
   return (
     <button
       type="button"
-      onClick={() => void open()}
+      onClick={() => void check()}
       disabled={checking}
       aria-busy={checking}
       title={hint}
@@ -207,6 +252,7 @@ function Row({
       data-dest="peer"
     >
       {inner}
+      {checking && <span className="text-2xs text-text-muted self-center shrink-0" role="status">checking…</span>}
     </button>
   );
 }
@@ -289,7 +335,7 @@ export function InboxPanel({
   const t = inbox?.totals;
   return (
     <div data-testid="inbox-panel">
-      <div className="px-3 py-2 flex items-center justify-between gap-2 border-b border-border-subtle">
+      <div className="sticky top-0 z-10 bg-surface-elevated px-3 py-2 flex items-center justify-between gap-2 border-b border-border-subtle">
         <span className="text-xs font-semibold text-text-primary">
           Needs you
           {count > 0 && !inbox?.countsOnly && (
@@ -325,7 +371,7 @@ export function InboxPanel({
           Couldn't refresh the inbox{inbox ? "; showing the last list" : ""}.
         </div>
       )}
-      <div className="overflow-y-auto overscroll-contain max-h-[min(55vh,480px)]" data-testid="inbox-list">
+      <div data-testid="inbox-list">
         {inbox?.countsOnly ? null : empty ? (
           <div className="px-4 py-5 text-center" data-testid="inbox-empty">
             <div className="text-sm text-text-primary">{inbox ? "Nothing needs you" : loading ? "Checking projects…" : "No inbox yet"}</div>
@@ -339,7 +385,7 @@ export function InboxPanel({
           </div>
         ) : (
           <>
-            <Group title="Blocking an agent" items={groups.blocking} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
+            <Group title="Decisions and approvals" items={groups.blocking} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
             <Group title="Review when you can" items={groups.review} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
             <Group title="Offline projects" items={groups.offline} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
             {inbox?.truncated ? (
