@@ -106,8 +106,9 @@ describe("GET /api/context-bank", () => {
 });
 
 describe("the question lane, end to end (the rider)", () => {
-  it("a question-composed comment becomes an unanswered question in the read-model", async () => {
+  it.each([false, true])("a question-composed comment stays in the waiting-on-agent lane (draft verdict owed: %s)", async (draft) => {
     ctx.store.createArtifact({ id: "a1", type: "research", title: "Auth walk", content: {} });
+    if (!draft) ctx.store.updateArtifactStatus("a1", "approved");
     upsertProject(ctx.tmpDir);
 
     // Exactly what the Ask button now sends (web/src/stores/artifact.ts).
@@ -130,8 +131,8 @@ describe("the question lane, end to end (the rider)", () => {
     // WHOSE TURN — the question is owed BY the agent, so it belongs to the
     // waiting-on-agent lane and must stay out of the "what needs me" headline.
     expect(session.salience).toContain("waiting-on-agent");
-    expect(session.salience).not.toContain("needs-you");
-    expect(body.totals).toMatchObject({ needsYou: 0, waitingOnAgent: 1 });
+    expect(session.salience.includes("needs-you")).toBe(draft);
+    expect(body.totals).toMatchObject({ needsYou: draft ? 1 : 0, waitingOnAgent: 1 });
   });
 
   it("the SAME comment posted WITHOUT intent stays invisible to the lane (the bug it fixes)", async () => {

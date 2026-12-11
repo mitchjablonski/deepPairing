@@ -3119,13 +3119,55 @@ export class FileStore implements IStore {
    *  description (compensation for a verdict that 409'd after recording). No
    *  ledger mirror, no counter-instance: this undoes, it does not override. */
   retractRejectedApproach(description: string): void {
-    this.mutatePreferences((prefs) => {
-      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
-      const keep = rejected.filter((r) => r.description !== description);
-      if (keep.length === rejected.length) return false;
-      prefs.rejectedApproaches = keep;
-      return true;
-    });
+    this.mutatePreferences((prefs) =>
+      this.removeRejectedApproachRows(prefs, (r) => r.description === description).removed.length > 0);
+  }
+
+  /**
+   * #855 — remove rejected-approach rows from preferences.json WITHOUT
+   * rewriting the rows that stay. Every remover (companion retire, verdict
+   * compensation, CLI `stance retire`) goes through here instead of writing
+   * back `normalizeRejectedApproaches(...)` output: that read-path normalizer
+   * drops empty-description rows, migrates legacy strings and strips fields it
+   * doesn't know (ones a newer deepPairing wrote), so a retire used to silently
+   * rewrite stances nobody touched.
+   *
+   * Each RAW entry is matched on its normalized view (so matching sees exactly
+   * what the gate and the UI see); a matching entry is removed, and every other
+   * entry, including ones the normalizer would hide, is put back as the very
+   * value that was read, so it serializes byte for byte as before.
+   *
+   * Call it inside a `mutatePreferences` callback and return
+   * `removed.length > 0` from that callback. When nothing matches, or when
+   * `rejectedApproaches` is absent or not an array, it changes nothing, so the
+   * transaction writes nothing (a corrupt preferences.json reads as `{}` after
+   * loadJsonFile backs it up to `.corrupt`, so it always lands here as "absent").
+   *
+   * Returns the normalized views of the removed rows and of the visible rows
+   * that stay (for callers that reason about the survivors).
+   */
+  private removeRejectedApproachRows(
+    prefs: Record<string, any>,
+    matches: (row: RejectedApproach) => boolean,
+  ): { removed: RejectedApproach[]; kept: RejectedApproach[] } {
+    const raw: unknown = prefs.rejectedApproaches;
+    if (!Array.isArray(raw)) return { removed: [], kept: [] };
+    const removed: RejectedApproach[] = [];
+    const kept: RejectedApproach[] = [];
+    const keepRaw: unknown[] = [];
+    for (const entry of raw) {
+      // Same normalizer as the read path; undefined = a row it hides (empty
+      // description), which can never match and is kept untouched.
+      const view = this.normalizeRejectedApproaches([entry])[0];
+      if (view && matches(view)) {
+        removed.push(view);
+        continue;
+      }
+      if (view) kept.push(view);
+      keepRaw.push(entry);
+    }
+    if (removed.length > 0) prefs.rejectedApproaches = keepRaw;
+    return { removed, kept };
   }
 
   /** Migrate legacy string[] into RejectedApproach[] so downstream code sees one shape. */
@@ -3230,18 +3272,16 @@ export class FileStore implements IStore {
     // #680 slice 4 — retiring only page rule-outs (never published) writes no
     // global counter-approval either: the phrase stays project-local.
     let onlyPageRuleOuts = false;
+    // #855 — removes only the matching rows; every other row is written back
+    // exactly as it was read (removeRejectedApproachRows).
     const retireLocal = () => this.mutatePreferences((prefs) => {
-      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
-      const keep = rejected.filter(
-        (r) =>
-          !((description && r.description === description) || (concept && r.concept === concept)),
+      const { removed: gone } = this.removeRejectedApproachRows(
+        prefs,
+        (r) => !!((description && r.description === description) || (concept && r.concept === concept)),
       );
-      retired = rejected.length - keep.length;
-      const gone = rejected.filter((r) => !keep.includes(r));
+      retired = gone.length;
       onlyPageRuleOuts = gone.length > 0 && gone.every((r) => r.origin === "page_rule_out");
-      if (retired === 0) return false;
-      prefs.rejectedApproaches = keep;
-      return true;
+      return retired > 0;
     });
 
     const conceptKey = concept?.trim() || description?.trim() || "";

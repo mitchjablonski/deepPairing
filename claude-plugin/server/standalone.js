@@ -29965,6 +29965,7 @@ var AUTONOMY_POLICY_LINE = {
 
 // src/mcp/tools/types.ts
 var PENDING_DRAFT_TYPES = ["research", "spec", "plan", "decision", "code_change", "changeset", "page"];
+var PENDING_DRAFT_TYPE_SET = new Set(PENDING_DRAFT_TYPES);
 var WAITING_DRAFT_TYPES = ["research", "spec", "plan", "code_change", "changeset", "page", "debrief", "explainer"];
 var ACKNOWLEDGE_ONLY_DRAFT_TYPES = ["explainer", "debrief"];
 
@@ -30632,7 +30633,7 @@ function resolveProjectRoot(opts = {}) {
 }
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 var ASK_JSON = JSON.stringify({
@@ -30643,9 +30644,9 @@ var ASK_JSON = JSON.stringify({
   }
 });
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` (#470). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
+# If the agent's Bash command contains "stance allow" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -30691,7 +30692,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+allow([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
@@ -41951,7 +41952,6 @@ function validateReviewPostResult(identity, result) {
 }
 
 // src/store/stance-add.ts
-import crypto4 from "node:crypto";
 var STANCE_CONCEPT_MIN = 3;
 var STANCE_CONCEPT_MAX = 120;
 var STANCE_REASON_MIN = 3;
@@ -41969,8 +41969,6 @@ var RECOVERY_PROBES = [
   "deeppairing stance allow",
   "deeppairing stance exceptions revoke",
   "deeppairing stance add",
-  "deeppairing stance list",
-  "deeppairing stance retire",
   "deeppairing philosophy remove",
   "deeppairing philosophy publish off",
   "Allow this proposal once",
@@ -42070,10 +42068,6 @@ async function recordStance(store, input) {
   }
   return { status: result.status, row: result.row };
 }
-function stanceIdOf(row) {
-  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
-  return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
-}
 function stanceProvenance(r) {
   const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
   if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
@@ -42081,10 +42075,9 @@ function stanceProvenance(r) {
   if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
   return "rejected in the companion";
 }
-function formatRecordStanceOutcome(outcome, scope, options) {
+function formatRecordStanceOutcome(outcome, scope) {
   if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
   const row = outcome.row;
-  const id = stanceIdOf(row);
   const name = row.concept ?? row.description;
   if (outcome.status === "reason_added") {
     return {
@@ -42101,19 +42094,18 @@ function formatRecordStanceOutcome(outcome, scope, options) {
   if (outcome.status === "exists") {
     return {
       ok: true,
-      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` + (options?.includeCliRetireHint ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)` : `retire it in the companion ("Retire this stance" in the gate log)`) + " and add it again."
+      text: `Nothing changed: ${scope} already has the stance "${name}"` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, retire it ("Retire this stance" in the companion's gate log) and add it again.`
     };
   }
   return {
     ok: true,
     text: [
       "Stance recorded.",
-      `  ID:      ${id}`,
       `  Concept: "${name}"`,
       `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
       `  Scope:   ${scope} only (.deeppairing/preferences.json). ` + (outcome.publishable ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger." : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
       ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      options?.includeCliRetireHint ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).` : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
+      `To correct or remove it: "Retire this stance" in the companion's gate log when it fires, or delete its row from .deeppairing/preferences.json yourself (an agent edit there always asks).`
     ].join("\n")
   };
 }
@@ -45697,6 +45689,10 @@ async function probeDaemon(port, projectRoot2, timeoutMs = 1500) {
     return false;
   }
 }
+var MAX_PEER_COUNT = 1e6;
+function parsePeerCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
+}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
   try {
     const controller = new AbortController();
@@ -45706,12 +45702,17 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
-    return {
+    const identity = {
       pid: data.pid,
       projectRoot: data.projectRoot,
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    const pendingCount = parsePeerCount(data.pendingCount);
+    if (pendingCount !== void 0) identity.pendingCount = pendingCount;
+    const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
+    if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    return identity;
   } catch {
     return null;
   }
@@ -47080,7 +47081,7 @@ function upsertProject(projectRoot2, now = /* @__PURE__ */ new Date()) {
 }
 
 // src/session-id.ts
-import crypto5 from "node:crypto";
+import crypto4 from "node:crypto";
 import path22 from "node:path";
 function normalizeSessionLabel(value) {
   if (typeof value !== "string") return void 0;
@@ -47090,7 +47091,7 @@ function normalizeSessionLabel(value) {
 function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
   const projectName = path22.basename(projectRoot2);
   const safeProjectName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);
-  const projectHash = crypto5.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
+  const projectHash = crypto4.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
   const base = `session_${safeProjectName}_${projectHash}`;
   const sanitized = (claudeSessionIdRaw ?? "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);
   if (sanitized.length === 0) {
