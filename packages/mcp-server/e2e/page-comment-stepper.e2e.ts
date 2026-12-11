@@ -231,3 +231,44 @@ test("#858 a long root comment on a short viewport: the dock stays within the sc
     await daemon.close(info);
   }
 });
+
+test("#858 short viewport: a reply box dragged tall stays capped, Send stays reachable", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-stepper-short-composer";
+  try {
+    await seed(daemon, session);
+    await page.setViewportSize({ width: 1024, height: 480 });
+    const { pane, rows } = await openReview(page, daemon, session);
+    await rows.nth(0).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await rows.nth(0).click();
+    const reply = pane.getByTestId("page-stepper-reply");
+    await expect(reply).toBeEnabled({ timeout: 15_000 });
+    await reply.click();
+    const box = pane.getByLabel("Reply to comment 1");
+    await box.fill(Array.from({ length: 40 }, (_, i) => `reply line ${i + 1}`).join("\n"));
+    // As if the resize handle were dragged far down.
+    await box.evaluate((el) => { (el as HTMLElement).style.height = "2000px"; });
+    await page.waitForTimeout(300);
+    const m = await pane.getByTestId("page-comment-stepper").evaluate((el) => {
+      let n = el.parentElement;
+      while (n && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement;
+      const sb = n ? n.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      const d = el.getBoundingClientRect();
+      return { dockTop: d.top, dockBottom: d.bottom, sTop: Math.max(sb.top, 0), sBottom: Math.min(sb.bottom, innerHeight) };
+    });
+    expect(m.dockTop).toBeGreaterThanOrEqual(m.sTop);
+    expect(m.dockBottom).toBeLessThanOrEqual(m.sBottom + 1);
+    const send = pane.getByTestId("page-stepper-reply-send");
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await expect(pane.getByTestId("page-stepper-reply-cancel")).toBeInViewport({ ratio: 1 });
+    await expect(pane.getByTestId("page-stepper-close")).toBeInViewport({ ratio: 1 });
+    if (capture) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: `${SHOTS}/short-viewport-reply.png` });
+    }
+    await send.click({ trial: true });
+  } finally {
+    await daemon.close(info);
+  }
+});

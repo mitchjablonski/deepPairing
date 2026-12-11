@@ -547,3 +547,38 @@ describe("#858 second review — dismissal order, focus, dock height, draft revi
     expect(screen.getByTestId("page-stepper-reply-box")).toBeInTheDocument();
   });
 });
+
+describe("#858 third review — focus fallback and the reply box cap", () => {
+  it("closing from the dock with every list control below the view focuses the page frame", async () => {
+    seed();
+    const pane = scrollingPane();
+    render(<PageArtifact artifact={pageArtifact} />, { container: pane.appendChild(document.createElement("div")) });
+    fakeFrameWindow();
+    press("]");
+    const iframe = document.querySelector("iframe")!;
+    const spy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this === pane) return rect(0, 800);
+      if (this === iframe) return rect(100, 600);
+      return rect(900, 1000); // rows, filters, toolbar: all below the view
+    });
+    try {
+      await userEvent.click(screen.getByTestId("page-stepper-close"));
+      expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(iframe);
+    } finally {
+      spy.mockRestore();
+      pane.remove();
+    }
+  });
+
+  it("the reply box can't grow past a third of the dock's cap", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    press("]");
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    const box = screen.getByLabelText("Reply to comment 1");
+    expect(box.style.maxHeight).toMatch(/px$|vh$/);
+    expect(box.className).toMatch(/overflow-y-auto/);
+  });
+});

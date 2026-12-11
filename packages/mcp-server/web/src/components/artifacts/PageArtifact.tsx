@@ -1501,7 +1501,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     };
     const preferred = ids.map((id) => (id ? rowElement(root, id) : null)).find((el): el is HTMLElement => !!el && onScreen(el));
     const firstOnScreen = (sel: string) => Array.from(root.querySelectorAll<HTMLElement>(sel)).find(onScreen);
-    const fallback = firstOnScreen('[data-testid="page-annotation"]') ?? firstOnScreen('[data-testid^="page-queue-filter-"]');
+    // Every list control below the view: the page frame, then the review
+    // toolbar, whichever is on screen.
+    const fallback =
+      firstOnScreen('[data-testid="page-annotation"]') ??
+      firstOnScreen('[data-testid^="page-queue-filter-"]') ??
+      firstOnScreen("iframe") ??
+      firstOnScreen('[data-testid="page-expand-toggle"], [data-testid="page-shortcuts-toggle"]');
     (preferred ?? fallback)?.focus?.({ preventScroll: true });
   });
   /** Close the dock. Focus moves to a visible row only if it was in the

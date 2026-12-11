@@ -278,9 +278,12 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
               }
             }}
             rows={2}
+            // Resizable, but never taller than a third of the dock's cap, so
+            // Cancel and Send stay on screen; longer text scrolls inside it.
+            style={{ maxHeight: maxHeight && maxHeight > 0 ? `${Math.max(48, Math.floor(maxHeight / 3))}px` : "20vh" }}
             aria-label={`Reply to comment ${entry.index + 1}`}
             placeholder="Reply… (Ctrl/⌘+Enter to send, Esc to cancel)"
-            className="w-full resize-y rounded border border-border-default bg-surface-primary px-2 py-1.5 text-xs text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+            className="w-full resize-y overflow-y-auto rounded border border-border-default bg-surface-primary px-2 py-1.5 text-xs text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
           />
           <div className="flex justify-end gap-1.5">
             <button type="button" onClick={closeReply} className={BTN} data-testid="page-stepper-reply-cancel">
