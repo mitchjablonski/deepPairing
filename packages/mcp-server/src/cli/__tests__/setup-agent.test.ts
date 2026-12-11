@@ -431,6 +431,7 @@ describe("#854 — setup-agent pins the CLI version by default with --track-late
       fs.mkdirSync(path.join(fx.dir, ".deeppairing"), { recursive: true });
       fs.writeFileSync(path.join(fx.dir, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
       runSetupAgentCommand(fx.dir, ["--agent", "codex"], resolver("0.1.0"));
+      runSetupAgentCommand(fx.dir, ["--agent", "cursor"], resolver("0.1.0"));
 
       const ansiCsi = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g");
       const lines: string[] = [];
@@ -443,7 +444,9 @@ describe("#854 — setup-agent pins the CLI version by default with --track-late
       }
       const output = lines.join("\n").replace(ansiCsi, "");
       expect(output).toContain(`AGENTS.md pins deepPairing CLI v0.1.0 (running v${SERVER_VERSION})`);
-      expect(output).toContain(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent codex`);
+      expect(output).toContain(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent <agent>`);
+      expect(output).toContain(`.cursor/rules/deeppairing.mdc pins deepPairing CLI v0.1.0 (running v${SERVER_VERSION})`);
+      expect(output).toContain(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent cursor`);
       expect(output).toContain("resolve npm latest at each fresh guide entry");
       expect(output).not.toContain("dist/cli/init.js");
       expect(output).not.toContain("packages/mcp-server");
