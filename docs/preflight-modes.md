@@ -40,6 +40,13 @@ strict-stop they deny and stop the turn with a strict-specific reason
 gates like the others, and strict-stop's contract is that every gate stops. A
 fence fire never dedups in either mode.
 
+One exception to "every gate stops": a rejected-approach match found only in a
+removing or replacing context ("remove X", "don't switch to X", "replace X with
+Y") is an ask in both modes (#866). Its reason starts with
+`REJECTED_APPROACH_ASK`, names the stance and the cue word, and its fire is
+recorded as `kind: "ask"`. If a guardrail or fence also fires on the same call,
+that gate's own decision applies, with the stance note leading the reason.
+
 Strict guardrail stops neither consult nor write the 30-minute ask dedup stamp,
 including stamps left by an earlier default session. Every matching retry must
 stop. Switching back to ask retains its existing dedup behavior.

@@ -655,15 +655,27 @@ function containsAsPhraseUnicode(haystack: string, needle: string): boolean {
 export function findRejectedApproachMatch(
   proposalStrings: string[],
   rejected: RejectedApproach[],
-  opts: { rawEditText?: boolean; rawEditTextFrom?: number } = {},
+  opts: { rawEditText?: boolean; rawEditTextFrom?: number; negationGuard?: boolean } = {},
 ): RejectedApproachMatch | null {
   const clean = (s: string) => s.trim().toLowerCase();
   // #866 — every proposal string is tokenized at most once for all stances.
   const prepared = proposalStrings.map((s) => new PreparedProposal(s));
   const cache = new TokenCache();
+  // #866 negation guard — the first match found only in a negated context.
+  // Scanning goes on: any later match that ISN'T negated wins (hard block).
+  let firstNegated: RejectedApproachMatch | null = null;
   for (const rej of rejected) {
     const rejNormalized = clean(rej.description);
     if (!rejNormalized) continue;
+    const stanceText = `${rej.description} ${rej.concept ?? ""}`;
+    /** The match to return now, or null when it was negated (and recorded). */
+    const take = (m: RejectedApproachMatch, contexts: readonly string[]): RejectedApproachMatch | null => {
+      if (!opts.negationGuard) return m;
+      const cue = negatedContextCue(contexts, stanceText);
+      if (!cue) return m;
+      firstNegated ??= { ...m, negated: { cue } };
+      return null;
+    };
     // #680 slice 4 — a page "Rule this out" stance reaches ONLY a page's own
     // text, and only FORWARD: it blocks when the ruled-out phrase appears in a
     // page body block. Page bodies are the strings from `rawEditTextFrom` on,
@@ -699,7 +711,8 @@ export function findRejectedApproachMatch(
       // Whole rejection description present as a phrase in the PROPOSAL
       // (word-bounded, so a short stance can't match a fragment of a word).
       if (containsAsPhrase(p, rejNormalized)) {
-        return { proposal, rejected: rej, via: "surface" };
+        const m = take({ proposal, rejected: rej, via: "surface" }, opts.negationGuard ? phraseContexts(pp, rejNormalized) : []);
+        if (m) return m;
       }
       // REVERSE direction — the proposal appears INSIDE the rejection. P3: this
       // used the WHOLE description as the haystack, which made the lane
@@ -737,11 +750,14 @@ export function findRejectedApproachMatch(
         containsAsPhrase(specificNoun, p) &&
         (!rawEditText || tokenCoverage(specificNoun, pp) >= REVERSE_EDIT_MIN_COVERAGE)
       ) {
-        return { proposal, rejected: rej, via: "surface" };
+        // The whole proposal sits inside the stance: it is its own context.
+        const m = take({ proposal, rejected: rej, via: "surface" }, [p]);
+        if (m) return m;
       }
       // Specific noun of the rejection (post-colon), as a whole word.
       if (containsAsPhrase(p, specificNoun)) {
-        return { proposal, rejected: rej, via: "surface" };
+        const m = take({ proposal, rejected: rej, via: "surface" }, opts.negationGuard ? phraseContexts(pp, specificNoun) : []);
+        if (m) return m;
       }
       // (B) Concept match: every meaningful STEMMED concept token present as a
       // whole stemmed token in the proposal. Unified with the team lane on the
@@ -755,11 +771,86 @@ export function findRejectedApproachMatch(
       // proposal (see the LOCALITY note above), not anywhere in a whole file.
       if (conceptTokens.length >= 2) {
         const seg = conceptSegmentMatch(conceptTokens, pp);
-        if (seg) return { proposal, rejected: rej, via: "concept", segment: seg.text };
+        if (seg) {
+          const contexts = opts.negationGuard
+            ? pp.segments.filter((g) => conceptTokens.every((t) => g.tokens.has(t))).map((g) => g.text)
+            : [];
+          const m = take({ proposal, rejected: rej, via: "concept", segment: seg.text }, contexts);
+          if (m) return m;
+        }
       }
     }
   }
-  return null;
+  return firstNegated;
+}
+
+// ---------------------------------------------------------------------
+// #866 slice 1 — NEGATION GUARD.
+//
+// Every hard false block in the labeled corpus (7/24 must-pass attempts) was a
+// proposal that names the stance in order to move AWAY from it: "Remove the
+// Redis session cache", "Keep REST; do not switch to GraphQL", "Replace
+// moment.js date handling with date-fns". The words match; the intent is the
+// reverse. When EVERY context a match was found in (the line or sentence, or
+// the whole proposal for a short one) carries a negating or reversing cue, the
+// match is returned with `negated` set, and runPreflight turns it from a hard
+// block into a caution: the PreToolUse hook ASKS (even under strict-stop) with
+// a reason naming the stance; a present_* proposal is admitted with a visible
+// "matched your stance in a removing/replacing context" note in its preflight
+// trace. Never a silent allow.
+//
+// The cost is a softer catch, never a miss: "replace X with <the rejected
+// thing>" also carries a cue, so it asks instead of refusing. A cue that is
+// part of the stance itself ("no retry on payments" rejected), or a curated
+// synonym of a stance word ("remove" under "delete"), is ignored, so
+// re-proposing that stance still hard-blocks. A match whose context can't be
+// localized (a phrase spanning lines of a long proposal) stays a hard block.
+// ---------------------------------------------------------------------
+
+const NEGATION_CUE =
+  /(?<![a-z0-9-])(?:no longer|no|not|never|without|none|don['\u2019]?t|doesn['\u2019]?t|won['\u2019]?t|shouldn['\u2019]?t|do not|does not|instead of|rather than|stop(?:s|ped|ping)? using|get(?:ting)? rid of|rip(?:s|ping)? out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating) (?:off|away from)|out of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
+
+/** Every negation cue in `text`, normalized (lower case, single spaces, ' for \u2019). */
+export function negationCues(text: string): string[] {
+  const lower = text.toLowerCase().replace(/\u2019/g, "'").replace(/\s+/g, " ");
+  return [...lower.matchAll(NEGATION_CUE)].map((m) => m[0]);
+}
+
+/** Longest a whole proposal may be and still serve as its own context. */
+const NEGATION_WHOLE_PROPOSAL_MAX = 400;
+
+/**
+ * The cue that negates EVERY context, or null. Cues that also appear in the
+ * stance's own text don't count (the stance may itself be phrased negatively).
+ * No contexts → null: an unlocalized match stays a hard block.
+ */
+function negatedContextCue(contexts: readonly string[], stanceText: string): string | null {
+  if (contexts.length === 0) return null;
+  const ownCues = new Set(negationCues(stanceText));
+  const ownTokens = new Set(meaningfulTokens(stanceText));
+  // A cue word that IS a stance word, or its curated synonym ("remove" under a
+  // stance that says "delete"), is the approach itself, not a reversal of it.
+  const isOwn = (cue: string) => {
+    if (ownCues.has(cue)) return true;
+    const toks = meaningfulTokens(cue);
+    return toks.length > 0 && toks.every((t) => ownTokens.has(t));
+  };
+  let first: string | null = null;
+  for (const ctx of contexts) {
+    const cue = negationCues(ctx).find((c) => !isOwn(c));
+    if (!cue) return null;
+    first ??= cue;
+  }
+  return first;
+}
+
+/** The lines or sentences of `pp` that hold `phrase` (lower case) as whole
+ *  words. A phrase that only fits across segments falls back to the whole
+ *  proposal when it is short; otherwise no context. */
+function phraseContexts(pp: PreparedProposal, phrase: string): string[] {
+  const hits = pp.segments.map((g) => g.text).filter((t) => containsAsPhrase(t.toLowerCase(), phrase));
+  if (hits.length > 0) return hits;
+  return pp.lower.length <= NEGATION_WHOLE_PROPOSAL_MAX ? [pp.lower] : [];
 }
 
 /** What findRejectedApproachMatch found. */
@@ -770,6 +861,9 @@ export interface RejectedApproachMatch {
   /** #866 — for a concept-lane match, the line or sentence that held every
    *  stance token. */
   segment?: string;
+  /** #866 — set (with `negationGuard`) when every context of the match carries
+   *  a negating or reversing cue: a caution, not a hard block. */
+  negated?: { cue: string };
 }
 
 // ---------------------------------------------------------------------
@@ -852,8 +946,28 @@ export interface PreflightTracePartial {
 }
 
 export type PreflightResult =
-  | { blocked: false; trace: PreflightTracePartial }
+  | { blocked: false; trace: PreflightTracePartial; caution?: PreflightCaution }
   | { blocked: true; block: PreflightBlock; trace: PreflightTracePartial };
+
+/**
+ * #866 — a session stance matched, but only in a negated or reversing context
+ * (see NEGATION GUARD). Not a block: the PreToolUse hook turns it into an ask
+ * (even under strict-stop); a present_* proposal is admitted, and the trace
+ * carries a `negated` near-miss naming the stance.
+ */
+export interface PreflightCaution {
+  source: "session";
+  /** The human-facing ask text for the hook. Names the stance and the cue. */
+  message: string;
+  match: {
+    proposal: string;
+    description: string;
+    reason?: string;
+    concept?: string;
+    via: "surface" | "concept";
+    cue: string;
+  };
+}
 
 /**
  * Run both lanes of the pre-flight check (session-rejected first, then
@@ -980,14 +1094,17 @@ export function runPreflight(input: PreflightInput): PreflightResult {
   }
 
   // Lane 1 — session-scoped rejected approaches.
+  let caution: PreflightCaution | undefined;
   if (rejectedApproaches.length > 0) {
-    let match = findRejectedApproachMatch(proposalStrings, rejectedApproaches, { rawEditText, rawEditTextFrom });
+    let match = findRejectedApproachMatch(proposalStrings, rejectedApproaches, { rawEditText, rawEditTextFrom, negationGuard: true });
     // (A) concept↔concept fallback: if the prose path didn't catch it but the
     // agent NAMED a concept, compare that short string against each stored
     // rejected concept (exact normalized key OR full stemmed token
     // containment). Higher precision than concept-vs-prose, so blocking here is
     // consistent with the behavior invariant (clear normalized-concept match).
-    if (!match && proposalConcepts.length > 0) {
+    // #866 — also when the prose match was only negated: a NAMED concept that
+    // is the stance is a re-proposal however the prose around it reads.
+    if ((!match || match.negated) && proposalConcepts.length > 0) {
       for (const rej of rejectedApproaches) {
         if (!rej.concept) continue;
         const cc = findConceptToConceptMatch(proposalConcepts, [rej.concept]);
@@ -997,7 +1114,16 @@ export function runPreflight(input: PreflightInput): PreflightResult {
         }
       }
     }
-    if (match) {
+    if (match?.negated) {
+      caution = buildCaution(match, match.negated.cue);
+      nearMisses.push({
+        source: "session",
+        concept: match.rejected.concept ?? match.rejected.description,
+        reason: match.rejected.reason,
+        negated: true,
+        why: `Matched this stance, but in a removing or replacing context ("${match.negated.cue}"), so it was admitted for your review instead of refused.`,
+      });
+    } else if (match) {
       const reasonLine = match.rejected.reason
         ? `\nPrior rejection reason: "${match.rejected.reason}"`
         : "";
@@ -1153,6 +1279,31 @@ export function runPreflight(input: PreflightInput): PreflightResult {
       consideredCount: considered.length,
       consideredConcepts: considered,
       nearMisses,
+    },
+    ...(caution ? { caution } : {}),
+  };
+}
+
+/** #866 — the caution for a negated session match (see PreflightCaution). */
+function buildCaution(match: RejectedApproachMatch, cue: string): PreflightCaution {
+  const rej = match.rejected;
+  const reasonLine = rej.reason ? `\nPrior rejection reason: "${rej.reason}"` : "";
+  const conceptLine = rej.concept && rej.concept !== rej.description ? `\nMatched on underlying concept: "${rej.concept}".` : "";
+  const message =
+    `REJECTED_APPROACH_ASK: this change mentions your stance "${rej.description}", but in a removing or replacing context ` +
+    `("${cue}"). It looks like it may move away from that approach rather than bring it back, so it is paused for your ` +
+    `review instead of refused.${reasonLine}${conceptLine}\n\n` +
+    `Allow it if it removes or replaces the rejected approach; deny it if it brings that approach back.`;
+  return {
+    source: "session",
+    message,
+    match: {
+      proposal: match.proposal,
+      description: rej.description,
+      ...(rej.reason ? { reason: rej.reason } : {}),
+      ...(rej.concept ? { concept: rej.concept } : {}),
+      via: match.via,
+      cue,
     },
   };
 }

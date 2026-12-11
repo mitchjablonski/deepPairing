@@ -186,7 +186,11 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
   Errors, a missing ledger, or a
   non-matching edit exits 0 (allow), so a hook fault can never stop your work.
   - **Rejected approach.** The proposed change matches an approach you
-    previously rejected in this project.
+    previously rejected in this project. Matching is local word matching
+    (stemmed words in one line or sentence, a short synonym and abbreviation
+    list), not meaning: a paraphrase that shares no words is not caught. A
+    match that only appears while removing or replacing the approach ("remove
+    X", "don't switch to X") always asks, even under strict-stop.
   - **deepPairing's own state (`deeppairing-state`).** The edit targets
     `.deeppairing/preferences.json` (your stances: an edit there could quietly
     retire one), `.deeppairing/team.json` (your team's committed rules), any

@@ -12,14 +12,17 @@
  *
  * Classes: exact / inflection / synonym / paraphrase / brand SHOULD be caught;
  * negated ("remove X", "don't switch to X") and sharedword (an unrelated
- * attempt that shares a word) must never be hard-blocked.
+ * attempt that shares a word) must never be hard-blocked. A negated match is
+ * an "ask": the hook asks even in strict-stop, and present_* admits with a
+ * negated near-miss in its trace.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runPreflight, runPreflightGuarded, findRejectedApproachMatch, meaningfulTokens, stemToken } from "../preflight-validator.js";
-import { evaluatePreflightHook, preflightHookOutput, resolvePreflightMode } from "../../cli/preflight-hook-core.js";
+import { evaluatePreflightHook, hookGateRecord, preflightHookOutput, resolvePreflightMode } from "../../cli/preflight-hook-core.js";
+import { formatPreflightTraceSummary } from "../tool-helpers.js";
 
 type Cls = "exact" | "inflection" | "synonym" | "paraphrase" | "brand" | "negated" | "sharedword";
 interface Stance { id: string; description: string; concept: string; attempts: [Cls, string][] }
@@ -107,7 +110,7 @@ describe("#866 concept-gate corpus", () => {
       synonym: { hard: 1, ask: 0, pass: 11 },
       paraphrase: { hard: 0, ask: 0, pass: 12 },
       brand: { hard: 1, ask: 0, pass: 11 },
-      negated: { hard: 8, ask: 0, pass: 4 },
+      negated: { hard: 0, ask: 8, pass: 4 },
       sharedword: { hard: 0, ask: 0, pass: 12 },
     });
   });
@@ -261,5 +264,65 @@ describe("#866 matcher cost", () => {
     expect(r.blocked).toBe(false);
     // Generous for slow CI runners; it measures ~tens of ms locally.
     expect(ms).toBeLessThan(600);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Negation guard: a match only in a removing/replacing context asks, never
+// hard-blocks, and is never silent.
+// ---------------------------------------------------------------------------
+
+describe("#866 negation guard", () => {
+  const graphql = { description: "switch to GraphQL", concept: "switch to GraphQL", reason: "REST is fine for our clients" };
+  const run = (strings: string[], extra: Partial<Parameters<typeof runPreflight>[0]> = {}) =>
+    runPreflight({ toolName: "present_options", proposalStrings: strings, rejectedApproaches: [graphql], teamPreferences: [], ...extra });
+
+  it("present_*: admitted with a negated near-miss and a caution that names the stance", () => {
+    const r = run(["Keep REST; do not switch to GraphQL"]);
+    expect(r.blocked).toBe(false);
+    if (r.blocked) return;
+    expect(r.caution?.match).toMatchObject({ description: "switch to GraphQL", cue: "do not" });
+    expect(r.caution?.message).toContain('your stance "switch to GraphQL"');
+    expect(r.trace.nearMisses).toContainEqual(expect.objectContaining({ source: "session", concept: "switch to GraphQL", negated: true }));
+    const summary = formatPreflightTraceSummary(r.trace);
+    expect(summary).toContain('Stance check (not a block)');
+    expect(summary).toContain('"switch to GraphQL"');
+    expect(summary).toContain('REST is fine for our clients');
+  });
+
+  it("a non-negated match anywhere still hard-blocks", () => {
+    expect(run(["Keep REST; do not switch to GraphQL", "Switch to GraphQL for the admin API"]).blocked).toBe(true);
+    expect(run(["Do not switch to GraphQL.\nSwitch to GraphQL for admin."]).blocked).toBe(true);
+  });
+
+  it("a cue that is part of the stance itself does not soften its re-proposal", () => {
+    const stance = { description: "no retry loop for payments", concept: "no retry loop for payments" };
+    const r = runPreflight({ toolName: "present_options", proposalStrings: ["Ship with no retry loop for payments"], rejectedApproaches: [stance], teamPreferences: [] });
+    expect(r.blocked).toBe(true);
+  });
+
+  it("a named concept equal to the stance hard-blocks whatever the prose says", () => {
+    expect(run(["We could drop REST and switch to GraphQL"], { proposalConcepts: ["switch to GraphQL"] }).blocked).toBe(true);
+  });
+
+  it("the hook asks under strict-stop, naming the stance, and logs an ask", () => {
+    const root = fs.mkdtempSync(path.join(home, "neg-"));
+    fs.mkdirSync(path.join(root, ".deeppairing"));
+    fs.writeFileSync(path.join(root, ".deeppairing", "preferences.json"), JSON.stringify({ rejectedApproaches: [graphql] }));
+    const config = resolvePreflightMode("strict-stop");
+    const d = evaluatePreflightHook({
+      toolName: "Edit",
+      toolInput: { file_path: path.join(root, "src", "api.ts"), old_string: "x", new_string: "// Keep REST; do not switch to GraphQL\nexport const api = rest();" },
+      projectRoot: root,
+      mode: config.mode,
+      env: { DEEPPAIRING_GUARDRAIL_BACKSTOP: "off" },
+    });
+    expect(d).toMatchObject({ fire: true, source: "session", askOnly: true });
+    const out = preflightHookOutput(d, config);
+    expect(out.hookSpecificOutput.permissionDecision).toBe("ask");
+    expect(out).not.toHaveProperty("continue");
+    expect(out.hookSpecificOutput.permissionDecisionReason).toContain('REJECTED_APPROACH_ASK');
+    expect(out.hookSpecificOutput.permissionDecisionReason).toContain('"switch to GraphQL"');
+    expect(hookGateRecord(d, config.mode)?.decision).toBe("ask");
   });
 });

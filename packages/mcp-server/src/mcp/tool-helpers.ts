@@ -475,6 +475,13 @@ export function formatPreflightTraceSummary(trace: PreflightTracePartial): strin
     );
   }
   let out = ` Preflight: ${clauses.join("; ")}.`;
+  // #866 — a stance matched only in a removing/replacing context: admitted,
+  // but the agent is told exactly which stance and why it wasn't refused.
+  for (const n of nm.filter((x) => x.negated)) {
+    out += ` Stance check (not a block): this mentions your pair's rejected approach "${n.concept}" in a removing or replacing context, ` +
+      `so it was admitted instead of refused${n.reason ? ` (their reason: "${n.reason}")` : ""}. ` +
+      `If it actually brings that approach back, withdraw it and propose an alternative.`;
+  }
   const globals = nm.filter((n) => n.source === "global");
   // Q2 review LOW — cap the concatenation. Every additional nudge dilutes the
   // ones the agent should actually weigh, and a ledger with many adjacent

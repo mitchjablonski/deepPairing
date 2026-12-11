@@ -192,9 +192,20 @@ So you never have to make the same call twice:
     you reject a finding, plan, or spec without typing one, the stance is
     just its title, and only that phrase (word-bounded) is matched. None of
     the rewordings above would be caught.
-  - **False positives: allow once, or retire.** A proposal to *remove* global
-    mutable state from config is refused too, because it contains every word
-    of the concept. You have two ways out:
+  - **Removing or replacing it asks instead.** A proposal to *remove* global
+    mutable state from config contains every word of the concept, but it moves
+    away from the approach. When every line or sentence the match sits in
+    carries a removing or replacing word (*remove*, *replace*, *don't*,
+    *instead of*, *move off*, …), the gate doesn't refuse: a direct edit gets a
+    permission prompt naming the stance (even with
+    `DEEPPAIRING_PREFLIGHT_MODE=strict-stop`), and a `present_*` proposal is
+    admitted with a "matched your stance in a removing or replacing context"
+    note in its preflight trace. It's never let through silently. The cost is
+    a softer catch: *"replace X with the rejected thing"* also asks instead of
+    being refused. A proposal that names the stance as its own concept is
+    still refused.
+  - **False positives: allow once, or retire.** For any other wrong refusal,
+    you have two ways out:
     - **Allow this proposal once** (the block card's main button, or
       `deeppairing stance allow <blockId>` in your own terminal). You see
       exactly what would be created, give a reason, and that exact proposal
