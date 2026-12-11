@@ -59,14 +59,27 @@ participant's standalone results as possibly affected by a version break.
 Report them separately, as the stopping rules require.
 
 Because the nested commands are unpinned, they can resolve a newer version
-even on enrollment day. On the standalone path, record the version actually
-resolved at first activation and again during use, for example at the end
-interview. Use the same unpinned form the agent runs:
-`npx -y -p @deeppairing/mcp-server deeppairing --version`. Also record the
-daemon version that `deeppairing doctor` (without `--fix`) reports. Record
-only the version numbers, not the full output, which can contain paths. If
-either does not match 0.1.84, record the mismatch. Then agree a version hold
-or a documented deviation before any further outreach or enrollment.
+even on enrollment day. A separate `npx` run can also resolve a different
+version from the one the agent's launcher used. So check the running daemon
+instead, on both paths, at first activation and again during use, for example
+at the end interview. The check is read-only:
+
+1. Read `port` from the project's `.deeppairing/daemon.json`.
+2. Request `http://127.0.0.1:<port>/api/daemon-info`, for example with
+   `curl -s`. This needs no token and changes nothing.
+3. A healthy result is one JSON object with `"version":"0.1.84"` and a
+   `projectRoot` equal to the participant's project.
+
+A launcher that resolves a newer version restarts an older daemon, so a
+newer launcher shows up in this check. Also record the launcher itself: the
+command text in the deepPairing block, or the installed plugin version. Do
+not run a separate `npx` command for this. Record only the version and
+whether `projectRoot` matched, not the output, which contains a path.
+
+If the version is not 0.1.84, record the mismatch. If the check cannot run
+(no daemon, no answer, or a different `projectRoot`), the version is
+unverifiable. In either case, pause and agree a version hold or a documented
+deviation before any further outreach or enrollment.
 
 For every participant, record the agent, the agent's own version, the install
 path, and the deepPairing version and source commit. Other install methods,
@@ -398,8 +411,10 @@ The standalone path writes more local files. In v0.1.84 the code writes these:
   to npm, not deepPairing, so the pilot does not clean it.
 
 Before the pilot, inventory which of these paths already exist and record
-whether the plugin is already installed and its relevant preferences. On the
-plugin path, also record whether `.deeppairing/`,
+whether the plugin is already installed and its relevant preferences. On both
+paths, record whether the project's `.deeppairing/preferences.json` existed
+before. Recorded rejections and stances are written there. On the plugin
+path, also record whether `.deeppairing/`,
 `.deeppairing/hooks/checkpoint.mjs`, the `.gitignore` line, `.claude/` and
 the checkpoint row in `.claude/settings.local.json` existed before. On the
 standalone path, also record whether the instruction file, the deepPairing
@@ -407,8 +422,9 @@ block, `.deeppairing/` and its hooks, the `.gitignore` line and
 `.claude/settings.local.json` existed before.
 
 Before the pilot touches anything, the participant saves a local snapshot of
-each existing file the pilot may change: `.claude/settings.local.json`, the
-instruction file, `.gitignore` and any existing deepPairing hook scripts. The
+each existing file the pilot may change: `.deeppairing/preferences.json` (on
+both paths), `.claude/settings.local.json`, the instruction file, `.gitignore`
+and any existing deepPairing hook scripts. The
 snapshot stays on the participant's machine and is never collected. At
 offboarding, use it only to restore a replaced row, block or script
 surgically, keeping any later changes the participant made. Never restore a
@@ -432,6 +448,11 @@ pilot session files, remove only the pilot's daemon-log entries, and surgically
 remove pilot-created ledger/registry entries. Remove exactly the entries the
 pilot owns, and nothing else.
 
+- Both paths: in `.deeppairing/preferences.json`, remove only the rows the
+  pilot added, such as stances under `rejectedApproaches` and entries under
+  `approvedPatterns`. Restore any pre-pilot row the pilot changed from the
+  snapshot. Keep every later edit the participant made. Delete the file only
+  if the pilot created it and nothing else remains in it.
 - Plugin path: the checkpoint row in `.claude/settings.local.json`, the
   `checkpoint.mjs` script, and the `.gitignore` line, each only if the pilot
   added it.
@@ -446,8 +467,8 @@ pilot owns, and nothing else.
 - Remove a directory, such as `.claude/`, `.deeppairing/`, `.cursor/rules/`
   or `.github/`, only if the pilot created it and it is empty once the
   pilot's entries are gone.
- Include only pilot-created HTML
-files under `.deeppairing/exports/` in that inventory and cleanup, after the same
+
+Include only pilot-created HTML files under `.deeppairing/exports/` in that inventory and cleanup, after the same
 writer/quiescence checks; preserve pre-existing or unrelated exports and never
 delete the entire exports directory. Never instruct participants to delete a
 whole pre-existing global file or directory. The custodian records completion

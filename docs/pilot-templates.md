@@ -80,20 +80,27 @@ placeholders, not observations or claims that the pilot has started.
 - Agent; agent version; install path (Claude Code plugin / standalone `npx`):
 - Standalone `--agent` value and instruction file written:
 - Plugin footprint inventory before the pilot (existed / absent / n/a):
-  `.deeppairing/`; `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
+  `.deeppairing/`; `.deeppairing/preferences.json`;
+  `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
   `.claude/`; checkpoint row in `.claude/settings.local.json`:
 - Plugin footprint after the pilot (added / removed / left at participant's
   choice / could not isolate):
 - Standalone footprint inventory before the pilot (existed / absent / n/a):
-  instruction file; deepPairing block; `.deeppairing/`; `.deeppairing/hooks/`;
+  instruction file; deepPairing block; `.deeppairing/`;
+  `.deeppairing/preferences.json`; `.deeppairing/hooks/`;
   `.gitignore` line; `.claude/` and `.claude/settings.local.json`;
   `~/.deeppairing/projects.json` entry; participant kept local backups:
 - Standalone footprint after the pilot (added / removed / left at
   participant's choice / could not isolate):
 - Newer npm release during this window: yes / no / unknown:
-- Resolved version at first activation (`--version`; doctor daemon version):
-- Resolved version during use or at end interview (`--version`; doctor):
-- Version mismatch vs 0.1.84; agreed hold or documented deviation:
+- Launcher: deepPairing block command text or installed plugin version:
+- Running daemon at first activation (`/api/daemon-info`): version;
+  `projectRoot` matched yes / no; unverifiable:
+- Running daemon during use or at end interview (`/api/daemon-info`):
+  version; `projectRoot` matched yes / no; unverifiable:
+- Version mismatch or unverifiable; agreed hold or documented deviation:
+- Pilot-added `preferences.json` rows removed; changed rows restored from
+  the snapshot; later participant edits kept:
 - Local pre-pilot snapshot taken by participant (not collected): yes / no:
 - Capability differences observed for this agent (expected, not deviations):
 - Suitable task category; real / synthetic / personal:
