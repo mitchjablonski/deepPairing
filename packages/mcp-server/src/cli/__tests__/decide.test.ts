@@ -200,7 +200,7 @@ describe("deeppairing decide — live daemon flows", () => {
 
     const stateAfter = store.getFullState();
     expect(stateAfter.artifacts.find((a) => a.id === decision.artifactId)?.status).toBe("rejected");
-    expect(stateAfter.comments.some((c) => c.artifactId === decision.artifactId && c.verdictFeedback && c.content === "Keep state in-process only")).toBe(true);
+    expect(stateAfter.comments.some((c) => c.target.artifactId === decision.artifactId && c.verdictFeedback && c.content === "Keep state in-process only")).toBe(true);
     expect(stateAfter.sessionMemory.rejectedApproaches.some((r) => r.concept === "distributed cache")).toBe(true);
   });
 
@@ -308,7 +308,7 @@ describe("deeppairing decide — fencing, dropped-response reconciliation & part
 
     const after = store.getFullState();
     expect(after.artifacts.find((a) => a.id === d1.artifactId)?.status).toBe("superseded");
-    expect(after.comments.filter((c) => c.artifactId === d1.artifactId && c.verdictFeedback)).toHaveLength(0);
+    expect(after.comments.filter((c) => c.target.artifactId === d1.artifactId && c.verdictFeedback)).toHaveLength(0);
     expect(after.sessionMemory.rejectedApproaches).toHaveLength(0);
   });
 
@@ -340,7 +340,7 @@ describe("deeppairing decide — fencing, dropped-response reconciliation & part
     expect(t1.err.join("")).toMatch(/already answered/i);
     expect(store.getFullState().decisions[0]!.response?.optionId).toBe("opt_sqlite");
     expect(store.getFullState().artifacts.find((a) => a.id === dA.artifactId)?.status).toBe("approved");
-    expect(store.getFullState().comments.filter((c) => c.artifactId === dA.artifactId && c.verdictFeedback)).toHaveLength(0);
+    expect(store.getFullState().comments.filter((c) => c.target.artifactId === dA.artifactId && c.verdictFeedback)).toHaveLength(0);
     expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
 
     // Case 2: terminal rejects while UI later tries to pick -> 409 verdict_already_final.
@@ -483,7 +483,7 @@ describe("deeppairing decide — fencing, dropped-response reconciliation & part
 
     const stateAfter = store.getFullState();
     const art = stateAfter.artifacts.find((a) => a.id === d.artifactId)!;
-    expect(stateAfter.comments.filter((c) => c.artifactId === d.artifactId && c.verdictFeedback)).toHaveLength(1);
+    expect(stateAfter.comments.filter((c) => c.target.artifactId === d.artifactId && c.verdictFeedback)).toHaveLength(1);
     expect((art.statusHistory ?? []).filter((h) => h.status === "rejected")).toHaveLength(1);
   });
 
