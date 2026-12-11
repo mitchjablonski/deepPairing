@@ -351,10 +351,56 @@ describe("context bank — the other open loops", () => {
     expect(onlySession("alpha", "s1").draftReviewCount).toBe(2);
   });
 
+  // #849 — the bank used to count only decisions plus changeset/code_change
+  // drafts, so a session holding a draft plan, spec, findings or page read as
+  // quiet. It now uses the daemon's pendingCount rule (isDraftAwaitingReview).
+  it.each(["plan", "spec", "research", "page"])("a lone draft %s needs you", (type) => {
+    const root = project("alpha");
+    writeSession(root, "s1", { artifacts: [{ id: "art_1", type, status: "draft", createdAt: ISO(1) }] });
+    const s = onlySession("alpha", "s1");
+    expect(s.pendingCount).toBe(1);
+    expect(s.draftReviewCount).toBe(1);
+    expect(s.salience).toContain("needs-you");
+    expect(s.salience).not.toContain("quiet");
+  });
+
+  it("counts only DRAFTS, like the daemon — a reviewing or rejected card does not need you", () => {
+    const root = project("alpha");
+    writeSession(root, "s1", {
+      artifacts: [
+        { id: "art_1", type: "changeset", status: "reviewing", createdAt: ISO(2) },
+        { id: "art_2", type: "plan", status: "rejected", createdAt: ISO(2) },
+        { id: "art_3", type: "explainer", status: "draft", createdAt: ISO(1) },
+        { id: "art_4", type: "reasoning", status: "draft", createdAt: ISO(1) },
+      ],
+    });
+    const s = onlySession("alpha", "s1");
+    expect(s.pendingCount).toBe(0);
+    expect(s.draftReviewCount).toBe(0);
+    expect(s.salience).not.toContain("needs-you");
+  });
+
+  it("a draft decision counts once in pendingCount and not in draftReviewCount", () => {
+    const root = project("alpha");
+    writeSession(root, "s1", {
+      artifacts: [
+        { id: "art_dec_1", type: "decision", createdAt: ISO(70) },
+        { id: "art_plan", type: "plan", createdAt: ISO(2) },
+      ],
+      decisions: [openDecisionRecord()],
+    });
+    const s = onlySession("alpha", "s1");
+    expect(s.openDecisionCount).toBe(1);
+    expect(s.draftReviewCount).toBe(1);
+    expect(s.pendingCount).toBe(2);
+  });
+
   it("counts unanswered QUESTIONS — the lane that only works when intent is set", () => {
     const root = project("alpha");
     writeSession(root, "s1", {
-      artifacts: [{ id: "art_1", type: "research", title: "Auth walk", createdAt: ISO(3) }],
+      // Approved, so the only open loop is the question (#849: a DRAFT research
+      // would itself need you).
+      artifacts: [{ id: "art_1", type: "research", status: "approved", title: "Auth walk", createdAt: ISO(3) }],
       comments: [
         { id: "c_q", artifactId: "art_1", author: "human", intent: "question", content: "Why does auth verify before the cache check?", target: { artifactId: "art_1" }, createdAt: ISO(2) },
         { id: "c_plain", artifactId: "art_1", author: "human", content: "nice", target: { artifactId: "art_1" }, createdAt: ISO(2) },
@@ -389,7 +435,7 @@ describe("context bank — the other open loops", () => {
 describe("context bank — salience", () => {
   it("no open loops and recent activity → quiet, not needs-you", () => {
     const root = project("alpha");
-    writeSession(root, "s1", { artifacts: [{ id: "art_1", type: "research", createdAt: ISO(1) }] });
+    writeSession(root, "s1", { artifacts: [{ id: "art_1", type: "research", status: "reviewing", createdAt: ISO(1) }] });
     const s = onlySession("alpha", "s1");
     expect(s.salience).toContain("quiet");
     expect(s.salience).not.toContain("needs-you");
@@ -415,11 +461,13 @@ describe("context bank — salience", () => {
     expect(onlySession("alpha", "s1").salience).toContain("done");
   });
 
-  it("one lingering draft means quiet, NOT done", () => {
+  it("one lingering informational draft means quiet, NOT done", () => {
     const root = project("alpha");
     writeSession(root, "s1", {
       artifacts: [
-        { id: "art_1", type: "research", status: "draft", createdAt: ISO(2) },
+        // An unread explainer owes a read, not a verdict (#849: a reviewable
+        // draft would read as needs-you instead).
+        { id: "art_1", type: "explainer", status: "draft", createdAt: ISO(2) },
         { id: "art_2", type: "debrief", status: "approved", content: { summary: "Shipped it." }, createdAt: ISO(1) },
       ],
     });
@@ -463,7 +511,7 @@ describe("context bank — whose turn is it (the needs-you / waiting-on-agent sp
   it("the PROJECT rollup counts the two lanes separately — questions never inflate needsYou", () => {
     const withQuestion = project("questions-only");
     writeSession(withQuestion, "s1", {
-      artifacts: [{ id: "art_1", type: "research", createdAt: ISO(3) }],
+      artifacts: [{ id: "art_1", type: "research", status: "approved", createdAt: ISO(3) }],
       comments: [
         { id: "c_q", artifactId: "art_1", author: "human", intent: "question", content: "why?", target: { artifactId: "art_1" }, createdAt: ISO(2) },
       ],

@@ -202,7 +202,8 @@ describe("PageArtifact — re-anchor an orphaned comment (#727)", () => {
     // Focus goes to the bar; pointing is on so a click in the page is the spot.
     expect(document.activeElement).toBe(within(bar).getByTestId("page-reanchor-cancel"));
     const mode = win.postMessage.mock.calls.map((c) => c[0]).filter((m: any) => m?.dp === "mode").at(-1);
-    expect(mode).toMatchObject({ annotate: true });
+    // #856 — picking a spot shows the hover outline even in reading mode.
+    expect(mode).toMatchObject({ annotate: true, hover: true });
     expect(live()).toMatch(/^Re-anchoring comment 1\./);
 
     fromFrame(win, { dp: "anchor", anchor: NEW_SPOT });

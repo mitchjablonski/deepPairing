@@ -28,13 +28,14 @@ import { DaemonClient } from "../client.js";
 import { FileStore } from "../../store/file-store.js";
 import { ownLockIdentity } from "../../store/file-lock.js";
 import type { IStore } from "../../store/store-interface.js";
-import { projectHashOf } from "../../project-root.js";
+import { projectHashOf, BASE_PORT, PORT_SPAN } from "../../project-root.js";
 import { createStandaloneSessionId } from "../../standalone-session-id.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
 import { ERROR_CODES } from "../../error-codes.js";
 import { getGlobalStore } from "../../store/global-store.js";
 import { readMetrics } from "../../store/metrics-store.js";
 import { PENDING_DRAFT_TYPES } from "../../mcp/tools/types.js";
+import { buildContextBank } from "../../store/context-bank.js";
 // The web "waiting on you" set — imported here (a server-project test, so no web
 // tsconfig rootDir boundary) to pin it EQUAL to the server's PENDING_DRAFT_TYPES.
 import { REVIEWABLE_TYPES } from "../../../web/src/lib/pending.js";
@@ -2237,6 +2238,122 @@ describe("#190 — 'waiting on you' set parity (daemon badge + web banner == PEN
       headers: { "X-Project-Hash": projectHashOf(tmpDir) },
     });
     expect((await res2.json()).pendingCount).toBe(1);
+  });
+});
+
+// #849 — two drifts in the cross-project "waiting on you" count. (1) The
+// /api/projects sweep read pendingCount off probeDaemonIdentity, which dropped
+// it, so every live peer showed 0. (2) The context bank's "needs you" counted
+// only decisions plus changeset/code_change drafts, so a draft plan, spec,
+// findings or page read as quiet. Both now use isDraftAwaitingReview.
+describe("#849 — the switcher's waiting count and the bank's needs-you count", () => {
+  // Every reviewable type as a draft, the informational/narration kinds as
+  // drafts, and every reviewable type again in a non-draft status.
+  function seedMixedArtifacts(store: IStore): void {
+    let i = 0;
+    for (const type of [...PENDING_DRAFT_TYPES, "explainer", "debrief", "reasoning"]) {
+      store.createArtifact({ id: `mix_${i++}`, type, title: `${type} draft`, content: {} });
+    }
+    const statuses = ["approved", "revised", "obsolete", "reviewing", "rejected"] as const;
+    for (const type of PENDING_DRAFT_TYPES) {
+      const id = `mix_${i++}`;
+      store.createArtifact({ id, type, title: `${type} settled`, content: {} });
+      store.updateArtifactStatus(id, statuses[i % statuses.length]!);
+    }
+  }
+
+  it("the context bank's needs-you equals the daemon's pendingCount for the same artifacts", async () => {
+    const { tmpDir, daemon } = makeDaemon();
+    const store = daemon.createSession("s_bank_parity");
+    seedMixedArtifacts(store);
+    // A second session: a lone draft plan (the type the old bank rule missed).
+    const other = daemon.createSession("s_bank_parity_plan");
+    other.createArtifact({ id: "lone_plan", type: "plan", title: "a plan", content: {} });
+    store.forceFlush();
+    other.forceFlush();
+
+    const res = await daemon.app.request("/api/daemon-info", {
+      headers: { "X-Project-Hash": projectHashOf(tmpDir) },
+    });
+    const daemonCount = (await res.json()).pendingCount;
+    expect(daemonCount).toBe(PENDING_DRAFT_TYPES.length + 1);
+
+    const bank = buildContextBank({
+      registry: [{ projectRoot: tmpDir, name: path.basename(tmpDir), lastSeen: new Date().toISOString(), stale: false }],
+    });
+    const sessions = bank.projects[0]!.sessions;
+    const bankCount = sessions.reduce((n, s) => n + s.pendingCount, 0);
+    expect(bankCount).toBe(daemonCount);
+    expect(sessions.find((s) => s.sessionId === "s_bank_parity")).toMatchObject({
+      openDecisions: [],
+      missingDecisionReceiptCount: 1,
+    });
+    // The plan-only session, quiet under the old rule, now needs you.
+    const planOnly = sessions.find((s) => s.sessionId === "s_bank_parity_plan")!;
+    expect(planOnly.pendingCount).toBe(1);
+    expect(planOnly.draftReviewCount).toBe(1);
+    expect(planOnly.salience).toContain("needs-you");
+    expect(planOnly.salience).not.toContain("quiet");
+  });
+
+  it("keeps ended and unverified standalone reviews in the bank without pending work", async () => {
+    const { tmpDir, daemon } = makeDaemon();
+    const sessionId = createStandaloneSessionId(tmpDir);
+    const store = daemon.createSession(sessionId);
+    store.createArtifact({ id: "plan", type: "plan", title: "Keep this history", content: { steps: [], estimatedChanges: 0 } });
+    store.forceFlush();
+    const registry = [{ projectRoot: tmpDir, name: "parity", lastSeen: new Date().toISOString(), stale: false }];
+    const readCounts = async () => {
+      const res = await daemon.app.request("/api/daemon-info", {
+        headers: { "X-Project-Hash": projectHashOf(tmpDir) },
+      });
+      expect(res.status).toBe(200);
+      const bank = buildContextBank({ registry });
+      return { live: (await res.json()).pendingCount, session: bank.projects[0]!.sessions.find((row) => row.sessionId === sessionId) };
+    };
+
+    const open = await readCounts();
+    expect(open.live).toBe(1);
+    expect(open.session).toMatchObject({ pendingCount: 1, draftReviewCount: 1 });
+
+    await daemon.standaloneCloseout.end(sessionId);
+    const ended = await readCounts();
+    expect(ended.live).toBe(0);
+    expect(ended.session).toMatchObject({ artifactCount: 1, pendingCount: 0, draftReviewCount: 0 });
+    expect(ended.session?.salience).not.toContain("needs-you");
+    expect(store.getArtifacts()[0]?.status).toBe("draft");
+
+    fs.writeFileSync(path.join(tmpDir, ".deeppairing", "sessions", sessionId, "review-ended.json"), "{ invalid");
+    const unverified = await readCounts();
+    expect(unverified.live).toBe(0);
+    expect(unverified.session).toMatchObject({ artifactCount: 1, pendingCount: 0, draftReviewCount: 0 });
+    expect(unverified.session?.salience).not.toContain("needs-you");
+  });
+
+  it("/api/projects reports a live peer's pendingCount instead of 0", async () => {
+    const peer = makeDaemon();
+    const peerStore = peer.daemon.createSession("s_peer");
+    peerStore.createArtifact({ id: "peer_plan", type: "plan", title: "peer plan", content: {} });
+    // Bind the peer inside this worker's sweep window (test-port-window setup
+    // relocates it far from the canonical 3847-3974 range). The last slot keeps
+    // clear of the port-sweep suite's low offsets.
+    const peerPort = BASE_PORT + PORT_SPAN - 1;
+    let server!: ServerType;
+    await new Promise<void>((resolve) => {
+      server = serve({ fetch: peer.daemon.app.fetch, port: peerPort }, () => resolve());
+    });
+    try {
+      const { daemon } = makeDaemon();
+      const res = await daemon.app.request("/api/projects?fresh=1");
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const entry = body.projects.find((p: { port: number }) => p.port === peerPort);
+      expect(entry).toBeDefined();
+      expect(entry.projectRoot).toBe(peer.tmpDir);
+      expect(entry.pendingCount).toBe(1);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
