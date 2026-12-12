@@ -6,7 +6,7 @@ deepPairing puts the consequential choices a coding agent makes in front of a hu
 
 *Synthetic plan captured in the Companion from a source build of main.*
 
-No account and no telemetry. Review data stays on your machine until you share an exported page or post a PR review yourself.
+No account and no telemetry. Review data stays local by default. You can share an export, post a PR review, or [invite a reader to a standalone session](docs/remote-review.md).
 
 ## Get started
 
@@ -92,7 +92,7 @@ You need Claude Code and Node on your `PATH`. Node 22 or 24 is recommended. Node
 
 If something is stuck, run `/deeppairing:doctor` (or `deeppairing doctor`) — it checks daemon, hook, ledger, clock, and standalone end-marker health — and see [docs/troubleshooting.md](docs/troubleshooting.md).
 
-If you launch the MCP wrapper from a harness, set `DEEPPAIRING_SESSION_LABEL` in the wrapper environment to name the current session in the Companion. It accepts up to 80 characters after whitespace normalization. The latest wrapper registration for the session determines its label. Supply the same label when launching a fresh wrapper. Standalone CLI reviews use their existing labels.
+The Companion names each Claude Code session after the session's own name: the name you give it with `/rename` (or its agent name), otherwise the title Claude Code generates. The wrapper scans a bounded window of the local session transcript (its start and end, then newly appended lines). It may JSON-parse lines that look like name records, but keeps only those name fields, and it refreshes the label when the session is renamed. The name stays in the local daemon's memory and doesn't count as agent activity. To override it, for example from a harness, set `DEEPPAIRING_SESSION_LABEL` in the wrapper environment. An explicit label always takes precedence over a derived name. It accepts up to 80 characters after whitespace normalization, and control and bidirectional-formatting characters are removed. The latest wrapper registration for the session determines its label. Supply the same label when launching a fresh wrapper. Standalone CLI reviews use their existing labels.
 
 ## Standalone CLI
 
@@ -105,10 +105,10 @@ To build from source instead, use a clone with pnpm 10.33.0 and Node 22.13+ with
 **Point your agent at the guide.** Run this in your project.
 
 ```bash
-deeppairing setup-agent --agent codex      # or cursor, copilot, opencode, generic. Add --dry-run to preview.
+deeppairing setup-agent --agent codex      # or cursor, copilot, opencode, generic; --dry-run to preview, --track-latest to unpin
 ```
 
-It adds a short marked block telling the agent to run `deeppairing guide` at the start of a task. The block goes in `AGENTS.md` for Codex, OpenCode, and `generic`, `.cursor/rules/deeppairing.mdc` for Cursor, and `.github/copilot-instructions.md` for Copilot. Reruns replace the block in place, an existing file is backed up first, and nothing outside the block changes. It writes at the root of the Git repository you run it in, or the worktree root in a linked worktree, and prints the absolute path it wrote. For an npm install, the block runs `npx -y -p @deeppairing/mcp-server deeppairing guide`. That command is not pinned, even when you run `setup-agent` from a pinned local install. To use your pinned local CLI, change the command in the block to `npx --no-install deeppairing guide`. A rerun puts the unpinned command back. For a source build, the block contains an absolute path to your clone, so keep that file out of commits.
+It adds a short marked block telling the agent to run `deeppairing guide` at the start of a task. The block goes in `AGENTS.md` for Codex, OpenCode, and `generic`, `.cursor/rules/deeppairing.mdc` for Cursor, and `.github/copilot-instructions.md` for Copilot. Reruns replace the block in place, an existing file is backed up first, and nothing outside the block changes. It writes at the root of the Git repository you run it in, or the worktree root in a linked worktree, and prints the absolute path it wrote. For a published npm install, both the written block and the printed guide pin the CLI version you ran (`npx -y -p @deeppairing/mcp-server@<version> deeppairing guide`) so mid-task releases cannot shift the contract underneath it; pass `--track-latest` to resolve npm `latest` at each fresh `guide` entry (each rendered `guide` run still prints version-pinned commands for that task), or re-run `setup-agent` from a newer CLI version to upgrade the pin. `deeppairing doctor` notes any pinned block older than the running CLI as informational. To use a project-local `npm install -D --save-exact deeppairing` binary, change the command in the block to `npx --no-install deeppairing guide`. For a source build, the block contains an absolute path to your clone, so keep that file out of commits.
 
 The optional [deepPairing skill](skills/deeppairing/SKILL.md) also points the agent to the guide. It runs `npx -y deeppairing guide`. A project that installed `deeppairing` locally can run its pinned CLI with `npx --no-install deeppairing guide` instead. For a source build, `setup-agent` records the absolute path to `dist/cli/init.js`.
 

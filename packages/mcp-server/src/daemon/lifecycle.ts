@@ -19,6 +19,8 @@ export interface DaemonInfo {
   pid: number;
   port: number;
   startedAt: string;
+  /** Identifies the specific daemon startup. Older discovery files can omit it. */
+  instanceId?: string;
   /**
    * II1 — shared secret required by every `/api/internal/*` route. Optional
    * because (a) older daemons running an older build won't have minted one

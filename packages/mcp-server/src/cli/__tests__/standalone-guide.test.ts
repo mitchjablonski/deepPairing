@@ -15,6 +15,8 @@ import {
   renderStandaloneGuide,
   standaloneGuideJson,
 } from "../standalone-guide.js";
+import { PACKAGE_NAME, formatCliInvocation } from "../../cli-invocation.js";
+import { SERVER_VERSION } from "../../version.js";
 import { validatePresentOptionsInput } from "../../mcp/validate-tool-input.js";
 import { DECISION_NON_ANSWERABLE_STATUSES, HtmlAnchorSchema } from "@deeppairing/shared";
 import { spawnSync } from "node:child_process";
@@ -276,4 +278,13 @@ describe("deeppairing guide (#681)", () => {
     expect(pageUsage.stdout).toBe("");
     expect(pageUsage.stderr).toContain("deeppairing read-page-feedback --session-id ID --artifact-id ID");
   }, 60_000);
+
+  it("embeds the pinned npm invocation when given and preserves --track-latest opt-out (#854)", () => {
+    const pinnedInv = formatCliInvocation({ installed: true, cliPath: null, version: SERVER_VERSION });
+    const unpinnedInv = formatCliInvocation({ installed: true, cliPath: null, version: null });
+    expect(renderStandaloneGuide(pinnedInv)).toContain(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing`);
+    expect(standaloneGuideJson(pinnedInv).invocation).toBe(pinnedInv);
+    expect(renderStandaloneGuide(unpinnedInv)).not.toContain(`${PACKAGE_NAME}@${SERVER_VERSION}`);
+    expect(standaloneGuideJson(unpinnedInv).invocation).toBe(unpinnedInv);
+  });
 });

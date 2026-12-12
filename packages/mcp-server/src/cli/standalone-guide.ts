@@ -76,7 +76,7 @@ const OPTIONS_EXAMPLE = {
  * path for a source checkout); every command below is written as
  * `deeppairing <cmd>` against it.
  */
-export function renderStandaloneGuide(invocation: string = cliInvocation()): string {
+export function renderStandaloneGuide(invocation: string = cliInvocation("", { pinVersion: true })): string {
   const pageCapMiB = PAGE_HTML_MAX_BYTES / (1024 * 1024);
   return `deepPairing standalone protocol (v${SERVER_VERSION})
 
@@ -433,7 +433,7 @@ NOTE, CLAUDE CODE ONLY (skip this unless you are Claude Code)
 }
 
 /** Machine-readable form for `deeppairing guide --json`. */
-export function standaloneGuideJson(invocation: string = cliInvocation()) {
+export function standaloneGuideJson(invocation: string = cliInvocation("", { pinVersion: true })) {
   return {
     version: SERVER_VERSION,
     invocation,

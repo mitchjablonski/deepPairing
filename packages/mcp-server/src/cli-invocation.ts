@@ -16,6 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SERVER_VERSION } from "./version.js";
 
 const __thisFile = fileURLToPath(import.meta.url);
 const __thisDir = path.dirname(__thisFile);
@@ -50,14 +51,18 @@ function resolveCompiledCliPath(): string | null {
 /**
  * Render the correct way to invoke the deepPairing CLI for the current layout.
  *
- *  - INSTALLED package → `npx -y -p @deeppairing/mcp-server deeppairing <sub>`.
+ *  - INSTALLED package → `npx -y -p @deeppairing/mcp-server deeppairing <sub>`
+ *    (or `@deeppairing/mcp-server@<version>` when pinned).
  *    The `-p` names the package, and `deeppairing` explicitly selects its CLI
  *    from the several bins the package ships.
  *  - SOURCE checkout → `node "<abs>/dist/cli/init.js" <sub>` (resolved absolute
  *    path, works from any cwd), falling back to the repo-relative canonical
  *    path when the compiled CLI can't be located (TS-source dev via tsx).
  */
-export function cliInvocation(subcommand = ""): string {
+export function cliInvocation(
+  subcommand = "",
+  options?: { pinVersion?: boolean; version?: string },
+): string {
   // The bundled doctor has no dist CLI or npm install. Prefer its shipped
   // entry even when a marketplace cache happens to contain node_modules.
   if (subcommand === "doctor" || subcommand.startsWith("doctor ")) {
@@ -70,23 +75,29 @@ export function cliInvocation(subcommand = ""): string {
     installed: isInstalledPackage(),
     cliPath: resolveCompiledCliPath(),
     subcommand,
+    version: options?.pinVersion ? (options.version ?? SERVER_VERSION) : null,
   });
 }
 
 /**
  * Pure renderer for {@link cliInvocation} — exported so both layouts are
- * unit-testable without a real install tree. `installed` picks the npx form;
- * otherwise `cliPath` (when resolvable) yields the absolute node-path form,
- * falling back to the repo-relative canonical path.
+ * unit-testable without a real install tree. `installed` picks the npx form
+ * (optionally pinned via `version`); otherwise `cliPath` (when resolvable)
+ * yields the absolute node-path form, falling back to the repo-relative
+ * canonical path.
  */
 export function formatCliInvocation(args: {
   installed: boolean;
   cliPath: string | null;
   subcommand?: string;
+  /** Pin the installed npm package spec (`@deeppairing/mcp-server@<version>`).
+   *  Omit or pass null to track npm `latest`. Ignored for source checkouts. */
+  version?: string | null;
 }): string {
   const suffix = args.subcommand ? ` ${args.subcommand}` : "";
   if (args.installed) {
-    return `npx -y -p ${PACKAGE_NAME} deeppairing${suffix}`;
+    const pkg = args.version ? `${PACKAGE_NAME}@${args.version}` : PACKAGE_NAME;
+    return `npx -y -p ${pkg} deeppairing${suffix}`;
   }
   if (args.cliPath) return `node "${args.cliPath}"${suffix}`;
   return `node packages/mcp-server/dist/cli/init.js${suffix}`;
