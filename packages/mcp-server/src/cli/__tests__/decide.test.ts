@@ -1651,4 +1651,211 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
     expect(Object.keys(globalConcepts)).toContain(expectedWinnerConcept);
     expect(Object.keys(globalConcepts)).not.toContain(expectedLoserConcept);
   });
+
+  it("cleans orphan comments before removing rejection markers so interrupted repair finishes on second reopen and identical retry succeeds", async () => {
+    world = new StanceWorld("dp-decide-repair-interrupt-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_repair_interrupt");
+    await w.call("present_options", {
+      title: "Interrupted repair card",
+      context: "Crash between comments cleanup and decisions cleanup",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+    const sessDir = path.join(world.dir, ".deeppairing", "sessions", w.sessionId);
+    const decPath = path.join(sessDir, "decisions.json");
+    const cmtPath = path.join(sessDir, "comments.json");
+    const flushLock = path.join(sessDir, ".flush.lock");
+
+    const retryReq = randomUUID().toLowerCase();
+    const orphanCmtId = `cmt_dec_rej_${retryReq}`;
+    const decDisk = JSON.parse(fs.readFileSync(decPath, "utf8")) as Array<Record<string, unknown>>;
+    decDisk[0]!.rejection = {
+      requestId: retryReq,
+      feedbackCommentId: orphanCmtId,
+      feedback: "Interrupted repair retry feedback",
+      concept: "interrupt-repair-concept",
+      rejectedAt: new Date().toISOString(),
+      stancePending: true,
+    };
+    fs.writeFileSync(decPath, JSON.stringify(decDisk, null, 2));
+    fs.writeFileSync(cmtPath, JSON.stringify([{
+      id: orphanCmtId,
+      sessionId: w.sessionId,
+      target: { artifactId: d.artifactId },
+      parentCommentId: null,
+      author: "human",
+      content: "Interrupted repair retry feedback",
+      createdAt: new Date().toISOString(),
+      verdictFeedback: true,
+    }], null, 2));
+
+    // Hold flush lock so storeRepair defers repair until fault hook is armed, then interrupt after comments cleanup.
+    fs.writeFileSync(flushLock, liveOwner());
+    const storeRepair = new FileStore(world.dir, w.sessionId);
+    storeRepair.setDecisionRejectionRepairFaultForTest((stage) => {
+      if (stage === "after_comments") throw new Error("stop between comments and decisions repair");
+    });
+    if (fs.existsSync(flushLock)) fs.unlinkSync(flushLock);
+    expect(() => storeRepair.forceFlush()).toThrow("stop between comments and decisions repair");
+    storeRepair.dispose();
+
+    // Comments were cleaned first while decisions.json still retains the rejection marker for next reopen.
+    expect(JSON.parse(fs.readFileSync(cmtPath, "utf8"))).toHaveLength(0);
+    expect(JSON.parse(fs.readFileSync(decPath, "utf8"))[0]?.rejection?.feedbackCommentId).toBe(orphanCmtId);
+
+    // Second reopen removes the leftover rejection marker, and an identical retry succeeds cleanly.
+    await world.restart();
+    const wRe = await world.wrapper(w.sessionId);
+    expect(world.store(wRe.sessionId).getDecision(d.decisionId)?.rejection).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(decPath, "utf8"))[0]?.rejection).toBeUndefined();
+
+    const retryRes = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": wRe.sessionId },
+      body: JSON.stringify({
+        feedback: "Interrupted repair retry feedback",
+        concept: "interrupt-repair-concept",
+        requestId: retryReq,
+      }),
+    });
+    expect(retryRes.status).toBe(200);
+    expect(world.store(wRe.sessionId).getDecision(d.decisionId)?.rejection?.feedbackCommentId).toBe(orphanCmtId);
+    expect(world.store(wRe.sessionId).getFullState().sessionMemory.rejectedApproaches).toHaveLength(1);
+  });
+
+  it("preserves concurrent unrelated comment additions across deferred repair, forceFlush, and reopen", async () => {
+    world = new StanceWorld("dp-decide-repair-concurrent-y-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_concurrent_y");
+    await w.call("present_options", {
+      title: "Orphan X card",
+      context: "Card holding torn orphan rejection",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Unrelated comment Y card",
+      context: "Card receiving valid comment Y while B waits for repair",
+      options: SAMPLE_OPTIONS,
+    });
+    const storeA = world.store(w.sessionId);
+    await storeA.forceFlush();
+    const state0 = storeA.getFullState();
+    const artX = state0.artifacts.find((a) => a.title === "Orphan X card")!;
+    const dX = state0.decisions.find((x) => x.artifactId === artX.id)!;
+    const artY = state0.artifacts.find((a) => a.title === "Unrelated comment Y card")!;
+    const sessDir = path.join(world.dir, ".deeppairing", "sessions", w.sessionId);
+    const decPath = path.join(sessDir, "decisions.json");
+    const cmtPath = path.join(sessDir, "comments.json");
+    const flushLock = path.join(sessDir, ".flush.lock");
+
+    const orphanReq = randomUUID().toLowerCase();
+    const orphanXId = `cmt_dec_rej_${orphanReq}`;
+    const decDisk = JSON.parse(fs.readFileSync(decPath, "utf8")) as Array<Record<string, unknown>>;
+    decDisk.find((x) => x.decisionId === dX.decisionId)!.rejection = {
+      requestId: orphanReq,
+      feedbackCommentId: orphanXId,
+      feedback: "Orphan X feedback",
+      rejectedAt: new Date().toISOString(),
+      stancePending: true,
+    };
+    fs.writeFileSync(decPath, JSON.stringify(decDisk, null, 2));
+    fs.writeFileSync(cmtPath, JSON.stringify([{
+      id: orphanXId,
+      sessionId: w.sessionId,
+      target: { artifactId: artX.id },
+      parentCommentId: null,
+      author: "human",
+      content: "Orphan X feedback",
+      createdAt: new Date().toISOString(),
+      verdictFeedback: true,
+    }], null, 2));
+
+    // Open B while lock is held (loads orphan X), then another writer appends valid unrelated comment Y before lock frees.
+    fs.writeFileSync(flushLock, liveOwner());
+    const storeB = new FileStore(world.dir, w.sessionId);
+    const cmtDiskWithY = JSON.parse(fs.readFileSync(cmtPath, "utf8")) as Array<Record<string, unknown>>;
+    cmtDiskWithY.push({
+      id: "cmt_valid_concurrent_y",
+      sessionId: w.sessionId,
+      target: { artifactId: artY.id },
+      parentCommentId: null,
+      author: "human",
+      content: "Unrelated valid comment Y",
+      createdAt: new Date().toISOString(),
+    });
+    fs.writeFileSync(cmtPath, JSON.stringify(cmtDiskWithY, null, 2));
+    if (fs.existsSync(flushLock)) fs.unlinkSync(flushLock);
+
+    // Wait past B's repair timer and exercise B.forceFlush() + local addition + reopen.
+    await new Promise((r) => setTimeout(r, 250));
+    storeB.addComment({
+      id: "cmt_local_on_b",
+      artifactId: artY.id,
+      content: "Local comment Z on B",
+      author: "human",
+    });
+    storeB.forceFlush();
+    storeB.dispose();
+
+    await world.restart();
+    const wRe = await world.wrapper(w.sessionId);
+    const reStore = world.store(wRe.sessionId);
+    expect(reStore.getDecision(dX.decisionId)?.rejection).toBeUndefined();
+    const cmtsOnY = reStore.getCommentsForArtifact(artY.id).map((c) => c.id);
+    expect(cmtsOnY).toContain("cmt_valid_concurrent_y");
+    expect(cmtsOnY).toContain("cmt_local_on_b");
+    expect(reStore.getCommentsForArtifact(artX.id).some((c) => c.id === orphanXId)).toBe(false);
+  });
+
+  it("saves distinct stances when two sessions reuse the same requestId on separate cards", async () => {
+    world = new StanceWorld("dp-decide-same-reqid-sessions-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const wA = await world.wrapper("sess_reqid_a");
+    const wB = await world.wrapper("sess_reqid_b");
+    await wA.call("present_options", {
+      title: "Card Alpha Title",
+      context: "First session card",
+      options: SAMPLE_OPTIONS,
+    });
+    await wB.call("present_options", {
+      title: "Card Beta Title",
+      context: "Second session card",
+      options: SAMPLE_OPTIONS,
+    });
+    const storeA = world.store(wA.sessionId);
+    const storeB = world.store(wB.sessionId);
+    await storeA.forceFlush();
+    await storeB.forceFlush();
+    const dA = storeA.getFullState().decisions[0]!;
+    const dB = storeB.getFullState().decisions[0]!;
+    const sharedReqId = randomUUID().toLowerCase();
+
+    const rA = await world.publicRequest(`/api/decisions/${dA.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": wA.sessionId },
+      body: JSON.stringify({
+        feedback: "Reject alpha framing",
+        concept: "alpha-only-concept",
+        requestId: sharedReqId,
+      }),
+    });
+    expect(rA.status).toBe(200);
+
+    const rB = await world.publicRequest(`/api/decisions/${dB.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": wB.sessionId },
+      body: JSON.stringify({
+        feedback: "Reject beta framing",
+        concept: "beta-only-concept",
+        requestId: sharedReqId,
+      }),
+    });
+    expect(rB.status).toBe(200);
+
+    const savedConcepts = storeA.getFullState().sessionMemory.rejectedApproaches.map((r) => r.concept).sort();
+    expect(savedConcepts).toEqual(["alpha-only-concept", "beta-only-concept"]);
+  });
 });

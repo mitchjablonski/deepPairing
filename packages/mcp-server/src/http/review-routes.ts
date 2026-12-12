@@ -575,8 +575,14 @@ export function createReviewRoutes({
       ): Promise<Response> => {
         try {
           if (store.recordDecisionRejectionStance) {
+            const stanceReceiptKey = JSON.stringify([
+              store.getSessionId(),
+              decisionId,
+              outcome.artifactId,
+              requestId ?? outcome.feedbackCommentId,
+            ]);
             const stanceOut = await store.recordDecisionRejectionStance({
-              key: outcome.feedbackCommentId,
+              key: stanceReceiptKey,
               description: rejectionPayload.description,
               reason: rejectionPayload.reason,
               sourceArtifactId: rejectionPayload.sourceArtifactId,

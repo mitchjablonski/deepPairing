@@ -545,30 +545,16 @@ export class FileStore implements IStore {
       return;
     }
 
-    for (const item of uncommitted) {
-      const diskDec = diskDecisions.find((d) => d.decisionId === item.decisionId);
-      if (diskDec?.rejection?.feedbackCommentId === item.feedbackCommentId) {
-        delete diskDec.rejection;
-      }
-      const memDec = this.decisions.get(item.decisionId);
-      if (memDec?.rejection?.feedbackCommentId === item.feedbackCommentId) {
-        delete memDec.rejection;
-      }
-    }
-    const decPath = path.join(dir, "decisions.json");
-    if (fs.existsSync(decPath) || this.observedRecordFiles.has("decisions.json")) {
-      writeJsonAtomic(decPath, diskDecisions);
-      this.observedRecordFiles.add("decisions.json");
-      delete this.backedUpCorruption[decPath];
-    }
-    this.recordBaselines["decisions.json"] = JSON.stringify(diskDecisions);
+    // Re-arm pending until ALL repair writes succeed so an interruption between
+    // comments.json and decisions.json does not look completed.
+    this.rejectionReconcilePending = true;
 
-    const cleanedDiskComments = diskComments.filter((c) => {
-      if (!c.verdictFeedback) return true;
-      return !uncommitted.some((o) =>
-        o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId),
-      );
-    });
+    const isOrphanComment = (c: Comment) =>
+      c.verdictFeedback === true &&
+      uncommitted.some((o) => o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId));
+
+    // Step 1: Clean scoped orphan comments FIRST (before removing the rejection marker).
+    const cleanedDiskComments = diskComments.filter((c) => !isOrphanComment(c));
     if (cleanedDiskComments.length !== diskComments.length) {
       const cmtPath = path.join(dir, "comments.json");
       if (fs.existsSync(cmtPath) || this.observedRecordFiles.has("comments.json")) {
@@ -576,14 +562,46 @@ export class FileStore implements IStore {
         this.observedRecordFiles.add("comments.json");
         delete this.backedUpCorruption[cmtPath];
       }
+      const prevBaseComments = (JSON.parse(this.recordBaselines["comments.json"] ?? "[]") as Comment[])
+        .filter((c) => !isOrphanComment(c));
+      const localComments = this.comments.filter((c) => !isOrphanComment(c));
+      this.comments = mergeSessionRecords(prevBaseComments, localComments, cleanedDiskComments, (c) => c.id);
       this.recordBaselines["comments.json"] = JSON.stringify(cleanedDiskComments);
+    } else if (this.comments.some(isOrphanComment)) {
+      const prevBaseComments = (JSON.parse(this.recordBaselines["comments.json"] ?? "[]") as Comment[])
+        .filter((c) => !isOrphanComment(c));
+      const localComments = this.comments.filter((c) => !isOrphanComment(c));
+      this.comments = mergeSessionRecords(prevBaseComments, localComments, diskComments, (c) => c.id);
+      this.recordBaselines["comments.json"] = JSON.stringify(diskComments);
     }
-    this.comments = this.comments.filter((c) => {
-      if (!c.verdictFeedback) return true;
-      return !uncommitted.some((o) =>
-        o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId),
+
+    this.decisionRejectionRepairFault?.("after_comments");
+
+    // Step 2: Remove the uncommitted rejection marker from decisions.json LAST.
+    const stripUncommitted = (list: DecisionRecord[]) => list.map((d) => {
+      const match = uncommitted.find(
+        (u) => u.decisionId === d.decisionId && d.rejection?.feedbackCommentId === u.feedbackCommentId,
       );
+      if (!match) return d;
+      const copy = structuredClone(d);
+      delete copy.rejection;
+      return copy;
     });
+    const cleanedDiskDecisions = stripUncommitted(diskDecisions);
+    const decPath = path.join(dir, "decisions.json");
+    if (fs.existsSync(decPath) || this.observedRecordFiles.has("decisions.json")) {
+      writeJsonAtomic(decPath, cleanedDiskDecisions);
+      this.observedRecordFiles.add("decisions.json");
+      delete this.backedUpCorruption[decPath];
+    }
+    const prevBaseDecisions = stripUncommitted(
+      JSON.parse(this.recordBaselines["decisions.json"] ?? "[]") as DecisionRecord[],
+    );
+    const localDecisions = stripUncommitted([...this.decisions.values()]);
+    const mergedDecisions = mergeSessionRecords(prevBaseDecisions, localDecisions, cleanedDiskDecisions, (d) => d.decisionId);
+    this.decisions = new Map(mergedDecisions.map((d) => [d.decisionId, d]));
+    this.recordBaselines["decisions.json"] = JSON.stringify(cleanedDiskDecisions);
+    this.rejectionReconcilePending = false;
   }
 
   private reconcileUncommittedDecisionRejectionsUnderLock(attempt = 0): void {
@@ -2959,10 +2977,16 @@ export class FileStore implements IStore {
   }
 
   private decisionRejectionCommitFault: ((stage: "after_decisions" | "after_comments") => void) | null = null;
+  private decisionRejectionRepairFault: ((stage: "after_comments") => void) | null = null;
 
   /** Test hook: inject a crash/lock failure between core collection writes in commitDecisionRejection. */
   setDecisionRejectionCommitFaultForTest(fault: ((stage: "after_decisions" | "after_comments") => void) | null): void {
     this.decisionRejectionCommitFault = fault;
+  }
+
+  /** Test hook: inject a crash/interruption between comments.json and decisions.json repair writes. */
+  setDecisionRejectionRepairFaultForTest(fault: ((stage: "after_comments") => void) | null): void {
+    this.decisionRejectionRepairFault = fault;
   }
 
   /**
