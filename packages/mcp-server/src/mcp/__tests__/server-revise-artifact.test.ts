@@ -885,9 +885,20 @@ describe("#589 — revise_artifact refuses bad spec ids (never rewrites them)", 
     const c = v2.content as any;
     expect(c.requirements).toEqual(requirements);
     expect(c.edgePaths).toEqual(edgePaths);
+
+    const findings = await callTool("present_findings", {
+      summary: "Investigate the stop signal",
+      findings: [{ category: "other", detail: "A busy worker can miss the first wake.", significance: "medium" }],
+    });
+    expect(findings.isError).toBeFalsy();
+    expect(findings.text).not.toContain("tighten the poll bound");
+
     const fb = await callTool("check_feedback");
     expect(fb.text).toContain("long-poll wake] re-read after the wake");
     expect(fb.text).toContain("(requirement REQ-1)");
+    expect(fb.structuredContent.comments).toContainEqual(expect.objectContaining({
+      id: "cmt_req", artifactId: v1.id, requirementId: "REQ-1", content: "tighten the poll bound",
+    }));
   });
 
   it("a v1 stored with now-invalid ids: repeating them is refused; the fixed revision lands and the unchanged valid id keeps its thread", async () => {

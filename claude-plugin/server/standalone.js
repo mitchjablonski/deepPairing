@@ -30219,12 +30219,18 @@ function structuredRegionFields(t) {
   }
   return region.labels?.length ? { region: { labels: region.labels } } : {};
 }
-function commonTargetFields(c, removedLine) {
+function commonTargetFields(c, removedLine, standaloneVisualId) {
+  const { stepIndex, evidenceIndex, alternativeIndex } = c.target;
   return {
     lineStart: c.target.lineStart,
     findingIndex: c.target.findingIndex,
     questionIndex: c.target.questionIndex,
     requirementId: c.target.requirementId,
+    ...c.target.lineStart != null && c.target.lineEnd != null && c.target.lineEnd > c.target.lineStart ? { lineEnd: c.target.lineEnd } : {},
+    ...stepIndex != null ? { stepIndex } : {},
+    ...evidenceIndex != null ? { evidenceIndex } : {},
+    ...alternativeIndex != null ? { alternativeIndex } : {},
+    ...standaloneVisualId ? { visualId: standaloneVisualId } : {},
     // #171 — file dimension for a changeset line comment, and the full anchor
     // list for a cross-file thread. Spread only when present so the healthy/
     // no-file payload is byte-for-byte unchanged.
@@ -30326,7 +30332,10 @@ ${s.replacementText}${note ? `
   }
   let loc = c.target.artifactId;
   if (c.target.filePath) loc += ` ${c.target.filePath}`;
-  if (c.target.lineStart) loc += `:${c.target.lineStart}`;
+  if (c.target.lineStart != null) {
+    loc += `:${c.target.lineStart}`;
+    if (c.target.lineEnd != null && c.target.lineEnd > c.target.lineStart) loc += `-${c.target.lineEnd}`;
+  }
   const skeletonLine = describeSkeletonLine(
     artsForTargets.find((a) => a.id === c.target.artifactId),
     c.target.visualId,
@@ -30349,6 +30358,15 @@ ${s.replacementText}${note ? `
     loc += ` \u2014 cross-file: ${anchors.map((a) => `${a.filePath}:${a.lineStart}`).join(" \u2194 ")}`;
   }
   if (c.target.findingIndex != null) loc += ` (finding #${c.target.findingIndex + 1})`;
+  if (c.target.evidenceIndex != null) loc += ` (evidence #${c.target.evidenceIndex + 1})`;
+  if (c.target.stepIndex != null && !c.target.requirementId) {
+    const label = c.target.sectionId === "requirement" ? "requirement" : "step";
+    loc += ` (${label} #${c.target.stepIndex + 1})`;
+  }
+  if (c.target.alternativeIndex != null) loc += ` (alternative #${c.target.alternativeIndex + 1})`;
+  const visualId = c.target.visualId;
+  const standaloneVisualId = visualId && !c.target.region && !isSkeletonVisualId(visualId) ? visualId : void 0;
+  if (standaloneVisualId) loc += ` (visual ${clipProse(standaloneVisualId, 120)})`;
   if (c.target.questionIndex != null) {
     const art = artsForTargets.find((a) => a.id === c.target.artifactId);
     const qs = art?.content?.openQuestions;
@@ -30393,7 +30411,7 @@ ${s.replacementText}${note ? `
         // #187 — spread ONLY when the store stamped it (posted to an approved
         // artifact via the late lane) so normal delivery is byte-unchanged.
         ...c.followUp ? { followUp: true } : {},
-        ...commonTargetFields(c, removedLine),
+        ...commonTargetFields(c, removedLine, standaloneVisualId),
         ...reanchor?.fields ?? {}
       },
       isFollowUp: !!c.followUp
@@ -30414,7 +30432,7 @@ ${s.replacementText}${note ? `
       ...c.ruleOut ? { ruleOut: { description: c.ruleOut.description } } : {},
       ...c.humanResolvedAt ? { humanResolvedAt: c.humanResolvedAt } : {},
       ...c.humanResolvedAt === null ? { reopenedByHuman: true } : {},
-      ...commonTargetFields(c, removedLine),
+      ...commonTargetFields(c, removedLine, standaloneVisualId),
       ...reanchor?.fields ?? {}
     },
     isFollowUp: !!c.followUp
@@ -33109,10 +33127,14 @@ function formatPreflightTraceSummary(trace) {
 function isObligationBearingComment(c) {
   return !!c.suggestion || c.intent === "question" && !c.answeredByCommentId;
 }
+function hasCommentAnchor(target) {
+  return Object.entries(target).some(([key2, value]) => key2 !== "artifactId" && value != null && Object.hasOwn(CommentTargetSchema.shape, key2));
+}
 async function getPassiveFeedback(store, excludeIds = []) {
   const comments = await store.getUnacknowledgedComments();
   if (comments.length === 0) return "";
-  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c) && !(Array.isArray(c.reanchors) && c.reanchors.length > 0));
+  const exclude = new Set(excludeIds);
+  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c) && !(Array.isArray(c.reanchors) && c.reanchors.length > 0) && (exclude.has(c.id) || !hasCommentAnchor(c.target)));
   if (drainable.length === 0) return "";
   try {
     await store.acknowledgeComments(drainable.map((c) => c.id), drainable.map(commentResolutionSnapshot));
@@ -33121,7 +33143,6 @@ async function getPassiveFeedback(store, excludeIds = []) {
     if (!refusal) throw error51;
     feedbackDebug("Passive feedback ACK deferred for %s: %s", store.getSessionId(), refusal);
   }
-  const exclude = new Set(excludeIds);
   const shown = drainable.filter((c) => !exclude.has(c.id));
   if (shown.length === 0) return "";
   const formatted = shown.map((c) => `- ${c.content}`).join("\n");
@@ -44912,6 +44933,13 @@ Give the human THIS exact URL to open the review surface.`;
 }
 
 // src/mcp/server.ts
+var REVIEW_ANCHOR_OUTPUT_PROPERTIES = {
+  lineEnd: { type: "integer", description: "Inclusive last line of a multi-line review selection." },
+  stepIndex: { type: "integer", description: "Zero-based index of the plan step or spec position." },
+  evidenceIndex: { type: "integer", description: "Zero-based evidence index within the finding." },
+  alternativeIndex: { type: "integer", description: "Zero-based index of the reasoning alternative." },
+  visualId: { type: "string", description: "Stable ID of the visual the feedback targets." }
+};
 var HTML_ANCHOR_OUTPUT_SCHEMA = {
   type: "object",
   description: "Page artifacts \u2014 where on the page this comment points: kind (element|text|cell|diagram-node|link), CSS locator, quoted text (+ prefix/suffix), table header names for a cell, Mermaid nodeId, link href, the section it sits in (nearest heading + id), and the page version it was made on. Find the spot in the HTML you authored.",
@@ -45081,6 +45109,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
                   content: { type: "string" },
                   lineStart: { type: "number" },
                   findingIndex: { type: "number" },
+                  ...REVIEW_ANCHOR_OUTPUT_PROPERTIES,
                   // #171 — changeset file dimension + cross-file anchors.
                   filePath: { type: "string", description: "Changeset only \u2014 the file this line comment targets." },
                   anchors: { type: "array", description: "Cross-file thread \u2014 2+ {filePath, lineStart, lineEnd?} anchors.", items: { type: "object", properties: { filePath: { type: "string" }, lineStart: { type: "number" }, lineEnd: { type: "number" } } } },
@@ -45105,6 +45134,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
                   filePath: { type: "string" },
                   lineStart: { type: "number" },
                   findingIndex: { type: "number" },
+                  ...REVIEW_ANCHOR_OUTPUT_PROPERTIES,
                   // #171 — cross-file thread anchors (a changeset comment binding 2+ locations).
                   anchors: { type: "array", items: { type: "object", properties: { filePath: { type: "string" }, lineStart: { type: "number" }, lineEnd: { type: "number" } } } },
                   // #140 — see questions.items.region.

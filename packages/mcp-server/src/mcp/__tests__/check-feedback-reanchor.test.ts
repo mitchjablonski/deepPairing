@@ -34,6 +34,50 @@ function lineFor(text: string, needle: string): string {
   return text.split("\n").find((l) => l.includes(needle)) ?? "";
 }
 
+it("delivers identical notes on different spots of the original page after an intervening presentation and revision", async () => {
+  const id = await presentPage();
+  const content = "Keep this through reload";
+  const notes = [
+    { id: "cmt_heading", htmlAnchor: OLD },
+    { id: "cmt_paragraph", htmlAnchor: NEW },
+  ];
+  for (const { id: commentId, htmlAnchor } of notes) {
+    store.addComment({ id: commentId, artifactId: id, content, author: "human", target: { artifactId: id, htmlAnchor } });
+  }
+
+  const findings = await callTool("present_findings", {
+    summary: "Investigate recovery",
+    findings: [{ category: "other", detail: "The storage layer still has the draft.", significance: "medium" }],
+  });
+  expect(findings.isError).toBeFalsy();
+  expect(findings.text).not.toContain(content);
+
+  const revision = await callTool("revise_artifact", {
+    artifactId: id, mode: "supersede", reason: "Expand the recovery checks",
+    content: { title: "Verify recovery", html: "<h1>Verify recovery</h1><p>Confirm that an unsaved draft survives reload.</p>" },
+  });
+  expect(revision.isError).toBeFalsy();
+  expect(store.getArtifacts().find((a) => a.parentId === id)?.version).toBe(2);
+
+  const feedback = await callTool("check_feedback");
+  expect(feedback.structuredContent.comments).toHaveLength(notes.length);
+  expect(feedback.structuredContent.comments).toEqual(expect.arrayContaining(notes.map((note) =>
+    expect.objectContaining({ ...note, artifactId: id, content }))));
+  expect(feedback.text).toContain(OLD.quote);
+  expect(feedback.text).toContain(NEW.quote);
+  for (const note of notes) expect(store.getComment(note.id)?.acknowledged).toBe(true);
+
+  // Drafts are still open. Skip only the wait for more feedback.
+  const wait = vi.spyOn(store, "waitForFeedback").mockResolvedValueOnce(undefined);
+  try {
+    const next = await callTool("check_feedback");
+    expect(next.text).not.toContain(content);
+    expect(next.structuredContent.comments).toEqual([]);
+  } finally {
+    wait.mockRestore();
+  }
+});
+
 describe("check_feedback — a page comment the human re-anchored (#727)", () => {
   it("delivers an unread re-anchored comment once, at its new spot, naming where it was", async () => {
     const id = await presentPage();
@@ -127,23 +171,45 @@ describe("check_feedback — a page comment the human re-anchored (#727)", () =>
     expect(againLine).not.toMatch(/re-anchored/i);
   });
 
-  it("a move racing a passive-feedback ack is still reported as RE-ANCHORED", async () => {
+  it("settles a just-answered anchored question without echoing it", async () => {
     const id = await presentPage();
-    store.addComment({ id: "cmt", artifactId: id, content: "rename this", author: "human", target: { artifactId: id, htmlAnchor: OLD } });
+    const content = "What is this branch for?";
+    store.addComment({
+      id: "cmt", artifactId: id, content, author: "human", intent: "question",
+      target: { artifactId: id, htmlAnchor: OLD },
+    });
+    const answer = await callTool("answer_question", { commentId: "cmt", answer: "It describes cache recovery." });
+    expect(answer.isError).toBeFalsy();
+    expect(answer.text).not.toContain(content);
+    expect(store.getComment("cmt")).toMatchObject({ acknowledged: true, answeredByCommentId: expect.any(String) });
+  });
+
+  it("reports a move racing the passive acknowledgement of a just-answered anchored question", async () => {
+    const id = await presentPage();
+    const content = "What is this branch for?";
+    store.addComment({
+      id: "cmt", artifactId: id, content, author: "human", intent: "question",
+      target: { artifactId: id, htmlAnchor: OLD },
+    });
     const acknowledge = store.acknowledgeComments.bind(store);
     const race = vi.spyOn(store, "acknowledgeComments").mockImplementationOnce((ids, delivered) => {
-      store.reanchorComment("cmt", { artifactId: id, htmlAnchor: NEW, expectedReanchors: 0 });
+      expect(store.reanchorComment("cmt", { artifactId: id, htmlAnchor: NEW, expectedReanchors: 0 }).status).toBe("reanchored");
       acknowledge(ids, delivered);
     });
     try {
-      const { getPassiveFeedback } = await import("../tool-helpers.js");
-      expect(await getPassiveFeedback(store)).toContain("rename this");
+      const answer = await callTool("answer_question", { commentId: "cmt", answer: "It describes cache recovery." });
+      expect(answer.isError).toBeFalsy();
+      expect(answer.text).not.toContain(content);
+      expect(race).toHaveBeenCalledTimes(1);
       expect(store.getComment("cmt")).toMatchObject({ acknowledged: false, reanchors: [{ requeued: true }] });
     } finally {
       race.mockRestore();
     }
     const res = await callTool("check_feedback");
-    expect(lineFor(res.text as string, "rename this")).toContain("RE-ANCHORED BY THE HUMAN");
+    expect(lineFor(res.text, content)).toContain("RE-ANCHORED BY THE HUMAN");
+    expect(res.structuredContent.comments).toContainEqual(expect.objectContaining({
+      id: "cmt", artifactId: id, htmlAnchor: NEW, reanchoredFrom: { htmlAnchor: OLD, version: 1 },
+    }));
   });
 
   it("does not drain a re-anchored comment through passive feedback", async () => {
