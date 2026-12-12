@@ -641,6 +641,24 @@ describe("annotator main — event wiring", () => {
     }
   });
 
+  it("#858 stage 2 — reports each pin's box in the frame viewport (null when not drawn) with the pins key, once per change", () => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { dp: "pins", anchors: [{ kind: "element", locator: "#title", quote: "Cache invalidation" }, { kind: "element", locator: "#nope", quote: "Gone" }], key: "k1" },
+        source: window,
+      }),
+    );
+    const reports = () => posted.filter((m) => m?.dp === "pin-positions");
+    expect(reports()).toHaveLength(1);
+    expect(reports()[0]).toMatchObject({ dp: "pin-positions", key: "k1", tops: [expect.any(Number), null], heights: [expect.any(Number), null], vh: expect.any(Number) });
+    // Nothing moved: a redraw doesn't repeat it.
+    window.dispatchEvent(new MessageEvent("message", { data: { dp: "focus", index: 0 }, source: window }));
+    expect(reports()).toHaveLength(1);
+    // No pins: one report of an empty list, so the rail clears.
+    window.dispatchEvent(new MessageEvent("message", { data: { dp: "pins", anchors: [] }, source: window }));
+    expect(reports().at(-1)).toMatchObject({ tops: [], heights: [] });
+  });
+
   it("re-resolves after the page changes: a removed target reports not found, without a new pins message", async () => {
     window.dispatchEvent(
       new MessageEvent("message", { data: { dp: "pins", anchors: [{ kind: "element", locator: "#title", quote: "Cache invalidation" }] }, source: window }),

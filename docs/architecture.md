@@ -110,7 +110,10 @@ in `src/mcp/server.ts`. The split:
 - `record_stance` — add-only: records a project stance the human asked for,
   from their verbatim `"<what> -- <why>"` (the door behind
   `/deeppairing:reject`; shares `store/stance-add.ts` with
-  `deeppairing stance add`, `stance list`, and `stance retire`)
+  `deeppairing stance add`, `stance list`, and `stance retire`). It may
+  carry `suggestedAliases`, stored inert until the human confirms one in the
+  companion (`POST /api/stances/:id/aliases`) or with
+  `deeppairing stance alias`; no MCP tool writes a working alias
 - `log_reasoning` — record agent reasoning (low-stakes journal entry)
 - `revise_artifact` — supersede, retract, or obsolete a prior artifact
 - `withdraw_artifact` — retract your OWN still-`draft` artifact with a

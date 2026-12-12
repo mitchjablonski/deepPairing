@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { buildThreads } from "../lib/threading";
 import { formatClockTime as formatTime } from "../lib/time";
-import { useDraft, clearDraftIfUnchanged } from "../hooks/useDraft";
+import { useDraft, clearDraftIfUnchanged, isDraftSending, markDraftSending, useDraftSending } from "../hooks/useDraft";
 import { useDismissOnOutside } from "../hooks/useDismissOnOutside";
 import type { Comment, CommentTarget } from "@deeppairing/shared";
 import { useArtifactStore, rootArtifactId, commentPriorVersion } from "../stores/artifact";
@@ -279,7 +279,7 @@ export function CommentThread({
   // throwaway key keeps the hook unconditional; when the thread becomes
   // editable (e.g. approved) the re-key loads the live saved draft.
   const [input, setInput] = useDraft(readOnly ? `readonly:${draftKey}` : draftKey);
-  const [submitting, setSubmitting] = useState(false);
+  const submitting = useDraftSending(draftKey);
   const submitComment = useArtifactStore((s) => s.submitComment);
   const markQuestionResolved = useArtifactStore((s) => s.markQuestionResolved);
   // #885 — once this tab's bound review has ended, the daemon refuses every
@@ -333,9 +333,9 @@ export function CommentThread({
   // arrow (`() => handleSubmit()`), never pass the handler to onClick directly
   // — a MouseEvent arg would be truthy and silently flip the intent.
   const handleSubmit = async (intent?: "question") => {
-    if (offline) return; // #467 review — offline: refuse (the button is disabled too)
-    if (!input.trim() || submitting) return;
-    setSubmitting(true);
+    if (readOnly || offline || !input.trim() || isDraftSending(draftKey)) return;
+    // One send per draft, even if End or a reopen remounts this composer.
+    const release = markDraftSending(draftKey);
     const sent = input;
     try {
       await submitComment(
@@ -344,16 +344,13 @@ export function CommentThread({
         target,
         intent === "question" ? { intent } : undefined,
       );
-      setInput(""); // clear only on success; keep the draft for retry on failure
-      // #417 review — a session switch UNMOUNTS this thread, and the unmount
-      // saved the draft; the setter above can't reach it any more, so the sent
-      // text came back as unsent on return (inviting a duplicate). Retire the
-      // saved copy too, only while it is still exactly what was sent.
+      // Retire the matching saved and mounted draft, including a remounted
+      // composer, without clearing a different key or newer input.
       clearDraftIfUnchanged(draftKey, sent);
     } catch {
       /* store surfaced the error toast */
     } finally {
-      setSubmitting(false); // never strand the composer disabled
+      release();
     }
   };
 

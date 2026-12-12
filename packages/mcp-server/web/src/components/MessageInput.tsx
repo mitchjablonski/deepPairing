@@ -11,6 +11,7 @@ import { useSentFlash } from "../hooks/useSentFlash";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
 import { isStandaloneState, useIsStandaloneSession } from "../lib/standaloneSession";
+import { useCommentNavStore } from "../stores/commentNav";
 
 // Stable empty-array reference so Zustand's store selector doesn't produce
 // a fresh `[]` on every render (which would trigger an infinite loop via
@@ -61,6 +62,14 @@ export function MessageInput() {
   const { recipient } = useMessageRecipient();
   const draftKey = `msg:${sessionId ?? "unbound"}`;
   const [message, setMessage] = useDraft(draftKey);
+  // #858 — while a page comment's reply box is open in its comment bar, this
+  // general box steps back so the open comment has one place to reply: an
+  // empty box folds to one line (a click brings it back); a draft stays, muted.
+  const commentReplyOpen = useCommentNavStore((st) => st.replyingIn !== null);
+  const [unfolded, setUnfolded] = useState(false);
+  useEffect(() => {
+    if (!commentReplyOpen) setUnfolded(false);
+  }, [commentReplyOpen]);
   // #417 review — keyed per draft and held outside this instance (see
   // markDraftSending): a composer that remounts mid-send stays "sending", and
   // a send pending in session A no longer locks session B's composer.
@@ -273,6 +282,31 @@ export function MessageInput() {
     );
   }
 
+  const stepBack = commentReplyOpen && !unfolded;
+  if (stepBack && message.trim() === "") {
+    return (
+      <div
+        role="region"
+        aria-label="Message the agent"
+        className="px-3 py-1.5 border-t border-border-default bg-surface-secondary flex items-center gap-2 text-2xs text-text-muted"
+        data-testid="message-input-folded"
+      >
+        <span className="flex-1 min-w-0 truncate">Replying to a page comment in its bar above.</span>
+        <button
+          type="button"
+          onClick={() => {
+            setUnfolded(true);
+            requestAnimationFrame(() => textareaRef.current?.focus());
+          }}
+          className="shrink-0 px-2 py-0.5 rounded border border-border-default text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+          data-testid="message-input-unfold"
+        >
+          Message the agent instead
+        </button>
+      </div>
+    );
+  }
+
   return (
     // Q4 review (L5) — a named landmark. The composer is the app's primary
     // input and it sat OUTSIDE every landmark, so axe's `region` rule (all
@@ -283,9 +317,15 @@ export function MessageInput() {
     <div
       role="region"
       aria-label="Message the agent"
-      className="px-3 py-2 border-t border-border-default bg-surface-secondary"
+      className={`px-3 py-2 border-t border-border-default bg-surface-secondary ${stepBack ? "opacity-60 focus-within:opacity-100" : ""}`}
+      data-stepped-back={stepBack ? "true" : undefined}
     >
-      {recentMessages}
+      {stepBack && (
+        <p className="mb-1 text-2xs text-text-muted" data-testid="message-input-stepped-back">
+          A page comment's reply is open in its bar above — this box messages the agent generally.
+        </p>
+      )}
+      {!stepBack && recentMessages}
       <RecipientMismatch noun="messages" testId="message-recipient-mismatch" className="mb-1.5" />
       <div className="relative">
         <textarea

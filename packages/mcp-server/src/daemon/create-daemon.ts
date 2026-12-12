@@ -22,7 +22,7 @@
  * static-UI catch-all — is preserved exactly and commented at each site.
  */
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { WebSocketServer } from "ws";
 import type { WebSocket } from "ws";
@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { ERROR_CODES } from "../error-codes.js";
 import { FileStore } from "../store/file-store.js";
 import type { LiveDecisionSource } from "../store/session-scan.js";
@@ -69,11 +69,12 @@ import {
 import { createFileAutoOpenStateStore, decideAutoOpen, describeNoOpen, recordAutoOpenResult, type AutoOpenStateStore } from "./auto-open.js";
 import { createSpawnOpener, isUnconfirmedLaunch, OPEN_SETTLE_MS, type OpenBrowser } from "./browser-opener.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
-import { summarizeProject } from "../store/context-bank.js";
+import { summarizeProject, getContextBank, type ContextBank } from "../store/context-bank.js";
+import { buildInbox, inboxCountsOnly, COMPANION_TOKEN_HEADER, INBOX_BANK_TTL_MS, type InboxLiveSession, type InboxPeer } from "../store/inbox.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 // Static on purpose — see the note in client.ts (a dynamic import of
 // lifecycle.ts broke the plugin bundle's module initialisation order).
-import { probeDaemonIdentity, type DaemonIdentity } from "./lifecycle.js";
+import { probeDaemonIdentity, isGuardedDeepLinkTarget, type DaemonIdentity } from "./lifecycle.js";
 import { PageWatcher, type PageWatchDeps } from "./page-watch.js";
 import { StandaloneCloseout } from "./standalone-closeout.js";
 import { reviewEndedOnConnect } from "./socket-review-state.js";
@@ -185,6 +186,9 @@ export interface CreateDaemonDeps {
   /** #470 — test seam: throw at a named point of an admitted operation to
    *  simulate a crash there. Production never passes it. */
   stanceExceptionFault?: (point: StanceFaultPoint, operationId: string) => void;
+  /** Test seam: the companion credential (#848). Production mints one in
+   *  memory at start; it is never written anywhere. */
+  companionToken?: string;
 }
 
 export interface Daemon {
@@ -239,6 +243,12 @@ export interface Daemon {
 }
 
 export function createDaemon(deps: CreateDaemonDeps): Daemon {
+  // #848 — the companion credential: held in memory, injected only into the
+  // served index.html (static-ui.ts). Wrappers get the bearer from daemon.json
+  // and never see this, so companion-only reads (other projects' pending
+  // titles) separate the companion from wrapper clients BY CONSTRUCTION. Not
+  // a defense against same-uid code, which can GET / — see SECURITY.md.
+  const companionToken = deps.companionToken ?? randomBytes(32).toString("hex");
   const {
     projectRoot,
     authToken: daemonAuthToken,
@@ -855,7 +865,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // wrapper's ensureDaemon can tell "this daemon is running OLD code" and
     // restart it instead of silently adopting the stale process. This is the
     // authoritative source (daemon.json mirrors it for a no-HTTP probe).
-    return c.json({ pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount() });
+    // #848 — deepLinkProjectGuard: this daemon's companion strips a deep link
+    // whose `project=` is not its hash (web/src/main.tsx), so an inbox in
+    // another project may link here directly.
+    return c.json({ pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
   });
 
   // MP1 (multi-project spike) — discover every live deepPairing daemon so the
@@ -880,22 +893,125 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // instead of each launching their own 128-probe fan-out.
   let projectsSweepInFlight: Promise<unknown> | null = null;
 
-  app.get("/api/projects", async (c) => {
-    const fresh = c.req.query("fresh") === "1";
+  async function readProjectsSweep(fresh: boolean): Promise<unknown> {
     // fresh=1 bypasses the TTL but still rides a <2s-old result — CORS blocks
     // cross-origin READS, not request execution, so without this floor a
     // drive-by page could force back-to-back 128-probe sweeps.
     const maxAge = fresh ? 2_000 : PROJECTS_SWEEP_TTL_MS;
     if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return c.json(projectsSweepCache.payload as any);
+      return projectsSweepCache.payload;
     }
     if (!projectsSweepInFlight) {
       projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
     }
-    const payload = await projectsSweepInFlight;
+    return projectsSweepInFlight;
+  }
+
+  app.get("/api/projects", async (c) => {
+    const payload = await readProjectsSweep(c.req.query("fresh") === "1");
     return c.json(payload as any);
+  });
+
+  // #848 — the companion credential check (constant-time).
+  function hasCompanionToken(header: string | undefined): boolean {
+    if (!header) return false;
+    const a = Buffer.from(header);
+    const b = Buffer.from(companionToken);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** Bearer + this daemon's hash, checked here rather than inherited from
+   *  mount-order middleware. Null when both pass. */
+  function inboxGate(c: Context): Response | null {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken}`) {
+      return c.json({ error: "Authorization required to read the inbox.", code: ERROR_CODES.daemon_auth_required }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch", code: ERROR_CODES.project_hash_mismatch }, 403);
+    }
+    return null;
+  }
+
+  // #848 — the CROSS-PROJECT INBOX (store/inbox.ts). A derived read over the
+  // context bank's DISK scan (item data — no daemon-to-daemon fetch) and the
+  // /api/projects sweep above (which projects are live, on which port). The
+  // bank walk is cached for INBOX_BANK_TTL_MS (> the 30s poll) and the sweep
+  // for 35s, so polls share one walk per window; a poll that lands after
+  // expiry DOES re-walk (see store/__tests__/inbox-cost.test.ts).
+  //
+  // SCOPE (Sol, #869): other projects' titles, worker labels, roots, names and
+  // hashes are COMPANION-ONLY. Bearer + hash alone (what a wrapper holds) gets
+  // aggregate counts; the full rows also need the companion credential.
+  app.get("/api/inbox", async (c) => {
+    const refused = inboxGate(c);
+    if (refused) return refused;
+    const fresh = c.req.query("fresh") === "1";
+    let peers: InboxPeer[] = [];
+    try {
+      const sweep = (await readProjectsSweep(fresh)) as { projects?: InboxPeer[] };
+      peers = sweep.projects ?? [];
+    } catch (err) {
+      // No sweep = every peer reads as offline; the list itself still renders.
+      log(`[inbox] project sweep failed: ${err}`);
+    }
+    let bank: ContextBank;
+    try {
+      // INBOX_BANK_TTL_MS (35s) outlives the 30s poll: one walk per window
+      // for every tab, measured at ~130-175ms for 30 projects x 50 sessions.
+      bank = getContextBank({ fresh, ttlMs: INBOX_BANK_TTL_MS });
+    } catch (err) {
+      log(`[inbox] bank read failed, using this project only: ${err}`);
+      bank = { generatedAt: new Date().toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
+    }
+    const selfSessions: InboxLiveSession[] = [];
+    for (const [sessionId, store] of sessions.entries()) {
+      try {
+        const meta = sessionMeta.get(sessionId);
+        // A wrapper that registered without a title gets its session id as one.
+        const named = [meta?.label, meta?.title].find((t) => t && t.trim() && t !== sessionId);
+        const label = (named ?? "").trim().slice(0, 200);
+        selfSessions.push({
+          sessionId,
+          ...(label ? { label } : {}),
+          artifacts: store.getArtifacts(),
+          unansweredQuestionCount: collectUnansweredQuestions(store.getComments()).length,
+          ended: endedStandalone(store),
+        });
+      } catch {
+        // A store that can't render (damaged end marker) falls back to its disk row.
+      }
+    }
+    const inbox = buildInbox({
+      bank,
+      peers,
+      self: { projectRoot, projectHash: daemonProjectHash, port: boundPort, version, sessions: selfSessions },
+      portWindow: { base: BASE_PORT, span: PORT_SPAN },
+    });
+    if (hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) return c.json({ scope: "full", ...inbox });
+    return c.json(inboxCountsOnly(inbox));
+  });
+
+  // #848 — click-time identity check for a peer row. The browser cannot read
+  // another daemon's /api/daemon-info cross-origin (CORS), so it asks its own
+  // daemon to probe that one port right now: still the expected project, and
+  // still enforcing the deep-link project check? Companion-only, like the rows
+  // it serves; one loopback probe of one in-window port per click.
+  app.get("/api/inbox/verify", async (c) => {
+    const refused = inboxGate(c);
+    if (refused) return refused;
+    if (!hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) {
+      return c.json({ error: "Companion credential required.", code: ERROR_CODES.daemon_auth_required }, 403);
+    }
+    const port = Number(c.req.query("port"));
+    const hash = c.req.query("hash") ?? "";
+    if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash)) {
+      return c.json({ verified: false });
+    }
+    const identity = await probeDaemonIdentity(port, 1500);
+    const verified = isGuardedDeepLinkTarget(identity, hash);
+    return c.json({ verified });
   });
 
   async function sweepProjects(): Promise<unknown> {
@@ -930,6 +1046,12 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           // #849 — probeDaemonIdentity validates + carries it; an older peer
           // that omits it reads as 0.
           pendingCount: identity.pendingCount ?? 0,
+          // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
+          // skip views it does not have (focus view, ?artifact=). Optional.
+          ...(typeof identity.version === "string" ? { version: identity.version } : {}),
+          // #848 — guarded only when the peer's reported hash agrees with
+          // the hash of the root it reports (isGuardedDeepLinkTarget).
+          ...(isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {}),
           lastActivity: bank.lastActivity,
           openDecisionCount: bank.openDecisionCount,
         };
@@ -1149,6 +1271,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     webDistPath,
     authToken: daemonAuthToken,
     projectHash: daemonProjectHash,
+    companionToken,
     log,
   });
 

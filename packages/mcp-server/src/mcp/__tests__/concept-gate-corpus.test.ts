@@ -25,7 +25,7 @@ import { evaluatePreflightHook, hookGateRecord, preflightHookOutput, resolvePref
 import { formatPreflightTraceSummary } from "../tool-helpers.js";
 
 type Cls = "exact" | "inflection" | "synonym" | "paraphrase" | "brand" | "negated" | "sharedword";
-interface Stance { id: string; description: string; concept: string; attempts: [Cls, string][] }
+interface Stance { id: string; description: string; concept: string; aliases?: string[]; attempts: [Cls, string][] }
 type Outcome = "hard" | "ask" | "pass";
 
 const CORPUS: Stance[] = JSON.parse(
@@ -110,6 +110,62 @@ describe("#866 concept-gate corpus", () => {
       synonym: { hard: 1, ask: 0, pass: 11 },
       paraphrase: { hard: 0, ask: 0, pass: 12 },
       brand: { hard: 1, ask: 0, pass: 11 },
+      negated: { hard: 0, ask: 8, pass: 4 },
+      sharedword: { hard: 0, ask: 0, pass: 12 },
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #866 slice 2 — the same corpus with each stance's confirmed aliases. Aliases
+// only ever add ASKS: the hard column is unchanged class by class, negated
+// attempts don't get worse, and the shared-word attempts stay silent.
+// ---------------------------------------------------------------------------
+
+describe("#866 slice 2 corpus with confirmed aliases", () => {
+  const aliasRoots: Record<string, string> = {};
+  const withAliases = (s: Stance) => ({ ...stanceRow(s), aliases: s.aliases ?? [] });
+  beforeAll(() => {
+    for (const s of CORPUS) {
+      const root = fs.mkdtempSync(path.join(home, `${s.id}-al-`));
+      fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".deeppairing", "preferences.json"), JSON.stringify({ rejectedApproaches: [{ ...withAliases(s), reason: "corpus stance" }] }));
+      aliasRoots[s.id] = root;
+    }
+  });
+  const present = (s: Stance, text: string): Outcome => {
+    const r = runPreflight({ toolName: "present_options", proposalStrings: [text], rejectedApproaches: [withAliases(s)], teamPreferences: [] });
+    return r.blocked ? "hard" : r.caution ? "ask" : "pass";
+  };
+  const hook = (s: Stance, text: string): Outcome => {
+    const config = resolvePreflightMode("strict-stop");
+    const root = aliasRoots[s.id]!;
+    const d = evaluatePreflightHook({ toolName: "Edit", toolInput: { file_path: path.join(root, "src", "feature.ts"), old_string: "x", new_string: text }, projectRoot: root, mode: config.mode, env: { DEEPPAIRING_GUARDRAIL_BACKSTOP: "off" } });
+    if (!d.fire || d.source !== "session") return "pass";
+    return preflightHookOutput(d, config).hookSpecificOutput.permissionDecision === "deny" ? "hard" : "ask";
+  };
+
+  it("every stance carries aliases", () => {
+    for (const s of CORPUS) expect(s.aliases?.length, s.id).toBeGreaterThan(0);
+  });
+
+  it("the hook and present_* still classify every attempt identically", () => {
+    const mismatches: string[] = [];
+    for (const s of CORPUS) for (const [c, t] of s.attempts) {
+      const p = present(s, t);
+      const h = hook(s, t);
+      if (p !== h) mismatches.push(`${s.id}/${c}: present=${p} hook=${h} — ${t}`);
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it("per-class outcomes are pinned: hard unchanged, asks added, shared words silent", () => {
+    expect(tally(present)).toEqual({
+      exact: { hard: 12, ask: 0, pass: 0 },
+      inflection: { hard: 11, ask: 1, pass: 0 },
+      synonym: { hard: 1, ask: 7, pass: 4 },
+      paraphrase: { hard: 0, ask: 0, pass: 12 },
+      brand: { hard: 1, ask: 9, pass: 2 },
       negated: { hard: 0, ask: 8, pass: 4 },
       sharedword: { hard: 0, ask: 0, pass: 12 },
     });
