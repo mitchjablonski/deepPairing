@@ -99,6 +99,8 @@ export const ERROR_CODES = {
   decision_record_missing: "decision_record_missing",
   /** #620 — retry reused a requestId with different decision input. */
   request_id_conflict: "request_id_conflict",
+  /** #620 — decision rejection is durable, but writing the remembered stance failed (retryable via decide). */
+  stance_record_failed: "stance_record_failed",
   /** F6 — mark-resolved for a comment the bound session doesn't own. */
   comment_not_in_session: "comment_not_in_session",
   /** #725 — mark-resolved on a plain comment that answers one of a page's

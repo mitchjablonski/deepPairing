@@ -700,6 +700,7 @@ describe("deeppairing decide — R2 durability, identity, intent, and discovery 
       body: JSON.stringify({ feedback: "Original rejection reason", concept: "original concept", requestId: reqId }),
     });
     expect(first.status).toBe(503);
+    expect(await first.json()).toMatchObject({ code: "lock_busy", rejected: true, stancePending: true });
     expect(store.getFullState().artifacts.find((a) => a.id === d.artifactId)?.status).toBe("rejected");
     expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
     if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
@@ -898,5 +899,175 @@ describe("deeppairing decide — R2 durability, identity, intent, and discovery 
     expect(after.artifacts.find((a) => a.id === "art_wrong_plan")?.status).toBe("draft");
     expect(after.comments).toHaveLength(0);
     expect(after.sessionMemory.rejectedApproaches).toHaveLength(0);
+  });
+});
+
+describe("deeppairing decide — R3 collision, partial-flush recovery, stance recovery & legacy compat", () => {
+  const liveOwner = () =>
+    JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: new Date().toISOString(), nonce: "r3-lock" });
+
+  it("refuses cross-card requestId reuse before mutation and preserves the first card's feedback across flush and reopen", async () => {
+    world = new StanceWorld("dp-decide-card-collision-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_collision");
+    await w.call("present_options", { title: "First Card", context: "Card 1", options: SAMPLE_OPTIONS });
+    await w.call("present_options", { title: "Second Card", context: "Card 2", options: SAMPLE_OPTIONS });
+    const store = world.store(w.sessionId);
+    const [d1, d2] = store.getFullState().decisions;
+    const sharedReqId = randomUUID().toLowerCase();
+
+    const okFirst = await world.publicRequest(`/api/decisions/${d1!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Keep Card 1 feedback intact", concept: "card one pattern", requestId: sharedReqId }),
+    });
+    expect(okFirst.status).toBe(200);
+
+    // Reusing the exact same requestId on a DIFFERENT card must be refused cleanly without mutating or deleting Card 1's comment.
+    const collideSecond = await world.publicRequest(`/api/decisions/${d2!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Colliding attempt on Card 2", requestId: sharedReqId }),
+    });
+    expect(collideSecond.status).toBe(409);
+    expect(await collideSecond.json()).toMatchObject({ code: "request_id_conflict" });
+
+    await store.forceFlush();
+    await world.restart();
+
+    const reopened = world.store(w.sessionId).getFullState();
+    const card1After = reopened.artifacts.find((a) => a.id === d1!.artifactId)!;
+    const card2After = reopened.artifacts.find((a) => a.id === d2!.artifactId)!;
+    expect(card1After.status).toBe("rejected");
+    expect(reopened.comments.filter((c) => c.target.artifactId === d1!.artifactId && c.verdictFeedback)).toHaveLength(1);
+    expect(reopened.comments.find((c) => c.id === `cmt_dec_rej_${sharedReqId}`)?.content).toBe("Keep Card 1 feedback intact");
+    expect(card2After.status).toBe("draft");
+    expect(reopened.comments.filter((c) => c.target.artifactId === d2!.artifactId)).toHaveLength(0);
+  });
+
+  it("compensates partial collection writes on failure and fails closed on torn missing-record readback", async () => {
+    world = new StanceWorld("dp-decide-partial-flush-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_partial_rw");
+    await w.call("present_options", { title: "Partial write guard", context: "Compensating write failure", options: SAMPLE_OPTIONS });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+
+    // 1. Replace comments.json with a directory so comments.json write throws EISDIR AFTER decisions.json wrote -> must roll back disk and memory.
+    const sessDir = path.join(world.dir, ".deeppairing", "sessions", w.sessionId);
+    const commentsPath = path.join(sessDir, "comments.json");
+    fs.rmSync(commentsPath, { force: true });
+    fs.mkdirSync(commentsPath);
+
+    let errStatus = 0;
+    try {
+      const res = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+        method: "POST",
+        headers: { "X-Session-Id": w.sessionId },
+        body: JSON.stringify({ feedback: "Must compensate partial write", requestId: randomUUID().toLowerCase() }),
+      });
+      errStatus = res.status;
+    } finally {
+      fs.rmdirSync(commentsPath);
+    }
+    expect(errStatus).toBe(500);
+
+    await world.restart();
+    const afterRestart = world.store(w.sessionId).getFullState();
+    expect(afterRestart.artifacts.find((a) => a.id === d.artifactId)?.status).toBe("draft");
+    expect(afterRestart.decisions[0]!.rejection).toBeUndefined();
+    expect(afterRestart.comments).toHaveLength(0);
+
+    // 2. Torn crash state on disk: artifact rejected + comment present, but decisions.json lacks rejection record -> readback fails closed.
+    const tornId = randomUUID().toLowerCase();
+    const tornCmtId = `cmt_dec_rej_${tornId}`;
+    const artDiskPath = path.join(sessDir, "artifacts.json");
+    const cmtDiskPath = path.join(sessDir, "comments.json");
+    const diskArts = JSON.parse(fs.readFileSync(artDiskPath, "utf8")) as Array<Record<string, unknown>>;
+    diskArts[0]!.status = "rejected";
+    diskArts[0]!.statusHistory = [{ status: "rejected", at: new Date().toISOString(), reason: "ui_reject_button", feedbackCommentId: tornCmtId }];
+    fs.writeFileSync(artDiskPath, JSON.stringify(diskArts, null, 2));
+    fs.writeFileSync(cmtDiskPath, JSON.stringify([{
+      id: tornCmtId, sessionId: w.sessionId, target: { artifactId: d.artifactId }, parentCommentId: null,
+      author: "human", content: "Torn crash feedback", createdAt: new Date().toISOString(), verdictFeedback: true,
+    }], null, 2));
+    await world.restart();
+
+    const replayTorn = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Torn crash feedback", requestId: tornId }),
+    });
+    expect(replayTorn.status).toBe(409);
+    expect(world.store(w.sessionId).getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+  });
+
+  it("recovers a durable rejection whose stance write failed via interactive `deeppairing decide`", async () => {
+    world = new StanceWorld("dp-decide-stance-recover-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_recover_stance");
+    await w.call("present_options", {
+      title: "Recoverable framing card",
+      context: "Reject succeeds durably while preferences lock is held",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+
+    const prefsLock = path.join(world.dir, ".deeppairing", "preferences.json.lock");
+    fs.writeFileSync(prefsLock, liveOwner());
+    const first = terminal(world.dir, { answers: ["r", "Keep this single-process", "external broker cluster", "reject"] });
+    expect(await runDecideCommand([d.decisionId], first.io)).toBe(1);
+    expect(first.err.join("")).toContain("remembered stance failed");
+    expect(store.getFullState().decisions[0]!.rejection?.stancePending).toBe(true);
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+
+    if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
+
+    // Re-running decide discovers the pending stance save even with no open draft cards and recovers it on confirm.
+    const recoverRun = terminal(world.dir, { answers: ["recover"] });
+    expect(await runDecideCommand([], recoverRun.io)).toBe(0);
+    expect(recoverRun.out.join("")).toContain("Saved pending remembered stance");
+
+    const afterRecover = store.getFullState();
+    expect(afterRecover.decisions[0]!.rejection?.stancePending).toBeUndefined();
+    expect(afterRecover.sessionMemory.rejectedApproaches).toHaveLength(1);
+    expect(afterRecover.sessionMemory.rejectedApproaches[0]).toMatchObject({
+      concept: "external broker cluster",
+      reason: "Keep this single-process",
+    });
+  });
+
+  it("refuses to report fenced success when talking to a pre-upgrade daemon that omits requestId", async () => {
+    world = new StanceWorld("dp-decide-legacy-daemon-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_legacy");
+    await w.call("present_options", {
+      title: "Legacy compat card",
+      context: "Old daemon lacks requestId contract",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const d = store.getFullState().decisions[0]!;
+
+    const legacyFetch: typeof fetch = async (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith(`/api/decisions/${d.decisionId}`)) {
+        // Simulate pre-upgrade daemon returning { status: "resolved" } with no requestId on record or body.
+        await store.resolveDecisionAtomic(d.decisionId, "opt_sqlite", "legacy save");
+        return new Response(JSON.stringify({ status: "resolved", decisionId: d.decisionId }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return globalThis.fetch(input, init);
+    };
+
+    const t = terminal(world.dir, { answers: ["1", "local sqlite", "decide"], fetch: legacyFetch });
+    expect(await runDecideCommand([d.decisionId], t.io)).toBe(1);
+    expect(t.out.join("")).not.toContain("✓ Decided");
+    expect(t.out.join("")).not.toContain("Verified committed");
+    expect(t.err.join("")).toContain("without request fencing");
   });
 });

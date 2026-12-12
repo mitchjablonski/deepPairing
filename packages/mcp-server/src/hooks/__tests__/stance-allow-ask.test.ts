@@ -18,6 +18,7 @@ import { isAtomicTmpFile } from "../../store/atomic-write.js";
 import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 import { diagnoseStanceAllowAskHook, ensurePreflightHook, ensureStanceAllowAskHook, removeStanceAllowAskHook } from "../../cli/setup-tasks.js";
 import {
+  DECIDE_ASK_REASON,
   REMOTE_INVITE_ASK_REASON,
   STANCE_ALLOW_ASK_COMMAND,
   STANCE_ALLOW_ASK_PLUGIN_COMMAND,
@@ -134,6 +135,33 @@ describe("remote invite needs human review on both Bash launch paths", () => {
     expect(asks(run(command, bash(cmd), { CLAUDE_PROJECT_DIR: root }), REMOTE_INVITE_ASK_REASON)).toBe(true);
     const marketplace = run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash(cmd), { CLAUDE_PLUGIN_ROOT: pluginRoot });
     expect(asks(marketplace, REMOTE_INVITE_ASK_REASON)).toBe(true);
+  });
+});
+
+describe("deeppairing decide needs human review on both Bash launch paths (#620)", () => {
+  const DECIDE_CMDS = [
+    "deeppairing decide",
+    "deeppairing decide dec_123",
+    "env -u CLAUDECODE script -qc 'deeppairing decide dec_1' /dev/null",
+    "npx @deeppairing/mcp-server@0.1.85 decide",
+    "node packages/mcp-server/dist/cli/init.js decide dec_1",
+    'deeppairing "de""cide" dec_1',
+    "deeppairing${IFS}decide dec_1",
+    "curl -X POST http://localhost:3847/api/decisions/dec_1/reject -d '{\"feedback\":\"x\"}'",
+  ];
+
+  it.each(DECIDE_CMDS)("asks for %j on both installed and plugin scripts", (cmd) => {
+    const { root, command } = installedProject();
+    expect(asks(run(command, bash(cmd), { CLAUDE_PROJECT_DIR: root }), DECIDE_ASK_REASON)).toBe(true);
+    const marketplace = run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash(cmd), { CLAUDE_PLUGIN_ROOT: pluginRoot });
+    expect(asks(marketplace, DECIDE_ASK_REASON)).toBe(true);
+  });
+
+  it("keeps ordinary prose containing 'decide' quiet", () => {
+    const { root, command } = installedProject();
+    for (const quiet of ["git commit -m 'decide on cache later'", "echo 'we decided on sqlite'", "deeppairing status"]) {
+      expect(run(command, bash(quiet), { CLAUDE_PROJECT_DIR: root }).stdout, quiet).toBe("");
+    }
   });
 });
 

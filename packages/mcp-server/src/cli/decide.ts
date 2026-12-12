@@ -87,8 +87,26 @@ interface ClosedDecisionMatch {
   selectedOptionTitle?: string;
 }
 
+interface PendingStanceRecovery {
+  sessionId: string;
+  sessionLabel?: string;
+  sessionTitle?: string;
+  artifact: Artifact;
+  decisionId: string;
+  title: string;
+  requestId: string;
+  feedbackCommentId: string;
+  feedback: string;
+  concept?: string;
+}
+
+type CandidateChoice =
+  | { kind: "open"; card: OpenDecisionCard }
+  | { kind: "recovery"; recovery: PendingStanceRecovery };
+
 interface CandidateLookup {
   open: OpenDecisionCard[];
+  pendingStanceRecoveries: PendingStanceRecovery[];
   failedSessions: FailedSessionRead[];
   closedMatch?: ClosedDecisionMatch;
   invalidMatch?: { sessionId: string; id: string; reason: string };
@@ -226,6 +244,7 @@ async function discoverDecisions(
     !!s && typeof s === "object" && typeof (s as { sessionId?: unknown }).sessionId === "string");
 
   const open: OpenDecisionCard[] = [];
+  const pendingStanceRecoveries: PendingStanceRecovery[] = [];
   const failedSessions: FailedSessionRead[] = [];
   if (Array.isArray(sessionsPayload.unverifiedSessions)) {
     for (const rawUnverified of sessionsPayload.unverifiedSessions) {
@@ -269,6 +288,9 @@ async function discoverDecisions(
     const rawDecisions = Array.isArray(state.decisions) ? state.decisions : [];
     const { byDecisionId, byArtifactId } = indexDecisionsByArtifactAndId(rawDecisions);
     const parsedArtifacts = state.artifacts.map(normalizeArtifact).filter((a): a is Artifact => a !== null);
+    const parsedComments = Array.isArray(state.comments)
+      ? state.comments.filter((cm): cm is StateCommentSummary => !!cm && typeof cm === "object")
+      : [];
     const artifactsById = new Map(parsedArtifacts.map((a) => [a.id, a]));
 
     if (requestedId !== undefined && !invalidMatch) {
@@ -301,6 +323,35 @@ async function discoverDecisions(
         (card.decisionId === requestedId || artifact.id === requestedId);
       const alreadyAnswered = !!record?.response?.optionId;
       const answerable = !isClosedArtifactStatus(artifact.status) && decisionCanAcceptAnswer(artifact.status);
+
+      const rej = record?.rejection;
+      if (artifact.status === "rejected" && rej?.stancePending === true && rej.requestId) {
+        const historyLinked = (artifact.statusHistory ?? []).some(
+          (h) => h.status === "rejected" && h.feedbackCommentId === rej.feedbackCommentId,
+        );
+        const commentLinked = parsedComments.some(
+          (cm) =>
+            cm.id === rej.feedbackCommentId &&
+            cm.target?.artifactId === artifact.id &&
+            cm.verdictFeedback === true &&
+            cm.content === rej.feedback,
+        );
+        if (historyLinked && commentLinked) {
+          pendingStanceRecoveries.push({
+            sessionId: session.sessionId,
+            sessionLabel: session.label,
+            sessionTitle: session.title,
+            artifact,
+            decisionId: card.decisionId,
+            title: card.title,
+            requestId: rej.requestId,
+            feedbackCommentId: rej.feedbackCommentId,
+            feedback: rej.feedback,
+            ...(rej.concept ? { concept: rej.concept } : {}),
+          });
+          continue;
+        }
+      }
 
       if (alreadyAnswered || !answerable) {
         if (isTarget && !closedMatch) {
@@ -336,6 +387,7 @@ async function discoverDecisions(
     ok: true,
     lookup: {
       open,
+      pendingStanceRecoveries,
       failedSessions,
       ...(closedMatch ? { closedMatch } : {}),
       ...(invalidMatch ? { invalidMatch } : {}),
@@ -384,12 +436,14 @@ async function selectCard(
   requestedId: string | undefined,
   io: DecideIo,
   c: ReturnType<typeof color>,
-): Promise<{ card?: OpenDecisionCard; code: number }> {
-  const { open: cards, failedSessions, closedMatch, invalidMatch } = lookup;
+): Promise<{ selected?: CandidateChoice; code: number }> {
+  const { open: cards, pendingStanceRecoveries, failedSessions, closedMatch, invalidMatch } = lookup;
 
   if (requestedId !== undefined) {
     const match = cards.find((card) => card.decisionId === requestedId || card.artifact.id === requestedId);
-    if (match) return { card: match, code: 0 };
+    if (match) return { selected: { kind: "open", card: match }, code: 0 };
+    const recovery = pendingStanceRecoveries.find((r) => r.decisionId === requestedId || r.artifact.id === requestedId);
+    if (recovery) return { selected: { kind: "recovery", recovery }, code: 0 };
     if (closedMatch) {
       if (closedMatch.selectedOptionTitle) {
         io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(closedMatch.decisionId)}" was already resolved (${singleLineText(closedMatch.selectedOptionTitle)}).\n`);
@@ -416,7 +470,12 @@ async function selectCard(
     io.writeErr(`  ${c.yellow("!")} Incomplete discovery — could not read state for ${failedSessions.length} active session(s): ${formatFailedSessionsSummary(failedSessions)}.\n`);
   }
 
-  if (cards.length === 0) {
+  const candidates: CandidateChoice[] = [
+    ...cards.map((card): CandidateChoice => ({ kind: "open", card })),
+    ...pendingStanceRecoveries.map((recovery): CandidateChoice => ({ kind: "recovery", recovery })),
+  ];
+
+  if (candidates.length === 0) {
     if (failedSessions.length > 0) {
       io.writeErr(`  ${c.red("✗")} Could not verify whether open decision cards exist because session discovery was incomplete.\n`);
       return { code: 1 };
@@ -424,24 +483,30 @@ async function selectCard(
     io.write("  No open decision cards found for this project.\n");
     return { code: 0 };
   }
-  if (cards.length === 1 && failedSessions.length === 0) return { card: cards[0], code: 0 };
+  if (candidates.length === 1 && failedSessions.length === 0) return { selected: candidates[0], code: 0 };
 
-  io.write(`\n  Open decision cards (${cards.length}${failedSessions.length > 0 ? ", partial discovery" : ""}):\n`);
-  cards.forEach((card, idx) => {
-    const stakes = card.stakes === "high" ? ` ${c.yellow("[high]")}` : "";
-    io.write(`  [${idx + 1}] ${singleLineText(card.title)}${stakes}  (${singleLineText(card.decisionId)} • ${formatSessionTag(card)})\n`);
+  io.write(`\n  Open decision cards (${candidates.length}${failedSessions.length > 0 ? ", partial discovery" : ""}):\n`);
+  candidates.forEach((item, idx) => {
+    if (item.kind === "open") {
+      const card = item.card;
+      const stakes = card.stakes === "high" ? ` ${c.yellow("[high]")}` : "";
+      io.write(`  [${idx + 1}] ${singleLineText(card.title)}${stakes}  (${singleLineText(card.decisionId)} • ${formatSessionTag(card)})\n`);
+    } else {
+      const r = item.recovery;
+      io.write(`  [${idx + 1}] ${singleLineText(r.title)} ${c.yellow("[pending stance save]")}  (${singleLineText(r.decisionId)} • ${formatSessionTag(r)})\n`);
+    }
   });
-  const choice = (await io.readLine(`  Select card (1–${cards.length}, or q to cancel): `))?.trim() ?? "";
+  const choice = (await io.readLine(`  Select card (1–${candidates.length}, or q to cancel): `))?.trim() ?? "";
   if (!choice || choice.toLowerCase() === "q") {
     io.writeErr("  Cancelled. Nothing was changed.\n");
     return { code: 1 };
   }
   const index = /^\d+$/.test(choice) ? Number.parseInt(choice, 10) : 0;
-  if (index < 1 || index > cards.length) {
+  if (index < 1 || index > candidates.length) {
     io.writeErr(`  ${c.red("✗")} Invalid selection "${singleLineText(choice)}". Nothing was changed.\n`);
     return { code: 1 };
   }
-  return { card: cards[index - 1], code: 0 };
+  return { selected: candidates[index - 1], code: 0 };
 }
 
 function extractServerMessage(body: unknown): string | null {
@@ -507,6 +572,12 @@ async function reconcilePickOutcome(
     io.write(`  ${c.green("✓")} Verified committed: decided "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}) → ${singleLineText(chosenOption.title)}.\n`);
     return 0;
   }
+  if (pickedId === chosenOption.id && !resp?.requestId) {
+    io.writeErr(
+      `  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was resolved without request fencing (pre-upgrade daemon or external caller); your fenced pick could not be verified.\n`,
+    );
+    return 1;
+  }
   if (pickedId) {
     const winnerTitle = card.options.find((o) => o.id === pickedId)?.title ?? pickedId;
     io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was resolved to "${singleLineText(winnerTitle)}" elsewhere; your pick was not applied.\n`);
@@ -526,12 +597,13 @@ async function reconcilePickOutcome(
 async function reconcileRejectOutcome(
   io: DecideIo,
   target: DaemonTarget,
-  card: OpenDecisionCard,
+  card: Pick<OpenDecisionCard, "sessionId" | "artifact" | "decisionId" | "title" | "options">,
   expectedCommentId: string,
   expectedFeedback: string,
+  requestId: string,
   c: ReturnType<typeof color>,
 ): Promise<number> {
-  const snapshot = await readCardState(io, target, card);
+  const snapshot = await readCardState(io, target, { ...card, context: "" });
   if (!snapshot.ok) {
     io.writeErr(
       `  ${c.red("✗")} Outcome unknown: the daemon's response was lost and readback failed. ` +
@@ -550,9 +622,20 @@ async function reconcileRejectOutcome(
       cm.verdictFeedback === true &&
       cm.content === expectedFeedback,
   );
-  const recordMatches = !snapshot.record?.rejection || snapshot.record.rejection.feedbackCommentId === expectedCommentId;
+  const rej = snapshot.record?.rejection;
+  const recordMatches = !!rej &&
+    rej.feedbackCommentId === expectedCommentId &&
+    rej.requestId === requestId &&
+    rej.feedback === expectedFeedback;
   const matchedThisAttempt = !!art && art.status === "rejected" && historyLinked && linkedCommentPresent && recordMatches;
   if (matchedThisAttempt) {
+    if (rej.stancePending) {
+      io.writeErr(
+        `  ${c.yellow("!")} Decision rejection was saved for "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}), but saving the remembered stance is still pending. ` +
+        `Re-run \`deeppairing decide ${singleLineText(card.decisionId)}\` to finish saving the stance.\n`,
+      );
+      return 1;
+    }
     io.write(`  ${c.green("✓")} Verified committed: rejected decision card "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}).\n`);
     return 0;
   }
@@ -562,8 +645,16 @@ async function reconcileRejectOutcome(
     io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was resolved to "${singleLineText(winnerTitle)}" instead; your rejection was not recorded.\n`);
     return 1;
   }
-  if (art && art.status === "rejected") {
+  if (art && art.status === "rejected" && recordMatches) {
+    io.writeErr(`  ${c.red("✗")} Outcome unknown: rejection status is present without complete 3-way feedback/record linkage.\n`);
+    return 1;
+  }
+  if (art && art.status === "rejected" && snapshot.record?.rejection) {
     io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was rejected elsewhere (not by this attempt).\n`);
+    return 1;
+  }
+  if (art && art.status === "rejected") {
+    io.writeErr(`  ${c.red("✗")} Outcome unknown: rejection state on disk is incomplete (missing linked feedback/decision record).\n`);
     return 1;
   }
   if (art && (isClosedArtifactStatus(art.status) || !decisionCanAcceptAnswer(art.status))) {
@@ -574,6 +665,58 @@ async function reconcileRejectOutcome(
     `  ${c.red("✗")} Outcome unknown: couldn't confirm whether the rejection went through ` +
     "(the daemon's answer was lost and the card still appears pending). Refresh before retrying.\n",
   );
+  return 1;
+}
+
+async function runPendingStanceRecovery(
+  recovery: PendingStanceRecovery,
+  target: DaemonTarget,
+  io: DecideIo,
+  c: ReturnType<typeof color>,
+): Promise<number> {
+  io.write(`\n  ${c.yellow("Pending remembered stance recovery")}\n`);
+  io.write(`  Reject card:       "${singleLineText(recovery.title)}" (${singleLineText(recovery.decisionId)})\n`);
+  io.write(`  Reason:            "${singleLineText(recovery.feedback)}"\n`);
+  const artContent = recovery.artifact.content as { context?: string; title?: string } | null;
+  const effectiveConcept = recovery.concept || artContent?.title?.trim() || artContent?.context?.trim() || recovery.artifact.title;
+  if (effectiveConcept) {
+    io.write(`  Remembered stance: "${singleLineText(effectiveConcept)}" (saved rejection still owes this ledger entry)\n`);
+  }
+  const confirm = (await io.readLine(`  Type ${c.bold("recover")} to save the remembered stance: `))?.trim();
+  if (confirm !== "recover") {
+    io.writeErr("  Not confirmed. Remembered stance was not written.\n");
+    return 1;
+  }
+
+  const res = await io.fetch(`${target.base}/api/decisions/${encodeURIComponent(recovery.decisionId)}/reject`, {
+    method: "POST",
+    headers: { ...target.headers, "X-Session-Id": recovery.sessionId },
+    redirect: "error",
+    body: JSON.stringify({
+      feedback: recovery.feedback,
+      ...(recovery.concept ? { concept: recovery.concept } : {}),
+      requestId: recovery.requestId,
+    }),
+  }).catch(() => null);
+  const recoveryCard = {
+    sessionId: recovery.sessionId,
+    artifact: recovery.artifact,
+    decisionId: recovery.decisionId,
+    title: recovery.title,
+    options: [],
+  };
+  if (!res) {
+    return reconcileRejectOutcome(io, target, recoveryCard, recovery.feedbackCommentId, recovery.feedback, recovery.requestId, c);
+  }
+  const body = await res.json().catch(() => null) as { status?: unknown; stancePending?: unknown } | null;
+  if (res.ok && body?.status === "rejected") {
+    io.write(`  ${c.green("✓")} Saved pending remembered stance for "${singleLineText(recovery.title)}" (${singleLineText(recovery.decisionId)}).\n`);
+    return 0;
+  }
+  if (res.status >= 500 && !extractServerMessage(body) && !body?.stancePending) {
+    return reconcileRejectOutcome(io, target, recoveryCard, recovery.feedbackCommentId, recovery.feedback, recovery.requestId, c);
+  }
+  io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "save the remembered stance")}\n`);
   return 1;
 }
 
@@ -615,9 +758,12 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
     return 1;
   }
 
-  const selected = await selectCard(discovery.lookup, requestedId, io, c);
-  if (!selected.card) return selected.code;
-  const card = selected.card;
+  const selection = await selectCard(discovery.lookup, requestedId, io, c);
+  if (!selection.selected) return selection.code;
+  if (selection.selected.kind === "recovery") {
+    return runPendingStanceRecovery(selection.selected.recovery, target, io, c);
+  }
+  const card = selection.selected.card;
 
   io.write(renderCard(card, io.projectRoot, c));
   const action = (await io.readLine(`  Pick option (1–${card.options.length}), r to reject card, or q to cancel: `))?.trim() ?? "";
@@ -670,18 +816,18 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
       }),
     }).catch(() => null);
     if (!res) {
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, c);
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
     }
-    const body = await res.json().catch(() => null) as { status?: unknown } | null;
+    const body = await res.json().catch(() => null) as { status?: unknown; stancePending?: unknown } | null;
     if (res.ok) {
       if (body?.status === "rejected") {
         io.write(`  ${c.green("✓")} Rejected decision card "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}).\n`);
         return 0;
       }
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, c);
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
     }
-    if (res.status >= 500 && !extractServerMessage(body)) {
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, c);
+    if (res.status >= 500 && !extractServerMessage(body) && !body?.stancePending) {
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
     }
     io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "reject this card")}\n`);
     return 1;
@@ -729,7 +875,7 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
     if (body?.status === "resolved") {
       const idMatches = body.alreadyResolved
         ? body.resolution?.requestId === requestId
-        : !body.requestId || body.requestId === requestId;
+        : body.requestId === requestId;
       if (idMatches) {
         io.write(`  ${c.green("✓")} Decided "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}) → ${singleLineText(chosenOption.title)}.\n`);
         return 0;

@@ -46,6 +46,8 @@ export interface DecisionRejectionRecord {
   feedback: string;
   concept?: string;
   rejectedAt: string;
+  stancePending?: boolean;
+  stanceRecordedAt?: string;
 }
 
 export interface DecisionRecord {
@@ -675,6 +677,8 @@ export interface IStore {
     requestId?: string;
   }): MaybePromise<DecisionRejectOutcome>;
   settleDecisionRejection?(decisionId: string, committed: boolean): MaybePromise<void>;
+  commitDecisionRejection?(decisionId: string): MaybePromise<void>;
+  markDecisionRejectionStanceRecorded?(decisionId: string): MaybePromise<void>;
   isDecisionRejectionDurable?(decisionId: string): MaybePromise<boolean>;
   /**
    * #484 review — exactly-once announcement of a resolve. A resolve that WROTE

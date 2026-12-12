@@ -15,6 +15,7 @@ import {
   PAGE_RULE_OUT_MESSAGES,
 } from "@deeppairing/shared";
 import { ERROR_CODES } from "../error-codes.js";
+import { isFileLockError } from "../store/file-lock.js";
 import { LEDGER_EXEMPT_REJECT_TYPES, ParentSupersededError } from "../store/file-store.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 import type { IStore } from "../store/store-interface.js";
@@ -50,6 +51,8 @@ export type ReviewStore = Pick<
   | "recordRejectedApproach"
   | "resolveDecisionAtomic"
   | "rejectDecisionAtomic"
+  | "commitDecisionRejection"
+  | "markDecisionRejectionStanceRecorded"
   | "settleDecisionRejection"
   | "isDecisionRejectionDurable"
   | "isResolutionDurable"
@@ -466,29 +469,53 @@ export function createReviewRoutes({
               : `This decision was already ${outcome.currentStatus}${outcome.at ? ` at ${outcome.at}` : ""} elsewhere — it can't be rejected.`,
         }, 409);
       }
+      const recordStanceBestEffort = async (
+        rejectionPayload: { description: string; reason: string; sourceArtifactId: string; concept?: string },
+        alreadyRejected: boolean,
+      ): Promise<Response> => {
+        try {
+          const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
+            .some((r) => r.description === rejectionPayload.description && r.sourceArtifactId === outcome.artifactId);
+          if (!alreadyHadStance) {
+            await store.recordRejectedApproach(rejectionPayload);
+            broadcast({ type: "ledger_write", kind: "rejected", ...rejectionPayload }, sid);
+          }
+          await store.markDecisionRejectionStanceRecorded?.(decisionId);
+          return c.json({
+            status: "rejected",
+            ...(alreadyRejected ? { alreadyRejected: true } : {}),
+            decisionId,
+            artifactId: outcome.artifactId,
+            ...(requestId ? { requestId } : {}),
+            feedbackCommentId: outcome.feedbackCommentId,
+          });
+        } catch (err) {
+          const lockBusy = isFileLockError(err);
+          const code = lockBusy ? ERROR_CODES.lock_busy : ERROR_CODES.stance_record_failed;
+          return c.json({
+            error: code,
+            code,
+            rejected: true,
+            stancePending: true,
+            decisionId,
+            artifactId: outcome.artifactId,
+            ...(requestId ? { requestId } : {}),
+            feedbackCommentId: outcome.feedbackCommentId,
+            message: `Decision rejection was saved, but recording the remembered stance failed. Re-run \`deeppairing decide ${decisionId}\` to finish saving the stance.`,
+          }, lockBusy ? 503 : 500);
+        }
+      };
+
       if (outcome.kind === "same") {
         await store.forceFlush();
-        const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
-          .some((r) => r.description === outcome.rejection.description);
-        if (!alreadyHadStance) {
-          await store.recordRejectedApproach(outcome.rejection);
-          broadcast({ type: "ledger_write", kind: "rejected", ...outcome.rejection }, sid);
-        }
-        return c.json({
-          status: "rejected",
-          alreadyRejected: true,
-          decisionId,
-          artifactId: outcome.artifactId,
-          requestId,
-          feedbackCommentId: outcome.feedbackCommentId,
-        });
+        return recordStanceBestEffort(outcome.rejection, true);
       }
 
       let committed = false;
       let settled = false;
       try {
         try {
-          await store.forceFlush();
+          await (store.commitDecisionRejection ? store.commitDecisionRejection(decisionId) : store.forceFlush());
         } catch (err) {
           if (!(await store.isDecisionRejectionDurable?.(decisionId))) {
             if (isSessionReviewConflictError(err)) {
@@ -509,26 +536,13 @@ export function createReviewRoutes({
         settled = true;
 
         await updateTaskStatus(outcome.artifactId, store);
-
-        const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
-          .some((r) => r.description === outcome.rejection.description);
-        if (!alreadyHadStance) {
-          await store.recordRejectedApproach(outcome.rejection);
-          broadcast({ type: "ledger_write", kind: "rejected", ...outcome.rejection }, sid);
-        }
         broadcast({ type: "comment_added", comment: outcome.comment }, sid);
         broadcast({ type: "artifact_updated", artifactId: outcome.artifactId, status: "rejected" }, sid);
-
-        return c.json({
-          status: "rejected",
-          decisionId,
-          artifactId: outcome.artifactId,
-          ...(requestId ? { requestId } : {}),
-          feedbackCommentId: outcome.feedbackCommentId,
-        });
       } finally {
         if (!settled) await store.settleDecisionRejection?.(decisionId, committed);
       }
+
+      return recordStanceBestEffort(outcome.rejection, false);
     }));
   });
 
