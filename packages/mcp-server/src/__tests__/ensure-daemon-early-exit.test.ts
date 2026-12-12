@@ -12,11 +12,13 @@
  * Deterministic early death with the REAL daemon: give the child a one-port
  * window (DEEPPAIRING_PORT_SPAN=1) whose only port we already hold, so every
  * bind attempt hits EADDRINUSE and the daemon exits 2 ("No free port…") on
- * stderr. The port is the LAST slot of this worker's test window, never the
+ * stderr. Use a free slot inside this worker's test window, never the
  * canonical 3847-3974 range.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import net from "node:net";
+import { once } from "node:events";
+import { BASE_PORT, PORT_SPAN } from "../project-root.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,18 +37,36 @@ function setEnv(key: string, value: string): void {
   restore.push(() => { if (prev === undefined) delete process.env[key]; else process.env[key] = prev; });
 }
 
+// Bind directly and keep the listener. Even a test-only window can have a
+// busy slot, and a probe followed by a separate bind would race another user.
+async function holdPort(first: number, last: number): Promise<number> {
+  for (let port = last; port >= first; port--) {
+    const server = net.createServer();
+    try {
+      await once(server.listen(port, "127.0.0.1"), "listening");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") continue;
+      throw error;
+    }
+    restore.push(() => server.close());
+    return port;
+  }
+  throw new Error(`No free test port in ${first}..${last}`);
+}
+
+// The child will use this port as its base, whose maximum is 65000.
+const lastPort = Math.min(BASE_PORT + PORT_SPAN - 1, 65_000);
+
 describe("#426 — ensureDaemon surfaces an early daemon exit immediately", () => {
+  it("never borrows an occupied listener or searches outside the specified window", async () => {
+    expect(BASE_PORT).toBeGreaterThanOrEqual(20_000);
+    const occupied = await holdPort(BASE_PORT, lastPort);
+    await expect(holdPort(occupied, occupied)).rejects.toThrow(`No free test port in ${occupied}..${occupied}`);
+  });
+
   it("rejects within ~1 s of the child's death with its exit code and stderr tail (not the 40 s ceiling)", async () => {
-    const base = Number(process.env.DEEPPAIRING_PORT_BASE);
-    const span = Number(process.env.DEEPPAIRING_PORT_SPAN ?? "128");
-    expect(base).toBeGreaterThanOrEqual(20000); // the test window, never 3847-3974
-    const squatPort = base + span - 1;
-    const squatter = net.createServer();
-    await new Promise<void>((resolve, reject) => {
-      squatter.once("error", reject);
-      squatter.listen(squatPort, "127.0.0.1", () => resolve());
-    });
-    restore.push(() => squatter.close());
+    expect(BASE_PORT).toBeGreaterThanOrEqual(20_000);
+    const squatPort = await holdPort(BASE_PORT, lastPort);
 
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dp-426-"));
     restore.push(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
