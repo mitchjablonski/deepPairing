@@ -7,13 +7,14 @@ import { attachSetupFailureOutputs, daemonLogTail, spawnDiagnosticProcess, teard
 import { test, expect } from "./test.js";
 
 const daemonEntry = fileURLToPath(new URL("../dist/daemon/index.js", import.meta.url));
+const projectCount = 8;
 const portBase = Number(process.env.DEEPPAIRING_PORT_BASE);
 const portSpan = Number(process.env.DEEPPAIRING_PORT_SPAN);
 test.skip(process.platform !== "linux" || !process.env.CI, "uses a Linux xdg-open recorder in CI");
 test.skip(
   !Number.isInteger(portBase) || portBase < 29_000 ||
-  !Number.isInteger(portSpan) || portSpan < 3 || portBase + portSpan > 65_536,
-  "needs an isolated port window for three daemons",
+  !Number.isInteger(portSpan) || portSpan < projectCount || portBase + portSpan > 65_536,
+  "needs an isolated port window for eight daemons",
 );
 
 interface OwnedDaemon {
@@ -65,7 +66,7 @@ async function manualUrl(daemon: RunningDaemon, reason: string): Promise<string>
 }
 
 test("#871 a quiet restart preserves the inbox when the project that opened the tab goes offline", async ({ page, context }, info) => {
-  test.setTimeout(90_000);
+  test.setTimeout(150_000);
   await fs.access(daemonEntry);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "dp-871-inbox-"));
   const home = path.join(root, "home");
@@ -134,17 +135,25 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
     await seed(winner);
     const entry = await start("manual-entry");
     await seed(entry);
-    const peer = await start("review-peer");
-    await seed(peer);
+    // Start in a known order for a deterministic winner. Separate policy and
+    // route tests cover concurrent claims, elapsed time and reassigned ports.
+    const peers: RunningDaemon[] = [];
+    for (let i = 1; i <= projectCount - 2; i++) {
+      const daemon = await start("review-peer-" + i);
+      await seed(daemon);
+      peers.push(daemon);
+    }
+    const peer = peers[0]!;
     const entryUrl = await manualUrl(entry, "another project's companion");
 
+    await page.setViewportSize({ width: 1280, height: 640 });
     await page.goto((await launches())[0]!);
     const count = page.getByTestId("inbox-count");
-    await expect(count).toHaveText("3", { timeout: 12_000 });
+    await expect(count).toHaveText(String(projectCount), { timeout: 15_000 });
     await stop(winner.owned);
 
     await page.goto(entryUrl);
-    await expect(count).toHaveText("2", { timeout: 12_000 });
+    await expect(count).toHaveText(String(projectCount - 1), { timeout: 15_000 });
     // A manual URL has no session parameter. With several projects it lands
     // on Threads, which must be dismissed before using the inbox behind it.
     const threads = page.getByRole("dialog", { name: "My active threads" });
@@ -158,45 +167,67 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
     await expect(row(entry)).toHaveAttribute("data-dest", "here");
 
     // Verify once before stopping the peer so the still-open inbox has a link to discard.
-    const peerLink = row(peer).getByRole("link", { name: "Open in " + peer.name + " ↗" });
-    async function verifyPeer(): Promise<void> {
+    const peerLink = (target: RunningDaemon) => row(target).getByRole("link", { name: "Open in " + target.name + " ↗" });
+    async function verifyPeer(target: RunningDaemon): Promise<void> {
       const [response] = await Promise.all([
         page.waitForResponse((r) => new URL(r.url()).pathname === "/api/inbox/verify"),
-        row(peer).click(),
+        row(target).click(),
       ]);
       expect(await response.json()).toEqual({ verified: true });
-      await expect(peerLink).toBeVisible();
+      await expect(peerLink(target)).toBeVisible();
     }
-    await verifyPeer();
-    await stop(peer.owned);
+    await verifyPeer(peer);
+    for (const target of peers) await stop(target.owned);
 
     async function refreshUntil(destination: "offline" | "peer"): Promise<void> {
       await expect(async () => {
         await inbox.getByTestId("inbox-refresh").click({ timeout: 1_500 });
+        const expected = destination === "offline" ? "1" : String(projectCount - 1);
+        await expect(count).toHaveText(expected, { timeout: 1_500 });
         await expect(row(peer)).toHaveAttribute("data-dest", destination, { timeout: 1_500 });
       }).toPass({ timeout: 12_000, intervals: [2_200] });
     }
 
     await refreshUntil("offline");
-    await expect(peerLink).toHaveCount(0);
-    await expect(count).toHaveText("1");
+    await expect(peerLink(peer)).toHaveCount(0);
+    for (const target of peers) await expect(row(target)).toHaveAttribute("data-dest", "offline");
 
-    const restarted = await start(peer.name);
-    // This reason distinguishes persisted first-open state from a second coalesced start.
-    await manualUrl(restarted, "this project's first open is already handled");
+    const restarted: RunningDaemon[] = [];
+    for (const target of [...peers].reverse()) {
+      const live = await start(target.name);
+      // This distinguishes persisted first-open state from another coalesced start.
+      await manualUrl(live, "this project's first open is already handled");
+      restarted.push(live);
+    }
     await refreshUntil("peer");
-    await expect(count).toHaveText("2");
     await expect(row(winner)).toHaveAttribute("data-dest", "offline");
-    await expect(peerLink).toHaveCount(0);
-    await verifyPeer();
-    const [peerTab] = await Promise.all([context.waitForEvent("page", { timeout: 10_000 }), peerLink.click()]);
-    await expect(peerTab).toHaveURL((url) =>
-      url.origin === restarted.base && url.searchParams.get("session") === restarted.sessionId &&
-      url.searchParams.get("artifact") === restarted.artifactId && url.searchParams.get("view") === "focus",
-    );
-    await expect(peerTab.getByTestId("focus-view")).toContainText(restarted.title, { timeout: 12_000 });
-    await expect(peerTab.locator("[data-dp-pane]")).toHaveAttribute("data-artifact-id", restarted.artifactId);
-    await peerTab.close();
+    await expect(peerLink(peer)).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const target of restarted) {
+      await test.step("Open the persisted review for " + target.name, async () => {
+        await expect(row(target)).toHaveAttribute("data-dest", "peer");
+        await verifyPeer(target);
+        const [tab] = await Promise.all([context.waitForEvent("page", { timeout: 10_000 }), peerLink(target).click()]);
+        try {
+          await tab.setViewportSize({ width: 390, height: 844 });
+          await expect(tab).toHaveURL((url) =>
+            url.origin === target.base && url.searchParams.get("session") === target.sessionId &&
+            url.searchParams.get("artifact") === target.artifactId && url.searchParams.get("view") === "focus",
+          );
+          await expect(tab.getByTestId("focus-view")).toContainText(target.title, { timeout: 15_000 });
+          await expect(tab.locator("[data-dp-pane]")).toHaveAttribute("data-artifact-id", target.artifactId);
+          await expect(tab.getByTestId("focus-replay")).toBeVisible();
+        } finally {
+          await tab.close();
+        }
+        await expect(inbox).toBeHidden();
+        await page.getByTestId("project-switcher").click();
+      });
+    }
+    await row(entry).click();
+    await expect(inbox).toBeHidden();
+    await expect(page.locator('[data-dp-pane]:not([inert])')).toHaveAttribute("data-artifact-id", entry.artifactId);
     expect(await launches()).toEqual([winner.base]);
   } catch (error) {
     await attachSetupFailureOutputs(daemons.map(({ proc }) => proc), info);

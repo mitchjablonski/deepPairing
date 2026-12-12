@@ -172,11 +172,23 @@ For scripted, CI, or agent-driven starts, set `DEEPPAIRING_NO_OPEN=1` in the
 daemon's environment (the older `DEEPPAIRING_OPEN_BROWSER=0` also still works).
 Both are hard opt-outs: they win over any `DEEPPAIRING_AUTO_OPEN` value.
 
-Whatever the setting, you can always reach a companion yourself: ask the agent
-for it (`get_companion_url`), run `deeppairing open`, or read the URL from
-`.deeppairing/daemon.log`. `deeppairing doctor` shows the setting as each
-settings file and doctor's own shell see it, plus this project's recorded
-auto-open state.
+### Find a pending review when no tab opens
+
+1. In a running project, ask the agent for the companion URL
+   (`get_companion_url`) or look for the `Companion UI:` URL from the current
+   startup in `.deeppairing/daemon.log`. If the project that opened the first tab has
+   stopped, use another running project's URL. `deeppairing open` starts a
+   fresh standalone review.
+2. If **My active threads** covers the page, choose **Esc**. Select the
+   project name and arrow in the header to open **Needs you, across projects**.
+3. Select the review. For another project, wait for the identity check and
+   choose **Open in** followed by the project name. A saved session can open
+   in read-only replay. To continue working, resume the original session.
+4. Items under **Offline projects** stay visible but can't open until that
+   project's daemon is running. Once it starts, choose **refresh** in the inbox.
+
+`deeppairing doctor` shows the setting in each settings file and the current
+shell, plus this project's recorded auto-open state.
 
 ## `deepPairing daemon did not become ready within …ms`
 
