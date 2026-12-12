@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { IStore, RejectedApproach, RetireStanceOptions, RetireStanceResult } from "../store/store-interface.js";
+import type { IStore, RejectedApproach, RetireStanceOptions, RetireStanceResult, StanceAliasEdit, StanceAliasEditResult } from "../store/store-interface.js";
 import { safeText } from "./stance-allow.js";
 import {
   formatRecordStanceOutcome,
@@ -10,7 +10,10 @@ import {
   recordStance,
   stanceIdOf,
   stanceProvenance,
+  stanceRevisionOf,
   STANCE_USAGE,
+  validateStanceAliasEdit,
+  ambiguousStanceIdMessage,
 } from "../store/stance-add.js";
 
 /**
@@ -175,8 +178,13 @@ export async function runStanceListCommand(args: string[], io: StanceListIo): Pr
       const reason = s.reason ? `"${safeText(s.reason)}"` : "(no reason recorded)";
       const kind = s.scope === "page_rule_out" ? " (page rule-out)" : "";
       lines.push(`  ${s.id}  "${safeText(s.concept)}" — ${reason} [${safeText(s.provenance)}]${kind}`);
+      if (s.aliases?.length) lines.push(`      aliases (ask): ${s.aliases.map((a) => `"${safeText(a)}"`).join(", ")}`);
+      if (s.suggestedAliases?.length) lines.push(`      suggested by the agent (inert until you add them): ${s.suggestedAliases.map((a) => `"${safeText(a)}"`).join(", ")}`);
     }
     lines.push("  To retire one: deeppairing stance retire <id>");
+    if (stances.some((s) => s.suggestedAliases?.length)) {
+      lines.push("  To confirm a suggested alias: deeppairing stance alias <id> add <alias>");
+    }
     io.write(`${lines.join("\n")}\n`);
     return 0;
   } finally {
@@ -184,16 +192,22 @@ export async function runStanceListCommand(args: string[], io: StanceListIo): Pr
   }
 }
 
-function retireSafetyRefusal(args: string[], io: StanceRetireIo): string | null {
+function retireSafetyRefusal(
+  args: string[],
+  io: Pick<StanceRetireIo, "env" | "stdinIsTTY" | "stdoutIsTTY">,
+  command: "stance retire" | "stance alias" = "stance retire",
+): string | null {
   if (args.some((a) => a.startsWith("-"))) {
-    return "`stance retire` takes no flags. Run it yourself in your own terminal.";
+    return `\`${command}\` takes no flags. Run it yourself in your own terminal.`;
   }
   if (io.env.CLAUDECODE === "1") {
-    return "`stance retire` refuses to run inside Claude Code. Run it yourself in your own terminal, or retire the stance in the companion.";
+    return command === "stance retire"
+      ? "`stance retire` refuses to run inside Claude Code. Run it yourself in your own terminal, or retire the stance in the companion."
+      : "`stance alias` refuses to run inside Claude Code. Run it yourself in your own terminal, or confirm the alias in the companion's stance list.";
   }
-  if (io.env.CI) return "`stance retire` refuses to run in CI.";
+  if (io.env.CI) return `\`${command}\` refuses to run in CI.`;
   if (!io.stdinIsTTY || !io.stdoutIsTTY) {
-    return "`stance retire` needs an interactive terminal (stdin and stdout must be a TTY).";
+    return `\`${command}\` needs an interactive terminal (stdin and stdout must be a TTY).`;
   }
   return null;
 }
@@ -319,6 +333,151 @@ export async function runStanceRetireCommand(args: string[], io: StanceRetireIo)
       io.writeErr(`  ✗ ${text}\n`);
     }
     return ok ? 0 : 1;
+  } finally {
+    store.dispose?.();
+  }
+}
+
+export interface StanceAliasIo extends Omit<StanceRetireIo, "openStore"> {
+  openStore: (
+    projectRoot: string,
+  ) => Promise<
+    Pick<IStore, "getSessionMemory"> &
+      Required<Pick<IStore, "updateStanceAliases">> & { dispose?: () => void }
+  >;
+}
+
+const ALIAS_USAGE =
+  "  Usage: stance alias <id> add <alias>\n" +
+  "         stance alias <id> remove <alias>\n" +
+  "  Interactive only: shows the stance and the change, and asks for a typed \"alias\" confirmation.\n" +
+  "  An alias is another name for the same rejected approach. A match on it ASKS you; it never refuses.\n" +
+  "  Run `deeppairing stance list` to see stance IDs, their aliases and any the agent suggested.\n";
+
+/**
+ * #866 slice 2 — `deeppairing stance alias <id> add|remove <alias>`: the
+ * terminal door for human-confirmed aliases (the other is the companion's
+ * stance list). An alias widens what the gate catches, so it is human
+ * authority, with the same guards as `stance retire`: refused inside Claude
+ * Code and in CI, needs a TTY on stdin and stdout, a typed confirmation, and
+ * the plugin's Bash ask hook covers `stance alias` too. The alias text itself
+ * may start with "-" ("curl -k"); only the id and the verb are checked for
+ * flags.
+ */
+export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): Promise<number> {
+  if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
+    io.writeErr(ALIAS_USAGE);
+    return args.length === 0 ? 1 : 0;
+  }
+  const refusal = retireSafetyRefusal(args.slice(0, 2), io, "stance alias");
+  if (refusal) {
+    io.writeErr(`  ✗ No alias was changed. ${refusal}\n`);
+    return 1;
+  }
+  const [rawId, verb] = args;
+  const text = args.slice(2).join(" ");
+  if (!rawId?.trim() || (verb !== "add" && verb !== "remove") || !text.trim()) {
+    io.writeErr(ALIAS_USAGE);
+    return 1;
+  }
+  const root = resolveStanceProjectRoot(io.projectRoot, io.env, io.homeDir);
+  if (!root) {
+    io.writeErr(noProjectMessage(io.projectRoot, "No alias was changed. "));
+    return 1;
+  }
+  const id = rawId.trim().toLowerCase();
+  const scope = `Project ${safeText(path.basename(root))} (${safeText(root)})`;
+  const store = await io.openStore(root);
+  try {
+    const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+    const rows = rejectedApproaches.filter((r) => stanceIdOf(r) === id);
+    if (rows.length > 1) {
+      io.writeErr(`  ✗ ${ambiguousStanceIdMessage(safeText(id), rows.length)}\n`);
+      return 1;
+    }
+    const row = rows[0];
+    if (!row) {
+      io.writeErr(`  ✗ No alias was changed. No stance with id "${safeText(id)}" in ${scope}. Run \`deeppairing stance list\` to see current IDs.\n`);
+      return 1;
+    }
+    if (row.origin === "page_rule_out") {
+      io.writeErr("  ✗ No alias was changed. A page rule-out matches only its own phrase on pages; it can't have aliases.\n");
+      return 1;
+    }
+    const current = row.aliases ?? [];
+    const edit: StanceAliasEdit = {};
+    if (verb === "add") {
+      const v = validateStanceAliasEdit(current, [text]);
+      if (!v.ok) {
+        io.writeErr(`  ✗ No alias was changed. ${v.error}\n`);
+        return 1;
+      }
+      // #866 review — a name the agent suggested is a CONFIRM, so the store's
+      // membership guard applies: if the suggestion is dismissed elsewhere
+      // while this prompt waits, the confirm is refused instead of quietly
+      // reactivating it. A genuinely new name stays an `add`.
+      const suggested = (row.suggestedAliases ?? []).find((a) => a.toLowerCase() === v.add[0]!.toLowerCase());
+      if (suggested) edit.confirm = [suggested];
+      else edit.add = v.add;
+    } else {
+      // #866 review — removing a confirmed alias and dismissing a suggestion
+      // are distinct: each touches only its own list.
+      const name = text.replace(/\s+/g, " ").trim().toLowerCase();
+      if (current.some((a) => a.toLowerCase() === name)) edit.remove = [text];
+      else if ((row.suggestedAliases ?? []).some((a) => a.toLowerCase() === name)) edit.dismiss = [text];
+      else {
+        io.writeErr(`  ✗ No alias was changed. "${safeText(text)}" is not an alias or suggestion of this stance.\n`);
+        return 1;
+      }
+    }
+    const target = edit.add?.[0] ?? edit.confirm?.[0] ?? text.replace(/\s+/g, " ").trim();
+    const concept = row.concept ?? row.description;
+    io.write([
+      `  About to ${verb === "add" ? "ADD an alias to" : "REMOVE an alias from"} this stance in THIS project (.deeppairing/preferences.json):`,
+      `    ID:       ${id}`,
+      `    Concept:  "${safeText(concept)}"`,
+      `    Reason:   ${row.reason ? `"${safeText(row.reason)}"` : "(no reason recorded)"}`,
+      `    Aliases:  ${current.length ? current.map((a) => `"${safeText(a)}"`).join(", ") : "(none)"}`,
+      `    ${edit.confirm ? "Confirm suggestion" : verb === "add" ? "Add" : edit.dismiss ? "Dismiss suggestion" : "Remove"}:      "${safeText(target)}"`,
+      // #866 round 5 — the same distinction the Ledger draws: only an edit
+      // prompts; a proposal gets advice; auto-approval settings still apply.
+      ...(verb === "add"
+        ? [
+            "  An alias never refuses. An edit matching it (as a phrase, or all its words in one line or sentence)",
+            "  prompts you in Claude Code; a matching proposal gets a note naming this stance. Your existing",
+            "  auto-approval settings still apply.",
+          ]
+        : edit.dismiss
+          ? ["  This suggestion was never active: dismissing it changes no checks."]
+          : ["  Edits and proposals matching only that alias will no longer prompt you or get a note."]),
+      "",
+    ].join("\n"));
+    const confirm = (await io.readLine("  Type alias to confirm: "))?.trim();
+    if (confirm !== "alias") {
+      io.writeErr("  ✗ No alias was changed. Not confirmed.\n");
+      return 1;
+    }
+    // #866 review — bound to the row shown above: a retire and re-record, a
+    // duplicate, or another edit's last slot while this prompt waited is
+    // refused under the preferences lock, not applied to an unreviewed row.
+    const outcome: StanceAliasEditResult = await store.updateStanceAliases(id, edit, { expectedRevision: stanceRevisionOf(row) });
+    if (outcome.status === "not_found" || outcome.status === "changed") {
+      io.writeErr(`  ✗ No alias was changed. Stance "${safeText(id)}" was retired or changed while waiting for confirmation. Run \`deeppairing stance list\` and try again.\n`);
+      return 1;
+    }
+    if (outcome.status === "ambiguous") {
+      io.writeErr(`  ✗ ${ambiguousStanceIdMessage(safeText(id), outcome.count)}\n`);
+      return 1;
+    }
+    if (outcome.status === "too_many") {
+      io.writeErr(`  ✗ No alias was changed. A stance can have at most ${outcome.max} aliases (this would make ${outcome.count}). Remove one first.\n`);
+      return 1;
+    }
+    io.write(
+      `  ${outcome.status === "updated" ? "Aliases updated." : "Nothing changed (already that way)."}\n` +
+      `    Aliases: ${outcome.aliases.length ? outcome.aliases.map((a) => `"${safeText(a)}"`).join(", ") : "(none)"}\n`,
+    );
+    return 0;
   } finally {
     store.dispose?.();
   }

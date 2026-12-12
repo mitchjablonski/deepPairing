@@ -172,6 +172,59 @@ model assumes:
   localhost-only; per-port one daemon at a time, eviction requires the
   daemon's own pid in `X-DeepPairing-Confirm-Pid`.
 
+### The cross-project inbox (`GET /api/inbox`)
+
+The companion's project switcher lists what is waiting on you in every
+project in `~/.deeppairing/projects.json`. This daemon reads those projects
+from disk. It never asks another daemon for their items.
+
+- **Scope.** Titles, worker and session labels, roots, project names and
+  hashes from other projects are for the companion only. A caller holding
+  only the daemon bearer, which is what agent wrappers get from
+  `daemon.json`, receives aggregate counts and nothing that identifies a
+  project or an item.
+- **The companion credential.** The daemon mints a second random token at
+  start and keeps it in memory. It is injected only into the `index.html`
+  the daemon serves (`window.__dpCompanionToken`), and the page moves it into
+  a closure on first use. It is never written to `daemon.json`, the token
+  sidecar, the project registry or logs, and it is never returned to a
+  wrapper or over MCP. The full rows require the bearer, the project hash
+  and this credential.
+- **What it does not do.** This credential keeps companion-only data away
+  from wrapper clients by design. It is not a defense against code running
+  as your user: anything that can reach the loopback port can `GET /` and
+  read it from the HTML, just as it can read the bearer from `daemon.json`.
+  The VS Code webview loads the extension's copy of the page, so it does not
+  get this credential and shows counts only, with a pointer to the browser
+  companion.
+- **Links to other projects.** A row for another project is a link only
+  when that project's live daemon matched the registry by canonical
+  identity (`projectHashOf(path.resolve(root))`), reports a `projectHash`
+  equal to the hash of the root it reports, and advertises
+  `deepLinkProjectGuard`. That flag means its companion drops a deep link
+  whose `project=` hash is not its own before anything binds. A daemon that
+  reports no hash or a disagreeing one stays listed but is not linked.
+- **Click-time check.** Clicking such a row asks the page's own daemon to
+  probe that port again with the same rule and the expected hash. The probe
+  has a 1.5s budget covering the whole response, body included, and refuses
+  redirects. If it passes, the row offers a link the user clicks to open
+  the project in a new tab (`rel="noopener noreferrer"`); the page never
+  opens the tab by script. If it fails, the row is disabled with a hint
+  until the next inbox refresh.
+- **What the identity check is.** It checks that the things a peer says
+  about itself agree with each other and with the registry. It is not peer
+  authentication: any local process can listen on a port in the window and
+  answer with matching values. The protection holds only for a destination
+  daemon that both advertises and enforces the deep-link check. Older
+  daemons are never linked.
+- **Cost.** The inbox walks every registered project's session files on
+  disk. The result is cached for 35 seconds, longer than the companion's
+  30-second poll, so all tabs share one walk per window. Opening the
+  dropdown or pressing refresh asks for a fresh read, limited to one walk
+  every 2 seconds.
+- **No writes to other projects.** The inbox only reads. You act on an item
+  in that project's own companion.
+
 ### Hooks (what the plugin runs on your machine)
 
 deepPairing installs three Claude Code hooks, all local-only, network-free, and fail-open:
@@ -190,7 +243,20 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     (stemmed words in one line or sentence, a short synonym and abbreviation
     list), not meaning: a paraphrase that shares no words is not caught. A
     match that only appears while removing or replacing the approach ("remove
-    X", "don't switch to X") always asks, even under strict-stop.
+    X", "don't switch to X") always asks, even under strict-stop. So does a
+    match on an alias you confirmed for a stance; an alias never refuses.
+    For a `present_*` proposal either match is advice, not a hold: the
+    proposal is admitted with a note, and your existing autonomy and
+    confidence auto-approval settings still apply.
+    Aliases widen the gate, so they are written only through the human doors:
+    the companion's route and the interactive `deeppairing stance alias`.
+    These are cooperative safeguards, not proof that a human acted. MCP has a
+    suggestion-only path (`record_stance`'s `suggestedAliases`, inert until
+    confirmed). The companion route is gated by the daemon bearer, which the
+    MCP wrapper also holds, so a process with that token can call it. The
+    CLI's TTY check and the Bash ask hook make the obvious agent path a human
+    prompt, but a scripted pty or a command assembled at runtime gets past
+    them (see the Bash hook below).
   - **deepPairing's own state (`deeppairing-state`).** The edit targets
     `.deeppairing/preferences.json` (your stances: an edit there could quietly
     retire one), `.deeppairing/team.json` (your team's committed rules), any
@@ -291,10 +357,11 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     rejection there and it sticks across sessions.
 - **PreToolUse, `Bash` only (`hooks/stance-allow-ask.sh`)** — a POSIX
   `sh` + `awk` script, so no `node` start per shell command. If the agent's
-  `Bash` command contains the words `stance allow` or `stance retire` (any
-  case, any whitespace between) or the grant route's path
-  `preflight-blocks/…/exception`, it returns `permissionDecision: "ask"` with
-  "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it." Before
+  `Bash` command contains the words `stance allow`, `stance retire` or
+  `stance alias` (any case, any whitespace between) or the grant route's path
+  `preflight-blocks/…/exception` or the alias route's path
+  `api/stances/…/aliases`, it returns `permissionDecision: "ask"` with
+  "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it." Before
   matching it decodes JSON escapes and normalises what a shell would: quotes
   and backslashes are dropped, and `$IFS`/`${IFS}` and a backslash-newline
   count as whitespace. For every other command it prints nothing and exits 0.
@@ -365,7 +432,8 @@ Invitation issuance uses a separate per-start capability stored in a private
 per-user directory on supported Linux filesystems. The ordinary daemon bearer
 cannot issue invitations. The CLI asks for typed confirmation in an
 interactive terminal. Claude Code's Bash hook also asks before commands
-containing the words `remote invite`, with the permission-mode limits above. Processes that can run as your OS user can access the
+containing the words `remote invite`, with the permission-mode limits above (a
+command that also changes a stance gets one ask naming both). Processes that can run as your OS user can access the
 operator capability. Use a separate OS account or a sandbox if you need
 isolation from code running as that user. The daemon disables issuance when it
 cannot verify private storage, including on native Windows.

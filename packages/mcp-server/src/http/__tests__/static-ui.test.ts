@@ -222,3 +222,23 @@ describe("#714 gap 11 — the isolated Mermaid renderer document", () => {
     expect(await index.text()).toContain(TOKEN);
   });
 });
+
+describe("#848 — the companion credential is injected only into the served companion", () => {
+  it("rides index.html beside the bearer, and nowhere when the daemon has none", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dp-static-848-"));
+    try {
+      fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><html><head></head><body></body></html>");
+      const withToken = new Hono();
+      mountStaticUi(withToken, { webDistPath: dir, authToken: TOKEN, projectHash: HASH, companionToken: "comp-1" });
+      const html = await (await withToken.request("/")).text();
+      expect(html).toContain(
+        `<script>window.__deepPairingToken = "${TOKEN}"; window.__dpProjectHash = "${HASH}"; window.__dpCompanionToken = "comp-1";</script>`,
+      );
+      const without = new Hono();
+      mountStaticUi(without, { webDistPath: dir, authToken: TOKEN, projectHash: HASH });
+      expect(await (await without.request("/")).text()).not.toContain("__dpCompanionToken");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

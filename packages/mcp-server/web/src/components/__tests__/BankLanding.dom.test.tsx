@@ -186,25 +186,8 @@ describe("bank landing heuristic", () => {
   });
 });
 
-describe("the header badge counts what the lanes count", () => {
-  it("shows no needs-you badge when the only needs-you session is a fixture", async () => {
-    const demoOnly = bankOf([
-      {
-        projectRoot: CURRENT, name: "alpha", lastSeen: "2026-08-01T00:00:00.000Z", stale: false,
-        sessions: [session({ sessionId: "demo_1", fixtureLike: true, salience: ["needs-you"], openDecisionCount: 1 })],
-        openDecisionCount: 1, needsYouCount: 1, waitingOnAgentCount: 0,
-      },
-    ]);
-    demoOnly.totals = { ...demoOnly.totals, needsYou: 1, openDecisions: 1 };
-    stubDaemon(demoOnly);
-    render(<App />);
-    await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
-    // The badge is the header's promise that work is waiting. On a fresh
-    // `deeppairing demo` the only such session is the demo itself.
-    expect(screen.queryByLabelText(/threads need you/i)).not.toBeInTheDocument();
-  });
-
-  it("shows the badge when a REAL session needs you", async () => {
+describe("the Threads button carries no count (#848)", () => {
+  it("shows no badge even when a REAL session needs you — the one amber number is the inbox's", async () => {
     const real = bankOf([
       {
         projectRoot: CURRENT, name: "alpha", lastSeen: "2026-08-01T00:00:00.000Z", stale: false,
@@ -214,7 +197,10 @@ describe("the header badge counts what the lanes count", () => {
     ]);
     stubDaemon(real);
     render(<App />);
-    expect(await screen.findByLabelText(/1 threads need you/i)).toBeInTheDocument();
+    await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
+    const entry = await screen.findByTestId("open-context-bank");
+    expect(entry.textContent).toBe("Threads");
+    expect(screen.queryByLabelText(/threads need you/i)).not.toBeInTheDocument();
   });
 });
 

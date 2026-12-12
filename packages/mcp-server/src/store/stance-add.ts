@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { findRejectedApproachMatch, meaningfulTokens, containmentBlockAllowed } from "../mcp/preflight-validator.js";
+import { findRejectedApproachMatch, findStanceAliasMatch, meaningfulTokens, containmentBlockAllowed, MAX_STANCE_ALIASES, STANCE_ALIAS_MAX, STANCE_ALIAS_MIN } from "../mcp/preflight-validator.js";
 import { scanForSecrets } from "../secret-scan.js";
 import type { IStore, RejectedApproach, StanceAddedVia, StanceRequestedBy } from "./store-interface.js";
 
@@ -175,6 +175,89 @@ export function validateStanceInput(input: { what: unknown; why: unknown }): Sta
 }
 
 /**
+ * #866 slice 2 — validate one alias for a stance: the same hygiene as a stance
+ * (whitespace collapsed, bounded, no hidden characters, nothing secret-shaped,
+ * nothing that would catch a recovery path), with an alias's own bounds. An
+ * alias may be a short command spelling ("sh -c", "curl -k"), so it needs
+ * three letters or digits rather than a full matcher word.
+ */
+export function validateStanceAlias(raw: unknown): { ok: true; alias: string } | { ok: false; error: string } {
+  if (typeof raw !== "string") return { ok: false, error: "An alias must be text." };
+  if (HIDDEN_CHARS.test(raw.replace(/[\t\n\r]/g, " "))) {
+    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
+  }
+  const alias = tidy(raw);
+  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
+    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
+  }
+  if (alias.length > STANCE_ALIAS_MAX) {
+    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
+  }
+  if (scanForSecrets(alias).length > 0) {
+    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
+  if (recovery) {
+    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
+  }
+  return { ok: true, alias };
+}
+
+/**
+ * #866 slice 2 — validate a human alias edit against the stance's current
+ * aliases: every added alias must pass validateStanceAlias, and the result
+ * must stay within MAX_STANCE_ALIASES.
+ */
+export function validateStanceAliasEdit(
+  current: readonly string[],
+  add: readonly unknown[],
+  remove: readonly unknown[] = [],
+): { ok: true; add: string[]; remove: string[] } | { ok: false; error: string } {
+  const added: string[] = [];
+  for (const raw of add) {
+    const v = validateStanceAlias(raw);
+    if (!v.ok) return v;
+    added.push(v.alias);
+  }
+  const removed = remove.filter((r): r is string => typeof r === "string").map(tidy).filter(Boolean);
+  const gone = new Set(removed.map((r) => r.toLowerCase()));
+  const total = new Set([...current.filter((a) => !gone.has(a.toLowerCase())), ...added].map((a) => a.toLowerCase()));
+  if (total.size > MAX_STANCE_ALIASES) {
+    return { ok: false, error: `A stance can have at most ${MAX_STANCE_ALIASES} aliases (this would make ${total.size}). Remove one first.` };
+  }
+  return { ok: true, add: added, remove: removed };
+}
+
+/**
+ * #866 review — validate the four distinct alias operations (see
+ * StanceAliasEdit). `add` and `confirm` must pass validateStanceAlias and the
+ * result stay within MAX_STANCE_ALIASES (checked again under the lock);
+ * `remove` and `dismiss` only need to be text.
+ */
+export function validateStanceAliasOps(
+  current: readonly string[],
+  ops: { add?: readonly unknown[]; confirm?: readonly unknown[]; remove?: readonly unknown[]; dismiss?: readonly unknown[] },
+): { ok: true; edit: { add: string[]; confirm: string[]; remove: string[]; dismiss: string[] } } | { ok: false; error: string } {
+  const names = (raw: readonly unknown[] | undefined) => (raw ?? []).filter((r): r is string => typeof r === "string").map(tidy).filter(Boolean);
+  const confirm: string[] = [];
+  for (const raw of ops.confirm ?? []) {
+    const v = validateStanceAlias(raw);
+    if (!v.ok) return v;
+    confirm.push(v.alias);
+  }
+  const base = validateStanceAliasEdit(current, [...(ops.add ?? []), ...confirm], ops.remove ?? []);
+  if (!base.ok) return base;
+  return { ok: true, edit: { add: base.add.slice(0, base.add.length - confirm.length), confirm, remove: base.remove, dismiss: names(ops.dismiss) } };
+}
+
+/** #866 review — the refusal for an id more than one row shares. Retire is by
+ *  id and removes EVERY matching row, so no single-row action is suggested. */
+export function ambiguousStanceIdMessage(id: string, count: number): string {
+  return `No change was made: ${count} stances share id "${id}", so which one you reviewed can't be told. ` +
+    `Retiring this id (\`deeppairing stance retire ${id}\`, or Retire in the companion) removes all ${count} of them.`;
+}
+
+/**
  * What the stance will and won't catch, in plain words. Derived from the
  * matcher's own rules (findRejectedApproachMatch), so it describes the gate.
  */
@@ -211,18 +294,36 @@ export type RecordStanceOutcome =
  * so concurrent adds can't both insert or both claim their reason was saved.
  * Every outcome carries the row that is actually persisted.
  */
+/** #866 slice 2 — split agent alias suggestions into ones that pass
+ *  validateStanceAlias and ones that don't. */
+export function suggestedAliasesOf(raw: unknown): { accepted: string[]; dropped: number } {
+  if (!Array.isArray(raw)) return { accepted: [], dropped: raw === undefined ? 0 : 1 };
+  const accepted: string[] = [];
+  let dropped = 0;
+  for (const r of raw.slice(0, MAX_STANCE_ALIASES)) {
+    const v = validateStanceAlias(r);
+    if (v.ok) accepted.push(v.alias);
+    else dropped++;
+  }
+  return { accepted, dropped: dropped + Math.max(0, raw.length - MAX_STANCE_ALIASES) };
+}
+
 export async function recordStance(
   store: Required<Pick<IStore, "addStance">>,
-  input: { what: unknown; why: unknown; addedVia: StanceAddedVia; requestedBy: StanceRequestedBy },
+  input: { what: unknown; why: unknown; addedVia: StanceAddedVia; requestedBy: StanceRequestedBy; suggestedAliases?: unknown },
 ): Promise<RecordStanceOutcome> {
   const v = validateStanceInput(input);
   if (!v.ok) return { status: "invalid", error: v.error };
+  // #866 slice 2 — suggestions are inert, so an invalid one is dropped (and
+  // reported by the caller), never a reason to refuse the stance itself.
+  const suggested = suggestedAliasesOf(input.suggestedAliases);
   const result = await store.addStance({
     concept: v.concept,
     reason: v.reason,
     addedVia: input.addedVia,
     requestedBy: input.requestedBy,
     maxRows: MAX_PROJECT_STANCES,
+    ...(suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {}),
   });
   if (result.status === "cap_reached") {
     return {
@@ -247,8 +348,26 @@ export function stanceIdOf(row: Pick<RejectedApproach, "description" | "concept"
   return `st_${crypto.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
 }
 
+/**
+ * #866 slice 2 review — the reviewed identity of ONE stance row: everything
+ * but its alias lists. A human alias edit carries the revision it was
+ * reviewed at; the store refuses it under the preferences lock when the row
+ * is gone, replaced (retired and re-recorded with a new reason, which gets a
+ * new rejectedAt/instanceId) or duplicated. The alias lists are left out so
+ * two edits on the same stance meet the cap check, not a false "changed".
+ */
+export function stanceRevisionOf(row: RejectedApproach): string {
+  const payload = JSON.stringify([
+    row.description, row.concept ?? null, row.origin ?? null, row.reason ?? null, row.rejectedAt ?? null,
+    row.instanceId ?? null, row.addedVia ?? null, row.requestedBy ?? null, row.sourceArtifactId ?? null,
+  ]);
+  return `rv_${crypto.createHash("sha256").update(payload).digest("hex").slice(0, 16)}`;
+}
+
 export interface StanceListItem {
   id: string;
+  /** #866 slice 2 review — see stanceRevisionOf; an alias edit sends it back. */
+  revision: string;
   concept: string;
   description: string;
   reason: string | null;
@@ -258,6 +377,10 @@ export interface StanceListItem {
   addedVia?: StanceAddedVia;
   requestedBy?: StanceRequestedBy;
   sourceArtifactId?: string;
+  /** #866 slice 2 — human-confirmed aliases (they ask, never block). */
+  aliases?: string[];
+  /** #866 slice 2 — agent-suggested aliases awaiting a human (inert). */
+  suggestedAliases?: string[];
 }
 
 /** Project-local stance listing, formatted identically for human and JSON callers. */
@@ -267,6 +390,7 @@ export async function listProjectStances(
   const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
   return rejectedApproaches.map((r) => ({
     id: stanceIdOf(r),
+    revision: stanceRevisionOf(r),
     concept: r.concept ?? r.description,
     description: r.description,
     reason: r.reason ?? null,
@@ -276,6 +400,8 @@ export async function listProjectStances(
     ...(r.addedVia ? { addedVia: r.addedVia } : {}),
     ...(r.requestedBy ? { requestedBy: r.requestedBy } : {}),
     ...(r.sourceArtifactId ? { sourceArtifactId: r.sourceArtifactId } : {}),
+    ...(r.aliases?.length ? { aliases: [...r.aliases] } : {}),
+    ...(r.suggestedAliases?.length ? { suggestedAliases: [...r.suggestedAliases] } : {}),
   }));
 }
 

@@ -175,6 +175,40 @@ describe("PreflightBreadcrumb (Y1')", () => {
     expect(screen.getByText("useEffect cleanup")).toBeInTheDocument();
   });
 
+  it("#866 review — a confirmed-alias match leads a mixed trace, naming the alias and the stance, never 'adjacent'", async () => {
+    vi.stubGlobal("fetch", mockFetchTrace(trace({
+      consideredCount: 3,
+      consideredConcepts: [{ source: "session", concept: "x" }],
+      nearMisses: [
+        // A plain adjacency first in the trace, and a cross-project advisory.
+        { source: "session", concept: "useEffect cleanup", why: "Partial token overlap (67%) with a past rejection." },
+        { source: "global", concept: "redis for caching", project: "other" },
+        { source: "session", concept: "plaintext password storage", reason: "hash with argon2id", alias: "store raw passwords", why: "Matched an alias." },
+      ],
+    })));
+    render(<PreflightBreadcrumb artifactId="art_test" />);
+    const lead = await screen.findByTestId("preflight-alias-match");
+    expect(lead).toHaveTextContent("Stance check — this matches “store raw passwords”, a name you confirmed for your stance plaintext password storage");
+    expect(lead).toHaveTextContent("hash with argon2id");
+    expect(screen.queryByText(/Almost flagged this/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/is adjacent/)).not.toBeInTheDocument();
+  });
+
+  it("#866 — a negated stance match leads over plain adjacency", async () => {
+    vi.stubGlobal("fetch", mockFetchTrace(trace({
+      consideredCount: 2,
+      consideredConcepts: [{ source: "session", concept: "x" }],
+      nearMisses: [
+        { source: "session", concept: "useEffect cleanup" },
+        { source: "session", concept: "redis session cache", negated: true },
+      ],
+    })));
+    render(<PreflightBreadcrumb artifactId="art_test" />);
+    const lead = await screen.findByTestId("preflight-negated-match");
+    expect(lead).toHaveTextContent("this names your stance redis session cache in a removing or replacing context");
+    expect(screen.queryByText(/Almost flagged this/)).not.toBeInTheDocument();
+  });
+
   it("expand toggle reveals considered concepts on click", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", mockFetchTrace(trace({
