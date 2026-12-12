@@ -901,7 +901,8 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       // new version + its "what changed" diff, not a dimmed dead one.
       let selectedArtifactId = state.selectedArtifactId;
       let unreadIds = state.unreadIds;
-      if (status === "superseded" && selectedArtifactId === id) {
+      // An explicit historical citation stays pinned until the reader navigates.
+      if (status === "superseded" && selectedArtifactId === id && state.exactNavigationId !== id) {
         const successor = artifacts.find((a) => a.parentId === id);
         if (successor) {
           selectedArtifactId = successor.id;

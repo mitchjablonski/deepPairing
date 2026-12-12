@@ -474,7 +474,8 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
   //                      derived Approve/Send-back bar, the review keyboard keys,
   //                      and Suggest-edit. Draft only.
   //   commentsUnlocked — line gutters / composers / threads (incl. #186's del
-  //                      side). Draft OR approved (isLateCommentableStatus): an
+  //                      side) and scoped explanation requests.
+  //                      Draft OR approved (isLateCommentableStatus): an
   //                      approved changeset keeps its review-closed visual state
   //                      but accepts late follow-up comments as NEW INPUT.
   // REPLAY locks BOTH (replayActive is an unconditional freeze, unchanged).
@@ -911,7 +912,7 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
           // place a reader is already looking at a single hunk, so the affordance
           // lives there, carrying the hunk's REAL line range (derived from its
           // line numbers; withheld when the agent supplied none).
-          const range = hunkLineRange(hunk);
+          const range = commentsUnlocked ? hunkLineRange(hunk) : null;
           const hunkHeaderBar = (hunk.header || range) && (
             <div className="flex items-start gap-2 font-mono text-2xs text-accent-cyan bg-surface-code px-3 py-1 border-y border-border-subtle">
               <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{hunk.header}</span>
@@ -1288,7 +1289,9 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
                   {findingOverlayByFile[f.path] && (
                     <FileFindingBadge overlay={findingOverlayByFile[f.path]!} onJump={jumpToFinding} />
                   )}
-                  <WalkMeThroughButton target={{ kind: "file", filePath: f.path, artifactId: artifact.id }} />
+                  {commentsUnlocked && (
+                    <WalkMeThroughButton target={{ kind: "file", filePath: f.path, artifactId: artifact.id }} />
+                  )}
                   {renderDispositionControls(f)}
                 </span>
               </div>
@@ -1443,7 +1446,9 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
                     })()}
                     {/* X3 — the "New file" pill next to the per-file stats. */}
                     {isAllAdded(activeFile) && <NewFilePill additions={fileStats(activeFile).additions} />}
-                    <WalkMeThroughButton target={{ kind: "file", filePath: activeFile.path, artifactId: artifact.id }} />
+                    {commentsUnlocked && (
+                      <WalkMeThroughButton target={{ kind: "file", filePath: activeFile.path, artifactId: artifact.id }} />
+                    )}
                     {renderDispositionControls(activeFile)}
                   </span>
                 </div>

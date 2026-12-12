@@ -418,6 +418,14 @@ daemonBeforeAll(() => [proc], async (testInfo) => {
   // for real, not just seeded.
   const regDebrief = await fetch(`${baseURL}/api/internal/sessions/a11ydebrief/register`, { method: "POST", headers: h, body: "{}" });
   if (!regDebrief.ok) throw new Error(`seed debrief register failed: ${regDebrief.status}`);
+  // Keep an actual evidence button in the debrief scan.
+  await fetch(`${baseURL}/api/internal/sessions/a11ydebrief/artifacts`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({
+      id: "cs_debrief_ref", type: "changeset", title: "Session expiry",
+      content: { summary: "Refresh expiry in middleware.", files: [] },
+    }),
+  }).then((r) => { if (!r.ok) throw new Error(`seed debrief reference failed: ${r.status}`); });
   await fetch(`${baseURL}/api/internal/sessions/a11ydebrief/artifacts`, {
     method: "POST", headers: h,
     body: JSON.stringify({
@@ -1236,7 +1244,7 @@ async function openDebrief(page: import("@playwright/test").Page): Promise<void>
   await page.waitForSelector('[data-artifact-id="debrief_a11y"]', { timeout: 15000 });
   // The accountability + review blocks prove the full renderer mounted.
   await page.getByTestId("debrief-decision").first().waitFor({ timeout: 15000 });
-  await page.getByTestId("debrief-needs-eyes").first().waitFor({ timeout: 15000 });
+  await page.getByTestId("debrief-needs-eyes").getByTestId("debrief-artifact-ref").waitFor({ timeout: 15000 });
   // The ask-anything thread is the marquee surface — its composer is always
   // visible; wait for it so the scan measures the thread OPEN.
   await page.getByLabel("Comment on this debrief").waitFor({ timeout: 15000 });

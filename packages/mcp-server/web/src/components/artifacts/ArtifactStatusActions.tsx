@@ -203,7 +203,7 @@ export function ArtifactStatusActions({
   // openArtifactExact will accept), never one from later in the history.
   const replayCursor = useReplayStore((s) => (s.active ? s.cursor : ""));
   const successor = useArtifactStore((s) => s.artifacts.find((a) =>
-    a.parentId === artifact.id && !(replayCursor && a.createdAt > replayCursor)));
+    a.parentId === artifact.id && a.sessionId === artifact.sessionId && !(replayCursor && a.createdAt > replayCursor)));
   const autonomyLevel = useConnectionStore((s) => s.autonomyLevel);
   const commentRef = useRef<HTMLTextAreaElement>(null);
 
