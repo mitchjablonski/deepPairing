@@ -405,7 +405,9 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
   // the artifact's OWN session: "● Live · <project>" on real work, "Demo" on
   // demo/sample content. Labelling only.
   const provenance = useProvenance(artifact.sessionId);
-  const hasSuccessor = useArtifactStore((s) => s.artifacts.some((a) => a.parentId === artifact.id));
+  const replayCursor = useReplayStore((s) => (s.active ? s.cursor : ""));
+  const hasSuccessor = useArtifactStore((s) => s.artifacts.some((a) =>
+    a.parentId === artifact.id && !(replayCursor && a.createdAt > replayCursor)));
   // #204 (UX L2) — the artifact-level comment thread's WRITE AXIS, derived through
   // the shared reviewLifecycle helper. A retracted/terminal ("closed") or replayed
   // ("frozen") artifact is read-only: posted comments stay readable, the composer

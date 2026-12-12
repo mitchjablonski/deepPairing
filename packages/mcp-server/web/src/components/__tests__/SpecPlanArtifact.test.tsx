@@ -8,6 +8,7 @@ import { ArtifactStatusActions } from "../artifacts/ArtifactStatusActions";
 import { ArtifactDetail, ArtifactPane } from "../ArtifactPanel";
 import { PresenceContext } from "motion/react";
 import { useReplayStore } from "../../stores/replay";
+import { useConnectionStore } from "../../stores/connection";
 import { countUnansweredQuestions } from "../../lib/unanswered";
 
 /**
@@ -614,10 +615,10 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
       },
     });
     render(<PlanArtifact artifact={successor} />);
-    expect(summary()).toHaveTextContent(/^Earlier notes: 0 open · 3 settled$/);
+    expect(summary()).toHaveTextContent(/^Earlier notes: 0 unanswered · 2 replied · 1 resolved by you$/);
   });
 
-  it("counts open threads separately from settled ones", () => {
+  it("counts unanswered threads separately from the rest", () => {
     const original = plan([privateDrafts, retrySave], 1);
     const successor = plan([retrySave], 2);
     useArtifactStore.setState({
@@ -631,7 +632,7 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
       },
     });
     render(<PlanArtifact artifact={successor} />);
-    expect(summary()).toHaveTextContent(/^Earlier notes: 2 open · 1 settled$/);
+    expect(summary()).toHaveTextContent(/^Earlier notes: 2 unanswered · 1 resolved by you$/);
   });
 
   it("lists notes from a genuine predecessor whatever status it ended in", () => {
@@ -643,7 +644,41 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     });
     render(<PlanArtifact artifact={successor} />);
     expect(screen.getByRole("button", { name: "View on v1, step 1" })).toBeInTheDocument();
-    expect(summary()).toHaveTextContent(/^Earlier notes: 1 open$/);
+    expect(summary()).toHaveTextContent(/^Earlier notes: 1 unanswered$/);
+  });
+
+  it("an agent counterproposal reads as replied, never as settled or resolved", () => {
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [
+          note("keep-explicit", 1, 1, { content: "Please keep retry explicit." }),
+          { ...agentReply("counter", "keep-explicit"), content: "I disagree, let's do it silently." },
+        ],
+      },
+    });
+    render(<PlanArtifact artifact={successor} />);
+    expect(summary()).toHaveTextContent(/^Earlier notes: 0 unanswered · 1 replied$/);
+    expect(summary()).not.toHaveTextContent(/settled|resolved/i);
+  });
+
+  it("replay shows a neutral notes count, not the final snapshot's states", () => {
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [
+          note("resolved-q", 1, 0, { intent: "question", humanResolvedAt: "2026-06-01T10:01:00.000Z" }),
+          note("open-note", 1, 1),
+        ],
+      },
+    });
+    useReplayStore.setState({ active: true, cursor: "" });
+    render(<PlanArtifact artifact={successor} />);
+    expect(summary()).toHaveTextContent(/^Earlier notes \(2\)$/);
   });
 
   it("View on vN buttons are at least 24px tall", () => {
@@ -690,6 +725,39 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     expect(countUnansweredQuestions(allComments())).toBe(1);
     expect(privacy.getByText("resolved by you")).toBeInTheDocument();
     expect(privacy.queryByRole("button", { name: "Mark resolved" })).not.toBeInTheDocument();
+  });
+
+  it("hides Mark resolved once the bound review ends, keeping it for a different live owner", () => {
+    const original = plan([privateDrafts], 1);
+    useArtifactStore.setState({
+      artifacts: [original, plan([retrySave], 2)],
+      comments: {
+        [original.id]: [
+          note("bound-q", 1, 0, { intent: "question", content: "Bound owner question?" }),
+          note("other-q", 1, 0, { intent: "question", content: "Other owner question?", sessionId: "s2", createdAt: "2026-06-01T10:01:00.000Z" }),
+        ],
+      },
+    });
+    useConnectionStore.setState({ sessionId: "s1", reviewEnded: null });
+    try {
+      render(<PlanArtifact artifact={original} />);
+      const privacy = step(privateDrafts.reasoning);
+      fireEvent.click(privacy.getByRole("button", { name: /view comments/i }));
+      expect(privacy.getAllByRole("button", { name: "Mark resolved" })).toHaveLength(2);
+
+      act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+      const remaining = privacy.getAllByRole("button", { name: "Mark resolved" });
+      expect(remaining).toHaveLength(1);
+      // The survivor belongs to the other, still-eligible owner.
+      expect(remaining[0]!.closest(".space-y-2")).toHaveTextContent("Other owner question?");
+      expect(remaining[0]!.closest(".space-y-2")).not.toHaveTextContent("Bound owner question?");
+      // Nothing was resolved optimistically for the ended owner.
+      expect(fetch).not.toHaveBeenCalled();
+      const bound = Object.values(useArtifactStore.getState().comments).flat().find((c) => c.id === "bound-q")!;
+      expect(bound.humanResolvedAt).toBeFalsy();
+    } finally {
+      useConnectionStore.setState({ reviewEnded: null });
+    }
   });
 
   it("offers no resolve control while replaying history", () => {
@@ -744,6 +812,23 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     fireEvent.click(back);
     expect(useArtifactStore.getState().selectedArtifactId).toBe(successor.id);
     expect(useArtifactStore.getState().exactNavigationId).toBe(successor.id);
+  });
+
+  it("in replay, offers a successor only once it exists at the cursor", async () => {
+    const original = plan([privateDrafts], 1, { createdAt: "2026-06-01T10:00:00.000Z" });
+    const successor = plan([retrySave], 2, { createdAt: "2026-06-01T12:00:00.000Z" });
+    useArtifactStore.setState({ artifacts: [original, successor], selectedArtifactId: original.id });
+    useReplayStore.setState({ active: true, cursor: "2026-06-01T11:00:00.000Z" });
+    const { unmount } = render(<ArtifactDetail artifact={original} />);
+    expect(await screen.findByText("Superseded by newer version")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Open v2/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("v1")).not.toBeInTheDocument();
+    unmount();
+
+    useReplayStore.setState({ active: true, cursor: "2026-06-01T12:30:00.000Z" });
+    render(<ArtifactDetail artifact={original} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open v2 →" }));
+    expect(useArtifactStore.getState().selectedArtifactId).toBe(successor.id);
   });
 });
 

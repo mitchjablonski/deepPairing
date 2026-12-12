@@ -179,10 +179,11 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
     }),
     [artifact.id, artifacts, stepCommentsByVersion],
   );
-  // #885 — open threads separately from settled ones: an all-resolved source
-  // must not read as pending.
-  const earlierOpen = earlierNotes.reduce((sum, note) => sum + note.open, 0);
-  const earlierSettled = earlierNotes.reduce((sum, note) => sum + note.settled, 0);
+  // #885 — unanswered threads apart from the rest: an all-resolved source must
+  // not read as pending, and an agent reply (even a counterproposal) is only
+  // "replied", never settled. Only the person's own resolve says "resolved".
+  const earlierSum = (key: "total" | "unanswered" | "replied" | "resolved") =>
+    earlierNotes.reduce((sum, note) => sum + note[key], 0);
   const updateArtifactStatus = useArtifactStore((s) => s.updateArtifactStatus);
 
   // Step acceptance state (only editable when draft)
@@ -302,8 +303,15 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
       {earlierNotes.length > 0 && (
         <section aria-label="Earlier plan step notes" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-2xs text-text-secondary">
           <span data-testid="earlier-notes-summary">
-            Earlier notes: <span className={earlierOpen > 0 ? "text-text-primary font-medium" : undefined}>{earlierOpen} open</span>
-            {earlierSettled > 0 && <> · {earlierSettled} settled</>}
+            {replayActive
+              // Replay draws the final comment snapshot, so a state breakdown
+              // would show later replies and resolutions as current. Neutral count.
+              ? <>Earlier notes ({earlierSum("total")})</>
+              : <>
+                Earlier notes: <span className={earlierSum("unanswered") > 0 ? "text-text-primary font-medium" : undefined}>{earlierSum("unanswered")} unanswered</span>
+                {earlierSum("replied") > 0 && <> · {earlierSum("replied")} replied</>}
+                {earlierSum("resolved") > 0 && <> · {earlierSum("resolved")} resolved by you</>}
+              </>}
           </span>
           {earlierNotes.map(({ source, stepIndex }) => (
             <button

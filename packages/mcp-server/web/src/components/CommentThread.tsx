@@ -8,7 +8,7 @@ import { useArtifactStore, rootArtifactId, commentPriorVersion } from "../stores
 import { useChainComments } from "../hooks/useChainComments";
 import { useSentFlash } from "../hooks/useSentFlash";
 import { SimpleMarkdown } from "./SimpleMarkdown";
-import { isSessionLive } from "../stores/connection";
+import { isSessionLive, useConnectionStore } from "../stores/connection";
 import { unansweredQuestionIds } from "../lib/unanswered";
 // #180 — the SHARED carryover marker. Value import of the PRESENTATIONAL badge
 // only (never computeCarryover), so the entry chunk stays free of the Zod
@@ -282,6 +282,13 @@ export function CommentThread({
   const [submitting, setSubmitting] = useState(false);
   const submitComment = useArtifactStore((s) => s.submitComment);
   const markQuestionResolved = useArtifactStore((s) => s.markQuestionResolved);
+  // #885 — once this tab's bound review has ended, the daemon refuses every
+  // write for that owner (#711), and an optimistic resolve would briefly drop
+  // the waiting question. Hide the action for that owner only; a comment owned
+  // by a different, still-live session keeps it.
+  const reviewEnded = useConnectionStore((s) => s.reviewEnded);
+  const boundSession = useConnectionStore((s) => s.sessionId);
+  const ownerEnded = (c: Comment) => reviewEnded !== null && (!c.sessionId || c.sessionId === boundSession);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   // #190 A2 — fire on a fresh prefill click (nonce change), not on every render.
@@ -366,7 +373,7 @@ export function CommentThread({
     commentPriorVersion(artifacts, c, artifactId);
 
   const resolveControl = (c: Comment) =>
-    resolveOpenQuestions && c.author === "human" && c.intent === "question" && openQuestionIds.has(c.id) ? (
+    resolveOpenQuestions && c.author === "human" && c.intent === "question" && openQuestionIds.has(c.id) && !ownerEnded(c) ? (
       <div className="ml-7">
         <button
           type="button"
@@ -780,7 +787,7 @@ export function CommentTrigger({
         title={label ?? (readOnly ? "View comments" : "Add a comment here")}
         aria-label={label ?? (readOnly ? "View comments" : "Add a comment")}
         aria-expanded={readOnly ? open : undefined}
-        data-view-step-notes={readOnly || scopedComments ? "" : undefined}
+        data-view-step-notes={readOnly ? "" : undefined}
         className={`${classes} ${tint}`}
       >
         {/* Q4 (round-12 UX #5) — the inline variant is a glyph-ONLY control, so

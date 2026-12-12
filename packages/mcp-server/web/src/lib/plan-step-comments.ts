@@ -31,10 +31,10 @@ export function groupPlanStepComments(comments: Comment[]): Map<string, Map<numb
 const OPEN_SUGGESTION_STATES = new Set(["pending", "countered"]);
 
 /**
- * #885 — whether a plan step thread still waits on someone. Open: an open
- * question (the shared unanswered rule), an open suggested edit, or a plain
- * human note with no agent reply after it that was not resolved or addressed.
- * Anything else (answered, resolved by you, addressed) is settled history.
+ * #885 — whether a plan step thread still waits on the agent. Unanswered: an
+ * open question (the shared unanswered rule), an open suggested edit, or a
+ * plain human note with no agent message after it that was not resolved or
+ * addressed.
  */
 export function planThreadIsOpen(root: Comment, replies: Comment[]): boolean {
   if (threadHasOpenQuestion(root, replies)) return true;
@@ -48,15 +48,30 @@ export function planThreadIsOpen(root: Comment, replies: Comment[]): boolean {
   return waitingNote;
 }
 
-/** Open vs settled thread counts for one step's notes (roots plus their replies). */
-export function countPlanStepThreads(notes: Comment[]): { open: number; settled: number } {
-  let open = 0;
-  let settled = 0;
+/**
+ * Where a step thread stands, in words that never claim the person agreed:
+ * an agent reply (even a counterproposal) is "replied", not settled. Only the
+ * person's own Mark resolved counts as "resolved".
+ */
+export type PlanThreadState = "unanswered" | "replied" | "resolved";
+
+export function planThreadState(root: Comment, replies: Comment[]): PlanThreadState {
+  if (planThreadIsOpen(root, replies)) return "unanswered";
+  const thread = [root, ...replies];
+  if (thread.some((c) => c.author === "human" && c.humanResolvedAt)) return "resolved";
+  return "replied";
+}
+
+export interface PlanStepThreadCounts { total: number; unanswered: number; replied: number; resolved: number }
+
+/** Per-state thread counts for one step's notes (roots plus their replies). */
+export function countPlanStepThreads(notes: Comment[]): PlanStepThreadCounts {
+  const counts: PlanStepThreadCounts = { total: 0, unanswered: 0, replied: 0, resolved: 0 };
   for (const { root, replies } of buildThreads(notes)) {
-    if (planThreadIsOpen(root, replies)) open += 1;
-    else settled += 1;
+    counts.total += 1;
+    counts[planThreadState(root, replies)] += 1;
   }
-  return { open, settled };
+  return counts;
 }
 
 /**

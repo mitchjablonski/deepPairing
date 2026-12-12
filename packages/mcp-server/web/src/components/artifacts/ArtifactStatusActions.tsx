@@ -199,7 +199,11 @@ export function ArtifactStatusActions({
   const updateArtifactStatus = useArtifactStore((s) => s.updateArtifactStatus);
   const submitComment = useArtifactStore((s) => s.submitComment);
   // #885 — the newer version a superseded footer links back to.
-  const successor = useArtifactStore((s) => s.artifacts.find((a) => a.parentId === artifact.id));
+  // In replay, only a successor that already exists at the cursor (the one
+  // openArtifactExact will accept), never one from later in the history.
+  const replayCursor = useReplayStore((s) => (s.active ? s.cursor : ""));
+  const successor = useArtifactStore((s) => s.artifacts.find((a) =>
+    a.parentId === artifact.id && !(replayCursor && a.createdAt > replayCursor)));
   const autonomyLevel = useConnectionStore((s) => s.autonomyLevel);
   const commentRef = useRef<HTMLTextAreaElement>(null);
 
