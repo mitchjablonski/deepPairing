@@ -15,7 +15,7 @@ import { ExecutionStrip, StepStatusMarker, NON_EXECUTABLE_STATUSES, SupersededPr
 import { computeLineDiff } from "../../lib/diff";
 import { useEffect, useMemo, useState } from "react";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
-import { focusSourcePlanStep, groupPlanStepComments } from "../../lib/plan-step-comments";
+import { countPlanStepThreads, focusSourcePlanStep, groupPlanStepComments } from "../../lib/plan-step-comments";
 
 /** Clickable badges that link to the finding artifacts that motivated a step */
 function MotivatedByBadges({ labels }: { labels: string[] }) {
@@ -172,11 +172,17 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
     () => chainArtifactIds(artifacts, artifact.id).slice(1).flatMap((id) => {
       const source = artifacts.find((a) => a.id === id);
       const steps = stepCommentsByVersion.get(id);
-      if (source?.type !== "plan" || source.status !== "superseded" || !steps) return [];
-      return Array.from(steps, ([stepIndex, notes]) => ({ source, stepIndex, count: notes.length }));
+      // #885 — every parentId ancestor is a genuine predecessor, whatever
+      // status it ended in (superseded, revised, retracted, ...).
+      if (source?.type !== "plan" || !steps) return [];
+      return Array.from(steps, ([stepIndex, notes]) => ({ source, stepIndex, ...countPlanStepThreads(notes) }));
     }),
     [artifact.id, artifacts, stepCommentsByVersion],
   );
+  // #885 — open threads separately from settled ones: an all-resolved source
+  // must not read as pending.
+  const earlierOpen = earlierNotes.reduce((sum, note) => sum + note.open, 0);
+  const earlierSettled = earlierNotes.reduce((sum, note) => sum + note.settled, 0);
   const updateArtifactStatus = useArtifactStore((s) => s.updateArtifactStatus);
 
   // Step acceptance state (only editable when draft)
@@ -294,15 +300,19 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
       <ArtifactVisuals artifactId={artifact.id} visuals={content.visuals ?? []} readOnly={writeLocked} skeletonSteps={steps} />
 
       {earlierNotes.length > 0 && (
-        <section aria-label="Earlier plan step notes" className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-2xs text-text-secondary">
-          <span>Earlier notes ({earlierNotes.reduce((sum, note) => sum + note.count, 0)})</span>
+        <section aria-label="Earlier plan step notes" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-2xs text-text-secondary">
+          <span data-testid="earlier-notes-summary">
+            Earlier notes: <span className={earlierOpen > 0 ? "text-text-primary font-medium" : undefined}>{earlierOpen} open</span>
+            {earlierSettled > 0 && <> · {earlierSettled} settled</>}
+          </span>
           {earlierNotes.map(({ source, stepIndex }) => (
             <button
               key={`${source.id}:${stepIndex}`}
               type="button"
               aria-label={`View on v${source.version}, step ${stepIndex + 1}`}
               onClick={() => focusSourcePlanStep(source.id, stepIndex)}
-              className="text-accent-blue hover:underline"
+              // #885 — at least 24px tall (WCAG 2.5.8 target size).
+              className="inline-flex items-center min-h-[24px] px-1.5 rounded text-accent-blue hover:underline hover:bg-surface-hover"
             >
               View on v{source.version} · step {stepIndex + 1}
             </button>
@@ -347,7 +357,10 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
 
           {steps.map((step, i) => {
             const stepComments = stepCommentsByVersion.get(artifact.id)?.get(i) ?? [];
-            const showReadOnlyNotes = artifact.status === "superseded" && stepComments.length > 0;
+            // A locked version (superseded, retracted, replayed) keeps its step
+            // notes readable; outside replay the person can still resolve their
+            // own open question there (#885) — only that comment, never a transfer.
+            const showReadOnlyNotes = writeLocked && stepComments.length > 0;
             return (
               <div
                 key={i}
@@ -487,6 +500,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
                         existingCount={stepComments.length}
                         scopedComments={stepComments}
                         readOnly={writeLocked}
+                        resolveOpenQuestions={writeLocked && !replayActive}
                       />
                     </div>
                   )}

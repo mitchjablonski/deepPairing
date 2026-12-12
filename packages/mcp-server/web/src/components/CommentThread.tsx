@@ -86,6 +86,10 @@ interface CommentThreadProps {
   // the user actively opens the target, so it never steals focus on mount/render
   // of a persistent thread. Omitted everywhere else → existing threads unchanged.
   focusOnOpen?: boolean;
+  // #885 — on a read-only thread (a superseded plan step), still let the
+  // person mark their OWN open question resolved. Resolves only that comment,
+  // through the same human resolve path AskTrigger uses; no composer returns.
+  resolveOpenQuestions?: boolean;
 }
 
 function Avatar({ author }: { author: string }) {
@@ -257,6 +261,7 @@ export function CommentThread({
   focusSignal,
   readOnly = false,
   focusOnOpen = false,
+  resolveOpenQuestions = false,
 }: CommentThreadProps) {
   const offline = useOfflineReason(); // #467 review — replies/Ask gate like every act button
   // D9 (H5) — keyed per artifact+anchor so each thread keeps its own draft.
@@ -276,6 +281,7 @@ export function CommentThread({
   const [input, setInput] = useDraft(readOnly ? `readonly:${draftKey}` : draftKey);
   const [submitting, setSubmitting] = useState(false);
   const submitComment = useArtifactStore((s) => s.submitComment);
+  const markQuestionResolved = useArtifactStore((s) => s.markQuestionResolved);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   // #190 A2 — fire on a fresh prefill click (nonce change), not on every render.
@@ -359,6 +365,21 @@ export function CommentThread({
   const fromVersion = (c: Comment): number | undefined =>
     commentPriorVersion(artifacts, c, artifactId);
 
+  const resolveControl = (c: Comment) =>
+    resolveOpenQuestions && c.author === "human" && c.intent === "question" && openQuestionIds.has(c.id) ? (
+      <div className="ml-7">
+        <button
+          type="button"
+          onClick={() => void markQuestionResolved(c.id).catch(() => {})}
+          disabled={!!offline}
+          title={offline ?? "Mark this question resolved — stops it counting as waiting on the agent"}
+          className="inline-flex items-center min-h-[24px] px-1.5 rounded text-2xs text-accent-blue hover:underline disabled:text-text-muted disabled:no-underline"
+        >
+          Mark resolved
+        </button>
+      </div>
+    ) : null;
+
   return (
     <div className="space-y-3">
       {threads.map(({ root: comment, replies }) => {
@@ -371,6 +392,7 @@ export function CommentThread({
           <div key={comment.id} className="space-y-2">
             {carried && <CarryoverBadge state={co} />}
             <CommentBubble comment={comment} fromVersion={carried ? undefined : fromVersion(comment)} roomy={roomy} questionOpen={openQuestionIds.has(comment.id)} />
+            {resolveControl(comment)}
             {replies.length > 0 && (
               <div className="ml-7 space-y-2 border-l border-border-subtle pl-3">
                 {replies.map((reply) => {
@@ -383,6 +405,7 @@ export function CommentThread({
                     <Fragment key={reply.id}>
                       {rCarried && <CarryoverBadge state={rco} />}
                       <CommentBubble comment={reply} fromVersion={rCarried ? undefined : fromVersion(reply)} roomy={roomy} questionOpen={openQuestionIds.has(reply.id)} />
+                      {resolveControl(reply)}
                     </Fragment>
                   );
                 })}
@@ -692,6 +715,7 @@ export function CommentTrigger({
   existingCount,
   scopedComments,
   readOnly = false,
+  resolveOpenQuestions = false,
   variant = "inline",
   label,
   fullWidth = false,
@@ -702,6 +726,8 @@ export function CommentTrigger({
   /** Preselected threads for a caller whose anchor is scoped to one version. */
   scopedComments?: Comment[];
   readOnly?: boolean;
+  /** #885 — with readOnly, keep Mark resolved on the person's own open questions. */
+  resolveOpenQuestions?: boolean;
   variant?: "inline" | "pill";
   label?: string;
   /** Stretch the pill to fill its container — a prominent, hard-to-miss CTA
@@ -754,7 +780,7 @@ export function CommentTrigger({
         title={label ?? (readOnly ? "View comments" : "Add a comment here")}
         aria-label={label ?? (readOnly ? "View comments" : "Add a comment")}
         aria-expanded={readOnly ? open : undefined}
-        data-view-step-notes={readOnly ? "" : undefined}
+        data-view-step-notes={readOnly || scopedComments ? "" : undefined}
         className={`${classes} ${tint}`}
       >
         {/* Q4 (round-12 UX #5) — the inline variant is a glyph-ONLY control, so
@@ -773,6 +799,7 @@ export function CommentTrigger({
             comments={comments}
             target={target}
             readOnly={readOnly}
+            resolveOpenQuestions={readOnly && resolveOpenQuestions}
             // The popover mounts only when the user clicks this trigger, so the
             // composer that just appeared should hold the caret — no second
             // click. (Mirrors AskTrigger's own `autoFocus` textarea.)

@@ -2,6 +2,7 @@ import type { Comment, CommentTarget } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
 import { scrollToAnchorAfterRender } from "./comment-anchor";
 import { buildThreads } from "./threading";
+import { threadHasOpenQuestion } from "./unanswered";
 
 export function planStepIndex(target: CommentTarget): number | undefined {
   if (target.lineStart != null || target.lineNumber != null || target.findingIndex != null) return;
@@ -27,16 +28,53 @@ export function groupPlanStepComments(comments: Comment[]): Map<string, Map<numb
   return byVersion;
 }
 
-export function focusSourcePlanStep(artifactId: string, stepIndex: number): void {
-  const anchorKey = `step:${stepIndex}`;
+const OPEN_SUGGESTION_STATES = new Set(["pending", "countered"]);
+
+/**
+ * #885 — whether a plan step thread still waits on someone. Open: an open
+ * question (the shared unanswered rule), an open suggested edit, or a plain
+ * human note with no agent reply after it that was not resolved or addressed.
+ * Anything else (answered, resolved by you, addressed) is settled history.
+ */
+export function planThreadIsOpen(root: Comment, replies: Comment[]): boolean {
+  if (threadHasOpenQuestion(root, replies)) return true;
+  const thread = [root, ...replies];
+  if (thread.some((c) => c.suggestion && OPEN_SUGGESTION_STATES.has(c.suggestion.state))) return true;
+  let waitingNote = false;
+  for (const c of thread) {
+    if (c.author === "agent") waitingNote = false;
+    else if ((c.intent ?? "comment") === "comment" && !c.humanResolvedAt && !c.addressedIn) waitingNote = true;
+  }
+  return waitingNote;
+}
+
+/** Open vs settled thread counts for one step's notes (roots plus their replies). */
+export function countPlanStepThreads(notes: Comment[]): { open: number; settled: number } {
+  let open = 0;
+  let settled = 0;
+  for (const { root, replies } of buildThreads(notes)) {
+    if (planThreadIsOpen(root, replies)) open += 1;
+    else settled += 1;
+  }
+  return { open, settled };
+}
+
+/**
+ * Select one exact saved version (never the live successor) and optionally
+ * scroll to an anchor on it. The live app handles the event (closing the rail,
+ * following in Focus view); a history-only tab has no listener, so select here.
+ */
+export function focusExactArtifact(artifactId: string, anchorKey?: string): void {
   const handledByCompanion = !window.dispatchEvent(new CustomEvent("dp:focus-artifact", {
     detail: { artifactId, anchorKey, exact: true },
     cancelable: true,
   }));
-  // A history-only tab shows the same artifact panel without the live rail
-  // listener. Select its saved version directly.
   if (!handledByCompanion) {
     useArtifactStore.getState().openArtifactExact(artifactId);
-    scrollToAnchorAfterRender(artifactId, anchorKey, true);
+    if (anchorKey) scrollToAnchorAfterRender(artifactId, anchorKey, true);
   }
+}
+
+export function focusSourcePlanStep(artifactId: string, stepIndex: number): void {
+  focusExactArtifact(artifactId, `step:${stepIndex}`);
 }

@@ -405,6 +405,7 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
   // the artifact's OWN session: "● Live · <project>" on real work, "Demo" on
   // demo/sample content. Labelling only.
   const provenance = useProvenance(artifact.sessionId);
+  const hasSuccessor = useArtifactStore((s) => s.artifacts.some((a) => a.parentId === artifact.id));
   // #204 (UX L2) — the artifact-level comment thread's WRITE AXIS, derived through
   // the shared reviewLifecycle helper. A retracted/terminal ("closed") or replayed
   // ("frozen") artifact is read-only: posted comments stay readable, the composer
@@ -457,7 +458,9 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
             {headerGlyph ? `${headerGlyph} ` : ""}
             {statusLabelFor(artifact)}
           </span>
-          {artifact.version > 1 && (
+          {/* #885 — a version with a successor (an earlier version opened
+              read-only) names itself too, so v1 reads as v1. */}
+          {(artifact.version > 1 || hasSuccessor) && (
             <span className="text-2xs text-text-muted">v{artifact.version}</span>
           )}
           <ProvenanceChip provenance={provenance} />

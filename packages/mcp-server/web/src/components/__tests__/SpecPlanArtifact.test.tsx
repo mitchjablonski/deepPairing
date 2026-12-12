@@ -1,10 +1,14 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 import type { Comment } from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { SpecArtifact, isDelegateBrief } from "../artifacts/SpecArtifact";
 import { PlanArtifact } from "../artifacts/PlanArtifact";
 import { ArtifactStatusActions } from "../artifacts/ArtifactStatusActions";
+import { ArtifactDetail, ArtifactPane } from "../ArtifactPanel";
+import { PresenceContext } from "motion/react";
+import { useReplayStore } from "../../stores/replay";
+import { countUnansweredQuestions } from "../../lib/unanswered";
 
 /**
  * Regression for the "Failed to render" per-artifact crash. Two real shape-drift
@@ -553,6 +557,193 @@ describe("#883 — plan step threads stay with the reviewed version", () => {
     expect(retry.getByText(/delivered · (awaiting agent|agent exited)/i)).toBeInTheDocument();
     expect(retry.queryByRole("textbox")).not.toBeInTheDocument();
     expect(retry.queryByRole("button", { name: /Ask the agent|Add a comment/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("#885 — earlier plan notes: open vs settled, resolve on the source", () => {
+  const privateDrafts = { description: "Review save behavior", reasoning: "Keep drafts private." };
+  const retrySave = { description: "Review save behavior", reasoning: "Retry a failed save." };
+  const plan = (steps: typeof privateDrafts[], version: number, over: any = {}) => mk("plan", {
+    steps, estimatedChanges: steps.length,
+  }, {
+    id: "plan-v" + version,
+    version,
+    sessionId: "s1",
+    parentId: version === 1 ? null : "plan-v1",
+    status: version === 1 ? "superseded" : "draft",
+    ...over,
+  });
+  const note = (id: string, version: number, stepIndex: number, over: Partial<Comment> = {}): Comment => ({
+    id,
+    sessionId: "s1",
+    author: "human",
+    content: "Check this",
+    acknowledged: false,
+    parentCommentId: null,
+    createdAt: "2026-06-01T10:00:00.000Z",
+    target: { artifactId: "plan-v" + version, stepIndex },
+    ...over,
+  });
+  const agentReply = (id: string, parent: string, artifactId = "plan-v1"): Comment => ({
+    id, sessionId: "s1", author: "agent", content: "Answered.", acknowledged: true,
+    parentCommentId: parent, createdAt: "2026-06-01T10:05:00.000Z", target: { artifactId },
+  });
+  const step = (reasoning: string) => within(screen.getByText(reasoning).closest<HTMLElement>("[data-comment-anchor]")!);
+  const summary = () => within(screen.getByRole("region", { name: "Earlier plan step notes" })).getByTestId("earlier-notes-summary");
+
+  beforeEach(() => {
+    useArtifactStore.getState().reset();
+    useReplayStore.setState({ active: false, cursor: "" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: "resolved" }) }));
+  });
+  afterEach(() => useReplayStore.setState({ active: false, cursor: "" }));
+
+  it("a source whose threads are all settled reads 0 open, not pending", () => {
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [
+          note("resolved-q", 1, 0, { intent: "question", humanResolvedAt: "2026-06-01T10:01:00.000Z" }),
+          note("answered-q", 1, 1, { intent: "question" }),
+          agentReply("answer", "answered-q"),
+          note("replied-note", 1, 0, { createdAt: "2026-06-01T10:02:00.000Z" }),
+          agentReply("reply", "replied-note"),
+        ],
+      },
+    });
+    render(<PlanArtifact artifact={successor} />);
+    expect(summary()).toHaveTextContent(/^Earlier notes: 0 open · 3 settled$/);
+  });
+
+  it("counts open threads separately from settled ones", () => {
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [
+          note("open-note", 1, 0),
+          note("open-q", 1, 1, { intent: "question", createdAt: "2026-06-01T10:01:00.000Z" }),
+          note("resolved-q", 1, 1, { intent: "question", humanResolvedAt: "2026-06-01T10:03:00.000Z", createdAt: "2026-06-01T10:02:00.000Z" }),
+        ],
+      },
+    });
+    render(<PlanArtifact artifact={successor} />);
+    expect(summary()).toHaveTextContent(/^Earlier notes: 2 open · 1 settled$/);
+  });
+
+  it("lists notes from a genuine predecessor whatever status it ended in", () => {
+    const original = plan([privateDrafts], 1, { status: "retracted" });
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: { [original.id]: [note("n", 1, 0)] },
+    });
+    render(<PlanArtifact artifact={successor} />);
+    expect(screen.getByRole("button", { name: "View on v1, step 1" })).toBeInTheDocument();
+    expect(summary()).toHaveTextContent(/^Earlier notes: 1 open$/);
+  });
+
+  it("View on vN buttons are at least 24px tall", () => {
+    const original = plan([privateDrafts], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({ artifacts: [original, successor], comments: { [original.id]: [note("n", 1, 0)] } });
+    render(<PlanArtifact artifact={successor} />);
+    const jump = screen.getByRole("button", { name: "View on v1, step 1" });
+    // jsdom has no layout: assert the 24px minimum the class guarantees.
+    expect(jump.className).toMatch(/(^|\s)min-h-\[24px\](\s|$)/);
+    expect(jump.className).toMatch(/inline-flex/);
+  });
+
+  it("resolves the person's open question from the source view, only that comment", async () => {
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [note("privacy-q", 1, 0, { intent: "question", content: "Are drafts private?" })],
+        [successor.id]: [note("retry-q", 2, 0, { intent: "question", content: "Does retry back off?" })],
+      },
+    });
+    const allComments = () => Object.values(useArtifactStore.getState().comments).flat();
+    expect(countUnansweredQuestions(allComments())).toBe(2);
+    render(<PlanArtifact artifact={original} />);
+
+    const privacy = step(privateDrafts.reasoning);
+    fireEvent.click(privacy.getByRole("button", { name: /view comments/i }));
+    expect(privacy.getByText("Are drafts private?")).toBeInTheDocument();
+    // Everything else stays read-only.
+    expect(privacy.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(privacy.queryByRole("button", { name: /Ask the agent|Add a comment/i })).not.toBeInTheDocument();
+    fireEvent.click(privacy.getByRole("button", { name: "Mark resolved" }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/api/comments/privacy-q/mark-resolved"), expect.objectContaining({ method: "POST" }),
+    ));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const byId = (id: string) => allComments().find((c) => c.id === id)!;
+    expect(byId("privacy-q").humanResolvedAt).toBeTruthy();
+    // v2 is unaffected: its question stays open and still needs the agent.
+    expect(byId("retry-q").humanResolvedAt).toBeFalsy();
+    expect(countUnansweredQuestions(allComments())).toBe(1);
+    expect(privacy.getByText("resolved by you")).toBeInTheDocument();
+    expect(privacy.queryByRole("button", { name: "Mark resolved" })).not.toBeInTheDocument();
+  });
+
+  it("offers no resolve control while replaying history", () => {
+    const original = plan([privateDrafts], 1);
+    useArtifactStore.setState({
+      artifacts: [original, plan([retrySave], 2)],
+      comments: { [original.id]: [note("privacy-q", 1, 0, { intent: "question" })] },
+    });
+    useReplayStore.setState({ active: true, cursor: "" });
+    render(<PlanArtifact artifact={original} />);
+    const privacy = step(privateDrafts.reasoning);
+    fireEvent.click(privacy.getByRole("button", { name: /view comments/i }));
+    expect(privacy.queryByRole("button", { name: "Mark resolved" })).not.toBeInTheDocument();
+  });
+
+  it("history-only jump lands focus on the source note, not the entering pane", async () => {
+    // A history-only tab: replay is active and nothing listens for dp:focus-artifact.
+    useReplayStore.setState({ active: true, cursor: "" });
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      selectedArtifactId: successor.id,
+      comments: { [original.id]: [note("privacy", 1, 0)] },
+    });
+    const presence = (isPresent: boolean) => ({ id: "v2", isPresent, register: () => () => {}, initial: false as const });
+    const leaving = (isPresent: boolean) => (
+      <PresenceContext.Provider value={presence(isPresent)}>
+        <ArtifactPane artifact={successor}><PlanArtifact artifact={successor} /></ArtifactPane>
+      </PresenceContext.Provider>
+    );
+    const { rerender } = render(leaving(true));
+    const jump = screen.getByRole("button", { name: "View on v1, step 1" });
+    jump.focus();
+    fireEvent.click(jump);
+    expect(useArtifactStore.getState().selectedArtifactId).toBe(original.id);
+    // The panel swaps: v2 animates out (handing focus to the entering pane), v1 mounts.
+    rerender(<>{leaving(false)}<ArtifactPane artifact={original}><PlanArtifact artifact={original} /></ArtifactPane></>);
+    const enteringPane = document.querySelector<HTMLElement>('[data-dp-pane][data-artifact-id="plan-v1"]')!;
+    expect(document.activeElement).toBe(enteringPane);
+    const viewNotes = step(privateDrafts.reasoning).getByRole("button", { name: /view comments/i });
+    await waitFor(() => expect(viewNotes).toHaveFocus());
+  });
+
+  it("labels an earlier version and links its Superseded footer to the newer one", async () => {
+    const original = plan([privateDrafts], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({ artifacts: [original, successor], selectedArtifactId: original.id });
+    render(<ArtifactDetail artifact={original} />);
+    expect(screen.getByText("v1")).toBeInTheDocument();
+    const back = await screen.findByRole("button", { name: "Open v2 →" });
+    fireEvent.click(back);
+    expect(useArtifactStore.getState().selectedArtifactId).toBe(successor.id);
+    expect(useArtifactStore.getState().exactNavigationId).toBe(successor.id);
   });
 });
 

@@ -497,7 +497,7 @@ describe("#642 mounted App filter-following navigation", () => {
     expect(screen.queryByText(privacy.reasoning)).not.toBeInTheDocument();
     const earlierNotes = screen.getByRole("region", { name: "Earlier plan step notes" });
     expect(earlierNotes).toBeVisible();
-    expect(earlierNotes).toHaveTextContent(/Earlier notes\s*\(2\)/);
+    expect(earlierNotes).toHaveTextContent(/Earlier notes: 2 open/);
     const privacySource = within(earlierNotes).getByRole("button", { name: "View on v1, step 1" });
     expect(within(earlierNotes).getByRole("button", { name: "View on v1, step 2" })).toBeVisible();
 
