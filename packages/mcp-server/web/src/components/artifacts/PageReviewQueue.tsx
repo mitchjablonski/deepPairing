@@ -326,7 +326,7 @@ export function PageReviewQueue({
                         Its spot is no longer on this version of the page.
                       </span>
                     )}
-                    <span className="block text-xs text-text-primary line-clamp-3 break-words">{c.content}</span>
+                    <span className="text-xs text-text-primary line-clamp-3 break-words" data-testid="page-annotation-text">{c.content}</span>
                   </span>
                 </button>
                 {(action || reanchorable) && (

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { runPreflight, runPreflightGuarded, type PreflightBlock } from "../mcp/preflight-validator.js";
+import { cleanStanceAliases, runPreflight, runPreflightGuarded, type PreflightBlock } from "../mcp/preflight-validator.js";
 import { PRE_WORK_CEREMONY_TYPES } from "../debrief-gate.js";
 import { deriveSessionId } from "../session-id.js";
 import { canonicalizeWorktreePath } from "../git-worktree.js";
@@ -114,6 +114,9 @@ export function readRejectedApproachEntries(projectRoot: string, failures?: Pref
               // to page proposals: it never matches a raw Edit/Write here (a
               // file-backed page is enforced by the daemon's file watch).
               ...(e?.origin === "page_rule_out" ? { origin: "page_rule_out" } : {}),
+              // #866 slice 2 — confirmed aliases ask (suggestions are inert,
+              // so they are never read here). Same cleaning as the store.
+              ...(cleanStanceAliases(e?.aliases).length ? { aliases: cleanStanceAliases(e?.aliases) } : {}),
             }) as RejectedApproach,
       }))
       .filter((r) => r.entry.description);

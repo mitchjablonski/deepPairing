@@ -232,6 +232,25 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
     expect(document.activeElement).toBe(within(composer).getByLabelText("Comment on the selected spot"));
   });
 
+  it("End hides the draft composer and ignores new anchors from its frame", () => {
+    const { reviewEnded, sessionId } = useConnectionStore.getState();
+    try {
+      useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
+      render(<PageArtifact artifact={pageArtifact} />);
+      const win = fakeFrameWindow();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(screen.getByTestId("page-anchor-composer")).toBeInTheDocument();
+
+      act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("page-pointing-bar")).not.toBeInTheDocument();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+    } finally {
+      act(() => useConnectionStore.setState({ reviewEnded, sessionId }));
+    }
+  });
+
   it("drops a frame anchor while a companion BUTTON holds focus", () => {
     render(<PageArtifact artifact={pageArtifact} />);
     const win = fakeFrameWindow();
@@ -1861,7 +1880,8 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
         const composer = within(column).getByTestId("page-anchor-composer");
         expect(composer).toHaveAttribute("data-placement", "rail");
         expect(within(column).getByTestId("page-annotations")).toHaveAttribute("data-variant", "rail");
-        expect(screen.getByTestId("page-review-grid").style.gridTemplateColumns).toBe("minmax(0,1fr) 18rem");
+        // #858 stage 2 — room for the margin rail beside the frame too.
+        expect(screen.getByTestId("page-review-grid").style.gridTemplateColumns).toBe("minmax(0,1fr) 208px 18rem");
         expect(document.activeElement).toBe(within(composer).getByLabelText("Comment on the selected spot", { selector: "textarea" }));
         // Wide: the frame isn't asked to scroll for a spot the reviewer just clicked.
         expect(win.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ dp: "focus" }), "*");

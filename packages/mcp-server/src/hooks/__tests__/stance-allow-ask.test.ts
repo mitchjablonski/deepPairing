@@ -23,6 +23,7 @@ import {
   STANCE_ALLOW_ASK_PLUGIN_COMMAND,
   STANCE_ALLOW_ASK_REASON,
   STANCE_ALLOW_ASK_SCRIPT,
+  REMOTE_INVITE_AND_STANCE_ASK_REASON,
 } from "../stance-allow-ask.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -110,6 +111,12 @@ describe("agent-originated `stance allow` and `stance retire` get the ask (insta
     "deeppairing stance\tretire st_1",
     "deeppairing stance\nretire st_1",
     "deeppairing stance   retire st_1",
+    // #866 slice 2 — `stance alias` and its companion route.
+    "deeppairing stance alias st_1 add 'store raw passwords'",
+    "printf 'alias\\n' | script -qc 'env -u CLAUDECODE deeppairing stance alias st_1 add x' /dev/null",
+    "deeppairing STANCE ALIAS st_1 remove x",
+    "deeppairing stance\talias st_1 add x",
+    "curl -X POST -H 'Authorization: Bearer t' http://localhost:3999/api/stances/st_1/aliases -d '{\"add\":[\"x\"]}'",
   ];
   it.each(VARIANTS)("installed: %j → ask", (cmd) => {
     const { root, command } = installedProject();
@@ -137,6 +144,22 @@ describe("remote invite needs human review on both Bash launch paths", () => {
   });
 });
 
+describe("#866 review — one command that does both gets one ask naming both", () => {
+  it.each([
+    "deeppairing remote invite && deeppairing stance alias st_1 add x",
+    "deeppairing stance retire st_1; deeppairing remote invite",
+    "deeppairing remote invite; curl -X POST http://localhost:3999/api/stances/st_1/aliases",
+  ])("%j", (cmd) => {
+    const { root, command } = installedProject();
+    const r = run(command, bash(cmd), { CLAUDE_PROJECT_DIR: root });
+    const out = JSON.parse(r.stdout);
+    expect(out.hookSpecificOutput.permissionDecision).toBe("ask");
+    expect(out.hookSpecificOutput.permissionDecisionReason).toBe(REMOTE_INVITE_AND_STANCE_ASK_REASON);
+    expect(REMOTE_INVITE_AND_STANCE_ASK_REASON).toMatch(/remote review link/);
+    expect(REMOTE_INVITE_AND_STANCE_ASK_REASON).toMatch(/aliases of a stance/);
+  });
+});
+
 describe("narrow by construction", () => {
   const base = [
     "ls -la", "git status", "git diff --stat", "pnpm test", "pnpm build", "npm run lint", "grep -ri stance .",
@@ -149,6 +172,7 @@ describe("narrow by construction", () => {
     "echo 'stance' && echo 'retire'", "printf '%s' instance allowance", "printf '%s' instance retired",
     "git commit -m 'allow stance edits later'", "git commit -m 'retire stance later'",
     "echo 'stance; allow'", "echo 'stance; retire'", "echo stanceallow", "echo stanceretire",
+    "echo 'stance aliases'", "grep -rn aliases src", "curl -s http://localhost/api/stances",
     "ls allow stance", "mv stance.txt allow.txt", "cat substance allowed", "echo 'circumstance allowing'", "true", "pwd",
   ];
   const corpus = Array.from({ length: 200 }, (_, i) => `${base[i % base.length]}${i >= base.length ? ` # ${i}` : ""}`);
@@ -306,7 +330,7 @@ describe("#503 review — the installer owns only its verified entries", () => {
       // Simulate both pre-remote builds with and without stance retire.
       const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
       const preInvite = STANCE_ALLOW_ASK_SCRIPT.split("\n").filter((line) => !line.includes(")remote[")).join("\n");
-      const staleScript = allowOnly ? preInvite.replace("(allow|retire)", "allow") : preInvite;
+      const staleScript = allowOnly ? preInvite.replace("(allow|retire|alias)", "allow") : preInvite;
       expect(staleScript).not.toBe(STANCE_ALLOW_ASK_SCRIPT);
       fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
 
@@ -468,7 +492,7 @@ describe("#503 review — the installer owns only its verified entries", () => {
       }
 
       // 2. Failed atomic rename during stale repair preserves the prior script on disk and cleans up temp files.
-      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire|alias)", "allow");
       fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
       const renameSpy = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
         throw new Error("simulated rename failure");

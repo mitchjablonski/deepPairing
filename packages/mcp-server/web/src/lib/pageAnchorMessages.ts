@@ -56,6 +56,32 @@ export function acceptPinsStatusReport(
   return key.success ? { found: found as boolean[], key: key.data } : { found: found as boolean[] };
 }
 
+/** #858 stage 2 — the frame's `{dp:"pin-positions", tops, heights, vh}`:
+ *  each pin's box in the frame's own viewport (CSS px; null = not drawn),
+ *  for the margin rail. Display-only: bounded numbers, nothing rendered as
+ *  text. Accepted after Run too (a forged report can only misplace a marker
+ *  beside the frame), like the live pin status. */
+export interface PinPositions {
+  tops: (number | null)[];
+  heights: (number | null)[];
+  vh: number;
+  key?: string;
+}
+const POS_LIMIT = 10_000_000;
+const okPos = (v: unknown): v is number | null => v === null || (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= POS_LIMIT);
+export function acceptPinPositions(event: FrameMessage, frame: Window | null | undefined): PinPositions | null {
+  const d = fromFrame(event, frame);
+  if (!d || d.dp !== "pin-positions") return null;
+  const { tops, heights, vh } = d;
+  if (!Array.isArray(tops) || !Array.isArray(heights) || tops.length !== heights.length || tops.length > MAX_PINS) return null;
+  if (!tops.every(okPos) || !heights.every(okPos)) return null;
+  if (typeof vh !== "number" || !Number.isFinite(vh) || vh < 0 || vh > POS_LIMIT) return null;
+  const key = PinsKeySchema.safeParse(d.key);
+  const out: PinPositions = { tops: tops as (number | null)[], heights: heights as (number | null)[], vh };
+  if (key.success) out.key = key.data;
+  return out;
+}
+
 /** A valid `{dp:"pins-status", found:boolean[]}` from this frame → `found`; else null. */
 export function acceptPinsStatus(event: FrameMessage, frame: Window | null | undefined): boolean[] | null {
   return acceptPinsStatusReport(event, frame)?.found ?? null;

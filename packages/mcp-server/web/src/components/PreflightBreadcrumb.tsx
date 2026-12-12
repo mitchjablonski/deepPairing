@@ -295,7 +295,13 @@ export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
 
   const n = trace.consideredCount;
   const hasDetails = trace.consideredConcepts.length > 0 || trace.nearMisses.length > 0;
-  const nearMiss = trace.nearMisses[0];
+  // #866 review — the near-miss that put this proposal in front of the human
+  // leads: a confirmed-alias match first, then a stance matched in a removing
+  // or replacing context, then plain adjacency. Quick-approve was skipped for
+  // the first two, so the reviewer must see why before approving.
+  const reviewRank = (m: (typeof trace.nearMisses)[number]) => (m.alias && !m.negated ? 0 : m.negated ? 1 : 2);
+  const nearMisses = [...trace.nearMisses].sort((a, b) => reviewRank(a) - reviewRank(b));
+  const nearMiss = nearMisses[0];
 
   // Shared expand-on-click headline. Same affordance for both tiers; the
   // wrapping container differs (signal = violet box; ambient = bare row).
@@ -394,11 +400,11 @@ export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
           </ul>
         </div>
       )}
-      {trace.nearMisses.length > 1 && (
+      {nearMisses.length > 1 && (
         <div>
           <div className="text-accent-amber mb-1">Other near-misses:</div>
           <ul className="space-y-0.5">
-            {trace.nearMisses.slice(1).map((n, i) => (
+            {nearMisses.slice(1).map((n, i) => (
               // Q4 (round-12 UX #3) — /80 composites to #9a7732 on the light
               // surface-secondary: 3.94:1, under AA (dark was fine at 5.46:1,
               // which is why it was never caught — the amber lane was only
@@ -432,7 +438,41 @@ export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
     return (
       <div className="border border-accent-violet/15 bg-accent-violet-dim/10 rounded px-3 py-2 mb-2 text-2xs text-text-secondary">
         {Headline}
-        {nearMiss && (
+        {nearMiss && nearMiss.alias && !nearMiss.negated && (
+          <div className="mt-1 pl-4 text-accent-amber" data-testid="preflight-alias-match">
+            ↳ Stance check — this matches <span className="font-mono">“{nearMiss.alias}”</span>, a name you confirmed for your stance{" "}
+            <button
+              type="button"
+              onClick={() => openLedgerForConcept(nearMiss.concept)}
+              className="font-mono text-accent-amber hover:text-accent-violet underline-offset-2 hover:underline"
+              title="Open this stance in the ledger view"
+            >
+              {nearMiss.concept}
+            </button>
+            . It was let through with this note instead of refused.
+            {nearMiss.reason && (
+              <span className="text-text-muted"> ({nearMiss.reason})</span>
+            )}
+          </div>
+        )}
+        {nearMiss && nearMiss.negated && (
+          <div className="mt-1 pl-4 text-accent-amber" data-testid="preflight-negated-match">
+            ↳ Stance check — this names your stance{" "}
+            <button
+              type="button"
+              onClick={() => openLedgerForConcept(nearMiss.concept)}
+              className="font-mono text-accent-amber hover:text-accent-violet underline-offset-2 hover:underline"
+              title="Open this stance in the ledger view"
+            >
+              {nearMiss.concept}
+            </button>{" "}
+            in a removing or replacing context. Check it moves away from that approach.
+            {nearMiss.reason && (
+              <span className="text-text-muted"> ({nearMiss.reason})</span>
+            )}
+          </div>
+        )}
+        {nearMiss && !nearMiss.alias && !nearMiss.negated && (
           <div className="mt-1 pl-4 text-accent-amber/90">
             ↳ Almost flagged this — your past stance on{" "}
             <button
