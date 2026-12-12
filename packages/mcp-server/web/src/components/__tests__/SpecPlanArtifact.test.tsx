@@ -437,6 +437,125 @@ describe("D8 — spec open questions are answerable (H1) and requirement counts 
   });
 });
 
+describe("#883 — plan step threads stay with the reviewed version", () => {
+  const privateDrafts = { description: "Review save behavior", reasoning: "Keep drafts private." };
+  const retrySave = { description: "Review save behavior", reasoning: "Retry a failed save." };
+  const cleanup = { description: "Clean up old logs", reasoning: "Keep the checkout tidy." };
+  const plan = (steps: typeof privateDrafts[], version: number) => mk("plan", {
+    steps, estimatedChanges: steps.length,
+  }, {
+    id: "plan-v" + version,
+    version,
+    sessionId: "s1",
+    parentId: version === 1 ? null : "plan-v1",
+    status: version === 1 ? "superseded" : "draft",
+  });
+  const note = (id: string, version: number, stepIndex: number, over: Partial<Comment> = {}): Comment => ({
+    id,
+    sessionId: "s1",
+    author: "human",
+    content: "Check this",
+    acknowledged: false,
+    parentCommentId: null,
+    createdAt: "2026-06-01T10:00:00.000Z",
+    target: { artifactId: "plan-v" + version, stepIndex },
+    ...over,
+  });
+  const step = (reasoning: string) => within(screen.getByText(reasoning).closest<HTMLElement>("[data-comment-anchor]")!);
+
+  beforeEach(() => useArtifactStore.getState().reset());
+
+  it.each([
+    { change: "reordering", steps: [retrySave, privateDrafts, cleanup] },
+    { change: "deleting", steps: [retrySave, cleanup] },
+  ])("shows only v2 notes on current steps after $change", ({ steps }) => {
+    const original = plan([privateDrafts, retrySave, cleanup], 1);
+    const successor = plan(steps, 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [
+          note("privacy-v1", 1, 0, { intent: "question", humanResolvedAt: "2026-06-01T10:01:00.000Z" }),
+          note("retry-v1", 1, 1),
+          note("cleanup-v1", 1, 2, { content: "Review log retention." }),
+        ],
+        [successor.id]: [
+          note("retry-v2", 2, 0, { intent: "question" }),
+          note("line-v2", 2, 0, {
+            content: "Check the preview line.",
+            target: { artifactId: successor.id, stepIndex: 0, filePath: "save.ts", lineStart: 1 },
+          }),
+        ],
+      },
+    });
+    render(<PlanArtifact artifact={successor} />);
+
+    const retry = step(retrySave.reasoning);
+    const ask = retry.getByRole("button", { name: /1 unanswered question/i });
+    expect(ask).toHaveTextContent("1");
+    fireEvent.click(ask);
+    expect(retry.getAllByText(/Check this/i)).toHaveLength(1);
+    expect(retry.queryByText(/resolved by you/i)).not.toBeInTheDocument();
+    fireEvent.click(ask);
+
+    const comment = retry.getByRole("button", { name: /^Add a comment$/i });
+    expect(comment).toHaveTextContent("1");
+    fireEvent.click(comment);
+    expect(retry.getAllByText("Check this")).toHaveLength(1);
+    expect(retry.queryByText(/resolved by you/i)).not.toBeInTheDocument();
+    expect(retry.queryByText("Check the preview line.")).not.toBeInTheDocument();
+
+    for (const remaining of steps.slice(1)) {
+      expect(step(remaining.reasoning).getByRole("button", { name: /^Add a comment$/i })).toHaveTextContent(/^$/);
+    }
+  });
+
+  it("shows all replies to a reopened thread on its original step with no composer", () => {
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [
+          note("privacy-v1", 1, 0),
+          note("retry-v1", 1, 1),
+          note("retry-answer", 1, 1, {
+            author: "agent",
+            content: "Retry uses the existing draft.",
+            createdAt: "2026-06-01T10:01:00.000Z",
+            parentCommentId: "retry-v1",
+            target: { artifactId: original.id },
+          }),
+          note("retry-reopened", 1, 1, {
+            content: "Can the retry expose the draft?",
+            createdAt: "2026-06-01T10:02:00.000Z",
+            intent: "question",
+            humanResolvedAt: null,
+            humanResolutionToken: crypto.randomUUID(),
+            parentCommentId: "retry-answer",
+            target: { artifactId: original.id },
+          }),
+        ],
+      },
+    });
+    render(<PlanArtifact artifact={original} />);
+
+    const privacy = step(privateDrafts.reasoning);
+    fireEvent.click(privacy.getByRole("button", { name: /view comments/i }));
+    expect(privacy.getByText("Check this")).toBeInTheDocument();
+    expect(privacy.queryByText("Retry uses the existing draft.")).not.toBeInTheDocument();
+
+    const retry = step(retrySave.reasoning);
+    fireEvent.click(retry.getByRole("button", { name: /view comments/i }));
+    expect(retry.getByText("Check this")).toBeInTheDocument();
+    expect(retry.getByText("Retry uses the existing draft.")).toBeInTheDocument();
+    expect(retry.getByText("Can the retry expose the draft?")).toBeInTheDocument();
+    expect(retry.getByText(/delivered · (awaiting agent|agent exited)/i)).toBeInTheDocument();
+    expect(retry.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(retry.queryByRole("button", { name: /Ask the agent|Add a comment/i })).not.toBeInTheDocument();
+  });
+});
+
 describe("#569 — spec task execution status renders like plan step status", () => {
   beforeEach(() => useArtifactStore.getState().reset());
 
