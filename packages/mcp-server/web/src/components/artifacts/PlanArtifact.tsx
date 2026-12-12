@@ -177,16 +177,9 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
       // status it ended in (superseded, revised, retracted, ...).
       if (source?.type !== "plan" || !steps) return [];
       const sourceSteps = coercePlanContent(source.content).steps;
-      const headings = sourceSteps.map(({ description }) => description.trim().replace(/[ \t\r\n]+/g, " "));
-      const headingCounts = new Map<string, number>();
-      for (const heading of headings) {
-        headingCounts.set(heading, (headingCounts.get(heading) ?? 0) + 1);
-      }
       return Array.from(steps, ([stepIndex, notes]) => {
-        const heading = headings[stepIndex] ?? "";
-        const repeatedHeading = (headingCounts.get(heading) ?? 0) > 1;
-        const reasoning = !heading || repeatedHeading ? sourceSteps[stepIndex]?.reasoning.trim() : undefined;
-        return { source, stepIndex, heading, reasoning, ...countPlanStepThreads(notes) };
+        const heading = sourceSteps[stepIndex]?.description.trim().replace(/[ \t\r\n]+/g, " ");
+        return { source, stepIndex, heading, ...countPlanStepThreads(notes) };
       });
     }),
     [artifact.id, artifacts, stepCommentsByVersion],
@@ -326,30 +319,19 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
               </>}
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
-            {earlierNotes.map(({ source, stepIndex, heading, reasoning, unanswered, replied, resolved }, index) => {
-              const status = replayActive ? "" : [
-                unanswered > 0 ? String(unanswered) + " unanswered" : "",
-                replied > 0 ? String(replied) + " replied" : "",
-                resolved > 0 ? String(resolved) + " resolved by you" : "",
-              ].filter(Boolean).join(" · ");
+            {earlierNotes.map(({ source, stepIndex, heading }, index) => {
               const detailsId = earlierNotesId + "-" + index;
               return (
                 <button
                   key={source.id + ":" + stepIndex}
                   type="button"
                   aria-label={"View on v" + source.version + ", step " + (stepIndex + 1)}
-                  aria-describedby={heading || reasoning || status ? detailsId : undefined}
+                  aria-describedby={heading ? detailsId : undefined}
                   onClick={() => focusSourcePlanStep(source.id, stepIndex)}
                   className="flex min-h-[44px] min-w-0 flex-col justify-center rounded border border-border-default bg-surface-elevated px-2.5 py-1.5 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent-blue"
                 >
                   <span className="font-medium text-accent-blue">View on v{source.version} · step {stepIndex + 1}</span>
-                  {(heading || reasoning || status) && (
-                    <span id={detailsId} className="w-full">
-                      {heading && <span className="line-clamp-2 break-words text-text-primary">{heading}</span>}
-                      {reasoning && <span className="line-clamp-2 break-words text-text-primary">{reasoning}</span>}
-                      {status && <span className="block text-text-secondary">{status}</span>}
-                    </span>
-                  )}
+                  {heading && <span id={detailsId} className="line-clamp-2 w-full break-words text-text-primary">{heading}</span>}
                 </button>
               );
             })}
