@@ -343,6 +343,13 @@ export interface RejectedApproach {
   requestedBy?: StanceRequestedBy;
   /** #620 — internal per-row lifetime token (never part of deterministic stanceIdOf). */
   instanceId?: string;
+  /** #866 slice 2 — other names for this approach that a HUMAN confirmed
+   *  (companion stance list, or `deeppairing stance alias`). An alias match
+   *  ASKS, never blocks. Never written through MCP; not part of stanceIdOf. */
+  aliases?: string[];
+  /** #866 slice 2 — aliases an agent SUGGESTED (`record_stance`). Inert: the
+   *  gate never matches on them until a human confirms one into `aliases`. */
+  suggestedAliases?: string[];
 }
 
 export type StanceAddedVia = "cli" | "mcp";
@@ -358,6 +365,42 @@ export interface AddStanceParams {
   addedVia: StanceAddedVia;
   requestedBy: StanceRequestedBy;
   maxRows: number;
+  /** #866 slice 2 — agent-suggested aliases, stored inert in
+   *  `suggestedAliases` (merged into an existing row's suggestions). */
+  suggestedAliases?: string[];
+}
+
+/** #866 slice 2 — what a human-door alias edit asks for. */
+/** #866 review — four distinct operations, each touching only its own list
+ *  and bound (under the lock) to the membership the human saw:
+ *  - `add`: confirm a name typed by hand (also promotes a matching suggestion);
+ *  - `confirm`: promote a SUGGESTION; stale ("changed") when it is neither a
+ *    suggestion nor already an alias (someone dismissed it);
+ *  - `remove`: drop a confirmed ALIAS; never touches suggestions;
+ *  - `dismiss`: drop a SUGGESTION; never touches aliases, and stale when the
+ *    name has since been confirmed (a stale Dismiss must not disable it). */
+export interface StanceAliasEdit {
+  add?: string[];
+  confirm?: string[];
+  remove?: string[];
+  dismiss?: string[];
+}
+
+/** #866 slice 2 — what FileStore.updateStanceAliases did. */
+export type StanceAliasEditResult =
+  | { status: "updated" | "unchanged"; id: string; aliases: string[]; suggestedAliases: string[] }
+  | { status: "not_found"; id: string }
+  /** The row the human reviewed was retired, replaced or changed since
+   *  (`revision`), or a name is no longer where the human saw it (`membership`). */
+  | { status: "changed"; id: string; reason?: "revision" | "membership"; names?: string[] }
+  /** More than one row has this id: which one was reviewed can't be told. */
+  | { status: "ambiguous"; id: string; count: number }
+  /** The edit would exceed MAX_STANCE_ALIASES (checked under the lock). */
+  | { status: "too_many"; id: string; count: number; max: number };
+
+export interface StanceAliasEditOptions {
+  /** stanceRevisionOf the row the human reviewed. Required by the human doors. */
+  expectedRevision?: string;
 }
 
 /** What FileStore.addStance did, with the PERSISTED row. `cap_reached` wrote
@@ -800,6 +843,10 @@ export interface IStore {
    */
   previewStanceRetire?(id: string): MaybePromise<StanceRetirePreview>;
   retireStance?(id: string, options?: RetireStanceOptions): MaybePromise<RetireStanceResult>;
+  /** #866 slice 2 — HUMAN doors only (companion route, interactive CLI):
+   *  add or remove confirmed aliases on the stance(s) with this stanceIdOf.
+   *  Never wired to an MCP tool. */
+  updateStanceAliases?(id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions): MaybePromise<StanceAliasEditResult>;
   recordApprovedPattern(params: {
     description: string;
     concept?: string;

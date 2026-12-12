@@ -460,6 +460,7 @@ export function CommentThread({
 export function AskTrigger({
   artifactId,
   target,
+  scopedComments,
   variant = "inline",
   fullWidth = false,
 }: {
@@ -477,6 +478,8 @@ export function AskTrigger({
     requirementId?: string;
     questionIndex?: number;
   };
+  /** Preselected threads for a caller whose anchor is scoped to one version. */
+  scopedComments?: Comment[];
   /** "inline" = compact icon-button; "pill" = small labelled pill */
   variant?: "inline" | "pill";
   /** Stretch to fill its container — pairs with CommentTrigger's fullWidth so
@@ -492,11 +495,13 @@ export function AskTrigger({
   const submitComment = useArtifactStore((s) => s.submitComment);
   const markQuestionResolved = useArtifactStore((s) => s.markQuestionResolved);
 
-  // Look up existing question(s) + their answers for this target — Bug2:
-  // aggregate the version chain so a question asked on v1 still shows on v2.
-  const artifactComments = useChainComments(artifactId);
+  // Most anchors still aggregate across versions. Plan steps pass the threads
+  // selected by their source version and step.
+  const chainComments = useChainComments(artifactId);
+  const artifactComments = scopedComments ?? chainComments;
   const matching = artifactComments.filter((c) => {
     if (c.intent !== "question") return false;
+    if (scopedComments) return true;
     if (target.findingIndex != null && c.target.findingIndex !== target.findingIndex) return false;
     // A requirement's stable ID wins over its historical array position. Old
     // requirement targets without an ID (and plan/task targets) stay positional.
@@ -685,6 +690,8 @@ export function CommentTrigger({
   artifactId,
   target,
   existingCount,
+  scopedComments,
+  readOnly = false,
   variant = "inline",
   label,
   fullWidth = false,
@@ -692,6 +699,9 @@ export function CommentTrigger({
   artifactId: string;
   target: Partial<CommentTarget>;
   existingCount: number;
+  /** Preselected threads for a caller whose anchor is scoped to one version. */
+  scopedComments?: Comment[];
+  readOnly?: boolean;
   variant?: "inline" | "pill";
   label?: string;
   /** Stretch the pill to fill its container — a prominent, hard-to-miss CTA
@@ -702,7 +712,7 @@ export function CommentTrigger({
   // Bug2 — aggregate the version chain so a line/finding comment posted on v1
   // still surfaces (count + popover thread) on v2.
   const allComments = useChainComments(artifactId);
-  const comments = allComments.filter((c) => {
+  const comments = scopedComments ?? allComments.filter((c) => {
     if (target.lineNumber != null) return c.target.lineNumber === target.lineNumber;
     if (target.evidenceIndex != null) {
       return c.target.findingIndex === target.findingIndex && c.target.evidenceIndex === target.evidenceIndex;
@@ -741,8 +751,10 @@ export function CommentTrigger({
     <div ref={rootRef} className={fullWidth ? "flex-1 min-w-0" : undefined}>
       <button
         onClick={() => setOpen(!open)}
-        title={label ?? "Add a comment here"}
-        aria-label={label ?? "Add a comment"}
+        title={label ?? (readOnly ? "View comments" : "Add a comment here")}
+        aria-label={label ?? (readOnly ? "View comments" : "Add a comment")}
+        aria-expanded={readOnly ? open : undefined}
+        data-view-step-notes={readOnly ? "" : undefined}
         className={`${classes} ${tint}`}
       >
         {/* Q4 (round-12 UX #5) — the inline variant is a glyph-ONLY control, so
@@ -750,7 +762,7 @@ export function CommentTrigger({
             + aria-hidden: the button's own aria-label is the accessible name,
             and the glyph no longer double-announces as "speech balloon". */}
         <span className="inline-flex items-center text-[10px]" aria-hidden="true"><SpeechIcon className="w-3 h-3" /></span>
-        {variant === "pill" && <span>{label ?? "Comment"}</span>}
+        {variant === "pill" && <span>{label ?? (readOnly ? "View comments" : "Comment")}</span>}
         {existingCount > 0 && <span>{existingCount}</span>}
       </button>
 
@@ -760,10 +772,11 @@ export function CommentTrigger({
             artifactId={artifactId}
             comments={comments}
             target={target}
+            readOnly={readOnly}
             // The popover mounts only when the user clicks this trigger, so the
             // composer that just appeared should hold the caret — no second
             // click. (Mirrors AskTrigger's own `autoFocus` textarea.)
-            focusOnOpen
+            focusOnOpen={!readOnly}
           />
         </div>
       )}

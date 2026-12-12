@@ -146,8 +146,11 @@ same `feature`:
 - `needsYourEyes[]`, three at most, ranked, each with file and lines in `why`;
 - `decisionsMade[]`, each with `what`, `why` and the `alternative` you passed over;
 - a `Not sure about` section — what you doubt, or "none";
-- a `Proof` section — the commands you ran and what came back. `not-run` is a
-  valid outcome, with a reason;
+- a `Proof` section — per requirement: the behavior delivered, the check and
+  its result, the build it ran on, and its source, labelled agent report,
+  independent evidence (CI or a reviewer, with a run id) or did not run, with
+  the remaining risk. `not-run` is a valid outcome, with a reason. "Tests
+  passed" never stands in for the requested behavior or a newer build;
 - `deferred[]`;
 - with a brief: `briefRef: {artifactId}` set to the approved brief's exact id,
   and `requirementClaims[]`, one per requirement id — `claim` is `met`,

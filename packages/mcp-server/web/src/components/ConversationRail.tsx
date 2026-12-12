@@ -6,6 +6,7 @@ import type { Comment, Artifact } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
 import { useModal } from "../hooks/useModal";
 import { commentAnchorKey } from "../lib/comment-anchor";
+import { focusSourcePlanStep, planStepIndex } from "../lib/plan-step-comments";
 import { openQuestionsInThread, threadHasOpenQuestion } from "../lib/unanswered";
 import { suggestionPill } from "../lib/suggestionPill";
 import { ReplyModeToggle, type ReplyMode } from "./ReplyModeToggle";
@@ -216,7 +217,13 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
   // so App.tsx can scroll the artifact to the exact line/step/finding
   // after it mounts. Falls back to a plain artifact-focus when the
   // comment doesn't anchor to anything specific.
-  const focusComment = (artifactId: string, target: any) => {
+  const focusComment = (artifactId: string, target: Comment["target"], artifact: Artifact | undefined) => {
+    const stepIndex = planStepIndex(target);
+    if (artifact?.type === "plan" && artifact.status === "superseded" &&
+        target.artifactId === artifactId && stepIndex != null) {
+      focusSourcePlanStep(artifactId, stepIndex);
+      return;
+    }
     const anchorKey = commentAnchorKey(target);
     window.dispatchEvent(
       new CustomEvent("dp:focus-artifact", {
@@ -350,7 +357,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
                         key={t.comment.id}
                         thread={t}
                         artifact={g.artifact}
-                        onFocus={() => focusComment(g.artifactId, t.comment.target)}
+                        onFocus={() => focusComment(g.artifactId, t.comment.target, g.artifact)}
                         isUnread={isUnread}
                       />
                     ))}

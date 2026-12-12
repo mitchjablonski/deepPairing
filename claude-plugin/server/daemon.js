@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes7, createHash: createHash9 } = __require("crypto");
+    var { randomBytes: randomBytes8, createHash: createHash9 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2826,7 +2826,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key2 = randomBytes7(16).toString("base64");
+      const key2 = randomBytes8(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -4362,11 +4362,11 @@ var serve = (options, listeningListener) => {
 
 // src/daemon/index.ts
 import crypto10 from "node:crypto";
-import fs34 from "node:fs";
-import path40 from "node:path";
+import fs35 from "node:fs";
+import path42 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.";
 var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
@@ -4382,10 +4382,12 @@ function askJson(reason) {
 }
 var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
 var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
+var REMOTE_INVITE_AND_STANCE_ASK_REASON = "The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.";
+var BOTH_ASK_JSON = askJson(REMOTE_INVITE_AND_STANCE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
+# If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
@@ -4432,8 +4434,11 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    inv = (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
+    st = (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    if (inv && st) { print ${JSON.stringify(BOTH_ASK_JSON)}; exit 0 }
+    if (inv) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
+    if (st) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
@@ -5295,10 +5300,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path41) {
-  if (!path41)
+function getElementAtPath(obj2, path43) {
+  if (!path43)
     return obj2;
-  return path41.reduce((acc, key2) => acc?.[key2], obj2);
+  return path43.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -5707,11 +5712,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path41, issues) {
+function prefixIssues(path43, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path41);
+    iss.path.unshift(path43);
     return iss;
   });
 }
@@ -5858,16 +5863,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path41 = []) => {
+  const processError = (error52, path43 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path41, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path43, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else {
-        const fullpath = [...path41, ...issue2.path];
+        const fullpath = [...path43, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -5894,17 +5899,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result2 = { errors: [] };
-  const processError = (error52, path41 = []) => {
+  const processError = (error52, path43 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path41, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path43, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else {
-        const fullpath = [...path41, ...issue2.path];
+        const fullpath = [...path43, ...issue2.path];
         if (fullpath.length === 0) {
           result2.errors.push(mapper(issue2));
           continue;
@@ -5936,8 +5941,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path41 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path41) {
+  const path43 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path43) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18629,13 +18634,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path41 = ref.slice(1).split("/").filter(Boolean);
-  if (path41.length === 0) {
+  const path43 = ref.slice(1).split("/").filter(Boolean);
+  if (path43.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path41[0] === defsKey) {
-    const key2 = path41[1];
+  if (path43[0] === defsKey) {
+    const key2 = path43[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -22072,7 +22077,13 @@ var PreflightNearMissSchema = external_exports.object({
    * replacing context ("remove X", "don't switch to X"). The proposal was
    * admitted for review instead of refused; `why` names the cue.
    */
-  negated: external_exports.boolean().optional()
+  negated: external_exports.boolean().optional(),
+  /**
+   * #866 slice 2 — set when a session stance matched only through this
+   * human-confirmed alias. Admitted for review instead of refused, like
+   * `negated`.
+   */
+  alias: external_exports.string().optional()
 });
 var PreflightBlockSummarySchema = external_exports.object({
   source: external_exports.enum(["session", "team"]),
@@ -24744,26 +24755,26 @@ var handleParsingNestedValues = (form, key2, value) => {
 };
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/url.js
-var splitPath = (path41) => {
-  const paths = path41.split("/");
+var splitPath = (path43) => {
+  const paths = path43.split("/");
   if (paths[0] === "") {
     paths.shift();
   }
   return paths;
 };
 var splitRoutingPath = (routePath) => {
-  const { groups, path: path41 } = extractGroupsFromPath(routePath);
-  const paths = splitPath(path41);
+  const { groups, path: path43 } = extractGroupsFromPath(routePath);
+  const paths = splitPath(path43);
   return replaceGroupMarks(paths, groups);
 };
-var extractGroupsFromPath = (path41) => {
+var extractGroupsFromPath = (path43) => {
   const groups = [];
-  path41 = path41.replace(/\{[^}]+\}/g, (match2, index) => {
+  path43 = path43.replace(/\{[^}]+\}/g, (match2, index) => {
     const mark = `@${index}`;
     groups.push([mark, match2]);
     return mark;
   });
-  return { groups, path: path41 };
+  return { groups, path: path43 };
 };
 var replaceGroupMarks = (paths, groups) => {
   for (let i = groups.length - 1; i >= 0; i--) {
@@ -24820,8 +24831,8 @@ var getPath = (request) => {
       const queryIndex = url2.indexOf("?", i);
       const hashIndex = url2.indexOf("#", i);
       const end = queryIndex === -1 ? hashIndex === -1 ? void 0 : hashIndex : hashIndex === -1 ? queryIndex : Math.min(queryIndex, hashIndex);
-      const path41 = url2.slice(start, end);
-      return tryDecodeURI(path41.includes("%25") ? path41.replace(/%25/g, "%2525") : path41);
+      const path43 = url2.slice(start, end);
+      return tryDecodeURI(path43.includes("%25") ? path43.replace(/%25/g, "%2525") : path43);
     } else if (charCode === 63 || charCode === 35) {
       break;
     }
@@ -24838,11 +24849,11 @@ var mergePath = (base, sub, ...rest) => {
   }
   return `${base?.[0] === "/" ? "" : "/"}${base}${sub === "/" ? "" : `${base?.at(-1) === "/" ? "" : "/"}${sub?.[0] === "/" ? sub.slice(1) : sub}`}`;
 };
-var checkOptionalParameter = (path41) => {
-  if (path41.charCodeAt(path41.length - 1) !== 63 || !path41.includes(":")) {
+var checkOptionalParameter = (path43) => {
+  if (path43.charCodeAt(path43.length - 1) !== 63 || !path43.includes(":")) {
     return null;
   }
-  const segments = path41.split("/");
+  const segments = path43.split("/");
   const results = [];
   let basePath = "";
   segments.forEach((segment) => {
@@ -24983,9 +24994,9 @@ var HonoRequest = class {
    */
   path;
   bodyCache = {};
-  constructor(request, path41 = "/", matchResult = [[]]) {
+  constructor(request, path43 = "/", matchResult = [[]]) {
     this.raw = request;
-    this.path = path41;
+    this.path = path43;
     this.#matchResult = matchResult;
     this.#validatedData = {};
   }
@@ -25737,8 +25748,8 @@ var Hono = class _Hono {
         return this;
       };
     });
-    this.on = (method, path41, ...handlers) => {
-      for (const p of [path41].flat()) {
+    this.on = (method, path43, ...handlers) => {
+      for (const p of [path43].flat()) {
         this.#path = p;
         for (const m of [method].flat()) {
           handlers.map((handler) => {
@@ -25795,8 +25806,8 @@ var Hono = class _Hono {
    * app.route("/api", app2) // GET /api/user
    * ```
    */
-  route(path41, app) {
-    const subApp = this.basePath(path41);
+  route(path43, app) {
+    const subApp = this.basePath(path43);
     app.routes.map((r) => {
       let handler;
       if (app.errorHandler === errorHandler) {
@@ -25822,9 +25833,9 @@ var Hono = class _Hono {
    * const api = new Hono().basePath('/api')
    * ```
    */
-  basePath(path41) {
+  basePath(path43) {
     const subApp = this.#clone();
-    subApp._basePath = mergePath(this._basePath, path41);
+    subApp._basePath = mergePath(this._basePath, path43);
     return subApp;
   }
   /**
@@ -25898,7 +25909,7 @@ var Hono = class _Hono {
    * })
    * ```
    */
-  mount(path41, applicationHandler, options) {
+  mount(path43, applicationHandler, options) {
     let replaceRequest;
     let optionHandler;
     if (options) {
@@ -25925,7 +25936,7 @@ var Hono = class _Hono {
       return [c.env, executionContext];
     };
     replaceRequest ||= (() => {
-      const mergedPath = mergePath(this._basePath, path41);
+      const mergedPath = mergePath(this._basePath, path43);
       const pathPrefixLength = mergedPath === "/" ? 0 : mergedPath.length;
       return (request) => {
         const url2 = new URL(request.url);
@@ -25940,19 +25951,19 @@ var Hono = class _Hono {
       }
       await next();
     };
-    this.#addRoute(METHOD_NAME_ALL, mergePath(path41, "*"), handler);
+    this.#addRoute(METHOD_NAME_ALL, mergePath(path43, "*"), handler);
     return this;
   }
-  #addRoute(method, path41, handler, baseRoutePath) {
+  #addRoute(method, path43, handler, baseRoutePath) {
     method = method.toUpperCase();
-    path41 = mergePath(this._basePath, path41);
+    path43 = mergePath(this._basePath, path43);
     const r = {
       basePath: baseRoutePath !== void 0 ? mergePath(this._basePath, baseRoutePath) : this._basePath,
-      path: path41,
+      path: path43,
       method,
       handler
     };
-    this.router.add(method, path41, [handler, r]);
+    this.router.add(method, path43, [handler, r]);
     this.routes.push(r);
   }
   #handleError(err, c) {
@@ -25965,10 +25976,10 @@ var Hono = class _Hono {
     if (method === "HEAD") {
       return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
     }
-    const path41 = this.getPath(request, { env });
-    const matchResult = this.router.match(method, path41);
+    const path43 = this.getPath(request, { env });
+    const matchResult = this.router.match(method, path43);
     const c = new Context(request, {
-      path: path41,
+      path: path43,
       matchResult,
       env,
       executionCtx,
@@ -26068,7 +26079,7 @@ var Hono = class _Hono {
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/matcher.js
 var emptyParam = [];
-function match(method, path41) {
+function match(method, path43) {
   const matchers = this.buildAllMatchers();
   const match2 = ((method2, path210) => {
     const matcher = matchers[method2] || matchers[METHOD_NAME_ALL];
@@ -26084,7 +26095,7 @@ function match(method, path41) {
     return [matcher[1][index], match3];
   });
   this.match = match2;
-  return match2(method, path41);
+  return match2(method, path43);
 }
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/node.js
@@ -26199,12 +26210,12 @@ var Node = class _Node {
 var Trie = class {
   #context = { varIndex: 0 };
   #root = new Node();
-  insert(path41, index, pathErrorCheckOnly) {
+  insert(path43, index, pathErrorCheckOnly) {
     const paramAssoc = [];
     const groups = [];
     for (let i = 0; ; ) {
       let replaced = false;
-      path41 = path41.replace(/\{[^}]+\}/g, (m) => {
+      path43 = path43.replace(/\{[^}]+\}/g, (m) => {
         const mark = `@\\${i}`;
         groups[i] = [mark, m];
         i++;
@@ -26215,7 +26226,7 @@ var Trie = class {
         break;
       }
     }
-    const tokens = path41.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
+    const tokens = path43.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
     for (let i = groups.length - 1; i >= 0; i--) {
       const [mark] = groups[i];
       for (let j = tokens.length - 1; j >= 0; j--) {
@@ -26254,9 +26265,9 @@ var Trie = class {
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/router.js
 var nullMatcher = [/^$/, [], /* @__PURE__ */ Object.create(null)];
 var wildcardRegExpCache = /* @__PURE__ */ Object.create(null);
-function buildWildcardRegExp(path41) {
-  return wildcardRegExpCache[path41] ??= new RegExp(
-    path41 === "*" ? "" : `^${path41.replace(
+function buildWildcardRegExp(path43) {
+  return wildcardRegExpCache[path43] ??= new RegExp(
+    path43 === "*" ? "" : `^${path43.replace(
       /\/\*$|([.\\+*[^\]$()])/g,
       (_, metaChar) => metaChar ? `\\${metaChar}` : "(?:|/.*)"
     )}$`
@@ -26278,17 +26289,17 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   );
   const staticMap = /* @__PURE__ */ Object.create(null);
   for (let i = 0, j = -1, len = routesWithStaticPathFlag.length; i < len; i++) {
-    const [pathErrorCheckOnly, path41, handlers] = routesWithStaticPathFlag[i];
+    const [pathErrorCheckOnly, path43, handlers] = routesWithStaticPathFlag[i];
     if (pathErrorCheckOnly) {
-      staticMap[path41] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
+      staticMap[path43] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
     } else {
       j++;
     }
     let paramAssoc;
     try {
-      paramAssoc = trie.insert(path41, j, pathErrorCheckOnly);
+      paramAssoc = trie.insert(path43, j, pathErrorCheckOnly);
     } catch (e) {
-      throw e === PATH_ERROR ? new UnsupportedPathError(path41) : e;
+      throw e === PATH_ERROR ? new UnsupportedPathError(path43) : e;
     }
     if (pathErrorCheckOnly) {
       continue;
@@ -26322,12 +26333,12 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   }
   return [regexp, handlerMap, staticMap];
 }
-function findMiddleware(middleware, path41) {
+function findMiddleware(middleware, path43) {
   if (!middleware) {
     return void 0;
   }
   for (const k of Object.keys(middleware).sort((a, b) => b.length - a.length)) {
-    if (buildWildcardRegExp(k).test(path41)) {
+    if (buildWildcardRegExp(k).test(path43)) {
       return [...middleware[k]];
     }
   }
@@ -26341,7 +26352,7 @@ var RegExpRouter = class {
     this.#middleware = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
     this.#routes = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
   }
-  add(method, path41, handler) {
+  add(method, path43, handler) {
     const middleware = this.#middleware;
     const routes = this.#routes;
     if (!middleware || !routes) {
@@ -26356,18 +26367,18 @@ var RegExpRouter = class {
         });
       });
     }
-    if (path41 === "/*") {
-      path41 = "*";
+    if (path43 === "/*") {
+      path43 = "*";
     }
-    const paramCount = (path41.match(/\/:/g) || []).length;
-    if (/\*$/.test(path41)) {
-      const re = buildWildcardRegExp(path41);
+    const paramCount = (path43.match(/\/:/g) || []).length;
+    if (/\*$/.test(path43)) {
+      const re = buildWildcardRegExp(path43);
       if (method === METHOD_NAME_ALL) {
         Object.keys(middleware).forEach((m) => {
-          middleware[m][path41] ||= findMiddleware(middleware[m], path41) || findMiddleware(middleware[METHOD_NAME_ALL], path41) || [];
+          middleware[m][path43] ||= findMiddleware(middleware[m], path43) || findMiddleware(middleware[METHOD_NAME_ALL], path43) || [];
         });
       } else {
-        middleware[method][path41] ||= findMiddleware(middleware[method], path41) || findMiddleware(middleware[METHOD_NAME_ALL], path41) || [];
+        middleware[method][path43] ||= findMiddleware(middleware[method], path43) || findMiddleware(middleware[METHOD_NAME_ALL], path43) || [];
       }
       Object.keys(middleware).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
@@ -26385,7 +26396,7 @@ var RegExpRouter = class {
       });
       return;
     }
-    const paths = checkOptionalParameter(path41) || [path41];
+    const paths = checkOptionalParameter(path43) || [path43];
     for (let i = 0, len = paths.length; i < len; i++) {
       const path210 = paths[i];
       Object.keys(routes).forEach((m) => {
@@ -26412,13 +26423,13 @@ var RegExpRouter = class {
     const routes = [];
     let hasOwnRoute = method === METHOD_NAME_ALL;
     [this.#middleware, this.#routes].forEach((r) => {
-      const ownRoute = r[method] ? Object.keys(r[method]).map((path41) => [path41, r[method][path41]]) : [];
+      const ownRoute = r[method] ? Object.keys(r[method]).map((path43) => [path43, r[method][path43]]) : [];
       if (ownRoute.length !== 0) {
         hasOwnRoute ||= true;
         routes.push(...ownRoute);
       } else if (method !== METHOD_NAME_ALL) {
         routes.push(
-          ...Object.keys(r[METHOD_NAME_ALL]).map((path41) => [path41, r[METHOD_NAME_ALL][path41]])
+          ...Object.keys(r[METHOD_NAME_ALL]).map((path43) => [path43, r[METHOD_NAME_ALL][path43]])
         );
       }
     });
@@ -26438,13 +26449,13 @@ var SmartRouter = class {
   constructor(init) {
     this.#routers = init.routers;
   }
-  add(method, path41, handler) {
+  add(method, path43, handler) {
     if (!this.#routes) {
       throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
     }
-    this.#routes.push([method, path41, handler]);
+    this.#routes.push([method, path43, handler]);
   }
-  match(method, path41) {
+  match(method, path43) {
     if (!this.#routes) {
       throw new Error("Fatal error");
     }
@@ -26459,7 +26470,7 @@ var SmartRouter = class {
         for (let i2 = 0, len2 = routes.length; i2 < len2; i2++) {
           router.add(...routes[i2]);
         }
-        res = router.match(method, path41);
+        res = router.match(method, path43);
       } catch (e) {
         if (e instanceof UnsupportedPathError) {
           continue;
@@ -26509,10 +26520,10 @@ var Node2 = class _Node2 {
     }
     this.#patterns = [];
   }
-  insert(method, path41, handler) {
+  insert(method, path43, handler) {
     this.#order = ++this.#order;
     let curNode = this;
-    const parts = splitRoutingPath(path41);
+    const parts = splitRoutingPath(path43);
     const possibleKeys = [];
     for (let i = 0, len = parts.length; i < len; i++) {
       const p = parts[i];
@@ -26561,12 +26572,12 @@ var Node2 = class _Node2 {
       }
     }
   }
-  search(method, path41) {
+  search(method, path43) {
     const handlerSets = [];
     this.#params = emptyParams;
     const curNode = this;
     let curNodes = [curNode];
-    const parts = splitPath(path41);
+    const parts = splitPath(path43);
     const curNodesQueue = [];
     const len = parts.length;
     let partOffsets = null;
@@ -26608,13 +26619,13 @@ var Node2 = class _Node2 {
           if (matcher instanceof RegExp) {
             if (partOffsets === null) {
               partOffsets = new Array(len);
-              let offset = path41[0] === "/" ? 1 : 0;
+              let offset = path43[0] === "/" ? 1 : 0;
               for (let p = 0; p < len; p++) {
                 partOffsets[p] = offset;
                 offset += parts[p].length + 1;
               }
             }
-            const restPathString = path41.substring(partOffsets[i]);
+            const restPathString = path43.substring(partOffsets[i]);
             const m = matcher.exec(restPathString);
             if (m) {
               params[name] = m[0];
@@ -26667,18 +26678,18 @@ var TrieRouter = class {
   constructor() {
     this.#node = new Node2();
   }
-  add(method, path41, handler) {
-    const results = checkOptionalParameter(path41);
+  add(method, path43, handler) {
+    const results = checkOptionalParameter(path43);
     if (results) {
       for (let i = 0, len = results.length; i < len; i++) {
         this.#node.insert(method, results[i], handler);
       }
       return;
     }
-    this.#node.insert(method, path41, handler);
+    this.#node.insert(method, path43, handler);
   }
-  match(method, path41) {
-    return this.#node.search(method, path41);
+  match(method, path43) {
+    return this.#node.search(method, path43);
   }
 };
 
@@ -26791,10 +26802,9 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/daemon/create-daemon.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
-import fs33 from "node:fs";
-import path39 from "node:path";
-import { spawn } from "node:child_process";
-import { randomBytes as randomBytes6 } from "node:crypto";
+import fs34 from "node:fs";
+import path41 from "node:path";
+import { randomBytes as randomBytes7, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -29582,6 +29592,67 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   }
   return firstNegated;
 }
+var MAX_STANCE_ALIASES = 12;
+var STANCE_ALIAS_MIN = 3;
+var STANCE_ALIAS_MAX = 60;
+function tidyAlias(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function cleanStanceAliases(raw2, cap = MAX_STANCE_ALIASES) {
+  if (!Array.isArray(raw2)) return [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const v2 of raw2) {
+    if (typeof v2 !== "string") continue;
+    const a = tidyAlias(v2);
+    if (a.length < STANCE_ALIAS_MIN || a.length > STANCE_ALIAS_MAX) continue;
+    const key2 = a.toLowerCase();
+    if (seen.has(key2)) continue;
+    seen.add(key2);
+    out.push(a);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache2 = new TokenCache();
+  let firstNegated = null;
+  for (const rej of rejected) {
+    if (rej.origin === "page_rule_out") continue;
+    const aliases = cleanStanceAliases(rej.aliases);
+    if (aliases.length === 0) continue;
+    for (const alias of aliases) {
+      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
+      const take = (m, contexts) => {
+        if (!opts.negationGuard) return m;
+        const cue = negatedContextCue(contexts, stanceText);
+        if (!cue) return m;
+        firstNegated ??= { ...m, negated: { cue } };
+        return null;
+      };
+      const lower = alias.toLowerCase();
+      const tokens = cache2.distinct(alias);
+      for (const pp of prepared) {
+        if (!pp.lower) continue;
+        if (containsAsPhrase(pp.lower, lower)) {
+          const m = take({ proposal: pp.raw, rejected: rej, via: "surface", alias }, opts.negationGuard ? phraseContexts(pp, lower) : []);
+          if (m) return m;
+        }
+        if (tokens.length >= 2) {
+          const seg = conceptSegmentMatch(tokens, pp);
+          if (seg) {
+            const located = opts.negationGuard ? pp.segments.filter((g) => tokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, tokens)) : [];
+            const contexts = located.every((c) => c !== null) ? located : [];
+            const m = take({ proposal: pp.raw, rejected: rej, via: "concept", segment: seg.text, alias }, contexts);
+            if (m) return m;
+          }
+        }
+      }
+    }
+  }
+  return firstNegated;
+}
 var NEGATION_CUE = /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
 function cueText(text) {
   return text.toLowerCase().replace(/’/g, "'");
@@ -29732,6 +29803,26 @@ function runPreflight(input) {
         }
       }
     }
+    if (!match2 || match2.negated) {
+      const aliasMatch = match2 ? null : findStanceAliasMatch(proposalStrings, rejectedApproaches, { negationGuard: true });
+      if (aliasMatch && !aliasMatch.negated) {
+        caution = buildAliasCaution(aliasMatch);
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          alias: aliasMatch.alias,
+          why: `Matched "${aliasMatch.alias}", a name you confirmed for this stance, so it was admitted with this note instead of refused.`
+        });
+      } else if (aliasMatch?.negated) {
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          why: `Mentions "${aliasMatch.alias}", a name you confirmed for this stance, but in a removing or replacing context ("${aliasMatch.negated.cue}"), so it was not asked about.`
+        });
+      }
+    }
     if (match2?.negated) {
       caution = buildCaution(match2, match2.negated.cue);
       nearMisses.push({
@@ -29861,6 +29952,29 @@ Team rationale: "${pref.rationale}"${attribution}.${scope}
       nearMisses
     },
     ...caution ? { caution } : {}
+  };
+}
+function buildAliasCaution(match2) {
+  const rej = match2.rejected;
+  const reasonLine = rej.reason ? `
+Prior rejection reason: "${rej.reason}"` : "";
+  const where = match2.segment ? ` (in "${match2.segment.trim().slice(0, 160)}")` : "";
+  const message = `REJECTED_APPROACH_ASK: this change matches "${match2.alias}"${where}, which you confirmed as another name for your stance "${rej.description}". An alias asks rather than refuses, so it is paused for your review.${reasonLine}
+
+Allow it if it isn't that approach; deny it if it brings that approach back.`;
+  const note = `Also, this change matches "${match2.alias}", which you confirmed as another name for your stance "${rej.description}"; on its own that would have been a question for you, not a refusal.${reasonLine}`;
+  return {
+    source: "session",
+    message,
+    note,
+    match: {
+      proposal: match2.proposal,
+      description: rej.description,
+      ...rej.reason ? { reason: rej.reason } : {},
+      ...rej.concept ? { concept: rej.concept } : {},
+      via: match2.via,
+      alias: match2.alias
+    }
   };
 }
 function buildCaution(match2, cue) {
@@ -30618,9 +30732,122 @@ import crypto5 from "node:crypto";
 function isPublishableStance(addedVia, requestedBy) {
   return addedVia !== "mcp" && requestedBy !== "unknown";
 }
+var RECOVERY_PROBES = [
+  "deeppairing doctor --fix",
+  "/deeppairing:doctor",
+  "/deeppairing:stance",
+  "/deeppairing:reject",
+  "deeppairing stance allow",
+  "deeppairing stance exceptions revoke",
+  "deeppairing stance add",
+  "deeppairing stance list",
+  "deeppairing stance retire",
+  "deeppairing philosophy remove",
+  "deeppairing philosophy publish off",
+  "Allow this proposal once",
+  "Retire this stance",
+  "check_feedback",
+  "record_stance",
+  ".deeppairing/preferences.json",
+  ".deeppairing/team.json"
+];
+var HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u;
+function tidy(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function validateStanceAlias(raw2) {
+  if (typeof raw2 !== "string") return { ok: false, error: "An alias must be text." };
+  if (HIDDEN_CHARS.test(raw2.replace(/[\t\n\r]/g, " "))) {
+    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
+  }
+  const alias = tidy(raw2);
+  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
+    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
+  }
+  if (alias.length > STANCE_ALIAS_MAX) {
+    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
+  }
+  if (scanForSecrets(alias).length > 0) {
+    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
+  if (recovery) {
+    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
+  }
+  return { ok: true, alias };
+}
+function validateStanceAliasEdit(current, add, remove = []) {
+  const added = [];
+  for (const raw2 of add) {
+    const v2 = validateStanceAlias(raw2);
+    if (!v2.ok) return v2;
+    added.push(v2.alias);
+  }
+  const removed = remove.filter((r) => typeof r === "string").map(tidy).filter(Boolean);
+  const gone = new Set(removed.map((r) => r.toLowerCase()));
+  const total = new Set([...current.filter((a) => !gone.has(a.toLowerCase())), ...added].map((a) => a.toLowerCase()));
+  if (total.size > MAX_STANCE_ALIASES) {
+    return { ok: false, error: `A stance can have at most ${MAX_STANCE_ALIASES} aliases (this would make ${total.size}). Remove one first.` };
+  }
+  return { ok: true, add: added, remove: removed };
+}
+function validateStanceAliasOps(current, ops) {
+  const names = (raw2) => (raw2 ?? []).filter((r) => typeof r === "string").map(tidy).filter(Boolean);
+  const confirm = [];
+  for (const raw2 of ops.confirm ?? []) {
+    const v2 = validateStanceAlias(raw2);
+    if (!v2.ok) return v2;
+    confirm.push(v2.alias);
+  }
+  const base = validateStanceAliasEdit(current, [...ops.add ?? [], ...confirm], ops.remove ?? []);
+  if (!base.ok) return base;
+  return { ok: true, edit: { add: base.add.slice(0, base.add.length - confirm.length), confirm, remove: base.remove, dismiss: names(ops.dismiss) } };
+}
+function ambiguousStanceIdMessage(id, count2) {
+  return `No change was made: ${count2} stances share id "${id}", so which one you reviewed can't be told. Retiring this id (\`deeppairing stance retire ${id}\`, or Retire in the companion) removes all ${count2} of them.`;
+}
 function stanceIdOf(row) {
   const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
   return `st_${crypto5.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+}
+function stanceRevisionOf(row) {
+  const payload = JSON.stringify([
+    row.description,
+    row.concept ?? null,
+    row.origin ?? null,
+    row.reason ?? null,
+    row.rejectedAt ?? null,
+    row.instanceId ?? null,
+    row.addedVia ?? null,
+    row.requestedBy ?? null,
+    row.sourceArtifactId ?? null
+  ]);
+  return `rv_${crypto5.createHash("sha256").update(payload).digest("hex").slice(0, 16)}`;
+}
+async function listProjectStances(store) {
+  const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+  return rejectedApproaches.map((r) => ({
+    id: stanceIdOf(r),
+    revision: stanceRevisionOf(r),
+    concept: r.concept ?? r.description,
+    description: r.description,
+    reason: r.reason ?? null,
+    rejectedAt: r.rejectedAt ?? null,
+    scope: r.origin === "page_rule_out" ? "page_rule_out" : "project",
+    provenance: stanceProvenance(r),
+    ...r.addedVia ? { addedVia: r.addedVia } : {},
+    ...r.requestedBy ? { requestedBy: r.requestedBy } : {},
+    ...r.sourceArtifactId ? { sourceArtifactId: r.sourceArtifactId } : {},
+    ...r.aliases?.length ? { aliases: [...r.aliases] } : {},
+    ...r.suggestedAliases?.length ? { suggestedAliases: [...r.suggestedAliases] } : {}
+  }));
+}
+function stanceProvenance(r) {
+  const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
+  if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
+  if (r.addedVia === "mcp") return `added with /deeppairing:reject (record_stance), requested by: ${who}`;
+  if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
+  return "rejected in the companion";
 }
 
 // src/store/decision-approval.ts
@@ -30802,6 +31029,19 @@ var ParentSupersededError = class extends Error {
   successorFromFile;
   code = "parent_superseded";
 };
+function withAliasList(key2, raw2) {
+  const list2 = cleanStanceAliases(raw2);
+  return list2.length ? { [key2]: list2 } : {};
+}
+function mergeSuggestedAliases(row, suggested) {
+  if (suggested.length === 0) return false;
+  const confirmed = new Set((row.aliases ?? []).map((a) => a.toLowerCase()));
+  const before = row.suggestedAliases ?? [];
+  const next = cleanStanceAliases([...before, ...suggested.filter((a) => !confirmed.has(a.toLowerCase()))]);
+  if (isDeepStrictEqual(before, next)) return false;
+  row.suggestedAliases = next;
+  return true;
+}
 var FileStore = class _FileStore {
   static sessionSnapshot = /* @__PURE__ */ Symbol("sessionSnapshot");
   static preferencesOnly = /* @__PURE__ */ Symbol("preferencesOnly");
@@ -33022,6 +33262,7 @@ var FileStore = class _FileStore {
    */
   addStance(params) {
     const { concept, reason, addedVia, requestedBy, maxRows } = params;
+    const suggested = cleanStanceAliases(params.suggestedAliases);
     const key2 = normalizeConceptKey2(concept);
     let result2 = null;
     this.mutatePreferences((prefs) => {
@@ -33032,6 +33273,7 @@ var FileStore = class _FileStore {
       if (existing) {
         if (existing.origin === "page_rule_out") {
           delete existing.origin;
+          mergeSuggestedAliases(existing, suggested);
           existing.concept = concept;
           existing.addedVia = addedVia;
           existing.requestedBy = requestedBy;
@@ -33043,9 +33285,11 @@ var FileStore = class _FileStore {
           return true;
         }
         if (existing.reason) {
+          const changed = mergeSuggestedAliases(existing, suggested) && this.writeSuggestedAliasesRaw(prefs, existing, key2);
           result2 = { status: "exists", row: { ...existing } };
-          return false;
+          return changed;
         }
+        mergeSuggestedAliases(existing, suggested);
         existing.reason = reason;
         existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
         existing.instanceId = existing.instanceId ?? nanoid3(10);
@@ -33057,7 +33301,7 @@ var FileStore = class _FileStore {
         result2 = { status: "cap_reached", count: rejected.length };
         return false;
       }
-      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy };
+      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy, ...suggested.length ? { suggestedAliases: suggested } : {} };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result2 = { status: "recorded", row: { ...row } };
@@ -33185,7 +33429,10 @@ var FileStore = class _FileStore {
         ...typeof entry?.instanceId === "string" && entry.instanceId ? { instanceId: entry.instanceId } : {},
         // #680 slice 4 — same: a later write must not strip a page stance's anchor.
         ...withSourceAnchor(entry?.sourceAnchor),
-        ...isRejectedApproachOrigin(entry?.origin) ? { origin: "page_rule_out" } : {}
+        ...isRejectedApproachOrigin(entry?.origin) ? { origin: "page_rule_out" } : {},
+        // #866 slice 2 — kept so a later write doesn't strip them.
+        ...withAliasList("aliases", entry?.aliases),
+        ...withAliasList("suggestedAliases", entry?.suggestedAliases)
       }
     ).filter((r) => r.description);
   }
@@ -33333,6 +33580,96 @@ var FileStore = class _FileStore {
       matched[idx] = true;
     }
     return true;
+  }
+  /**
+   * #866 slice 2 — add or remove HUMAN-confirmed aliases on THE row with
+   * this stanceIdOf, in one preferences transaction. Called only from the
+   * human doors (the companion's bearer-gated route and the interactive
+   * `deeppairing stance alias`); no MCP tool reaches it. Inputs are validated
+   * by the caller (validateStanceAliasEdit). Bound to the reviewed row like
+   * retire: refused (nothing written) when the row is gone, duplicated, or no
+   * longer at `options.expectedRevision`, and when the edit would pass
+   * MAX_STANCE_ALIASES, all checked under the preferences lock. Lossless:
+   * only the matching raw entry changes (a legacy string row becomes an object), and
+   * every other entry is written back as read. Add/confirm/remove/dismiss are
+   * distinct (see StanceAliasEdit): remove never touches suggestions, dismiss
+   * never touches aliases, and a name no longer where the human saw it is a
+   * stale "changed".
+   */
+  updateStanceAliases(id, edit, options) {
+    const targetId = id.trim().toLowerCase();
+    const list2 = (v2) => cleanStanceAliases(v2 ?? [], Number.MAX_SAFE_INTEGER);
+    const lower = (v2) => new Set(v2.map((a) => a.toLowerCase()));
+    const add = list2(edit.add);
+    const confirm = list2(edit.confirm);
+    const remove = lower(list2(edit.remove));
+    const dismiss = lower(list2(edit.dismiss));
+    let result2 = { status: "not_found", id: targetId };
+    this.mutatePreferences((prefs) => {
+      const rawList = prefs.rejectedApproaches;
+      if (!Array.isArray(rawList)) return false;
+      const matches = [];
+      for (let i = 0; i < rawList.length; i++) {
+        const view2 = this.normalizeRejectedApproaches([rawList[i]])[0];
+        if (view2 && stanceIdOf(view2) === targetId) matches.push({ index: i, view: view2 });
+      }
+      if (matches.length === 0) return false;
+      if (matches.length > 1) {
+        result2 = { status: "ambiguous", id: targetId, count: matches.length };
+        return false;
+      }
+      const { index, view } = matches[0];
+      if (options?.expectedRevision !== void 0 && stanceRevisionOf(view) !== options.expectedRevision) {
+        result2 = { status: "changed", id: targetId, reason: "revision" };
+        return false;
+      }
+      const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
+      const active = lower(before.aliases);
+      const suggested = lower(before.suggestedAliases);
+      const stale = [
+        ...[...dismiss].filter((a) => active.has(a)),
+        ...confirm.filter((a) => !suggested.has(a.toLowerCase()) && !active.has(a.toLowerCase()))
+      ];
+      if (stale.length) {
+        result2 = { status: "changed", id: targetId, reason: "membership", names: stale };
+        return false;
+      }
+      const aliases = cleanStanceAliases([...before.aliases.filter((a) => !remove.has(a.toLowerCase())), ...add, ...confirm], Number.MAX_SAFE_INTEGER);
+      if (aliases.length > MAX_STANCE_ALIASES && aliases.length > before.aliases.length) {
+        result2 = { status: "too_many", id: targetId, count: aliases.length, max: MAX_STANCE_ALIASES };
+        return false;
+      }
+      const confirmed = lower(aliases);
+      const suggestions = before.suggestedAliases.filter((a) => !dismiss.has(a.toLowerCase()) && !confirmed.has(a.toLowerCase()));
+      const unchanged = isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions);
+      result2 = { status: unchanged ? "unchanged" : "updated", id: targetId, aliases, suggestedAliases: suggestions };
+      if (unchanged) return false;
+      const entry = typeof rawList[index] === "string" ? { description: rawList[index] } : { ...rawList[index] };
+      if (aliases.length) entry.aliases = aliases;
+      else delete entry.aliases;
+      if (suggestions.length) entry.suggestedAliases = suggestions;
+      else delete entry.suggestedAliases;
+      rawList[index] = entry;
+      return true;
+    });
+    return result2;
+  }
+  /** #866 slice 2 — put `row.suggestedAliases` onto the FIRST raw entry with
+   *  this concept key (the one addStance's `find` picked), leaving every other
+   *  raw entry as read. */
+  writeSuggestedAliasesRaw(prefs, row, key2) {
+    const rawList = prefs.rejectedApproaches;
+    if (!Array.isArray(rawList)) return false;
+    for (let i = 0; i < rawList.length; i++) {
+      const view = this.normalizeRejectedApproaches([rawList[i]])[0];
+      if (!view) continue;
+      if (normalizeConceptKey2(view.description) !== key2 && !(typeof view.concept === "string" && normalizeConceptKey2(view.concept) === key2)) continue;
+      const entry = typeof rawList[i] === "string" ? { description: rawList[i] } : { ...rawList[i] };
+      entry.suggestedAliases = row.suggestedAliases ?? [];
+      rawList[i] = entry;
+      return true;
+    }
+    return false;
   }
   previewStanceRetire(id) {
     const targetId = id.trim().toLowerCase();
@@ -34118,6 +34455,7 @@ var FileStore = class _FileStore {
       getSessionMemory: (options) => store.getSessionMemory(options),
       previewStanceRetire: (id) => store.previewStanceRetire(id),
       retireStance: (id, options) => store.retireStance(id, options),
+      updateStanceAliases: (id, edit, options) => store.updateStanceAliases(id, edit, options),
       dispose: () => store.dispose()
     });
   }
@@ -34541,6 +34879,9 @@ function formatPreflightTraceSummary(trace) {
   for (const n of nm.filter((x) => x.negated)) {
     out += ` Stance check (not a block): this mentions your pair's rejected approach "${n.concept}" in a removing or replacing context, so it was admitted instead of refused${n.reason ? ` (their reason: "${n.reason}")` : ""}. If it actually brings that approach back, withdraw it and propose an alternative.`;
   }
+  for (const n of nm.filter((x) => x.alias && !x.negated)) {
+    out += ` Stance check (not a block): this matches "${n.alias}", which your pair confirmed as another name for their rejected approach "${n.concept}"${n.reason ? ` (their reason: "${n.reason}")` : ""}, so it was admitted with a note instead of refused. If it is that approach, withdraw it and propose an alternative.`;
+  }
   const globals = nm.filter((n) => n.source === "global");
   const shown = globals.slice(0, MAX_NUDGES_SPELLED_OUT);
   const nudges = shown.map((n) => {
@@ -34579,7 +34920,7 @@ function formatStyleWarnings(type, content) {
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path41, v: v2 }) => `- ${path41}: ${v2.message}`);
+  const lines = shown.map(({ path: path43, v: v2 }) => `- ${path43}: ${v2.message}`);
   return styleBlock(result2.score, lines, rest);
 }
 function formatProseStyleWarnings(label, text, mode = "strict") {
@@ -34593,7 +34934,7 @@ function formatProseStyleWarnings(label, text, mode = "strict") {
   const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  return styleBlock(result2.score, shown.map(({ path: path41, v: v2 }) => `- ${path41}: ${v2.message}`), rest);
+  return styleBlock(result2.score, shown.map(({ path: path43, v: v2 }) => `- ${path43}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -35009,9 +35350,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path41) {
+function receivedSize(input, path43) {
   let cur = input;
-  for (const seg of path41) {
+  for (const seg of path43) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -35034,8 +35375,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path41) {
-  return path41.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path43) {
+  return path43.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw2 = err.issues;
@@ -35061,9 +35402,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path41 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path43 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path41}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path43}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -39609,6 +39950,54 @@ var StandaloneCloseout = class {
   }
 };
 
+// src/store/pending-items.ts
+var INBOX_TITLE_MAX = 240;
+var ID_MAX = 200;
+var BLOCKING_TYPES = /* @__PURE__ */ new Set(["decision", "plan", "changeset", "code_change"]);
+var REVIEW_LINE = /^Review:[ \t]*(packet|line-by-line)[ \t]*\r?$/im;
+function isDelegateBrief(a) {
+  if (a.type !== "spec") return false;
+  const context = a.content?.context;
+  return typeof context === "string" && context.length > 0 && REVIEW_LINE.test(context);
+}
+function capped(value, max) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.trim();
+  if (!trimmed) return void 0;
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}\u2026` : trimmed;
+}
+function pendingItemOf(a) {
+  if (!isDraftAwaitingReview(a)) return null;
+  const artifactId = typeof a.id === "string" && a.id.length > 0 && a.id.length <= ID_MAX ? a.id : null;
+  if (!artifactId) return null;
+  const item = {
+    artifactId,
+    type: String(a.type),
+    title: capped(a.title, INBOX_TITLE_MAX) ?? "(untitled)",
+    tier: BLOCKING_TYPES.has(String(a.type)) || isDelegateBrief(a) ? "blocking" : "review"
+  };
+  if (typeof a.createdAt === "string") item.createdAt = a.createdAt;
+  const worker = capped(a.presentedBy, 80);
+  if (worker) item.presentedBy = worker;
+  if (a.type === "decision") {
+    const s = a.content?.stakes;
+    if (s === "low" || s === "medium" || s === "high") item.stakes = s;
+  }
+  if ((a.secretWarnings?.length ?? 0) > 0) item.possibleSecret = true;
+  return item;
+}
+function pendingItemsOf(artifacts) {
+  const out = [];
+  for (const a of artifacts) {
+    try {
+      const item = pendingItemOf(a);
+      if (item) out.push(item);
+    } catch {
+    }
+  }
+  return out;
+}
+
 // src/store/context-bank.ts
 var RUNG_QUALITY = {
   "debrief-summary": "rich",
@@ -39865,6 +40254,7 @@ function scanSession(input) {
     draftReviewCount,
     pendingCount: needsYou,
     missingDecisionReceiptCount,
+    pending: pendingItemsOf(awaiting),
     unansweredQuestionCount,
     salience: deriveSalience({
       needsYou,
@@ -39955,6 +40345,15 @@ function getContextBank(options = {}) {
   const bank = buildContextBank(options);
   cache = { at: nowMs, key: key2, bank };
   return bank;
+}
+function withoutInboxDetail(bank) {
+  return {
+    ...bank,
+    projects: bank.projects.map((p) => ({
+      ...p,
+      sessions: p.sessions.map(({ pending: _pending, ...rest }) => rest)
+    }))
+  };
 }
 function clearContextBankCache() {
   cache = null;
@@ -41139,7 +41538,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path41 = sanitizePath(file2.path, projectRoot2);
+  const path43 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc3(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -41156,7 +41555,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc3(path41)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc3(path43)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -41316,9 +41715,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path41 = sanitizePath(e.filePath, projectRoot2);
+    const path43 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path41 ? `<p class="anchor"><code>${esc3(path41 + range)}</code></p>` : "";
+    let anchor = path43 ? `<p class="anchor"><code>${esc3(path43 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -41475,9 +41874,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path41 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path43 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc3(path41)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc3(path43)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -45752,7 +46151,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   });
   app.get("/api/context-bank", (c) => {
     try {
-      return c.json(getContextBank({ fresh: c.req.query("fresh") === "1" }));
+      return c.json(withoutInboxDetail(getContextBank({ fresh: c.req.query("fresh") === "1" })));
     } catch (err) {
       log2(`[context-bank] read failed, returning empty: ${err}`);
       return c.json({
@@ -45993,6 +46392,59 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const result2 = await store.overrideRejectedApproach({ description, concept });
     broadcast({ type: "stance_overridden", concept: concept ?? description, retired: result2.retired }, sid);
     return c.json({ status: "overridden", concept: concept ?? description, ...result2 });
+  });
+  app.get("/api/stances", async (c) => {
+    const store = getStore(getSessionId(c));
+    if (!store) return c.json({ error: "No active session to list stances from.", code: ERROR_CODES.no_active_session }, 409);
+    const stances = await listProjectStances(store);
+    return c.json({ stances });
+  });
+  app.post("/api/stances/:id/aliases", async (c) => {
+    let body;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid JSON body", code: ERROR_CODES.validation_error }, 400);
+    }
+    const revision = typeof body?.revision === "string" ? body.revision : "";
+    if (!revision) {
+      return c.json({ error: "revision (the stance revision you reviewed, from GET /api/stances) is required", code: ERROR_CODES.validation_error }, 400);
+    }
+    const listOf = (k) => Array.isArray(body?.[k]) ? body[k] : [];
+    const ops = { add: listOf("add"), confirm: listOf("confirm"), remove: listOf("remove"), dismiss: listOf("dismiss") };
+    if (Object.values(ops).every((l) => l.length === 0)) {
+      return c.json({ error: "add, confirm, remove or dismiss (a list of names) is required", code: ERROR_CODES.validation_error }, 400);
+    }
+    const sid = getSessionId(c);
+    const store = getStore(sid);
+    if (!store?.updateStanceAliases) {
+      return c.json({ error: "No active session to edit stances in.", code: ERROR_CODES.no_active_session }, 409);
+    }
+    const id = c.req.param("id").trim().toLowerCase();
+    const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+    const row = rejectedApproaches.find((r) => stanceIdOf(r) === id);
+    if (!row) return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    if (row.origin === "page_rule_out") {
+      return c.json({ error: "A page rule-out matches only its own phrase on pages; it can't have aliases.", code: ERROR_CODES.validation_error }, 400);
+    }
+    const v2 = validateStanceAliasOps(row.aliases ?? [], ops);
+    if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
+    const result2 = await store.updateStanceAliases(id, v2.edit, { expectedRevision: revision });
+    if (result2.status === "not_found") {
+      return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    }
+    if (result2.status === "changed" || result2.status === "ambiguous") {
+      return c.json({
+        error: result2.status === "changed" ? result2.reason === "membership" ? `No change was made: ${result2.names?.map((n) => `"${n}"`).join(", ")} changed since you looked (confirmed or dismissed elsewhere). Reload the list and review it again.` : "No change was made: this stance changed since you reviewed it (retired, re-recorded or edited). Reload the list and review it again." : ambiguousStanceIdMessage(id, result2.count),
+        code: ERROR_CODES.validation_error,
+        status: result2.status
+      }, 409);
+    }
+    if (result2.status === "too_many") {
+      return c.json({ error: `A stance can have at most ${result2.max} aliases (this would make ${result2.count}). Remove one first.`, code: ERROR_CODES.validation_error, status: result2.status }, 409);
+    }
+    broadcast({ type: "stance_aliases_updated", id, aliases: result2.aliases }, sid);
+    return c.json(result2);
   });
   app.get("/api/philosophy/digest", async (c) => {
     const sinceDays = Math.min(Math.max(Number(c.req.query("sinceDays") ?? 7), 1), 90);
@@ -46570,13 +47022,14 @@ function mermaidRendererCsp(host) {
   ].join("; ");
 }
 function mountStaticUi(app, opts) {
-  const { webDistPath, authToken, projectHash, log: log2 } = opts;
+  const { webDistPath, authToken, projectHash, companionToken, log: log2 } = opts;
   if (!fs28.existsSync(webDistPath)) return;
   const serveInjectedIndex = (indexPath) => {
     const html = fs28.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
-    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};</script>`;
+    const companionJson = companionToken ? ` window.__dpCompanionToken = ${JSON.stringify(companionToken)};` : "";
+    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};${companionJson}</script>`;
     let injected;
     if (html.includes("</head>")) {
       injected = html.replace("</head>", `${injection}</head>`);
@@ -47002,7 +47455,10 @@ var AddStanceBody = external_exports.object({
   reason: external_exports.string().min(1),
   addedVia: external_exports.enum(["cli", "mcp"]),
   requestedBy: external_exports.enum(["user", "unknown"]),
-  maxRows: external_exports.number().int().positive()
+  maxRows: external_exports.number().int().positive(),
+  // #866 slice 2 — inert agent suggestions (record_stance); the store cleans
+  // and caps them. Never `aliases`: the strict schema keeps refusing that.
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional()
 }).strict();
 var RecordApprovedBody = external_exports.object({
   description: external_exports.string().min(1),
@@ -49054,27 +49510,435 @@ function safeHeartbeatTick(tick2, log2, state, escalate) {
 }
 
 // src/daemon/auto-open.ts
+import fs31 from "node:fs";
+import os6 from "node:os";
+import path36 from "node:path";
+import { randomBytes as randomBytes5 } from "node:crypto";
 function shouldAutoOpenBrowser(env) {
   const noOpen = (env.DEEPPAIRING_NO_OPEN ?? "").trim().toLowerCase();
   if (noOpen === "1" || noOpen === "true" || noOpen === "yes") return false;
   const openFlag = env.DEEPPAIRING_OPEN_BROWSER;
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
+var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
+var DEFAULT_AUTO_OPEN_MODE = "always";
+var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
+var MAX_LAUNCH_ATTEMPTS = 3;
+function resolveAutoOpenMode(raw2) {
+  const v2 = (raw2 ?? "").trim().toLowerCase();
+  if (v2 === "") return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: false };
+  if (v2 === "first" || v2 === "always" || v2 === "never") return { mode: v2, invalid: false };
+  return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: true };
+}
+function claimLive(claim2, nowMs, windowMs) {
+  return claim2 !== null && Math.abs(nowMs - claim2.claimedAt) < windowMs;
+}
+function planStart(state, args) {
+  const { projectHash, projectRoot: projectRoot2, nowMs, windowMs, attemptId } = args;
+  const p = state.projects[projectHash];
+  const live = claimLive(state.claim, nowMs, windowMs) ? state.claim : null;
+  if (p && (p.status === "opened" || p.status === "suppressed")) {
+    return { result: { open: false, reason: "not-first-start" } };
+  }
+  if (p && p.status === "waiting" && live && live.id === p.waitingOn) {
+    return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+  }
+  const attempts = p?.attempts ?? 0;
+  if (attempts >= MAX_LAUNCH_ATTEMPTS) return { result: { open: false, reason: "retries-exhausted" } };
+  const firstStartedAt = p?.firstStartedAt ?? new Date(nowMs).toISOString();
+  if (live) {
+    if (attempts > 0) return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+    const record4 = live.outcome !== "pending" ? { projectRoot: projectRoot2, firstStartedAt, status: "suppressed", attempts: 0, suppressedBy: live.id } : { projectRoot: projectRoot2, firstStartedAt, status: "waiting", attempts: 0, waitingOn: live.id };
+    return {
+      state: { ...state, projects: { ...state.projects, [projectHash]: record4 } },
+      result: { open: false, reason: "coalesced", claimOutcome: live.outcome }
+    };
+  }
+  const record3 = {
+    projectRoot: projectRoot2,
+    firstStartedAt,
+    status: "launching",
+    attempts: attempts + 1,
+    attemptId,
+    lastAttemptAt: new Date(nowMs).toISOString(),
+    ...p?.lastError ? { lastError: p.lastError } : {}
+  };
+  return {
+    state: {
+      claim: { id: attemptId, projectHash, claimedAt: nowMs, outcome: "pending" },
+      projects: { ...state.projects, [projectHash]: record3 }
+    },
+    result: { open: true, reason: attempts > 0 ? "retry" : "first-start", attemptId, claimedAt: nowMs }
+  };
+}
+function applyLaunchResult(state, args) {
+  const { projectHash, attemptId, outcome, error: error51 } = args;
+  const ok = outcome !== "failed";
+  const projects = {};
+  for (const [hash2, rec] of Object.entries(state.projects)) {
+    if (rec.status === "waiting" && rec.waitingOn === attemptId) {
+      const { waitingOn: _w, ...rest } = rec;
+      projects[hash2] = ok ? { ...rest, status: "suppressed", suppressedBy: attemptId } : { ...rest, status: "released" };
+    } else if (!ok && rec.status === "suppressed" && rec.suppressedBy === attemptId) {
+      const { suppressedBy: _s, ...rest } = rec;
+      projects[hash2] = { ...rest, status: "released" };
+    } else {
+      projects[hash2] = rec;
+    }
+  }
+  const own2 = projects[projectHash];
+  const ownAttempt = own2 && own2.attemptId === attemptId;
+  const ownOpen = ownAttempt && (own2.status === "launching" || own2.status === "opened" && own2.unconfirmed === true);
+  if (own2 && ownOpen) {
+    const { unconfirmed: _u, ...rest } = own2;
+    projects[projectHash] = outcome === "opened" ? { ...rest, status: "opened" } : outcome === "handed-off" ? { ...rest, status: "opened", unconfirmed: true } : { ...rest, status: "failed", ...error51 ? { lastError: error51.slice(0, 300) } : {} };
+  }
+  let claim2 = state.claim;
+  if (claim2 && claim2.id === attemptId) claim2 = ok ? { ...claim2, outcome } : null;
+  return { claim: claim2, projects };
+}
+function decideAutoOpen(input) {
+  const { env, projectHash, projectRoot: projectRoot2, store, now } = input;
+  const windowMs = input.windowMs ?? AUTO_OPEN_COALESCE_MS;
+  const newAttemptId = input.newAttemptId ?? (() => randomBytes5(8).toString("hex"));
+  const { mode, invalid: invalidMode } = resolveAutoOpenMode(env[AUTO_OPEN_ENV]);
+  if (!shouldAutoOpenBrowser(env)) return { open: false, mode, invalidMode, reason: "env-opt-out" };
+  if (mode === "never") return { open: false, mode, invalidMode, reason: "never" };
+  if (mode === "always") return { open: true, mode, invalidMode, reason: "always" };
+  try {
+    const attemptId = newAttemptId();
+    const planned = store.update((s) => planStart(s, { projectHash, projectRoot: projectRoot2, nowMs: now(), windowMs, attemptId }));
+    if (planned.open) {
+      return { open: true, mode, invalidMode, reason: planned.reason, attemptId: planned.attemptId, claimedAt: planned.claimedAt };
+    }
+    return planned.reason === "coalesced" ? { open: false, mode, invalidMode, reason: "coalesced", claimOutcome: planned.claimOutcome } : { open: false, mode, invalidMode, reason: planned.reason };
+  } catch (err) {
+    return { open: false, mode, invalidMode, reason: "state-error", detail: String(err) };
+  }
+}
+function recordAutoOpenResult(input) {
+  const { store, projectHash, decision, outcome, error: error51 } = input;
+  if (!decision.attemptId) return true;
+  const attemptId = decision.attemptId;
+  try {
+    store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, outcome, error: error51 }), result: void 0 }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function describeNoOpen(decision, url2) {
+  const minutes = Math.round(AUTO_OPEN_COALESCE_MS / 6e4);
+  const why = {
+    "env-opt-out": "DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0 is set",
+    never: `${AUTO_OPEN_ENV}=never`,
+    "not-first-start": `this project's first open is already handled; set ${AUTO_OPEN_ENV}=always to open on every start`,
+    // Never claim a tab opened while the other launch is only outstanding.
+    coalesced: decision.claimOutcome === "opened" ? `another project's companion was opened in the last ${minutes} minutes` : decision.claimOutcome === "handed-off" ? `another project's companion was handed to the browser in the last ${minutes} minutes (not confirmed)` : `another project's companion launch is in progress; if it fails, this project's next start can open`,
+    "retries-exhausted": `${MAX_LAUNCH_ATTEMPTS} earlier launch attempts failed`,
+    "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`
+  };
+  const invalid = decision.invalidMode ? ` (${AUTO_OPEN_ENV} has an unrecognised value; using ${DEFAULT_AUTO_OPEN_MODE})` : "";
+  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}`;
+}
+function realHomeAutoOpenDir() {
+  return path36.join(os6.homedir(), ".deeppairing", "auto-open");
+}
+var testDirOverride = null;
+function autoOpenStateDir() {
+  if (testDirOverride) return testDirOverride;
+  if (process.env.VITEST || process.env.NODE_ENV === "test") {
+    throw new Error(
+      `The auto-open state refused to open the real ~/.deeppairing/auto-open under test (${realHomeAutoOpenDir()}). Call setAutoOpenStateDirForTests(<tmpDir>).`
+    );
+  }
+  return realHomeAutoOpenDir();
+}
+var AUTO_OPEN_STATE_FILE = "state.json";
+var AUTO_OPEN_LOCK_FILE = "state.lock";
+var STATE_LOCK_TIMEOUT_MS = 3e3;
+var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "waiting", "suppressed", "released", "failed"]);
+function sanitizeRecord2(raw2) {
+  const r = raw2;
+  if (!r || typeof r !== "object" || !STATUSES.has(r.status)) {
+    return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
+  }
+  return {
+    ...r,
+    firstStartedAt: typeof r.firstStartedAt === "string" ? r.firstStartedAt : (/* @__PURE__ */ new Date(0)).toISOString(),
+    status: r.status,
+    attempts: typeof r.attempts === "number" && Number.isFinite(r.attempts) ? r.attempts : MAX_LAUNCH_ATTEMPTS
+  };
+}
+function sanitizeClaim(raw2) {
+  const c = raw2;
+  if (!c || typeof c !== "object" || typeof c.id !== "string" || typeof c.claimedAt !== "number" || !Number.isFinite(c.claimedAt)) return null;
+  return {
+    id: c.id,
+    projectHash: typeof c.projectHash === "string" ? c.projectHash : "",
+    claimedAt: c.claimedAt,
+    outcome: c.outcome === "opened" || c.outcome === "handed-off" ? c.outcome : "pending"
+  };
+}
+function readStateFile(file2, preserveCorrupt) {
+  let raw2;
+  try {
+    raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
+  } catch (err) {
+    if (err.code !== "ENOENT" && preserveCorrupt) {
+      try {
+        fs31.copyFileSync(file2, `${file2}.corrupt-${Date.now()}`);
+      } catch {
+      }
+    }
+    return { claim: null, projects: {} };
+  }
+  const o = raw2 ?? {};
+  const projects = {};
+  if (o.projects && typeof o.projects === "object" && !Array.isArray(o.projects)) {
+    for (const [hash2, rec] of Object.entries(o.projects)) projects[hash2] = sanitizeRecord2(rec);
+  }
+  return { claim: sanitizeClaim(o.claim), projects };
+}
+function createFileAutoOpenStateStore(dir) {
+  return {
+    update(fn) {
+      const root = dir ?? autoOpenStateDir();
+      fs31.mkdirSync(root, { recursive: true });
+      const file2 = path36.join(root, AUTO_OPEN_STATE_FILE);
+      return withFileLock(path36.join(root, AUTO_OPEN_LOCK_FILE), () => {
+        const out = fn(readStateFile(file2, true));
+        if (out.state) writeJsonAtomic(file2, { version: 1, ...out.state });
+        return out.result;
+      }, { label: "Auto-open state lock", timeoutMs: STATE_LOCK_TIMEOUT_MS });
+    }
+  };
+}
+
+// src/daemon/browser-opener.ts
+import { spawn as nodeSpawn } from "node:child_process";
+var OPEN_SETTLE_MS = 1e4;
+function isUnconfirmedLaunch(r) {
+  return typeof r === "object" && r !== null && r.confirmed === false;
+}
+function createSpawnOpener(deps = {}) {
+  const platform = deps.platform ?? process.platform;
+  const spawn = deps.spawn ?? ((cmd, args) => nodeSpawn(cmd, args, { stdio: "ignore", detached: true }));
+  const setTimer = deps.setTimer ?? ((fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref();
+    return () => clearTimeout(t);
+  });
+  const settleMs = deps.settleMs ?? OPEN_SETTLE_MS;
+  return (url2) => {
+    const cmd = platform === "darwin" ? "open" : platform === "win32" ? "cmd" : "xdg-open";
+    const args = platform === "win32" ? ["/c", "start", "", url2] : [url2];
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let late = null;
+      const finish = (err) => {
+        if (!settled) {
+          settled = true;
+          cancel();
+          if (err) reject(err);
+          else resolve(void 0);
+        } else if (late) {
+          if (err) late.reject(err);
+          else late.resolve();
+          late = null;
+        }
+      };
+      let child;
+      try {
+        child = spawn(cmd, args);
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      child.on("error", (err) => finish(err));
+      child.on("exit", (code, signal) => finish(code === 0 ? null : new Error(`${cmd} exited with ${code ?? signal}`)));
+      const cancel = setTimer(() => {
+        if (settled) return;
+        settled = true;
+        const lateExit = new Promise((res, rej) => {
+          late = { resolve: res, reject: rej };
+        });
+        lateExit.catch(() => {
+        });
+        resolve({ confirmed: false, lateExit });
+      }, settleMs);
+      child.unref();
+    });
+  };
+}
+
+// src/store/inbox.ts
+import path37 from "node:path";
+var INBOX_MAX_ITEMS = 60;
+var INBOX_BANK_TTL_MS = 35e3;
+var COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
+function inboxCountsOnly(inbox) {
+  const t = inbox.totals;
+  return {
+    scope: "counts",
+    generatedAt: inbox.generatedAt,
+    totals: {
+      items: t.items,
+      actionable: t.actionable,
+      waitingOnAgent: t.waitingOnAgent,
+      projectsChecked: t.projectsChecked,
+      sessionsChecked: t.sessionsChecked,
+      liveProjects: t.liveProjects,
+      offlineProjects: t.offlineProjects
+    }
+  };
+}
+function projectIdentity(root) {
+  return projectHashOf(path37.resolve(root));
+}
+function validPort(port, window) {
+  return Number.isInteger(port) && port >= window.base && port < window.base + window.span;
+}
+function compareInboxItems(a, b) {
+  return Number(b.live) - Number(a.live) || (a.tier === b.tier ? 0 : a.tier === "blocking" ? -1 : 1) || (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.projectName.localeCompare(b.projectName) || a.artifactId.localeCompare(b.artifactId);
+}
+function buildInbox(input) {
+  const { bank, self: self2, portWindow: portWindow2 } = input;
+  const maxItems = input.maxItems ?? INBOX_MAX_ITEMS;
+  const items = [];
+  const degradedProjects = [];
+  let waitingOnAgent = 0;
+  let sessionsChecked = 0;
+  let projectsChecked = 0;
+  let liveProjects = 0;
+  let offlineProjects = 0;
+  let sawSelf = false;
+  const selfId = self2.projectHash || projectIdentity(self2.projectRoot);
+  const liveSelf = /* @__PURE__ */ new Map();
+  for (const s of self2.sessions) liveSelf.set(s.sessionId, s);
+  for (const project of bank.projects) {
+    if (project.stale) continue;
+    const id = projectIdentity(project.projectRoot);
+    const isSelf = id === selfId;
+    if (isSelf) sawSelf = true;
+    const peer = isSelf ? { projectRoot: self2.projectRoot, projectHash: selfId, port: self2.port, version: self2.version, deepLinkProjectGuard: true } : input.peers.find((p) => typeof p.projectRoot === "string" && projectIdentity(p.projectRoot) === id && p.projectHash === id && validPort(p.port, portWindow2));
+    const live = !!peer;
+    const verified = isSelf || live && peer?.deepLinkProjectGuard === true;
+    projectsChecked++;
+    if (live) liveProjects++;
+    else offlineProjects++;
+    if (project.degraded) degradedProjects.push(project.name);
+    const projectHash = peer?.projectHash ?? "";
+    const seen = /* @__PURE__ */ new Set();
+    const push = (sessionId, sessionLabel, pending, demo) => {
+      for (const p of pending) {
+        items.push({
+          ...p,
+          projectRoot: project.projectRoot,
+          projectName: project.name,
+          projectHash,
+          sessionId,
+          ...sessionLabel ? { sessionLabel } : {},
+          live,
+          ...live && peer ? { port: peer.port } : {},
+          ...peer?.version ? { version: peer.version } : {},
+          isSelf,
+          verified,
+          ...demo ? { demo: true } : {}
+        });
+      }
+    };
+    for (const session of project.sessions) {
+      seen.add(session.sessionId);
+      sessionsChecked++;
+      const demo = session.fixtureLike === true || isDemoSessionId(session.sessionId);
+      const narrated = session.derivationRung === "debrief-summary" || session.derivationRung === "changeset-summary";
+      const label = narrated && session.oneLiner ? session.oneLiner : void 0;
+      const overlay = isSelf ? liveSelf.get(session.sessionId) : void 0;
+      if (overlay) {
+        if (overlay.ended) continue;
+        push(session.sessionId, overlay.label ?? label, pendingItemsOf(overlay.artifacts), demo);
+        if (!demo) waitingOnAgent += overlay.unansweredQuestionCount;
+      } else {
+        push(session.sessionId, label, session.pending ?? [], demo);
+        if (live && !demo) waitingOnAgent += session.unansweredQuestionCount;
+      }
+    }
+    if (isSelf) {
+      for (const s of self2.sessions) {
+        if (seen.has(s.sessionId) || s.ended) continue;
+        sessionsChecked++;
+        const demo = isDemoSessionId(s.sessionId);
+        push(s.sessionId, s.label, pendingItemsOf(s.artifacts), demo);
+        if (!demo) waitingOnAgent += s.unansweredQuestionCount;
+      }
+    }
+  }
+  if (!sawSelf) {
+    const name = path37.basename(self2.projectRoot) || self2.projectRoot;
+    projectsChecked++;
+    liveProjects++;
+    for (const s of self2.sessions) {
+      if (s.ended) continue;
+      sessionsChecked++;
+      const demo = isDemoSessionId(s.sessionId);
+      for (const p of pendingItemsOf(s.artifacts)) {
+        items.push({
+          ...p,
+          projectRoot: self2.projectRoot,
+          projectName: name,
+          projectHash: self2.projectHash,
+          sessionId: s.sessionId,
+          ...s.label ? { sessionLabel: s.label } : {},
+          live: true,
+          port: self2.port,
+          version: self2.version,
+          isSelf: true,
+          verified: true,
+          ...demo ? { demo: true } : {}
+        });
+      }
+      if (!demo) waitingOnAgent += s.unansweredQuestionCount;
+    }
+  }
+  items.sort(compareInboxItems);
+  const actionable = items.filter((i) => i.live && !i.demo).length;
+  const payload = {
+    generatedAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
+    items: items.slice(0, maxItems),
+    totals: {
+      items: items.length,
+      actionable,
+      waitingOnAgent,
+      projectsChecked,
+      sessionsChecked,
+      liveProjects,
+      offlineProjects
+    }
+  };
+  if (items.length > maxItems) payload.truncated = items.length - maxItems;
+  if (degradedProjects.length) payload.degradedProjects = degradedProjects;
+  return payload;
+}
 
 // src/daemon/lifecycle.ts
-import path36 from "node:path";
+import path38 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-var __thisDir2 = path36.dirname(fileURLToPath3(import.meta.url));
+var __thisDir2 = path38.dirname(fileURLToPath3(import.meta.url));
 var MAX_PEER_COUNT = 1e6;
 function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
 }
+function isGuardedDeepLinkTarget(identity, expectedHash) {
+  if (!identity || identity.deepLinkProjectGuard !== true || !identity.projectHash) return false;
+  if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
+  return expectedHash === void 0 || identity.projectHash === expectedHash;
+}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal });
-    clearTimeout(timer);
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -49084,19 +49948,23 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
     const pendingCount = parsePeerCount(data.pendingCount);
     if (pendingCount !== void 0) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 // src/daemon/page-watch.ts
-import fs31 from "node:fs";
-import path37 from "node:path";
+import fs32 from "node:fs";
+import path39 from "node:path";
 import crypto9 from "node:crypto";
 
 // src/page-watch-timing.ts
@@ -49109,7 +49977,7 @@ var PAGE_WATCH_MISSING_RECHECK_MS = 50;
 var MISSING = "missing";
 function statSig(p) {
   try {
-    const st = fs31.statSync(p);
+    const st = fs32.statSync(p);
     return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
   } catch {
     return MISSING;
@@ -49146,7 +50014,7 @@ var PageWatcher = class {
     this.deps = deps;
     let real = deps.projectRoot;
     try {
-      real = fs31.realpathSync(deps.projectRoot);
+      real = fs32.realpathSync(deps.projectRoot);
     } catch {
     }
     this.rootReal = real;
@@ -49333,8 +50201,8 @@ var PageWatcher = class {
   }
   start(sessionId, a) {
     const sourcePath = sourceOf(a);
-    if (!sourcePath || path37.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
-    const absPath = path37.resolve(this.rootReal, sourcePath);
+    if (!sourcePath || path39.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
+    const absPath = path39.resolve(this.rootReal, sourcePath);
     const entry = {
       sessionId,
       artifactId: a.id,
@@ -49353,10 +50221,10 @@ var PageWatcher = class {
       grace: null
     };
     this.entries.set(this.key(sessionId, a.id), entry);
-    const dir = path37.dirname(absPath);
-    const base = path37.basename(absPath);
+    const dir = path39.dirname(absPath);
+    const base = path39.basename(absPath);
     try {
-      const watchFn = this.deps.watch ?? ((d, l) => fs31.watch(d, l));
+      const watchFn = this.deps.watch ?? ((d, l) => fs32.watch(d, l));
       const w = watchFn(dir, (_event, filename) => {
         const name = filename == null ? null : String(filename);
         if (name === null || name === base) this.onChange(entry);
@@ -49527,7 +50395,7 @@ var PageWatcher = class {
       this.deps.beforeGraceRead?.(entry.absPath);
     } else {
       try {
-        fs31.lstatSync(entry.absPath);
+        fs32.lstatSync(entry.absPath);
       } catch {
         return;
       }
@@ -49714,7 +50582,7 @@ function reviewEndedOnConnect(closeout, projectRoot2, sessionId) {
 }
 
 // src/daemon/remote-review/grants.ts
-import { createHash as createHash7, randomBytes as randomBytes5, timingSafeEqual } from "node:crypto";
+import { createHash as createHash7, randomBytes as randomBytes6, timingSafeEqual } from "node:crypto";
 import { performance as performance3 } from "node:perf_hooks";
 var INVITATION_LIFETIME_MS = 10 * 6e4;
 var GRANT_LIFETIME_MS = 2 * 60 * 6e4;
@@ -49755,7 +50623,7 @@ var RemoteReviewGrants = class {
       if (record3.expiresAt <= now) this.previews.delete(ticket2);
     }
     if (this.previews.size >= MAX_RECORDS) return;
-    const ticket = randomBytes5(16).toString("hex");
+    const ticket = randomBytes6(16).toString("hex");
     this.previews.set(ticket, { sessionId, incarnation, expiresAt: now + PREVIEW_LIFETIME_MS });
     return ticket;
   }
@@ -49826,9 +50694,9 @@ var RemoteReviewGrants = class {
   insert(records, binding, expiresAt) {
     let id;
     do {
-      id = randomBytes5(16).toString("hex");
+      id = randomBytes6(16).toString("hex");
     } while (records.has(id));
-    const secret = randomBytes5(32).toString("hex");
+    const secret = randomBytes6(32).toString("hex");
     records.set(id, { sessionId: binding.sessionId, incarnation: binding.incarnation, digest: digest(secret), expiresAt });
     return id + "." + secret;
   }
@@ -49840,9 +50708,9 @@ var RemoteReviewGrants = class {
 };
 
 // src/daemon/remote-review/operator-capability.ts
-import fs32 from "node:fs";
-import os6 from "node:os";
-import path38 from "node:path";
+import fs33 from "node:fs";
+import os7 from "node:os";
+import path40 from "node:path";
 var OPERATOR_SECRET = /^[a-f0-9]{64}$/;
 function isLocalPort(port) {
   return typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535;
@@ -49851,39 +50719,39 @@ function capabilityPath(projectRoot2, instanceId, create) {
   if (!/^[a-f0-9]{24}$/.test(instanceId)) throw new Error("Invalid daemon instance");
   const uid = process.getuid?.();
   if (process.platform !== "linux" || uid === void 0) throw new Error("Unsupported private storage");
-  const home = path38.resolve(os6.homedir());
-  const root = path38.parse(home).root;
-  for (let dir = home; ; dir = path38.dirname(dir)) {
-    const stat = fs32.lstatSync(dir);
+  const home = path40.resolve(os7.homedir());
+  const root = path40.parse(home).root;
+  for (let dir = home; ; dir = path40.dirname(dir)) {
+    const stat = fs33.lstatSync(dir);
     if (!stat.isDirectory() || stat.uid !== 0 && stat.uid !== uid || (stat.mode & 18) !== 0) {
       throw new Error("Unsafe home directory");
     }
     if (dir === root) break;
   }
-  const data = path38.join(home, ".deeppairing");
-  const operator = path38.join(data, "remote-operator");
+  const data = path40.join(home, ".deeppairing");
+  const operator = path40.join(data, "remote-operator");
   for (const dir of [data, operator]) {
     if (create) {
       try {
-        fs32.mkdirSync(dir, { mode: 448 });
+        fs33.mkdirSync(dir, { mode: 448 });
       } catch (error51) {
         if (error51.code !== "EEXIST") throw error51;
       }
     }
-    const stat = fs32.lstatSync(dir);
+    const stat = fs33.lstatSync(dir);
     const unsafeBits = dir === operator ? 63 : 18;
     if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & unsafeBits) !== 0) {
       throw new Error("Unsafe operator directory");
     }
   }
-  return path38.join(operator, `${projectHashOf(projectRoot2)}-${instanceId}.json`);
+  return path40.join(operator, `${projectHashOf(projectRoot2)}-${instanceId}.json`);
 }
 function publishOperatorCapability(projectRoot2, instanceId, capability) {
   const file2 = capabilityPath(projectRoot2, instanceId, true);
   writeJsonAtomic(file2, capability, 0, { mode: 384 });
   if (readOperatorCapability(projectRoot2, instanceId)?.secret !== capability.secret) {
     try {
-      fs32.unlinkSync(file2);
+      fs33.unlinkSync(file2);
     } catch {
     }
     throw new Error("Could not verify private operator storage");
@@ -49892,19 +50760,19 @@ function publishOperatorCapability(projectRoot2, instanceId, capability) {
 function readOperatorCapability(projectRoot2, instanceId) {
   try {
     const file2 = capabilityPath(projectRoot2, instanceId, false);
-    const fd = fs32.openSync(file2, fs32.constants.O_RDONLY | fs32.constants.O_NOFOLLOW | fs32.constants.O_NONBLOCK);
+    const fd = fs33.openSync(file2, fs33.constants.O_RDONLY | fs33.constants.O_NOFOLLOW | fs33.constants.O_NONBLOCK);
     try {
-      const stat = fs32.fstatSync(fd);
+      const stat = fs33.fstatSync(fd);
       if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || stat.nlink !== 1 || stat.size > 256) return;
       const bytes2 = Buffer.alloc(257);
-      const length = fs32.readSync(fd, bytes2, 0, bytes2.length, null);
+      const length = fs33.readSync(fd, bytes2, 0, bytes2.length, null);
       if (length > 256) return;
       const record3 = JSON.parse(bytes2.toString("utf8", 0, length));
       if (isLocalPort(record3?.port) && typeof record3?.secret === "string" && OPERATOR_SECRET.test(record3.secret)) {
         return { port: record3.port, secret: record3.secret };
       }
     } finally {
-      fs32.closeSync(fd);
+      fs33.closeSync(fd);
     }
   } catch {
     return;
@@ -49913,7 +50781,7 @@ function readOperatorCapability(projectRoot2, instanceId) {
 function removeOperatorCapability(projectRoot2, instanceId, secret) {
   try {
     if (readOperatorCapability(projectRoot2, instanceId)?.secret === secret) {
-      fs32.unlinkSync(capabilityPath(projectRoot2, instanceId, false));
+      fs33.unlinkSync(capabilityPath(projectRoot2, instanceId, false));
     }
   } catch {
   }
@@ -50410,14 +51278,6 @@ function createRemoteReviewRoutes(options) {
 }
 
 // src/daemon/create-daemon.ts
-async function defaultOpenBrowser(url2) {
-  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url2] : [url2];
-  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-  child.on("error", () => {
-  });
-  child.unref();
-}
 var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "artifact_created",
   "artifact_updated",
@@ -50435,6 +51295,7 @@ var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "secret_warning"
 ]);
 function createDaemon(deps) {
+  const companionToken = deps.companionToken ?? randomBytes7(32).toString("hex");
   const {
     projectRoot: projectRoot2,
     authToken: daemonAuthToken2,
@@ -50445,8 +51306,13 @@ function createDaemon(deps) {
     remoteReviewOrigin: remoteReviewOrigin2,
     env = process.env,
     version: version2 = SERVER_VERSION,
-    openBrowser = defaultOpenBrowser,
-    watch = (dir, listener) => fs33.watch(dir, listener),
+    openBrowser = createSpawnOpener(),
+    autoOpenState = createFileAutoOpenStateStore(),
+    autoOpenClock = Date.now,
+    scheduleAutoOpenRetry = (retry) => {
+      setTimeout(retry, 250).unref();
+    },
+    watch = (dir, listener) => fs34.watch(dir, listener),
     heartbeatIntervalMs = 3e4,
     hooksPollIntervalMs = 750,
     stanceExceptionClock,
@@ -50456,9 +51322,9 @@ function createDaemon(deps) {
   } = deps;
   const daemonProjectHash = projectHashOf(projectRoot2);
   let boundPort = 0;
-  const dpDir2 = path39.join(projectRoot2, ".deeppairing");
-  const daemonInfoFile = path39.join(dpDir2, "daemon.json");
-  const instanceId = randomBytes6(12).toString("hex");
+  const dpDir2 = path41.join(projectRoot2, ".deeppairing");
+  const daemonInfoFile = path41.join(dpDir2, "daemon.json");
+  const instanceId = randomBytes7(12).toString("hex");
   let operatorSecret;
   let remoteReview;
   const sessions = /* @__PURE__ */ new Map();
@@ -50575,7 +51441,7 @@ function createDaemon(deps) {
   const globalClients = /* @__PURE__ */ new Set();
   const demoReplayEvents = /* @__PURE__ */ new Map();
   const sessionRevisions = /* @__PURE__ */ new Map();
-  const revisionEpoch = randomBytes6(6).toString("hex");
+  const revisionEpoch = randomBytes7(6).toString("hex");
   function broadcast(sessionId, event) {
     let outgoing = event;
     if (PAGE_WATCH_SYNC_EVENTS.has(event?.type)) schedulePageWatchSync(sessionId);
@@ -50697,7 +51563,7 @@ function createDaemon(deps) {
       grants,
       enableOperator: (port) => {
         if (operatorSecret) return;
-        const secret = randomBytes6(32).toString("hex");
+        const secret = randomBytes7(32).toString("hex");
         try {
           publishOperatorCapability(projectRoot2, instanceId, { port, secret });
           operatorSecret = secret;
@@ -50847,24 +51713,99 @@ function createDaemon(deps) {
     return n;
   }
   app.get("/api/daemon-info", (c) => {
-    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount() });
+    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
   });
   const PROJECTS_SWEEP_TTL_MS = 35e3;
   let projectsSweepCache = null;
   let projectsSweepInFlight = null;
-  app.get("/api/projects", async (c) => {
-    const fresh = c.req.query("fresh") === "1";
+  async function readProjectsSweep(fresh) {
     const maxAge = fresh ? 2e3 : PROJECTS_SWEEP_TTL_MS;
     if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return c.json(projectsSweepCache.payload);
+      return projectsSweepCache.payload;
     }
     if (!projectsSweepInFlight) {
       projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
     }
-    const payload = await projectsSweepInFlight;
+    return projectsSweepInFlight;
+  }
+  app.get("/api/projects", async (c) => {
+    const payload = await readProjectsSweep(c.req.query("fresh") === "1");
     return c.json(payload);
+  });
+  function hasCompanionToken(header) {
+    if (!header) return false;
+    const a = Buffer.from(header);
+    const b = Buffer.from(companionToken);
+    return a.length === b.length && timingSafeEqual3(a, b);
+  }
+  function inboxGate(c) {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
+      return c.json({ error: "Authorization required to read the inbox.", code: ERROR_CODES.daemon_auth_required }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch", code: ERROR_CODES.project_hash_mismatch }, 403);
+    }
+    return null;
+  }
+  app.get("/api/inbox", async (c) => {
+    const refused2 = inboxGate(c);
+    if (refused2) return refused2;
+    const fresh = c.req.query("fresh") === "1";
+    let peers = [];
+    try {
+      const sweep = await readProjectsSweep(fresh);
+      peers = sweep.projects ?? [];
+    } catch (err) {
+      log2(`[inbox] project sweep failed: ${err}`);
+    }
+    let bank;
+    try {
+      bank = getContextBank({ fresh, ttlMs: INBOX_BANK_TTL_MS });
+    } catch (err) {
+      log2(`[inbox] bank read failed, using this project only: ${err}`);
+      bank = { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
+    }
+    const selfSessions = [];
+    for (const [sessionId, store] of sessions.entries()) {
+      try {
+        const meta3 = sessionMeta.get(sessionId);
+        const named = [meta3?.label, meta3?.title].find((t) => t && t.trim() && t !== sessionId);
+        const label = (named ?? "").trim().slice(0, 200);
+        selfSessions.push({
+          sessionId,
+          ...label ? { label } : {},
+          artifacts: store.getArtifacts(),
+          unansweredQuestionCount: collectUnansweredQuestions(store.getComments()).length,
+          ended: endedStandalone(store)
+        });
+      } catch {
+      }
+    }
+    const inbox = buildInbox({
+      bank,
+      peers,
+      self: { projectRoot: projectRoot2, projectHash: daemonProjectHash, port: boundPort, version: version2, sessions: selfSessions },
+      portWindow: { base: BASE_PORT, span: PORT_SPAN }
+    });
+    if (hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) return c.json({ scope: "full", ...inbox });
+    return c.json(inboxCountsOnly(inbox));
+  });
+  app.get("/api/inbox/verify", async (c) => {
+    const refused2 = inboxGate(c);
+    if (refused2) return refused2;
+    if (!hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) {
+      return c.json({ error: "Companion credential required.", code: ERROR_CODES.daemon_auth_required }, 403);
+    }
+    const port = Number(c.req.query("port"));
+    const hash2 = c.req.query("hash") ?? "";
+    if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash2)) {
+      return c.json({ verified: false });
+    }
+    const identity = await probeDaemonIdentity(port, 1500);
+    const verified = isGuardedDeepLinkTarget(identity, hash2);
+    return c.json({ verified });
   });
   async function sweepProjects() {
     const probes = [];
@@ -50888,6 +51829,12 @@ function createDaemon(deps) {
         // #849 — probeDaemonIdentity validates + carries it; an older peer
         // that omits it reads as 0.
         pendingCount: identity.pendingCount ?? 0,
+        // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
+        // skip views it does not have (focus view, ?artifact=). Optional.
+        ...typeof identity.version === "string" ? { version: identity.version } : {},
+        // #848 — guarded only when the peer's reported hash agrees with
+        // the hash of the root it reports (isGuardedDeepLinkTarget).
+        ...isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {},
         lastActivity: bank.lastActivity,
         openDecisionCount: bank.openDecisionCount
       };
@@ -50934,11 +51881,11 @@ function createDaemon(deps) {
     return c.json({ status: "stopping", pid: process.pid });
   });
   app.get("/api/skill-status", (c) => {
-    const claudeMdPath = path39.join(projectRoot2, "CLAUDE.md");
+    const claudeMdPath = path41.join(projectRoot2, "CLAUDE.md");
     let claudeMdHasMarker = false;
     try {
-      if (fs33.existsSync(claudeMdPath)) {
-        claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+      if (fs34.existsSync(claudeMdPath)) {
+        claudeMdHasMarker = fs34.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
       }
     } catch {
     }
@@ -50974,23 +51921,23 @@ function createDaemon(deps) {
       return c.json({ error: "Demo requests must come from the companion UI." }, 403);
     }
     const MAX_DEMO_SESSIONS = 5;
-    const sessionRoot = path39.resolve(dpDir2, "sessions");
-    const diskIds = fs33.existsSync(sessionRoot) ? fs33.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
+    const sessionRoot = path41.resolve(dpDir2, "sessions");
+    const diskIds = fs34.existsSync(sessionRoot) ? fs34.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
     const demoIds = [.../* @__PURE__ */ new Set([...diskIds, ...Array.from(sessions.keys()).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id))])].sort();
     while (demoIds.length >= MAX_DEMO_SESSIONS) {
       const oldest = demoIds.shift();
       demoRuns.get(oldest)?.();
       demoRuns.delete(oldest);
       sessions.get(oldest)?.dispose();
-      const demoDir = path39.resolve(sessionRoot, oldest);
-      if (path39.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
-      fs33.rmSync(demoDir, { recursive: true, force: true });
+      const demoDir = path41.resolve(sessionRoot, oldest);
+      if (path41.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
+      fs34.rmSync(demoDir, { recursive: true, force: true });
       sessions.delete(oldest);
       sessionMeta.delete(oldest);
       activeSessions.delete(oldest);
       demoReplayEvents.delete(oldest);
     }
-    const sessionId = `demo_${Date.now()}_${randomBytes6(4).toString("hex")}`;
+    const sessionId = `demo_${Date.now()}_${randomBytes7(4).toString("hex")}`;
     const store = createSession(sessionId);
     sessionMeta.set(sessionId, {
       title: "deepPairing demo",
@@ -51010,14 +51957,15 @@ function createDaemon(deps) {
     { epoch: revisionEpoch, counts: sessionRevisions },
     (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot2) ? standaloneCloseout.state(sessionId) : void 0
   ));
-  const __thisDir3 = path39.dirname(fileURLToPath4(import.meta.url));
-  const monorepoWebDist = path39.join(__thisDir3, "../../dist/web");
-  const webDistCandidates = [monorepoWebDist, path39.join(__thisDir3, "web")];
-  const webDistPath = webDistCandidates.find((p) => fs33.existsSync(p)) ?? monorepoWebDist;
+  const __thisDir3 = path41.dirname(fileURLToPath4(import.meta.url));
+  const monorepoWebDist = path41.join(__thisDir3, "../../dist/web");
+  const webDistCandidates = [monorepoWebDist, path41.join(__thisDir3, "web")];
+  const webDistPath = webDistCandidates.find((p) => fs34.existsSync(p)) ?? monorepoWebDist;
   mountStaticUi(app, {
     webDistPath,
     authToken: daemonAuthToken2,
     projectHash: daemonProjectHash,
+    companionToken,
     log: log2
   });
   function cleanup() {
@@ -51038,8 +51986,8 @@ function createDaemon(deps) {
       }
     }
     try {
-      const info = JSON.parse(fs33.readFileSync(daemonInfoFile, "utf-8"));
-      if (info?.pid === process.pid && info?.instanceId === instanceId) fs33.unlinkSync(daemonInfoFile);
+      const info = JSON.parse(fs34.readFileSync(daemonInfoFile, "utf-8"));
+      if (info?.pid === process.pid && info?.instanceId === instanceId) fs34.unlinkSync(daemonInfoFile);
     } catch {
     }
     try {
@@ -51063,7 +52011,7 @@ function createDaemon(deps) {
   function writeDaemonInfo(port) {
     const discovery = { pid: process.pid, instanceId, port, startedAt: startedAt2, projectRoot: projectRoot2, version: version2 };
     try {
-      fs33.mkdirSync(dpDir2, { recursive: true });
+      fs34.mkdirSync(dpDir2, { recursive: true });
       if (resolveTokenPlacement() === "in-repo") {
         writeFile0600(daemonInfoFile, { ...discovery, authToken: daemonAuthToken2 });
         return;
@@ -51344,11 +52292,11 @@ function createDaemon(deps) {
         gateFiresSeen.delete(oldest);
       }
     };
-    const hooksStatePath = path39.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const hooksStatePath = path41.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const broadcastNewFires = () => {
       try {
-        if (!fs33.existsSync(hooksStatePath)) return;
-        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
+        if (!fs34.existsSync(hooksStatePath)) return;
+        const raw2 = JSON.parse(fs34.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string" && !gateFiresSeen.has(f.id)) {
@@ -51398,8 +52346,8 @@ function createDaemon(deps) {
       }
     };
     try {
-      if (fs33.existsSync(hooksStatePath)) {
-        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
+      if (fs34.existsSync(hooksStatePath)) {
+        const raw2 = JSON.parse(fs34.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string") noteGateSeen(f.id);
@@ -51410,10 +52358,10 @@ function createDaemon(deps) {
     } catch {
     }
     try {
-      const hooksDir = path39.dirname(hooksStatePath);
-      fs33.mkdirSync(hooksDir, { recursive: true });
+      const hooksDir = path41.dirname(hooksStatePath);
+      fs34.mkdirSync(hooksDir, { recursive: true });
       const watcher = watch(hooksDir, (_event, filename) => {
-        if (filename === "hooks-state.json" || filename === path39.basename(hooksStatePath)) {
+        if (filename === "hooks-state.json" || filename === path41.basename(hooksStatePath)) {
           broadcastNewFires();
         }
       });
@@ -51425,13 +52373,13 @@ function createDaemon(deps) {
     if (hooksPollIntervalMs > 0 && !hooksPollTimer) {
       let lastStat = "";
       try {
-        const st = fs33.statSync(hooksStatePath);
+        const st = fs34.statSync(hooksStatePath);
         lastStat = `${st.mtimeMs}:${st.size}`;
       } catch {
       }
       hooksPollTimer = setInterval(() => {
         try {
-          const st = fs33.statSync(hooksStatePath);
+          const st = fs34.statSync(hooksStatePath);
           const sig = `${st.mtimeMs}:${st.size}`;
           if (sig === lastStat) return;
           lastStat = sig;
@@ -51471,11 +52419,49 @@ function createDaemon(deps) {
     }
   }
   function maybeAutoOpenBrowser(port) {
-    if (shouldAutoOpenBrowser(env)) {
-      openBrowser(`http://localhost:${port}`).catch((err) => {
-        log2(`Failed to auto-open browser: ${err}`);
-      });
+    const url2 = `http://localhost:${port}`;
+    const decision = decideAutoOpen({
+      env,
+      projectHash: daemonProjectHash,
+      projectRoot: projectRoot2,
+      store: autoOpenState,
+      now: autoOpenClock
+    });
+    if (decision.open) {
+      const record3 = (outcome, error51) => recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, outcome, ...error51 ? { error: error51 } : {} });
+      return openBrowser(url2).then(
+        (result2) => {
+          if (!isUnconfirmedLaunch(result2)) {
+            record3("opened");
+            return;
+          }
+          record3("handed-off");
+          log2(`Companion UI: ${url2} (browser opener still running after ${Math.round(OPEN_SETTLE_MS / 1e3)}s; if no tab appeared, open this URL)`);
+          void result2.lateExit.then(
+            () => record3("opened"),
+            (err) => {
+              log2(`Browser opener failed after ${Math.round(OPEN_SETTLE_MS / 1e3)}s: ${err}. Companion UI: ${url2}`);
+              const failure = String(err);
+              const saveFailure = (retriesLeft) => {
+                if (disposed || record3("failed", failure)) return;
+                if (retriesLeft > 0) {
+                  scheduleAutoOpenRetry(() => saveFailure(retriesLeft - 1));
+                } else {
+                  log2(`Could not save the late browser opener failure after 3 attempts. Open the companion manually: ${url2}`);
+                }
+              };
+              saveFailure(2);
+            }
+          );
+        },
+        (err) => {
+          log2(`Failed to auto-open browser: ${err}. Companion UI: ${url2}`);
+          record3("failed", String(err));
+        }
+      );
     }
+    log2(describeNoOpen(decision, url2));
+    return Promise.resolve();
   }
   let pingTimer = null;
   let evictTimer = null;
@@ -51483,11 +52469,11 @@ function createDaemon(deps) {
     const pingDecision = decidePing(env);
     if (pingDecision.shouldSend) {
       pingTimer = setTimeout(() => {
-        const claudeMdPath = path39.join(projectRoot2, "CLAUDE.md");
+        const claudeMdPath = path41.join(projectRoot2, "CLAUDE.md");
         let claudeMdHasMarker = false;
         try {
-          if (fs33.existsSync(claudeMdPath)) {
-            claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+          if (fs34.existsSync(claudeMdPath)) {
+            claudeMdHasMarker = fs34.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
           }
         } catch {
         }
@@ -51637,21 +52623,21 @@ var remoteReviewOrigin = parseRemoteReviewOrigin(process.env.DEEPPAIRING_PUBLIC_
 var remoteReviewPort = remoteReviewOrigin ? readRemoteReviewPort(process.env.DEEPPAIRING_REMOTE_PORT, BASE_PORT, PORT_SPAN) : void 0;
 var MAX_PORT_ATTEMPTS = 10;
 var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(process.cwd()).projectRoot;
-var dpDir = path40.join(projectRoot, ".deeppairing");
-var logFile = path40.join(dpDir, "daemon.log");
+var dpDir = path42.join(projectRoot, ".deeppairing");
+var logFile = path42.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
 var daemonAuthToken = crypto10.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
   try {
-    const stat = fs34.statSync(logFile);
+    const stat = fs35.statSync(logFile);
     if (stat.size < LOG_MAX_BYTES) return;
     for (let i = LOG_KEEP_FILES - 1; i >= 1; i--) {
       const src = i === 1 ? logFile : `${logFile}.${i - 1}`;
       const dst = `${logFile}.${i}`;
       try {
-        if (fs34.existsSync(src)) fs34.renameSync(src, dst);
+        if (fs35.existsSync(src)) fs35.renameSync(src, dst);
       } catch {
       }
     }
@@ -51662,9 +52648,9 @@ function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [daemon] ${msg}
 `;
   try {
-    fs34.mkdirSync(path40.dirname(logFile), { recursive: true });
+    fs35.mkdirSync(path42.dirname(logFile), { recursive: true });
     maybeRotateLog();
-    fs34.appendFileSync(logFile, line);
+    fs35.appendFileSync(logFile, line);
   } catch {
   }
 }
@@ -51826,7 +52812,7 @@ Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
   daemon.startHeartbeat(port);
   daemon.startHooksWatcher();
   log(`Daemon running on http://localhost:${port}`);
-  daemon.maybeAutoOpenBrowser(port);
+  void daemon.maybeAutoOpenBrowser(port);
   daemon.scheduleInstallHealthPing();
   process.on("exit", () => daemon.cleanup());
 }

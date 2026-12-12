@@ -22,7 +22,7 @@
  * static-UI catch-all — is preserved exactly and commented at each site.
  */
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { WebSocketServer } from "ws";
 import type { WebSocket } from "ws";
@@ -30,8 +30,7 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 
-import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { ERROR_CODES } from "../error-codes.js";
 import { FileStore } from "../store/file-store.js";
 import type { LiveDecisionSource } from "../store/session-scan.js";
@@ -67,13 +66,15 @@ import {
   type HeartbeatState,
   type ErrorEmittingWatcher,
 } from "./watchdog.js";
-import { shouldAutoOpenBrowser } from "./auto-open.js";
+import { createFileAutoOpenStateStore, decideAutoOpen, describeNoOpen, recordAutoOpenResult, type AutoOpenStateStore } from "./auto-open.js";
+import { createSpawnOpener, isUnconfirmedLaunch, OPEN_SETTLE_MS, type OpenBrowser } from "./browser-opener.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
-import { summarizeProject } from "../store/context-bank.js";
+import { summarizeProject, getContextBank, type ContextBank } from "../store/context-bank.js";
+import { buildInbox, inboxCountsOnly, COMPANION_TOKEN_HEADER, INBOX_BANK_TTL_MS, type InboxLiveSession, type InboxPeer } from "../store/inbox.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 // Static on purpose — see the note in client.ts (a dynamic import of
 // lifecycle.ts broke the plugin bundle's module initialisation order).
-import { probeDaemonIdentity, type DaemonIdentity } from "./lifecycle.js";
+import { probeDaemonIdentity, isGuardedDeepLinkTarget, type DaemonIdentity } from "./lifecycle.js";
 import { PageWatcher, type PageWatchDeps } from "./page-watch.js";
 import { StandaloneCloseout } from "./standalone-closeout.js";
 import { reviewEndedOnConnect } from "./socket-review-state.js";
@@ -91,16 +92,6 @@ import { isDraftAwaitingReview } from "../mcp/tools/types.js";
  * dep. macOS = open, Linux = xdg-open, Windows = start. Best-effort: failure
  * is logged but non-fatal.
  */
-async function defaultOpenBrowser(url: string): Promise<void> {
-  const cmd = process.platform === "darwin" ? "open"
-    : process.platform === "win32" ? "cmd"
-    : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-  child.on("error", () => {}); // swallow spawn errors (e.g. xdg-open missing on headless Linux)
-  child.unref();
-}
-
 /** Minimal structural type for the accept socket the upgrade handler rides —
  *  matches how index.ts always called it: `(server as any).on?.("upgrade", …)`. */
 
@@ -164,8 +155,16 @@ export interface CreateDaemonDeps {
    * Production (index.ts) never passes it.
    */
   version?: string;
-  /** H4 — browser opener; injectable so the #152 guard test can observe calls. */
-  openBrowser?: (url: string) => Promise<void>;
+  /** H4 — browser opener; injectable so the #152 guard test can observe calls.
+   *  #871: may resolve to an unconfirmed launch (see browser-opener.ts). */
+  openBrowser?: OpenBrowser;
+  /** #871 — the auto-open state (first start per project, machine-wide
+   *  coalescing window). Defaults to the file store under ~/.deeppairing. */
+  autoOpenState?: AutoOpenStateStore;
+  /** #871 — wall clock for the auto-open policy (tests inject one). */
+  autoOpenClock?: () => number;
+  /** Schedule another attempt to save a late opener failure. */
+  scheduleAutoOpenRetry?: (retry: () => void) => void;
   /** #680 slice 3 — overrides for the page file watch (watcher factory,
    *  poll/quiet/rate timings, gate). Tests only; production uses the defaults. */
   pageWatch?: Partial<Pick<PageWatchDeps, "watch" | "pollIntervalMs" | "quietMs" | "minIntervalMs" | "gate">>;
@@ -187,6 +186,9 @@ export interface CreateDaemonDeps {
   /** #470 — test seam: throw at a named point of an admitted operation to
    *  simulate a crash there. Production never passes it. */
   stanceExceptionFault?: (point: StanceFaultPoint, operationId: string) => void;
+  /** Test seam: the companion credential (#848). Production mints one in
+   *  memory at start; it is never written anywhere. */
+  companionToken?: string;
 }
 
 export interface Daemon {
@@ -222,8 +224,10 @@ export interface Daemon {
   startHeartbeat: (port: number) => ReturnType<typeof setInterval>;
   /** X7 + H1-2 — hooks-state watcher through guardWatcher. */
   startHooksWatcher: () => void;
-  /** H4/#152 — auto-open gated on shouldAutoOpenBrowser(env). */
-  maybeAutoOpenBrowser: (port: number) => void;
+  /** H4/#152/#871 — auto-open gated on decideAutoOpen (env opt-outs, the
+   *  DEEPPAIRING_AUTO_OPEN mode, first start, machine-wide coalescing). The
+   *  promise settles (never rejects) once a launch's outcome is recorded. */
+  maybeAutoOpenBrowser: (port: number) => Promise<void>;
   /** R4 — install-health ping gated on decidePing(env). */
   scheduleInstallHealthPing: () => void;
   /** Flush every session + remove daemon.json and the III9 token sidecar. */
@@ -239,6 +243,12 @@ export interface Daemon {
 }
 
 export function createDaemon(deps: CreateDaemonDeps): Daemon {
+  // #848 — the companion credential: held in memory, injected only into the
+  // served index.html (static-ui.ts). Wrappers get the bearer from daemon.json
+  // and never see this, so companion-only reads (other projects' pending
+  // titles) separate the companion from wrapper clients BY CONSTRUCTION. Not
+  // a defense against same-uid code, which can GET / — see SECURITY.md.
+  const companionToken = deps.companionToken ?? randomBytes(32).toString("hex");
   const {
     projectRoot,
     authToken: daemonAuthToken,
@@ -249,7 +259,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     remoteReviewOrigin,
     env = process.env,
     version = SERVER_VERSION,
-    openBrowser = defaultOpenBrowser,
+    openBrowser = createSpawnOpener(),
+    autoOpenState = createFileAutoOpenStateStore(),
+    autoOpenClock = Date.now,
+    scheduleAutoOpenRetry = (retry) => { setTimeout(retry, 250).unref(); },
     watch = (dir, listener) => fs.watch(dir, listener),
     heartbeatIntervalMs = 30_000,
     hooksPollIntervalMs = 750,
@@ -852,7 +865,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // wrapper's ensureDaemon can tell "this daemon is running OLD code" and
     // restart it instead of silently adopting the stale process. This is the
     // authoritative source (daemon.json mirrors it for a no-HTTP probe).
-    return c.json({ pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount() });
+    // #848 — deepLinkProjectGuard: this daemon's companion strips a deep link
+    // whose `project=` is not its hash (web/src/main.tsx), so an inbox in
+    // another project may link here directly.
+    return c.json({ pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
   });
 
   // MP1 (multi-project spike) — discover every live deepPairing daemon so the
@@ -877,22 +893,125 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // instead of each launching their own 128-probe fan-out.
   let projectsSweepInFlight: Promise<unknown> | null = null;
 
-  app.get("/api/projects", async (c) => {
-    const fresh = c.req.query("fresh") === "1";
+  async function readProjectsSweep(fresh: boolean): Promise<unknown> {
     // fresh=1 bypasses the TTL but still rides a <2s-old result — CORS blocks
     // cross-origin READS, not request execution, so without this floor a
     // drive-by page could force back-to-back 128-probe sweeps.
     const maxAge = fresh ? 2_000 : PROJECTS_SWEEP_TTL_MS;
     if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return c.json(projectsSweepCache.payload as any);
+      return projectsSweepCache.payload;
     }
     if (!projectsSweepInFlight) {
       projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
     }
-    const payload = await projectsSweepInFlight;
+    return projectsSweepInFlight;
+  }
+
+  app.get("/api/projects", async (c) => {
+    const payload = await readProjectsSweep(c.req.query("fresh") === "1");
     return c.json(payload as any);
+  });
+
+  // #848 — the companion credential check (constant-time).
+  function hasCompanionToken(header: string | undefined): boolean {
+    if (!header) return false;
+    const a = Buffer.from(header);
+    const b = Buffer.from(companionToken);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** Bearer + this daemon's hash, checked here rather than inherited from
+   *  mount-order middleware. Null when both pass. */
+  function inboxGate(c: Context): Response | null {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken}`) {
+      return c.json({ error: "Authorization required to read the inbox.", code: ERROR_CODES.daemon_auth_required }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch", code: ERROR_CODES.project_hash_mismatch }, 403);
+    }
+    return null;
+  }
+
+  // #848 — the CROSS-PROJECT INBOX (store/inbox.ts). A derived read over the
+  // context bank's DISK scan (item data — no daemon-to-daemon fetch) and the
+  // /api/projects sweep above (which projects are live, on which port). The
+  // bank walk is cached for INBOX_BANK_TTL_MS (> the 30s poll) and the sweep
+  // for 35s, so polls share one walk per window; a poll that lands after
+  // expiry DOES re-walk (see store/__tests__/inbox-cost.test.ts).
+  //
+  // SCOPE (Sol, #869): other projects' titles, worker labels, roots, names and
+  // hashes are COMPANION-ONLY. Bearer + hash alone (what a wrapper holds) gets
+  // aggregate counts; the full rows also need the companion credential.
+  app.get("/api/inbox", async (c) => {
+    const refused = inboxGate(c);
+    if (refused) return refused;
+    const fresh = c.req.query("fresh") === "1";
+    let peers: InboxPeer[] = [];
+    try {
+      const sweep = (await readProjectsSweep(fresh)) as { projects?: InboxPeer[] };
+      peers = sweep.projects ?? [];
+    } catch (err) {
+      // No sweep = every peer reads as offline; the list itself still renders.
+      log(`[inbox] project sweep failed: ${err}`);
+    }
+    let bank: ContextBank;
+    try {
+      // INBOX_BANK_TTL_MS (35s) outlives the 30s poll: one walk per window
+      // for every tab, measured at ~130-175ms for 30 projects x 50 sessions.
+      bank = getContextBank({ fresh, ttlMs: INBOX_BANK_TTL_MS });
+    } catch (err) {
+      log(`[inbox] bank read failed, using this project only: ${err}`);
+      bank = { generatedAt: new Date().toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
+    }
+    const selfSessions: InboxLiveSession[] = [];
+    for (const [sessionId, store] of sessions.entries()) {
+      try {
+        const meta = sessionMeta.get(sessionId);
+        // A wrapper that registered without a title gets its session id as one.
+        const named = [meta?.label, meta?.title].find((t) => t && t.trim() && t !== sessionId);
+        const label = (named ?? "").trim().slice(0, 200);
+        selfSessions.push({
+          sessionId,
+          ...(label ? { label } : {}),
+          artifacts: store.getArtifacts(),
+          unansweredQuestionCount: collectUnansweredQuestions(store.getComments()).length,
+          ended: endedStandalone(store),
+        });
+      } catch {
+        // A store that can't render (damaged end marker) falls back to its disk row.
+      }
+    }
+    const inbox = buildInbox({
+      bank,
+      peers,
+      self: { projectRoot, projectHash: daemonProjectHash, port: boundPort, version, sessions: selfSessions },
+      portWindow: { base: BASE_PORT, span: PORT_SPAN },
+    });
+    if (hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) return c.json({ scope: "full", ...inbox });
+    return c.json(inboxCountsOnly(inbox));
+  });
+
+  // #848 — click-time identity check for a peer row. The browser cannot read
+  // another daemon's /api/daemon-info cross-origin (CORS), so it asks its own
+  // daemon to probe that one port right now: still the expected project, and
+  // still enforcing the deep-link project check? Companion-only, like the rows
+  // it serves; one loopback probe of one in-window port per click.
+  app.get("/api/inbox/verify", async (c) => {
+    const refused = inboxGate(c);
+    if (refused) return refused;
+    if (!hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) {
+      return c.json({ error: "Companion credential required.", code: ERROR_CODES.daemon_auth_required }, 403);
+    }
+    const port = Number(c.req.query("port"));
+    const hash = c.req.query("hash") ?? "";
+    if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash)) {
+      return c.json({ verified: false });
+    }
+    const identity = await probeDaemonIdentity(port, 1500);
+    const verified = isGuardedDeepLinkTarget(identity, hash);
+    return c.json({ verified });
   });
 
   async function sweepProjects(): Promise<unknown> {
@@ -927,6 +1046,12 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           // #849 — probeDaemonIdentity validates + carries it; an older peer
           // that omits it reads as 0.
           pendingCount: identity.pendingCount ?? 0,
+          // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
+          // skip views it does not have (focus view, ?artifact=). Optional.
+          ...(typeof identity.version === "string" ? { version: identity.version } : {}),
+          // #848 — guarded only when the peer's reported hash agrees with
+          // the hash of the root it reports (isGuardedDeepLinkTarget).
+          ...(isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {}),
           lastActivity: bank.lastActivity,
           openDecisionCount: bank.openDecisionCount,
         };
@@ -1146,6 +1271,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     webDistPath,
     authToken: daemonAuthToken,
     projectHash: daemonProjectHash,
+    companionToken,
     log,
   });
 
@@ -1767,18 +1893,67 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     }
   }
 
-  function maybeAutoOpenBrowser(port: number): void {
-    // H4: auto-open the companion UI on first daemon start. Skip if the user
-    // set DEEPPAIRING_NO_OPEN=1 (#152 — scripted/CI/agent-driven starts) or
-    // DEEPPAIRING_OPEN_BROWSER=0/false (legacy opt-out; CI, VS Code extension
-    // mode, etc.) — see auto-open.ts for why this is an env var and not TTY
-    // sniffing. Skip if we're adopting an already-running daemon (only this
-    // fresh process hits this code path).
-    if (shouldAutoOpenBrowser(env)) {
-      openBrowser(`http://localhost:${port}`).catch((err) => {
-        log(`Failed to auto-open browser: ${err}`);
-      });
+  function maybeAutoOpenBrowser(port: number): Promise<void> {
+    // H4: auto-open the companion UI. Hard opt-outs: DEEPPAIRING_NO_OPEN=1
+    // (#152 — scripted/CI/agent-driven starts) and DEEPPAIRING_OPEN_BROWSER=0
+    // (legacy; CI, VS Code extension mode) — see auto-open.ts for why this is
+    // an env var and not TTY sniffing. #871: in `first` mode only a project's
+    // first start opens, at most once per ~2 minutes machine-wide, so
+    // reopening many sessions doesn't open a tab per daemon. Only this fresh
+    // process hits this code path (an adopted daemon never does).
+    const url = `http://localhost:${port}`;
+    const decision = decideAutoOpen({
+      env,
+      projectHash: daemonProjectHash,
+      projectRoot,
+      store: autoOpenState,
+      now: autoOpenClock,
+    });
+    if (decision.open) {
+      const record = (outcome: "opened" | "handed-off" | "failed", error?: string) =>
+        recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, outcome, ...(error ? { error } : {}) });
+      return openBrowser(url).then(
+        (result) => {
+          if (!isUnconfirmedLaunch(result)) {
+            record("opened");
+            return;
+          }
+          // The opener outlived the settle window. Probably the browser has
+          // it, but no tab is confirmed: say so, keep the manual route in the
+          // same line, and treat it as handed off (no blind retry).
+          record("handed-off");
+          log(`Companion UI: ${url} (browser opener still running after ${Math.round(OPEN_SETTLE_MS / 1000)}s; if no tab appeared, open this URL)`);
+          // A late exit resolves it: exit 0 confirms; a non-zero exit is the
+          // reported failure after all — it undoes the hand-off (bounded retry,
+          // coalesced projects released). Nothing awaits this; an opener that
+          // never exits leaves the launch handed off.
+          void result.lateExit.then(
+            () => record("opened"),
+            (err) => {
+              log(`Browser opener failed after ${Math.round(OPEN_SETTLE_MS / 1000)}s: ${err}. Companion UI: ${url}`);
+              const failure = String(err);
+              // Retry only this attempt's failure record, never the opener or handoff.
+              const saveFailure = (retriesLeft: number): void => {
+                if (disposed || record("failed", failure)) return;
+                if (retriesLeft > 0) {
+                  scheduleAutoOpenRetry(() => saveFailure(retriesLeft - 1));
+                } else {
+                  log(`Could not save the late browser opener failure after 3 attempts. Open the companion manually: ${url}`);
+                }
+              };
+              saveFailure(2);
+            },
+          );
+        },
+        (err) => {
+          // A failed ATTEMPT, not a suppression: `first` retries next start.
+          log(`Failed to auto-open browser: ${err}. Companion UI: ${url}`);
+          record("failed", String(err));
+        },
+      );
     }
+    log(describeNoOpen(decision, url));
+    return Promise.resolve();
   }
 
   let pingTimer: ReturnType<typeof setTimeout> | null = null;

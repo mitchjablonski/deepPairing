@@ -24305,7 +24305,13 @@ var PreflightNearMissSchema = external_exports.object({
    * replacing context ("remove X", "don't switch to X"). The proposal was
    * admitted for review instead of refused; `why` names the cue.
    */
-  negated: external_exports.boolean().optional()
+  negated: external_exports.boolean().optional(),
+  /**
+   * #866 slice 2 — set when a session stance matched only through this
+   * human-confirmed alias. Admitted for review instead of refused, like
+   * `negated`.
+   */
+  alias: external_exports.string().optional()
 });
 var PreflightBlockSummarySchema = external_exports.object({
   source: external_exports.enum(["session", "team"]),
@@ -30679,7 +30685,7 @@ function resolveProjectRoot(opts = {}) {
 }
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.";
 var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
@@ -30694,10 +30700,12 @@ function askJson(reason) {
 }
 var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
 var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
+var REMOTE_INVITE_AND_STANCE_ASK_REASON = "The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.";
+var BOTH_ASK_JSON = askJson(REMOTE_INVITE_AND_STANCE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
+# If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
@@ -30744,8 +30752,11 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    inv = (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
+    st = (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    if (inv && st) { print ${JSON.stringify(BOTH_ASK_JSON)}; exit 0 }
+    if (inv) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
+    if (st) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
@@ -31071,19 +31082,19 @@ var PROTOCOL_PREAMBLE = [
   // Marking the escalated-only steps makes the procedural checklist agree with
   // the taxonomy instead of quietly overriding it.
   "Happy path, in order \u2014 this is the ESCALATED arc in full. Steps tagged [ESCALATED ONLY] are the pre-work gates the TRIVIAL and LOW-RISK-FEATURE classes skip; everything else applies at every class:",
-  "  1. recall (mode='any', query='<the concept you're about to propose>') \u2014 check prior stances/decisions before proposing. mode='any' REQUIRES a query; to browse the whole ledger instead, call mode='philosophy' with an empty query.",
-  "  2. present_findings \u2014 [ESCALATED ONLY] after researching; structured Evidence (filePath, lineStart, lineEnd, snippet), not plain-text bullets. Name each finding's `concept` \u2014 the preferred place to name a pattern.",
+  "  1. recall (mode='any', query='<the concept you're about to propose>') \u2014 check prior stances/decisions before proposing. mode='any' REQUIRES a query; to browse, use mode='philosophy' with an empty query.",
+  "  2. present_findings \u2014 [ESCALATED ONLY] after researching; structured Evidence (filePath, lineStart, lineEnd, snippet), not plain-text bullets. Name each finding's `concept`.",
   "  3. check_feedback \u2014 poll in a loop (~30s; on WAITING, call again). Don't ask in the terminal.",
-  "  4. present_options \u2014 each choice as its OWN card (2-4 options + a `concept`); stakes='high' for hard-to-reverse calls (schema/auth/infra). Never bury or interleave a decision inside a plan (skips the pros/cons review; the ledger never learns your pick).",
-  "  5. present_spec and/or present_plan \u2014 [ESCALATED ONLY] for small multi-file work (one changeset, no architectural decision beyond the options card) present just ONE: spec when the WHAT needs agreement, plan when the HOW/sequence does. Stack BOTH (spec before the plan) only for genuinely large features. LEAD WITH A VISUAL, not prose: attach `visuals[]` (stable `id` + `kind`) \u2014 'diagram' (Mermaid: flowchart=architecture, erDiagram=schema, sequenceDiagram=flow; quote labels with punctuation like ()#: and use `<br/>` not `\\n`); 'file_map' (create/modify/delete set); 'annotated_code' (real `code`+`filePath`, line-anchored `annotations[]` at the exact lines changing and why); 'prototype' (sandboxed `html`).",
-  "  6. Present code as it lands \u2014 the DEFAULT is a batched present_changeset at each feature boundary (per-file diffs + review state). present_code_change is the EXCEPTION \u2014 a single-file surgical change, or when the human asks first; and when that single-file, no-decision fix IS the whole task, it self-summarizes and closes it (fold the what-changed-and-why into its reasoning \u2014 no separate debrief). Don't stream a log_reasoning card per step \u2014 name the concept on the finding; a `visuals[]` diagram on the changeset/debrief shows the blast radius.",
-  "  7. present_debrief \u2014 END every feature/autonomous run with exactly ONE (carve-out: a single-file, no-decision surgical fix closes with its own self-summarizing present_code_change instead): what changed + why, the decisions you made WITHOUT the human, what needs their eyes, what you deferred, an ask-anything thread \u2014 the primary comprehension surface. Put the full story IN it, never 'details in chat'.",
+  "  4. present_options \u2014 each choice as its OWN card (2-4 options + a `concept`); stakes='high' for hard-to-reverse calls (schema/auth/infra). Lead with the consequence: what happens today, what changes, who's affected, what a wrong pick costs (one concrete failure), what stays open. Give your recommendation and a credible alternative, each with its downside; your pair can ask why or send a new constraint without picking. Details go last. Never bury or interleave a decision inside a plan (the ledger never learns your pick).",
+  "  5. present_spec and/or present_plan \u2014 [ESCALATED ONLY] for small multi-file work (one changeset, no architectural decision beyond the options card) present just ONE: spec when the WHAT needs agreement, plan when the HOW/sequence does. Stack BOTH (spec before the plan) only for genuinely large features. Lead with the consequence, as for options, shown AS A VISUAL, not prose; a spec makes the agreed failure case a testable requirement: attach `visuals[]` (stable `id` + `kind`) \u2014 'diagram' (Mermaid; quote labels with punctuation like ()#: and use `<br/>` not `\\n`); 'file_map' (create/modify/delete set); 'annotated_code' (real `code`+`filePath`, line-anchored `annotations[]` at the exact lines changing and why); 'prototype' (sandboxed `html`).",
+  "  6. Present code as it lands \u2014 the DEFAULT is a batched present_changeset at each feature boundary. present_code_change is the EXCEPTION \u2014 a single-file surgical change, or when the human asks first; as the whole task it closes it too (see TRIVIAL). No log_reasoning card per step; a `visuals[]` diagram on the changeset/debrief shows the blast radius.",
+  "  7. present_debrief \u2014 END every feature/autonomous run with exactly ONE (carve-out: a single-file, no-decision surgical fix closes with its own self-summarizing present_code_change instead): what changed + why, decisions you made WITHOUT the human, what needs their eyes, what you deferred. Per concern, side by side: the agreed criterion, the behavior delivered, the check and result, the build it covered, the source (agent report, independent evidence, or did not run) and remaining risk. Plan-only work is untested. 'Tests passed' never stands in for the behavior or an older build, and a missing check is never a pass. A plan approval or End never accepts the implementation. Full story IN it, never 'details in chat'.",
   "  8. check_feedback again \u2014 let your pair review in the UI.",
-  "Explaining how existing code WORKS (onboarding, 'how does auth work here?', a spike), not reporting problems or digesting a change? Use present_explainer \u2014 a read-only walk-through: overview + sections[] anchored to real Evidence + an ask-anything thread. Not present_findings (problems) or present_debrief (a change you made). Attach `visuals[]` (a diagram transfers best) and `unknowns[]` \u2014 the gaps you couldn't check.",
+  "Explaining how existing code WORKS? present_explainer: overview + sections[] anchored to Evidence, plus `visuals[]` and `unknowns[]` (gaps you couldn't check).",
   // Hygiene (skill-usage review): the non-code→decision law lived only in
   // SKILL.md, invisible to a bare-MCP consumer. Route it here too.
-  "Understanding a NON-CODE thing (a doc, message, request)? Route through a DECISION, not a read-only explainer walk \u2014 each interpretation/ambiguity a present_options card your pair must resolve, closing on the call they make. Understanding that rides a decision gets consumed; a read-only walk dies as optional narration.",
-  "REVISING a plan/spec/decision you already presented? Call revise_artifact (mode='supersede') with its id + new content \u2014 don't re-post a fresh present_*. Re-posting orphans the thread; superseding links versions with a clean before/after diff.",
+  "Understanding a NON-CODE thing (a doc, message, request)? Route it through DECISIONS, not an explainer: each interpretation or ambiguity is a present_options card your pair resolves. Understanding that rides a decision gets consumed.",
+  "REVISING a presented plan/spec/decision? revise_artifact (mode='supersede') with its id + new content; don't re-post a fresh present_* (it orphans the thread). Its `reason` says, per comment id, whether you adopted, countered, deferred or couldn't meet it, and why. An open tradeoff stays theirs: your reply, a seen mark, silence, End or approval of an earlier version never settles it.",
   "Pull the full protocol from deeppairing://onboarding. present_* refuse proposals matching a past rejected approach."
 ].join("\n");
 var DETAIL_DENSITY_TERSE_GUIDANCE = "";
@@ -32430,6 +32441,67 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   }
   return firstNegated;
 }
+var MAX_STANCE_ALIASES = 12;
+var STANCE_ALIAS_MIN = 3;
+var STANCE_ALIAS_MAX = 60;
+function tidyAlias(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function cleanStanceAliases(raw, cap = MAX_STANCE_ALIASES) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const v2 of raw) {
+    if (typeof v2 !== "string") continue;
+    const a = tidyAlias(v2);
+    if (a.length < STANCE_ALIAS_MIN || a.length > STANCE_ALIAS_MAX) continue;
+    const key2 = a.toLowerCase();
+    if (seen.has(key2)) continue;
+    seen.add(key2);
+    out.push(a);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache = new TokenCache();
+  let firstNegated = null;
+  for (const rej of rejected) {
+    if (rej.origin === "page_rule_out") continue;
+    const aliases = cleanStanceAliases(rej.aliases);
+    if (aliases.length === 0) continue;
+    for (const alias of aliases) {
+      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
+      const take = (m, contexts) => {
+        if (!opts.negationGuard) return m;
+        const cue = negatedContextCue(contexts, stanceText);
+        if (!cue) return m;
+        firstNegated ??= { ...m, negated: { cue } };
+        return null;
+      };
+      const lower = alias.toLowerCase();
+      const tokens = cache.distinct(alias);
+      for (const pp of prepared) {
+        if (!pp.lower) continue;
+        if (containsAsPhrase(pp.lower, lower)) {
+          const m = take({ proposal: pp.raw, rejected: rej, via: "surface", alias }, opts.negationGuard ? phraseContexts(pp, lower) : []);
+          if (m) return m;
+        }
+        if (tokens.length >= 2) {
+          const seg = conceptSegmentMatch(tokens, pp);
+          if (seg) {
+            const located = opts.negationGuard ? pp.segments.filter((g) => tokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, tokens)) : [];
+            const contexts = located.every((c) => c !== null) ? located : [];
+            const m = take({ proposal: pp.raw, rejected: rej, via: "concept", segment: seg.text, alias }, contexts);
+            if (m) return m;
+          }
+        }
+      }
+    }
+  }
+  return firstNegated;
+}
 var NEGATION_CUE = /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
 function cueText(text) {
   return text.toLowerCase().replace(/’/g, "'");
@@ -32580,6 +32652,26 @@ function runPreflight(input) {
         }
       }
     }
+    if (!match || match.negated) {
+      const aliasMatch = match ? null : findStanceAliasMatch(proposalStrings, rejectedApproaches, { negationGuard: true });
+      if (aliasMatch && !aliasMatch.negated) {
+        caution = buildAliasCaution(aliasMatch);
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          alias: aliasMatch.alias,
+          why: `Matched "${aliasMatch.alias}", a name you confirmed for this stance, so it was admitted with this note instead of refused.`
+        });
+      } else if (aliasMatch?.negated) {
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          why: `Mentions "${aliasMatch.alias}", a name you confirmed for this stance, but in a removing or replacing context ("${aliasMatch.negated.cue}"), so it was not asked about.`
+        });
+      }
+    }
     if (match?.negated) {
       caution = buildCaution(match, match.negated.cue);
       nearMisses.push({
@@ -32709,6 +32801,29 @@ Team rationale: "${pref.rationale}"${attribution}.${scope}
       nearMisses
     },
     ...caution ? { caution } : {}
+  };
+}
+function buildAliasCaution(match) {
+  const rej = match.rejected;
+  const reasonLine = rej.reason ? `
+Prior rejection reason: "${rej.reason}"` : "";
+  const where = match.segment ? ` (in "${match.segment.trim().slice(0, 160)}")` : "";
+  const message = `REJECTED_APPROACH_ASK: this change matches "${match.alias}"${where}, which you confirmed as another name for your stance "${rej.description}". An alias asks rather than refuses, so it is paused for your review.${reasonLine}
+
+Allow it if it isn't that approach; deny it if it brings that approach back.`;
+  const note = `Also, this change matches "${match.alias}", which you confirmed as another name for your stance "${rej.description}"; on its own that would have been a question for you, not a refusal.${reasonLine}`;
+  return {
+    source: "session",
+    message,
+    note,
+    match: {
+      proposal: match.proposal,
+      description: rej.description,
+      ...rej.reason ? { reason: rej.reason } : {},
+      ...rej.concept ? { concept: rej.concept } : {},
+      via: match.via,
+      alias: match.alias
+    }
   };
 }
 function buildCaution(match, cue) {
@@ -33088,7 +33203,7 @@ function notifyResourcesListChanged(server) {
 }
 var MAX_NUDGES_SPELLED_OUT = 2;
 function hasNegatedStanceMatch(trace) {
-  return !!trace?.nearMisses?.some((n) => n.negated);
+  return !!trace?.nearMisses?.some((n) => n.negated || n.alias);
 }
 function formatPreflightTraceSummary(trace) {
   if (!trace) return "";
@@ -33108,6 +33223,9 @@ function formatPreflightTraceSummary(trace) {
   let out = ` Preflight: ${clauses.join("; ")}.`;
   for (const n of nm.filter((x) => x.negated)) {
     out += ` Stance check (not a block): this mentions your pair's rejected approach "${n.concept}" in a removing or replacing context, so it was admitted instead of refused${n.reason ? ` (their reason: "${n.reason}")` : ""}. If it actually brings that approach back, withdraw it and propose an alternative.`;
+  }
+  for (const n of nm.filter((x) => x.alias && !x.negated)) {
+    out += ` Stance check (not a block): this matches "${n.alias}", which your pair confirmed as another name for their rejected approach "${n.concept}"${n.reason ? ` (their reason: "${n.reason}")` : ""}, so it was admitted with a note instead of refused. If it is that approach, withdraw it and propose an alternative.`;
   }
   const globals = nm.filter((n) => n.source === "global");
   const shown = globals.slice(0, MAX_NUDGES_SPELLED_OUT);
@@ -42261,6 +42379,27 @@ function validateStanceInput(input) {
   }
   return { ok: true, concept, reason };
 }
+function validateStanceAlias(raw) {
+  if (typeof raw !== "string") return { ok: false, error: "An alias must be text." };
+  if (HIDDEN_CHARS.test(raw.replace(/[\t\n\r]/g, " "))) {
+    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
+  }
+  const alias = tidy(raw);
+  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
+    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
+  }
+  if (alias.length > STANCE_ALIAS_MAX) {
+    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
+  }
+  if (scanForSecrets(alias).length > 0) {
+    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
+  if (recovery) {
+    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
+  }
+  return { ok: true, alias };
+}
 function describeStanceCoverage(concept) {
   const lower = concept.toLowerCase();
   const specific = lower.includes(":") ? lower.split(":").slice(1).join(":").trim() : "";
@@ -42279,15 +42418,28 @@ function describeStanceCoverage(concept) {
   lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
   return lines;
 }
+function suggestedAliasesOf(raw) {
+  if (!Array.isArray(raw)) return { accepted: [], dropped: raw === void 0 ? 0 : 1 };
+  const accepted = [];
+  let dropped = 0;
+  for (const r of raw.slice(0, MAX_STANCE_ALIASES)) {
+    const v2 = validateStanceAlias(r);
+    if (v2.ok) accepted.push(v2.alias);
+    else dropped++;
+  }
+  return { accepted, dropped: dropped + Math.max(0, raw.length - MAX_STANCE_ALIASES) };
+}
 async function recordStance(store, input) {
   const v2 = validateStanceInput(input);
   if (!v2.ok) return { status: "invalid", error: v2.error };
+  const suggested = suggestedAliasesOf(input.suggestedAliases);
   const result = await store.addStance({
     concept: v2.concept,
     reason: v2.reason,
     addedVia: input.addedVia,
     requestedBy: input.requestedBy,
-    maxRows: MAX_PROJECT_STANCES
+    maxRows: MAX_PROJECT_STANCES,
+    ...suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {}
   });
   if (result.status === "cap_reached") {
     return {
@@ -44813,7 +44965,32 @@ Read a full session via resource deeppairing://session/{id} or an artifact via d
 }
 
 // src/mcp/tools/record-stance.ts
-var RECORD_STANCE_DESCRIPTION = "Record a project stance the HUMAN explicitly asked for, in their own words (normally via /deeppairing:reject). Pass their text VERBATIM as `text`: \"<what to avoid> -- <why>\". Do not paraphrase, shorten or fix it, and do not split it yourself. NEVER call this on your own initiative, and never to turn your own, a reviewer's, or a tool's prose into a stance. Only when the human asked you to record this exact stance. Add-only: it cannot remove, retire, or change an existing stance. The stance is project-local and matched by words, not meaning: a later present_* proposal containing it is refused with the reason quoted, and a matching Edit/Write asks the human. Show the human the reply verbatim (what was saved, its scope, and what it will and won't catch).";
+function suggestedAliasesNote(raw, outcome) {
+  if (raw === void 0 || outcome.status === "invalid") return "";
+  const { accepted, dropped } = suggestedAliasesOf(raw);
+  const has = (list2, a) => (list2 ?? []).some((x) => x.toLowerCase() === a.toLowerCase());
+  const saved = accepted.filter((a) => has(outcome.row.suggestedAliases, a));
+  const confirmed = accepted.filter((a) => has(outcome.row.aliases, a));
+  const left = accepted.length - saved.length - confirmed.length;
+  const quote = (l) => l.map((a) => `"${a}"`).join(", ");
+  const parts = [];
+  if (saved.length) {
+    parts.push(`
+
+Suggested aliases waiting for the human to review: ${quote(saved)}. They do nothing until the human confirms them in the companion's stance list (or with \`deeppairing stance alias\`); a confirmed alias makes a match ask, never refuse.`);
+  }
+  if (confirmed.length) parts.push(`
+
+Already confirmed by the human (nothing to suggest): ${quote(confirmed)}.`);
+  if (left > 0) parts.push(`
+
+${left} suggested alias${left === 1 ? " was" : "es were"} not saved: this stance already holds the most suggestions it can.`);
+  if (dropped) parts.push(`
+
+${dropped} suggested alias${dropped === 1 ? " was" : "es were"} not saved (empty, too short or long, hidden characters, secret-shaped, or matching a recovery path).`);
+  return parts.join("");
+}
+var RECORD_STANCE_DESCRIPTION = "Record a project stance the HUMAN explicitly asked for, in their own words (normally via /deeppairing:reject). Pass their text VERBATIM as `text`: \"<what to avoid> -- <why>\". Do not paraphrase, shorten or fix it, and do not split it yourself. NEVER call this on your own initiative, and never to turn your own, a reviewer's, or a tool's prose into a stance. Only when the human asked you to record this exact stance. Add-only: it cannot remove, retire, or change an existing stance. You may pass `suggestedAliases` (other names for the same approach); they are only suggestions, inert until the human confirms them in the companion. You cannot add a working alias. The stance is project-local and matched by words, not meaning: a later present_* proposal containing it is refused with the reason quoted, and a matching Edit/Write asks the human. Show the human the reply verbatim (what was saved, its scope, and what it will and won't catch).";
 async function handleRecordStance(ctx, args) {
   if (args?.requestedBy !== "user") {
     return {
@@ -44832,9 +45009,10 @@ async function handleRecordStance(ctx, args) {
   if (!addStance) {
     return { content: [{ type: "text", text: "record_stance: nothing was recorded. This store can't add stances (no project-bound deepPairing store)." }], isError: true };
   }
-  const outcome = await recordStance({ addStance }, { what, why, addedVia: "mcp", requestedBy: "user" });
+  const outcome = await recordStance({ addStance }, { what, why, addedVia: "mcp", requestedBy: "user", suggestedAliases: args?.suggestedAliases });
   const { ok, text } = formatRecordStanceOutcome(outcome, "This project");
-  return ok ? { content: [{ type: "text", text }] } : { content: [{ type: "text", text: `record_stance: ${text}` }], isError: true };
+  if (!ok) return { content: [{ type: "text", text: `record_stance: ${text}` }], isError: true };
+  return { content: [{ type: "text", text: text + suggestedAliasesNote(args?.suggestedAliases, outcome) }] };
 }
 
 // src/daemon/status.ts
@@ -44998,7 +45176,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_options",
         annotations: { title: "Present options", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Present 2\u20134 options with pros/cons/effort/risk for the human to choose. Y5: each option SHOULD include `concept` ({name, oneLineExplanation?}) \u2014 the underlying pattern (e.g. 'external cache service'). Concepts make rejections compound across projects via the philosophy ledger.\n\nSchema note: `options` is an array of 2\u20134 objects. `concept` optional but strongly preferred. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 human selects in the companion UI; don't list options in chat. Call check_feedback for the selection. Set stakes='high' on hard-to-reverse calls (schema/auth/infra) \u2014 the UI weights those decisions visually.",
+        description: "Present 2\u20134 options to choose from. Lead with the consequence: today vs after, who's affected, what a wrong pick costs (one concrete failure), what's open. Give a recommendation and a credible alternative, each with its downside; implementation detail last. Each option SHOULD name a `concept` ({name, oneLineExplanation?}) so rejections compound via the philosophy ledger.\n\nSchema note: `options` is an array of 2\u20134 objects. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 your pair picks, asks why or sends a new constraint in the companion UI, not chat; a recommendation is never consent. Call check_feedback. stakes='high' for hard-to-reverse calls (schema/auth/infra).",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_options)
@@ -45006,7 +45184,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_spec",
         annotations: { title: "Present spec", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Present a feature spec \u2014 objective, requirements (each with rationale + acceptance criteria), optional design, tasks and edge paths. For non-trivial work that needs agreement before code.\n\nSchema note: `requirements` is a non-empty array of `{id, statement, rationale, acceptanceCriteria}`. VISUALS (encouraged): `visuals[]` \u2014 each a stable `id`, a `kind` and `title` (see inputSchema). EDGE PATHS: `edgePaths[]`, each `{id, path, risk, handling?}`: states, call paths, untrusted inputs, inert modes. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 the companion UI is where the human reviews requirements. Don't re-paste in chat. Call check_feedback for the verdict.",
+        description: "Present a feature spec \u2014 objective, requirements (rationale + acceptance criteria), optional design, tasks and edge paths, before code. Lead with today vs after and the cost of getting it wrong; make the agreed failure case a testable requirement.\n\nSchema note: `requirements` is a non-empty array of `{id, statement, rationale, acceptanceCriteria}`. `visuals[]` (encouraged): stable `id`, `kind`, `title`. `edgePaths[]`: `{id, path, risk, handling?}` for states, call paths, untrusted inputs, inert modes. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 your pair reviews requirements in the companion UI, not chat. Call check_feedback for the verdict.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_spec)
@@ -45014,7 +45192,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_plan",
         annotations: { title: "Present plan", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Present an implementation plan as steps with file changes and before/after previews.\n\nSchema note: `steps` needs `description` + `reasoning` each. VISUALS (encouraged): attach `visuals[]` so the human reviews a picture \u2014 each a stable `id` (keep across revisions), a `kind` (diagram/file_map/doc_map/prototype/annotated_code; see inputSchema), and `title`. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 this REPLACES Claude Code's native plan-approval flow. Do NOT call ExitPlanMode after present_plan. The companion UI is the only approval surface; call check_feedback for the verdict.",
+        description: "Present an implementation plan: steps with file changes and before/after previews. Open with what will behave differently and what a wrong step costs. Approval covers the approach; the implementation stays untested until checked.\n\nSchema note: `steps` needs `description` + `reasoning` each. `visuals[]` (encouraged): each a stable `id` (keep across revisions), a `kind` (diagram/file_map/doc_map/prototype/annotated_code; see inputSchema), and `title`. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 this REPLACES Claude Code's native plan approval: do NOT call ExitPlanMode after present_plan. Your pair approves in the companion UI; call check_feedback for the verdict.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_plan)
@@ -45209,7 +45387,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_debrief",
         annotations: { title: "Present debrief", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "At the end of a feature or autonomous run (with one size carve-out \u2014 see Workflow), present ONE debrief summarizing what changed and why \u2014 this is the primary comprehension surface. It carries the narrative `summary`, an ordered `sections[]` walk (each with a `title`, `body`, optional named `concepts[]`, `evidence[]`, and `changesetRef`/`artifactRefs` linking the underlying artifacts), optional `visuals[]` (the shape of what you built \u2014 a diagram carries it faster than prose), `decisionsMade[]` (the calls you made WITHOUT the human \u2014 the accountability block), `needsYourEyes[]` (the prioritized review list), `deferred[]` (what you left undone and why), and optional `openQuestions[]`. The human reads it and can ask ANYTHING in the thread.\n\nSchema note: `title` (artifact-level) and `summary` are REQUIRED; each `sections[]` entry needs a `title`; everything else is optional-tolerant. Put the FULL deliberation IN the content \u2014 writing \"details in chat\" is a protocol violation. INPUT_VALIDATION_FAILED on mismatch.\n\nAccount against a brief (optional): `briefRef: {artifactId}` pins the exact brief version you worked to, and `requirementClaims[]` gives your account per requirement id \u2014 `claim` is met / unmet / unknown; met needs `evidence[]` (e.g. `{kind: 'check', ran, outcome, sourceRevision?}`, `{kind: 'source', evidence}`, `{kind: 'artifact', artifactId}`, `{kind: 'observation', text}`), and `notRun` says what you did not run and why. One claim per id; a bad claim refuses the call. Your pair sees these as agent-reported claims, never as acceptance.\n\nWorkflow: END EVERY feature/autonomous-run with exactly one present_debrief (revise_artifact to supersede if it changes) \u2014 exception: a single-file, no-decision surgical fix closes with its own self-summarizing present_code_change (no separate debrief). SINGLE REVIEW SURFACE \u2014 don't re-summarize in chat. Non-blocking: it records + returns immediately. Call check_feedback for their questions, comments, and verdict.",
+        description: "At the end of a feature or autonomous run (with one size carve-out \u2014 see Workflow), present ONE debrief summarizing what changed and why \u2014 this is the primary comprehension surface. It carries the narrative `summary`, an ordered `sections[]` walk (each with a `title`, `body`, optional named `concepts[]`, `evidence[]`, and `changesetRef`/`artifactRefs` linking the underlying artifacts), optional `visuals[]` (the shape of what you built \u2014 a diagram carries it faster than prose), `decisionsMade[]` (the calls you made WITHOUT the human \u2014 the accountability block), `needsYourEyes[]` (the prioritized review list), `deferred[]` (what you left undone and why), and optional `openQuestions[]`. The human reads it and can ask ANYTHING in the thread.\n\nSchema note: `title` (artifact-level) and `summary` are REQUIRED; each `sections[]` entry needs a `title`; everything else is optional-tolerant. Put the FULL deliberation IN the content \u2014 writing \"details in chat\" is a protocol violation. INPUT_VALIDATION_FAILED on mismatch.\n\nAccount against a brief (optional): `briefRef: {artifactId}` pins the exact brief version you worked to, and `requirementClaims[]` gives your account per requirement id \u2014 `claim` is met / unmet / unknown; met needs `evidence[]` (e.g. `{kind: 'check', ran, outcome, sourceRevision?}`, `{kind: 'source', evidence}`, `{kind: 'artifact', artifactId}`, `{kind: 'observation', text}`), and `notRun` says what you did not run and why. One claim per id; a bad claim refuses the call. Your pair sees these as agent-reported claims, never as acceptance.\n\nEVIDENCE AGAINST THE REQUEST: for each concern (its claim, or its `needsYourEyes` item when there's no spec), put side by side the agreed criterion, the behavior delivered, the check and its result, the build or revision it covered, the source of the evidence and the remaining risk. Label the source as agent report (you ran it), independent evidence (CI or another reviewer, with its run id), or did not run (`notRun` on a claim; with no spec, write \"did not run\" and the risk into the `needsYourEyes` what/why or a section). If only a plan exists, label the implementation untested. \"Tests passed\" never stands in for the requested behavior, and a pass on an earlier build is not a pass on this one. A green UI check doesn't prove what's stored. A missing check never reads as success, and a plan approval or End never accepts the implementation.\n\nWorkflow: END EVERY feature/autonomous-run with exactly one present_debrief (revise_artifact to supersede if it changes) \u2014 exception: a single-file, no-decision surgical fix closes with its own self-summarizing present_code_change (no separate debrief). SINGLE REVIEW SURFACE \u2014 don't re-summarize in chat. Non-blocking: it records + returns immediately. Call check_feedback for their questions, comments, and verdict.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_debrief)
@@ -45408,7 +45586,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "revise_artifact",
         annotations: { title: "Revise artifact", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Revise a prior artifact. `mode: 'supersede'` creates a v(N+1) draft linked via parentId (requires new `content`); the old flips to 'superseded'. `mode: 'retract'` marks the artifact 'retracted' with the reason.\n\nUN-ARMING A REVIEW (R1): normally only a draft/reviewing artifact can be retracted \u2014 an approved one is the human's standing verdict. The one exception is a PR-review session (a changeset with reviewIntent: 'external' present): there, `mode: 'retract'` on an APPROVED findings artifact is how the human's \"actually, don't send that one\" gets expressed, because approval in that session is what ARMS the findings for posting. Use it when they say so; the artifact then cannot be posted.\n\nREVISING AN EXTERNAL CHANGESET (#343): preserve its full GitHub source provenance, including the exact `headSha`, only when the revised surface still represents that same commit. If the PR changed, fetch the new `headRefOid`, present the new diff with that SHA, and get a fresh verdict. Never carry an old SHA onto new code or omit it to fall back to the branch head.\n\nREVISING A DEBRIEF (#572): its brief pin and requirementClaims change as one atomic pair. The pin is the top-level `briefRef: {artifactId}` argument, debrief only; a pin inside `content` is refused. Omit both and the pin and claims carry unchanged. `content.requirementClaims` replaces the whole list (`[]` clears it; nothing is merged), and an omitted `briefRef` keeps the pin. A changed pin needs replacement `content.requirementClaims` in the same call. That omission, an unadmissible pin or `briefRef: null` refuses the whole revision: nothing is written and the earlier version is unchanged.",
+        description: "Revise a prior artifact. `mode: 'supersede'` creates a v(N+1) draft linked via parentId (requires new `content`); the old flips to 'superseded'. `mode: 'retract'` marks the artifact 'retracted' with the reason.\n\nRESPONSE MAP (supersede after feedback): the `reason` names each comment you're answering by the ids check_feedback gave you (`id` or `commentId`, plus `artifactId`, which names that version) and its anchor, and says whether you adopted, countered, deferred or couldn't meet it, and why. Never match by text. If identity is ambiguous, ask. A `stepIndex` doesn't name the same step after a reorder or removal, so say where each comment now maps or that its passage was removed. Keep identical comments separate. Name any tradeoff you introduced. The `reason` is a revision note and resolves no comment. An unresolved tradeoff stays open for your pair: your reply, a seen indicator, silence, ending the review or approval of an earlier version never settles it. Reading a comment is not resolving it.\n\nUN-ARMING A REVIEW (R1): normally only a draft/reviewing artifact can be retracted \u2014 an approved one is the human's standing verdict. The one exception is a PR-review session (a changeset with reviewIntent: 'external' present): there, `mode: 'retract'` on an APPROVED findings artifact is how the human's \"actually, don't send that one\" gets expressed, because approval in that session is what ARMS the findings for posting. Use it when they say so; the artifact then cannot be posted.\n\nREVISING AN EXTERNAL CHANGESET (#343): preserve its full GitHub source provenance, including the exact `headSha`, only when the revised surface still represents that same commit. If the PR changed, fetch the new `headRefOid`, present the new diff with that SHA, and get a fresh verdict. Never carry an old SHA onto new code or omit it to fall back to the branch head.\n\nREVISING A DEBRIEF (#572): its brief pin and requirementClaims change as one atomic pair. The pin is the top-level `briefRef: {artifactId}` argument, debrief only; a pin inside `content` is refused. Omit both and the pin and claims carry unchanged. `content.requirementClaims` replaces the whole list (`[]` clears it; nothing is merged), and an omitted `briefRef` keeps the pin. A changed pin needs replacement `content.requirementClaims` in the same call. That omission, an unadmissible pin or `briefRef: null` refuses the whole revision: nothing is written and the earlier version is unchanged.",
         inputSchema: {
           type: "object",
           properties: {
@@ -45470,7 +45648,8 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
           type: "object",
           properties: {
             text: { type: "string", description: `The human's words, verbatim: "<what to avoid> -- <why>". The reason after " -- " is required.` },
-            requestedBy: { type: "string", enum: ["user"], description: `Who asked. Only "user" is accepted: this tool never records on the agent's own initiative.` }
+            requestedBy: { type: "string", enum: ["user"], description: `Who asked. Only "user" is accepted: this tool never records on the agent's own initiative.` },
+            suggestedAliases: { type: "array", items: { type: "string" }, maxItems: 12, description: `Optional. Other short names for the same approach that you SUGGEST (e.g. "store raw passwords" for "plaintext password storage"). Inert until the human confirms one in the companion's stance list; a confirmed alias makes a match ask, never refuse. You cannot confirm them.` }
           },
           required: ["text", "requestedBy"]
         }
@@ -45942,11 +46121,10 @@ function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
 }
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal });
-    clearTimeout(timer);
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -45956,13 +46134,17 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
     const pendingCount = parsePeerCount(data.pendingCount);
     if (pendingCount !== void 0) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 async function isDaemonRunning(projectRoot2, range = { start: preferredPortFor(projectRoot2), count: MAX_PORT_ATTEMPTS }) {
