@@ -260,6 +260,12 @@ ${renderPageAuthoringGuide()}
     nearest id, so you can find the part of the page it is in), and
     optionally intent ("comment" | "question" | "suggestion"), followUp and
     ruleOut.
+    - A reply on v2 can quote a passage from v1 even after its removal.
+      htmlAnchor.version tells you where the spot was selected. Check the
+      current page before assuming the passage remains. Use parentCommentId
+      with your earlier feedback or inspect the thread in the companion.
+      Answer the reply using its own id and the artifact.id
+      returned with it, even when the anchor is older.
     - ruleOut: the human ruled the anchored text out. Take it out of the
       page. The comment content is their reason.
     - reanchoredFrom: present when the human moved the comment to a new

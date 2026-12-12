@@ -69,6 +69,8 @@ describe("deeppairing guide (#681)", () => {
     ]) {
       expect(guide).toContain(field);
     }
+    expect(guide).toContain("htmlAnchor.version");
+    expect(guide).toMatch(/Answer the reply using its own id and the artifact\.id\s+returned with it/);
     expect(guide).toMatch(/Take it out of the\s+page/);
     expect(guide).toContain("at most 50 items and 64 KiB");
     expect(guide).toMatch(/The verdict and fileWatchRefused claim space\s+first/);
