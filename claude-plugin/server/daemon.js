@@ -2135,7 +2135,7 @@ var require_extension = __commonJS({
       if (dest[name] === void 0) dest[name] = [elem];
       else dest[name].push(elem);
     }
-    function parse4(header) {
+    function parse5(header) {
       const offers = /* @__PURE__ */ Object.create(null);
       let params = /* @__PURE__ */ Object.create(null);
       let mustUnescape = false;
@@ -2275,7 +2275,7 @@ var require_extension = __commonJS({
         }).join(", ");
       }).join(", ");
     }
-    module.exports = { format, parse: parse4 };
+    module.exports = { format, parse: parse5 };
   }
 });
 
@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes6, createHash: createHash7 } = __require("crypto");
+    var { randomBytes: randomBytes7, createHash: createHash9 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2309,7 +2309,7 @@ var require_websocket = __commonJS({
     var {
       EventTarget: { addEventListener: addEventListener2, removeEventListener }
     } = require_event_target();
-    var { format, parse: parse4 } = require_extension();
+    var { format, parse: parse5 } = require_extension();
     var { toBuffer } = require_buffer_util();
     var kAborted = /* @__PURE__ */ Symbol("kAborted");
     var protocolVersions = [8, 13];
@@ -2826,7 +2826,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key2 = randomBytes6(16).toString("base64");
+      const key2 = randomBytes7(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -2956,8 +2956,8 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash7("sha1").update(key2 + GUID).digest("base64");
-        if (res.headers["sec-websocket-accept"] !== digest) {
+        const digest2 = createHash9("sha1").update(key2 + GUID).digest("base64");
+        if (res.headers["sec-websocket-accept"] !== digest2) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
         }
@@ -2986,7 +2986,7 @@ var require_websocket = __commonJS({
           }
           let extensions;
           try {
-            extensions = parse4(secWebSocketExtensions);
+            extensions = parse5(secWebSocketExtensions);
           } catch (err) {
             const message = "Invalid Sec-WebSocket-Extensions header";
             abortHandshake(websocket, socket, message);
@@ -3278,7 +3278,7 @@ var require_subprotocol = __commonJS({
   "../../node_modules/.pnpm/ws@8.21.0/node_modules/ws/lib/subprotocol.js"(exports, module) {
     "use strict";
     var { tokenChars } = require_validation();
-    function parse4(header) {
+    function parse5(header) {
       const protocols = /* @__PURE__ */ new Set();
       let start = -1;
       let end = -1;
@@ -3314,7 +3314,7 @@ var require_subprotocol = __commonJS({
       protocols.add(protocol);
       return protocols;
     }
-    module.exports = { parse: parse4 };
+    module.exports = { parse: parse5 };
   }
 });
 
@@ -3325,7 +3325,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash7 } = __require("crypto");
+    var { createHash: createHash9 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3632,12 +3632,12 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash7("sha1").update(key2 + GUID).digest("base64");
+        const digest2 = createHash9("sha1").update(key2 + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
           "Connection: Upgrade",
-          `Sec-WebSocket-Accept: ${digest}`
+          `Sec-WebSocket-Accept: ${digest2}`
         ];
         const ws = new this.options.WebSocket(null, void 0, this.options);
         if (protocols.size) {
@@ -3724,7 +3724,7 @@ import { createServer as createServerHTTP } from "http";
 import { Http2ServerRequest as Http2ServerRequest2, constants as h2constants } from "http2";
 import { Http2ServerRequest } from "http2";
 import { Readable } from "stream";
-import crypto from "crypto";
+import crypto2 from "crypto";
 var RequestError = class extends Error {
   constructor(message, options) {
     super(message, options);
@@ -4063,7 +4063,7 @@ var buildOutgoingHttpHeaders = (headers) => {
 };
 var X_ALREADY_SENT = "x-hono-already-sent";
 if (typeof global.crypto === "undefined") {
-  global.crypto = crypto;
+  global.crypto = crypto2;
 }
 var outgoingEnded = /* @__PURE__ */ Symbol("outgoingEnded");
 var incomingDraining = /* @__PURE__ */ Symbol("incomingDraining");
@@ -4361,27 +4361,33 @@ var serve = (options, listeningListener) => {
 };
 
 // src/daemon/index.ts
-import crypto9 from "node:crypto";
-import fs33 from "node:fs";
-import path39 from "node:path";
+import crypto10 from "node:crypto";
+import fs34 from "node:fs";
+import path40 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 var STANCE_ALLOW_ASK_MATCHER = "Bash";
-var ASK_JSON = JSON.stringify({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "ask",
-    permissionDecisionReason: STANCE_ALLOW_ASK_REASON
-  }
-});
+function askJson(reason) {
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: reason
+    }
+  });
+}
+var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
+var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
+# It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
 function hexval(h,   i, c, v) {
@@ -4426,6 +4432,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
+    if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
     if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
@@ -5288,10 +5295,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path40) {
-  if (!path40)
+function getElementAtPath(obj2, path41) {
+  if (!path41)
     return obj2;
-  return path40.reduce((acc, key2) => acc?.[key2], obj2);
+  return path41.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -5700,11 +5707,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path40, issues) {
+function prefixIssues(path41, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path40);
+    iss.path.unshift(path41);
     return iss;
   });
 }
@@ -5851,16 +5858,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path40 = []) => {
+  const processError = (error52, path41 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path40, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path41, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else {
-        const fullpath = [...path40, ...issue2.path];
+        const fullpath = [...path41, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -5887,17 +5894,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result2 = { errors: [] };
-  const processError = (error52, path40 = []) => {
+  const processError = (error52, path41 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path40, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path41, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path40, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path41, ...issue2.path]);
       } else {
-        const fullpath = [...path40, ...issue2.path];
+        const fullpath = [...path41, ...issue2.path];
         if (fullpath.length === 0) {
           result2.errors.push(mapper(issue2));
           continue;
@@ -5929,8 +5936,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path40 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path40) {
+  const path41 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path41) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18622,13 +18629,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path40 = ref.slice(1).split("/").filter(Boolean);
-  if (path40.length === 0) {
+  const path41 = ref.slice(1).split("/").filter(Boolean);
+  if (path41.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path40[0] === defsKey) {
-    const key2 = path40[1];
+  if (path41[0] === defsKey) {
+    const key2 = path41[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -20954,7 +20961,7 @@ function coerceSkeletonSnapshot(o) {
     out.takenAt = o.takenAt;
   if (typeof o.readAt === "number" && Number.isFinite(o.readAt))
     out.readAt = o.readAt;
-  const digest = (d) => {
+  const digest2 = (d) => {
     if (!isObj(d) || typeof d.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(d.sha256))
       return null;
     if (typeof d.lines !== "number" || !Number.isInteger(d.lines) || d.lines < 0)
@@ -20964,12 +20971,12 @@ function coerceSkeletonSnapshot(o) {
       out2.fenceIds = d.fenceIds.filter((id) => typeof id === "string" && id.length > 0);
     return out2;
   };
-  const ext = digest(o.exterior);
+  const ext = digest2(o.exterior);
   if (ext)
     out.exterior = ext;
   if (Array.isArray(o.omitted)) {
     const omitted = o.omitted.filter(isObj).filter((e) => typeof e.path === "string" && e.path.length > 0).map((e) => {
-      const d = digest(e.exterior);
+      const d = digest2(e.exterior);
       return { path: e.path, ...d ? { exterior: d } : {} };
     });
     if (omitted.length > 0)
@@ -24519,9 +24526,9 @@ function canonicalProjectDir(dir) {
 // src/project-root.ts
 import path6 from "node:path";
 import fs7 from "node:fs";
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 function projectHashOf(projectRoot2) {
-  return crypto2.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
+  return crypto3.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
 }
 var DEFAULT_BASE_PORT = 3847;
 var DEFAULT_PORT_SPAN = 128;
@@ -24737,26 +24744,26 @@ var handleParsingNestedValues = (form, key2, value) => {
 };
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/url.js
-var splitPath = (path40) => {
-  const paths = path40.split("/");
+var splitPath = (path41) => {
+  const paths = path41.split("/");
   if (paths[0] === "") {
     paths.shift();
   }
   return paths;
 };
 var splitRoutingPath = (routePath) => {
-  const { groups, path: path40 } = extractGroupsFromPath(routePath);
-  const paths = splitPath(path40);
+  const { groups, path: path41 } = extractGroupsFromPath(routePath);
+  const paths = splitPath(path41);
   return replaceGroupMarks(paths, groups);
 };
-var extractGroupsFromPath = (path40) => {
+var extractGroupsFromPath = (path41) => {
   const groups = [];
-  path40 = path40.replace(/\{[^}]+\}/g, (match2, index) => {
+  path41 = path41.replace(/\{[^}]+\}/g, (match2, index) => {
     const mark = `@${index}`;
     groups.push([mark, match2]);
     return mark;
   });
-  return { groups, path: path40 };
+  return { groups, path: path41 };
 };
 var replaceGroupMarks = (paths, groups) => {
   for (let i = groups.length - 1; i >= 0; i--) {
@@ -24813,8 +24820,8 @@ var getPath = (request) => {
       const queryIndex = url2.indexOf("?", i);
       const hashIndex = url2.indexOf("#", i);
       const end = queryIndex === -1 ? hashIndex === -1 ? void 0 : hashIndex : hashIndex === -1 ? queryIndex : Math.min(queryIndex, hashIndex);
-      const path40 = url2.slice(start, end);
-      return tryDecodeURI(path40.includes("%25") ? path40.replace(/%25/g, "%2525") : path40);
+      const path41 = url2.slice(start, end);
+      return tryDecodeURI(path41.includes("%25") ? path41.replace(/%25/g, "%2525") : path41);
     } else if (charCode === 63 || charCode === 35) {
       break;
     }
@@ -24831,11 +24838,11 @@ var mergePath = (base, sub, ...rest) => {
   }
   return `${base?.[0] === "/" ? "" : "/"}${base}${sub === "/" ? "" : `${base?.at(-1) === "/" ? "" : "/"}${sub?.[0] === "/" ? sub.slice(1) : sub}`}`;
 };
-var checkOptionalParameter = (path40) => {
-  if (path40.charCodeAt(path40.length - 1) !== 63 || !path40.includes(":")) {
+var checkOptionalParameter = (path41) => {
+  if (path41.charCodeAt(path41.length - 1) !== 63 || !path41.includes(":")) {
     return null;
   }
-  const segments = path40.split("/");
+  const segments = path41.split("/");
   const results = [];
   let basePath = "";
   segments.forEach((segment) => {
@@ -24976,9 +24983,9 @@ var HonoRequest = class {
    */
   path;
   bodyCache = {};
-  constructor(request, path40 = "/", matchResult = [[]]) {
+  constructor(request, path41 = "/", matchResult = [[]]) {
     this.raw = request;
-    this.path = path40;
+    this.path = path41;
     this.#matchResult = matchResult;
     this.#validatedData = {};
   }
@@ -25730,8 +25737,8 @@ var Hono = class _Hono {
         return this;
       };
     });
-    this.on = (method, path40, ...handlers) => {
-      for (const p of [path40].flat()) {
+    this.on = (method, path41, ...handlers) => {
+      for (const p of [path41].flat()) {
         this.#path = p;
         for (const m of [method].flat()) {
           handlers.map((handler) => {
@@ -25788,8 +25795,8 @@ var Hono = class _Hono {
    * app.route("/api", app2) // GET /api/user
    * ```
    */
-  route(path40, app) {
-    const subApp = this.basePath(path40);
+  route(path41, app) {
+    const subApp = this.basePath(path41);
     app.routes.map((r) => {
       let handler;
       if (app.errorHandler === errorHandler) {
@@ -25815,9 +25822,9 @@ var Hono = class _Hono {
    * const api = new Hono().basePath('/api')
    * ```
    */
-  basePath(path40) {
+  basePath(path41) {
     const subApp = this.#clone();
-    subApp._basePath = mergePath(this._basePath, path40);
+    subApp._basePath = mergePath(this._basePath, path41);
     return subApp;
   }
   /**
@@ -25891,7 +25898,7 @@ var Hono = class _Hono {
    * })
    * ```
    */
-  mount(path40, applicationHandler, options) {
+  mount(path41, applicationHandler, options) {
     let replaceRequest;
     let optionHandler;
     if (options) {
@@ -25918,7 +25925,7 @@ var Hono = class _Hono {
       return [c.env, executionContext];
     };
     replaceRequest ||= (() => {
-      const mergedPath = mergePath(this._basePath, path40);
+      const mergedPath = mergePath(this._basePath, path41);
       const pathPrefixLength = mergedPath === "/" ? 0 : mergedPath.length;
       return (request) => {
         const url2 = new URL(request.url);
@@ -25933,19 +25940,19 @@ var Hono = class _Hono {
       }
       await next();
     };
-    this.#addRoute(METHOD_NAME_ALL, mergePath(path40, "*"), handler);
+    this.#addRoute(METHOD_NAME_ALL, mergePath(path41, "*"), handler);
     return this;
   }
-  #addRoute(method, path40, handler, baseRoutePath) {
+  #addRoute(method, path41, handler, baseRoutePath) {
     method = method.toUpperCase();
-    path40 = mergePath(this._basePath, path40);
+    path41 = mergePath(this._basePath, path41);
     const r = {
       basePath: baseRoutePath !== void 0 ? mergePath(this._basePath, baseRoutePath) : this._basePath,
-      path: path40,
+      path: path41,
       method,
       handler
     };
-    this.router.add(method, path40, [handler, r]);
+    this.router.add(method, path41, [handler, r]);
     this.routes.push(r);
   }
   #handleError(err, c) {
@@ -25958,10 +25965,10 @@ var Hono = class _Hono {
     if (method === "HEAD") {
       return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
     }
-    const path40 = this.getPath(request, { env });
-    const matchResult = this.router.match(method, path40);
+    const path41 = this.getPath(request, { env });
+    const matchResult = this.router.match(method, path41);
     const c = new Context(request, {
-      path: path40,
+      path: path41,
       matchResult,
       env,
       executionCtx,
@@ -26061,7 +26068,7 @@ var Hono = class _Hono {
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/matcher.js
 var emptyParam = [];
-function match(method, path40) {
+function match(method, path41) {
   const matchers = this.buildAllMatchers();
   const match2 = ((method2, path210) => {
     const matcher = matchers[method2] || matchers[METHOD_NAME_ALL];
@@ -26077,7 +26084,7 @@ function match(method, path40) {
     return [matcher[1][index], match3];
   });
   this.match = match2;
-  return match2(method, path40);
+  return match2(method, path41);
 }
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/node.js
@@ -26192,12 +26199,12 @@ var Node = class _Node {
 var Trie = class {
   #context = { varIndex: 0 };
   #root = new Node();
-  insert(path40, index, pathErrorCheckOnly) {
+  insert(path41, index, pathErrorCheckOnly) {
     const paramAssoc = [];
     const groups = [];
     for (let i = 0; ; ) {
       let replaced = false;
-      path40 = path40.replace(/\{[^}]+\}/g, (m) => {
+      path41 = path41.replace(/\{[^}]+\}/g, (m) => {
         const mark = `@\\${i}`;
         groups[i] = [mark, m];
         i++;
@@ -26208,7 +26215,7 @@ var Trie = class {
         break;
       }
     }
-    const tokens = path40.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
+    const tokens = path41.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
     for (let i = groups.length - 1; i >= 0; i--) {
       const [mark] = groups[i];
       for (let j = tokens.length - 1; j >= 0; j--) {
@@ -26247,9 +26254,9 @@ var Trie = class {
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/router.js
 var nullMatcher = [/^$/, [], /* @__PURE__ */ Object.create(null)];
 var wildcardRegExpCache = /* @__PURE__ */ Object.create(null);
-function buildWildcardRegExp(path40) {
-  return wildcardRegExpCache[path40] ??= new RegExp(
-    path40 === "*" ? "" : `^${path40.replace(
+function buildWildcardRegExp(path41) {
+  return wildcardRegExpCache[path41] ??= new RegExp(
+    path41 === "*" ? "" : `^${path41.replace(
       /\/\*$|([.\\+*[^\]$()])/g,
       (_, metaChar) => metaChar ? `\\${metaChar}` : "(?:|/.*)"
     )}$`
@@ -26271,17 +26278,17 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   );
   const staticMap = /* @__PURE__ */ Object.create(null);
   for (let i = 0, j = -1, len = routesWithStaticPathFlag.length; i < len; i++) {
-    const [pathErrorCheckOnly, path40, handlers] = routesWithStaticPathFlag[i];
+    const [pathErrorCheckOnly, path41, handlers] = routesWithStaticPathFlag[i];
     if (pathErrorCheckOnly) {
-      staticMap[path40] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
+      staticMap[path41] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
     } else {
       j++;
     }
     let paramAssoc;
     try {
-      paramAssoc = trie.insert(path40, j, pathErrorCheckOnly);
+      paramAssoc = trie.insert(path41, j, pathErrorCheckOnly);
     } catch (e) {
-      throw e === PATH_ERROR ? new UnsupportedPathError(path40) : e;
+      throw e === PATH_ERROR ? new UnsupportedPathError(path41) : e;
     }
     if (pathErrorCheckOnly) {
       continue;
@@ -26315,12 +26322,12 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   }
   return [regexp, handlerMap, staticMap];
 }
-function findMiddleware(middleware, path40) {
+function findMiddleware(middleware, path41) {
   if (!middleware) {
     return void 0;
   }
   for (const k of Object.keys(middleware).sort((a, b) => b.length - a.length)) {
-    if (buildWildcardRegExp(k).test(path40)) {
+    if (buildWildcardRegExp(k).test(path41)) {
       return [...middleware[k]];
     }
   }
@@ -26334,7 +26341,7 @@ var RegExpRouter = class {
     this.#middleware = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
     this.#routes = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
   }
-  add(method, path40, handler) {
+  add(method, path41, handler) {
     const middleware = this.#middleware;
     const routes = this.#routes;
     if (!middleware || !routes) {
@@ -26349,18 +26356,18 @@ var RegExpRouter = class {
         });
       });
     }
-    if (path40 === "/*") {
-      path40 = "*";
+    if (path41 === "/*") {
+      path41 = "*";
     }
-    const paramCount = (path40.match(/\/:/g) || []).length;
-    if (/\*$/.test(path40)) {
-      const re = buildWildcardRegExp(path40);
+    const paramCount = (path41.match(/\/:/g) || []).length;
+    if (/\*$/.test(path41)) {
+      const re = buildWildcardRegExp(path41);
       if (method === METHOD_NAME_ALL) {
         Object.keys(middleware).forEach((m) => {
-          middleware[m][path40] ||= findMiddleware(middleware[m], path40) || findMiddleware(middleware[METHOD_NAME_ALL], path40) || [];
+          middleware[m][path41] ||= findMiddleware(middleware[m], path41) || findMiddleware(middleware[METHOD_NAME_ALL], path41) || [];
         });
       } else {
-        middleware[method][path40] ||= findMiddleware(middleware[method], path40) || findMiddleware(middleware[METHOD_NAME_ALL], path40) || [];
+        middleware[method][path41] ||= findMiddleware(middleware[method], path41) || findMiddleware(middleware[METHOD_NAME_ALL], path41) || [];
       }
       Object.keys(middleware).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
@@ -26378,7 +26385,7 @@ var RegExpRouter = class {
       });
       return;
     }
-    const paths = checkOptionalParameter(path40) || [path40];
+    const paths = checkOptionalParameter(path41) || [path41];
     for (let i = 0, len = paths.length; i < len; i++) {
       const path210 = paths[i];
       Object.keys(routes).forEach((m) => {
@@ -26405,13 +26412,13 @@ var RegExpRouter = class {
     const routes = [];
     let hasOwnRoute = method === METHOD_NAME_ALL;
     [this.#middleware, this.#routes].forEach((r) => {
-      const ownRoute = r[method] ? Object.keys(r[method]).map((path40) => [path40, r[method][path40]]) : [];
+      const ownRoute = r[method] ? Object.keys(r[method]).map((path41) => [path41, r[method][path41]]) : [];
       if (ownRoute.length !== 0) {
         hasOwnRoute ||= true;
         routes.push(...ownRoute);
       } else if (method !== METHOD_NAME_ALL) {
         routes.push(
-          ...Object.keys(r[METHOD_NAME_ALL]).map((path40) => [path40, r[METHOD_NAME_ALL][path40]])
+          ...Object.keys(r[METHOD_NAME_ALL]).map((path41) => [path41, r[METHOD_NAME_ALL][path41]])
         );
       }
     });
@@ -26431,13 +26438,13 @@ var SmartRouter = class {
   constructor(init) {
     this.#routers = init.routers;
   }
-  add(method, path40, handler) {
+  add(method, path41, handler) {
     if (!this.#routes) {
       throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
     }
-    this.#routes.push([method, path40, handler]);
+    this.#routes.push([method, path41, handler]);
   }
-  match(method, path40) {
+  match(method, path41) {
     if (!this.#routes) {
       throw new Error("Fatal error");
     }
@@ -26452,7 +26459,7 @@ var SmartRouter = class {
         for (let i2 = 0, len2 = routes.length; i2 < len2; i2++) {
           router.add(...routes[i2]);
         }
-        res = router.match(method, path40);
+        res = router.match(method, path41);
       } catch (e) {
         if (e instanceof UnsupportedPathError) {
           continue;
@@ -26502,10 +26509,10 @@ var Node2 = class _Node2 {
     }
     this.#patterns = [];
   }
-  insert(method, path40, handler) {
+  insert(method, path41, handler) {
     this.#order = ++this.#order;
     let curNode = this;
-    const parts = splitRoutingPath(path40);
+    const parts = splitRoutingPath(path41);
     const possibleKeys = [];
     for (let i = 0, len = parts.length; i < len; i++) {
       const p = parts[i];
@@ -26554,12 +26561,12 @@ var Node2 = class _Node2 {
       }
     }
   }
-  search(method, path40) {
+  search(method, path41) {
     const handlerSets = [];
     this.#params = emptyParams;
     const curNode = this;
     let curNodes = [curNode];
-    const parts = splitPath(path40);
+    const parts = splitPath(path41);
     const curNodesQueue = [];
     const len = parts.length;
     let partOffsets = null;
@@ -26601,13 +26608,13 @@ var Node2 = class _Node2 {
           if (matcher instanceof RegExp) {
             if (partOffsets === null) {
               partOffsets = new Array(len);
-              let offset = path40[0] === "/" ? 1 : 0;
+              let offset = path41[0] === "/" ? 1 : 0;
               for (let p = 0; p < len; p++) {
                 partOffsets[p] = offset;
                 offset += parts[p].length + 1;
               }
             }
-            const restPathString = path40.substring(partOffsets[i]);
+            const restPathString = path41.substring(partOffsets[i]);
             const m = matcher.exec(restPathString);
             if (m) {
               params[name] = m[0];
@@ -26660,18 +26667,18 @@ var TrieRouter = class {
   constructor() {
     this.#node = new Node2();
   }
-  add(method, path40, handler) {
-    const results = checkOptionalParameter(path40);
+  add(method, path41, handler) {
+    const results = checkOptionalParameter(path41);
     if (results) {
       for (let i = 0, len = results.length; i < len; i++) {
         this.#node.insert(method, results[i], handler);
       }
       return;
     }
-    this.#node.insert(method, path40, handler);
+    this.#node.insert(method, path41, handler);
   }
-  match(method, path40) {
-    return this.#node.search(method, path40);
+  match(method, path41) {
+    return this.#node.search(method, path41);
   }
 };
 
@@ -26784,10 +26791,10 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/daemon/create-daemon.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
-import fs32 from "node:fs";
-import path38 from "node:path";
+import fs33 from "node:fs";
+import path39 from "node:path";
 import { spawn } from "node:child_process";
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -27141,10 +27148,10 @@ function closedResolveBody(outcome, decisionId) {
 
 // src/store/file-store.ts
 import path18 from "node:path";
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
-import { webcrypto as crypto3 } from "node:crypto";
+import { webcrypto as crypto4 } from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/url-alphabet/index.js
 var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
@@ -27156,10 +27163,10 @@ var poolOffset;
 function fillPool(bytes2) {
   if (!pool || pool.length < bytes2) {
     pool = Buffer.allocUnsafe(bytes2 * POOL_SIZE_MULTIPLIER);
-    crypto3.getRandomValues(pool);
+    crypto4.getRandomValues(pool);
     poolOffset = 0;
   } else if (poolOffset + bytes2 > pool.length) {
-    crypto3.getRandomValues(pool);
+    crypto4.getRandomValues(pool);
     poolOffset = 0;
   }
   poolOffset += bytes2;
@@ -28730,14 +28737,14 @@ function searchAll(projectRoot2, query, limit = 50) {
       if (score === 0) continue;
       const source = artifact.title + " \u2014 " + contentBlob;
       const idx = source.indexOf(q);
-      const excerpt = idx >= 0 ? source.slice(Math.max(0, idx - 40), idx + q.length + 80).replace(/\s+/g, " ").trim() : artifact.title;
+      const excerpt2 = idx >= 0 ? source.slice(Math.max(0, idx - 40), idx + q.length + 80).replace(/\s+/g, " ").trim() : artifact.title;
       results.push({
         sessionId: session.id,
         sessionTitle: session.summary,
         artifactId: artifact.id,
         artifactType: artifact.type,
         title: artifact.title,
-        excerpt,
+        excerpt: excerpt2,
         score,
         matchedVia: Array.from(matchedVia)
       });
@@ -30607,13 +30614,13 @@ function isRejectedApproachOrigin(v2) {
 }
 
 // src/store/stance-add.ts
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 function isPublishableStance(addedVia, requestedBy) {
   return addedVia !== "mcp" && requestedBy !== "unknown";
 }
 function stanceIdOf(row) {
   const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
-  return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+  return `st_${crypto5.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
 }
 
 // src/store/decision-approval.ts
@@ -30706,10 +30713,10 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
   }
   const evidence = selectedEvidence(comments, onRefusal);
   if (!evidence || reconciledComments && selectedEvidence(reconciledComments)?.serialized !== evidence.serialized) return;
-  const digest = createHash3("sha256").update(JSON.stringify([lineage, evidence.serialized])).digest("hex");
+  const digest2 = createHash3("sha256").update(JSON.stringify([lineage, evidence.serialized])).digest("hex");
   return {
     commentIds,
-    digest,
+    digest: digest2,
     ...evidence.includesRuleOut && { includesRuleOut: true },
     ...evidence.reanchorCounts.some((count2) => count2 > 0) && { reanchorCounts: evidence.reanchorCounts }
   };
@@ -30717,9 +30724,9 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
 
 // src/hooks/checkpoint-stamps.ts
 import path17 from "node:path";
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 function checkpointFileKey(absolutePath) {
-  return crypto5.createHash("sha256").update(absolutePath).digest("hex");
+  return crypto6.createHash("sha256").update(absolutePath).digest("hex");
 }
 function checkpointReceiptPath(dpDir2, sessionId, absolutePath) {
   return path17.join(dpDir2, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
@@ -31566,7 +31573,7 @@ var FileStore = class _FileStore {
         let markerAdded = false;
         if (!warning) {
           const at = (artifact.statusHistory ?? []).at(-1)?.at;
-          const markerId = `cmt_retire_${crypto6.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
+          const markerId = `cmt_retire_${crypto7.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
           marker = this.comments.find((c) => c.id === markerId);
           if (!marker) marker = this.addComment({ id: markerId, artifactId: artifact.id, author: "agent", content: input.door === "withdraw" ? "Withdrawn." : `${disarmed ? "Un-armed" : input.mode === "obsolete" ? "Overcome by new information" : "Retracted"}: ${input.reason}` });
           markerAdded = !persistedCommentIds.has(marker.id) || this.unannouncedRetirements.get(transitionKey) === marker.id;
@@ -32424,7 +32431,7 @@ var FileStore = class _FileStore {
       const comment = comments.find((c) => c.id === commentId);
       if (!comment || resolvedAt === null && (!comment.humanResolvedAt || !Number.isFinite(Date.parse(comment.humanResolvedAt)))) return false;
       comment.humanResolvedAt = resolvedAt === null ? null : resolvedAt ?? (/* @__PURE__ */ new Date()).toISOString();
-      comment.humanResolutionToken = crypto6.randomUUID();
+      comment.humanResolutionToken = crypto7.randomUUID();
       if (resolvedAt === null && comment.acknowledged) {
         comment.acknowledged = false;
         requeued = true;
@@ -34572,7 +34579,7 @@ function formatStyleWarnings(type, content) {
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`);
+  const lines = shown.map(({ path: path41, v: v2 }) => `- ${path41}: ${v2.message}`);
   return styleBlock(result2.score, lines, rest);
 }
 function formatProseStyleWarnings(label, text, mode = "strict") {
@@ -34586,7 +34593,7 @@ function formatProseStyleWarnings(label, text, mode = "strict") {
   const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  return styleBlock(result2.score, shown.map(({ path: path40, v: v2 }) => `- ${path40}: ${v2.message}`), rest);
+  return styleBlock(result2.score, shown.map(({ path: path41, v: v2 }) => `- ${path41}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -35002,9 +35009,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path40) {
+function receivedSize(input, path41) {
   let cur = input;
-  for (const seg of path40) {
+  for (const seg of path41) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -35027,8 +35034,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path40) {
-  return path40.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path41) {
+  return path41.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw2 = err.issues;
@@ -35054,9 +35061,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path40 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path41 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path40}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path41}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -37943,11 +37950,11 @@ function approvedSkeletonFiles(approvedVisuals) {
   for (const v2 of approvedVisuals ?? []) {
     if (!v2 || v2.kind !== "annotated_code" || !isSkeletonApprovedVisualId2(v2.id) || !v2.skeleton) continue;
     const file2 = typeof v2.filePath === "string" && v2.filePath ? v2.filePath : v2.id.slice(SKELETON_VISUAL_PREFIX2.length);
-    const digest = v2.skeleton.exterior;
-    const fenceIds = digest?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
-    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
-    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
-    else out.push({ file: file2, code: v2.code, ...digest ? { digest } : {} });
+    const digest2 = v2.skeleton.exterior;
+    const fenceIds = digest2?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
+    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest2 ? { digest: digest2 } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
+    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest2 ? { digest: digest2 } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
+    else out.push({ file: file2, code: v2.code, ...digest2 ? { digest: digest2 } : {} });
     for (const o of v2.skeleton.omitted ?? []) {
       if (out.some((f) => f.file === o.path)) continue;
       out.push(o.exterior ? { file: o.path, digest: o.exterior, ...o.exterior.fenceIds ? { fenceIds: o.exterior.fenceIds } : {}, codeless: "past the snapshot cap" } : { file: o.path, codeless: "past the snapshot cap and its digest budget" });
@@ -41132,7 +41139,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path40 = sanitizePath(file2.path, projectRoot2);
+  const path41 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc3(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -41149,7 +41156,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc3(path40)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc3(path41)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -41309,9 +41316,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path40 = sanitizePath(e.filePath, projectRoot2);
+    const path41 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path40 ? `<p class="anchor"><code>${esc3(path40 + range)}</code></p>` : "";
+    let anchor = path41 ? `<p class="anchor"><code>${esc3(path41 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -41468,9 +41475,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path40 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path41 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc3(path40)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc3(path41)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -43063,7 +43070,7 @@ function skeletonDriftForExport(artifacts, roots) {
 }
 
 // src/export/html-export.ts
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 import fs26 from "node:fs";
 import path31 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
@@ -43162,7 +43169,7 @@ async function assembleSessionHtml(state, options = {}) {
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const token = crypto7.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
+  const token = crypto8.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
   const day = generatedAt.slice(0, 10);
   return `deeppairing-session-${day}-${token}.html`;
 }
@@ -49090,7 +49097,7 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
 // src/daemon/page-watch.ts
 import fs31 from "node:fs";
 import path37 from "node:path";
-import crypto8 from "node:crypto";
+import crypto9 from "node:crypto";
 
 // src/page-watch-timing.ts
 var PAGE_WATCH_QUIET_MS = 2e3;
@@ -49114,7 +49121,7 @@ function defaultSleep(ms) {
   });
 }
 function sha256(s) {
-  return crypto8.createHash("sha256").update(s).digest("hex");
+  return crypto9.createHash("sha256").update(s).digest("hex");
 }
 function readerReason(text) {
   const m = /refused — ([\s\S]*?)(?: The artifact was NOT created\.)?$/.exec(text);
@@ -49547,9 +49554,9 @@ var PageWatcher = class {
       return;
     }
     const content = { ...v2.data, sourcePath: entry.sourcePath };
-    const digest = sha256(`${html}\0${await this.stanceFingerprint(store)}`);
+    const digest2 = sha256(`${html}\0${await this.stanceFingerprint(store)}`);
     if (stale()) return;
-    if (readFileWatch(cur.fileWatch).refused?.digest === digest) return;
+    if (readFileWatch(cur.fileWatch).refused?.digest === digest2) return;
     const proposal = artifactProposal("page", cur.title, content);
     const bc = (event) => this.deps.broadcast(entry.sessionId, event);
     const gate = this.deps.gate ?? preflightRejectedApproaches;
@@ -49572,7 +49579,7 @@ var PageWatcher = class {
       const reason = typeof match2.reason === "string" && match2.reason.trim() ? match2.reason.trim() : void 0;
       const message = `the new text matches an approach your pair rejected${concept ? ` ("${concept}")` : ""}${reason ? `: ${reason}` : ""}`.slice(0, 2e3);
       bc({ ...pre.event, artifactId: cur.id, sourcePath: entry.sourcePath, eligible: false, ineligibleReason: "file_watch" });
-      this.refuse(store, entry, cur, { cause: "gate", message, digest, ...concept ? { concept } : {} });
+      this.refuse(store, entry, cur, { cause: "gate", message, digest: digest2, ...concept ? { concept } : {} });
       return;
     }
     await this.record(store, entry, cur, content, pre.trace);
@@ -49706,6 +49713,702 @@ function reviewEndedOnConnect(closeout, projectRoot2, sessionId) {
   return null;
 }
 
+// src/daemon/remote-review/grants.ts
+import { createHash as createHash7, randomBytes as randomBytes5, timingSafeEqual } from "node:crypto";
+import { performance as performance3 } from "node:perf_hooks";
+var INVITATION_LIFETIME_MS = 10 * 6e4;
+var GRANT_LIFETIME_MS = 2 * 60 * 6e4;
+var MAX_RECORDS = 256;
+var INVITATION_TOKEN = /^([a-f0-9]{32})\.([a-f0-9]{64})$/;
+var PREVIEW_LIFETIME_MS = 5 * 6e4;
+var UNKNOWN_DIGEST = Buffer.alloc(32);
+function digest(secret) {
+  return createHash7("sha256").update(secret).digest();
+}
+var RemoteReviewGrants = class {
+  constructor(options) {
+    this.options = options;
+    this.now = options.now ?? (() => performance3.now());
+  }
+  options;
+  invitations = /* @__PURE__ */ new Map();
+  grants = /* @__PURE__ */ new Map();
+  previews = /* @__PURE__ */ new Map();
+  now;
+  issue(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.options.projectRoot)) return { status: "unsupported" };
+    const incarnation = this.openIncarnation(sessionId);
+    if (!incarnation) return { status: "gone" };
+    const now = this.now();
+    this.pruneExpired(this.invitations, now);
+    this.pruneExpired(this.grants, now);
+    if (this.invitations.size + this.grants.size >= MAX_RECORDS) return { status: "capacity" };
+    const invitation = this.insert(this.invitations, { sessionId, incarnation }, now + INVITATION_LIFETIME_MS);
+    return { status: "ok", invitation };
+  }
+  preview(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.options.projectRoot)) return;
+    const incarnation = this.openIncarnation(sessionId);
+    if (!incarnation) return;
+    const now = this.now();
+    for (const [ticket2, record3] of this.previews) {
+      if (record3.expiresAt <= now) this.previews.delete(ticket2);
+    }
+    if (this.previews.size >= MAX_RECORDS) return;
+    const ticket = randomBytes5(16).toString("hex");
+    this.previews.set(ticket, { sessionId, incarnation, expiresAt: now + PREVIEW_LIFETIME_MS });
+    return ticket;
+  }
+  issueConfirmed(sessionId, ticket) {
+    const preview = this.previews.get(ticket);
+    if (!preview || preview.sessionId !== sessionId) return { status: "gone" };
+    this.previews.delete(ticket);
+    if (preview.expiresAt <= this.now() || !this.isCurrent(preview)) return { status: "gone" };
+    return this.issue(sessionId);
+  }
+  redeem(invitation) {
+    const now = this.now();
+    const match2 = this.match(this.invitations, invitation);
+    if (!match2) return { status: "unauthorized" };
+    const { id, record: record3 } = match2;
+    this.invitations.delete(id);
+    if (record3.expiresAt <= now || !this.isCurrent(record3)) return { status: "gone" };
+    return { status: "ok", grant: this.insert(this.grants, record3, now + GRANT_LIFETIME_MS) };
+  }
+  authorize(grant) {
+    const match2 = this.match(this.grants, grant);
+    if (!match2) return { status: "unauthorized" };
+    const { id, record: record3 } = match2;
+    if (record3.expiresAt <= this.now() || !this.isCurrent(record3)) {
+      this.grants.delete(id);
+      return { status: "gone" };
+    }
+    return { status: "ok", sessionId: record3.sessionId, incarnation: record3.incarnation };
+  }
+  /** Unexpired operator access can keep a standalone daemon alive. Polling does not extend it. */
+  hasLiveAccess() {
+    const now = this.now();
+    for (const records of [this.previews, this.invitations, this.grants]) {
+      for (const [id, record3] of records) {
+        if (record3.expiresAt <= now || !this.isCurrent(record3)) records.delete(id);
+        else return true;
+      }
+    }
+    return false;
+  }
+  /** Drop preview confirmations, unredeemed invitations, and browser grants for a local review. */
+  revoke(sessionId) {
+    for (const records of [this.previews, this.invitations, this.grants]) {
+      for (const [id, record3] of records) {
+        if (record3.sessionId === sessionId) records.delete(id);
+      }
+    }
+  }
+  openIncarnation(sessionId) {
+    try {
+      return this.options.getOpenIncarnation(sessionId);
+    } catch {
+      return void 0;
+    }
+  }
+  isCurrent(binding) {
+    return this.openIncarnation(binding.sessionId) === binding.incarnation;
+  }
+  match(records, token) {
+    if (typeof token !== "string" || token.length !== 97) return;
+    const parts = INVITATION_TOKEN.exec(token);
+    if (!parts) return;
+    const id = parts[1];
+    const record3 = records.get(id);
+    const matches = timingSafeEqual(digest(parts[2]), record3?.digest ?? UNKNOWN_DIGEST);
+    if (matches && record3) return { id, record: record3 };
+  }
+  insert(records, binding, expiresAt) {
+    let id;
+    do {
+      id = randomBytes5(16).toString("hex");
+    } while (records.has(id));
+    const secret = randomBytes5(32).toString("hex");
+    records.set(id, { sessionId: binding.sessionId, incarnation: binding.incarnation, digest: digest(secret), expiresAt });
+    return id + "." + secret;
+  }
+  pruneExpired(records, now) {
+    for (const [id, record3] of records) {
+      if (record3.expiresAt <= now) records.delete(id);
+    }
+  }
+};
+
+// src/daemon/remote-review/operator-capability.ts
+import fs32 from "node:fs";
+import os6 from "node:os";
+import path38 from "node:path";
+var OPERATOR_SECRET = /^[a-f0-9]{64}$/;
+function isLocalPort(port) {
+  return typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535;
+}
+function capabilityPath(projectRoot2, instanceId, create) {
+  if (!/^[a-f0-9]{24}$/.test(instanceId)) throw new Error("Invalid daemon instance");
+  const uid = process.getuid?.();
+  if (process.platform !== "linux" || uid === void 0) throw new Error("Unsupported private storage");
+  const home = path38.resolve(os6.homedir());
+  const root = path38.parse(home).root;
+  for (let dir = home; ; dir = path38.dirname(dir)) {
+    const stat = fs32.lstatSync(dir);
+    if (!stat.isDirectory() || stat.uid !== 0 && stat.uid !== uid || (stat.mode & 18) !== 0) {
+      throw new Error("Unsafe home directory");
+    }
+    if (dir === root) break;
+  }
+  const data = path38.join(home, ".deeppairing");
+  const operator = path38.join(data, "remote-operator");
+  for (const dir of [data, operator]) {
+    if (create) {
+      try {
+        fs32.mkdirSync(dir, { mode: 448 });
+      } catch (error51) {
+        if (error51.code !== "EEXIST") throw error51;
+      }
+    }
+    const stat = fs32.lstatSync(dir);
+    const unsafeBits = dir === operator ? 63 : 18;
+    if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & unsafeBits) !== 0) {
+      throw new Error("Unsafe operator directory");
+    }
+  }
+  return path38.join(operator, `${projectHashOf(projectRoot2)}-${instanceId}.json`);
+}
+function publishOperatorCapability(projectRoot2, instanceId, capability) {
+  const file2 = capabilityPath(projectRoot2, instanceId, true);
+  writeJsonAtomic(file2, capability, 0, { mode: 384 });
+  if (readOperatorCapability(projectRoot2, instanceId)?.secret !== capability.secret) {
+    try {
+      fs32.unlinkSync(file2);
+    } catch {
+    }
+    throw new Error("Could not verify private operator storage");
+  }
+}
+function readOperatorCapability(projectRoot2, instanceId) {
+  try {
+    const file2 = capabilityPath(projectRoot2, instanceId, false);
+    const fd = fs32.openSync(file2, fs32.constants.O_RDONLY | fs32.constants.O_NOFOLLOW | fs32.constants.O_NONBLOCK);
+    try {
+      const stat = fs32.fstatSync(fd);
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || stat.nlink !== 1 || stat.size > 256) return;
+      const bytes2 = Buffer.alloc(257);
+      const length = fs32.readSync(fd, bytes2, 0, bytes2.length, null);
+      if (length > 256) return;
+      const record3 = JSON.parse(bytes2.toString("utf8", 0, length));
+      if (isLocalPort(record3?.port) && typeof record3?.secret === "string" && OPERATOR_SECRET.test(record3.secret)) {
+        return { port: record3.port, secret: record3.secret };
+      }
+    } finally {
+      fs32.closeSync(fd);
+    }
+  } catch {
+    return;
+  }
+}
+function removeOperatorCapability(projectRoot2, instanceId, secret) {
+  try {
+    if (readOperatorCapability(projectRoot2, instanceId)?.secret === secret) {
+      fs32.unlinkSync(capabilityPath(projectRoot2, instanceId, false));
+    }
+  } catch {
+  }
+}
+
+// src/daemon/remote-review/operator-routes.ts
+import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+function createRemoteOperatorRoutes(options) {
+  const { projectRoot: projectRoot2, origin, grants, daemonToken, getOperatorSecret } = options;
+  const projectHash = projectHashOf(projectRoot2);
+  const app = new Hono2();
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    if (c.req.header("X-Project-Hash") !== projectHash) return c.notFound();
+    if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+      return c.json({ error: "Expected a JSON request." }, 415);
+    }
+    return next();
+  });
+  const requireOperator = async (c, next) => {
+    if (c.req.header("Origin") !== void 0) return c.notFound();
+    const expected = getOperatorSecret();
+    const provided = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
+    if (!expected || !provided || !OPERATOR_SECRET.test(provided) || !timingSafeEqual2(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"))) {
+      return c.json({ error: "Terminal operator authorization required." }, 403);
+    }
+    return next();
+  };
+  function session(body) {
+    if (!body || typeof body !== "object" || !("sessionId" in body)) return;
+    if (typeof body.sessionId === "string" && isStandaloneSessionForProject(body.sessionId, projectRoot2)) {
+      return body.sessionId;
+    }
+  }
+  app.post("/invite/preview", requireOperator, async (c) => {
+    const sessionId = session(await c.req.json().catch(() => null));
+    const ticket = sessionId && grants.preview(sessionId);
+    if (!sessionId || !ticket) return c.json({ error: "No live standalone review is available." }, 409);
+    const sessionTitle2 = options.getSessionTitle?.(sessionId)?.slice(0, 256);
+    return c.json({ ticket, origin: origin.origin, lifetimeMs: INVITATION_LIFETIME_MS, sessionTitle: sessionTitle2 });
+  });
+  app.post("/invite", requireOperator, async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const sessionId = session(body);
+    if (!sessionId || typeof body?.ticket !== "string" || !/^[a-f0-9]{32}$/.test(body.ticket)) {
+      return c.json({ error: "A current invitation preview is required." }, 400);
+    }
+    const result2 = grants.issueConfirmed(sessionId, body.ticket);
+    if (result2.status !== "ok") return c.json({ error: "Invitation unavailable." }, 409);
+    return c.json({ invitation: result2.invitation }, 201);
+  });
+  app.post("/revoke", async (c) => {
+    if (c.req.header("Authorization") !== `Bearer ${daemonToken}`) return c.notFound();
+    const sessionId = session(await c.req.json().catch(() => null));
+    if (!sessionId) return c.json({ error: "A local standalone session ID is required." }, 400);
+    grants.revoke(sessionId);
+    return c.body(null, 204);
+  });
+  return app;
+}
+
+// src/daemon/remote-review/projection.ts
+var MAX_ARTIFACTS = 24;
+var MAX_SCANNED_ARTIFACTS = 96;
+var MAX_TITLE_LENGTH = 120;
+var MAX_EXCERPT_LENGTH = 500;
+function boundedText(value, limit) {
+  if (typeof value !== "string") return "";
+  if (value.length <= limit) return value;
+  const prefix = value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
+  return `${prefix}\u2026`;
+}
+function excerpt(artifact) {
+  const content = artifact.content;
+  switch (artifact.type) {
+    case "research":
+    case "changeset":
+    case "debrief":
+    case "page":
+      return boundedText(content?.summary, MAX_EXCERPT_LENGTH);
+    case "decision":
+      return boundedText(content?.context, MAX_EXCERPT_LENGTH);
+    case "reasoning":
+      return boundedText(content?.reasoning, MAX_EXCERPT_LENGTH);
+    case "spec":
+      return boundedText(content?.objective, MAX_EXCERPT_LENGTH);
+    case "explainer":
+      return boundedText(content?.overview, MAX_EXCERPT_LENGTH);
+    case "plan": {
+      const steps = content?.steps;
+      if (!Array.isArray(steps)) return "";
+      return boundedText(
+        steps.slice(0, 3).map((step) => boundedText(step?.description, MAX_EXCERPT_LENGTH)).filter(Boolean).join("\n"),
+        MAX_EXCERPT_LENGTH
+      );
+    }
+    case "code_change":
+      return "";
+  }
+}
+function projectRemoteReviewSnapshot(sessionId, artifacts) {
+  const rows = [];
+  const firstIndex = Math.max(0, artifacts.length - MAX_SCANNED_ARTIFACTS);
+  for (let i = artifacts.length - 1; i >= firstIndex; i--) {
+    const artifact = artifacts[i];
+    if (!artifact || artifact.sessionId !== sessionId || !ArtifactTypeSchema.options.includes(artifact.type) || !ArtifactStatusSchema.options.includes(artifact.status)) continue;
+    if (rows.length === MAX_ARTIFACTS) return { artifacts: rows, truncated: true };
+    rows.push({
+      title: boundedText(artifact.title, MAX_TITLE_LENGTH),
+      type: artifact.type,
+      status: artifact.status,
+      excerpt: excerpt(artifact)
+    });
+  }
+  return { artifacts: rows, truncated: firstIndex > 0 };
+}
+
+// src/daemon/remote-review/routes.ts
+import { createHash as createHash8 } from "node:crypto";
+
+// ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/cookie.js
+var validCookieNameRegEx = /^[\w!#$%&'*.^`|~+-]+$/;
+var validCookieValueRegEx = /^[ !#-:<-[\]-~]*$/;
+var trimCookieWhitespace = (value) => {
+  let start = 0;
+  let end = value.length;
+  while (start < end) {
+    const charCode = value.charCodeAt(start);
+    if (charCode !== 32 && charCode !== 9) {
+      break;
+    }
+    start++;
+  }
+  while (end > start) {
+    const charCode = value.charCodeAt(end - 1);
+    if (charCode !== 32 && charCode !== 9) {
+      break;
+    }
+    end--;
+  }
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+};
+var parse4 = (cookie, name) => {
+  if (name && cookie.indexOf(name) === -1) {
+    return {};
+  }
+  const pairs = cookie.split(";");
+  const parsedCookie = /* @__PURE__ */ Object.create(null);
+  for (const pairStr of pairs) {
+    const valueStartPos = pairStr.indexOf("=");
+    if (valueStartPos === -1) {
+      continue;
+    }
+    const cookieName = trimCookieWhitespace(pairStr.substring(0, valueStartPos));
+    if (name && name !== cookieName || !validCookieNameRegEx.test(cookieName) || cookieName in parsedCookie) {
+      continue;
+    }
+    let cookieValue = trimCookieWhitespace(pairStr.substring(valueStartPos + 1));
+    if (cookieValue.startsWith('"') && cookieValue.endsWith('"')) {
+      cookieValue = cookieValue.slice(1, -1);
+    }
+    if (validCookieValueRegEx.test(cookieValue)) {
+      parsedCookie[cookieName] = cookieValue.indexOf("%") !== -1 ? tryDecode(cookieValue, decodeURIComponent_) : cookieValue;
+      if (name) {
+        break;
+      }
+    }
+  }
+  return parsedCookie;
+};
+var _serialize = (name, value, opt = {}) => {
+  if (!validCookieNameRegEx.test(name)) {
+    throw new Error("Invalid cookie name");
+  }
+  let cookie = `${name}=${value}`;
+  if (name.startsWith("__Secure-") && !opt.secure) {
+    throw new Error("__Secure- Cookie must have Secure attributes");
+  }
+  if (name.startsWith("__Host-")) {
+    if (!opt.secure) {
+      throw new Error("__Host- Cookie must have Secure attributes");
+    }
+    if (opt.path !== "/") {
+      throw new Error('__Host- Cookie must have Path attributes with "/"');
+    }
+    if (opt.domain) {
+      throw new Error("__Host- Cookie must not have Domain attributes");
+    }
+  }
+  for (const key2 of ["domain", "path", "sameSite", "priority"]) {
+    if (opt[key2] && /[;\r\n]/.test(opt[key2])) {
+      throw new Error(`${key2} must not contain ";", "\\r", or "\\n"`);
+    }
+  }
+  if (opt && typeof opt.maxAge === "number" && opt.maxAge >= 0) {
+    if (opt.maxAge > 3456e4) {
+      throw new Error(
+        "Cookies Max-Age SHOULD NOT be greater than 400 days (34560000 seconds) in duration."
+      );
+    }
+    cookie += `; Max-Age=${opt.maxAge | 0}`;
+  }
+  if (opt.domain && opt.prefix !== "host") {
+    cookie += `; Domain=${opt.domain}`;
+  }
+  if (opt.path) {
+    cookie += `; Path=${opt.path}`;
+  }
+  if (opt.expires) {
+    if (opt.expires.getTime() - Date.now() > 3456e7) {
+      throw new Error(
+        "Cookies Expires SHOULD NOT be greater than 400 days (34560000 seconds) in the future."
+      );
+    }
+    cookie += `; Expires=${opt.expires.toUTCString()}`;
+  }
+  if (opt.httpOnly) {
+    cookie += "; HttpOnly";
+  }
+  if (opt.secure) {
+    cookie += "; Secure";
+  }
+  if (opt.sameSite) {
+    cookie += `; SameSite=${opt.sameSite.charAt(0).toUpperCase() + opt.sameSite.slice(1)}`;
+  }
+  if (opt.priority) {
+    cookie += `; Priority=${opt.priority.charAt(0).toUpperCase() + opt.priority.slice(1)}`;
+  }
+  if (opt.partitioned) {
+    if (!opt.secure) {
+      throw new Error("Partitioned Cookie must have Secure attributes");
+    }
+    cookie += "; Partitioned";
+  }
+  return cookie;
+};
+var serialize2 = (name, value, opt) => {
+  value = encodeURIComponent(value);
+  return _serialize(name, value, opt);
+};
+
+// ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/helper/cookie/index.js
+var getCookie = (c, key2, prefix) => {
+  const cookie = c.req.raw.headers.get("Cookie");
+  if (typeof key2 === "string") {
+    if (!cookie) {
+      return void 0;
+    }
+    let finalKey = key2;
+    if (prefix === "secure") {
+      finalKey = "__Secure-" + key2;
+    } else if (prefix === "host") {
+      finalKey = "__Host-" + key2;
+    }
+    const obj22 = parse4(cookie, finalKey);
+    return obj22[finalKey];
+  }
+  if (!cookie) {
+    return {};
+  }
+  const obj2 = parse4(cookie);
+  return obj2;
+};
+var generateCookie = (name, value, opt) => {
+  let cookie;
+  if (opt?.prefix === "secure") {
+    cookie = serialize2("__Secure-" + name, value, { path: "/", ...opt, secure: true });
+  } else if (opt?.prefix === "host") {
+    cookie = serialize2("__Host-" + name, value, {
+      ...opt,
+      path: "/",
+      secure: true,
+      domain: void 0
+    });
+  } else {
+    cookie = serialize2(name, value, { path: "/", ...opt });
+  }
+  return cookie;
+};
+var setCookie = (c, name, value, opt) => {
+  const cookie = generateCookie(name, value, opt);
+  c.header("Set-Cookie", cookie, { append: true });
+};
+
+// src/daemon/remote-review/shell.ts
+var REMOTE_REVIEW_SHELL_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>DeepPairing remote review</title>
+<script defer src="/remote/bootstrap.js"></script>
+</head>
+<body>
+<main>
+<h1>Read-only review</h1>
+<p id="review-status" role="status">Loading review\u2026</p>
+<section id="review-artifacts" aria-label="Review artifacts"></section>
+</main>
+</body>
+</html>`;
+var REMOTE_REVIEW_BOOTSTRAP_JS = `(async () => {
+  const status = document.getElementById("review-status");
+  const artifacts = document.getElementById("review-artifacts");
+
+  let checking = false;
+  let accessLost = false;
+
+  function reportFailure(statusCode) {
+    accessLost = [401, 403, 410].includes(statusCode);
+    artifacts.replaceChildren();
+    status.textContent = accessLost
+      ? "This review link has expired or is unavailable. Ask the operator for a new link."
+      : "The review is unavailable. Try again later.";
+  }
+
+  const request = {
+    mode: "same-origin",
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+  };
+
+  async function checkSnapshot() {
+    if (accessLost || checking || document.visibilityState !== "visible") return;
+    checking = true;
+    try {
+      const response = await fetch("/remote/snapshot", { ...request, signal: AbortSignal.timeout(10000) });
+      if (!response.ok) {
+        reportFailure(response.status);
+        return;
+      }
+      const snapshot = await response.json();
+      const rows = document.createDocumentFragment();
+      for (const artifact of snapshot.artifacts) {
+        const article = document.createElement("article");
+        const title = document.createElement("h2");
+        title.textContent = artifact.title || "Untitled artifact";
+        const details = document.createElement("p");
+        details.textContent = artifact.type + " \xB7 " + artifact.status;
+        article.append(title, details);
+        if (artifact.excerpt) {
+          const excerpt = document.createElement("p");
+          excerpt.textContent = artifact.excerpt;
+          article.append(excerpt);
+        }
+        rows.append(article);
+      }
+      artifacts.replaceChildren(rows);
+      status.textContent = snapshot.truncated
+        ? "Showing a limited snapshot of recent artifacts."
+        : snapshot.artifacts.length ? "" : "No artifacts are available in this review.";
+    } catch {
+      reportFailure();
+    } finally {
+      checking = false;
+    }
+  }
+
+  try {
+    const fragment = window.location.hash;
+    if (fragment) {
+      window.history.replaceState(null, "", window.location.pathname);
+      const invite = /^#invite=([a-f0-9]{32}[.][a-f0-9]{64})$/.exec(fragment);
+      if (!invite) {
+        status.textContent = "This review link is invalid. Ask the operator for a new link.";
+        return;
+      }
+      const response = await fetch("/remote/redeem", {
+        ...request,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitation: invite[1] }),
+      });
+      if (!response.ok) {
+        reportFailure(response.status);
+        return;
+      }
+    }
+
+    await checkSnapshot();
+    if (!accessLost) {
+      const timer = window.setInterval(recheck, 30000);
+      function stopOnAccessLoss() {
+        window.clearInterval(timer);
+        document.removeEventListener("visibilitychange", recheck);
+        window.removeEventListener("focus", recheck);
+      }
+      async function recheck() {
+        await checkSnapshot();
+        if (accessLost) stopOnAccessLoss();
+      }
+      document.addEventListener("visibilitychange", recheck);
+      window.addEventListener("focus", recheck);
+    }
+  } catch {
+    reportFailure();
+  }
+})();`;
+
+// src/daemon/remote-review/routes.ts
+var MAX_REDEEM_BYTES = 512;
+var CONTENT_POLICY = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'"
+].join("; ");
+async function readInvitation(request) {
+  if (!request.body) return { status: 400 };
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0;
+  let json2 = "";
+  try {
+    for (; ; ) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_REDEEM_BYTES) {
+        void reader.cancel().catch(() => {
+        });
+        return { status: 413 };
+      }
+      json2 += decoder.decode(value, { stream: true });
+    }
+    const body = JSON.parse(json2 + decoder.decode());
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("invitation" in body) || typeof body.invitation !== "string") return { status: 400 };
+    return { invitation: body.invitation };
+  } catch {
+    void reader.cancel().catch(() => {
+    });
+    return { status: 400 };
+  } finally {
+    reader.releaseLock();
+  }
+}
+function createRemoteReviewRoutes(options) {
+  const { origin, grants, readSnapshot } = options;
+  const suffix = createHash8("sha256").update(origin.origin).digest("hex").slice(0, 16);
+  const cookieName = `__Secure-deeppairing-remote-${suffix}`;
+  const app = new Hono2();
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Content-Security-Policy", CONTENT_POLICY);
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    if (c.req.header("Host")?.toLowerCase() !== origin.host || c.req.raw.method !== "GET" && c.req.raw.method !== "POST") {
+      return c.notFound();
+    }
+    return next();
+  });
+  app.notFound((c) => c.json({ error: "Not found." }, 404));
+  app.onError((_error, c) => c.json({ error: "The review request could not be completed." }, 500));
+  app.get("/remote/", (c) => c.html(REMOTE_REVIEW_SHELL_HTML));
+  app.get("/remote/bootstrap.js", (c) => c.body(REMOTE_REVIEW_BOOTSTRAP_JS, 200, {
+    "Content-Type": "text/javascript; charset=UTF-8"
+  }));
+  app.post("/remote/redeem", async (c) => {
+    if (c.req.header("Origin") !== origin.origin) return c.json({ error: "Origin not allowed." }, 403);
+    const contentType = c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+    if (contentType !== "application/json") return c.json({ error: "Expected a JSON request." }, 415);
+    const body = await readInvitation(c.req.raw);
+    if ("status" in body) return c.json({ error: "Invalid invitation request." }, body.status);
+    const result2 = grants.redeem(body.invitation);
+    if (result2.status === "gone") return c.json({ error: "Invitation no longer available." }, 410);
+    if (result2.status !== "ok") return c.json({ error: "Invitation not accepted." }, 401);
+    setCookie(c, cookieName, result2.grant, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "Strict",
+      path: "/remote",
+      maxAge: GRANT_LIFETIME_MS / 1e3
+    });
+    return c.body(null, 204);
+  });
+  app.get("/remote/snapshot", (c) => {
+    const requestOrigin = c.req.header("Origin");
+    if (requestOrigin !== void 0 && requestOrigin !== origin.origin) {
+      return c.json({ error: "Origin not allowed." }, 403);
+    }
+    const result2 = grants.authorize(getCookie(c, cookieName));
+    if (result2.status === "gone") return c.json({ error: "Review no longer available." }, 410);
+    if (result2.status !== "ok") return c.json({ error: "Review access required." }, 401);
+    const snapshot = readSnapshot(result2.sessionId, result2.incarnation);
+    return snapshot ? c.json(snapshot) : c.json({ error: "Review no longer available." }, 410);
+  });
+  return app;
+}
+
 // src/daemon/create-daemon.ts
 async function defaultOpenBrowser(url2) {
   const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
@@ -49739,10 +50442,11 @@ function createDaemon(deps) {
     exitProcess,
     releaseListenSocket: releaseListenSocket2,
     startedAt: startedAt2 = (/* @__PURE__ */ new Date()).toISOString(),
+    remoteReviewOrigin: remoteReviewOrigin2,
     env = process.env,
     version: version2 = SERVER_VERSION,
     openBrowser = defaultOpenBrowser,
-    watch = (dir, listener) => fs32.watch(dir, listener),
+    watch = (dir, listener) => fs33.watch(dir, listener),
     heartbeatIntervalMs = 3e4,
     hooksPollIntervalMs = 750,
     stanceExceptionClock,
@@ -49752,9 +50456,11 @@ function createDaemon(deps) {
   } = deps;
   const daemonProjectHash = projectHashOf(projectRoot2);
   let boundPort = 0;
-  const dpDir2 = path38.join(projectRoot2, ".deeppairing");
-  const daemonInfoFile = path38.join(dpDir2, "daemon.json");
-  const instanceId = randomBytes5(12).toString("hex");
+  const dpDir2 = path39.join(projectRoot2, ".deeppairing");
+  const daemonInfoFile = path39.join(dpDir2, "daemon.json");
+  const instanceId = randomBytes6(12).toString("hex");
+  let operatorSecret;
+  let remoteReview;
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
   const activeSessions = /* @__PURE__ */ new Set();
@@ -49763,6 +50469,7 @@ function createDaemon(deps) {
     (sessionId) => sessions.get(sessionId),
     void 0,
     (sessionId, endedAt) => {
+      remoteReview?.grants.revoke(sessionId);
       try {
         broadcast(sessionId, { type: "review_ended", sessionId, endedAt, code: ERROR_CODES.session_ended });
       } catch (error51) {
@@ -49868,7 +50575,7 @@ function createDaemon(deps) {
   const globalClients = /* @__PURE__ */ new Set();
   const demoReplayEvents = /* @__PURE__ */ new Map();
   const sessionRevisions = /* @__PURE__ */ new Map();
-  const revisionEpoch = randomBytes5(6).toString("hex");
+  const revisionEpoch = randomBytes6(6).toString("hex");
   function broadcast(sessionId, event) {
     let outgoing = event;
     if (PAGE_WATCH_SYNC_EVENTS.has(event?.type)) schedulePageWatchSync(sessionId);
@@ -49950,7 +50657,8 @@ function createDaemon(deps) {
   }
   function checkAutoShutdown() {
     if (disposed) return;
-    if (activeSessions.size === 0 && getClientCount() === 0 && demoGraceActive()) {
+    const keepStandaloneAlive = () => demoGraceActive() || !!remoteReview?.grants.hasLiveAccess();
+    if (activeSessions.size === 0 && getClientCount() === 0 && keepStandaloneAlive()) {
       if (shutdownTimer) {
         clearTimeout(shutdownTimer);
         shutdownTimer = null;
@@ -49961,7 +50669,7 @@ function createDaemon(deps) {
       if (!shutdownTimer) {
         log2("No active sessions or clients \u2014 will shut down in 60s if still idle");
         shutdownTimer = setTimeout(() => {
-          if (activeSessions.size === 0 && getClientCount() === 0 && !demoGraceActive()) {
+          if (activeSessions.size === 0 && getClientCount() === 0 && !keepStandaloneAlive()) {
             log2("Auto-shutting down (idle)");
             releaseListenSocket2();
             cleanup();
@@ -49976,6 +50684,38 @@ function createDaemon(deps) {
     }
   }
   const app = new Hono2();
+  if (remoteReviewOrigin2) {
+    const grants = new RemoteReviewGrants({
+      projectRoot: projectRoot2,
+      getOpenIncarnation: (sessionId) => {
+        const store = sessions.get(sessionId);
+        return store && standaloneCloseout.state(sessionId).state === "open" ? store : void 0;
+      }
+    });
+    remoteReview = {
+      origin: remoteReviewOrigin2,
+      grants,
+      enableOperator: (port) => {
+        if (operatorSecret) return;
+        const secret = randomBytes6(32).toString("hex");
+        try {
+          publishOperatorCapability(projectRoot2, instanceId, { port, secret });
+          operatorSecret = secret;
+        } catch {
+          log2("[remote-review] Terminal invitations are unavailable because private operator storage could not be verified.");
+        }
+      },
+      app: createRemoteReviewRoutes({
+        origin: remoteReviewOrigin2,
+        grants,
+        readSnapshot: (sessionId, store) => projectRemoteReviewSnapshot(sessionId, store.getArtifacts())
+      })
+    };
+    app.use("*", async (c, next) => {
+      if (c.req.path === "/remote" || c.req.path.startsWith("/remote/")) return c.notFound();
+      return next();
+    });
+  }
   app.use("/*", cors({
     // D5 — vscode-webview:// ONLY (see origin-policy.ts). Loopback-origin
     // reflection let any local web page read responses cross-origin —
@@ -49983,6 +50723,16 @@ function createDaemon(deps) {
     origin: (origin) => corsAllowedOrigin(origin)
   }));
   applyTopLevelGuards(app, { maxBodyBytes: 64 * 1024 });
+  if (remoteReview) {
+    app.route("/api/remote-review", createRemoteOperatorRoutes({
+      projectRoot: projectRoot2,
+      origin: remoteReview.origin,
+      grants: remoteReview.grants,
+      daemonToken: daemonAuthToken2,
+      getOperatorSecret: () => operatorSecret,
+      getSessionTitle: (sessionId) => sessionMeta.get(sessionId)?.title
+    }));
+  }
   const companionPresence = new CompanionPresence();
   app.post("/api/companion-presence/:sessionId/hydrated", async (c) => {
     if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
@@ -50184,11 +50934,11 @@ function createDaemon(deps) {
     return c.json({ status: "stopping", pid: process.pid });
   });
   app.get("/api/skill-status", (c) => {
-    const claudeMdPath = path38.join(projectRoot2, "CLAUDE.md");
+    const claudeMdPath = path39.join(projectRoot2, "CLAUDE.md");
     let claudeMdHasMarker = false;
     try {
-      if (fs32.existsSync(claudeMdPath)) {
-        claudeMdHasMarker = fs32.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+      if (fs33.existsSync(claudeMdPath)) {
+        claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
       }
     } catch {
     }
@@ -50224,23 +50974,23 @@ function createDaemon(deps) {
       return c.json({ error: "Demo requests must come from the companion UI." }, 403);
     }
     const MAX_DEMO_SESSIONS = 5;
-    const sessionRoot = path38.resolve(dpDir2, "sessions");
-    const diskIds = fs32.existsSync(sessionRoot) ? fs32.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
+    const sessionRoot = path39.resolve(dpDir2, "sessions");
+    const diskIds = fs33.existsSync(sessionRoot) ? fs33.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
     const demoIds = [.../* @__PURE__ */ new Set([...diskIds, ...Array.from(sessions.keys()).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id))])].sort();
     while (demoIds.length >= MAX_DEMO_SESSIONS) {
       const oldest = demoIds.shift();
       demoRuns.get(oldest)?.();
       demoRuns.delete(oldest);
       sessions.get(oldest)?.dispose();
-      const demoDir = path38.resolve(sessionRoot, oldest);
-      if (path38.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
-      fs32.rmSync(demoDir, { recursive: true, force: true });
+      const demoDir = path39.resolve(sessionRoot, oldest);
+      if (path39.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
+      fs33.rmSync(demoDir, { recursive: true, force: true });
       sessions.delete(oldest);
       sessionMeta.delete(oldest);
       activeSessions.delete(oldest);
       demoReplayEvents.delete(oldest);
     }
-    const sessionId = `demo_${Date.now()}_${randomBytes5(4).toString("hex")}`;
+    const sessionId = `demo_${Date.now()}_${randomBytes6(4).toString("hex")}`;
     const store = createSession(sessionId);
     sessionMeta.set(sessionId, {
       title: "deepPairing demo",
@@ -50260,10 +51010,10 @@ function createDaemon(deps) {
     { epoch: revisionEpoch, counts: sessionRevisions },
     (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot2) ? standaloneCloseout.state(sessionId) : void 0
   ));
-  const __thisDir3 = path38.dirname(fileURLToPath4(import.meta.url));
-  const monorepoWebDist = path38.join(__thisDir3, "../../dist/web");
-  const webDistCandidates = [monorepoWebDist, path38.join(__thisDir3, "web")];
-  const webDistPath = webDistCandidates.find((p) => fs32.existsSync(p)) ?? monorepoWebDist;
+  const __thisDir3 = path39.dirname(fileURLToPath4(import.meta.url));
+  const monorepoWebDist = path39.join(__thisDir3, "../../dist/web");
+  const webDistCandidates = [monorepoWebDist, path39.join(__thisDir3, "web")];
+  const webDistPath = webDistCandidates.find((p) => fs33.existsSync(p)) ?? monorepoWebDist;
   mountStaticUi(app, {
     webDistPath,
     authToken: daemonAuthToken2,
@@ -50271,6 +51021,10 @@ function createDaemon(deps) {
     log: log2
   });
   function cleanup() {
+    if (operatorSecret) {
+      removeOperatorCapability(projectRoot2, instanceId, operatorSecret);
+      operatorSecret = void 0;
+    }
     try {
       pageWatcher.dispose();
     } catch {
@@ -50284,8 +51038,8 @@ function createDaemon(deps) {
       }
     }
     try {
-      const info = JSON.parse(fs32.readFileSync(daemonInfoFile, "utf-8"));
-      if (info?.pid === process.pid && info?.instanceId === instanceId) fs32.unlinkSync(daemonInfoFile);
+      const info = JSON.parse(fs33.readFileSync(daemonInfoFile, "utf-8"));
+      if (info?.pid === process.pid && info?.instanceId === instanceId) fs33.unlinkSync(daemonInfoFile);
     } catch {
     }
     try {
@@ -50309,7 +51063,7 @@ function createDaemon(deps) {
   function writeDaemonInfo(port) {
     const discovery = { pid: process.pid, instanceId, port, startedAt: startedAt2, projectRoot: projectRoot2, version: version2 };
     try {
-      fs32.mkdirSync(dpDir2, { recursive: true });
+      fs33.mkdirSync(dpDir2, { recursive: true });
       if (resolveTokenPlacement() === "in-repo") {
         writeFile0600(daemonInfoFile, { ...discovery, authToken: daemonAuthToken2 });
         return;
@@ -50336,6 +51090,11 @@ function createDaemon(deps) {
   const wss = new import_websocket_server.default({ noServer: true, maxPayload: 64 * 1024 });
   function attachUpgradeHandler(server) {
     server.on?.("upgrade", (request, socket, head) => {
+      if (remoteReviewOrigin2 && !isLoopbackHost(request.headers?.host)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
       if (!request.url?.startsWith("/ws")) {
         socket.destroy();
         return;
@@ -50585,11 +51344,11 @@ function createDaemon(deps) {
         gateFiresSeen.delete(oldest);
       }
     };
-    const hooksStatePath = path38.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const hooksStatePath = path39.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const broadcastNewFires = () => {
       try {
-        if (!fs32.existsSync(hooksStatePath)) return;
-        const raw2 = JSON.parse(fs32.readFileSync(hooksStatePath, "utf-8"));
+        if (!fs33.existsSync(hooksStatePath)) return;
+        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string" && !gateFiresSeen.has(f.id)) {
@@ -50639,8 +51398,8 @@ function createDaemon(deps) {
       }
     };
     try {
-      if (fs32.existsSync(hooksStatePath)) {
-        const raw2 = JSON.parse(fs32.readFileSync(hooksStatePath, "utf-8"));
+      if (fs33.existsSync(hooksStatePath)) {
+        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string") noteGateSeen(f.id);
@@ -50651,10 +51410,10 @@ function createDaemon(deps) {
     } catch {
     }
     try {
-      const hooksDir = path38.dirname(hooksStatePath);
-      fs32.mkdirSync(hooksDir, { recursive: true });
+      const hooksDir = path39.dirname(hooksStatePath);
+      fs33.mkdirSync(hooksDir, { recursive: true });
       const watcher = watch(hooksDir, (_event, filename) => {
-        if (filename === "hooks-state.json" || filename === path38.basename(hooksStatePath)) {
+        if (filename === "hooks-state.json" || filename === path39.basename(hooksStatePath)) {
           broadcastNewFires();
         }
       });
@@ -50666,13 +51425,13 @@ function createDaemon(deps) {
     if (hooksPollIntervalMs > 0 && !hooksPollTimer) {
       let lastStat = "";
       try {
-        const st = fs32.statSync(hooksStatePath);
+        const st = fs33.statSync(hooksStatePath);
         lastStat = `${st.mtimeMs}:${st.size}`;
       } catch {
       }
       hooksPollTimer = setInterval(() => {
         try {
-          const st = fs32.statSync(hooksStatePath);
+          const st = fs33.statSync(hooksStatePath);
           const sig = `${st.mtimeMs}:${st.size}`;
           if (sig === lastStat) return;
           lastStat = sig;
@@ -50724,11 +51483,11 @@ function createDaemon(deps) {
     const pingDecision = decidePing(env);
     if (pingDecision.shouldSend) {
       pingTimer = setTimeout(() => {
-        const claudeMdPath = path38.join(projectRoot2, "CLAUDE.md");
+        const claudeMdPath = path39.join(projectRoot2, "CLAUDE.md");
         let claudeMdHasMarker = false;
         try {
-          if (fs32.existsSync(claudeMdPath)) {
-            claudeMdHasMarker = fs32.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+          if (fs33.existsSync(claudeMdPath)) {
+            claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
           }
         } catch {
         }
@@ -50799,6 +51558,7 @@ function createDaemon(deps) {
     }
   }
   return {
+    ...remoteReview ? { remoteReview } : {},
     app,
     wss,
     attachUpgradeHandler,
@@ -50826,24 +51586,72 @@ function createDaemon(deps) {
   };
 }
 
+// src/daemon/remote-review/origin.ts
+import { isIP } from "node:net";
+function parseRemoteReviewOrigin(value) {
+  if (value === void 0) return;
+  const invalid = () => new Error("DEEPPAIRING_PUBLIC_URL must be an HTTPS origin on a dedicated non-loopback DNS hostname, with no path, credentials, query, or fragment.");
+  const authority = /^https:\/\/([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/i.exec(value);
+  if (!authority || /\s/.test(value)) throw invalid();
+  const hostname3 = authority[1].toLowerCase();
+  const labels = hostname3.split(".");
+  if (hostname3.length > 253 || labels.length < 2 || !labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || /(?:^|\.)localhost(?:\.localdomain)?$/.test(hostname3) || isIP(hostname3)) {
+    throw invalid();
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.hostname !== hostname3) throw invalid();
+    return { origin: parsed.origin, host: parsed.host };
+  } catch {
+    throw invalid();
+  }
+}
+
+// src/daemon/remote-review-listener.ts
+function readRemoteReviewPort(value, localPortBase, localPortSpan) {
+  const port = Number(value);
+  if (!value || !/^[1-9]\d{3,4}$/.test(value) || port < 1024 || port > 65535 || port >= localPortBase && port < localPortBase + localPortSpan) {
+    throw new Error("DEEPPAIRING_REMOTE_PORT must be a port from 1024 to 65535 outside the local daemon's discovery range.");
+  }
+  return port;
+}
+function startRemoteReviewListener(app, port) {
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port });
+  const ready = new Promise((resolve, reject) => {
+    const onError = (error51) => {
+      server.off("listening", onListening);
+      reject(error51);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+  });
+  return { server, ready };
+}
+
 // src/daemon/index.ts
+var remoteReviewOrigin = parseRemoteReviewOrigin(process.env.DEEPPAIRING_PUBLIC_URL);
+var remoteReviewPort = remoteReviewOrigin ? readRemoteReviewPort(process.env.DEEPPAIRING_REMOTE_PORT, BASE_PORT, PORT_SPAN) : void 0;
 var MAX_PORT_ATTEMPTS = 10;
 var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(process.cwd()).projectRoot;
-var dpDir = path39.join(projectRoot, ".deeppairing");
-var logFile = path39.join(dpDir, "daemon.log");
+var dpDir = path40.join(projectRoot, ".deeppairing");
+var logFile = path40.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
-var daemonAuthToken = crypto9.randomBytes(32).toString("hex");
+var daemonAuthToken = crypto10.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
   try {
-    const stat = fs33.statSync(logFile);
+    const stat = fs34.statSync(logFile);
     if (stat.size < LOG_MAX_BYTES) return;
     for (let i = LOG_KEEP_FILES - 1; i >= 1; i--) {
       const src = i === 1 ? logFile : `${logFile}.${i - 1}`;
       const dst = `${logFile}.${i}`;
       try {
-        if (fs33.existsSync(src)) fs33.renameSync(src, dst);
+        if (fs34.existsSync(src)) fs34.renameSync(src, dst);
       } catch {
       }
     }
@@ -50854,16 +51662,21 @@ function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [daemon] ${msg}
 `;
   try {
-    fs33.mkdirSync(path39.dirname(logFile), { recursive: true });
+    fs34.mkdirSync(path40.dirname(logFile), { recursive: true });
     maybeRotateLog();
-    fs33.appendFileSync(logFile, line);
+    fs34.appendFileSync(logFile, line);
   } catch {
   }
 }
 var httpServer = null;
+var remoteHttpServer = null;
 var wsServer = null;
 var shuttingDown = false;
 function releaseListenSocket({ closeWs = true } = {}) {
+  try {
+    remoteHttpServer?.close?.();
+  } catch {
+  }
   try {
     httpServer?.close?.();
   } catch {
@@ -50880,6 +51693,7 @@ var daemon = createDaemon({
   authToken: daemonAuthToken,
   log,
   startedAt,
+  remoteReviewOrigin,
   exitProcess: (code) => process.exit(code),
   releaseListenSocket
 });
@@ -50997,7 +51811,18 @@ Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
     process.exit(2);
   }
   daemon.attachUpgradeHandler(server);
+  if (daemon.remoteReview && remoteReviewPort !== void 0) {
+    const listener = startRemoteReviewListener(daemon.remoteReview.app, remoteReviewPort);
+    remoteHttpServer = listener.server;
+    try {
+      await listener.ready;
+    } catch {
+      throw new Error(`Could not bind the remote review listener on 127.0.0.1:${remoteReviewPort}. Check DEEPPAIRING_REMOTE_PORT.`);
+    }
+    log(`Read-only remote review is listening on 127.0.0.1:${remoteReviewPort}. To disable it, remove DEEPPAIRING_PUBLIC_URL and restart the daemon. Until restart, remote grants remain live unless revoked, expired, or ended.`);
+  }
   daemon.writeDaemonInfo(port);
+  daemon.remoteReview?.enableOperator(port);
   daemon.startHeartbeat(port);
   daemon.startHooksWatcher();
   log(`Daemon running on http://localhost:${port}`);
@@ -51006,6 +51831,11 @@ Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
   process.on("exit", () => daemon.cleanup());
 }
 main().catch((err) => {
+  if (remoteReviewOrigin) {
+    releaseListenSocket();
+    process.stderr.write(`deepPairing daemon: ${err instanceof Error ? err.message : String(err)}
+`);
+  }
   log(`Fatal: ${err}`);
   process.exit(1);
 });

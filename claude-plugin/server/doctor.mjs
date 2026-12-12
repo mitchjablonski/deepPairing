@@ -17997,21 +17997,27 @@ import path10 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 var STANCE_ALLOW_ASK_MATCHER = "Bash";
-var ASK_JSON = JSON.stringify({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "ask",
-    permissionDecisionReason: STANCE_ALLOW_ASK_REASON
-  }
-});
+function askJson(reason) {
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: reason
+    }
+  });
+}
+var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
+var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
+# It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
 function hexval(h,   i, c, v) {
@@ -18056,6 +18062,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
+    if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
     if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
@@ -19533,7 +19540,7 @@ async function doctor(cwd, opts = {}) {
   {
     switch (diagnoseStanceAllowAskHook(cwd, pluginManaged)) {
       case "ok":
-        console.log(`  ${green("\u2713")} Bash \`stance allow\` / \`stance retire\` ask hook ${pluginManaged ? pluginHookSource : "configured"}`);
+        console.log(`  ${green("\u2713")} Bash operator ask hook (\`stance allow\`, \`stance retire\`, \`remote invite\`) ${pluginManaged ? pluginHookSource : "configured"}`);
         break;
       case "redundant":
         console.log(`  ${yellow("!")} Local Bash \`stance allow\` ask hook overlaps the installed plugin declaration \u2014 redundant only if the plugin is enabled for this project`);
@@ -19547,7 +19554,7 @@ async function doctor(cwd, opts = {}) {
         });
         break;
       case "legacy":
-        console.log(`  ${yellow("!")} Bash ask hook (.deeppairing/hooks/stance-allow-ask.sh) is an older install (doesn't match current \`stance allow\` / \`stance retire\` script)`);
+        console.log(`  ${yellow("!")} Bash ask hook (.deeppairing/hooks/stance-allow-ask.sh) is an older install (doesn't match the current operator ask script)`);
         fixes.push({
           label: "Update the Bash ask hook script (.deeppairing/hooks/stance-allow-ask.sh)",
           apply: () => {
@@ -19557,9 +19564,9 @@ async function doctor(cwd, opts = {}) {
         });
         break;
       default:
-        console.log(`  ${yellow("!")} Bash \`stance allow\` / \`stance retire\` ask hook NOT configured (the agent's shell could run \`stance allow\` or \`stance retire\` without a prompt)`);
+        console.log(`  ${yellow("!")} Bash operator ask hook (\`stance allow\`, \`stance retire\`, \`remote invite\`) NOT configured (agent shell commands for stance changes and remote invitations may run without a prompt)`);
         fixes.push({
-          label: "Add the Bash `stance allow` / `stance retire` ask hook to .claude/settings.local.json",
+          label: "Add the Bash operator ask hook to .claude/settings.local.json",
           apply: () => {
             const r = ensureStanceAllowAskHook(cwd, { backup: true });
             return { ok: r.ok, message: r.message };
