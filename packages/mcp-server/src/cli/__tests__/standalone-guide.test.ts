@@ -70,7 +70,7 @@ describe("deeppairing guide (#681)", () => {
       expect(guide).toContain(field);
     }
     expect(guide).toContain("htmlAnchor.version");
-    expect(guide).toMatch(/Answer the reply using its own id and the artifact\.id\s+returned with it/);
+    expect(guide).toMatch(/reply.*own id.*returned artifact\.id.*htmlAnchor\.version/);
     expect(guide).toMatch(/Take it out of the\s+page/);
     expect(guide).toContain("at most 50 items and 64 KiB");
     expect(guide).toMatch(/The verdict and fileWatchRefused claim space\s+first/);
@@ -171,15 +171,16 @@ describe("deeppairing guide (#681)", () => {
     expect(guide).not.toMatch(/means\s+they haven't reviewed yet/);
     expect(guide).toMatch(/Don't read an empty read-page-feedback result as "no feedback"/);
     const flat = guide.replace(/\s+/g, " ");
-    expect(flat).toContain('use --wait-ms and require verdict.status "approved" on this exact version');
-    expect(flat).toContain('An absent verdict leaves human approval unconfirmed, even when artifact.status is "approved"');
-    expect(flat).toContain('On "companion_disconnected"');
-    expect(flat).toContain("A disconnect grants no approval.");
+    const feedback = flat.slice(flat.indexOf("4. READ PAGE FEEDBACK"), flat.indexOf("4a. ANSWER A COMMENT"));
+    expect(feedback).toMatch(/require verdict\.status "approved".*exact version/);
+    expect(feedback).toMatch(/approval unconfirmed[^.]*artifact\.status/);
+    expect(feedback).toContain("companion_disconnected");
+    expect(feedback).toMatch(/disconnect[^.]*no approval/);
     expect(flat).toContain("If comments and notes are empty, check both omission counts");
     for (const reason of ["may not have reviewed yet", "may have approved", "acknowledged everything already"]) {
       expect(flat).toContain(reason);
     }
-    expect(flat).toContain("Check successor for a later version.");
+    expect(feedback).toMatch(/successor[^.]*later version/);
     expect(guide).toMatch(/give the human the companionUrl and wait\s+for their review/);
   });
 
@@ -256,18 +257,19 @@ describe("deeppairing guide (#681)", () => {
     const flat = guide.replace(/\s+/g, " ");
     const common = flat.slice(flat.indexOf("5. REVISE A PAGE"), flat.indexOf("5a. WATCHED PAGE"));
     expect(common).toContain("artifact and comment ID");
-    expect(common).toContain("A reply or acknowledgment does not settle a disagreement.");
-    expect(flat).toContain("what remains untested");
-    expect(flat).toContain("Routine work, obvious fixes and choices with one sensible answer don't need a review.");
-    expect(flat).toContain("Never choose or reject an option on their behalf.");
-    expect(flat).toContain('their own interactive terminal in this project and append "decide <decisionId>"');
-    expect(flat).toContain("Only the human may run that command");
+    expect(common).toMatch(/acknowledgment[^.]*does not settle/);
+    expect(flat).toContain("remains untested");
+    expect(flat).toMatch(/Routine work[^.]*don't need a review/);
+    expect(flat).toContain("Never choose or reject");
+    expect(flat).toMatch(/own interactive terminal[^.]*decide <decisionId>/);
+    expect(flat).toMatch(/Only the human[^.]*pick or reject/);
     expect(GUIDE_COMMANDS).not.toContain("decide");
-    expect(flat).toContain("If you have seen End review, stop.");
+    expect(flat).toContain("End review, stop");
     const loop = flat.slice(flat.indexOf("THE LOOP"));
-    expect(loop).toContain("For a page, use read-page-feedback with the artifactId");
-    expect(loop).toContain("For an option card, use read-decision with the decisionId");
-    expect(loop).toContain("After End, stop. Don't open another review to continue the same request.");
+    expect(loop).toMatch(/read-page-feedback[^.]*artifactId/);
+    expect(loop).toMatch(/read-decision[^.]*decisionId/);
+    expect(loop).toContain("After End, stop");
+    expect(loop).toMatch(/Don't open another review[^.]*same request/);
   });
 
   it("its options example passes the real present_options validator", () => {

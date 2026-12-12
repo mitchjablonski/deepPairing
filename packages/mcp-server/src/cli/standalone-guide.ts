@@ -88,18 +88,10 @@ QUICK START (self-contained first page review; no --help or pre-read needed)
   In the commands below, \`deeppairing\` means:
     ${invocation}
   Minimal page.html (self-contained HTML, no external scripts/fonts, <= ${pageCapMiB} MiB):
-    <!doctype html><html lang="en"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Recover a draft</title>
-    <header id="tldr"><h1>Recover a draft</h1>
-    <p>Today a reload after a failed save loses your edits. I propose
-    restoring them in the same tab while you stay signed in.</p></header>
-    <section id="privacy"><h2>What happens at sign-out?</h2>
-    <p>Deleting the draft protects privacy but loses unsaved work.
-    Keeping it for your next sign-in leaves private text on this device.</p>
-    <p id="sign-out" ${PAGE_QUESTION_ATTR}>Is the device shared?
-    Comment here with the rule you want, even if neither option fits.</p>
-    </section></html>
+    <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Recover a draft</title><header id="tldr"><h1>Recover a draft</h1><p>Restore the draft after reload while signed in.</p></header>
+    <section id="privacy"><h2>Sign-out</h2><p>Keeping the draft preserves your edits and leaves private text on this device.</p>
+    <p id="sign-out" ${PAGE_QUESTION_ATTR}>Keep it or delete it at sign-out? Tell me if neither option fits.</p></section></html>
   1. deeppairing present page --file page.html
        -> prints {"sessionId","requestId","artifactId","companionUrl","artifactUrl"}
        -> opens a fresh session automatically (--title infers from <title>, <h1>, or
@@ -174,10 +166,7 @@ WHEN TO PRESENT
 2. PRESENT OPTIONS
   deeppairing present options --session-id <sessionId> [--request-id <uuid>] --file options.json
   --request-id is optional: when omitted, a UUID is generated and echoed as requestId (step 7).
-  Lead with who is affected and what they would notice. Give the downside
-  of your recommendation and of a real alternative. If a missing fact could
-  change the choice, say so. Invite a different constraint. A recommendation
-  gives you no permission to proceed.
+  Show who is affected, each downside and what could change the choice. A recommendation grants no approval.
   options.json is one JSON object:
     context   (required) the background the human needs to choose
     title     (optional) a short question naming the fork, max 80 chars
@@ -219,11 +208,7 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
   Don't read an empty read-page-feedback result as "no feedback" (see step 4).
 
 3a. WRITE A REVIEWABLE PAGE
-  For a proposal, put the open choice above the details. For a report,
-  show the requested behavior beside the result, the build checked, the
-  evidence the human can inspect and what remains untested. Name the source
-  of each result. If all you have is your own report, say so. A passing retry
-  leaves reload untested. A reload on an older build leaves this build untested.
+  Lead with the open choice, or report the requested behavior, result, build, evidence source and what remains untested.
 ${renderPageAuthoringGuide()}
 
 4. READ PAGE FEEDBACK
@@ -260,12 +245,7 @@ ${renderPageAuthoringGuide()}
     nearest id, so you can find the part of the page it is in), and
     optionally intent ("comment" | "question" | "suggestion"), followUp and
     ruleOut.
-    - A reply on v2 can quote a passage from v1 even after its removal.
-      htmlAnchor.version tells you where the spot was selected. Check the
-      current page before assuming the passage remains. Use parentCommentId
-      with your earlier feedback or inspect the thread in the companion.
-      Answer the reply using its own id and the artifact.id
-      returned with it, even when the anchor is older.
+    - Answer a reply with its own id and returned artifact.id, even when htmlAnchor.version names an older page.
     - ruleOut: the human ruled the anchored text out. Take it out of the
       page. The comment content is their reason.
     - reanchoredFrom: present when the human moved the comment to a new
