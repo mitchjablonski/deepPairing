@@ -344,17 +344,28 @@ export interface AddStanceParams {
 }
 
 /** #866 slice 2 — what a human-door alias edit asks for. */
+/** #866 review — four distinct operations, each touching only its own list
+ *  and bound (under the lock) to the membership the human saw:
+ *  - `add`: confirm a name typed by hand (also promotes a matching suggestion);
+ *  - `confirm`: promote a SUGGESTION; stale ("changed") when it is neither a
+ *    suggestion nor already an alias (someone dismissed it);
+ *  - `remove`: drop a confirmed ALIAS; never touches suggestions;
+ *  - `dismiss`: drop a SUGGESTION; never touches aliases, and stale when the
+ *    name has since been confirmed (a stale Dismiss must not disable it). */
 export interface StanceAliasEdit {
   add?: string[];
+  confirm?: string[];
   remove?: string[];
+  dismiss?: string[];
 }
 
 /** #866 slice 2 — what FileStore.updateStanceAliases did. */
 export type StanceAliasEditResult =
   | { status: "updated" | "unchanged"; id: string; aliases: string[]; suggestedAliases: string[] }
   | { status: "not_found"; id: string }
-  /** The row the human reviewed was retired, replaced or changed since. */
-  | { status: "changed"; id: string }
+  /** The row the human reviewed was retired, replaced or changed since
+   *  (`revision`), or a name is no longer where the human saw it (`membership`). */
+  | { status: "changed"; id: string; reason?: "revision" | "membership"; names?: string[] }
   /** More than one row has this id: which one was reviewed can't be told. */
   | { status: "ambiguous"; id: string; count: number }
   /** The edit would exceed MAX_STANCE_ALIASES (checked under the lock). */

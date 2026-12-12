@@ -29,7 +29,7 @@ import {
 } from "../mcp/preflight-validator.js";
 import { evaluatePreflightHook, preflightHookOutput, resolvePreflightMode } from "../cli/preflight-hook-core.js";
 import { hasNegatedStanceMatch, formatPreflightTraceSummary } from "../mcp/tool-helpers.js";
-import { stanceIdOf, stanceRevisionOf, validateStanceAlias, validateStanceAliasEdit, listProjectStances } from "../store/stance-add.js";
+import { ambiguousStanceIdMessage, stanceIdOf, stanceRevisionOf, validateStanceAlias, validateStanceAliasEdit, listProjectStances } from "../store/stance-add.js";
 import { runStanceAliasCommand, type StanceAliasIo } from "../cli/stance-add.js";
 import { createRoutesTestContext, destroyRoutesTestContext } from "../http/__tests__/routes.harness.js";
 import type { RejectedApproach } from "../store/store-interface.js";
@@ -196,8 +196,9 @@ describe("#866 slice 2 — store: lossless alias edits; suggestions stay inert",
       expect(after[0]).toEqual(before[0]);
       expect(after[2]).toEqual(before[2]);
       expect(after[1]).toMatchObject({ futureField: { a: 1 }, aliases: ["store raw passwords"], suggestedAliases: ["md5 password"] });
-      // Remove dismisses from both lists; empty lists are dropped.
-      expect(store.updateStanceAliases(id, { remove: ["STORE RAW PASSWORDS", "md5 password"] })).toMatchObject({ status: "updated", aliases: [], suggestedAliases: [] });
+      // Remove touches only aliases; dismiss only suggestions. Empty lists are dropped.
+      expect(store.updateStanceAliases(id, { remove: ["md5 password"] }).status).toBe("unchanged");
+      expect(store.updateStanceAliases(id, { remove: ["STORE RAW PASSWORDS"], dismiss: ["md5 password"] })).toMatchObject({ status: "updated", aliases: [], suggestedAliases: [] });
       expect(JSON.parse(prefsRaw(root)).rejectedApproaches[1]).not.toHaveProperty("aliases");
       expect(store.updateStanceAliases(id, { remove: ["nothing"] }).status).toBe("unchanged");
       expect(store.updateStanceAliases("st_0000000000", { add: ["x y z"] }).status).toBe("not_found");
@@ -221,11 +222,40 @@ describe("#866 slice 2 — store: lossless alias edits; suggestions stay inert",
     expect(store.retireStance(id).status).toBe("retired");
     store.addStance({ concept: "plaintext password storage", reason: "a different reason entirely", addedVia: "mcp", requestedBy: "user", maxRows: 200 });
     const before = prefsRaw(root);
-    expect(store.updateStanceAliases(id, { add: ["store raw passwords"] }, { expectedRevision: revision })).toEqual({ status: "changed", id });
+    expect(store.updateStanceAliases(id, { add: ["store raw passwords"] }, { expectedRevision: revision })).toEqual({ status: "changed", id, reason: "revision" });
     expect(prefsRaw(root)).toBe(before);
     // Reviewed afresh, it applies.
     const fresh = stanceRevisionOf(store.getSessionMemory().rejectedApproaches[0]!);
     expect(store.updateStanceAliases(id, { add: ["store raw passwords"] }, { expectedRevision: fresh }).status).toBe("updated");
+  });
+
+  it("two tabs: a stale Dismiss never disables an alias another tab just confirmed, and a Confirm after a dismissal is stale", () => {
+    const root = rawProject([{ description: "plaintext password storage", concept: "plaintext password storage", reason: "a", suggestedAliases: ["store raw passwords", "md5 password"] }]);
+    const tabA = FileStore.openPreferencesStore(root);
+    const tabB = FileStore.openPreferencesStore(root);
+    try {
+      const row = tabA.getSessionMemory().rejectedApproaches[0]!;
+      const id = stanceIdOf(row);
+      const revision = stanceRevisionOf(row); // both tabs reviewed this
+      // A confirms X; B, still showing "Dismiss suggestion" for X, dismisses it.
+      expect(tabA.updateStanceAliases(id, { confirm: ["store raw passwords"] }, { expectedRevision: revision }).status).toBe("updated");
+      const afterConfirm = prefsRaw(root);
+      expect(tabB.updateStanceAliases(id, { dismiss: ["store raw passwords"] }, { expectedRevision: revision }))
+        .toEqual({ status: "changed", id, reason: "membership", names: ["store raw passwords"] });
+      expect(prefsRaw(root)).toBe(afterConfirm);
+      expect(JSON.parse(prefsRaw(root)).rejectedApproaches[0].aliases).toEqual(["store raw passwords"]);
+      // A dismisses Y; B, still showing "Confirm" for Y, confirms it: stale, nothing written.
+      expect(tabA.updateStanceAliases(id, { dismiss: ["md5 password"] }, { expectedRevision: revision }).status).toBe("updated");
+      const afterDismiss = prefsRaw(root);
+      expect(tabB.updateStanceAliases(id, { confirm: ["md5 password"] }, { expectedRevision: revision }))
+        .toEqual({ status: "changed", id, reason: "membership", names: ["md5 password"] });
+      expect(prefsRaw(root)).toBe(afterDismiss);
+      // An unrelated add from the stale tab still lands (the revision ignores the lists).
+      expect(tabB.updateStanceAliases(id, { add: ["clear text password"] }, { expectedRevision: revision }).status).toBe("updated");
+      expect(JSON.parse(prefsRaw(root)).rejectedApproaches[0].aliases).toEqual(["store raw passwords", "clear text password"]);
+      // A confirm another tab already made is idempotent, not stale.
+      expect(tabB.updateStanceAliases(id, { confirm: ["store raw passwords"] }, { expectedRevision: revision }).status).toBe("unchanged");
+    } finally { tabA.dispose(); tabB.dispose(); }
   });
 
   it("an ambiguous duplicate is refused, and two adds racing for the last slot: one lands, the other is refused under the lock", () => {
@@ -239,6 +269,11 @@ describe("#866 slice 2 — store: lossless alias edits; suggestions stay inert",
       const before = prefsRaw(dup);
       expect(d.updateStanceAliases(id, { add: ["store raw passwords"] })).toEqual({ status: "ambiguous", id, count: 2 });
       expect(prefsRaw(dup)).toBe(before);
+      // The refusal never suggests a single-row action retire can't perform.
+      const msg = ambiguousStanceIdMessage(id, 2);
+      expect(msg).toMatch(/^No change was made/);
+      expect(msg).toContain("removes all 2 of them");
+      expect(msg).not.toMatch(/duplicate first/);
     } finally { d.dispose(); }
 
     const eleven = Array.from({ length: MAX_STANCE_ALIASES - 1 }, (_, i) => `alias number ${i}`);
@@ -420,6 +455,11 @@ describe("#866 slice 2 — companion routes", () => {
       expect(await ok.json()).toMatchObject({ status: "updated", aliases: ["store raw passwords"] });
       const list = await (await ctx.app.request("/api/stances")).json();
       expect(list.stances[0]).toMatchObject({ id, revision, aliases: ["store raw passwords"] });
+      // A Dismiss of a name now confirmed is a stale 409 and leaves the alias active.
+      const staleDismiss = await post({ dismiss: ["store raw passwords"] });
+      expect(staleDismiss.status).toBe(409);
+      expect((await staleDismiss.json()).error).toMatch(/^No change was made/);
+      expect(ctx.store.getSessionMemory().rejectedApproaches[0]!.aliases).toEqual(["store raw passwords"]);
       // A stale revision is a 409 and writes nothing.
       expect((await post({ add: ["md5 password"], revision: "rv_stale" })).status).toBe(409);
       expect(ctx.store.getSessionMemory().rejectedApproaches[0]!.aliases).toEqual(["store raw passwords"]);

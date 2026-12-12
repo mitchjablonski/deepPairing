@@ -28,7 +28,14 @@ export interface ProjectStanceRow {
   suggestedAliases?: string[];
 }
 
-type AliasEdit = { add?: string[]; remove?: string[] };
+/** #866 review — distinct operations, each touching only its own list. */
+type AliasEdit = { add?: string[]; confirm?: string[]; remove?: string[]; dismiss?: string[] };
+
+/** The daemon this list was read from. Rows are never shown under a
+ *  different binding (another project's daemon). */
+function bindingKey(): string {
+  return apiBase() || (typeof window !== "undefined" ? window.location.host : "");
+}
 
 async function postAliases(stance: ProjectStanceRow, body: AliasEdit): Promise<{ error: string | null; stale: boolean }> {
   try {
@@ -39,28 +46,43 @@ async function postAliases(stance: ProjectStanceRow, body: AliasEdit): Promise<{
     });
     if (res.ok) return { error: null, stale: false };
     const data = await res.json().catch(() => ({}));
-    return { error: typeof data?.error === "string" ? data.error : `Request failed (${res.status})`, stale: res.status === 409 };
+    // 409: the reviewed row or name changed; 404: the stance was retired.
+    // Both mean the list is stale, so it reloads.
+    return { error: typeof data?.error === "string" ? data.error : `Request failed (${res.status})`, stale: res.status === 409 || res.status === 404 };
   } catch (err) {
     return { error: errorMessage(err), stale: false };
   }
 }
 
 export function StanceAliases() {
-  const [stances, setStances] = useState<ProjectStanceRow[] | null>(null);
+  // #866 review — the last good list, tagged with the daemon it came from.
+  // A failed refresh keeps it (marked stale) so other rows' drafts survive,
+  // and retries on reconnect; it is never shown under another binding.
+  const [list, setList] = useState<{ key: string; rows: ProjectStanceRow[]; stale: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const offline = useOfflineReason();
+  const key = bindingKey();
   const load = useCallback(async () => {
+    const at = bindingKey();
+    const keepStale = () => setList((prev) => (prev && prev.key === at ? { ...prev, stale: true } : null));
     try {
       const res = await fetch(`${apiBase()}/api/stances`, { headers: sessionHeaders() });
-      // A supplementary list: an older daemon or a failed read hides it
-      // rather than putting an error in the Ledger.
-      if (!res.ok) { setStances([]); return; }
+      // A supplementary list: a failed read (or an older daemon) never puts
+      // an error in the Ledger; it keeps what it had, marked stale.
+      if (!res.ok) { keepStale(); return; }
       const data = await res.json();
-      setStances(Array.isArray(data?.stances) ? data.stances : []);
+      setList({ key: at, rows: Array.isArray(data?.stances) ? data.stances : [], stale: false });
     } catch {
-      setStances([]);
+      keepStale();
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, key]);
+  // Retry once the tab reconnects, when the list is missing or stale.
+  const needsRetry = !list || list.stale;
+  useEffect(() => {
+    if (!offline && needsRetry) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offline]);
 
   const edit = async (stance: ProjectStanceRow, body: AliasEdit) => {
     const { error: failed, stale } = await postAliases(stance, body);
@@ -70,7 +92,8 @@ export function StanceAliases() {
     return !failed;
   };
 
-  const rows = (stances ?? []).filter((s) => s.scope !== "page_rule_out");
+  const current = list && list.key === key ? list : null;
+  const rows = (current?.rows ?? []).filter((s) => s.scope !== "page_rule_out");
   if (rows.length === 0 && !error) return null;
   return (
     <div className="px-5 py-3 border-b border-border-default space-y-2" data-testid="stance-aliases">
@@ -78,6 +101,11 @@ export function StanceAliases() {
       <p className="text-2xs text-text-muted">
         Add other names for a rejected approach. A proposal or edit that matches an alias asks you first; it is never refused.
       </p>
+      {current?.stale && (
+        <p role="status" className="text-2xs text-accent-amber" data-testid="stance-aliases-stale">
+          Couldn't refresh this list; showing the last one loaded. It retries when the connection is back.
+        </p>
+      )}
       <ul className="space-y-2">
         {rows.map((s) => (
           <StanceAliasRow key={s.id} stance={s} onEdit={edit} />
@@ -142,11 +170,11 @@ function StanceAliasRow({
                 <span>“{a}”</span>
                 <span className="flex gap-1">
                   <button type="button" disabled={blocked} title={tip} className={btn} aria-label={`Confirm alias '${a}'`}
-                    onClick={() => void run({ add: [a] })}>
+                    onClick={() => void run({ confirm: [a] })}>
                     Confirm
                   </button>
                   <button type="button" disabled={blocked} title={tip} className={btn} aria-label={`Dismiss suggestion '${a}'`}
-                    onClick={() => void run({ remove: [a] })}>
+                    onClick={() => void run({ dismiss: [a] })}>
                     Dismiss
                   </button>
                 </span>

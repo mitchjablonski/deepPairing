@@ -5,25 +5,38 @@ import userEvent from "@testing-library/user-event";
 import { StanceAliases } from "../ledger/StanceAliases";
 import { useConnectionStore } from "../../stores/connection";
 import { useConnectionGraceStore } from "../../lib/connectionGrace";
+import { getCurrentHost, setCurrentHost } from "../../lib/api";
 
-/** #866 slice 2 — a fake daemon: an in-memory stance list behind the two routes. */
+/** #866 slice 2 — a fake daemon: an in-memory stance list behind the two
+ *  routes, with the store's distinct operations. `failList` makes the list
+ *  read fail (as a dropped connection or a restarting daemon would). */
 function fakeDaemon() {
-  const stance = { id: "st_abc", revision: "rv_1", concept: "plaintext password storage", reason: "hash", scope: "project", aliases: [] as string[], suggestedAliases: ["store raw passwords"] };
+  const mk = (id: string, concept: string, suggested: string[] = []) =>
+    ({ id, revision: "rv_1", concept, reason: "hash", scope: "project", aliases: [] as string[], suggestedAliases: suggested });
+  const stances = [mk("st_abc", "plaintext password storage", ["store raw passwords"]), mk("st_def", "moment.js for dates")];
+  const state = { failList: false };
   const posts: unknown[] = [];
   const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/api/stances")) return { ok: true, json: async () => ({ stances: [stance] }) };
-    if (init?.method === "POST" && url.includes("/api/stances/st_abc/aliases")) {
+    if (url.endsWith("/api/stances")) {
+      if (state.failList) throw new TypeError("fetch failed");
+      return { ok: true, json: async () => ({ stances: structuredClone(stances) }) };
+    }
+    const m = /\/api\/stances\/([^/]+)\/aliases$/.exec(url);
+    const stance = m && stances.find((x) => x.id === m[1]);
+    if (init?.method === "POST" && stance) {
       const body = JSON.parse(String(init.body));
       posts.push(body);
       if (body.revision !== stance.revision) return { ok: false, status: 409, json: async () => ({ error: "This stance changed since you reviewed it" }) };
       if (body.add?.[0] === "ab") return { ok: false, status: 400, json: async () => ({ error: "too short for an alias" }) };
-      for (const a of body.add ?? []) { stance.aliases.push(a); stance.suggestedAliases = stance.suggestedAliases.filter((x) => x !== a); }
-      for (const r of body.remove ?? []) { stance.aliases = stance.aliases.filter((x) => x !== r); stance.suggestedAliases = stance.suggestedAliases.filter((x) => x !== r); }
+      for (const a of [...(body.add ?? []), ...(body.confirm ?? [])]) { stance.aliases.push(a); stance.suggestedAliases = stance.suggestedAliases.filter((x) => x !== a); }
+      for (const r of body.remove ?? []) stance.aliases = stance.aliases.filter((x) => x !== r);
+      for (const r of body.dismiss ?? []) stance.suggestedAliases = stance.suggestedAliases.filter((x) => x !== r);
       return { ok: true, json: async () => ({ status: "updated" }) };
     }
+    if (init?.method === "POST") return { ok: false, status: 404, json: async () => ({ error: "No stance with that id" }) };
     return { ok: false, status: 404, json: async () => ({}) };
   });
-  return { fetchFn, posts };
+  return { fetchFn, posts, state, stances };
 }
 
 const goOffline = () => useConnectionStore.setState({ connected: false, disconnectedSince: Date.now() } as any);
@@ -44,7 +57,7 @@ describe("StanceAliases (#866 slice 2)", () => {
     expect(screen.getByText(/Suggested by the agent/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Confirm alias 'store raw passwords'" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Remove alias 'store raw passwords'" })).toBeInTheDocument());
-    expect(posts[0]).toEqual({ add: ["store raw passwords"], revision: "rv_1" });
+    expect(posts[0]).toEqual({ confirm: ["store raw passwords"], revision: "rv_1" });
 
     await userEvent.click(screen.getByRole("button", { name: "Add an alias to 'plaintext password storage'…" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Add an alias to 'plaintext password storage'" }), "ab");
@@ -97,6 +110,84 @@ describe("StanceAliases (#866 slice 2)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Confirm alias 'store raw passwords'" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("changed since you reviewed it"));
     await waitFor(() => expect(listCalls()).toBeGreaterThan(loadsBefore));
+  });
+
+  it("Dismiss sends a dismiss (never a remove) and Remove sends a remove", async () => {
+    const { fetchFn, posts } = fakeDaemon();
+    vi.stubGlobal("fetch", fetchFn);
+    render(<StanceAliases />);
+    await userEvent.click(await screen.findByRole("button", { name: "Dismiss suggestion 'store raw passwords'" }));
+    await waitFor(() => expect(posts).toEqual([{ dismiss: ["store raw passwords"], revision: "rv_1" }]));
+  });
+
+  it("opened while offline: nothing to lose, and the list loads on reconnect", async () => {
+    const { fetchFn, state } = fakeDaemon();
+    vi.stubGlobal("fetch", fetchFn);
+    state.failList = true;
+    act(() => goOffline());
+    const { container } = render(<StanceAliases />);
+    await waitFor(() => expect(fetchFn).toHaveBeenCalled());
+    expect(container.innerHTML).toBe("");
+    state.failList = false;
+    act(() => reconnect());
+    await waitFor(() => expect(screen.getByText("'plaintext password storage'")).toBeInTheDocument());
+    expect(screen.queryByTestId("stance-aliases-stale")).toBeNull();
+  });
+
+  it("a failed refresh after row A's post keeps the last list (marked stale) and row B's draft; reconnect refreshes", async () => {
+    const { fetchFn, posts, state } = fakeDaemon();
+    vi.stubGlobal("fetch", fetchFn);
+    render(<StanceAliases />);
+    await waitFor(() => expect(screen.getByText("'moment.js for dates'")).toBeInTheDocument());
+    // A draft on row B.
+    await userEvent.click(screen.getByRole("button", { name: "Add an alias to 'moment.js for dates'…" }));
+    const draftB = screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" });
+    await userEvent.type(draftB, "momentjs dates");
+    // Row A's confirm succeeds, but the refresh that follows fails.
+    state.failList = true;
+    await userEvent.click(screen.getByRole("button", { name: "Confirm alias 'store raw passwords'" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("stance-aliases-stale")).toBeInTheDocument());
+    expect(screen.getByText("'plaintext password storage'")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" })).toHaveValue("momentjs dates");
+    // The connection drops and comes back: the list refreshes, the draft survives.
+    state.failList = false;
+    act(() => goOffline());
+    act(() => reconnect());
+    await waitFor(() => expect(screen.queryByTestId("stance-aliases-stale")).toBeNull());
+    expect(screen.getByRole("button", { name: "Remove alias 'store raw passwords'" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" })).toHaveValue("momentjs dates");
+  });
+
+  it("a 404 on a post (the stance was retired) is treated as stale: the list reloads", async () => {
+    const { fetchFn, stances } = fakeDaemon();
+    vi.stubGlobal("fetch", fetchFn);
+    render(<StanceAliases />);
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm alias 'store raw passwords'" }).then((b) => {
+      stances.splice(0, 1); // retired elsewhere while the button was showing
+      return b;
+    }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("No stance with that id"));
+    await waitFor(() => expect(screen.queryByText("'plaintext password storage'")).toBeNull());
+    expect(screen.getByText("'moment.js for dates'")).toBeInTheDocument();
+  });
+
+  it("never shows one project's rows under another daemon's binding, even when the new read fails", async () => {
+    const { fetchFn, state } = fakeDaemon();
+    vi.stubGlobal("fetch", fetchFn);
+    const before = getCurrentHost();
+    try {
+      setCurrentHost("localhost:3851");
+      const { rerender } = render(<StanceAliases />);
+      await waitFor(() => expect(screen.getByText("'plaintext password storage'")).toBeInTheDocument());
+      state.failList = true;
+      setCurrentHost("localhost:3852");
+      rerender(<StanceAliases />);
+      await waitFor(() => expect(screen.queryByText("'plaintext password storage'")).toBeNull());
+      expect(fetchFn.mock.calls.some(([u]) => String(u) === "http://localhost:3852/api/stances")).toBe(true);
+    } finally {
+      setCurrentHost(before);
+    }
   });
 
   it("renders nothing when the daemon has no stance list", async () => {

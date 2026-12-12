@@ -13,6 +13,7 @@ import {
   stanceRevisionOf,
   STANCE_USAGE,
   validateStanceAliasEdit,
+  ambiguousStanceIdMessage,
 } from "../store/stance-add.js";
 
 /**
@@ -391,7 +392,7 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
     const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
     const rows = rejectedApproaches.filter((r) => stanceIdOf(r) === id);
     if (rows.length > 1) {
-      io.writeErr(`  ✗ No alias was changed. ${rows.length} stances share id "${safeText(id)}", so which one you mean can't be told. Retire the duplicate first.\n`);
+      io.writeErr(`  ✗ ${ambiguousStanceIdMessage(safeText(id), rows.length)}\n`);
       return 1;
     }
     const row = rows[0];
@@ -413,12 +414,15 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
       }
       edit.add = v.add;
     } else {
-      const known = [...current, ...(row.suggestedAliases ?? [])].some((a) => a.toLowerCase() === text.replace(/\s+/g, " ").trim().toLowerCase());
-      if (!known) {
+      // #866 review — removing a confirmed alias and dismissing a suggestion
+      // are distinct: each touches only its own list.
+      const name = text.replace(/\s+/g, " ").trim().toLowerCase();
+      if (current.some((a) => a.toLowerCase() === name)) edit.remove = [text];
+      else if ((row.suggestedAliases ?? []).some((a) => a.toLowerCase() === name)) edit.dismiss = [text];
+      else {
         io.writeErr(`  ✗ No alias was changed. "${safeText(text)}" is not an alias or suggestion of this stance.\n`);
         return 1;
       }
-      edit.remove = [text];
     }
     const target = edit.add?.[0] ?? text.replace(/\s+/g, " ").trim();
     const concept = row.concept ?? row.description;
@@ -428,7 +432,7 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
       `    Concept:  "${safeText(concept)}"`,
       `    Reason:   ${row.reason ? `"${safeText(row.reason)}"` : "(no reason recorded)"}`,
       `    Aliases:  ${current.length ? current.map((a) => `"${safeText(a)}"`).join(", ") : "(none)"}`,
-      `    ${verb === "add" ? "Add" : "Remove"}:      "${safeText(target)}"`,
+      `    ${verb === "add" ? "Add" : edit.dismiss ? "Dismiss suggestion" : "Remove"}:      "${safeText(target)}"`,
       verb === "add"
         ? "  A proposal or edit matching the alias (as a phrase, or all its words in one line or sentence) will ASK you; it never refuses."
         : "  Proposals matching only that alias will no longer ask.",
@@ -448,7 +452,7 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
       return 1;
     }
     if (outcome.status === "ambiguous") {
-      io.writeErr(`  ✗ No alias was changed. ${outcome.count} stances now share id "${safeText(id)}". Retire the duplicate first.\n`);
+      io.writeErr(`  ✗ ${ambiguousStanceIdMessage(safeText(id), outcome.count)}\n`);
       return 1;
     }
     if (outcome.status === "too_many") {

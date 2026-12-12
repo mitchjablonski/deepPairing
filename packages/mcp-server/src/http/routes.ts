@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ERROR_CODES } from "../error-codes.js";
 import type { IStore } from "../store/store-interface.js";
-import { listProjectStances, stanceIdOf, validateStanceAliasEdit } from "../store/stance-add.js";
+import { ambiguousStanceIdMessage, listProjectStances, stanceIdOf, validateStanceAliasOps } from "../store/stance-add.js";
 import { FileStore } from "../store/file-store.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 import type { LiveDecisionSource } from "../store/session-scan.js";
@@ -1480,10 +1480,10 @@ export function createHttpRoutes(
     if (!revision) {
       return c.json({ error: "revision (the stance revision you reviewed, from GET /api/stances) is required", code: ERROR_CODES.validation_error }, 400);
     }
-    const add: unknown[] = Array.isArray(body?.add) ? body.add : [];
-    const remove: unknown[] = Array.isArray(body?.remove) ? body.remove : [];
-    if (add.length === 0 && remove.length === 0) {
-      return c.json({ error: "add or remove (a list of aliases) is required", code: ERROR_CODES.validation_error }, 400);
+    const listOf = (k: string): unknown[] => (Array.isArray(body?.[k]) ? body[k] : []);
+    const ops = { add: listOf("add"), confirm: listOf("confirm"), remove: listOf("remove"), dismiss: listOf("dismiss") };
+    if (Object.values(ops).every((l) => l.length === 0)) {
+      return c.json({ error: "add, confirm, remove or dismiss (a list of names) is required", code: ERROR_CODES.validation_error }, 400);
     }
     const sid = getSessionId(c);
     const store = getStore(sid);
@@ -1497,17 +1497,19 @@ export function createHttpRoutes(
     if (row.origin === "page_rule_out") {
       return c.json({ error: "A page rule-out matches only its own phrase on pages; it can't have aliases.", code: ERROR_CODES.validation_error }, 400);
     }
-    const v = validateStanceAliasEdit(row.aliases ?? [], add, remove);
+    const v = validateStanceAliasOps(row.aliases ?? [], ops);
     if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
-    const result = await store.updateStanceAliases(id, { add: v.add, remove: v.remove }, { expectedRevision: revision });
+    const result = await store.updateStanceAliases(id, v.edit, { expectedRevision: revision });
     if (result.status === "not_found") {
       return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
     }
     if (result.status === "changed" || result.status === "ambiguous") {
       return c.json({
         error: result.status === "changed"
-          ? "This stance changed since you reviewed it (retired, re-recorded or edited). Reload the list and review it again."
-          : `${result.count} stances share this id, so which one you reviewed can't be told. Retire the duplicate first.`,
+          ? result.reason === "membership"
+            ? `No change was made: ${result.names?.map((n) => `"${n}"`).join(", ")} changed since you looked (confirmed or dismissed elsewhere). Reload the list and review it again.`
+            : "No change was made: this stance changed since you reviewed it (retired, re-recorded or edited). Reload the list and review it again."
+          : ambiguousStanceIdMessage(id, result.count),
         code: ERROR_CODES.validation_error,
         status: result.status,
       }, 409);

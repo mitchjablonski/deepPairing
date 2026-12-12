@@ -229,6 +229,35 @@ export function validateStanceAliasEdit(
 }
 
 /**
+ * #866 review — validate the four distinct alias operations (see
+ * StanceAliasEdit). `add` and `confirm` must pass validateStanceAlias and the
+ * result stay within MAX_STANCE_ALIASES (checked again under the lock);
+ * `remove` and `dismiss` only need to be text.
+ */
+export function validateStanceAliasOps(
+  current: readonly string[],
+  ops: { add?: readonly unknown[]; confirm?: readonly unknown[]; remove?: readonly unknown[]; dismiss?: readonly unknown[] },
+): { ok: true; edit: { add: string[]; confirm: string[]; remove: string[]; dismiss: string[] } } | { ok: false; error: string } {
+  const names = (raw: readonly unknown[] | undefined) => (raw ?? []).filter((r): r is string => typeof r === "string").map(tidy).filter(Boolean);
+  const confirm: string[] = [];
+  for (const raw of ops.confirm ?? []) {
+    const v = validateStanceAlias(raw);
+    if (!v.ok) return v;
+    confirm.push(v.alias);
+  }
+  const base = validateStanceAliasEdit(current, [...(ops.add ?? []), ...confirm], ops.remove ?? []);
+  if (!base.ok) return base;
+  return { ok: true, edit: { add: base.add.slice(0, base.add.length - confirm.length), confirm, remove: base.remove, dismiss: names(ops.dismiss) } };
+}
+
+/** #866 review — the refusal for an id more than one row shares. Retire is by
+ *  id and removes EVERY matching row, so no single-row action is suggested. */
+export function ambiguousStanceIdMessage(id: string, count: number): string {
+  return `No change was made: ${count} stances share id "${id}", so which one you reviewed can't be told. ` +
+    `Retiring this id (\`deeppairing stance retire ${id}\`, or Retire in the companion) removes all ${count} of them.`;
+}
+
+/**
  * What the stance will and won't catch, in plain words. Derived from the
  * matcher's own rules (findRejectedApproachMatch), so it describes the gate.
  */

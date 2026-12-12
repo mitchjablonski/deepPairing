@@ -3434,14 +3434,19 @@ export class FileStore implements IStore {
    * longer at `options.expectedRevision`, and when the edit would pass
    * MAX_STANCE_ALIASES, all checked under the preferences lock. Lossless:
    * only the matching raw entry changes (a legacy string row becomes an object), and
-   * every other entry is written back as read. An added alias leaves the
-   * row's suggestions; a removed one leaves both lists (dismissing a
-   * suggestion).
+   * every other entry is written back as read. Add/confirm/remove/dismiss are
+   * distinct (see StanceAliasEdit): remove never touches suggestions, dismiss
+   * never touches aliases, and a name no longer where the human saw it is a
+   * stale "changed".
    */
   updateStanceAliases(id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions): StanceAliasEditResult {
     const targetId = id.trim().toLowerCase();
-    const add = cleanStanceAliases(edit.add ?? [], Number.MAX_SAFE_INTEGER);
-    const remove = new Set(cleanStanceAliases(edit.remove ?? [], Number.MAX_SAFE_INTEGER).map((a) => a.toLowerCase()));
+    const list = (v: string[] | undefined) => cleanStanceAliases(v ?? [], Number.MAX_SAFE_INTEGER);
+    const lower = (v: string[]) => new Set(v.map((a) => a.toLowerCase()));
+    const add = list(edit.add);
+    const confirm = list(edit.confirm);
+    const remove = lower(list(edit.remove));
+    const dismiss = lower(list(edit.dismiss));
     let result: StanceAliasEditResult = { status: "not_found", id: targetId };
     this.mutatePreferences((prefs) => {
       const rawList: unknown = prefs.rejectedApproaches;
@@ -3456,19 +3461,32 @@ export class FileStore implements IStore {
       if (matches.length > 1) { result = { status: "ambiguous", id: targetId, count: matches.length }; return false; }
       const { index, view } = matches[0]!;
       if (options?.expectedRevision !== undefined && stanceRevisionOf(view) !== options.expectedRevision) {
-        result = { status: "changed", id: targetId };
+        result = { status: "changed", id: targetId, reason: "revision" };
         return false;
       }
       const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
-      const keep = (a: string) => !remove.has(a.toLowerCase());
+      const active = lower(before.aliases);
+      const suggested = lower(before.suggestedAliases);
+      // #866 review — membership the human saw, checked under the lock. A
+      // Dismiss of a name since confirmed, or a Confirm of a suggestion since
+      // dismissed, is stale: nothing is written and the caller refreshes.
+      const stale = [
+        ...[...dismiss].filter((a) => active.has(a)),
+        ...confirm.filter((a) => !suggested.has(a.toLowerCase()) && !active.has(a.toLowerCase())),
+      ];
+      if (stale.length) {
+        result = { status: "changed", id: targetId, reason: "membership", names: stale };
+        return false;
+      }
+      // `remove` touches only aliases; `dismiss` only suggestions.
       // Uncapped here so the cap is a refusal, never a silent drop.
-      const aliases = cleanStanceAliases([...before.aliases.filter(keep), ...add], Number.MAX_SAFE_INTEGER);
+      const aliases = cleanStanceAliases([...before.aliases.filter((a) => !remove.has(a.toLowerCase())), ...add, ...confirm], Number.MAX_SAFE_INTEGER);
       if (aliases.length > MAX_STANCE_ALIASES && aliases.length > before.aliases.length) {
         result = { status: "too_many", id: targetId, count: aliases.length, max: MAX_STANCE_ALIASES };
         return false;
       }
-      const confirmed = new Set(aliases.map((a) => a.toLowerCase()));
-      const suggestions = before.suggestedAliases.filter((a) => keep(a) && !confirmed.has(a.toLowerCase()));
+      const confirmed = lower(aliases);
+      const suggestions = before.suggestedAliases.filter((a) => !dismiss.has(a.toLowerCase()) && !confirmed.has(a.toLowerCase()));
       const unchanged = isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions);
       result = { status: unchanged ? "unchanged" : "updated", id: targetId, aliases, suggestedAliases: suggestions };
       if (unchanged) return false;
