@@ -3,7 +3,7 @@
  *
  * Reads live sessions and open option cards from the running daemon via the
  * same bearer + project-hash-gated HTTP API the companion UI uses, and commits
- * either an option pick (`POST /api/decisions/:decisionId`) or a fenced
+ * either an option pick (`POST /api/decisions/:decisionId/pick`) or a fenced
  * whole-card rejection (`POST /api/decisions/:decisionId/reject`). Never writes
  * store files directly and never spawns a daemon.
  */
@@ -123,7 +123,7 @@ function color(env: NodeJS.ProcessEnv) {
   return { red: wrap("31"), green: wrap("32"), bold: wrap("1"), dim: wrap("2"), cyan: wrap("36"), yellow: wrap("33") };
 }
 
-/** Human-only interactive guard; mirrors `stance allow` / `stance retire`. */
+/** Interactive terminal checks matching `stance allow` / `stance retire`. */
 export function decideSafetyRefusal(args: readonly string[], io: Pick<DecideIo, "env" | "stdinIsTTY" | "stdoutIsTTY">): string | null {
   if (args.some((a) => a.startsWith("-"))) {
     return "`decide` takes no flags. Run it yourself, interactively.";
