@@ -189,7 +189,10 @@ WHEN TO PRESENT
   Minimal example:
 ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
     -> {"sessionId","requestId","artifactId","decisionId","companionUrl","artifactUrl"}
-  Keep the decisionId: you read the human's choice with it.
+  Keep the decisionId to read the human's choice. If they prefer a terminal,
+  tell them to use their own interactive terminal in this project and append
+  "decide <decisionId>" to the CLI invocation above, using the receipt's ID.
+  Only the human may run that command to pick or reject the card.
 
 3. PRESENT A PAGE
   deeppairing present page --file page.html [--title "Title"] [--summary S] [--concept C]
@@ -271,13 +274,15 @@ ${renderPageAuthoringGuide()}
     with its id (successor.id) as --artifact-id. A verdict belongs to the
     version it was given on, so read the version you revised from too
     before acting.
-  An absent verdict means this payload contains no Request changes or
-  Reject verdict. If comments and notes are empty, check both omission
-  counts before deciding whether feedback is pending. The human may not
-  have reviewed yet, may have approved (check artifact.status: "approved"),
-  or you may have acknowledged everything already. Check artifact.status
-  (draft or reviewing: no verdict yet) and successor, or wait for the human
-  to tell you they are done.
+  If comments and notes are empty, check both omission counts. The human
+  may not have reviewed yet, may have approved, or you may have acknowledged
+  everything already. Check successor for a later version.
+  To confirm human approval of this page, use --wait-ms and require
+  verdict.status "approved" on this exact version. An absent verdict leaves
+  human approval unconfirmed, even when artifact.status is "approved".
+  "feedback_available" can also mean a comment or a refused save. Read the
+  fields before acting. On "companion_disconnected", share the link again
+  and wait for the reviewer to reconnect. A disconnect grants no approval.
   If a watched save (--path) was refused by the rejection gate or could not be
   read while this version is still open, fileWatchRefused reports it once:
     - cause: "gate" | "unreadable", sourcePath, at, message, summary
@@ -358,7 +363,8 @@ ${renderPageAuthoringGuide()}
   choice. Reading consumes nothing, so repeat reads are safe. Branch on
   waitStatus:
   - "resolved":  selectedOptionId and selectedTitle are set, with the human's
-                 reasoning when they gave one. Proceed with that option.
+                 reasoning when they gave one. This is a saved choice.
+                 If you have seen End review, stop. Otherwise follow it.
   - "closed":    the card can no longer be answered. Stop waiting on it.
   - "timed_out": no choice yet. Run the same command again.
   - "session_ended": the review ended while this card still awaited a choice.
@@ -443,7 +449,8 @@ THE LOOP
   Then give the human the companionUrl and wait for their review.
   - For a page, use read-page-feedback with the artifactId and --wait-ms 30000 (step 4).
   - For an option card, use read-decision with the decisionId and --wait-ms 30000 (step 6).
-  Repeat the same wait on "timed_out". Act on the recorded choice or comments.
+  Repeat the same wait on "timed_out". While the review is open, use the
+  recorded choice or respond to comments. Check the page verdict as in step 4.
   If the human rejects an approach, change it before presenting again.
   After End, stop. Don't open another review to continue the same request.
   You do not need deeppairing stop to finish a review. It shuts down this

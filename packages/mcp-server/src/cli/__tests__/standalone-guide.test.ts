@@ -169,12 +169,15 @@ describe("deeppairing guide (#681)", () => {
     expect(guide).not.toMatch(/means\s+they haven't reviewed yet/);
     expect(guide).toMatch(/Don't read an empty read-page-feedback result as "no feedback"/);
     const flat = guide.replace(/\s+/g, " ");
-    expect(flat).toContain("An absent verdict means this payload contains no Request changes or Reject verdict.");
+    expect(flat).toContain('use --wait-ms and require verdict.status "approved" on this exact version');
+    expect(flat).toContain('An absent verdict leaves human approval unconfirmed, even when artifact.status is "approved"');
+    expect(flat).toContain('On "companion_disconnected"');
+    expect(flat).toContain("A disconnect grants no approval.");
     expect(flat).toContain("If comments and notes are empty, check both omission counts");
     for (const reason of ["may not have reviewed yet", "may have approved", "acknowledged everything already"]) {
       expect(flat).toContain(reason);
     }
-    expect(flat).toMatch(/Check artifact\.status .* and successor, or wait for the human/);
+    expect(flat).toContain("Check successor for a later version.");
     expect(guide).toMatch(/give the human the companionUrl and wait\s+for their review/);
   });
 
@@ -255,6 +258,10 @@ describe("deeppairing guide (#681)", () => {
     expect(flat).toContain("what remains untested");
     expect(flat).toContain("Routine work, obvious fixes and choices with one sensible answer don't need a review.");
     expect(flat).toContain("Never choose or reject an option on their behalf.");
+    expect(flat).toContain('their own interactive terminal in this project and append "decide <decisionId>"');
+    expect(flat).toContain("Only the human may run that command");
+    expect(GUIDE_COMMANDS).not.toContain("decide");
+    expect(flat).toContain("If you have seen End review, stop.");
     const loop = flat.slice(flat.indexOf("THE LOOP"));
     expect(loop).toContain("For a page, use read-page-feedback with the artifactId");
     expect(loop).toContain("For an option card, use read-decision with the decisionId");
