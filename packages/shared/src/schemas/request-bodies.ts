@@ -140,6 +140,10 @@ export const DecisionRejectBodySchema = z.object({
   concept: z.string().trim().max(200).optional(),
   reviewedRevision: z.string().max(64).optional(),
   requestId: z.string().uuid().transform((id) => id.toLowerCase()).optional(),
+  /** #866 slice 2 — `deeppairing decide … --also`: other names the human
+   *  typed for the rejected framing, saved as confirmed aliases on the stance
+   *  this reject records (validated like POST /api/stances/:id/aliases). */
+  aliases: z.array(z.string().max(500)).max(64).optional(),
 });
 export type DecisionRejectBody = z.infer<typeof DecisionRejectBodySchema>;
 
@@ -148,6 +152,10 @@ export type DecisionRejectBody = z.infer<typeof DecisionRejectBodySchema>;
 // rejected stance. Picking a different option no longer does this implicitly.
 export const DecisionOptionNeverSuggestBodySchema = z.object({
   reason: z.string().max(2000).optional(),
+  /** #866 slice 2 — other names the human typed for this option, saved as
+   *  confirmed aliases on the stance it records (validated like
+   *  POST /api/stances/:id/aliases). */
+  aliases: z.array(z.string().max(500)).max(64).optional(),
 });
 export type DecisionOptionNeverSuggestBody = z.infer<typeof DecisionOptionNeverSuggestBodySchema>;
 

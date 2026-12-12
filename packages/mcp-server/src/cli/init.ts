@@ -1560,6 +1560,7 @@ ${helpInvocations}
                                            a typed "allow"; the stance stays on for everything else)
     dp stance exceptions [revoke <id>]     List this daemon's allowances, or revoke one before it's used
     dp decide [decisionId]                 Inspect open option cards and pick an option or reject a card (interactive only)
+                                           repeatable --also "<other name>" adds aliases to a rejected card's stance
     dp --help                              Show this help message
     dp --version                           Show version
 `);

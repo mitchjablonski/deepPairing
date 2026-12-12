@@ -38,6 +38,74 @@ import { isSkeletonPlanContent } from "../export/skeleton-export-drift.js";
 import { openLineComments } from "./skeleton-approval-guard.js";
 import { stanceIdOf, stanceRevisionOf, validateStanceAliasOps } from "../store/stance-add.js";
 
+/**
+ * #866 slice 2 — other names a human typed at a reject step (the companion's
+ * reject, `deeppairing decide`'s reject, "Never suggest this"). Shared by
+ * every reject route so the checks and the "saved / not saved" outcome are
+ * the same everywhere.
+ *
+ * Validated BEFORE anything is recorded, with the aliases route's own
+ * validator (length, hidden characters, secrets, recovery paths, duplicates,
+ * the per-stance cap against `currentAliases`); a bad name refuses the reject.
+ */
+export function prevalidateRejectAliases(
+  raw: readonly string[] | undefined,
+  currentAliases: readonly string[],
+): { ok: true; add: string[] } | { ok: false; error: string } {
+  const names = (raw ?? []).filter((a) => a.trim().length > 0);
+  if (names.length === 0) return { ok: true, add: [] };
+  const v = validateStanceAliasOps(currentAliases, { add: names });
+  return v.ok ? { ok: true, add: v.edit.add } : v;
+}
+
+export type RejectAliasTarget = { id: string; revision: string };
+
+/** The EXACT stance row a reject recorded (id + revision), from the row the
+ *  store returned; null when it returned none (never guessed by description).
+ *  Synchronous on purpose: the page verdict branch must not yield its turn. */
+export function rejectAliasTarget(saved: unknown): RejectAliasTarget | null {
+  if (!saved || typeof saved !== "object" || typeof (saved as RejectedApproach).description !== "string") return null;
+  const row = saved as RejectedApproach;
+  return { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
+}
+
+/**
+ * Save the names on the exact row, after the reject itself has committed.
+ * Never throws: a race (the row retired, re-created, changed or filled to the
+ * cap, checked under the preferences lock) or a failure is reported as
+ * `aliasesNotSaved`, and the reject stands.
+ */
+export async function saveRejectAliases(
+  store: Pick<IStore, "updateStanceAliases">,
+  target: RejectAliasTarget | null,
+  add: readonly string[],
+  opts: { what: string; broadcast: (event: unknown) => void; log: (msg: string) => void },
+): Promise<{ aliases?: string[]; aliasesNotSaved?: string }> {
+  if (add.length === 0) return {};
+  const What = opts.what.charAt(0).toUpperCase() + opts.what.slice(1);
+  try {
+    if (!target || !store.updateStanceAliases) {
+      return { aliasesNotSaved: `${What} was saved, but the exact stance it recorded couldn't be identified, so its other names weren't saved. Add them in Ledger > Stances.` };
+    }
+    const result = await store.updateStanceAliases(target.id, { add: [...add] }, { expectedRevision: target.revision });
+    if (result.status === "updated" || result.status === "unchanged") {
+      if (result.status === "updated") opts.broadcast({ type: "stance_aliases_updated", id: target.id, aliases: result.aliases });
+      return { aliases: result.aliases };
+    }
+    if (result.status === "too_many") {
+      return { aliasesNotSaved: `A stance can have at most ${result.max} other names (this would make ${result.count}). ${What} was saved; add names in Ledger > Stances.` };
+    }
+    return { aliasesNotSaved: `The stance changed while ${opts.what} was saving, so its other names weren't saved. Add them in Ledger > Stances.` };
+  } catch (err) {
+    opts.log(`[aliases] saving other names after ${opts.what} failed: ${String(err)}`);
+    return {
+      aliasesNotSaved: isFileLockError(err)
+        ? `${What} was saved, but the stance file was busy, so its other names weren't saved. Add them in Ledger > Stances.`
+        : `${What} was saved, but its other names couldn't be saved. Add them in Ledger > Stances.`,
+    };
+  }
+}
+
 /** The persistence surface required by current-session review mutations. */
 export type ReviewStore = Pick<
   IStore,
@@ -445,13 +513,31 @@ export function createReviewRoutes({
     if (!bodyVal.ok) return bodyVal.res;
     const parsed = DecisionRejectBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    const { feedback, concept: humanConcept, reviewedRevision, requestId } = parsed.data;
+    const { feedback, concept: humanConcept, reviewedRevision, requestId, aliases: rawAliases } = parsed.data;
 
     if (!store.rejectDecisionAtomic) {
       return c.json({
         error: "Decision rejection requires a writable local session store.",
         code: ERROR_CODES.unsupported,
       }, 501);
+    }
+
+    // #866 slice 2 — `deeppairing decide … --also`: the same checks as the
+    // companion's reject, before anything is recorded. The stance this reject
+    // records is keyed on the card's title; the cap counts its current names.
+    let aliasAdd: string[] = [];
+    if ((rawAliases ?? []).some((a) => a.trim().length > 0)) {
+      if (!store.updateStanceAliases) {
+        return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
+      }
+      const card = (await store.getArtifacts()).find((a) =>
+        a.type === "decision" && ((a.content as { decisionId?: string } | null)?.decisionId === decisionId || a.id === decisionId));
+      const existing = card
+        ? (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === card.title)
+        : undefined;
+      const v = prevalidateRejectAliases(rawAliases, existing?.aliases ?? []);
+      if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
+      aliasAdd = v.add;
     }
 
     return withReviewWrite(c, store, sid, (sid) => withDecisionResolveLock(store, async () => {
@@ -575,6 +661,8 @@ export function createReviewRoutes({
         rejectionPayload: { description: string; reason: string; sourceArtifactId: string; concept?: string },
         alreadyRejected: boolean,
       ): Promise<Response> => {
+        // #866 slice 2 — the exact row this reject's stance landed on.
+        let aliasTarget: RejectAliasTarget | null = null;
         try {
           if (store.recordDecisionRejectionStance) {
             const stanceReceiptKey = JSON.stringify([
@@ -594,6 +682,7 @@ export function createReviewRoutes({
               await store.markDecisionRejectionStanceCollision?.(decisionId, stanceOut.collision);
               return stanceCollisionResponse(stanceOut.collision);
             }
+            if (stanceOut.kind === "recorded") aliasTarget = rejectAliasTarget(stanceOut.row);
             if (stanceOut.kind === "recorded" && stanceOut.wroteRow) {
               broadcast({ type: "ledger_write", kind: "rejected", ...rejectionPayload }, sid);
             }
@@ -609,8 +698,9 @@ export function createReviewRoutes({
             const shouldWrite = !before ||
               before.origin === "page_rule_out" ||
               (before.sourceArtifactId !== outcome.artifactId && (!before.concept || !before.reason));
+            if (!shouldWrite) aliasTarget = rejectAliasTarget(before);
             if (shouldWrite) {
-              await store.recordRejectedApproach(rejectionPayload);
+              aliasTarget = rejectAliasTarget(await store.recordRejectedApproach(rejectionPayload));
               const after = (await store.getSessionMemory()).rejectedApproaches
                 .find((r) => r.description === rejectionPayload.description);
               const postCollision = detectStanceCollision(after, rejectionPayload);
@@ -622,6 +712,11 @@ export function createReviewRoutes({
             }
           }
           await store.markDecisionRejectionStanceRecorded?.(decisionId);
+          // #866 slice 2 — the rejection and its stance are committed; the
+          // names never fail the request (see saveRejectAliases).
+          const aliasOutcome = await saveRejectAliases(store, aliasTarget, aliasAdd, {
+            what: "the rejection", broadcast: (e) => broadcast(e, sid), log,
+          });
           return c.json({
             status: "rejected",
             ...(alreadyRejected ? { alreadyRejected: true } : {}),
@@ -629,6 +724,7 @@ export function createReviewRoutes({
             artifactId: outcome.artifactId,
             ...(requestId ? { requestId } : {}),
             feedbackCommentId: outcome.feedbackCommentId,
+            ...aliasOutcome,
           });
         } catch (err) {
           const lockBusy = isFileLockError(err);
@@ -659,6 +755,9 @@ export function createReviewRoutes({
             artifactId: outcome.artifactId,
             ...(requestId ? { requestId } : {}),
             feedbackCommentId: outcome.feedbackCommentId,
+            ...(aliasAdd.length > 0
+              ? { aliasesNotSaved: "This decision was already rejected, so the other names weren't saved. Add them in Ledger > Stances." }
+              : {}),
           });
         }
         return recordStanceBestEffort(outcome.rejection, true);
@@ -785,13 +884,28 @@ export function createReviewRoutes({
       const humanReason = parsed.data.reason?.trim();
       const reason = humanReason || composeOptionRejectReason(option, "");
       const description = `${label}: ${option.title}`;
-      const alreadyRecorded = (await store.getSessionMemory()).rejectedApproaches
-        .some((r) => r.description === description);
-      await recordRejectedOption(store, (event) => broadcast(event, sid), {
+      const memoryBefore = (await store.getSessionMemory()).rejectedApproaches;
+      const alreadyRecorded = memoryBefore.some((r) => r.description === description);
+      // #866 slice 2 — other names for this option: the companion reject's
+      // checks, before anything is recorded (the cap counts the stance's
+      // current names when it already exists).
+      let aliasAdd: string[] = [];
+      if ((parsed.data.aliases ?? []).some((a) => a.trim().length > 0)) {
+        if (!store.updateStanceAliases) {
+          return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
+        }
+        const v = prevalidateRejectAliases(parsed.data.aliases, memoryBefore.find((r) => r.description === description)?.aliases ?? []);
+        if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
+        aliasAdd = v.add;
+      }
+      const saved = await recordRejectedOption(store, (event) => broadcast(event, sid), {
         context: label,
         option,
         reason,
         sourceArtifactId: artifact.id,
+      });
+      const aliasOutcome = await saveRejectAliases(store, rejectAliasTarget(saved), aliasAdd, {
+        what: "the rejected option", broadcast: (e) => broadcast(e, sid), log,
       });
       const stored = (await store.getSessionMemory()).rejectedApproaches.find((r) => r.description === description);
       log(`[decision] never-suggest ${decisionId}/${optionId}${alreadyRecorded ? " (already recorded)" : ""}`);
@@ -800,6 +914,7 @@ export function createReviewRoutes({
         description,
         alreadyRecorded,
         ...(stored?.reason ? { reason: stored.reason } : {}),
+        ...aliasOutcome,
       });
     }));
   });
@@ -1203,9 +1318,9 @@ export function createReviewRoutes({
         if (!store.updateStanceAliases) {
           return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
         }
-        const v = validateStanceAliasOps(existingRow?.aliases ?? [], { add: rejectAliases });
+        const v = prevalidateRejectAliases(rejectAliases, existingRow?.aliases ?? []);
         if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
-        aliasAdd = v.edit.add;
+        aliasAdd = v.add;
       }
       // #408 review (M1) — the conflict check comes BEFORE recording: a verdict
       // that will 409 session_review_conflict must leave preferences untouched,
@@ -1220,12 +1335,7 @@ export function createReviewRoutes({
       // land on a row retired and re-created in between.
       let aliasTarget: { id: string; revision: string } | null = null;
       // Synchronous on purpose: the page branch must not yield its turn.
-      const bindAliasTarget = (saved: unknown): { id: string; revision: string } | null => {
-        if (aliasAdd.length === 0) return null;
-        if (!saved || typeof saved !== "object" || typeof (saved as RejectedApproach).description !== "string") return null;
-        const row = saved as RejectedApproach;
-        return { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
-      };
+      const bindAliasTarget = (saved: unknown): RejectAliasTarget | null => (aliasAdd.length === 0 ? null : rejectAliasTarget(saved));
       if (rejection && await store.previewReviewConflict?.(artifactId, status)) {
         recordAfterFlush = true; // predicted 409; if the flush unexpectedly succeeds, record then
       } else if (rejection) {
@@ -1337,39 +1447,14 @@ export function createReviewRoutes({
       // here may fail the request: the reject is real and must not be rolled
       // back by the client. A race (the row retired, re-created, changed or
       // filled to the cap) or a throw is reported as `aliasesNotSaved`.
-      let aliasesNotSaved: string | undefined;
-      let aliasesSaved: string[] | undefined;
-      if (rejection && aliasAdd.length > 0) {
-        try {
-          // No exact row (a store whose recorder returns nothing): never guess
-          // by description, which could be someone else's row by now.
-          if (!aliasTarget || !store.updateStanceAliases) {
-            aliasesNotSaved = "The reject was saved, but the exact stance it recorded couldn't be identified, so its other names weren't saved. Add them in Ledger > Stances.";
-          } else {
-            const { id, revision } = aliasTarget;
-            const result = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: revision });
-            if (result.status === "updated" || result.status === "unchanged") {
-              aliasesSaved = result.aliases;
-              if (result.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result.aliases }, sid);
-            } else if (result.status === "too_many") {
-              aliasesNotSaved = `A stance can have at most ${result.max} other names (this would make ${result.count}). The reject was saved; add names in Ledger > Stances.`;
-            } else {
-              aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
-            }
-          }
-        } catch (err) {
-          log(`[status] alias save after reject of ${artifactId} failed: ${String(err)}`);
-          aliasesNotSaved = isFileLockError(err)
-            ? "The reject was saved, but the stance file was busy, so its other names weren't saved. Add them in Ledger > Stances."
-            : "The reject was saved, but its other names couldn't be saved. Add them in Ledger > Stances.";
-        }
-      }
+      const aliasOutcome = rejection
+        ? await saveRejectAliases(store, aliasTarget, aliasAdd, { what: "the reject", broadcast: (e) => broadcast(e, sid), log })
+        : {};
 
       return c.json({
         status: "updated",
         artifactId,
-        ...(aliasesSaved ? { aliases: aliasesSaved } : {}),
-        ...(aliasesNotSaved ? { aliasesNotSaved } : {}),
+        ...aliasOutcome,
       });
     });
   });

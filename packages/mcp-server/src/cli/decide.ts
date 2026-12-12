@@ -23,6 +23,8 @@ import { readDaemonInfo } from "../daemon/lifecycle.js";
 import { projectHashOf } from "../project-root.js";
 import type { DecisionRecord } from "../store/store-interface.js";
 import { safeText } from "./stance-allow.js";
+import { extractAlsoFlags } from "./stance-add.js";
+import { validateStanceAliasEdit } from "../store/stance-add.js";
 
 const MIN_FEEDBACK = 3;
 const MAX_FEEDBACK = 280;
@@ -553,6 +555,10 @@ interface RejectReceipt {
   requestId?: unknown;
   feedbackCommentId?: unknown;
   stancePending?: unknown;
+  /** #866 slice 2 — the stance's aliases once `--also` names were saved. */
+  aliases?: unknown;
+  /** #866 slice 2 — why `--also` names weren't saved (the reject stands). */
+  aliasesNotSaved?: unknown;
 }
 
 interface PickReceipt {
@@ -793,20 +799,40 @@ async function runPendingStanceRecovery(
  * Interactive terminal decision picker (`deeppairing decide [decisionId]`).
  * Returns the process exit code and never throws on expected refusals.
  */
-export async function runDecideCommand(args: readonly string[], io: DecideIo): Promise<number> {
+export async function runDecideCommand(rawArgs: readonly string[], io: DecideIo): Promise<number> {
   const c = color(io.env);
-  if (args.includes("--help") || args.includes("-h")) {
+  if (rawArgs.includes("--help") || rawArgs.includes("-h")) {
     io.writeErr(
-      "  Usage: deeppairing decide [decisionId]\n" +
-      "  Interactive only: inspect open option cards on the running daemon and pick an option or reject a card.\n",
+      "  Usage: deeppairing decide [decisionId] [--also \"<other name>\"]...\n" +
+      "  Interactive only: inspect open option cards on the running daemon and pick an option or reject a card.\n" +
+      "  --also (repeatable) names the rejected approach in other words when you reject a card: saved as aliases on\n" +
+      "  its stance. An alias never refuses: a matching proposal gets a note, and a matching edit can prompt you.\n",
     );
     return 0;
   }
 
+  // #866 slice 2 — `--also <alias>`: the only flag; everything else is
+  // refused as before. Checked (same rules as `stance alias add`) before any
+  // prompt, so a bad name changes nothing.
+  const { rest: args, also, missing } = extractAlsoFlags(rawArgs);
   const refusal = decideSafetyRefusal(args, io);
   if (refusal) {
     io.writeErr(`  ${c.red("✗")} Nothing was decided. ${refusal}\n`);
     return 1;
+  }
+  if (missing) {
+    io.writeErr(`  ${c.red("✗")} Nothing was decided. --also needs a name after it.\n`);
+    return 1;
+  }
+  let aliasNames: string[] = [];
+  if (also.length > 0) {
+    const v = validateStanceAliasEdit([], also);
+    if (!v.ok) {
+      io.writeErr(`  ${c.red("✗")} Nothing was decided. ${singleLineText(v.error)}\n`);
+      return 1;
+    }
+    const seen = new Set<string>();
+    aliasNames = v.add.filter((a) => !seen.has(a.toLowerCase()) && !!seen.add(a.toLowerCase()));
   }
 
   if (args.length > 1 || (args.length === 1 && !args[0]?.trim())) {
@@ -829,6 +855,10 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
 
   const selection = await selectCard(discovery.lookup, requestedId, io, c);
   if (!selection.selected) return selection.code;
+  if (selection.selected.kind === "recovery" && aliasNames.length > 0) {
+    io.writeErr(`  ${c.red("✗")} Nothing was changed. --also names other words for a new card rejection; it doesn't apply to finishing a pending stance. Add them later with \`deeppairing stance alias <id> add <alias>\`.\n`);
+    return 1;
+  }
   if (selection.selected.kind === "recovery") {
     return runPendingStanceRecovery(selection.selected.recovery, target, io, c);
   }
@@ -842,6 +872,11 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
   }
 
   const sessionHeaders = { ...target.headers, "X-Session-Id": card.sessionId };
+
+  if (aliasNames.length > 0 && action.toLowerCase() !== "r") {
+    io.writeErr(`  ${c.red("✗")} Nothing was decided. --also names other words for a rejected card; it doesn't apply to picking an option.\n`);
+    return 1;
+  }
 
   if (action.toLowerCase() === "r") {
     const rawFeedback = (await io.readLine(`  Reason for rejecting this card (${MIN_FEEDBACK}–${MAX_FEEDBACK} characters): `))?.trim() ?? "";
@@ -865,6 +900,9 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
         `${rawConcept ? " (blocks future re-proposals)" : " (default from card — will be remembered to block re-proposals)"}\n`,
       );
     }
+    if (aliasNames.length > 0) {
+      io.write(`  Other names:       ${aliasNames.map((a) => `"${singleLineText(a)}"`).join(", ")} (a match asks, never refuses)\n`);
+    }
     const confirm = (await io.readLine(`  Type ${c.bold("reject")} to confirm: `))?.trim();
     if (confirm !== "reject") {
       io.writeErr("  Not confirmed. Nothing was rejected.\n");
@@ -882,6 +920,7 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
         ...(rawConcept ? { concept: rawConcept } : {}),
         reviewedRevision: card.artifact.updatedAt,
         requestId,
+        ...(aliasNames.length > 0 ? { aliases: aliasNames } : {}),
       }),
     }).catch(() => null);
     if (!res) {
@@ -891,6 +930,13 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
     if (res.ok) {
       if (rejectReceiptMatches(body, card, expectedCommentId, requestId)) {
         io.write(`  ${c.green("✓")} Rejected decision card "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}).\n`);
+        if (aliasNames.length > 0) {
+          if (typeof body?.aliasesNotSaved === "string") {
+            io.writeErr(`  ${c.yellow("!")} ${singleLineText(body.aliasesNotSaved)}\n`);
+          } else if (Array.isArray(body?.aliases)) {
+            io.write(`  Aliases (ask): ${body.aliases.filter((a): a is string => typeof a === "string").map((a) => `"${singleLineText(a)}"`).join(", ")}\n`);
+          }
+        }
         return 0;
       }
       return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
