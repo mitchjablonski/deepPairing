@@ -204,6 +204,17 @@ describe("FocusView — settled", () => {
     expect(open).toHaveAttribute("href", "?session=s1&artifact=plan2&view=focus");
   });
 
+  it("keeps earlier HTML feedback tied to its source version when pointing to a revision", () => {
+    seed(
+      plan({ id: "page1", type: "page", status: "superseded", content: { html: "<p>Original text</p>" } }),
+      plan({ id: "page2", type: "page", parentId: "page1", version: 2, content: { html: "<p>Revised text</p>" } }),
+    );
+    renderFocus("page1");
+    const banner = screen.getByTestId("focus-settled");
+    expect(banner).toHaveTextContent("Earlier comments still refer to the version where you left them unless you move them.");
+    expect(within(banner).getByRole("link", { name: "Open v2 →" })).toHaveAttribute("href", "?session=s1&artifact=page2&view=focus");
+  });
+
   it.each(["superseded", "retracted", "rejected", "obsolete"])("reads a cited %s version without offering a sibling successor", async (status) => {
     seed(plan({ status }), plan({ id: "foreign", sessionId: "s2", parentId: "plan1", version: 2 }));
     useArtifactStore.getState().openArtifactExact("plan1");

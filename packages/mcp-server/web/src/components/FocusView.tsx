@@ -166,8 +166,11 @@ function SettledBanner({ artifact, newer, othersWaiting, checkIn, replay }: {
   if (superseded) {
     headline = <>Replaced with v{superseded.version}.</>;
     // Replay: no "waiting for you" — that is a live claim.
+    const commentStatus = artifact.type === "plan" ? "Step comments stay on the version you reviewed."
+      : artifact.type === "page" ? "Earlier comments still refer to the version where you left them unless you move them."
+        : "Your comments carried over.";
     sub = replay ? null : superseded.status === "draft"
-      ? `v${superseded.version} is waiting for you.${artifact.type === "plan" ? " Step comments stay on the version you reviewed." : " Your comments carried over."}`
+      ? `v${superseded.version} is waiting for you. ${commentStatus}`
       : `v${superseded.version} is ${statusLabelFor(superseded).toLowerCase()}.`;
   } else if (artifact.status === "approved") {
     headline = artifact.type === "decision"
