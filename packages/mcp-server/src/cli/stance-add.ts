@@ -13,6 +13,7 @@ import {
   stanceRevisionOf,
   STANCE_USAGE,
   validateStanceAliasEdit,
+  validateStanceInput,
   ambiguousStanceIdMessage,
 } from "../store/stance-add.js";
 
@@ -45,9 +46,40 @@ export interface StanceAddIo {
   stdinIsTTY: boolean;
   write: (text: string) => void;
   writeErr: (text: string) => void;
-  openStore: (projectRoot: string) => Promise<Required<Pick<IStore, "addStance">> & { dispose?: () => void }>;
+  openStore: (
+    projectRoot: string,
+  ) => Promise<Required<Pick<IStore, "addStance">> & Partial<Pick<IStore, "updateStanceAliases">> & { dispose?: () => void }>;
   /** Defaults to os.homedir(); injectable for tests. */
   homeDir?: string;
+  /** #866 slice 2 — needed only by `--also` (an alias is human authority:
+   *  TTY on both ends plus a typed confirmation, like `stance alias add`). */
+  stdoutIsTTY?: boolean;
+  readLine?: (prompt: string) => Promise<string | null>;
+}
+
+/**
+ * #866 slice 2 — pull every `--also <alias>` / `--also=<alias>` out of the
+ * argv. The rest is the ordinary `<what> -- <why>`. `missing` is set when a
+ * trailing `--also` has no value.
+ */
+export function extractAlsoFlags(args: readonly string[]): { rest: string[]; also: string[]; missing: boolean } {
+  const rest: string[] = [];
+  const also: string[] = [];
+  let missing = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--also") {
+      const next = args[i + 1];
+      if (next === undefined) { missing = true; continue; }
+      also.push(next);
+      i++;
+    } else if (a.startsWith("--also=")) {
+      also.push(a.slice("--also=".length));
+    } else {
+      rest.push(a);
+    }
+  }
+  return { rest, also, missing };
 }
 
 const PROJECT_MARKERS = ["sessions", "preferences.json", "daemon.json"];
@@ -120,25 +152,104 @@ function noProjectMessage(projectRoot: string, prefix = ""): string {
   );
 }
 
+const ADD_USAGE =
+  `  Usage: stance add ${STANCE_USAGE} [--also "<other name>"]...\n` +
+  `  Example: stance add "global mutable state for config" -- "keep configuration explicit" --also "config singleton"\n` +
+  "  --also names the same approach in other words (an alias: a match on it ASKS you, never refuses).\n" +
+  "  It is interactive only, like `stance alias add`: it shows the names and asks for a typed \"alias\" confirmation.\n";
+
 export async function runStanceAddCommand(args: string[], io: StanceAddIo): Promise<number> {
   if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
-    io.writeErr(`  Usage: stance add ${STANCE_USAGE}\n  Example: stance add "global mutable state for config" -- "keep configuration explicit"\n`);
+    io.writeErr(ADD_USAGE);
     return args.length === 0 ? 1 : 0;
+  }
+  const { rest, also, missing } = extractAlsoFlags(args);
+  if (missing) {
+    io.writeErr(`  ✗ Nothing was recorded. --also needs a name after it.\n${ADD_USAGE}`);
+    return 1;
+  }
+  // #866 slice 2 — `--also` writes confirmed aliases, which widen what the
+  // gate catches: the same guards as `stance alias add` (not inside Claude
+  // Code, not in CI, a TTY on stdin and stdout, a typed confirmation; the
+  // Bash ask hook covers `stance add … --also` too). Checked, and the names
+  // validated, before anything is written.
+  let aliasNames: string[] = [];
+  if (also.length > 0) {
+    const refusal = retireSafetyRefusal([], { env: io.env, stdinIsTTY: io.stdinIsTTY, stdoutIsTTY: !!io.stdoutIsTTY }, "stance add --also");
+    if (refusal || !io.readLine) {
+      io.writeErr(`  ✗ Nothing was recorded. ${refusal ?? "`stance add --also` needs an interactive terminal."}\n`);
+      return 1;
+    }
+    const v = validateStanceAliasEdit([], also);
+    if (!v.ok) {
+      io.writeErr(`  ✗ Nothing was recorded. ${v.error}\n`);
+      return 1;
+    }
+    const seen = new Set<string>();
+    aliasNames = v.add.filter((a) => !seen.has(a.toLowerCase()) && !!seen.add(a.toLowerCase()));
   }
   const root = resolveStanceProjectRoot(io.projectRoot, io.env, io.homeDir);
   if (!root) {
     io.writeErr(noProjectMessage(io.projectRoot, "Nothing was recorded. "));
     return 1;
   }
-  const { what, why } = parseStanceArguments(args);
+  const { what, why } = parseStanceArguments(rest);
   const requestedBy = io.stdinIsTTY && io.env.CLAUDECODE !== "1" ? "user" : "unknown";
+  if (aliasNames.length > 0) {
+    const input = validateStanceInput({ what, why });
+    if (!input.ok) {
+      io.writeErr(`  ✗ ${input.error}\n`);
+      return 1;
+    }
+    io.write([
+      "  About to record this stance in THIS project (.deeppairing/preferences.json) with other names for it:",
+      `    Concept:  "${safeText(input.concept)}"`,
+      `    Reason:   "${safeText(input.reason)}"`,
+      `    Also:     ${aliasNames.map((a) => `"${safeText(a)}"`).join(", ")}`,
+      "  An alias never refuses. An edit matching it (as a phrase, or all its words in one line or sentence)",
+      "  prompts you in Claude Code; a matching proposal gets a note naming this stance. Your existing",
+      "  auto-approval settings still apply.",
+      "",
+    ].join("\n"));
+    const confirm = (await io.readLine!("  Type alias to confirm: "))?.trim();
+    if (confirm !== "alias") {
+      io.writeErr("  ✗ Nothing was recorded. Not confirmed.\n");
+      return 1;
+    }
+  }
   const store = await io.openStore(root);
   try {
     const outcome = await recordStance(store, { what, why, addedVia: "cli", requestedBy });
     const { ok, text } = formatRecordStanceOutcome(outcome, `Project ${path.basename(root)} (${root})`, { includeCliRetireHint: true });
     if (ok) io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
     else io.writeErr(`  ✗ ${text}\n`);
-    return ok ? 0 : 1;
+    if (!ok || aliasNames.length === 0 || outcome.status === "invalid") return ok ? 0 : 1;
+    const row = outcome.row;
+    if (!store.updateStanceAliases) {
+      io.writeErr("  ✗ The stance was recorded, but this store can't save its other names. Add them with `deeppairing stance alias <id> add <alias>`.\n");
+      return 1;
+    }
+    // A name the agent already suggested is a CONFIRM (as in `stance alias add`).
+    const suggested = new Map((row.suggestedAliases ?? []).map((a) => [a.toLowerCase(), a] as const));
+    const edit: StanceAliasEdit = {};
+    for (const a of aliasNames) {
+      const s = suggested.get(a.toLowerCase());
+      if (s) (edit.confirm ??= []).push(s);
+      else (edit.add ??= []).push(a);
+    }
+    const id = stanceIdOf(row);
+    const result: StanceAliasEditResult = await store.updateStanceAliases(id, edit, { expectedRevision: stanceRevisionOf(row) });
+    if (result.status === "updated" || result.status === "unchanged") {
+      io.write(`  Aliases (ask): ${result.aliases.map((a) => `"${safeText(a)}"`).join(", ")}\n`);
+      return 0;
+    }
+    const why2 = result.status === "too_many"
+      ? `A stance can have at most ${result.max} aliases (this would make ${result.count}).`
+      : result.status === "ambiguous"
+        ? ambiguousStanceIdMessage(safeText(id), result.count)
+        : "The stance changed while it was being saved.";
+    io.writeErr(`  ✗ The stance was recorded, but its other names were not saved. ${why2} Run \`deeppairing stance list\` and use \`stance alias <id> add <alias>\`.\n`);
+    return 1;
   } finally {
     store.dispose?.();
   }
@@ -195,7 +306,7 @@ export async function runStanceListCommand(args: string[], io: StanceListIo): Pr
 function retireSafetyRefusal(
   args: string[],
   io: Pick<StanceRetireIo, "env" | "stdinIsTTY" | "stdoutIsTTY">,
-  command: "stance retire" | "stance alias" = "stance retire",
+  command: "stance retire" | "stance alias" | "stance add --also" = "stance retire",
 ): string | null {
   if (args.some((a) => a.startsWith("-"))) {
     return `\`${command}\` takes no flags. Run it yourself in your own terminal.`;
@@ -203,7 +314,9 @@ function retireSafetyRefusal(
   if (io.env.CLAUDECODE === "1") {
     return command === "stance retire"
       ? "`stance retire` refuses to run inside Claude Code. Run it yourself in your own terminal, or retire the stance in the companion."
-      : "`stance alias` refuses to run inside Claude Code. Run it yourself in your own terminal, or confirm the alias in the companion's stance list.";
+      : command === "stance alias"
+        ? "`stance alias` refuses to run inside Claude Code. Run it yourself in your own terminal, or confirm the alias in the companion's stance list."
+        : "`stance add --also` refuses to run inside Claude Code. Run it yourself in your own terminal, or name other words in the companion's reject step or stance list.";
   }
   if (io.env.CI) return `\`${command}\` refuses to run in CI.`;
   if (!io.stdinIsTTY || !io.stdoutIsTTY) {

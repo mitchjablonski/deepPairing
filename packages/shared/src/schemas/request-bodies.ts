@@ -164,6 +164,14 @@ export const StatusUpdateBodySchema = z.object({
    */
   concept: z.string().optional(),
   /**
+   * #866 slice 2 — on reject only: other names for the rejected approach,
+   * typed by the human in the companion's reject step ("Other names for
+   * this?"). Saved as confirmed aliases on the resulting stance (a match on
+   * one ASKS, never blocks), validated server-side exactly like
+   * POST /api/stances/:id/aliases. Absent or empty = no change.
+   */
+  aliases: z.array(z.string().max(500)).max(64).optional(),
+  /**
    * #521 — marks an approval as the confidence auto-approve countdown (not a
    * human click). The server re-checks, at commit, that the current autonomy
    * level still permits it and refuses (409 auto_approve_not_permitted) if not.

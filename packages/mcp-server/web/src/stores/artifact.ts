@@ -572,7 +572,9 @@ export interface ArtifactState {
     // place (ApproveRefusalNote), so the store doesn't also toast them.
     // `reviewedRevision`: the plan revision rendered when the human activated
     // approval, preserved across a preceding comment submission or owner guard.
-    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean; reviewedRevision?: string },
+    // #866 slice 2 — `aliases`: on reject only, the other names the human
+    // typed at the reject step, saved as confirmed aliases on the stance.
+    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean; reviewedRevision?: string; aliases?: string[] },
   ) => Promise<void>;
 
   resolveDecision: (
@@ -1354,19 +1356,34 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     const binding = {
       ...(reviewedRevision ? { reviewedRevision } : {}),
       ...(status === "approved" && opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
+      ...(status === "rejected" && opts?.aliases?.length ? { aliases: opts.aliases } : {}),
     };
     try {
       await optimisticArtifactPatch(
         (a) => a.id === artifactId,
         "status",
         status,
-        () =>
-          safeFetch(`${apiBase()}/api/artifacts/${artifactId}/status`, {
+        async () => {
+          const res = await safeFetch(`${apiBase()}/api/artifacts/${artifactId}/status`, {
             method: "POST",
             headers: sessionHeaders(get().owningSession(artifactId)),
             // `concept` is sent on reject only — the human-named ledger key.
             body: JSON.stringify(reason ? { status, feedback, concept, reason, ...binding } : { status, feedback, concept, ...binding }),
-          }),
+          });
+          // #866 slice 2 — the reject landed but a race kept its other names
+          // from saving: say so (the names can be added in Ledger > Stances).
+          if (binding.aliases) {
+            let body: { aliasesNotSaved?: unknown } | null = null;
+            try { body = await res.clone().json(); } catch { /* a reply without a body: nothing to report */ }
+            const notSaved = body?.aliasesNotSaved;
+            if (typeof notSaved === "string") {
+              void import("./toast").then(({ useToastStore }) =>
+                useToastStore.getState().push({ kind: "error", title: "Other names not saved", body: notSaved }),
+              );
+            }
+          }
+          return res;
+        },
         status === "approved" ? "Approve" : status === "rejected" ? "Reject" : "Revise",
         opts?.inlineRefusal ? ["stale_review", "open_line_comments"] : [],
       );

@@ -36,6 +36,7 @@ import { artifactProposal } from "../mcp/artifact-preflight.js";
 import { findRejectedApproachMatch } from "../mcp/preflight-validator.js";
 import { isSkeletonPlanContent } from "../export/skeleton-export-drift.js";
 import { openLineComments } from "./skeleton-approval-guard.js";
+import { stanceIdOf, stanceRevisionOf, validateStanceAliasOps } from "../store/stance-add.js";
 
 /** The persistence surface required by current-session review mutations. */
 export type ReviewStore = Pick<
@@ -66,6 +67,7 @@ export type ReviewStore = Pick<
   | "retractRejectedApproach"
   | "setChangesetFileReview"
   | "updateArtifactStatus"
+  | "updateStanceAliases"
 >;
 
 type StoreGetter = (sessionId?: string) => ReviewStore | null;
@@ -952,6 +954,12 @@ export function createReviewRoutes({
       return c.json(formatZodIssues(parsed.error), 400);
     }
     const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
+    // #866 slice 2 — "Other names for this?" from the companion's reject step.
+    // Blank entries are dropped; an all-blank list is the same as none.
+    const rejectAliases = (parsed.data.aliases ?? []).filter((a) => a.trim().length > 0);
+    if (rejectAliases.length > 0 && status !== "rejected") {
+      return c.json({ error: "aliases can only be named when rejecting", code: ERROR_CODES.validation_error }, 400);
+    }
 
     // U0.6 diagnostic — log the routing decision so we can confirm whether
     // the UI's X-Session-Id matches the store the artifact actually lives
@@ -1177,6 +1185,28 @@ export function createReviewRoutes({
           rejection = { description: artifact.title, reason: feedback?.trim() || undefined, sourceArtifactId: artifactId, concept };
         }
       }
+      // #866 slice 2 — other names the human typed at the reject step become
+      // confirmed aliases on the resulting stance. HUMAN authority: this route
+      // is bearer-gated like every mutation and no MCP tool reaches it. They
+      // are validated HERE, before anything is recorded, with the same
+      // validator as POST /api/stances/:id/aliases (length, hidden chars,
+      // secrets, recovery paths, duplicates, the per-stance cap against the
+      // row's current aliases), so a bad name refuses the whole reject and
+      // nothing changes. They are written after the verdict commits (below).
+      let aliasAdd: string[] = [];
+      if (rejectAliases.length > 0) {
+        if (!rejection) {
+          return c.json({ error: "This reject records no stance, so it can't take other names.", code: ERROR_CODES.validation_error }, 400);
+        }
+        const existingRow = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches
+          .find((r) => r.description === rejection!.description);
+        if (!store.updateStanceAliases) {
+          return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
+        }
+        const v = validateStanceAliasOps(existingRow?.aliases ?? [], { add: rejectAliases });
+        if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
+        aliasAdd = v.edit.add;
+      }
       // #408 review (M1) — the conflict check comes BEFORE recording: a verdict
       // that will 409 session_review_conflict must leave preferences untouched,
       // exactly as on main (which returned before recording). A predicted
@@ -1282,7 +1312,37 @@ export function createReviewRoutes({
       if (rejection) broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid);
       broadcast({ type: "artifact_updated", artifactId, status }, sid);
 
-      return c.json({ status: "updated", artifactId });
+      // #866 slice 2 — the verdict is committed; now save the human's other
+      // names on the stance it recorded, bound to that row's revision. A race
+      // (the row retired, changed, or filled to the cap in the meantime) keeps
+      // the reject and reports the names as not saved.
+      let aliasesNotSaved: string | undefined;
+      let aliasesSaved: string[] | undefined;
+      if (rejection && aliasAdd.length > 0 && store.updateStanceAliases) {
+        const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches
+          .find((r) => r.description === rejection!.description);
+        if (!row) {
+          aliasesNotSaved = "The stance this reject recorded is gone, so its other names weren't saved.";
+        } else {
+          const id = stanceIdOf(row);
+          const result = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: stanceRevisionOf(row) });
+          if (result.status === "updated" || result.status === "unchanged") {
+            aliasesSaved = result.aliases;
+            if (result.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result.aliases }, sid);
+          } else if (result.status === "too_many") {
+            aliasesNotSaved = `A stance can have at most ${result.max} other names (this would make ${result.count}). The reject was saved; add names in Ledger > Stances.`;
+          } else {
+            aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+          }
+        }
+      }
+
+      return c.json({
+        status: "updated",
+        artifactId,
+        ...(aliasesSaved ? { aliases: aliasesSaved } : {}),
+        ...(aliasesNotSaved ? { aliasesNotSaved } : {}),
+      });
     });
   });
 

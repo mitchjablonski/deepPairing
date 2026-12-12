@@ -60,6 +60,8 @@ interface FooterState {
   submitting: boolean;
   rejecting: boolean;
   rejectConcept: string;
+  /** #866 slice 2 — "Other names for this?" (comma- or line-separated). */
+  rejectAliases: string;
   /** Armed auto/keyboard-approve countdown; null = disarmed. */
   countdown: number | null;
   countdownMax: number;
@@ -81,6 +83,7 @@ export const INITIAL_FOOTER_STATE: FooterState = {
   submitting: false,
   rejecting: false,
   rejectConcept: "",
+  rejectAliases: "",
   countdown: null,
   countdownMax: COUNTDOWN_SECONDS,
   countdownPaused: false,
@@ -102,6 +105,7 @@ type FooterAction =
   | { type: "actionSucceeded" }
   | { type: "respondSucceeded"; sent?: string }
   | { type: "rejectConceptTyped"; concept: string }
+  | { type: "rejectAliasesTyped"; aliases: string }
   | { type: "sentinel"; atEnd: boolean }
   | { type: "expand" }
   | { type: "minimize" };
@@ -133,7 +137,7 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
     case "tick":
       return s.countdown === null ? s : { ...s, countdown: s.countdown - 1 };
     case "beginReject":
-      return { ...cancelled(s), rejecting: true, rejectConcept: a.concept };
+      return { ...cancelled(s), rejecting: true, rejectConcept: a.concept, rejectAliases: "" };
     case "cancelReject":
       return { ...s, rejecting: false };
     case "submitStart":
@@ -144,7 +148,7 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
       // Only on success — a failed action keeps the text to retry. (Terminal
       // actions unmount the interactive footer anyway; the clearing matters
       // for state hygiene, not visibly.)
-      return { ...s, comment: "", rejecting: false, rejectConcept: "" };
+      return { ...s, comment: "", rejecting: false, rejectConcept: "", rejectAliases: "" };
     case "respondSucceeded":
       // E6 review — Respond keeps an open reject panel AND the user's edited
       // concept (main's behavior): a clarifying comment mid-reject must not
@@ -157,6 +161,8 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
       // only). Routing it through beginReject re-ran the cancel semantics —
       // convergent, but the machine should say what it does.
       return { ...s, rejectConcept: a.concept };
+    case "rejectAliasesTyped":
+      return { ...s, rejectAliases: a.aliases };
     case "sentinel":
       // B7' — reaching the end re-opens a minimized panel (rising edge only:
       // minimizing while AT the end sticks until you scroll away and return).
@@ -172,6 +178,12 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
     case "minimize":
       return { ...s, userCollapsed: true, forceExpanded: false };
   }
+}
+
+/** #866 slice 2 — split the reject step's "Other names for this?" text on
+ *  commas and new lines; blanks dropped. The server validates each name. */
+export function splitRejectAliases(text: string): string[] {
+  return text.split(/[,\n]/).map((a) => a.trim()).filter((a) => a.length > 0);
 }
 
 /** Sol (#670) — the confirm ignores activation for this long after arming. */
@@ -228,7 +240,7 @@ export function ArtifactStatusActions({
   // #465 (state G rule 1) — act buttons disable while this tab is disconnected.
   const offline = useOfflineReason();
   const {
-    comment, submitting, rejecting, rejectConcept,
+    comment, submitting, rejecting, rejectConcept, rejectAliases,
     countdown, countdownMax, countdownPaused, countdownAuto,
     atEnd, forceExpanded, userCollapsed,
   } = state;
@@ -786,7 +798,13 @@ export function ArtifactStatusActions({
           ...(opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
         });
       } else {
-        await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
+        // #866 slice 2 — the other names the human typed at the reject step
+        // (never on a debrief reject, which records no stance).
+        const aliases = action === "rejected" && !suppressRejectConcept ? splitRejectAliases(rejectAliases) : [];
+        await updateArtifactStatus(
+          artifact.id, action, trimmedComment || undefined, concept, undefined,
+          aliases.length > 0 ? { aliases } : undefined,
+        );
       }
       // Q2 — a reject that CARRIED A CONCEPT is the moment a cross-project
       // memory key was just created (and the human was just told so by the
@@ -1276,6 +1294,30 @@ export function ArtifactStatusActions({
               Pre-filled from the agent’s named concept — edit it to match how <em>you’d</em> phrase the rule.
             </div>
           )}
+          {/* #866 slice 2 — other names for the same approach, in the human's
+              own words. Collapsed by default; a match on one asks, never blocks. */}
+          <details className="text-2xs" data-testid="reject-aliases">
+            <summary className="cursor-pointer select-none text-text-muted hover:text-text-secondary w-fit">
+              Other names for this? (optional)
+            </summary>
+            <div className="mt-1 space-y-1">
+              <label htmlFor="reject-aliases" className="block text-[10px] text-text-muted">
+                Other words you or the agent might use for the same approach, separated by commas or new lines. A later edit or proposal using one asks you first; it never blocks.
+              </label>
+              <textarea
+                id="reject-aliases"
+                rows={2}
+                value={rejectAliases}
+                onChange={(e) => dispatch({ type: "rejectAliasesTyped", aliases: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") { e.preventDefault(); dispatch({ type: "cancelReject" }); }
+                }}
+                placeholder="e.g. “config singleton, shared settings object”"
+                className="w-full px-2 py-1 bg-surface-secondary border border-border-default rounded text-xs text-text-primary
+                           placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-red resize-y"
+              />
+            </div>
+          </details>
           <div className="flex items-center gap-2">
             <button
               onClick={() => handleAction("rejected")}
