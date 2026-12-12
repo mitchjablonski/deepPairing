@@ -235,8 +235,10 @@ test("#870 rail: a dense page never overlaps markers (the current one kept, the 
     if (capture) await page.screenshot({ path: `${SHOTS}/short.png` });
 
     // Existing pins stay interactive in the sandbox after writes close.
-    await daemon.post("rail-short", "artifacts/short-page/status", { status: "superseded", reason: "agent_supersede" });
+    // Obsolete is read-only and remains in the selected view. Superseded pages leave it.
+    await daemon.post("rail-short", "artifacts/short-page/status", { status: "obsolete" });
     await expect(short.getByTestId("page-pointing-bar")).toHaveCount(0);
+    await expect(short.getByTestId("page-annotation")).toBeVisible();
     const badge = short.frameLocator("iframe").locator("dp-annotator-pin dp-annotator-badge");
     await badge.click();
     await expect(short.getByTestId("page-annotation")).toHaveAttribute("aria-current", "true");
