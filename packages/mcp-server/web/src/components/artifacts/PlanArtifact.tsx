@@ -13,7 +13,7 @@ import { ArtifactStatusActions } from "./ArtifactStatusActions";
 import { ApproveRefusalNote, keyApproveRefusal, liveApproveRefusal, type KeyedApproveRefusal } from "./ApproveRefusalNote";
 import { ExecutionStrip, StepStatusMarker, NON_EXECUTABLE_STATUSES, SupersededProgressCue, RevisionRequestedProgressCue, isClosedWithSuccessor } from "./ExecutionProgress";
 import { computeLineDiff } from "../../lib/diff";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { countPlanStepThreads, focusSourcePlanStep, groupPlanStepComments } from "../../lib/plan-step-comments";
 
@@ -168,6 +168,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
   const comments = useChainComments(artifact.id);
   const artifacts = useArtifactStore((s) => s.artifacts);
   const stepCommentsByVersion = useMemo(() => groupPlanStepComments(comments), [comments]);
+  const earlierNotesId = useId();
   const earlierNotes = useMemo(
     () => chainArtifactIds(artifacts, artifact.id).slice(1).flatMap((id) => {
       const source = artifacts.find((a) => a.id === id);
@@ -175,7 +176,18 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
       // #885 — every parentId ancestor is a genuine predecessor, whatever
       // status it ended in (superseded, revised, retracted, ...).
       if (source?.type !== "plan" || !steps) return [];
-      return Array.from(steps, ([stepIndex, notes]) => ({ source, stepIndex, ...countPlanStepThreads(notes) }));
+      const sourceSteps = coercePlanContent(source.content).steps;
+      const headings = sourceSteps.map(({ description }) => description.trim().replace(/[ \t\r\n]+/g, " "));
+      const headingCounts = new Map<string, number>();
+      for (const heading of headings) {
+        headingCounts.set(heading, (headingCounts.get(heading) ?? 0) + 1);
+      }
+      return Array.from(steps, ([stepIndex, notes]) => {
+        const heading = headings[stepIndex] ?? "";
+        const repeatedHeading = (headingCounts.get(heading) ?? 0) > 1;
+        const reasoning = !heading || repeatedHeading ? sourceSteps[stepIndex]?.reasoning.trim() : undefined;
+        return { source, stepIndex, heading, reasoning, ...countPlanStepThreads(notes) };
+      });
     }),
     [artifact.id, artifacts, stepCommentsByVersion],
   );
@@ -301,8 +313,8 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
       <ArtifactVisuals artifactId={artifact.id} visuals={content.visuals ?? []} readOnly={writeLocked} skeletonSteps={steps} />
 
       {earlierNotes.length > 0 && (
-        <section aria-label="Earlier plan step notes" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-2xs text-text-secondary">
-          <span data-testid="earlier-notes-summary">
+        <section aria-label="Earlier plan step notes" className="space-y-1 text-xs text-text-secondary">
+          <div data-testid="earlier-notes-summary">
             {replayActive
               // Replay draws the final comment snapshot, so a state breakdown
               // would show later replies and resolutions as current. Neutral count.
@@ -312,19 +324,36 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
                 {earlierSum("replied") > 0 && <> · {earlierSum("replied")} replied</>}
                 {earlierSum("resolved") > 0 && <> · {earlierSum("resolved")} resolved by you</>}
               </>}
-          </span>
-          {earlierNotes.map(({ source, stepIndex }) => (
-            <button
-              key={`${source.id}:${stepIndex}`}
-              type="button"
-              aria-label={`View on v${source.version}, step ${stepIndex + 1}`}
-              onClick={() => focusSourcePlanStep(source.id, stepIndex)}
-              // #885 — at least 24px tall (WCAG 2.5.8 target size).
-              className="inline-flex items-center min-h-[24px] px-1.5 rounded text-accent-blue hover:underline hover:bg-surface-hover"
-            >
-              View on v{source.version} · step {stepIndex + 1}
-            </button>
-          ))}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {earlierNotes.map(({ source, stepIndex, heading, reasoning, unanswered, replied, resolved }, index) => {
+              const status = replayActive ? "" : [
+                unanswered > 0 ? String(unanswered) + " unanswered" : "",
+                replied > 0 ? String(replied) + " replied" : "",
+                resolved > 0 ? String(resolved) + " resolved by you" : "",
+              ].filter(Boolean).join(" · ");
+              const detailsId = earlierNotesId + "-" + index;
+              return (
+                <button
+                  key={source.id + ":" + stepIndex}
+                  type="button"
+                  aria-label={"View on v" + source.version + ", step " + (stepIndex + 1)}
+                  aria-describedby={heading || reasoning || status ? detailsId : undefined}
+                  onClick={() => focusSourcePlanStep(source.id, stepIndex)}
+                  className="flex min-h-[44px] min-w-0 flex-col justify-center rounded border border-border-default bg-surface-elevated px-2.5 py-1.5 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent-blue"
+                >
+                  <span className="font-medium text-accent-blue">View on v{source.version} · step {stepIndex + 1}</span>
+                  {(heading || reasoning || status) && (
+                    <span id={detailsId} className="w-full">
+                      {heading && <span className="line-clamp-2 break-words text-text-primary">{heading}</span>}
+                      {reasoning && <span className="line-clamp-2 break-words text-text-primary">{reasoning}</span>}
+                      {status && <span className="block text-text-secondary">{status}</span>}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </section>
       )}
 

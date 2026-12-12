@@ -493,10 +493,13 @@ describe("#642 mounted App filter-following navigation", () => {
     });
     render(<App />);
 
-    expect(await screen.findByText(retry.reasoning)).toBeVisible();
-    expect(screen.queryByText(privacy.reasoning)).not.toBeInTheDocument();
+    // A source preview can name a removed step without adding it to v2.
+    const implementation = { selector: '[data-comment-anchor^="step:"] *' };
+    expect(await screen.findByText(retry.reasoning, implementation)).toBeVisible();
+    expect(screen.queryByText(privacy.reasoning, implementation)).not.toBeInTheDocument();
     const earlierNotes = screen.getByRole("region", { name: "Earlier plan step notes" });
     expect(earlierNotes).toBeVisible();
+    expect(within(earlierNotes).getByText(privacy.reasoning)).toBeVisible();
     expect(earlierNotes).toHaveTextContent(/Earlier notes: 2 unanswered/);
     const privacySource = within(earlierNotes).getByRole("button", { name: "View on v1, step 1" });
     expect(within(earlierNotes).getByRole("button", { name: "View on v1, step 2" })).toBeVisible();
@@ -515,7 +518,7 @@ describe("#642 mounted App filter-following navigation", () => {
     }
 
     expect(screen.queryByRole("dialog", { name: /comment threads/i })).not.toBeInTheDocument();
-    const sourceStep = (await screen.findByText(privacy.reasoning)).closest<HTMLElement>("[data-comment-anchor]")!;
+    const sourceStep = (await screen.findByText(privacy.reasoning, implementation)).closest<HTMLElement>("[data-comment-anchor]")!;
     await waitFor(() => expect(sourceStep).toHaveClass("dp-anchor-highlight"));
     const sourceThread = within(sourceStep);
     const viewNotes = sourceThread.getByRole("button", { name: /view comments/i });
