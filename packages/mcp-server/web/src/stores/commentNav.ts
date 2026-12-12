@@ -84,6 +84,12 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
 
 interface CommentNavState {
   byArtifact: Record<string, CommentNavEntry>;
+  /** The page whose comment bar has its reply box open (null = none). The
+   *  general "Message the agent" box steps back meanwhile, so a comment
+   *  open on the page has one place to reply. */
+  replyingIn: string | null;
+  /** The comment bar's reply box opened (`on`) or closed on this page. */
+  setReplying: (artifactId: string, on: boolean) => void;
   /** Set the step order (the page renderer, whenever its visible list changes). */
   setOrder: (artifactId: string, ids: readonly string[]) => void;
   /** Make `id` current and scroll the frame to it. `open` shows the stepper;
@@ -116,6 +122,12 @@ export const useCommentNavStore = create<CommentNavState>((set, get) => {
     set((s) => ({ byArtifact: { ...s.byArtifact, [artifactId]: next } }));
   return {
     byArtifact: {},
+    replyingIn: null,
+    setReplying: (artifactId, on) => {
+      const cur = get().replyingIn;
+      if (on ? cur === artifactId : cur !== artifactId) return;
+      set({ replyingIn: on ? artifactId : null });
+    },
     setOrder: (artifactId, ids) => {
       const e = entryOf(artifactId);
       if (sameIds(e.order, ids)) return;

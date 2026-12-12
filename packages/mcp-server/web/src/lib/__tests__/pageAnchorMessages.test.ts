@@ -15,6 +15,7 @@ import {
   acceptOutlineMessage,
   acceptPinsStatus,
   acceptPinsStatusReport,
+  acceptPinPositions,
   askAnchor,
   buildChangesMessage,
   isReadyMessage,
@@ -257,5 +258,22 @@ describe("keyboard comment mode messages (#714 gap 9)", () => {
     expect(buildModeMessage({ annotate: true, scripts: false, kbd: false, dark: false, hover: true })).toMatchObject({ hover: true });
     expect(buildModeMessage({ annotate: false, scripts: false, kbd: false, dark: false, hover: true })).toMatchObject({ hover: false });
     expect(buildModeMessage({ annotate: true, scripts: false, kbd: false, dark: false })).toMatchObject({ hover: false });
+  });
+});
+
+describe("#858 stage 2 — pin positions for the margin rail", () => {
+  const msg = (extra: Record<string, unknown>) => ({ source: frame, data: { dp: "pin-positions", tops: [10, null], heights: [20, null], vh: 600, ...extra } });
+  it("accepts bounded numbers (or null) from this frame, with the pins key", () => {
+    expect(acceptPinPositions(msg({ key: "k1" }), frame)).toEqual({ tops: [10, null], heights: [20, null], vh: 600, key: "k1" });
+    expect(acceptPinPositions(msg({}), frame)).toEqual({ tops: [10, null], heights: [20, null], vh: 600 });
+  });
+  it("refuses another frame, mismatched lengths, non-numbers, absurd values, too many pins", () => {
+    expect(acceptPinPositions({ ...msg({}), source: otherFrame }, frame)).toBeNull();
+    expect(acceptPinPositions(msg({ heights: [20] }), frame)).toBeNull();
+    expect(acceptPinPositions(msg({ tops: ["10", null] }), frame)).toBeNull();
+    expect(acceptPinPositions(msg({ tops: [Infinity, null] }), frame)).toBeNull();
+    expect(acceptPinPositions(msg({ tops: [1e12, null] }), frame)).toBeNull();
+    expect(acceptPinPositions(msg({ vh: -1 }), frame)).toBeNull();
+    expect(acceptPinPositions(msg({ tops: new Array(501).fill(0), heights: new Array(501).fill(0) }), frame)).toBeNull();
   });
 });

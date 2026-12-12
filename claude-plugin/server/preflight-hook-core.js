@@ -309,67 +309,6 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   }
   return firstNegated;
 }
-var MAX_STANCE_ALIASES = 12;
-var STANCE_ALIAS_MIN = 3;
-var STANCE_ALIAS_MAX = 60;
-function tidyAlias(s) {
-  return s.replace(/\s+/g, " ").trim();
-}
-function cleanStanceAliases(raw, cap = MAX_STANCE_ALIASES) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const v of raw) {
-    if (typeof v !== "string") continue;
-    const a = tidyAlias(v);
-    if (a.length < STANCE_ALIAS_MIN || a.length > STANCE_ALIAS_MAX) continue;
-    const key = a.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(a);
-    if (out.length >= cap) break;
-  }
-  return out;
-}
-function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
-  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
-  const cache = new TokenCache();
-  let firstNegated = null;
-  for (const rej of rejected) {
-    if (rej.origin === "page_rule_out") continue;
-    const aliases = cleanStanceAliases(rej.aliases);
-    if (aliases.length === 0) continue;
-    for (const alias of aliases) {
-      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
-      const take = (m, contexts) => {
-        if (!opts.negationGuard) return m;
-        const cue = negatedContextCue(contexts, stanceText);
-        if (!cue) return m;
-        firstNegated ??= { ...m, negated: { cue } };
-        return null;
-      };
-      const lower = alias.toLowerCase();
-      const tokens = cache.distinct(alias);
-      for (const pp of prepared) {
-        if (!pp.lower) continue;
-        if (containsAsPhrase(pp.lower, lower)) {
-          const m = take({ proposal: pp.raw, rejected: rej, via: "surface", alias }, opts.negationGuard ? phraseContexts(pp, lower) : []);
-          if (m) return m;
-        }
-        if (tokens.length >= 2) {
-          const seg = conceptSegmentMatch(tokens, pp);
-          if (seg) {
-            const located = opts.negationGuard ? pp.segments.filter((g) => tokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, tokens)) : [];
-            const contexts = located.every((c) => c !== null) ? located : [];
-            const m = take({ proposal: pp.raw, rejected: rej, via: "concept", segment: seg.text, alias }, contexts);
-            if (m) return m;
-          }
-        }
-      }
-    }
-  }
-  return firstNegated;
-}
 var NEGATION_CUE = /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
 function cueText(text) {
   return text.toLowerCase().replace(/’/g, "'");
@@ -520,26 +459,6 @@ function runPreflight(input) {
         }
       }
     }
-    if (!match || match.negated) {
-      const aliasMatch = match ? null : findStanceAliasMatch(proposalStrings, rejectedApproaches, { negationGuard: true });
-      if (aliasMatch && !aliasMatch.negated) {
-        caution = buildAliasCaution(aliasMatch);
-        nearMisses.push({
-          source: "session",
-          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
-          reason: aliasMatch.rejected.reason,
-          alias: aliasMatch.alias,
-          why: `Matched "${aliasMatch.alias}", a name you confirmed for this stance, so it was admitted for your review instead of refused.`
-        });
-      } else if (aliasMatch?.negated) {
-        nearMisses.push({
-          source: "session",
-          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
-          reason: aliasMatch.rejected.reason,
-          why: `Mentions "${aliasMatch.alias}", a name you confirmed for this stance, but in a removing or replacing context ("${aliasMatch.negated.cue}"), so it was not asked about.`
-        });
-      }
-    }
     if (match?.negated) {
       caution = buildCaution(match, match.negated.cue);
       nearMisses.push({
@@ -669,29 +588,6 @@ Team rationale: "${pref.rationale}"${attribution}.${scope}
       nearMisses
     },
     ...caution ? { caution } : {}
-  };
-}
-function buildAliasCaution(match) {
-  const rej = match.rejected;
-  const reasonLine = rej.reason ? `
-Prior rejection reason: "${rej.reason}"` : "";
-  const where = match.segment ? ` (in "${match.segment.trim().slice(0, 160)}")` : "";
-  const message = `REJECTED_APPROACH_ASK: this change matches "${match.alias}"${where}, which you confirmed as another name for your stance "${rej.description}". An alias asks rather than refuses, so it is paused for your review.${reasonLine}
-
-Allow it if it isn't that approach; deny it if it brings that approach back.`;
-  const note = `Also, this change matches "${match.alias}", which you confirmed as another name for your stance "${rej.description}"; on its own that would have been a question for you, not a refusal.${reasonLine}`;
-  return {
-    source: "session",
-    message,
-    note,
-    match: {
-      proposal: match.proposal,
-      description: rej.description,
-      ...rej.reason ? { reason: rej.reason } : {},
-      ...rej.concept ? { concept: rej.concept } : {},
-      via: match.via,
-      alias: match.alias
-    }
   };
 }
 function buildCaution(match, cue) {
@@ -1813,10 +1709,7 @@ function readRejectedApproachEntries(projectRoot, failures) {
         // #680 slice 4 — kept so the matcher can scope a page rule-out
         // to page proposals: it never matches a raw Edit/Write here (a
         // file-backed page is enforced by the daemon's file watch).
-        ...e?.origin === "page_rule_out" ? { origin: "page_rule_out" } : {},
-        // #866 slice 2 — confirmed aliases ask (suggestions are inert,
-        // so they are never read here). Same cleaning as the store.
-        ...cleanStanceAliases(e?.aliases).length ? { aliases: cleanStanceAliases(e?.aliases) } : {}
+        ...e?.origin === "page_rule_out" ? { origin: "page_rule_out" } : {}
       }
     })).filter((r) => r.entry.description);
   } catch (err) {

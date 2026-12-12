@@ -5,6 +5,7 @@ import { MessageInput } from "../MessageInput";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useToastStore } from "../../stores/toast";
+import { useCommentNavStore } from "../../stores/commentNav";
 
 /**
  * #417 — a free-form send's completion lands on the composer it came FROM.
@@ -209,5 +210,40 @@ describe("standalone global message boundary", () => {
     await sendInA();
     await act(async () => settle.resolve(ok()));
     expect(textarea().value).toBe("");
+  });
+});
+
+describe("#858 / #870 — the general box steps back while a page comment's reply is open", () => {
+  afterEach(() => act(() => useCommentNavStore.setState({ replyingIn: null })));
+
+  it("an empty box folds to one line (one place to reply) and comes back when the reply closes", async () => {
+    render(<MessageInput />);
+    expect(textarea()).toBeInTheDocument();
+    act(() => useCommentNavStore.getState().setReplying("art_1", true));
+    expect(screen.queryByPlaceholderText(/message the agent/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("message-input-folded")).toHaveTextContent("Replying to a page comment");
+    // Still reachable on purpose.
+    fireEvent.click(screen.getByTestId("message-input-unfold"));
+    expect(textarea()).toBeInTheDocument();
+    act(() => useCommentNavStore.getState().setReplying("art_1", false));
+    expect(textarea()).toBeInTheDocument();
+    expect(screen.queryByTestId("message-input-stepped-back")).not.toBeInTheDocument();
+  });
+
+  it("a draft is never hidden or lost: the box stays, muted and labelled", async () => {
+    sessionStorage.setItem(DRAFT("sA"), "half-written steer");
+    render(<MessageInput />);
+    act(() => useCommentNavStore.getState().setReplying("art_1", true));
+    expect(textarea().value).toBe("half-written steer");
+    expect(screen.getByTestId("message-input-stepped-back")).toBeInTheDocument();
+    act(() => useCommentNavStore.getState().setReplying("art_1", false));
+    expect(textarea().value).toBe("half-written steer");
+  });
+
+  it("another page closing its reply doesn't clear this page's open reply", () => {
+    const st = useCommentNavStore.getState();
+    act(() => st.setReplying("art_1", true));
+    act(() => st.setReplying("art_2", false));
+    expect(useCommentNavStore.getState().replyingIn).toBe("art_1");
   });
 });
