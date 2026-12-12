@@ -17,6 +17,8 @@ import {
 } from "../standalone-guide.js";
 import { PACKAGE_NAME, formatCliInvocation } from "../../cli-invocation.js";
 import { SERVER_VERSION } from "../../version.js";
+import { extractPageAsks } from "../../mcp/page-asks.js";
+import { lintPage } from "../../mcp/page-lint.js";
 import { validatePresentOptionsInput } from "../../mcp/validate-tool-input.js";
 import { DECISION_NON_ANSWERABLE_STATUSES, HtmlAnchorSchema } from "@deeppairing/shared";
 import { spawnSync } from "node:child_process";
@@ -234,6 +236,29 @@ describe("deeppairing guide (#681)", () => {
       const parsed = standaloneSource.includes(`"${name}": {`) || standaloneSource.includes(` ${name}: {`);
       expect(parsed, `${flag} is parsed in standalone-session.ts`).toBe(true);
     }
+  });
+
+  it("gives the human one anchored question in the quick start without prescribing a choice", () => {
+    const quick = guide.slice(guide.indexOf("QUICK START"), guide.indexOf("  1. deeppairing present page"));
+    const html = quick.slice(quick.indexOf("<!doctype html>")).trim();
+    expect(lintPage(html)).toEqual([]);
+    expect(extractPageAsks(html)).toMatchObject([
+      { id: "sign-out", kind: "question", text: expect.stringMatching(/neither option fits/) },
+    ]);
+  });
+
+  it("keeps runtime decisions with the reviewer across watched and inline revisions", () => {
+    const flat = guide.replace(/\s+/g, " ");
+    const common = flat.slice(flat.indexOf("5. REVISE A PAGE"), flat.indexOf("5a. WATCHED PAGE"));
+    expect(common).toContain("artifact and comment ID");
+    expect(common).toContain("A reply or acknowledgment does not settle a disagreement.");
+    expect(flat).toContain("what remains untested");
+    expect(flat).toContain("Routine work, obvious fixes and choices with one sensible answer don't need a review.");
+    expect(flat).toContain("Never choose or reject an option on their behalf.");
+    const loop = flat.slice(flat.indexOf("THE LOOP"));
+    expect(loop).toContain("For a page, use read-page-feedback with the artifactId");
+    expect(loop).toContain("For an option card, use read-decision with the decisionId");
+    expect(loop).toContain("After End, stop. Don't open another review to continue the same request.");
   });
 
   it("its options example passes the real present_options validator", () => {
