@@ -49161,11 +49161,13 @@ function decideAutoOpen(input) {
 }
 function recordAutoOpenResult(input) {
   const { store, projectHash, decision, outcome, error: error51 } = input;
-  if (!decision.attemptId) return;
+  if (!decision.attemptId) return true;
   const attemptId = decision.attemptId;
   try {
     store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, outcome, error: error51 }), result: void 0 }));
+    return true;
   } catch {
+    return false;
   }
 }
 function describeNoOpen(decision, url2) {
@@ -50692,6 +50694,9 @@ function createDaemon(deps) {
     openBrowser = createSpawnOpener(),
     autoOpenState = createFileAutoOpenStateStore(),
     autoOpenClock = Date.now,
+    scheduleAutoOpenRetry = (retry) => {
+      setTimeout(retry, 250).unref();
+    },
     watch = (dir, listener) => fs34.watch(dir, listener),
     heartbeatIntervalMs = 3e4,
     hooksPollIntervalMs = 750,
@@ -51735,11 +51740,20 @@ function createDaemon(deps) {
           }
           record3("handed-off");
           log2(`Companion UI: ${url2} (browser opener still running after ${Math.round(OPEN_SETTLE_MS / 1e3)}s; if no tab appeared, open this URL)`);
-          result2.lateExit.then(
+          void result2.lateExit.then(
             () => record3("opened"),
             (err) => {
               log2(`Browser opener failed after ${Math.round(OPEN_SETTLE_MS / 1e3)}s: ${err}. Companion UI: ${url2}`);
-              record3("failed", String(err));
+              const failure = String(err);
+              const saveFailure = (retriesLeft) => {
+                if (disposed || record3("failed", failure)) return;
+                if (retriesLeft > 0) {
+                  scheduleAutoOpenRetry(() => saveFailure(retriesLeft - 1));
+                } else {
+                  log2(`Could not save the late browser opener failure after 3 attempts. Open the companion manually: ${url2}`);
+                }
+              };
+              saveFailure(2);
             }
           );
         },

@@ -19144,7 +19144,7 @@ function describeProject(p) {
     case "opened":
       return p.unconfirmed ? "handed to the browser, not confirmed (the opener was still running after 10s); a late opener failure makes it retry. If no tab appeared, open the URL from daemon.log" : `opened (first start ${p.firstStartedAt}); later starts don't open`;
     case "suppressed":
-      return `handled without a tab: another project's companion opened within the window (first start ${p.firstStartedAt})`;
+      return `handled without a tab: coalesced under another project's browser launch (first start ${p.firstStartedAt})`;
     case "waiting":
       return "waiting on another project's companion launch; if it fails or never reports, this project's next start can open";
     case "released":
