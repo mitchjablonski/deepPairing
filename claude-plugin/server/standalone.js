@@ -3227,8 +3227,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path24) {
-      let input = path24;
+    function removeDotSegments(path25) {
+      let input = path25;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3427,8 +3427,8 @@ var require_schemes = __commonJS({
         wsComponent.secure = void 0;
       }
       if (wsComponent.resourceName) {
-        const [path24, query] = wsComponent.resourceName.split("?");
-        wsComponent.path = path24 && path24 !== "/" ? path24 : void 0;
+        const [path25, query] = wsComponent.resourceName.split("?");
+        wsComponent.path = path25 && path25 !== "/" ? path25 : void 0;
         wsComponent.query = query;
         wsComponent.resourceName = void 0;
       }
@@ -6790,12 +6790,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list2, fs21, exportName) {
+    function addFormats(ajv, list2, fs22, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list2)
-        ajv.addFormat(f, fs21[f]);
+        ajv.addFormat(f, fs22[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7569,10 +7569,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path24) {
-  if (!path24)
+function getElementAtPath(obj2, path25) {
+  if (!path25)
     return obj2;
-  return path24.reduce((acc, key2) => acc?.[key2], obj2);
+  return path25.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -7981,11 +7981,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path24, issues) {
+function prefixIssues(path25, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path24);
+    iss.path.unshift(path25);
     return iss;
   });
 }
@@ -8132,16 +8132,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path24 = []) => {
+  const processError = (error52, path25 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path24, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path25, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else {
-        const fullpath = [...path24, ...issue2.path];
+        const fullpath = [...path25, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -8168,17 +8168,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error52, path24 = []) => {
+  const processError = (error52, path25 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path24, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path25, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else {
-        const fullpath = [...path24, ...issue2.path];
+        const fullpath = [...path25, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -8210,8 +8210,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path24 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path24) {
+  const path25 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path25) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -20903,13 +20903,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path24 = ref.slice(1).split("/").filter(Boolean);
-  if (path24.length === 0) {
+  const path25 = ref.slice(1).split("/").filter(Boolean);
+  if (path25.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path24[0] === defsKey) {
-    const key2 = path24[1];
+  if (path25[0] === defsKey) {
+    const key2 = path25[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -30219,12 +30219,18 @@ function structuredRegionFields(t) {
   }
   return region.labels?.length ? { region: { labels: region.labels } } : {};
 }
-function commonTargetFields(c, removedLine) {
+function commonTargetFields(c, removedLine, standaloneVisualId) {
+  const { stepIndex, evidenceIndex, alternativeIndex } = c.target;
   return {
     lineStart: c.target.lineStart,
     findingIndex: c.target.findingIndex,
     questionIndex: c.target.questionIndex,
     requirementId: c.target.requirementId,
+    ...c.target.lineStart != null && c.target.lineEnd != null && c.target.lineEnd > c.target.lineStart ? { lineEnd: c.target.lineEnd } : {},
+    ...stepIndex != null ? { stepIndex } : {},
+    ...evidenceIndex != null ? { evidenceIndex } : {},
+    ...alternativeIndex != null ? { alternativeIndex } : {},
+    ...standaloneVisualId ? { visualId: standaloneVisualId } : {},
     // #171 — file dimension for a changeset line comment, and the full anchor
     // list for a cross-file thread. Spread only when present so the healthy/
     // no-file payload is byte-for-byte unchanged.
@@ -30326,7 +30332,10 @@ ${s.replacementText}${note ? `
   }
   let loc = c.target.artifactId;
   if (c.target.filePath) loc += ` ${c.target.filePath}`;
-  if (c.target.lineStart) loc += `:${c.target.lineStart}`;
+  if (c.target.lineStart != null) {
+    loc += `:${c.target.lineStart}`;
+    if (c.target.lineEnd != null && c.target.lineEnd > c.target.lineStart) loc += `-${c.target.lineEnd}`;
+  }
   const skeletonLine = describeSkeletonLine(
     artsForTargets.find((a) => a.id === c.target.artifactId),
     c.target.visualId,
@@ -30349,6 +30358,15 @@ ${s.replacementText}${note ? `
     loc += ` \u2014 cross-file: ${anchors.map((a) => `${a.filePath}:${a.lineStart}`).join(" \u2194 ")}`;
   }
   if (c.target.findingIndex != null) loc += ` (finding #${c.target.findingIndex + 1})`;
+  if (c.target.evidenceIndex != null) loc += ` (evidence #${c.target.evidenceIndex + 1})`;
+  if (c.target.stepIndex != null && !c.target.requirementId) {
+    const label = c.target.sectionId === "requirement" ? "requirement" : "step";
+    loc += ` (${label} #${c.target.stepIndex + 1})`;
+  }
+  if (c.target.alternativeIndex != null) loc += ` (alternative #${c.target.alternativeIndex + 1})`;
+  const visualId = c.target.visualId;
+  const standaloneVisualId = visualId && !c.target.region && !isSkeletonVisualId(visualId) ? visualId : void 0;
+  if (standaloneVisualId) loc += ` (visual ${clipProse(standaloneVisualId, 120)})`;
   if (c.target.questionIndex != null) {
     const art = artsForTargets.find((a) => a.id === c.target.artifactId);
     const qs = art?.content?.openQuestions;
@@ -30393,7 +30411,7 @@ ${s.replacementText}${note ? `
         // #187 — spread ONLY when the store stamped it (posted to an approved
         // artifact via the late lane) so normal delivery is byte-unchanged.
         ...c.followUp ? { followUp: true } : {},
-        ...commonTargetFields(c, removedLine),
+        ...commonTargetFields(c, removedLine, standaloneVisualId),
         ...reanchor?.fields ?? {}
       },
       isFollowUp: !!c.followUp
@@ -30414,7 +30432,7 @@ ${s.replacementText}${note ? `
       ...c.ruleOut ? { ruleOut: { description: c.ruleOut.description } } : {},
       ...c.humanResolvedAt ? { humanResolvedAt: c.humanResolvedAt } : {},
       ...c.humanResolvedAt === null ? { reopenedByHuman: true } : {},
-      ...commonTargetFields(c, removedLine),
+      ...commonTargetFields(c, removedLine, standaloneVisualId),
       ...reanchor?.fields ?? {}
     },
     isFollowUp: !!c.followUp
@@ -30425,6 +30443,26 @@ ${s.replacementText}${note ? `
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { fileURLToPath } from "node:url";
+
+// src/version.ts
+var SERVER_VERSION = "0.1.85";
+function parseSemver(v2) {
+  const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v2);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+function compareServerVersions(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return NaN;
+  const [aMaj, aMin, aPatch] = pa;
+  const [bMaj, bMin, bPatch] = pb;
+  if (aMaj !== bMaj) return aMaj - bMaj;
+  if (aMin !== bMin) return aMin - bMin;
+  return aPatch - bPatch;
+}
+
+// src/cli-invocation.ts
 var __thisFile = fileURLToPath(import.meta.url);
 var __thisDir = path3.dirname(__thisFile);
 var PACKAGE_NAME = "@deeppairing/mcp-server";
@@ -30439,7 +30477,7 @@ function resolveCompiledCliPath() {
   ];
   return candidates.find((p) => fs4.existsSync(p)) ?? null;
 }
-function cliInvocation(subcommand = "") {
+function cliInvocation(subcommand = "", options) {
   if (subcommand === "doctor" || subcommand.startsWith("doctor ")) {
     const doctorEntry = path3.join(__thisDir, "doctor.mjs");
     if (fs4.existsSync(doctorEntry)) {
@@ -30449,13 +30487,15 @@ function cliInvocation(subcommand = "") {
   return formatCliInvocation({
     installed: isInstalledPackage(),
     cliPath: resolveCompiledCliPath(),
-    subcommand
+    subcommand,
+    version: options?.pinVersion ? options.version ?? SERVER_VERSION : null
   });
 }
 function formatCliInvocation(args) {
   const suffix = args.subcommand ? ` ${args.subcommand}` : "";
   if (args.installed) {
-    return `npx -y -p ${PACKAGE_NAME} deeppairing${suffix}`;
+    const pkg = args.version ? `${PACKAGE_NAME}@${args.version}` : PACKAGE_NAME;
+    return `npx -y -p ${pkg} deeppairing${suffix}`;
   }
   if (args.cliPath) return `node "${args.cliPath}"${suffix}`;
   return `node packages/mcp-server/dist/cli/init.js${suffix}`;
@@ -30640,20 +30680,26 @@ function resolveProjectRoot(opts = {}) {
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
-var ASK_JSON = JSON.stringify({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "ask",
-    permissionDecisionReason: STANCE_ALLOW_ASK_REASON
-  }
-});
+function askJson(reason) {
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: reason
+    }
+  });
+}
+var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
+var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
+# It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
 function hexval(h,   i, c, v) {
@@ -30698,6 +30744,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
+    if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
     if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
@@ -31422,11 +31469,11 @@ Each is a continuation of an existing thread (parentCommentId points at one of y
   } catch {
   }
   try {
-    const fs21 = await import("node:fs");
-    const path24 = await import("node:path");
-    const claudeMd = path24.join(process.cwd(), "CLAUDE.md");
-    if (fs21.existsSync(claudeMd)) {
-      const content = fs21.readFileSync(claudeMd, "utf-8");
+    const fs22 = await import("node:fs");
+    const path25 = await import("node:path");
+    const claudeMd = path25.join(process.cwd(), "CLAUDE.md");
+    if (fs22.existsSync(claudeMd)) {
+      const content = fs22.readFileSync(claudeMd, "utf-8");
       if (!content.includes("<!-- deepPairing -->")) {
         contextualParts.push(
           "\n\u{1F4A1} Tip: run `" + cliInvocation("init") + "` to add the deepPairing protocol to CLAUDE.md so the agent follows it on every session (optional \u2014 the plugin's pairing-protocol skill covers most of this already)."
@@ -33080,10 +33127,14 @@ function formatPreflightTraceSummary(trace) {
 function isObligationBearingComment(c) {
   return !!c.suggestion || c.intent === "question" && !c.answeredByCommentId;
 }
+function hasCommentAnchor(target) {
+  return Object.entries(target).some(([key2, value]) => key2 !== "artifactId" && value != null && Object.hasOwn(CommentTargetSchema.shape, key2));
+}
 async function getPassiveFeedback(store, excludeIds = []) {
   const comments = await store.getUnacknowledgedComments();
   if (comments.length === 0) return "";
-  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c) && !(Array.isArray(c.reanchors) && c.reanchors.length > 0));
+  const exclude = new Set(excludeIds);
+  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c) && !(Array.isArray(c.reanchors) && c.reanchors.length > 0) && (exclude.has(c.id) || !hasCommentAnchor(c.target)));
   if (drainable.length === 0) return "";
   try {
     await store.acknowledgeComments(drainable.map((c) => c.id), drainable.map(commentResolutionSnapshot));
@@ -33092,7 +33143,6 @@ async function getPassiveFeedback(store, excludeIds = []) {
     if (!refusal) throw error51;
     feedbackDebug("Passive feedback ACK deferred for %s: %s", store.getSessionId(), refusal);
   }
-  const exclude = new Set(excludeIds);
   const shown = drainable.filter((c) => !exclude.has(c.id));
   if (shown.length === 0) return "";
   const formatted = shown.map((c) => `- ${c.content}`).join("\n");
@@ -33123,7 +33173,7 @@ function formatStyleWarnings(type, content) {
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path24, v: v2 }) => `- ${path24}: ${v2.message}`);
+  const lines = shown.map(({ path: path25, v: v2 }) => `- ${path25}: ${v2.message}`);
   return styleBlock(result.score, lines, rest);
 }
 function formatProseStyleWarnings(label, text, mode = "strict") {
@@ -33137,7 +33187,7 @@ function formatProseStyleWarnings(label, text, mode = "strict") {
   const located = [...result.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  return styleBlock(result.score, shown.map(({ path: path24, v: v2 }) => `- ${path24}: ${v2.message}`), rest);
+  return styleBlock(result.score, shown.map(({ path: path25, v: v2 }) => `- ${path25}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -33380,9 +33430,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path24) {
+function receivedSize(input, path25) {
   let cur = input;
-  for (const seg of path24) {
+  for (const seg of path25) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -33405,8 +33455,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path24) {
-  return path24.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path25) {
+  return path25.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw = err.issues;
@@ -33432,9 +33482,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path24 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path25 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path24}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path25}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -35431,7 +35481,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path24 = sanitizePath(file2.path, projectRoot2);
+  const path25 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc3(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -35448,7 +35498,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc3(path24)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc3(path25)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -35608,9 +35658,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path24 = sanitizePath(e.filePath, projectRoot2);
+    const path25 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path24 ? `<p class="anchor"><code>${esc3(path24 + range)}</code></p>` : "";
+    let anchor = path25 ? `<p class="anchor"><code>${esc3(path25 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -35767,9 +35817,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path24 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path25 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc3(path24)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc3(path25)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -38562,24 +38612,6 @@ function skeletonDriftForExport(artifacts, roots) {
   } catch {
   }
   return out;
-}
-
-// src/version.ts
-var SERVER_VERSION = "0.1.84";
-function parseSemver(v2) {
-  const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v2);
-  if (!m) return null;
-  return [Number(m[1]), Number(m[2]), Number(m[3])];
-}
-function compareServerVersions(a, b) {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (!pa || !pb) return NaN;
-  const [aMaj, aMin, aPatch] = pa;
-  const [bMaj, bMin, bPatch] = pb;
-  if (aMaj !== bMaj) return aMaj - bMaj;
-  if (aMin !== bMin) return aMin - bMin;
-  return aPatch - bPatch;
 }
 
 // src/mcp/tools/export-session.ts
@@ -44901,6 +44933,13 @@ Give the human THIS exact URL to open the review surface.`;
 }
 
 // src/mcp/server.ts
+var REVIEW_ANCHOR_OUTPUT_PROPERTIES = {
+  lineEnd: { type: "integer", description: "Inclusive last line of a multi-line review selection." },
+  stepIndex: { type: "integer", description: "Zero-based index of the plan step or spec position." },
+  evidenceIndex: { type: "integer", description: "Zero-based evidence index within the finding." },
+  alternativeIndex: { type: "integer", description: "Zero-based index of the reasoning alternative." },
+  visualId: { type: "string", description: "Stable ID of the visual the feedback targets." }
+};
 var HTML_ANCHOR_OUTPUT_SCHEMA = {
   type: "object",
   description: "Page artifacts \u2014 where on the page this comment points: kind (element|text|cell|diagram-node|link), CSS locator, quoted text (+ prefix/suffix), table header names for a cell, Mermaid nodeId, link href, the section it sits in (nearest heading + id), and the page version it was made on. Find the spot in the HTML you authored.",
@@ -45070,6 +45109,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
                   content: { type: "string" },
                   lineStart: { type: "number" },
                   findingIndex: { type: "number" },
+                  ...REVIEW_ANCHOR_OUTPUT_PROPERTIES,
                   // #171 — changeset file dimension + cross-file anchors.
                   filePath: { type: "string", description: "Changeset only \u2014 the file this line comment targets." },
                   anchors: { type: "array", description: "Cross-file thread \u2014 2+ {filePath, lineStart, lineEnd?} anchors.", items: { type: "object", properties: { filePath: { type: "string" }, lineStart: { type: "number" }, lineEnd: { type: "number" } } } },
@@ -45094,6 +45134,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
                   filePath: { type: "string" },
                   lineStart: { type: "number" },
                   findingIndex: { type: "number" },
+                  ...REVIEW_ANCHOR_OUTPUT_PROPERTIES,
                   // #171 — cross-file thread anchors (a changeset comment binding 2+ locations).
                   anchors: { type: "array", items: { type: "object", properties: { filePath: { type: "string" }, lineStart: { type: "number" }, lineEnd: { type: "number" } } } },
                   // #140 — see questions.items.region.
@@ -46379,6 +46420,10 @@ var DaemonClient = class {
    * Only this wrapper's process holds it; a fresh register replaces it.
    */
   registrationToken;
+  /** #857 — the derived label replayed as `derivedLabel` on (re-)registration. */
+  derivedLabel;
+  /** Once a derived label was ever set, a clear is replayed as `null`. */
+  derivedLabelSet = false;
   // CC6 — when constructed with the wrapper's projectRoot we can stamp
   // every outbound request with X-Project-Hash. Today this is belt-and-
   // suspenders: the AA4 middleware enforces the header on a single global
@@ -46453,11 +46498,11 @@ var DaemonClient = class {
   async refreshAuthTokenFromDaemonInfo() {
     if (!this.projectRoot) return false;
     try {
-      const fs21 = await import("node:fs");
-      const path24 = await import("node:path");
-      const infoPath = path24.join(this.projectRoot, ".deeppairing", "daemon.json");
-      if (!fs21.existsSync(infoPath)) return false;
-      const raw = fs21.readFileSync(infoPath, "utf-8");
+      const fs22 = await import("node:fs");
+      const path25 = await import("node:path");
+      const infoPath = path25.join(this.projectRoot, ".deeppairing", "daemon.json");
+      if (!fs22.existsSync(infoPath)) return false;
+      const raw = fs22.readFileSync(infoPath, "utf-8");
       const info = JSON.parse(raw);
       if (typeof info.authToken !== "string" || !info.authToken) return false;
       if (info.authToken === this.authToken) return false;
@@ -46519,7 +46564,7 @@ var DaemonClient = class {
    * once with the stored meta and retries the original call. Other non-2xx
    * responses throw a structured error.
    */
-  async request(path24, init, isRetry = false) {
+  async request(path25, init, isRetry = false) {
     const extraHeaders = {};
     if (this.projectHash) extraHeaders["X-Project-Hash"] = this.projectHash;
     if (this.authToken) extraHeaders["Authorization"] = `Bearer ${this.authToken}`;
@@ -46530,19 +46575,19 @@ var DaemonClient = class {
     };
     let res;
     try {
-      res = await fetch(`${this.baseUrl}${path24}`, initWithHash);
+      res = await fetch(`${this.baseUrl}${path25}`, initWithHash);
     } catch (err2) {
       if (errorName(err2) === "AbortError" || errorName(err2) === "TimeoutError") throw err2;
       if (!isRetry) {
         const recovered = await this.recoverDaemonConnection();
-        if (recovered) return this.request(path24, init, true);
+        if (recovered) return this.request(path25, init, true);
       }
       throw new Error(
         `[deepPairing] daemon connection lost (likely after host sleep). Reconnect failed \u2014 run \`${cliInvocation("doctor")}\` to diagnose, or restart Claude Code.`
       );
     }
     if (res.ok) return res.json();
-    if (path24 === "/review-state" && res.status === 404 && res.headers.get("Content-Type")?.startsWith("text/plain") && await res.clone().text() === "404 Not Found") {
+    if (path25 === "/review-state" && res.status === 404 && res.headers.get("Content-Type")?.startsWith("text/plain") && await res.clone().text() === "404 Not Found") {
       return void 0;
     }
     let body = {};
@@ -46553,7 +46598,7 @@ var DaemonClient = class {
     if (res.status === 401 && body?.code === "daemon_auth_required" && !isRetry) {
       const rotated = await this.refreshAuthTokenFromDaemonInfo();
       if (rotated) {
-        return this.request(path24, init, true);
+        return this.request(path25, init, true);
       }
     }
     if (res.status === 404 && body?.code === "session_not_registered" && !isRetry && !isStandaloneSessionId(this.sessionId)) {
@@ -46564,7 +46609,7 @@ var DaemonClient = class {
       }
       await this.register(this.lastRegisterMeta);
       void this.notifyRecovered();
-      return this.request(path24, init, true);
+      return this.request(path25, init, true);
     }
     const msg = body?.error ?? `request failed (${res.status})`;
     const err = new Error(`[deepPairing] ${msg}`);
@@ -46585,15 +46630,15 @@ var DaemonClient = class {
       );
     }
   }
-  async post(path24, body) {
-    return this.request(path24, {
+  async post(path25, body) {
+    return this.request(path25, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: body != null ? JSON.stringify(body) : void 0
     });
   }
-  async get(path24) {
-    return this.request(path24, {});
+  async get(path25) {
+    return this.request(path25, {});
   }
   // --- Session lifecycle ---
   /**
@@ -46606,10 +46651,11 @@ var DaemonClient = class {
     const headers = { "Content-Type": "application/json" };
     if (this.projectHash) headers["X-Project-Hash"] = this.projectHash;
     if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
+    const body = JSON.stringify({ ...meta3 ?? {}, ...this.derivedLabelSet ? { derivedLabel: this.derivedLabel ?? null } : {} });
     let res = await fetch(`${this.baseUrl}/register`, {
       method: "POST",
       headers,
-      body: JSON.stringify(meta3 ?? {})
+      body
     });
     if (res.status === 401) {
       const rotated = await this.refreshAuthTokenFromDaemonInfo();
@@ -46618,15 +46664,15 @@ var DaemonClient = class {
         res = await fetch(`${this.baseUrl}/register`, {
           method: "POST",
           headers,
-          body: JSON.stringify(meta3 ?? {})
+          body
         });
       }
     }
     if (res.status === 403) {
       this.lastRegisterMeta = void 0;
-      const body = await res.json().catch(() => ({}));
-      const code = body.code ?? "project_mismatch";
-      const explanation = code === "project_hash_mismatch" ? `The daemon on this port serves a different project. Either restart the wrapper to bind to the right daemon, or run \`${cliInvocation("doctor --fix")}\` to evict the squatter.` : body.error ?? "Daemon serves a different project. Restart the wrapper.";
+      const body2 = await res.json().catch(() => ({}));
+      const code = body2.code ?? "project_mismatch";
+      const explanation = code === "project_hash_mismatch" ? `The daemon on this port serves a different project. Either restart the wrapper to bind to the right daemon, or run \`${cliInvocation("doctor --fix")}\` to evict the squatter.` : body2.error ?? "Daemon serves a different project. Restart the wrapper.";
       throw new Error(
         `[deepPairing] Daemon project mismatch (${code}). ${explanation}`
       );
@@ -46640,6 +46686,20 @@ var DaemonClient = class {
   }
   async renameSession(title) {
     await this.post("/rename", { title });
+  }
+  /**
+   * #857 — replace the session's DERIVED display label (the Claude Code session
+   * name) after registration. Sent as `derivedLabel` on every (re-)registration
+   * so a daemon restart keeps it; the daemon ranks an explicit `label` above it.
+   */
+  async setSessionLabel(label) {
+    this.derivedLabel = label;
+    this.derivedLabelSet = true;
+    await this.request("/label", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: label ?? null })
+    }, true);
   }
   async unregister() {
     await this.post("/unregister");
@@ -47159,9 +47219,9 @@ var DaemonClient = class {
    * 5xx from the daemon used to flow back as `data.results === undefined`
    * and the caller fell back to `[]` silently. Now non-2xx throws.
    */
-  async requestPublic(path24) {
+  async requestPublic(path25) {
     const init = this.projectHash ? { headers: { "X-Project-Hash": this.projectHash } } : {};
-    const res = await fetch(`http://localhost:${this.portFromBaseUrl()}${path24}`, init);
+    const res = await fetch(`http://localhost:${this.portFromBaseUrl()}${path25}`, init);
     if (res.ok) return res.json();
     let body = {};
     try {
@@ -47290,9 +47350,10 @@ function upsertProject(projectRoot2, now = /* @__PURE__ */ new Date()) {
 // src/session-id.ts
 import crypto5 from "node:crypto";
 import path22 from "node:path";
+var LABEL_FORMAT_CHARS = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
 function normalizeSessionLabel(value) {
   if (typeof value !== "string") return void 0;
-  const trimmed = value.replace(/\s+/g, " ").trim();
+  const trimmed = value.replace(LABEL_FORMAT_CHARS, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
   return Array.from(trimmed).slice(0, 80).join("").trimEnd() || void 0;
 }
 function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
@@ -47307,18 +47368,236 @@ function deriveSessionId(projectRoot2, claudeSessionIdRaw) {
   return { sessionId: `${base}_${sanitized}`, mode: "split", claudeSessionId: sanitized };
 }
 
-// src/standalone.ts
+// src/session-transcript-name.ts
 import fs20 from "node:fs";
+import os6 from "node:os";
 import path23 from "node:path";
+var SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+var HEAD_BYTES = 256 * 1024;
+var TAIL_BYTES = 1024 * 1024;
+var MAX_META_LINE = 16 * 1024;
+var MAX_SCANNED_PROJECT_DIRS = 2e3;
+var MAX_SCAN_BACKOFF_MS = 5 * 6e4;
+var FIELD = {
+  "custom-title": "customTitle",
+  "agent-name": "agentName",
+  "ai-title": "aiTitle"
+};
+var PRECEDENCE = ["custom-title", "agent-name", "ai-title"];
+function claudeConfigDir(env = process.env, home = os6.homedir()) {
+  const configured = env.CLAUDE_CONFIG_DIR?.trim();
+  return configured ? configured : path23.join(home, ".claude");
+}
+function claudeProjectSlug(cwd) {
+  return cwd.replace(/[^a-zA-Z0-9]/g, "-");
+}
+function isRegularFile(file2) {
+  try {
+    return fs20.lstatSync(file2).isFile();
+  } catch {
+    return false;
+  }
+}
+function locateTranscript(opts) {
+  if (!SAFE_SESSION_ID.test(opts.sessionId)) return void 0;
+  const projects = path23.join(opts.configDir, "projects");
+  const fileName = `${opts.sessionId}.jsonl`;
+  const direct = path23.join(projects, claudeProjectSlug(opts.cwd), fileName);
+  if (isRegularFile(direct)) return direct;
+  if (opts.scan === false) return void 0;
+  let dir;
+  try {
+    dir = fs20.opendirSync(projects);
+    for (let seen = 0; seen < MAX_SCANNED_PROJECT_DIRS; seen++) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      if (!entry.isDirectory()) continue;
+      const candidate = path23.join(projects, entry.name, fileName);
+      if (isRegularFile(candidate)) return candidate;
+    }
+  } catch {
+    return void 0;
+  } finally {
+    try {
+      dir?.closeSync();
+    } catch {
+    }
+  }
+  return void 0;
+}
+var TranscriptNameReader = class {
+  constructor(file2) {
+    this.file = file2;
+  }
+  file;
+  offset = 0;
+  latest = {};
+  identity;
+  /**
+   * The current derived label (undefined while the transcript has no name), or
+   * `gone` when the path no longer holds the regular file first opened: it was
+   * removed, replaced (even by one of equal size) or swapped for a non-file.
+   */
+  read() {
+    let fd;
+    try {
+      const before = fs20.lstatSync(this.file);
+      if (!before.isFile()) return "gone";
+      fd = fs20.openSync(this.file, "r");
+      const stat = fs20.fstatSync(fd);
+      const identity = `${stat.dev}:${stat.ino}`;
+      if (!stat.isFile() || identity !== `${before.dev}:${before.ino}`) return "gone";
+      if (this.identity !== void 0 && identity !== this.identity) return "gone";
+      this.identity = identity;
+      const size = stat.size;
+      if (size < this.offset) {
+        this.offset = 0;
+        this.latest = {};
+      }
+      if (size > this.offset) {
+        if (this.offset === 0 && size > HEAD_BYTES + TAIL_BYTES) {
+          this.scan(fd, 0, HEAD_BYTES, false);
+          this.offset = this.scan(fd, size - TAIL_BYTES, size, true);
+        } else if (this.offset === 0) {
+          this.offset = this.scan(fd, 0, size, false);
+        } else {
+          const start = Math.max(this.offset, size - TAIL_BYTES);
+          this.offset = this.scan(fd, start, size, start > this.offset);
+        }
+      }
+    } catch (err) {
+      if (err?.code === "ENOENT") return "gone";
+      return { label: this.current() };
+    } finally {
+      if (fd !== void 0) fs20.closeSync(fd);
+    }
+    return { label: this.current() };
+  }
+  current() {
+    for (const kind of PRECEDENCE) {
+      const label = normalizeSessionLabel(this.latest[kind]);
+      if (label) return label;
+    }
+    return void 0;
+  }
+  /**
+   * Scan [start, end); `skipFirst` drops a line the window starts inside of.
+   * Returns the offset just past the last complete line, so a line still being
+   * written is read whole on the next scan.
+   */
+  scan(fd, start, end, skipFirst) {
+    const buffer = Buffer.alloc(end - start);
+    let read = 0;
+    while (read < buffer.length) {
+      const n = fs20.readSync(fd, buffer, read, buffer.length - read, start + read);
+      if (n === 0) break;
+      read += n;
+    }
+    const bytes = buffer.subarray(0, read);
+    const lastNewline = bytes.lastIndexOf(10);
+    if (lastNewline < 0) return read >= TAIL_BYTES ? start + read : start;
+    let lines = bytes.subarray(0, lastNewline).toString("utf8").split("\n");
+    if (skipFirst) lines = lines.slice(1);
+    for (const line of lines) {
+      if (line.length === 0 || line.length > MAX_META_LINE) continue;
+      if (!PRECEDENCE.some((k) => line.includes(`"${k}"`))) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry !== "object") continue;
+      const record3 = entry;
+      const kind = PRECEDENCE.find((k) => k === record3.type);
+      if (!kind) continue;
+      const value = record3[FIELD[kind]];
+      if (typeof value === "string") this.latest[kind] = value;
+    }
+    return start + lastNewline + 1;
+  }
+};
+var UNCONFIRMED = /* @__PURE__ */ Symbol("unconfirmed");
+function watchTranscriptLabel(opts) {
+  const intervalMs = opts.intervalMs ?? 1e4;
+  const now = opts.now ?? Date.now;
+  let reader;
+  let desired;
+  let acknowledged = UNCONFIRMED;
+  let inFlight;
+  let stopped = false;
+  let scanBackoffMs = intervalMs;
+  let nextScanAt = 0;
+  const resolveReader = () => {
+    const scan = now() >= nextScanAt;
+    const file2 = locateTranscript({ ...opts, scan });
+    if (file2) {
+      scanBackoffMs = intervalMs;
+      nextScanAt = 0;
+      return new TranscriptNameReader(file2);
+    }
+    if (scan) {
+      nextScanAt = now() + scanBackoffMs;
+      scanBackoffMs = Math.min(scanBackoffMs * 2, MAX_SCAN_BACKOFF_MS);
+    }
+    return void 0;
+  };
+  const observe = () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      reader ??= resolveReader();
+      if (!reader) {
+        desired = void 0;
+        return;
+      }
+      const result = reader.read();
+      if (result !== "gone") {
+        desired = result.label;
+        return;
+      }
+      reader = void 0;
+    }
+    desired = void 0;
+  };
+  const poll = () => {
+    if (stopped) return;
+    observe();
+    if (inFlight || desired === acknowledged) return;
+    const sending = desired;
+    inFlight = opts.publish(sending).then(() => {
+      acknowledged = sending;
+    }, () => {
+      acknowledged = UNCONFIRMED;
+    }).finally(() => {
+      inFlight = void 0;
+    });
+  };
+  poll();
+  const timer = setInterval(poll, intervalMs);
+  timer.unref?.();
+  return {
+    poll,
+    idle: async () => {
+      while (inFlight) await inFlight;
+    },
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    }
+  };
+}
+
+// src/standalone.ts
+import fs21 from "node:fs";
+import path24 from "node:path";
 var { projectRoot, source: projectRootSource, worktree: projectWorktree, worktreeRejected } = resolveProjectRoot();
-var dpDir = path23.join(projectRoot, ".deeppairing");
-var logFile = path23.join(dpDir, "server.log");
+var dpDir = path24.join(projectRoot, ".deeppairing");
+var logFile = path24.join(dpDir, "server.log");
 function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [mcp] ${msg}
 `;
   try {
-    fs20.mkdirSync(path23.dirname(logFile), { recursive: true });
-    fs20.appendFileSync(logFile, line);
+    fs21.mkdirSync(path24.dirname(logFile), { recursive: true });
+    fs21.appendFileSync(logFile, line);
   } catch {
   }
 }
@@ -47340,7 +47619,7 @@ async function main() {
     log(`WARN: daemon at port ${port} did not advertise authToken \u2014 internal calls will 401. Run \`${cliInvocation("doctor")}\` to refresh daemon.json.`);
   }
   log(`Daemon ready on port ${port}`);
-  const projectName = path23.basename(projectRoot);
+  const projectName = path24.basename(projectRoot);
   const claudeSessionIdEnv = process.env.CLAUDE_CODE_SESSION_ID;
   const derived = deriveSessionId(projectRoot, claudeSessionIdEnv);
   const sessionId = derived.sessionId;
@@ -47366,6 +47645,27 @@ async function main() {
     splitMode: derived.mode === "split"
   });
   log(`Session registered: ${sessionId} (${projectName})`);
+  let labelWatch;
+  if (!label && derived.mode === "split" && claudeSessionIdEnv) {
+    let lastFailure = "";
+    labelWatch = watchTranscriptLabel({
+      sessionId: claudeSessionIdEnv,
+      cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
+      configDir: claudeConfigDir(),
+      publish: async (derivedLabel) => {
+        try {
+          await client.setSessionLabel(derivedLabel);
+          lastFailure = "";
+          log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (message !== lastFailure) log(`Session label update failed (non-fatal, will retry): ${message}`);
+          lastFailure = message;
+          throw err;
+        }
+      }
+    });
+  }
   if (isPluginManaged()) {
     try {
       const result = ensureCheckpointHook(projectWorktree?.workspaceRoot ?? projectRoot);
@@ -47385,7 +47685,12 @@ async function main() {
   const mcp = createMcpServer(client, noop, port, { projectRoot });
   installWrapperShutdown({
     proc: process,
-    unregister: () => client.unregister(),
+    // #857 — the label watcher ends with the connection: no refresh (and no
+    // recovery) after the wrapper starts shutting down.
+    unregister: () => {
+      labelWatch?.stop();
+      return client.unregister();
+    },
     flush: () => client.forceFlush(),
     log
   });

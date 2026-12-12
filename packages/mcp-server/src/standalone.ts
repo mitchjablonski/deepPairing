@@ -18,6 +18,7 @@ import { resolveProjectRoot } from "./project-root.js";
 import { upsertProject } from "./store/project-registry.js";
 import { cliInvocation } from "./cli-invocation.js";
 import { deriveSessionId, normalizeSessionLabel } from "./session-id.js";
+import { claudeConfigDir, watchTranscriptLabel } from "./session-transcript-name.js";
 import { ensureCheckpointHook, isPluginManaged } from "./cli/setup-tasks.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -141,6 +142,33 @@ async function main() {
   });
   log(`Session registered: ${sessionId} (${projectName})`);
 
+  // #857 — without an explicit label, show the Claude Code session's own name
+  // (renamed, agent or generated title) so concurrent sessions in one folder
+  // are told apart. Read locally from the session transcript and refreshed on
+  // rename; the label itself is never logged.
+  let labelWatch: { stop(): void } | undefined;
+  if (!label && derived.mode === "split" && claudeSessionIdEnv) {
+    let lastFailure = "";
+    labelWatch = watchTranscriptLabel({
+      sessionId: claudeSessionIdEnv,
+      cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
+      configDir: claudeConfigDir(),
+      publish: async (derivedLabel) => {
+        try {
+          await client.setSessionLabel(derivedLabel);
+          lastFailure = "";
+          log(`Session label ${derivedLabel ? "updated from the Claude Code session name" : "cleared"}`);
+        } catch (err) {
+          // Retried on the next poll; log a repeated failure once.
+          const message = err instanceof Error ? err.message : String(err);
+          if (message !== lastFailure) log(`Session label update failed (non-fatal, will retry): ${message}`);
+          lastFailure = message;
+          throw err;
+        }
+      },
+    });
+  }
+
   // A plugin wrapper may adopt a daemon originally started by a neutral CLI.
   // Only after authenticated registration, install the project-local checkpoint
   // companion; the plugin's native hooks remain plugin-managed.
@@ -165,7 +193,9 @@ async function main() {
   // stdin closing unregisters, so a session's allowances end with it.
   installWrapperShutdown({
     proc: process,
-    unregister: () => client.unregister(),
+    // #857 — the label watcher ends with the connection: no refresh (and no
+    // recovery) after the wrapper starts shutting down.
+    unregister: () => { labelWatch?.stop(); return client.unregister(); },
     flush: () => client.forceFlush(),
     log,
   });

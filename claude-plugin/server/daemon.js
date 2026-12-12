@@ -2135,7 +2135,7 @@ var require_extension = __commonJS({
       if (dest[name] === void 0) dest[name] = [elem];
       else dest[name].push(elem);
     }
-    function parse4(header) {
+    function parse5(header) {
       const offers = /* @__PURE__ */ Object.create(null);
       let params = /* @__PURE__ */ Object.create(null);
       let mustUnescape = false;
@@ -2275,7 +2275,7 @@ var require_extension = __commonJS({
         }).join(", ");
       }).join(", ");
     }
-    module.exports = { format, parse: parse4 };
+    module.exports = { format, parse: parse5 };
   }
 });
 
@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes7, createHash: createHash7 } = __require("crypto");
+    var { randomBytes: randomBytes7, createHash: createHash9 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2309,7 +2309,7 @@ var require_websocket = __commonJS({
     var {
       EventTarget: { addEventListener: addEventListener2, removeEventListener }
     } = require_event_target();
-    var { format, parse: parse4 } = require_extension();
+    var { format, parse: parse5 } = require_extension();
     var { toBuffer } = require_buffer_util();
     var kAborted = /* @__PURE__ */ Symbol("kAborted");
     var protocolVersions = [8, 13];
@@ -2956,8 +2956,8 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash7("sha1").update(key2 + GUID).digest("base64");
-        if (res.headers["sec-websocket-accept"] !== digest) {
+        const digest2 = createHash9("sha1").update(key2 + GUID).digest("base64");
+        if (res.headers["sec-websocket-accept"] !== digest2) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
         }
@@ -2986,7 +2986,7 @@ var require_websocket = __commonJS({
           }
           let extensions;
           try {
-            extensions = parse4(secWebSocketExtensions);
+            extensions = parse5(secWebSocketExtensions);
           } catch (err) {
             const message = "Invalid Sec-WebSocket-Extensions header";
             abortHandshake(websocket, socket, message);
@@ -3278,7 +3278,7 @@ var require_subprotocol = __commonJS({
   "../../node_modules/.pnpm/ws@8.21.0/node_modules/ws/lib/subprotocol.js"(exports, module) {
     "use strict";
     var { tokenChars } = require_validation();
-    function parse4(header) {
+    function parse5(header) {
       const protocols = /* @__PURE__ */ new Set();
       let start = -1;
       let end = -1;
@@ -3314,7 +3314,7 @@ var require_subprotocol = __commonJS({
       protocols.add(protocol);
       return protocols;
     }
-    module.exports = { parse: parse4 };
+    module.exports = { parse: parse5 };
   }
 });
 
@@ -3325,7 +3325,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash7 } = __require("crypto");
+    var { createHash: createHash9 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3632,12 +3632,12 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash7("sha1").update(key2 + GUID).digest("base64");
+        const digest2 = createHash9("sha1").update(key2 + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
           "Connection: Upgrade",
-          `Sec-WebSocket-Accept: ${digest}`
+          `Sec-WebSocket-Accept: ${digest2}`
         ];
         const ws = new this.options.WebSocket(null, void 0, this.options);
         if (protocols.size) {
@@ -3724,7 +3724,7 @@ import { createServer as createServerHTTP } from "http";
 import { Http2ServerRequest as Http2ServerRequest2, constants as h2constants } from "http2";
 import { Http2ServerRequest } from "http2";
 import { Readable } from "stream";
-import crypto from "crypto";
+import crypto2 from "crypto";
 var RequestError = class extends Error {
   constructor(message, options) {
     super(message, options);
@@ -4063,7 +4063,7 @@ var buildOutgoingHttpHeaders = (headers) => {
 };
 var X_ALREADY_SENT = "x-hono-already-sent";
 if (typeof global.crypto === "undefined") {
-  global.crypto = crypto;
+  global.crypto = crypto2;
 }
 var outgoingEnded = /* @__PURE__ */ Symbol("outgoingEnded");
 var incomingDraining = /* @__PURE__ */ Symbol("incomingDraining");
@@ -4361,27 +4361,33 @@ var serve = (options, listeningListener) => {
 };
 
 // src/daemon/index.ts
-import crypto9 from "node:crypto";
+import crypto10 from "node:crypto";
 import fs34 from "node:fs";
 import path40 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 var STANCE_ALLOW_ASK_MATCHER = "Bash";
-var ASK_JSON = JSON.stringify({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "ask",
-    permissionDecisionReason: STANCE_ALLOW_ASK_REASON
-  }
-});
+function askJson(reason) {
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: reason
+    }
+  });
+}
+var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
+var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
+# It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
 function hexval(h,   i, c, v) {
@@ -4426,6 +4432,7 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
+    if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
     if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
@@ -4444,6 +4451,11 @@ import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// src/version.ts
+var SERVER_VERSION = "0.1.85";
+
+// src/cli-invocation.ts
 var __thisFile = fileURLToPath(import.meta.url);
 var __thisDir = path.dirname(__thisFile);
 var PACKAGE_NAME = "@deeppairing/mcp-server";
@@ -4458,7 +4470,7 @@ function resolveCompiledCliPath() {
   ];
   return candidates.find((p) => fs.existsSync(p)) ?? null;
 }
-function cliInvocation(subcommand = "") {
+function cliInvocation(subcommand = "", options) {
   if (subcommand === "doctor" || subcommand.startsWith("doctor ")) {
     const doctorEntry = path.join(__thisDir, "doctor.mjs");
     if (fs.existsSync(doctorEntry)) {
@@ -4468,13 +4480,15 @@ function cliInvocation(subcommand = "") {
   return formatCliInvocation({
     installed: isInstalledPackage(),
     cliPath: resolveCompiledCliPath(),
-    subcommand
+    subcommand,
+    version: options?.pinVersion ? options.version ?? SERVER_VERSION : null
   });
 }
 function formatCliInvocation(args) {
   const suffix = args.subcommand ? ` ${args.subcommand}` : "";
   if (args.installed) {
-    return `npx -y -p ${PACKAGE_NAME} deeppairing${suffix}`;
+    const pkg = args.version ? `${PACKAGE_NAME}@${args.version}` : PACKAGE_NAME;
+    return `npx -y -p ${pkg} deeppairing${suffix}`;
   }
   if (args.cliPath) return `node "${args.cliPath}"${suffix}`;
   return `node packages/mcp-server/dist/cli/init.js${suffix}`;
@@ -20947,7 +20961,7 @@ function coerceSkeletonSnapshot(o) {
     out.takenAt = o.takenAt;
   if (typeof o.readAt === "number" && Number.isFinite(o.readAt))
     out.readAt = o.readAt;
-  const digest = (d) => {
+  const digest2 = (d) => {
     if (!isObj(d) || typeof d.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(d.sha256))
       return null;
     if (typeof d.lines !== "number" || !Number.isInteger(d.lines) || d.lines < 0)
@@ -20957,12 +20971,12 @@ function coerceSkeletonSnapshot(o) {
       out2.fenceIds = d.fenceIds.filter((id) => typeof id === "string" && id.length > 0);
     return out2;
   };
-  const ext = digest(o.exterior);
+  const ext = digest2(o.exterior);
   if (ext)
     out.exterior = ext;
   if (Array.isArray(o.omitted)) {
     const omitted = o.omitted.filter(isObj).filter((e) => typeof e.path === "string" && e.path.length > 0).map((e) => {
-      const d = digest(e.exterior);
+      const d = digest2(e.exterior);
       return { path: e.path, ...d ? { exterior: d } : {} };
     });
     if (omitted.length > 0)
@@ -24512,9 +24526,9 @@ function canonicalProjectDir(dir) {
 // src/project-root.ts
 import path6 from "node:path";
 import fs7 from "node:fs";
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 function projectHashOf(projectRoot2) {
-  return crypto2.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
+  return crypto3.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
 }
 var DEFAULT_BASE_PORT = 3847;
 var DEFAULT_PORT_SPAN = 128;
@@ -27134,10 +27148,10 @@ function closedResolveBody(outcome, decisionId) {
 
 // src/store/file-store.ts
 import path18 from "node:path";
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
-import { webcrypto as crypto3 } from "node:crypto";
+import { webcrypto as crypto4 } from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/url-alphabet/index.js
 var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
@@ -27149,10 +27163,10 @@ var poolOffset;
 function fillPool(bytes2) {
   if (!pool || pool.length < bytes2) {
     pool = Buffer.allocUnsafe(bytes2 * POOL_SIZE_MULTIPLIER);
-    crypto3.getRandomValues(pool);
+    crypto4.getRandomValues(pool);
     poolOffset = 0;
   } else if (poolOffset + bytes2 > pool.length) {
-    crypto3.getRandomValues(pool);
+    crypto4.getRandomValues(pool);
     poolOffset = 0;
   }
   poolOffset += bytes2;
@@ -28723,14 +28737,14 @@ function searchAll(projectRoot2, query, limit = 50) {
       if (score === 0) continue;
       const source = artifact.title + " \u2014 " + contentBlob;
       const idx = source.indexOf(q);
-      const excerpt = idx >= 0 ? source.slice(Math.max(0, idx - 40), idx + q.length + 80).replace(/\s+/g, " ").trim() : artifact.title;
+      const excerpt2 = idx >= 0 ? source.slice(Math.max(0, idx - 40), idx + q.length + 80).replace(/\s+/g, " ").trim() : artifact.title;
       results.push({
         sessionId: session.id,
         sessionTitle: session.summary,
         artifactId: artifact.id,
         artifactType: artifact.type,
         title: artifact.title,
-        excerpt,
+        excerpt: excerpt2,
         score,
         matchedVia: Array.from(matchedVia)
       });
@@ -30600,13 +30614,13 @@ function isRejectedApproachOrigin(v2) {
 }
 
 // src/store/stance-add.ts
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 function isPublishableStance(addedVia, requestedBy) {
   return addedVia !== "mcp" && requestedBy !== "unknown";
 }
 function stanceIdOf(row) {
   const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
-  return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+  return `st_${crypto5.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
 }
 
 // src/store/decision-approval.ts
@@ -30699,10 +30713,10 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
   }
   const evidence = selectedEvidence(comments, onRefusal);
   if (!evidence || reconciledComments && selectedEvidence(reconciledComments)?.serialized !== evidence.serialized) return;
-  const digest = createHash3("sha256").update(JSON.stringify([lineage, evidence.serialized])).digest("hex");
+  const digest2 = createHash3("sha256").update(JSON.stringify([lineage, evidence.serialized])).digest("hex");
   return {
     commentIds,
-    digest,
+    digest: digest2,
     ...evidence.includesRuleOut && { includesRuleOut: true },
     ...evidence.reanchorCounts.some((count2) => count2 > 0) && { reanchorCounts: evidence.reanchorCounts }
   };
@@ -30710,9 +30724,9 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
 
 // src/hooks/checkpoint-stamps.ts
 import path17 from "node:path";
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 function checkpointFileKey(absolutePath) {
-  return crypto5.createHash("sha256").update(absolutePath).digest("hex");
+  return crypto6.createHash("sha256").update(absolutePath).digest("hex");
 }
 function checkpointReceiptPath(dpDir2, sessionId, absolutePath) {
   return path17.join(dpDir2, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
@@ -31559,7 +31573,7 @@ var FileStore = class _FileStore {
         let markerAdded = false;
         if (!warning) {
           const at = (artifact.statusHistory ?? []).at(-1)?.at;
-          const markerId = `cmt_retire_${crypto6.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
+          const markerId = `cmt_retire_${crypto7.createHash("sha256").update(JSON.stringify([this.sessionId, artifact.id, artifact.version, input.door, input.mode, at, input.reason])).digest("hex").slice(0, 32)}`;
           marker = this.comments.find((c) => c.id === markerId);
           if (!marker) marker = this.addComment({ id: markerId, artifactId: artifact.id, author: "agent", content: input.door === "withdraw" ? "Withdrawn." : `${disarmed ? "Un-armed" : input.mode === "obsolete" ? "Overcome by new information" : "Retracted"}: ${input.reason}` });
           markerAdded = !persistedCommentIds.has(marker.id) || this.unannouncedRetirements.get(transitionKey) === marker.id;
@@ -32417,7 +32431,7 @@ var FileStore = class _FileStore {
       const comment = comments.find((c) => c.id === commentId);
       if (!comment || resolvedAt === null && (!comment.humanResolvedAt || !Number.isFinite(Date.parse(comment.humanResolvedAt)))) return false;
       comment.humanResolvedAt = resolvedAt === null ? null : resolvedAt ?? (/* @__PURE__ */ new Date()).toISOString();
-      comment.humanResolutionToken = crypto6.randomUUID();
+      comment.humanResolutionToken = crypto7.randomUUID();
       if (resolvedAt === null && comment.acknowledged) {
         comment.acknowledged = false;
         requeued = true;
@@ -37936,11 +37950,11 @@ function approvedSkeletonFiles(approvedVisuals) {
   for (const v2 of approvedVisuals ?? []) {
     if (!v2 || v2.kind !== "annotated_code" || !isSkeletonApprovedVisualId2(v2.id) || !v2.skeleton) continue;
     const file2 = typeof v2.filePath === "string" && v2.filePath ? v2.filePath : v2.id.slice(SKELETON_VISUAL_PREFIX2.length);
-    const digest = v2.skeleton.exterior;
-    const fenceIds = digest?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
-    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
-    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest ? { digest } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
-    else out.push({ file: file2, code: v2.code, ...digest ? { digest } : {} });
+    const digest2 = v2.skeleton.exterior;
+    const fenceIds = digest2?.fenceIds ?? v2.skeleton.fences.map((f) => f.id);
+    if (v2.skeleton.withheld || typeof v2.code !== "string") out.push({ file: file2, ...digest2 ? { digest: digest2 } : {}, fenceIds, codeless: "withheld from the approved snapshot" });
+    else if (v2.skeleton.truncated) out.push({ file: file2, ...digest2 ? { digest: digest2 } : {}, fenceIds, codeless: "the approved snapshot is truncated" });
+    else out.push({ file: file2, code: v2.code, ...digest2 ? { digest: digest2 } : {} });
     for (const o of v2.skeleton.omitted ?? []) {
       if (out.some((f) => f.file === o.path)) continue;
       out.push(o.exterior ? { file: o.path, digest: o.exterior, ...o.exterior.fenceIds ? { fenceIds: o.exterior.fenceIds } : {}, codeless: "past the snapshot cap" } : { file: o.path, codeless: "past the snapshot cap and its digest budget" });
@@ -43056,7 +43070,7 @@ function skeletonDriftForExport(artifacts, roots) {
 }
 
 // src/export/html-export.ts
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 import fs26 from "node:fs";
 import path31 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
@@ -43155,13 +43169,10 @@ async function assembleSessionHtml(state, options = {}) {
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const token = crypto7.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
+  const token = crypto8.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
   const day = generatedAt.slice(0, 10);
   return `deeppairing-session-${day}-${token}.html`;
 }
-
-// src/version.ts
-var SERVER_VERSION = "0.1.84";
 
 // src/store/rejected-option-recorder.ts
 var MAX_REASON_LEN = 240;
@@ -46626,9 +46637,10 @@ import fs29 from "node:fs";
 import path34 from "node:path";
 
 // src/session-id.ts
+var LABEL_FORMAT_CHARS = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
 function normalizeSessionLabel(value) {
   if (typeof value !== "string") return void 0;
-  const trimmed = value.replace(/\s+/g, " ").trim();
+  const trimmed = value.replace(LABEL_FORMAT_CHARS, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
   return Array.from(trimmed).slice(0, 80).join("").trimEnd() || void 0;
 }
 
@@ -47196,6 +47208,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   const lastActivityBroadcastAt = /* @__PURE__ */ new Map();
   const AGENT_ACTIVITY_THROTTLE_MS = 5e3;
   const handledStandaloneActivity = /* @__PURE__ */ new WeakSet();
+  const silentActivity = /* @__PURE__ */ new WeakSet();
   function noteActivity(sid) {
     const now = Date.now();
     const meta3 = sessionMeta.get(sid);
@@ -47212,7 +47225,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   }
   app.use("/api/internal/sessions/*", async (c, next) => {
     await next();
-    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page|reply-comment)$/.test(c.req.path)) return;
+    if (c.res.status >= 400 || handledStandaloneActivity.has(c) || silentActivity.has(c) || c.req.method === "POST" && /^\/api\/internal\/sessions\/[a-zA-Z0-9_-]+\/(?:open-review|read-decision|read-page-feedback|present-options|present-page|revise-page|reply-comment)$/.test(c.req.path)) return;
     const sid = c.req.path.match(/^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)(\/|$)/)?.[1];
     if (!sid) return;
     const store = sessions.get(sid);
@@ -47255,7 +47268,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     try {
       const response = await run();
       if (response.status < 400) {
-        noteActivity(sessionId);
+        if (!silentActivity.has(c)) noteActivity(sessionId);
         handledStandaloneActivity.add(c);
       }
       return response;
@@ -47276,10 +47289,14 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       store = createSession(sessionId);
       sessions.set(sessionId, store);
     }
-    const label = normalizeSessionLabel(meta3.label);
+    const explicitLabel = normalizeSessionLabel(meta3.label);
+    const derivedLabel = meta3.derivedLabel === null ? void 0 : typeof meta3.derivedLabel === "string" ? normalizeSessionLabel(meta3.derivedLabel) : sessionMeta.get(sessionId)?.derivedLabel;
+    const label = explicitLabel ?? derivedLabel;
     sessionMeta.set(sessionId, {
       title: meta3.title ?? sessionId,
       ...label ? { label } : {},
+      ...explicitLabel ? { explicitLabel } : {},
+      ...derivedLabel ? { derivedLabel } : {},
       project: meta3.project ?? "",
       registeredAt: (/* @__PURE__ */ new Date()).toISOString(),
       lastActivity: (/* @__PURE__ */ new Date()).toISOString()
@@ -47704,6 +47721,30 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
       if (meta3) meta3.title = title;
       broadcast(sessionId, { type: "session_renamed", sessionId, title });
       return c.json({ status: "renamed" });
+    });
+  });
+  app.post("/api/internal/sessions/:sessionId/label", async (c) => {
+    const sessionId = c.req.param("sessionId");
+    const parsed = await readJsonObject(c);
+    if (!parsed.ok) return parsed.res;
+    const label = normalizeSessionLabel(parsed.body.label);
+    const r = requireStore(c, sessionId);
+    if (!r.ok) return r.response;
+    silentActivity.add(c);
+    return withSessionWrite(c, r.store, () => {
+      const token = c.req.header(REGISTRATION_HEADER);
+      if (stanceExceptions && token && stanceExceptions.resolveToken(token)?.sessionId !== sessionId) {
+        return c.json({ status: "ignored" });
+      }
+      const meta3 = sessionMeta.get(sessionId);
+      if (meta3) {
+        if (label) meta3.derivedLabel = label;
+        else delete meta3.derivedLabel;
+        const shown = meta3.explicitLabel ?? meta3.derivedLabel;
+        if (shown) meta3.label = shown;
+        else delete meta3.label;
+      }
+      return c.json({ status: "labeled" });
     });
   });
   app.post("/api/internal/sessions/:sessionId/unregister", async (c) => {
@@ -49013,206 +49054,17 @@ function safeHeartbeatTick(tick2, log2, state, escalate) {
 }
 
 // src/daemon/auto-open.ts
-import fs31 from "node:fs";
-import os6 from "node:os";
-import path36 from "node:path";
-import { randomBytes as randomBytes5 } from "node:crypto";
 function shouldAutoOpenBrowser(env) {
   const noOpen = (env.DEEPPAIRING_NO_OPEN ?? "").trim().toLowerCase();
   if (noOpen === "1" || noOpen === "true" || noOpen === "yes") return false;
   const openFlag = env.DEEPPAIRING_OPEN_BROWSER;
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
-var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
-var DEFAULT_AUTO_OPEN_MODE = "always";
-var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
-var MAX_LAUNCH_ATTEMPTS = 3;
-function resolveAutoOpenMode(raw2) {
-  const v2 = (raw2 ?? "").trim().toLowerCase();
-  if (v2 === "") return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: false };
-  if (v2 === "first" || v2 === "always" || v2 === "never") return { mode: v2, invalid: false };
-  return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: true };
-}
-function claimLive(claim2, nowMs, windowMs) {
-  return claim2 !== null && Math.abs(nowMs - claim2.claimedAt) < windowMs;
-}
-function planStart(state, args) {
-  const { projectHash, projectRoot: projectRoot2, nowMs, windowMs, attemptId } = args;
-  const p = state.projects[projectHash];
-  const live = claimLive(state.claim, nowMs, windowMs) ? state.claim : null;
-  if (p && (p.status === "opened" || p.status === "suppressed")) {
-    return { result: { open: false, reason: "not-first-start" } };
-  }
-  if (p && p.status === "waiting" && live && live.id === p.waitingOn) {
-    return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
-  }
-  const attempts = p?.attempts ?? 0;
-  if (attempts >= MAX_LAUNCH_ATTEMPTS) return { result: { open: false, reason: "retries-exhausted" } };
-  const firstStartedAt = p?.firstStartedAt ?? new Date(nowMs).toISOString();
-  if (live) {
-    if (attempts > 0) return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
-    const record4 = live.outcome === "opened" ? { projectRoot: projectRoot2, firstStartedAt, status: "suppressed", attempts: 0 } : { projectRoot: projectRoot2, firstStartedAt, status: "waiting", attempts: 0, waitingOn: live.id };
-    return {
-      state: { ...state, projects: { ...state.projects, [projectHash]: record4 } },
-      result: { open: false, reason: "coalesced", claimOutcome: live.outcome }
-    };
-  }
-  const record3 = {
-    projectRoot: projectRoot2,
-    firstStartedAt,
-    status: "launching",
-    attempts: attempts + 1,
-    attemptId,
-    lastAttemptAt: new Date(nowMs).toISOString(),
-    ...p?.lastError ? { lastError: p.lastError } : {}
-  };
-  return {
-    state: {
-      claim: { id: attemptId, projectHash, claimedAt: nowMs, outcome: "pending" },
-      projects: { ...state.projects, [projectHash]: record3 }
-    },
-    result: { open: true, reason: attempts > 0 ? "retry" : "first-start", attemptId, claimedAt: nowMs }
-  };
-}
-function applyLaunchResult(state, args) {
-  const { projectHash, attemptId, ok, error: error51 } = args;
-  const projects = {};
-  for (const [hash2, rec] of Object.entries(state.projects)) {
-    if (rec.status === "waiting" && rec.waitingOn === attemptId) {
-      const { waitingOn: _w, ...rest } = rec;
-      projects[hash2] = { ...rest, status: ok ? "suppressed" : "released" };
-    } else {
-      projects[hash2] = rec;
-    }
-  }
-  const own2 = projects[projectHash];
-  if (own2 && own2.status === "launching" && own2.attemptId === attemptId) {
-    projects[projectHash] = ok ? { ...own2, status: "opened" } : { ...own2, status: "failed", ...error51 ? { lastError: error51.slice(0, 300) } : {} };
-  }
-  let claim2 = state.claim;
-  if (claim2 && claim2.id === attemptId) claim2 = ok ? { ...claim2, outcome: "opened" } : null;
-  return { claim: claim2, projects };
-}
-function decideAutoOpen(input) {
-  const { env, projectHash, projectRoot: projectRoot2, store, now } = input;
-  const windowMs = input.windowMs ?? AUTO_OPEN_COALESCE_MS;
-  const newAttemptId = input.newAttemptId ?? (() => randomBytes5(8).toString("hex"));
-  const { mode, invalid: invalidMode } = resolveAutoOpenMode(env[AUTO_OPEN_ENV]);
-  if (!shouldAutoOpenBrowser(env)) return { open: false, mode, invalidMode, reason: "env-opt-out" };
-  if (mode === "never") return { open: false, mode, invalidMode, reason: "never" };
-  if (mode === "always") return { open: true, mode, invalidMode, reason: "always" };
-  try {
-    const attemptId = newAttemptId();
-    const planned = store.update((s) => planStart(s, { projectHash, projectRoot: projectRoot2, nowMs: now(), windowMs, attemptId }));
-    if (planned.open) {
-      return { open: true, mode, invalidMode, reason: planned.reason, attemptId: planned.attemptId, claimedAt: planned.claimedAt };
-    }
-    return planned.reason === "coalesced" ? { open: false, mode, invalidMode, reason: "coalesced", claimOutcome: planned.claimOutcome } : { open: false, mode, invalidMode, reason: planned.reason };
-  } catch (err) {
-    return { open: false, mode, invalidMode, reason: "state-error", detail: String(err) };
-  }
-}
-function recordAutoOpenResult(input) {
-  const { store, projectHash, decision, ok, error: error51 } = input;
-  if (!decision.attemptId) return;
-  const attemptId = decision.attemptId;
-  try {
-    store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, ok, error: error51 }), result: void 0 }));
-  } catch {
-  }
-}
-function describeNoOpen(decision, url2) {
-  const minutes = Math.round(AUTO_OPEN_COALESCE_MS / 6e4);
-  const why = {
-    "env-opt-out": "DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0 is set",
-    never: `${AUTO_OPEN_ENV}=never`,
-    "not-first-start": `this project's first open is already handled; set ${AUTO_OPEN_ENV}=always to open on every start`,
-    // Never claim a tab opened while the other launch is only outstanding.
-    coalesced: decision.claimOutcome === "opened" ? `another project's companion was opened in the last ${minutes} minutes` : `another project's companion launch is in progress; if it fails, this project's next start can open`,
-    "retries-exhausted": `${MAX_LAUNCH_ATTEMPTS} earlier launch attempts failed`,
-    "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`
-  };
-  const invalid = decision.invalidMode ? ` (${AUTO_OPEN_ENV} has an unrecognised value; using ${DEFAULT_AUTO_OPEN_MODE})` : "";
-  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}`;
-}
-function realHomeAutoOpenDir() {
-  return path36.join(os6.homedir(), ".deeppairing", "auto-open");
-}
-var testDirOverride = null;
-function autoOpenStateDir() {
-  if (testDirOverride) return testDirOverride;
-  if (process.env.VITEST || process.env.NODE_ENV === "test") {
-    throw new Error(
-      `The auto-open state refused to open the real ~/.deeppairing/auto-open under test (${realHomeAutoOpenDir()}). Call setAutoOpenStateDirForTests(<tmpDir>).`
-    );
-  }
-  return realHomeAutoOpenDir();
-}
-var AUTO_OPEN_STATE_FILE = "state.json";
-var AUTO_OPEN_LOCK_FILE = "state.lock";
-var STATE_LOCK_TIMEOUT_MS = 3e3;
-var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "waiting", "suppressed", "released", "failed"]);
-function sanitizeRecord2(raw2) {
-  const r = raw2;
-  if (!r || typeof r !== "object" || !STATUSES.has(r.status)) {
-    return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
-  }
-  return {
-    ...r,
-    firstStartedAt: typeof r.firstStartedAt === "string" ? r.firstStartedAt : (/* @__PURE__ */ new Date(0)).toISOString(),
-    status: r.status,
-    attempts: typeof r.attempts === "number" && Number.isFinite(r.attempts) ? r.attempts : MAX_LAUNCH_ATTEMPTS
-  };
-}
-function sanitizeClaim(raw2) {
-  const c = raw2;
-  if (!c || typeof c !== "object" || typeof c.id !== "string" || typeof c.claimedAt !== "number" || !Number.isFinite(c.claimedAt)) return null;
-  return {
-    id: c.id,
-    projectHash: typeof c.projectHash === "string" ? c.projectHash : "",
-    claimedAt: c.claimedAt,
-    outcome: c.outcome === "opened" ? "opened" : "pending"
-  };
-}
-function readStateFile(file2, preserveCorrupt) {
-  let raw2;
-  try {
-    raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
-  } catch (err) {
-    if (err.code !== "ENOENT" && preserveCorrupt) {
-      try {
-        fs31.copyFileSync(file2, `${file2}.corrupt-${Date.now()}`);
-      } catch {
-      }
-    }
-    return { claim: null, projects: {} };
-  }
-  const o = raw2 ?? {};
-  const projects = {};
-  if (o.projects && typeof o.projects === "object" && !Array.isArray(o.projects)) {
-    for (const [hash2, rec] of Object.entries(o.projects)) projects[hash2] = sanitizeRecord2(rec);
-  }
-  return { claim: sanitizeClaim(o.claim), projects };
-}
-function createFileAutoOpenStateStore(dir) {
-  return {
-    update(fn) {
-      const root = dir ?? autoOpenStateDir();
-      fs31.mkdirSync(root, { recursive: true });
-      const file2 = path36.join(root, AUTO_OPEN_STATE_FILE);
-      return withFileLock(path36.join(root, AUTO_OPEN_LOCK_FILE), () => {
-        const out = fn(readStateFile(file2, true));
-        if (out.state) writeJsonAtomic(file2, { version: 1, ...out.state });
-        return out.result;
-      }, { label: "Auto-open state lock", timeoutMs: STATE_LOCK_TIMEOUT_MS });
-    }
-  };
-}
 
 // src/daemon/lifecycle.ts
-import path37 from "node:path";
+import path36 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-var __thisDir2 = path37.dirname(fileURLToPath3(import.meta.url));
+var __thisDir2 = path36.dirname(fileURLToPath3(import.meta.url));
 var MAX_PEER_COUNT = 1e6;
 function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
@@ -49243,9 +49095,9 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
 }
 
 // src/daemon/page-watch.ts
-import fs32 from "node:fs";
-import path38 from "node:path";
-import crypto8 from "node:crypto";
+import fs31 from "node:fs";
+import path37 from "node:path";
+import crypto9 from "node:crypto";
 
 // src/page-watch-timing.ts
 var PAGE_WATCH_QUIET_MS = 2e3;
@@ -49257,7 +49109,7 @@ var PAGE_WATCH_MISSING_RECHECK_MS = 50;
 var MISSING = "missing";
 function statSig(p) {
   try {
-    const st = fs32.statSync(p);
+    const st = fs31.statSync(p);
     return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
   } catch {
     return MISSING;
@@ -49269,7 +49121,7 @@ function defaultSleep(ms) {
   });
 }
 function sha256(s) {
-  return crypto8.createHash("sha256").update(s).digest("hex");
+  return crypto9.createHash("sha256").update(s).digest("hex");
 }
 function readerReason(text) {
   const m = /refused — ([\s\S]*?)(?: The artifact was NOT created\.)?$/.exec(text);
@@ -49294,7 +49146,7 @@ var PageWatcher = class {
     this.deps = deps;
     let real = deps.projectRoot;
     try {
-      real = fs32.realpathSync(deps.projectRoot);
+      real = fs31.realpathSync(deps.projectRoot);
     } catch {
     }
     this.rootReal = real;
@@ -49481,8 +49333,8 @@ var PageWatcher = class {
   }
   start(sessionId, a) {
     const sourcePath = sourceOf(a);
-    if (!sourcePath || path38.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
-    const absPath = path38.resolve(this.rootReal, sourcePath);
+    if (!sourcePath || path37.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
+    const absPath = path37.resolve(this.rootReal, sourcePath);
     const entry = {
       sessionId,
       artifactId: a.id,
@@ -49501,10 +49353,10 @@ var PageWatcher = class {
       grace: null
     };
     this.entries.set(this.key(sessionId, a.id), entry);
-    const dir = path38.dirname(absPath);
-    const base = path38.basename(absPath);
+    const dir = path37.dirname(absPath);
+    const base = path37.basename(absPath);
     try {
-      const watchFn = this.deps.watch ?? ((d, l) => fs32.watch(d, l));
+      const watchFn = this.deps.watch ?? ((d, l) => fs31.watch(d, l));
       const w = watchFn(dir, (_event, filename) => {
         const name = filename == null ? null : String(filename);
         if (name === null || name === base) this.onChange(entry);
@@ -49675,7 +49527,7 @@ var PageWatcher = class {
       this.deps.beforeGraceRead?.(entry.absPath);
     } else {
       try {
-        fs32.lstatSync(entry.absPath);
+        fs31.lstatSync(entry.absPath);
       } catch {
         return;
       }
@@ -49702,9 +49554,9 @@ var PageWatcher = class {
       return;
     }
     const content = { ...v2.data, sourcePath: entry.sourcePath };
-    const digest = sha256(`${html}\0${await this.stanceFingerprint(store)}`);
+    const digest2 = sha256(`${html}\0${await this.stanceFingerprint(store)}`);
     if (stale()) return;
-    if (readFileWatch(cur.fileWatch).refused?.digest === digest) return;
+    if (readFileWatch(cur.fileWatch).refused?.digest === digest2) return;
     const proposal = artifactProposal("page", cur.title, content);
     const bc = (event) => this.deps.broadcast(entry.sessionId, event);
     const gate = this.deps.gate ?? preflightRejectedApproaches;
@@ -49727,7 +49579,7 @@ var PageWatcher = class {
       const reason = typeof match2.reason === "string" && match2.reason.trim() ? match2.reason.trim() : void 0;
       const message = `the new text matches an approach your pair rejected${concept ? ` ("${concept}")` : ""}${reason ? `: ${reason}` : ""}`.slice(0, 2e3);
       bc({ ...pre.event, artifactId: cur.id, sourcePath: entry.sourcePath, eligible: false, ineligibleReason: "file_watch" });
-      this.refuse(store, entry, cur, { cause: "gate", message, digest, ...concept ? { concept } : {} });
+      this.refuse(store, entry, cur, { cause: "gate", message, digest: digest2, ...concept ? { concept } : {} });
       return;
     }
     await this.record(store, entry, cur, content, pre.trace);
@@ -49861,26 +49713,710 @@ function reviewEndedOnConnect(closeout, projectRoot2, sessionId) {
   return null;
 }
 
+// src/daemon/remote-review/grants.ts
+import { createHash as createHash7, randomBytes as randomBytes5, timingSafeEqual } from "node:crypto";
+import { performance as performance3 } from "node:perf_hooks";
+var INVITATION_LIFETIME_MS = 10 * 6e4;
+var GRANT_LIFETIME_MS = 2 * 60 * 6e4;
+var MAX_RECORDS = 256;
+var INVITATION_TOKEN = /^([a-f0-9]{32})\.([a-f0-9]{64})$/;
+var PREVIEW_LIFETIME_MS = 5 * 6e4;
+var UNKNOWN_DIGEST = Buffer.alloc(32);
+function digest(secret) {
+  return createHash7("sha256").update(secret).digest();
+}
+var RemoteReviewGrants = class {
+  constructor(options) {
+    this.options = options;
+    this.now = options.now ?? (() => performance3.now());
+  }
+  options;
+  invitations = /* @__PURE__ */ new Map();
+  grants = /* @__PURE__ */ new Map();
+  previews = /* @__PURE__ */ new Map();
+  now;
+  issue(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.options.projectRoot)) return { status: "unsupported" };
+    const incarnation = this.openIncarnation(sessionId);
+    if (!incarnation) return { status: "gone" };
+    const now = this.now();
+    this.pruneExpired(this.invitations, now);
+    this.pruneExpired(this.grants, now);
+    if (this.invitations.size + this.grants.size >= MAX_RECORDS) return { status: "capacity" };
+    const invitation = this.insert(this.invitations, { sessionId, incarnation }, now + INVITATION_LIFETIME_MS);
+    return { status: "ok", invitation };
+  }
+  preview(sessionId) {
+    if (!isStandaloneSessionForProject(sessionId, this.options.projectRoot)) return;
+    const incarnation = this.openIncarnation(sessionId);
+    if (!incarnation) return;
+    const now = this.now();
+    for (const [ticket2, record3] of this.previews) {
+      if (record3.expiresAt <= now) this.previews.delete(ticket2);
+    }
+    if (this.previews.size >= MAX_RECORDS) return;
+    const ticket = randomBytes5(16).toString("hex");
+    this.previews.set(ticket, { sessionId, incarnation, expiresAt: now + PREVIEW_LIFETIME_MS });
+    return ticket;
+  }
+  issueConfirmed(sessionId, ticket) {
+    const preview = this.previews.get(ticket);
+    if (!preview || preview.sessionId !== sessionId) return { status: "gone" };
+    this.previews.delete(ticket);
+    if (preview.expiresAt <= this.now() || !this.isCurrent(preview)) return { status: "gone" };
+    return this.issue(sessionId);
+  }
+  redeem(invitation) {
+    const now = this.now();
+    const match2 = this.match(this.invitations, invitation);
+    if (!match2) return { status: "unauthorized" };
+    const { id, record: record3 } = match2;
+    this.invitations.delete(id);
+    if (record3.expiresAt <= now || !this.isCurrent(record3)) return { status: "gone" };
+    return { status: "ok", grant: this.insert(this.grants, record3, now + GRANT_LIFETIME_MS) };
+  }
+  authorize(grant) {
+    const match2 = this.match(this.grants, grant);
+    if (!match2) return { status: "unauthorized" };
+    const { id, record: record3 } = match2;
+    if (record3.expiresAt <= this.now() || !this.isCurrent(record3)) {
+      this.grants.delete(id);
+      return { status: "gone" };
+    }
+    return { status: "ok", sessionId: record3.sessionId, incarnation: record3.incarnation };
+  }
+  /** Unexpired operator access can keep a standalone daemon alive. Polling does not extend it. */
+  hasLiveAccess() {
+    const now = this.now();
+    for (const records of [this.previews, this.invitations, this.grants]) {
+      for (const [id, record3] of records) {
+        if (record3.expiresAt <= now || !this.isCurrent(record3)) records.delete(id);
+        else return true;
+      }
+    }
+    return false;
+  }
+  /** Drop preview confirmations, unredeemed invitations, and browser grants for a local review. */
+  revoke(sessionId) {
+    for (const records of [this.previews, this.invitations, this.grants]) {
+      for (const [id, record3] of records) {
+        if (record3.sessionId === sessionId) records.delete(id);
+      }
+    }
+  }
+  openIncarnation(sessionId) {
+    try {
+      return this.options.getOpenIncarnation(sessionId);
+    } catch {
+      return void 0;
+    }
+  }
+  isCurrent(binding) {
+    return this.openIncarnation(binding.sessionId) === binding.incarnation;
+  }
+  match(records, token) {
+    if (typeof token !== "string" || token.length !== 97) return;
+    const parts = INVITATION_TOKEN.exec(token);
+    if (!parts) return;
+    const id = parts[1];
+    const record3 = records.get(id);
+    const matches = timingSafeEqual(digest(parts[2]), record3?.digest ?? UNKNOWN_DIGEST);
+    if (matches && record3) return { id, record: record3 };
+  }
+  insert(records, binding, expiresAt) {
+    let id;
+    do {
+      id = randomBytes5(16).toString("hex");
+    } while (records.has(id));
+    const secret = randomBytes5(32).toString("hex");
+    records.set(id, { sessionId: binding.sessionId, incarnation: binding.incarnation, digest: digest(secret), expiresAt });
+    return id + "." + secret;
+  }
+  pruneExpired(records, now) {
+    for (const [id, record3] of records) {
+      if (record3.expiresAt <= now) records.delete(id);
+    }
+  }
+};
+
+// src/daemon/remote-review/operator-capability.ts
+import fs32 from "node:fs";
+import os6 from "node:os";
+import path38 from "node:path";
+var OPERATOR_SECRET = /^[a-f0-9]{64}$/;
+function isLocalPort(port) {
+  return typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535;
+}
+function capabilityPath(projectRoot2, instanceId, create) {
+  if (!/^[a-f0-9]{24}$/.test(instanceId)) throw new Error("Invalid daemon instance");
+  const uid = process.getuid?.();
+  if (process.platform !== "linux" || uid === void 0) throw new Error("Unsupported private storage");
+  const home = path38.resolve(os6.homedir());
+  const root = path38.parse(home).root;
+  for (let dir = home; ; dir = path38.dirname(dir)) {
+    const stat = fs32.lstatSync(dir);
+    if (!stat.isDirectory() || stat.uid !== 0 && stat.uid !== uid || (stat.mode & 18) !== 0) {
+      throw new Error("Unsafe home directory");
+    }
+    if (dir === root) break;
+  }
+  const data = path38.join(home, ".deeppairing");
+  const operator = path38.join(data, "remote-operator");
+  for (const dir of [data, operator]) {
+    if (create) {
+      try {
+        fs32.mkdirSync(dir, { mode: 448 });
+      } catch (error51) {
+        if (error51.code !== "EEXIST") throw error51;
+      }
+    }
+    const stat = fs32.lstatSync(dir);
+    const unsafeBits = dir === operator ? 63 : 18;
+    if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & unsafeBits) !== 0) {
+      throw new Error("Unsafe operator directory");
+    }
+  }
+  return path38.join(operator, `${projectHashOf(projectRoot2)}-${instanceId}.json`);
+}
+function publishOperatorCapability(projectRoot2, instanceId, capability) {
+  const file2 = capabilityPath(projectRoot2, instanceId, true);
+  writeJsonAtomic(file2, capability, 0, { mode: 384 });
+  if (readOperatorCapability(projectRoot2, instanceId)?.secret !== capability.secret) {
+    try {
+      fs32.unlinkSync(file2);
+    } catch {
+    }
+    throw new Error("Could not verify private operator storage");
+  }
+}
+function readOperatorCapability(projectRoot2, instanceId) {
+  try {
+    const file2 = capabilityPath(projectRoot2, instanceId, false);
+    const fd = fs32.openSync(file2, fs32.constants.O_RDONLY | fs32.constants.O_NOFOLLOW | fs32.constants.O_NONBLOCK);
+    try {
+      const stat = fs32.fstatSync(fd);
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || stat.nlink !== 1 || stat.size > 256) return;
+      const bytes2 = Buffer.alloc(257);
+      const length = fs32.readSync(fd, bytes2, 0, bytes2.length, null);
+      if (length > 256) return;
+      const record3 = JSON.parse(bytes2.toString("utf8", 0, length));
+      if (isLocalPort(record3?.port) && typeof record3?.secret === "string" && OPERATOR_SECRET.test(record3.secret)) {
+        return { port: record3.port, secret: record3.secret };
+      }
+    } finally {
+      fs32.closeSync(fd);
+    }
+  } catch {
+    return;
+  }
+}
+function removeOperatorCapability(projectRoot2, instanceId, secret) {
+  try {
+    if (readOperatorCapability(projectRoot2, instanceId)?.secret === secret) {
+      fs32.unlinkSync(capabilityPath(projectRoot2, instanceId, false));
+    }
+  } catch {
+  }
+}
+
+// src/daemon/remote-review/operator-routes.ts
+import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+function createRemoteOperatorRoutes(options) {
+  const { projectRoot: projectRoot2, origin, grants, daemonToken, getOperatorSecret } = options;
+  const projectHash = projectHashOf(projectRoot2);
+  const app = new Hono2();
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    if (c.req.header("X-Project-Hash") !== projectHash) return c.notFound();
+    if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+      return c.json({ error: "Expected a JSON request." }, 415);
+    }
+    return next();
+  });
+  const requireOperator = async (c, next) => {
+    if (c.req.header("Origin") !== void 0) return c.notFound();
+    const expected = getOperatorSecret();
+    const provided = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
+    if (!expected || !provided || !OPERATOR_SECRET.test(provided) || !timingSafeEqual2(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"))) {
+      return c.json({ error: "Terminal operator authorization required." }, 403);
+    }
+    return next();
+  };
+  function session(body) {
+    if (!body || typeof body !== "object" || !("sessionId" in body)) return;
+    if (typeof body.sessionId === "string" && isStandaloneSessionForProject(body.sessionId, projectRoot2)) {
+      return body.sessionId;
+    }
+  }
+  app.post("/invite/preview", requireOperator, async (c) => {
+    const sessionId = session(await c.req.json().catch(() => null));
+    const ticket = sessionId && grants.preview(sessionId);
+    if (!sessionId || !ticket) return c.json({ error: "No live standalone review is available." }, 409);
+    const sessionTitle2 = options.getSessionTitle?.(sessionId)?.slice(0, 256);
+    return c.json({ ticket, origin: origin.origin, lifetimeMs: INVITATION_LIFETIME_MS, sessionTitle: sessionTitle2 });
+  });
+  app.post("/invite", requireOperator, async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const sessionId = session(body);
+    if (!sessionId || typeof body?.ticket !== "string" || !/^[a-f0-9]{32}$/.test(body.ticket)) {
+      return c.json({ error: "A current invitation preview is required." }, 400);
+    }
+    const result2 = grants.issueConfirmed(sessionId, body.ticket);
+    if (result2.status !== "ok") return c.json({ error: "Invitation unavailable." }, 409);
+    return c.json({ invitation: result2.invitation }, 201);
+  });
+  app.post("/revoke", async (c) => {
+    if (c.req.header("Authorization") !== `Bearer ${daemonToken}`) return c.notFound();
+    const sessionId = session(await c.req.json().catch(() => null));
+    if (!sessionId) return c.json({ error: "A local standalone session ID is required." }, 400);
+    grants.revoke(sessionId);
+    return c.body(null, 204);
+  });
+  return app;
+}
+
+// src/daemon/remote-review/projection.ts
+var MAX_ARTIFACTS = 24;
+var MAX_SCANNED_ARTIFACTS = 96;
+var MAX_TITLE_LENGTH = 120;
+var MAX_EXCERPT_LENGTH = 500;
+function boundedText(value, limit) {
+  if (typeof value !== "string") return "";
+  if (value.length <= limit) return value;
+  const prefix = value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
+  return `${prefix}\u2026`;
+}
+function excerpt(artifact) {
+  const content = artifact.content;
+  switch (artifact.type) {
+    case "research":
+    case "changeset":
+    case "debrief":
+    case "page":
+      return boundedText(content?.summary, MAX_EXCERPT_LENGTH);
+    case "decision":
+      return boundedText(content?.context, MAX_EXCERPT_LENGTH);
+    case "reasoning":
+      return boundedText(content?.reasoning, MAX_EXCERPT_LENGTH);
+    case "spec":
+      return boundedText(content?.objective, MAX_EXCERPT_LENGTH);
+    case "explainer":
+      return boundedText(content?.overview, MAX_EXCERPT_LENGTH);
+    case "plan": {
+      const steps = content?.steps;
+      if (!Array.isArray(steps)) return "";
+      return boundedText(
+        steps.slice(0, 3).map((step) => boundedText(step?.description, MAX_EXCERPT_LENGTH)).filter(Boolean).join("\n"),
+        MAX_EXCERPT_LENGTH
+      );
+    }
+    case "code_change":
+      return "";
+  }
+}
+function projectRemoteReviewSnapshot(sessionId, artifacts) {
+  const rows = [];
+  const firstIndex = Math.max(0, artifacts.length - MAX_SCANNED_ARTIFACTS);
+  for (let i = artifacts.length - 1; i >= firstIndex; i--) {
+    const artifact = artifacts[i];
+    if (!artifact || artifact.sessionId !== sessionId || !ArtifactTypeSchema.options.includes(artifact.type) || !ArtifactStatusSchema.options.includes(artifact.status)) continue;
+    if (rows.length === MAX_ARTIFACTS) return { artifacts: rows, truncated: true };
+    rows.push({
+      title: boundedText(artifact.title, MAX_TITLE_LENGTH),
+      type: artifact.type,
+      status: artifact.status,
+      excerpt: excerpt(artifact)
+    });
+  }
+  return { artifacts: rows, truncated: firstIndex > 0 };
+}
+
+// src/daemon/remote-review/routes.ts
+import { createHash as createHash8 } from "node:crypto";
+
+// ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/cookie.js
+var validCookieNameRegEx = /^[\w!#$%&'*.^`|~+-]+$/;
+var validCookieValueRegEx = /^[ !#-:<-[\]-~]*$/;
+var trimCookieWhitespace = (value) => {
+  let start = 0;
+  let end = value.length;
+  while (start < end) {
+    const charCode = value.charCodeAt(start);
+    if (charCode !== 32 && charCode !== 9) {
+      break;
+    }
+    start++;
+  }
+  while (end > start) {
+    const charCode = value.charCodeAt(end - 1);
+    if (charCode !== 32 && charCode !== 9) {
+      break;
+    }
+    end--;
+  }
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+};
+var parse4 = (cookie, name) => {
+  if (name && cookie.indexOf(name) === -1) {
+    return {};
+  }
+  const pairs = cookie.split(";");
+  const parsedCookie = /* @__PURE__ */ Object.create(null);
+  for (const pairStr of pairs) {
+    const valueStartPos = pairStr.indexOf("=");
+    if (valueStartPos === -1) {
+      continue;
+    }
+    const cookieName = trimCookieWhitespace(pairStr.substring(0, valueStartPos));
+    if (name && name !== cookieName || !validCookieNameRegEx.test(cookieName) || cookieName in parsedCookie) {
+      continue;
+    }
+    let cookieValue = trimCookieWhitespace(pairStr.substring(valueStartPos + 1));
+    if (cookieValue.startsWith('"') && cookieValue.endsWith('"')) {
+      cookieValue = cookieValue.slice(1, -1);
+    }
+    if (validCookieValueRegEx.test(cookieValue)) {
+      parsedCookie[cookieName] = cookieValue.indexOf("%") !== -1 ? tryDecode(cookieValue, decodeURIComponent_) : cookieValue;
+      if (name) {
+        break;
+      }
+    }
+  }
+  return parsedCookie;
+};
+var _serialize = (name, value, opt = {}) => {
+  if (!validCookieNameRegEx.test(name)) {
+    throw new Error("Invalid cookie name");
+  }
+  let cookie = `${name}=${value}`;
+  if (name.startsWith("__Secure-") && !opt.secure) {
+    throw new Error("__Secure- Cookie must have Secure attributes");
+  }
+  if (name.startsWith("__Host-")) {
+    if (!opt.secure) {
+      throw new Error("__Host- Cookie must have Secure attributes");
+    }
+    if (opt.path !== "/") {
+      throw new Error('__Host- Cookie must have Path attributes with "/"');
+    }
+    if (opt.domain) {
+      throw new Error("__Host- Cookie must not have Domain attributes");
+    }
+  }
+  for (const key2 of ["domain", "path", "sameSite", "priority"]) {
+    if (opt[key2] && /[;\r\n]/.test(opt[key2])) {
+      throw new Error(`${key2} must not contain ";", "\\r", or "\\n"`);
+    }
+  }
+  if (opt && typeof opt.maxAge === "number" && opt.maxAge >= 0) {
+    if (opt.maxAge > 3456e4) {
+      throw new Error(
+        "Cookies Max-Age SHOULD NOT be greater than 400 days (34560000 seconds) in duration."
+      );
+    }
+    cookie += `; Max-Age=${opt.maxAge | 0}`;
+  }
+  if (opt.domain && opt.prefix !== "host") {
+    cookie += `; Domain=${opt.domain}`;
+  }
+  if (opt.path) {
+    cookie += `; Path=${opt.path}`;
+  }
+  if (opt.expires) {
+    if (opt.expires.getTime() - Date.now() > 3456e7) {
+      throw new Error(
+        "Cookies Expires SHOULD NOT be greater than 400 days (34560000 seconds) in the future."
+      );
+    }
+    cookie += `; Expires=${opt.expires.toUTCString()}`;
+  }
+  if (opt.httpOnly) {
+    cookie += "; HttpOnly";
+  }
+  if (opt.secure) {
+    cookie += "; Secure";
+  }
+  if (opt.sameSite) {
+    cookie += `; SameSite=${opt.sameSite.charAt(0).toUpperCase() + opt.sameSite.slice(1)}`;
+  }
+  if (opt.priority) {
+    cookie += `; Priority=${opt.priority.charAt(0).toUpperCase() + opt.priority.slice(1)}`;
+  }
+  if (opt.partitioned) {
+    if (!opt.secure) {
+      throw new Error("Partitioned Cookie must have Secure attributes");
+    }
+    cookie += "; Partitioned";
+  }
+  return cookie;
+};
+var serialize2 = (name, value, opt) => {
+  value = encodeURIComponent(value);
+  return _serialize(name, value, opt);
+};
+
+// ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/helper/cookie/index.js
+var getCookie = (c, key2, prefix) => {
+  const cookie = c.req.raw.headers.get("Cookie");
+  if (typeof key2 === "string") {
+    if (!cookie) {
+      return void 0;
+    }
+    let finalKey = key2;
+    if (prefix === "secure") {
+      finalKey = "__Secure-" + key2;
+    } else if (prefix === "host") {
+      finalKey = "__Host-" + key2;
+    }
+    const obj22 = parse4(cookie, finalKey);
+    return obj22[finalKey];
+  }
+  if (!cookie) {
+    return {};
+  }
+  const obj2 = parse4(cookie);
+  return obj2;
+};
+var generateCookie = (name, value, opt) => {
+  let cookie;
+  if (opt?.prefix === "secure") {
+    cookie = serialize2("__Secure-" + name, value, { path: "/", ...opt, secure: true });
+  } else if (opt?.prefix === "host") {
+    cookie = serialize2("__Host-" + name, value, {
+      ...opt,
+      path: "/",
+      secure: true,
+      domain: void 0
+    });
+  } else {
+    cookie = serialize2(name, value, { path: "/", ...opt });
+  }
+  return cookie;
+};
+var setCookie = (c, name, value, opt) => {
+  const cookie = generateCookie(name, value, opt);
+  c.header("Set-Cookie", cookie, { append: true });
+};
+
+// src/daemon/remote-review/shell.ts
+var REMOTE_REVIEW_SHELL_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>DeepPairing remote review</title>
+<script defer src="/remote/bootstrap.js"></script>
+</head>
+<body>
+<main>
+<h1>Read-only review</h1>
+<p id="review-status" role="status">Loading review\u2026</p>
+<section id="review-artifacts" aria-label="Review artifacts"></section>
+</main>
+</body>
+</html>`;
+var REMOTE_REVIEW_BOOTSTRAP_JS = `(async () => {
+  const status = document.getElementById("review-status");
+  const artifacts = document.getElementById("review-artifacts");
+
+  let checking = false;
+  let accessLost = false;
+
+  function reportFailure(statusCode) {
+    accessLost = [401, 403, 410].includes(statusCode);
+    artifacts.replaceChildren();
+    status.textContent = accessLost
+      ? "This review link has expired or is unavailable. Ask the operator for a new link."
+      : "The review is unavailable. Try again later.";
+  }
+
+  const request = {
+    mode: "same-origin",
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+  };
+
+  async function checkSnapshot() {
+    if (accessLost || checking || document.visibilityState !== "visible") return;
+    checking = true;
+    try {
+      const response = await fetch("/remote/snapshot", { ...request, signal: AbortSignal.timeout(10000) });
+      if (!response.ok) {
+        reportFailure(response.status);
+        return;
+      }
+      const snapshot = await response.json();
+      const rows = document.createDocumentFragment();
+      for (const artifact of snapshot.artifacts) {
+        const article = document.createElement("article");
+        const title = document.createElement("h2");
+        title.textContent = artifact.title || "Untitled artifact";
+        const details = document.createElement("p");
+        details.textContent = artifact.type + " \xB7 " + artifact.status;
+        article.append(title, details);
+        if (artifact.excerpt) {
+          const excerpt = document.createElement("p");
+          excerpt.textContent = artifact.excerpt;
+          article.append(excerpt);
+        }
+        rows.append(article);
+      }
+      artifacts.replaceChildren(rows);
+      status.textContent = snapshot.truncated
+        ? "Showing a limited snapshot of recent artifacts."
+        : snapshot.artifacts.length ? "" : "No artifacts are available in this review.";
+    } catch {
+      reportFailure();
+    } finally {
+      checking = false;
+    }
+  }
+
+  try {
+    const fragment = window.location.hash;
+    if (fragment) {
+      window.history.replaceState(null, "", window.location.pathname);
+      const invite = /^#invite=([a-f0-9]{32}[.][a-f0-9]{64})$/.exec(fragment);
+      if (!invite) {
+        status.textContent = "This review link is invalid. Ask the operator for a new link.";
+        return;
+      }
+      const response = await fetch("/remote/redeem", {
+        ...request,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitation: invite[1] }),
+      });
+      if (!response.ok) {
+        reportFailure(response.status);
+        return;
+      }
+    }
+
+    await checkSnapshot();
+    if (!accessLost) {
+      const timer = window.setInterval(recheck, 30000);
+      function stopOnAccessLoss() {
+        window.clearInterval(timer);
+        document.removeEventListener("visibilitychange", recheck);
+        window.removeEventListener("focus", recheck);
+      }
+      async function recheck() {
+        await checkSnapshot();
+        if (accessLost) stopOnAccessLoss();
+      }
+      document.addEventListener("visibilitychange", recheck);
+      window.addEventListener("focus", recheck);
+    }
+  } catch {
+    reportFailure();
+  }
+})();`;
+
+// src/daemon/remote-review/routes.ts
+var MAX_REDEEM_BYTES = 512;
+var CONTENT_POLICY = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'"
+].join("; ");
+async function readInvitation(request) {
+  if (!request.body) return { status: 400 };
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0;
+  let json2 = "";
+  try {
+    for (; ; ) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_REDEEM_BYTES) {
+        void reader.cancel().catch(() => {
+        });
+        return { status: 413 };
+      }
+      json2 += decoder.decode(value, { stream: true });
+    }
+    const body = JSON.parse(json2 + decoder.decode());
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("invitation" in body) || typeof body.invitation !== "string") return { status: 400 };
+    return { invitation: body.invitation };
+  } catch {
+    void reader.cancel().catch(() => {
+    });
+    return { status: 400 };
+  } finally {
+    reader.releaseLock();
+  }
+}
+function createRemoteReviewRoutes(options) {
+  const { origin, grants, readSnapshot } = options;
+  const suffix = createHash8("sha256").update(origin.origin).digest("hex").slice(0, 16);
+  const cookieName = `__Secure-deeppairing-remote-${suffix}`;
+  const app = new Hono2();
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Content-Security-Policy", CONTENT_POLICY);
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    if (c.req.header("Host")?.toLowerCase() !== origin.host || c.req.raw.method !== "GET" && c.req.raw.method !== "POST") {
+      return c.notFound();
+    }
+    return next();
+  });
+  app.notFound((c) => c.json({ error: "Not found." }, 404));
+  app.onError((_error, c) => c.json({ error: "The review request could not be completed." }, 500));
+  app.get("/remote/", (c) => c.html(REMOTE_REVIEW_SHELL_HTML));
+  app.get("/remote/bootstrap.js", (c) => c.body(REMOTE_REVIEW_BOOTSTRAP_JS, 200, {
+    "Content-Type": "text/javascript; charset=UTF-8"
+  }));
+  app.post("/remote/redeem", async (c) => {
+    if (c.req.header("Origin") !== origin.origin) return c.json({ error: "Origin not allowed." }, 403);
+    const contentType = c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+    if (contentType !== "application/json") return c.json({ error: "Expected a JSON request." }, 415);
+    const body = await readInvitation(c.req.raw);
+    if ("status" in body) return c.json({ error: "Invalid invitation request." }, body.status);
+    const result2 = grants.redeem(body.invitation);
+    if (result2.status === "gone") return c.json({ error: "Invitation no longer available." }, 410);
+    if (result2.status !== "ok") return c.json({ error: "Invitation not accepted." }, 401);
+    setCookie(c, cookieName, result2.grant, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "Strict",
+      path: "/remote",
+      maxAge: GRANT_LIFETIME_MS / 1e3
+    });
+    return c.body(null, 204);
+  });
+  app.get("/remote/snapshot", (c) => {
+    const requestOrigin = c.req.header("Origin");
+    if (requestOrigin !== void 0 && requestOrigin !== origin.origin) {
+      return c.json({ error: "Origin not allowed." }, 403);
+    }
+    const result2 = grants.authorize(getCookie(c, cookieName));
+    if (result2.status === "gone") return c.json({ error: "Review no longer available." }, 410);
+    if (result2.status !== "ok") return c.json({ error: "Review access required." }, 401);
+    const snapshot = readSnapshot(result2.sessionId, result2.incarnation);
+    return snapshot ? c.json(snapshot) : c.json({ error: "Review no longer available." }, 410);
+  });
+  return app;
+}
+
 // src/daemon/create-daemon.ts
-var OPEN_SETTLE_MS = 1e4;
-function defaultOpenBrowser(url2) {
+async function defaultOpenBrowser(url2) {
   const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
   const args = process.platform === "win32" ? ["/c", "start", "", url2] : [url2];
-  return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-    const timer = setTimeout(() => resolve(), OPEN_SETTLE_MS);
-    timer.unref();
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.on("exit", (code, signal) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(`${cmd} exited with ${code ?? signal}`));
-    });
-    child.unref();
+  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+  child.on("error", () => {
   });
+  child.unref();
 }
 var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "artifact_created",
@@ -49906,11 +50442,10 @@ function createDaemon(deps) {
     exitProcess,
     releaseListenSocket: releaseListenSocket2,
     startedAt: startedAt2 = (/* @__PURE__ */ new Date()).toISOString(),
+    remoteReviewOrigin: remoteReviewOrigin2,
     env = process.env,
     version: version2 = SERVER_VERSION,
     openBrowser = defaultOpenBrowser,
-    autoOpenState = createFileAutoOpenStateStore(),
-    autoOpenClock = Date.now,
     watch = (dir, listener) => fs33.watch(dir, listener),
     heartbeatIntervalMs = 3e4,
     hooksPollIntervalMs = 750,
@@ -49924,6 +50459,8 @@ function createDaemon(deps) {
   const dpDir2 = path39.join(projectRoot2, ".deeppairing");
   const daemonInfoFile = path39.join(dpDir2, "daemon.json");
   const instanceId = randomBytes6(12).toString("hex");
+  let operatorSecret;
+  let remoteReview;
   const sessions = /* @__PURE__ */ new Map();
   const sessionMeta = /* @__PURE__ */ new Map();
   const activeSessions = /* @__PURE__ */ new Set();
@@ -49932,6 +50469,7 @@ function createDaemon(deps) {
     (sessionId) => sessions.get(sessionId),
     void 0,
     (sessionId, endedAt) => {
+      remoteReview?.grants.revoke(sessionId);
       try {
         broadcast(sessionId, { type: "review_ended", sessionId, endedAt, code: ERROR_CODES.session_ended });
       } catch (error51) {
@@ -50119,7 +50657,8 @@ function createDaemon(deps) {
   }
   function checkAutoShutdown() {
     if (disposed) return;
-    if (activeSessions.size === 0 && getClientCount() === 0 && demoGraceActive()) {
+    const keepStandaloneAlive = () => demoGraceActive() || !!remoteReview?.grants.hasLiveAccess();
+    if (activeSessions.size === 0 && getClientCount() === 0 && keepStandaloneAlive()) {
       if (shutdownTimer) {
         clearTimeout(shutdownTimer);
         shutdownTimer = null;
@@ -50130,7 +50669,7 @@ function createDaemon(deps) {
       if (!shutdownTimer) {
         log2("No active sessions or clients \u2014 will shut down in 60s if still idle");
         shutdownTimer = setTimeout(() => {
-          if (activeSessions.size === 0 && getClientCount() === 0 && !demoGraceActive()) {
+          if (activeSessions.size === 0 && getClientCount() === 0 && !keepStandaloneAlive()) {
             log2("Auto-shutting down (idle)");
             releaseListenSocket2();
             cleanup();
@@ -50145,6 +50684,38 @@ function createDaemon(deps) {
     }
   }
   const app = new Hono2();
+  if (remoteReviewOrigin2) {
+    const grants = new RemoteReviewGrants({
+      projectRoot: projectRoot2,
+      getOpenIncarnation: (sessionId) => {
+        const store = sessions.get(sessionId);
+        return store && standaloneCloseout.state(sessionId).state === "open" ? store : void 0;
+      }
+    });
+    remoteReview = {
+      origin: remoteReviewOrigin2,
+      grants,
+      enableOperator: (port) => {
+        if (operatorSecret) return;
+        const secret = randomBytes6(32).toString("hex");
+        try {
+          publishOperatorCapability(projectRoot2, instanceId, { port, secret });
+          operatorSecret = secret;
+        } catch {
+          log2("[remote-review] Terminal invitations are unavailable because private operator storage could not be verified.");
+        }
+      },
+      app: createRemoteReviewRoutes({
+        origin: remoteReviewOrigin2,
+        grants,
+        readSnapshot: (sessionId, store) => projectRemoteReviewSnapshot(sessionId, store.getArtifacts())
+      })
+    };
+    app.use("*", async (c, next) => {
+      if (c.req.path === "/remote" || c.req.path.startsWith("/remote/")) return c.notFound();
+      return next();
+    });
+  }
   app.use("/*", cors({
     // D5 — vscode-webview:// ONLY (see origin-policy.ts). Loopback-origin
     // reflection let any local web page read responses cross-origin —
@@ -50152,6 +50723,16 @@ function createDaemon(deps) {
     origin: (origin) => corsAllowedOrigin(origin)
   }));
   applyTopLevelGuards(app, { maxBodyBytes: 64 * 1024 });
+  if (remoteReview) {
+    app.route("/api/remote-review", createRemoteOperatorRoutes({
+      projectRoot: projectRoot2,
+      origin: remoteReview.origin,
+      grants: remoteReview.grants,
+      daemonToken: daemonAuthToken2,
+      getOperatorSecret: () => operatorSecret,
+      getSessionTitle: (sessionId) => sessionMeta.get(sessionId)?.title
+    }));
+  }
   const companionPresence = new CompanionPresence();
   app.post("/api/companion-presence/:sessionId/hydrated", async (c) => {
     if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
@@ -50440,6 +51021,10 @@ function createDaemon(deps) {
     log: log2
   });
   function cleanup() {
+    if (operatorSecret) {
+      removeOperatorCapability(projectRoot2, instanceId, operatorSecret);
+      operatorSecret = void 0;
+    }
     try {
       pageWatcher.dispose();
     } catch {
@@ -50505,6 +51090,11 @@ function createDaemon(deps) {
   const wss = new import_websocket_server.default({ noServer: true, maxPayload: 64 * 1024 });
   function attachUpgradeHandler(server) {
     server.on?.("upgrade", (request, socket, head) => {
+      if (remoteReviewOrigin2 && !isLoopbackHost(request.headers?.host)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
       if (!request.url?.startsWith("/ws")) {
         socket.destroy();
         return;
@@ -50881,25 +51471,11 @@ function createDaemon(deps) {
     }
   }
   function maybeAutoOpenBrowser(port) {
-    const url2 = `http://localhost:${port}`;
-    const decision = decideAutoOpen({
-      env,
-      projectHash: daemonProjectHash,
-      projectRoot: projectRoot2,
-      store: autoOpenState,
-      now: autoOpenClock
-    });
-    if (decision.open) {
-      return openBrowser(url2).then(
-        () => recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, ok: true }),
-        (err) => {
-          log2(`Failed to auto-open browser: ${err}. Companion UI: ${url2}`);
-          recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, ok: false, error: String(err) });
-        }
-      );
+    if (shouldAutoOpenBrowser(env)) {
+      openBrowser(`http://localhost:${port}`).catch((err) => {
+        log2(`Failed to auto-open browser: ${err}`);
+      });
     }
-    log2(describeNoOpen(decision, url2));
-    return Promise.resolve();
   }
   let pingTimer = null;
   let evictTimer = null;
@@ -50982,6 +51558,7 @@ function createDaemon(deps) {
     }
   }
   return {
+    ...remoteReview ? { remoteReview } : {},
     app,
     wss,
     attachUpgradeHandler,
@@ -51009,13 +51586,61 @@ function createDaemon(deps) {
   };
 }
 
+// src/daemon/remote-review/origin.ts
+import { isIP } from "node:net";
+function parseRemoteReviewOrigin(value) {
+  if (value === void 0) return;
+  const invalid = () => new Error("DEEPPAIRING_PUBLIC_URL must be an HTTPS origin on a dedicated non-loopback DNS hostname, with no path, credentials, query, or fragment.");
+  const authority = /^https:\/\/([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/i.exec(value);
+  if (!authority || /\s/.test(value)) throw invalid();
+  const hostname3 = authority[1].toLowerCase();
+  const labels = hostname3.split(".");
+  if (hostname3.length > 253 || labels.length < 2 || !labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || /(?:^|\.)localhost(?:\.localdomain)?$/.test(hostname3) || isIP(hostname3)) {
+    throw invalid();
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.hostname !== hostname3) throw invalid();
+    return { origin: parsed.origin, host: parsed.host };
+  } catch {
+    throw invalid();
+  }
+}
+
+// src/daemon/remote-review-listener.ts
+function readRemoteReviewPort(value, localPortBase, localPortSpan) {
+  const port = Number(value);
+  if (!value || !/^[1-9]\d{3,4}$/.test(value) || port < 1024 || port > 65535 || port >= localPortBase && port < localPortBase + localPortSpan) {
+    throw new Error("DEEPPAIRING_REMOTE_PORT must be a port from 1024 to 65535 outside the local daemon's discovery range.");
+  }
+  return port;
+}
+function startRemoteReviewListener(app, port) {
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port });
+  const ready = new Promise((resolve, reject) => {
+    const onError = (error51) => {
+      server.off("listening", onListening);
+      reject(error51);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+  });
+  return { server, ready };
+}
+
 // src/daemon/index.ts
+var remoteReviewOrigin = parseRemoteReviewOrigin(process.env.DEEPPAIRING_PUBLIC_URL);
+var remoteReviewPort = remoteReviewOrigin ? readRemoteReviewPort(process.env.DEEPPAIRING_REMOTE_PORT, BASE_PORT, PORT_SPAN) : void 0;
 var MAX_PORT_ATTEMPTS = 10;
 var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(process.cwd()).projectRoot;
 var dpDir = path40.join(projectRoot, ".deeppairing");
 var logFile = path40.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
-var daemonAuthToken = crypto9.randomBytes(32).toString("hex");
+var daemonAuthToken = crypto10.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
@@ -51044,9 +51669,14 @@ function log(msg) {
   }
 }
 var httpServer = null;
+var remoteHttpServer = null;
 var wsServer = null;
 var shuttingDown = false;
 function releaseListenSocket({ closeWs = true } = {}) {
+  try {
+    remoteHttpServer?.close?.();
+  } catch {
+  }
   try {
     httpServer?.close?.();
   } catch {
@@ -51063,6 +51693,7 @@ var daemon = createDaemon({
   authToken: daemonAuthToken,
   log,
   startedAt,
+  remoteReviewOrigin,
   exitProcess: (code) => process.exit(code),
   releaseListenSocket
 });
@@ -51180,15 +51811,31 @@ Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
     process.exit(2);
   }
   daemon.attachUpgradeHandler(server);
+  if (daemon.remoteReview && remoteReviewPort !== void 0) {
+    const listener = startRemoteReviewListener(daemon.remoteReview.app, remoteReviewPort);
+    remoteHttpServer = listener.server;
+    try {
+      await listener.ready;
+    } catch {
+      throw new Error(`Could not bind the remote review listener on 127.0.0.1:${remoteReviewPort}. Check DEEPPAIRING_REMOTE_PORT.`);
+    }
+    log(`Read-only remote review is listening on 127.0.0.1:${remoteReviewPort}. To disable it, remove DEEPPAIRING_PUBLIC_URL and restart the daemon. Until restart, remote grants remain live unless revoked, expired, or ended.`);
+  }
   daemon.writeDaemonInfo(port);
+  daemon.remoteReview?.enableOperator(port);
   daemon.startHeartbeat(port);
   daemon.startHooksWatcher();
   log(`Daemon running on http://localhost:${port}`);
-  void daemon.maybeAutoOpenBrowser(port);
+  daemon.maybeAutoOpenBrowser(port);
   daemon.scheduleInstallHealthPing();
   process.on("exit", () => daemon.cleanup());
 }
 main().catch((err) => {
+  if (remoteReviewOrigin) {
+    releaseListenSocket();
+    process.stderr.write(`deepPairing daemon: ${err instanceof Error ? err.message : String(err)}
+`);
+  }
   log(`Fatal: ${err}`);
   process.exit(1);
 });

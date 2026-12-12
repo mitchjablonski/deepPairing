@@ -1492,6 +1492,9 @@ ${helpInvocations}
     dp url [--open]                        Print this project's companion UI URL (--open launches it)
     dp open                                Create a standalone review session and print its ID and companion URL as JSON
     dp resume <standalone-session-id>      Print a fresh URL for an existing standalone review session in this project
+    dp remote invite <standalone-session-id>  Create a single-use read-only link from a Linux terminal
+                                             (requires a configured remote review listener)
+    dp remote revoke <standalone-session-id>  Cancel all remote links and browser access for this session
     dp serve --session-id ID               Hold that standalone review's daemon open in the foreground until it is
                                            stopped, the review ends, or you interrupt it. Run it as a background
                                            process when your agent harness kills processes left by a shell call.
@@ -1521,10 +1524,11 @@ ${helpInvocations}
                                            Acknowledge up to 50 ordinary anchored comments on this page or a direct ancestor.
     dp reply-comment --session-id ID --artifact-id ID --comment-id ID --request-id UUID --answer TEXT
                                            Answer one exact human page comment. Reuse the request ID for unchanged reply input.
-    dp guide [--json]                      Print the standalone review protocol for any shell-capable agent
-    dp setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run]
+    dp guide [--json] [--track-latest]     Print the standalone review protocol for any shell-capable agent
+    dp setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run] [--track-latest]
                                            Add a marked block to that agent's instruction file telling it to
-                                           run \`dp guide\` (backs up first; --dry-run prints the diff)
+                                           run \`dp guide\` (backs up first; --dry-run prints the diff;
+                                           npm installs pin the CLI version unless --track-latest is passed)
     dp list                                List every live deepPairing daemon (project ↔ URL)
     dp export <format>                     Print a session as markdown
                                            (format: full | pr-description | pr-comments | adr | replay | learnings)
@@ -1685,14 +1689,21 @@ ${helpInvocations}
     process.exitCode = err instanceof Error && "code" in err && err.code === ERROR_CODES.standalone_page_wait_interrupted ? 130 : 1;
   }
 } else if (cmd === "guide") {
-  // #681 — the standalone protocol, single-sourced in standalone-guide.ts.
+  // #681 / #854 — the standalone protocol, single-sourced in standalone-guide.ts.
   const { renderStandaloneGuide, standaloneGuideJson } = await import("./standalone-guide.js");
-  console.log(args.includes("--json") ? JSON.stringify(standaloneGuideJson()) : renderStandaloneGuide());
+  const invocation = cliInvocation("", { pinVersion: !args.includes("--track-latest") });
+  console.log(args.includes("--json") ? JSON.stringify(standaloneGuideJson(invocation)) : renderStandaloneGuide(invocation));
 } else if (cmd === "setup-agent") {
   try {
     const { runSetupAgentCommand } = await import("./setup-agent.js");
     // #681 review — resolve from the real cwd (git toplevel), never the env-driven project root.
-    console.log(runSetupAgentCommand(process.cwd(), args.slice(1), cliInvocation("guide")));
+    console.log(
+      runSetupAgentCommand(
+        process.cwd(),
+        args.slice(1),
+        ({ trackLatest }) => cliInvocation("guide", { pinVersion: !trackLatest }),
+      ),
+    );
   } catch (err) {
     console.error(`deepPairing: ${errorMessage(err)}`);
     process.exitCode = 1;
@@ -1754,6 +1765,14 @@ ${helpInvocations}
     process.exitCode = await runStanceCommand(args.slice(1), processStanceIo(cwd));
   }).catch((err) => {
     console.error(`  ${red("✗")} stance failed: ${errorMessage(err)}`);
+    process.exitCode = 1;
+  });
+} else if (cmd === "remote") {
+  import("./remote-review.js").then(async ({ runRemoteReviewCommand }) => {
+    const { processStanceIo } = await import("./stance-allow.js");
+    process.exitCode = await runRemoteReviewCommand(args.slice(1), processStanceIo(cwd));
+  }).catch(() => {
+    console.error("The terminal remote review command could not complete.");
     process.exitCode = 1;
   });
 } else if (cmd === "review-posts") {
