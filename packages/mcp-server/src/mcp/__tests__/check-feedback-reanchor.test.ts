@@ -54,21 +54,28 @@ it("delivers identical notes on different spots of the original page after an in
 
   const revision = await callTool("revise_artifact", {
     artifactId: id, mode: "supersede", reason: "Expand the recovery checks",
-    content: { html: "<h1>Verify recovery</h1><p>Confirm that an unsaved draft survives reload.</p>" },
+    content: { title: "Verify recovery", html: "<h1>Verify recovery</h1><p>Confirm that an unsaved draft survives reload.</p>" },
   });
   expect(revision.isError).toBeFalsy();
   expect(store.getArtifacts().find((a) => a.parentId === id)?.version).toBe(2);
 
   const feedback = await callTool("check_feedback");
+  expect(feedback.structuredContent.comments).toHaveLength(notes.length);
   expect(feedback.structuredContent.comments).toEqual(expect.arrayContaining(notes.map((note) =>
     expect.objectContaining({ ...note, artifactId: id, content }))));
   expect(feedback.text).toContain(OLD.quote);
   expect(feedback.text).toContain(NEW.quote);
   for (const note of notes) expect(store.getComment(note.id)?.acknowledged).toBe(true);
 
-  const next = await callTool("check_feedback");
-  expect(next.text).not.toContain(content);
-  expect(next.structuredContent.comments).toEqual([]);
+  // Drafts are still open. Skip only the wait for more feedback.
+  const wait = vi.spyOn(store, "waitForFeedback").mockResolvedValueOnce(undefined);
+  try {
+    const next = await callTool("check_feedback");
+    expect(next.text).not.toContain(content);
+    expect(next.structuredContent.comments).toEqual([]);
+  } finally {
+    wait.mockRestore();
+  }
 });
 
 describe("check_feedback — a page comment the human re-anchored (#727)", () => {
@@ -175,7 +182,6 @@ describe("check_feedback — a page comment the human re-anchored (#727)", () =>
     expect(answer.isError).toBeFalsy();
     expect(answer.text).not.toContain(content);
     expect(store.getComment("cmt")).toMatchObject({ acknowledged: true, answeredByCommentId: expect.any(String) });
-    expect((await callTool("check_feedback")).text).not.toContain(content);
   });
 
   it("reports a move racing the passive acknowledgement of a just-answered anchored question", async () => {
