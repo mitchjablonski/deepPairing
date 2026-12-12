@@ -213,7 +213,11 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
         );
         await expect(evidenceFrame.locator("#open-rule")).toHaveText(openChoice);
         const trace = evidenceFrame.locator("#trace");
-        await trace.locator("summary").click();
+        // The sticky review footer expands as this last control scrolls into
+        // view. Activate the native disclosure without racing its position.
+        const summary = trace.locator("summary");
+        await summary.press("Enter");
+        await expect(trace).toHaveJSProperty("open", true);
         await expect(trace.locator("li")).toHaveCount(4);
         await expect(trace.locator("li").last()).toBeVisible();
         expect(await criterion.evaluate(() =>
