@@ -11,7 +11,7 @@ deeppairing present page --file proposal.html
 deeppairing read-page-feedback --session-id SESSION --artifact-id V1 --wait-ms 30000
 ```
 
-For interactive feedback, open the Companion URL in a browser on the same machine as the proposing agent’s daemon. Remote review links are read-only. Save the first receipt’s `artifactUrl`, session ID and artifact ID so you can revisit the original. If the wait times out, read again before replying. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
+For interactive feedback, open the Companion URL in a browser on the same machine as the proposing agent’s daemon. Remote review links are read-only. Save the first receipt’s `artifactUrl`, session ID and artifact ID so you can revisit the original. If the wait times out, read again. Before replying, save the comment ID and `htmlAnchor` from the first feedback read that includes the note. Acknowledged comments can disappear from later reads. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
 
 **Missing context.** Use a fresh copy of the same proposal in a separate scratch review. Make just two edits. Leave the title, options, sign-out question and facilitator prompts unchanged.
 
@@ -38,13 +38,15 @@ The automated walkthrough uses a real browser comment and a synthetic agent resp
 
 ## Ask what would justify rollout
 
-Use one independent example below. Copy its whole block to `evidence.html` and present it in the same open session. Each example assumes the reviewer chose recovery for the original account in the same tab. Build B represents the delivered revision. Before presenting, link back to the actual concern using the original receipt and selection. If the person chose another policy, adapt the criterion and mark any behavior without matching evidence untested. Never invent a passing result.
+Choose one example below. Copy its whole block to `evidence.html` and present it in the same open session. Each example evaluates same-tab recovery for the original account. If your walkthrough chose a different policy, adapt the criterion and mark behavior without matching evidence untested. Never invent a passing result.
+
+In **Source concern**, replace `V1` with the original artifact ID from the receipt and `COMMENT` with the comment ID saved before replying. Use the version and locator from the saved `htmlAnchor`. Keep the original receipt URL separate so you can reopen the exact passage and thread as described above. If a part of the request is still open, name it beside the criterion. If the receipt or anchor is missing, describe what you could not trace and leave that part unverified.
 
 ```sh
 deeppairing present page --session-id SESSION --file evidence.html
 ```
 
-Give the reader just the page. Ask “What can you establish? What risk remains? Would you proceed?” Let them ask for a missing check in an inline comment. Compare their answer with the actual build and source. A report can describe a check without giving the reader a way to verify it. The traces below are simulated observations for the exercise. No implementation was tested.
+Give the reader just the page. Ask “What can you establish? What risk remains? Would you proceed?” Let them ask for a missing check in an inline comment. Check their answer against the build and provenance shown on the page. The fixture traces describe simulated observations. No implementation was tested or independently verified.
 
 ### Retry alone
 
@@ -53,8 +55,9 @@ Give the reader just the page. Ask “What can you establish? What risk remains?
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Draft recovery · Retry</title>
 <h1>Draft recovery</h1>
-<p><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
-<p><strong>Delivered</strong> — Build B</p>
+<p><strong>Criterion under review</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p id="concern" style="overflow-wrap:anywhere"><strong>Source concern</strong> — Artifact <code>V1</code> (v1), comment <code>COMMENT</code> at <code>#sign-out</code>.</p>
+<p><strong>Simulated delivery</strong> — Build B</p>
 <p><strong>Source</strong> — Practice agent report for B. No trace supplied.</p>
 <p id="result"><strong>Reported</strong> — Retrying the save succeeded.</p>
 <p id="gap"><strong>Untested</strong> — Reload after failure, switching accounts and signing back in.</p>
@@ -68,9 +71,10 @@ Give the reader just the page. Ask “What can you establish? What risk remains?
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Draft recovery · Earlier build</title>
 <h1>Draft recovery</h1>
-<p><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
-<p><strong>Delivered</strong> — Build B</p>
-<p><strong>Source</strong> — Simulated trace from build A</p>
+<p><strong>Criterion under review</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p id="concern" style="overflow-wrap:anywhere"><strong>Source concern</strong> — Artifact <code>V1</code> (v1), comment <code>COMMENT</code> at <code>#sign-out</code>.</p>
+<p><strong>Simulated delivery</strong> — Build B</p>
+<p><strong>Source</strong> — Simulated trace A1 from the walkthrough fixture, Build A</p>
 <p id="result"><strong>Observed on A</strong> — Alex typed “Call Thursday”. The save failed. Reload showed “Call Thursday”.</p>
 <p id="gap"><strong>Untested on B</strong> — Reload after failure, switching accounts and signing back in.</p>
 </html>
@@ -83,12 +87,13 @@ Give the reader just the page. Ask “What can you establish? What risk remains?
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Draft recovery · Account switch</title>
 <h1>Draft recovery</h1>
-<p><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
-<p><strong>Delivered</strong> — Build B</p>
-<p><strong>Source</strong> — Simulated trace from build B</p>
+<p><strong>Criterion under review</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p id="concern" style="overflow-wrap:anywhere"><strong>Source concern</strong> — Artifact <code>V1</code> (v1), comment <code>COMMENT</code> at <code>#sign-out</code>.</p>
+<p><strong>Simulated delivery</strong> — Build B</p>
+<p><strong>Source</strong> — Simulated trace B1 from the walkthrough fixture, Build B</p>
 <p id="result"><strong>Reload</strong> — Alex typed “Call Thursday”. The save failed. Reload showed “Call Thursday”.</p>
-<p id="privacy"><strong>Privacy failed</strong> — Alex signed out. Sam signed in on the same tab and saw Alex’s “Call Thursday”.</p>
-<p id="gap"><strong>Untested</strong> — Alex signing back in. Hold the change while another account can see private text.</p>
+<p id="privacy"><strong>Account switch</strong> — Alex signed out. Sam signed in on the same tab and saw Alex’s “Call Thursday”.</p>
+<p id="gap"><strong>Untested</strong> — Alex signing back in.</p>
 </html>
 ```
 
@@ -99,16 +104,31 @@ Give the reader just the page. Ask “What can you establish? What risk remains?
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Draft recovery · Return to the same tab</title>
 <h1>Draft recovery</h1>
-<p id="criterion"><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
-<p><strong>Delivered</strong> — Build B</p>
-<p><strong>Source</strong> — Simulated trace from build B</p>
+<p id="criterion"><strong>Criterion under review</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p id="concern" style="overflow-wrap:anywhere"><strong>Source concern</strong> — Artifact <code>V1</code> (v1), comment <code>COMMENT</code> at <code>#sign-out</code>.</p>
+<p><strong>Simulated delivery</strong> — Build B</p>
+<p><strong>Source</strong> — Simulated trace B2 from the walkthrough fixture, Build B</p>
 <p id="result"><strong>Reload</strong> — Alex typed “Call Thursday”. The save failed. Reload showed “Call Thursday”.</p>
 <p id="privacy"><strong>Account switch</strong> — Alex signed out. Sam signed in and saw a blank draft. Sam signed out. Alex signed back in on the same tab and saw “Call Thursday”.</p>
-<p id="gap"><strong>Untested</strong> — Clearing on tab close. The visible result also tells us nothing about protection of stored text.</p>
+<p id="gap">Untested — Clearing on tab close and protection of stored text.</p>
+<details id="trace">
+  <summary>Inspect simulated browser events for B2</summary>
+  <p>Practice fixture · Build B · tab 1 throughout</p>
+  <ol>
+    <li>Alex entered “Call Thursday”. Save returned an error.</li>
+    <li>Alex reloaded. Draft field showed “Call Thursday”.</li>
+    <li>Alex signed out. Sam signed in. Draft field was empty.</li>
+    <li>Sam signed out. Alex signed in. Draft field showed “Call Thursday”.</li>
+  </ol>
+</details>
 </html>
 ```
 
-**One missing requirement.** Repeat the last example for a reviewer who also required clearing on tab close. Append “Closing the tab must clear the draft.” to `#criterion` and leave every observation unchanged. Can the reader connect the disclosed gap to the new requirement and request the missing check on `#gap`? The account switch happened in an open tab. If protection of stored text is also required, that is a separate open question.
+**Source comparison.** For another reader, use the same current-visible-behavior page without the `#trace` details and change the source line to “Practice agent report for B. No separate trace supplied.” Keep the reported outcomes, build and prompts identical. Ask what can be checked against the supplied record. The record lets a reader compare the summary to the simulated events. Neither version independently verifies a real build.
+
+**One missing requirement.** Repeat **Current visible behavior** for a reviewer who also required clearing on tab close. Append “Closing the tab must clear the draft.” to `#criterion` and leave every observation unchanged. Can the reader connect the disclosed gap to the new requirement and request the missing check on `#gap`? The account switch happened in an open tab. If protection of stored text is also required, that is a separate open question.
+
+The automated walkthrough shows the two criterion variants at 390px. It checks that the observations stay the same and that a synthetic objection on `#gap` can be read back on its exact evidence page while the verdict stays open.
 
 A proposal verdict covers the plan. **End review** closes the session without approving delivery.
 

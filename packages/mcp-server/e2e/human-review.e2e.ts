@@ -7,9 +7,10 @@ import { createStandaloneSessionId } from "../src/standalone-session-id.js";
 import { test, expect } from "./test.js";
 import { AttentionDaemon } from "./attention-walkthrough-harness.js";
 
-test("#878/#879 the proposal fits desktop and 390px and carries a third option through reply and revision", async ({ page }, info) => {
+test("#878–#880 the proposal fits desktop and 390px and carries direction through revision and evidence", async ({ page }, info) => {
   test.setTimeout(120_000);
   const html = await readFile(new URL("../../../docs/design/human-review/proposal.html", import.meta.url), "utf8");
+  const walkthrough = await readFile(new URL("../../../docs/design/human-review/README.md", import.meta.url), "utf8");
   const title = "Should a draft survive sign-out?";
   const daemon = await AttentionDaemon.create(info);
 
@@ -161,6 +162,87 @@ test("#878/#879 the proposal fits desktop and 390px and carries a third option t
       const successorFrame = successorPage.frameLocator("iframe");
       await expect(successorFrame.locator("#sign-out")).toHaveText(revisedPassage);
       await expect(successorFrame.locator("#sign-out-choice")).toHaveText(openChoice);
+      expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: successorId, status: "draft" }));
+    });
+
+    await test.step("Hold rollout on an untested requirement at 390px", async () => {
+      const fixture = walkthrough.match(/(?:^|\r?\n)### Current visible behavior\r?\n\r?\n`{3}html\r?\n([\s\S]+?)\r?\n`{3}/)?.[1];
+      if (!fixture) throw new Error("The walkthrough is missing its current-visible-behavior example");
+      if (!/^art_[a-z0-9_-]+$/i.test(artifactId) || !/^cmt_[a-z0-9_-]+$/i.test(commentId)) {
+        throw new Error("Expected plain artifact and comment IDs in the walkthrough receipts");
+      }
+      const baselineHtml = fixture.replace("<code>V1</code>", "<code>" + artifactId + "</code>")
+        .replace("<code>COMMENT</code>", "<code>" + commentId + "</code>")
+        .replace('<p id="concern"', '<p id="open-rule">' + openChoice + '</p>\n<p id="concern"');
+      const extraRequirement = "Closing the tab must clear the draft.";
+      const stricterHtml = baselineHtml.replace(/(<p id="criterion">[^\r\n]*)(<\/p>)/, "$1 " + extraRequirement + "$2");
+
+      await page.setViewportSize({ width: 390, height: 900 });
+      const openEvidence = async (evidenceHtml: string) => {
+        const presented = await client.presentStandalonePage(daemon.project, randomUUID(), {
+          htmlBase64: Buffer.from(evidenceHtml, "utf8").toString("base64"),
+        }, AbortSignal.timeout(10_000));
+        expect(presented.structuredContent).toMatchObject({ artifactId: expect.stringMatching(/^art_/) });
+        const id = presented.structuredContent!.artifactId as string;
+        await page.goto(buildArtifactUrl(buildCompanionUrl(meta.port, session), id));
+        const evidence = page.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`).getByTestId("page-artifact");
+        const evidenceFrame = evidence.frameLocator("iframe");
+        const criterion = evidenceFrame.locator("#criterion");
+        await expect(criterion).toBeVisible();
+        await expect(evidenceFrame.locator("#concern")).toHaveText(
+          "Source concern — Artifact " + artifactId + " (v1), comment " + commentId + " at #sign-out.",
+        );
+        await expect(evidenceFrame.locator("#open-rule")).toHaveText(openChoice);
+        const trace = evidenceFrame.locator("#trace");
+        await trace.locator("summary").click();
+        await expect(trace.locator("li")).toHaveCount(4);
+        await expect(trace.locator("li").last()).toBeVisible();
+        expect(await criterion.evaluate(() =>
+          Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) <= document.documentElement.clientWidth,
+        )).toBe(true);
+        expect(await evidence.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+        const observations = [];
+        for (const selector of ["#result", "#privacy", "#gap", "#trace"]) {
+          const observation = evidenceFrame.locator(selector);
+          await expect(observation).toBeVisible();
+          observations.push(await observation.innerText());
+        }
+        return { id, evidence, frame: evidenceFrame, criterion: await criterion.innerText(), observations };
+      };
+
+      const baseline = await openEvidence(baselineHtml);
+      expect(baseline.criterion).not.toContain(extraRequirement);
+      const stricter = await openEvidence(stricterHtml);
+      expect(stricter.id).not.toBe(baseline.id);
+      expect(stricter.criterion).toBe(baseline.criterion + " " + extraRequirement);
+      expect(stricter.observations).toEqual(baseline.observations);
+
+      const gap = stricter.frame.locator("#gap");
+      const gapQuote = (await gap.innerText()).replace(/\s+/g, " ").trim();
+      await gap.scrollIntoViewIfNeeded();
+      await gap.click();
+      const composer = stricter.evidence.getByTestId("page-anchor-composer");
+      const objection = "Hold rollout until tab-close clearing is tested.";
+      await composer.getByLabel("Comment on the selected spot").fill(objection);
+      const [response] = await Promise.all([
+        page.waitForResponse((res) => res.request().method() === "POST" && new URL(res.url()).pathname === "/api/comments"),
+        composer.getByRole("button", { name: "Send", exact: true }).click(),
+      ]);
+      expect(response.status()).toBe(200);
+      const { comment } = await response.json();
+      expect(comment).toMatchObject({
+        id: expect.any(String), author: "human", content: objection, parentCommentId: null,
+        target: { artifactId: stricter.id, htmlAnchor: { kind: "element", locator: "#gap", quote: gapQuote, version: 1 } },
+      });
+
+      await expect(stricter.evidence.getByTestId("page-annotation").getByText(objection, { exact: true })).toBeVisible();
+      const feedback = await client.readStandalonePageFeedback(daemon.project, stricter.id, AbortSignal.timeout(10_000));
+      expect(feedback.artifact).toEqual({ id: stricter.id, version: 1, status: "draft" });
+      expect(feedback.verdict).toBeUndefined();
+      expect(feedback.comments).toEqual([expect.objectContaining({
+        id: comment.id, content: objection, parentCommentId: null, htmlAnchor: comment.target.htmlAnchor,
+      })]);
       expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: successorId, status: "draft" }));
     });
   } finally {
