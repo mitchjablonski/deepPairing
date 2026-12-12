@@ -10,6 +10,7 @@
  * the real MCP server and the real `decide` runner against StanceWorld.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { FileStore } from "../store/file-store.js";
 import { createHttpRoutes } from "../http/routes.js";
 import { withHash } from "../http/__tests__/routes.harness.js";
@@ -153,6 +154,58 @@ describe("#866 — other names on the fenced whole-card reject (`decide`)", () =
   });
 });
 
+describe("#866 review — a retry of a recorded reject never adds names", () => {
+  const body = (requestId: string, aliases?: string[]) => ({
+    feedback: "wrong question entirely", concept: "deploy target choice", requestId, ...(aliases ? { aliases } : {}),
+  });
+  const cardRow = () => ctx.store.getSessionMemory().rejectedApproaches.find((r) => r.concept === "deploy target choice");
+  /** The stance write fails once (the card commits; the stance is pending). */
+  function failingOnce() {
+    let failed = false;
+    return withHash(createHttpRoutes(storeWith(ctx.store, {
+      recordDecisionRejectionStance: (p: unknown) => {
+        if (!failed) { failed = true; throw new Error("stance write failed"); }
+        return ctx.store.recordDecisionRejectionStance(p as never);
+      },
+    }), ctx.tmpDir, () => {}), ctx.tmpDir);
+  }
+
+  it.each([
+    ["added on the retry", undefined, ["hosting platform pick"]],
+    ["changed on the retry", ["deploy venue pick"], ["hosting platform pick"]],
+  ] as Array<[string, string[] | undefined, string[]]>)("pending stance, names %s: the stance is finished, no names are written", async (_label, first, retryNames) => {
+    const { decisionId } = await present();
+    const a = failingOnce();
+    const requestId = randomUUID();
+    const r1 = await post(a, `/api/decisions/${decisionId}/reject`, body(requestId, first));
+    expect(r1.status).toBe(500);
+    expect((await r1.json()).stancePending).toBe(true);
+    expect(cardRow()).toBeUndefined();
+    const r2 = await post(a, `/api/decisions/${decisionId}/reject`, body(requestId, retryNames));
+    expect(r2.status).toBe(200);
+    const b2 = await r2.json();
+    expect(b2).toMatchObject({ status: "rejected", alreadyRejected: true });
+    expect(b2.aliasesNotSaved).toMatch(/pending stance doesn't add other names/);
+    expect(b2).not.toHaveProperty("aliases");
+    expect(cardRow()).toBeDefined();
+    expect(cardRow()!.aliases).toBeUndefined();
+  });
+
+  it("a settled retry doesn't claim the first request's names weren't saved: their outcome is unconfirmed", async () => {
+    const { decisionId } = await present();
+    const requestId = randomUUID();
+    const r1 = await post(app, `/api/decisions/${decisionId}/reject`, body(requestId, ["hosting platform pick"]));
+    expect(await r1.json()).toMatchObject({ aliases: ["hosting platform pick"] });
+    const r2 = await post(app, `/api/decisions/${decisionId}/reject`, body(requestId, ["hosting platform pick", "another venue pick"]));
+    expect(r2.status).toBe(200);
+    const b2 = await r2.json();
+    expect(b2).toMatchObject({ status: "rejected", alreadyRejected: true });
+    expect(b2).not.toHaveProperty("aliasesNotSaved");
+    expect(b2.aliasesUnconfirmed).toMatch(/earlier attempt/);
+    expect(cardRow()!.aliases).toEqual(["hosting platform pick"]);
+  });
+});
+
 describe("#866 — `deeppairing decide --also`", () => {
   let world: StanceWorld | undefined;
   afterEach(async () => { await world?.dispose(); world = undefined; });
@@ -215,5 +268,44 @@ describe("#866 — `deeppairing decide --also`", () => {
     expect(await runDecideCommand(["--also", "shared cache tier"], t.io)).toBe(1);
     expect(t.err.join("")).toMatch(/doesn't apply to picking an option/);
     expect(store.getFullState().decisions[0]?.response).toBeUndefined();
+  });
+
+  it("names' outcome is reported separately: an older daemon that ignores `aliases` → unknown, with how to check", async () => {
+    await card();
+    const legacy: typeof fetch = async (input, init) => {
+      const res = await globalThis.fetch(input, init);
+      if (!String(input).endsWith("/reject")) return res;
+      const j = await res.json();
+      delete j.aliases;
+      delete j.aliasesNotSaved;
+      return new Response(JSON.stringify(j), { status: res.status, headers: { "Content-Type": "application/json" } });
+    };
+    const t = terminal(world!.dir, ["r", "Keep state in-process only", "distributed cache", "reject"], { fetch: legacy });
+    expect(await runDecideCommand(["--also", "shared cache tier"], t.io)).toBe(0);
+    expect(t.out.join("")).toContain("Rejected decision card");
+    expect(t.err.join("")).toMatch(/Whether the other names \("shared cache tier"\) were saved is unknown\. Check with `deeppairing stance list`/);
+  });
+
+  it("names' outcome is reported separately: a lost response confirmed by readback → unknown, with how to check", async () => {
+    await card();
+    const lost: typeof fetch = async (input, init) => {
+      const res = await globalThis.fetch(input, init);
+      if (String(input).endsWith("/reject")) throw new Error("connection reset");
+      return res;
+    };
+    const t = terminal(world!.dir, ["r", "Keep state in-process only", "distributed cache", "reject"], { fetch: lost });
+    expect(await runDecideCommand(["--also", "shared cache tier"], t.io)).toBe(0);
+    expect(t.out.join("")).toContain("Verified committed");
+    expect(t.err.join("")).toMatch(/were saved is unknown/);
+  });
+
+  it("the preview and usage copy match --help", async () => {
+    await card();
+    const t = terminal(world!.dir, ["r", "Keep state in-process only", "distributed cache", "no"]);
+    expect(await runDecideCommand(["--also", "shared cache tier"], t.io)).toBe(1);
+    expect(t.out.join("")).toContain("a matching proposal gets a note, a matching edit can prompt you");
+    const u = terminal(world!.dir, []);
+    expect(await runDecideCommand(["a", "b"], u.io)).toBe(1);
+    expect(u.err.join("")).toContain('Usage: deeppairing decide [decisionId] [--also "<other name>"]...');
   });
 });

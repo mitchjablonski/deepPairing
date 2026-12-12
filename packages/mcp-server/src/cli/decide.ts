@@ -559,6 +559,9 @@ interface RejectReceipt {
   aliases?: unknown;
   /** #866 slice 2 — why `--also` names weren't saved (the reject stands). */
   aliasesNotSaved?: unknown;
+  /** #866 slice 2 review — a retry of a reject already recorded: the names'
+   *  outcome belongs to the earlier attempt and isn't known here. */
+  aliasesUnconfirmed?: unknown;
 }
 
 interface PickReceipt {
@@ -836,7 +839,7 @@ export async function runDecideCommand(rawArgs: readonly string[], io: DecideIo)
   }
 
   if (args.length > 1 || (args.length === 1 && !args[0]?.trim())) {
-    io.writeErr("  Usage: deeppairing decide [decisionId]\n");
+    io.writeErr("  Usage: deeppairing decide [decisionId] [--also \"<other name>\"]...\n");
     return 1;
   }
   const requestedId = args[0]?.trim();
@@ -901,7 +904,7 @@ export async function runDecideCommand(rawArgs: readonly string[], io: DecideIo)
       );
     }
     if (aliasNames.length > 0) {
-      io.write(`  Other names:       ${aliasNames.map((a) => `"${singleLineText(a)}"`).join(", ")} (a match asks, never refuses)\n`);
+      io.write(`  Other names:       ${aliasNames.map((a) => `"${singleLineText(a)}"`).join(", ")} (never refuses: a matching proposal gets a note, a matching edit can prompt you)\n`);
     }
     const confirm = (await io.readLine(`  Type ${c.bold("reject")} to confirm: `))?.trim();
     if (confirm !== "reject") {
@@ -923,23 +926,43 @@ export async function runDecideCommand(rawArgs: readonly string[], io: DecideIo)
         ...(aliasNames.length > 0 ? { aliases: aliasNames } : {}),
       }),
     }).catch(() => null);
+    // #866 slice 2 review — the card's outcome and its names' outcome are
+    // reported separately. Saved names are listed; names the daemon reports
+    // unsaved say why; anything else (a lost response confirmed by readback,
+    // an older daemon that ignores `aliases`, a retry) says the names'
+    // outcome is unknown and how to check.
+    const unknownNames = () => {
+      if (aliasNames.length === 0) return;
+      io.writeErr(
+        `  ${c.yellow("!")} Whether the other names (${aliasNames.map((a) => `"${singleLineText(a)}"`).join(", ")}) were saved is unknown. ` +
+        "Check with `deeppairing stance list`; add any missing with `deeppairing stance alias <id> add <alias>`.\n",
+      );
+    };
+    const reportAliasOutcome = (body: RejectReceipt | null) => {
+      if (aliasNames.length === 0) return;
+      if (typeof body?.aliasesNotSaved === "string") {
+        io.writeErr(`  ${c.yellow("!")} The other names were not saved. ${singleLineText(body.aliasesNotSaved)}\n`);
+      } else if (Array.isArray(body?.aliases)) {
+        io.write(`  Aliases (ask): ${body.aliases.filter((a): a is string => typeof a === "string").map((a) => `"${singleLineText(a)}"`).join(", ")}\n`);
+      } else {
+        unknownNames();
+      }
+    };
+    const reconciled = (code: number) => {
+      if (code === 0) unknownNames();
+      return code;
+    };
     if (!res) {
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
+      return reconciled(await reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c));
     }
     const body = await res.json().catch(() => null) as RejectReceipt | null;
     if (res.ok) {
       if (rejectReceiptMatches(body, card, expectedCommentId, requestId)) {
         io.write(`  ${c.green("✓")} Rejected decision card "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}).\n`);
-        if (aliasNames.length > 0) {
-          if (typeof body?.aliasesNotSaved === "string") {
-            io.writeErr(`  ${c.yellow("!")} ${singleLineText(body.aliasesNotSaved)}\n`);
-          } else if (Array.isArray(body?.aliases)) {
-            io.write(`  Aliases (ask): ${body.aliases.filter((a): a is string => typeof a === "string").map((a) => `"${singleLineText(a)}"`).join(", ")}\n`);
-          }
-        }
+        reportAliasOutcome(body);
         return 0;
       }
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
+      return reconciled(await reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c));
     }
     if (res.status === 404 && body?.code !== "decision_not_in_session") {
       io.writeErr(
@@ -948,9 +971,12 @@ export async function runDecideCommand(rawArgs: readonly string[], io: DecideIo)
       return 1;
     }
     if (res.status >= 500 && !extractServerMessage(body) && !body?.stancePending) {
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
+      return reconciled(await reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c));
     }
     io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "reject this card")}\n`);
+    if (aliasNames.length > 0 && body?.stancePending) {
+      io.writeErr(`  ${c.yellow("!")} The other names were not saved (the stance itself is still pending). Once it is, add them with \`deeppairing stance alias <id> add <alias>\`.\n`);
+    }
     return 1;
   }
 

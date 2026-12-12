@@ -8,14 +8,18 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NeverSuggestControl } from "../NeverSuggestControl";
 import { useToastStore } from "../../../stores/toast";
+import { useConnectionStore } from "../../../stores/connection";
 
 interface Sent { url: string; body: Record<string, unknown> | null }
 let sent: Sent[] = [];
 let reply: Record<string, unknown> = { status: "recorded" };
+/** When set, the never-suggest reply waits for it (the request is in flight). */
+let hold: Promise<void> | null = null;
 
 async function fakeDaemon(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
   sent.push({ url, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+  if (hold) await hold;
   return new Response(JSON.stringify(reply), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 const posts = () => sent.filter((s) => s.url.includes("/never-suggest")).map((s) => s.body!);
@@ -23,6 +27,8 @@ const posts = () => sent.filter((s) => s.url.includes("/never-suggest")).map((s)
 beforeEach(() => {
   sent = [];
   reply = { status: "recorded" };
+  hold = null;
+  useConnectionStore.setState({ sessionId: "s1", projectRoot: "/proj/a" } as never);
   useToastStore.getState().dismissAll();
   vi.stubGlobal("fetch", fakeDaemon);
 });
@@ -79,6 +85,45 @@ describe("#866 — other names on Never suggest this", () => {
     await userEvent.type(screen.getByLabelText(/other words you or the agent might use/i), "edge functions host");
     await userEvent.click(screen.getByRole("button", { name: "Remember as rejected" }));
     await waitFor(() => expect(onRecorded).toHaveBeenCalled());
-    expect(useToastStore.getState().toasts.some((t) => t.title === "Other names not saved")).toBe(true);
+    expect(useToastStore.getState().toasts.some((t) => t.title === "Other names for “Fly.io” not saved")).toBe(true);
+  });
+
+  function gate() {
+    let open!: () => void;
+    const p = new Promise<void>((r) => { open = r; });
+    return { p, open };
+  }
+
+  it("while the request is in flight the names are read-only and Escape/Cancel can't close the panel", async () => {
+    const g = gate();
+    hold = g.p;
+    await openPanel();
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    const field = screen.getByLabelText(/other words you or the agent might use/i);
+    await userEvent.type(field, "edge functions host");
+    await userEvent.click(screen.getByRole("button", { name: "Remember as rejected" }));
+    await waitFor(() => expect(field).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.type(screen.getByPlaceholderText("Reason (remembered across sessions)…"), "{Escape}");
+    expect(screen.getByRole("group", { name: "Never suggest Fly.io" })).toBeInTheDocument();
+    expect((field as HTMLTextAreaElement).value).toBe("edge functions host");
+    g.open();
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Never suggest Fly.io" })).not.toBeInTheDocument());
+  });
+
+  it("a late 'names not saved' after a project switch leaves the new project untouched (no toast)", async () => {
+    const g = gate();
+    hold = g.p;
+    reply = { status: "recorded", aliasesNotSaved: "The rejected option was saved, but its other names couldn't be saved." };
+    await openPanel();
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    await userEvent.type(screen.getByLabelText(/other words you or the agent might use/i), "edge functions host");
+    await userEvent.click(screen.getByRole("button", { name: "Remember as rejected" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    useConnectionStore.setState({ sessionId: "s9", projectRoot: "/proj/b" } as never);
+    const before = useToastStore.getState().toasts.length;
+    g.open();
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Never suggest Fly.io" })).not.toBeInTheDocument());
+    expect(useToastStore.getState().toasts).toHaveLength(before);
   });
 });

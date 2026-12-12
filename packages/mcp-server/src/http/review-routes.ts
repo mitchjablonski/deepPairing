@@ -539,6 +539,16 @@ export function createReviewRoutes({
       if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
       aliasAdd = v.add;
     }
+    // #866 slice 2 review — names on a RETRY of an already-recorded reject
+    // (same request id) are never written. A settled retry can't tell whether
+    // the first request saved its names, so it says the outcome is unknown;
+    // finishing a pending stance says plainly that no names were added.
+    const retryAliasOutcome = (kind: "settled" | "pending"): { aliasesNotSaved?: string; aliasesUnconfirmed?: string } => {
+      if (aliasAdd.length === 0) return {};
+      return kind === "settled"
+        ? { aliasesUnconfirmed: "This reject was already recorded by an earlier attempt, which owns its other names. Check them with `deeppairing stance list`; add any with `deeppairing stance alias <id> add <alias>`." }
+        : { aliasesNotSaved: "Finishing an earlier reject's pending stance doesn't add other names. Add them with `deeppairing stance alias <id> add <alias>`." };
+    };
 
     return withReviewWrite(c, store, sid, (sid) => withDecisionResolveLock(store, async () => {
       const feedbackCommentId = requestId ? `cmt_dec_rej_${requestId}` : `cmt_${nanoid(10)}`;
@@ -660,6 +670,11 @@ export function createReviewRoutes({
       const recordStanceBestEffort = async (
         rejectionPayload: { description: string; reason: string; sourceArtifactId: string; concept?: string },
         alreadyRejected: boolean,
+        // #866 slice 2 review — a retry of an already-recorded reject (same
+        // request id) never adds names: the names the FIRST request carried
+        // were the confirmed ones, and they aren't part of the same-request
+        // check. Later edits go through `deeppairing stance alias`.
+        names: readonly string[],
       ): Promise<Response> => {
         // #866 slice 2 — the exact row this reject's stance landed on.
         let aliasTarget: RejectAliasTarget | null = null;
@@ -714,9 +729,11 @@ export function createReviewRoutes({
           await store.markDecisionRejectionStanceRecorded?.(decisionId);
           // #866 slice 2 — the rejection and its stance are committed; the
           // names never fail the request (see saveRejectAliases).
-          const aliasOutcome = await saveRejectAliases(store, aliasTarget, aliasAdd, {
-            what: "the rejection", broadcast: (e) => broadcast(e, sid), log,
-          });
+          const aliasOutcome = alreadyRejected
+            ? retryAliasOutcome("pending")
+            : await saveRejectAliases(store, aliasTarget, names, {
+              what: "the rejection", broadcast: (e) => broadcast(e, sid), log,
+            });
           return c.json({
             status: "rejected",
             ...(alreadyRejected ? { alreadyRejected: true } : {}),
@@ -755,12 +772,10 @@ export function createReviewRoutes({
             artifactId: outcome.artifactId,
             ...(requestId ? { requestId } : {}),
             feedbackCommentId: outcome.feedbackCommentId,
-            ...(aliasAdd.length > 0
-              ? { aliasesNotSaved: "This decision was already rejected, so the other names weren't saved. Add them in Ledger > Stances." }
-              : {}),
+            ...retryAliasOutcome("settled"),
           });
         }
-        return recordStanceBestEffort(outcome.rejection, true);
+        return recordStanceBestEffort(outcome.rejection, true, []);
       }
 
       let committed = false;
@@ -794,7 +809,7 @@ export function createReviewRoutes({
         if (!settled) await store.settleDecisionRejection?.(decisionId, committed);
       }
 
-      return recordStanceBestEffort(outcome.rejection, false);
+      return recordStanceBestEffort(outcome.rejection, false, aliasAdd);
     }));
   });
 

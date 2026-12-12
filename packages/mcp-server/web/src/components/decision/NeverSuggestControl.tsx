@@ -5,6 +5,7 @@ import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { useUnsavedText } from "../../lib/unsavedText";
 import { useLedgerStore } from "../../stores/ledger";
 import { useToastStore } from "../../stores/toast";
+import { bindingKey, useConnectionStore } from "../../stores/connection";
 import { RejectAliasesField, checkRejectAliases, splitRejectAliases } from "../artifacts/RejectAliasesField";
 
 /**
@@ -139,6 +140,8 @@ export function NeverSuggestControl({
   }, [open]);
 
   const cancel = () => {
+    // #866 review — a request in flight can't be cancelled out from under.
+    if (submitting) return;
     refocus.current = true;
     setOpen(false);
     setReason("");
@@ -157,6 +160,10 @@ export function NeverSuggestControl({
     }
     setSubmitting(true);
     setError(null);
+    // #866 review — the view this request belongs to: a late "names not
+    // saved" warning is dropped once the tab has moved to another project or
+    // session, rather than appearing there unattributed.
+    const bindingAtCall = bindingKey(useConnectionStore.getState());
     try {
       const res = await safeFetch(
         `${apiBase()}/api/decisions/${encodeURIComponent(decisionId)}/options/${encodeURIComponent(optionId)}/never-suggest`,
@@ -174,8 +181,8 @@ export function NeverSuggestControl({
         let body: { aliasesNotSaved?: unknown } | null = null;
         try { body = await res.clone().json(); } catch { /* no body: nothing to report */ }
         const notSaved = body?.aliasesNotSaved;
-        if (typeof notSaved === "string") {
-          useToastStore.getState().push({ kind: "error", title: "Other names not saved", body: notSaved });
+        if (typeof notSaved === "string" && bindingKey(useConnectionStore.getState()) === bindingAtCall) {
+          useToastStore.getState().push({ kind: "error", title: `Other names for “${optionTitle}” not saved`, body: notSaved });
         }
       }
       onRecorded();
@@ -257,6 +264,7 @@ export function NeverSuggestControl({
         </summary>
         <RejectAliasesField
           value={aliases}
+          disabled={submitting}
           invalid={!!error}
           onChange={(v) => { setError(null); setAliases(v); }}
           onCancel={cancel}
@@ -271,7 +279,8 @@ export function NeverSuggestControl({
         <button
           type="button"
           onClick={cancel}
-          className="px-2 py-1 text-2xs text-text-muted hover:text-text-secondary cursor-pointer"
+          disabled={submitting}
+          className="px-2 py-1 text-2xs text-text-muted hover:text-text-secondary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Cancel
         </button>

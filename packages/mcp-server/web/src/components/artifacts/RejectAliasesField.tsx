@@ -40,9 +40,11 @@ export function checkRejectAliases(names: readonly string[]): string | null {
 /** #866 slice 2 — the "Other names" field. Its own component so its useId()
  *  runs only while the reject panel is open: the footer's hooks, and every
  *  id generated after them, stay exactly as they were (the #838 guard). */
-export function RejectAliasesField({ value, invalid, onChange, onCancel }: {
+export function RejectAliasesField({ value, invalid, disabled, onChange, onCancel }: {
   value: string;
   invalid: boolean;
+  /** #866 review — read-only while the request carrying the names is in flight. */
+  disabled?: boolean;
   onChange: (value: string) => void;
   onCancel: () => void;
 }) {
@@ -55,6 +57,7 @@ export function RejectAliasesField({ value, invalid, onChange, onCancel }: {
       <textarea
         id={id}
         aria-invalid={invalid ? true : undefined}
+        disabled={disabled || undefined}
         rows={2}
         value={value}
         onChange={(e) => onChange(e.target.value)}
