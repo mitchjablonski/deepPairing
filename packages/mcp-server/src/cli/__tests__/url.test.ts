@@ -87,7 +87,30 @@ describe("runUrlCommand (#871)", () => {
     expect(opened).toEqual(["http://localhost:3915"]);
   });
 
-  it("prints the deterministic preferred URL and writes the stderr note when no daemon is running", async () => {
+  it("prints the deterministic preferred URL and writes the preferred-port note when no daemon is running without --open", async () => {
+    const realRoot = fs.realpathSync(tmp);
+    const expectedUrl = `http://localhost:${preferredPortFor(realRoot)}`;
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const opened: string[] = [];
+
+    const status = await runUrlCommand({
+      startDir: realRoot,
+      env: {},
+      fetchImpl: deadFetch,
+      open: false,
+      openUrl: (u) => opened.push(u),
+      write: (l) => stdout.push(l),
+      writeErr: (l) => stderr.push(l),
+    });
+
+    expect(status.alive).toBe(false);
+    expect(stdout).toEqual([expectedUrl]);
+    expect(stderr).toEqual(["  (preferred port — daemon not running yet; next startup binds it if free)"]);
+    expect(opened).toEqual([]);
+  });
+
+  it("prints the deterministic preferred URL but refuses to launch the browser when no verified daemon is running (--open)", async () => {
     const realRoot = fs.realpathSync(tmp);
     const expectedUrl = `http://localhost:${preferredPortFor(realRoot)}`;
     const stdout: string[] = [];
@@ -106,7 +129,35 @@ describe("runUrlCommand (#871)", () => {
 
     expect(status.alive).toBe(false);
     expect(stdout).toEqual([expectedUrl]);
-    expect(stderr).toEqual(["  (preferred port — daemon not running yet; next startup binds it if free)"]);
-    expect(opened).toEqual([expectedUrl]);
+    expect(stderr).toEqual([
+      "  (not opening browser — no verified deepPairing daemon for this project is running on that port; start a session first)",
+    ]);
+    expect(opened).toEqual([]);
+  });
+
+  it("prints the fallback URL without launching the browser when a foreign project's daemon answers on daemon.json's port", async () => {
+    const realRoot = fs.realpathSync(tmp);
+    writeDaemonJson(realRoot, { pid: 999, port: 3912, projectRoot: realRoot });
+    const expectedFallbackUrl = `http://localhost:${preferredPortFor(realRoot)}`;
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const opened: string[] = [];
+
+    const status = await runUrlCommand({
+      startDir: realRoot,
+      env: {},
+      fetchImpl: fakeFetch(3912, { pid: 999, version: "0.1.85", projectRoot: "/other/project" }),
+      open: true,
+      openUrl: (u) => opened.push(u),
+      write: (l) => stdout.push(l),
+      writeErr: (l) => stderr.push(l),
+    });
+
+    expect(status.alive).toBe(false);
+    expect(stdout).toEqual([expectedFallbackUrl]);
+    expect(stderr).toEqual([
+      "  (not opening browser — no verified deepPairing daemon for this project is running on that port; start a session first)",
+    ]);
+    expect(opened).toEqual([]);
   });
 });

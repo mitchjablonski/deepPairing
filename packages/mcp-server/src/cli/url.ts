@@ -15,8 +15,10 @@ export interface UrlCommandOptions extends ResolveDaemonStatusOptions {
 /**
  * Resolve this project's Companion UI URL via `resolveDaemonStatus` (walking up
  * from `startDir`, probing `/api/daemon-info`, and falling back to the
- * deterministic preferred port when unreachable), print it to stdout, and
- * optionally launch it.
+ * deterministic preferred port when unreachable) and print it to stdout.
+ * When `open` is set, launch the browser ONLY when a verified live daemon for
+ * this project answered (`status.alive === true`), so `--open` never opens an
+ * unrelated listener on a dead/mismatched port.
  */
 export async function runUrlCommand(opts: UrlCommandOptions = {}): Promise<DaemonStatus> {
   const resolveStatus = opts.resolveStatus ?? resolveDaemonStatus;
@@ -32,9 +34,13 @@ export async function runUrlCommand(opts: UrlCommandOptions = {}): Promise<Daemo
 
   write(status.companionUrl);
   if (!status.alive) {
-    writeErr("  (preferred port — daemon not running yet; next startup binds it if free)");
+    if (opts.open) {
+      writeErr("  (not opening browser — no verified deepPairing daemon for this project is running on that port; start a session first)");
+    } else {
+      writeErr("  (preferred port — daemon not running yet; next startup binds it if free)");
+    }
   }
-  if (opts.open && opts.openUrl) {
+  if (opts.open && status.alive && opts.openUrl) {
     opts.openUrl(status.companionUrl);
   }
   return status;
