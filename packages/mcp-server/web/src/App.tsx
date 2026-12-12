@@ -68,6 +68,7 @@ import { shouldLandOnBank } from "./lib/bank";
 import { scrollToAnchorAfterRender } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
 import { countUnansweredQuestions } from "./lib/unanswered";
+import { sessionCommentsFor } from "./lib/threading";
 import { useOverlayStore } from "./stores/overlay";
 import { usePollingWhenVisible } from "./hooks/usePollingWhenVisible";
 import { useDocumentTitleBadge } from "./hooks/useDocumentTitleBadge";
@@ -207,6 +208,7 @@ function LiveApp() {
   );
 
   const replayOn = useReplayStore((s) => s.active);
+  const replaySessionId = useReplayStore((s) => s.sessionId);
 
   // C2 review — auto-bind an unbound tab when there's EXACTLY ONE active
   // session: an unbound composer posts to the daemon's default store (map
@@ -322,7 +324,9 @@ function LiveApp() {
   // a new identity on every comment event, re-rendering the whole App shell;
   // a primitive selector only re-renders when the count actually changes.
   const unansweredCount = useArtifactStore((s) =>
-    countUnansweredQuestions(Object.values(s.comments).flat()),
+    countUnansweredQuestions(Object.entries(s.comments).flatMap(([artifactId, comments]) =>
+      artifactId === "__session__" ? sessionCommentsFor(comments, replayOn ? replaySessionId : sessionId) : comments,
+    )),
   );
   /**
    * THE CONTEXT BANK — "what am I doing across all my projects".
@@ -355,7 +359,6 @@ function LiveApp() {
     artifactId: string;
     navigationEpoch: number;
   } | null>(null);
-  const replaySessionId = useReplayStore((s) => s.sessionId);
 
   const automaticReplayStarted = useRef(false);
   const stopWatchingAutomaticReplay = useRef<(() => void) | null>(null);
