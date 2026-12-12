@@ -6,7 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createDaemon, type Daemon } from "../create-daemon.js";
-import { AUTO_OPEN_COALESCE_MS, createFileAutoOpenStateStore } from "../auto-open.js";
+import { EventEmitter } from "node:events";
+import { AUTO_OPEN_COALESCE_MS, createFileAutoOpenStateStore, readAutoOpenState } from "../auto-open.js";
+import { createSpawnOpener, type OpenerChild } from "../browser-opener.js";
+import { projectHashOf } from "../../project-root.js";
 
 const FIRST = { DEEPPAIRING_AUTO_OPEN: "first" };
 const daemons: Daemon[] = [];
@@ -115,6 +118,64 @@ describe("#871 — the companion opens on a project's first start only", () => {
     expect(attempts).toHaveLength(2);
     await make(roots[0]!, async () => {}).maybeAutoOpenBrowser(20300);
     expect(attempts).toEqual(["http://localhost:20300", "http://localhost:20301", "http://localhost:20300"]);
+  });
+
+  it("the production opener outlives the settle window, then exits non-zero: the hand-off is undone and the waiter recovers", async () => {
+    // Fake child + fake clock under the REAL opener (createSpawnOpener).
+    const stateDir = tmp("dp-871-state-");
+    const winnerRoot = tmp("dp-871-late-w-");
+    const waiterRoot = tmp("dp-871-late-x-");
+    const logs: string[] = [];
+    const children: Array<EventEmitter & OpenerChild> = [];
+    const timers: Array<() => void> = [];
+    const opener = createSpawnOpener({
+      platform: "linux",
+      setTimer: (fn) => { timers.push(fn); return () => {}; },
+      spawn: () => {
+        const c = Object.assign(new EventEmitter(), { unref() {} });
+        children.push(c);
+        return c;
+      },
+    });
+    let now = Date.UTC(2026, 11, 11, 9, 0, 0);
+    const make = (projectRoot: string) => {
+      const daemon = createDaemon({
+        projectRoot,
+        authToken: "t",
+        log: (m) => logs.push(m),
+        exitProcess: () => {},
+        releaseListenSocket: () => {},
+        env: FIRST,
+        openBrowser: opener,
+        autoOpenState: createFileAutoOpenStateStore(stateDir),
+        autoOpenClock: () => now,
+      });
+      daemons.push(daemon);
+      return daemon;
+    };
+    const tick = () => new Promise((r) => setImmediate(r));
+
+    const winnerDone = make(winnerRoot).maybeAutoOpenBrowser(20401);
+    await make(waiterRoot).maybeAutoOpenBrowser(20402); // coalesced, waiting
+    timers.forEach((fn) => fn()); // the opener is still running at 10s
+    await winnerDone;
+    expect(logs.at(-1)).toBe("Companion UI: http://localhost:20401 (browser opener still running after 10s; if no tab appeared, open this URL)");
+    expect(logs.some((l) => /20401.*\bopened\b/.test(l) && !l.includes("if no tab appeared"))).toBe(false);
+    expect(readAutoOpenState(projectHashOf(waiterRoot), stateDir).project).toMatchObject({ status: "suppressed" });
+
+    children[0]!.emit("exit", 3, null); // the late non-zero exit
+    await tick();
+    expect(logs.at(-1)).toBe("Browser opener failed after 10s: Error: xdg-open exited with 3. Companion UI: http://localhost:20401");
+    expect(readAutoOpenState(projectHashOf(winnerRoot), stateDir).project).toMatchObject({ status: "failed", attempts: 1 });
+    expect(readAutoOpenState(projectHashOf(waiterRoot), stateDir).project).toMatchObject({ status: "released" });
+
+    // Recovery: the waiter's next start opens (this time the opener exits 0).
+    now += 1_000;
+    const next = make(waiterRoot).maybeAutoOpenBrowser(20402);
+    expect(children).toHaveLength(2);
+    children[1]!.emit("exit", 0, null);
+    await next;
+    expect(readAutoOpenState(projectHashOf(waiterRoot), stateDir).project).toMatchObject({ status: "opened" });
   });
 
   it("first start opens; a restart and a second project inside the window don't; always opens every time", async () => {

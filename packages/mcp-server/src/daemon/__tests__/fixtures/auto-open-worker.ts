@@ -14,7 +14,7 @@ process.on("message", () => {
     store,
     now: () => Date.now() + offsetMs,
   });
-  if (decision.open) recordAutoOpenResult({ store, projectHash, decision, ok: true });
+  if (decision.open) recordAutoOpenResult({ store, projectHash, decision, outcome: "opened" });
   process.send?.({ type: "decided", decision }, () => process.exit(0));
 });
 process.send?.({ type: "ready" });

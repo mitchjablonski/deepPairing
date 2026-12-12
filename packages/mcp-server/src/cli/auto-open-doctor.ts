@@ -34,7 +34,9 @@ function describeProject(p: AutoOpenProjectRecord | null): string {
   const left = Math.max(0, MAX_LAUNCH_ATTEMPTS - p.attempts);
   const retries = left > 0 ? `retries on the next start (${left} left)` : "no retries left";
   switch (p.status) {
-    case "opened": return `opened (first start ${p.firstStartedAt}); later starts don't open`;
+    case "opened": return p.unconfirmed
+      ? "handed to the browser, not confirmed (the opener was still running after 10s); a late opener failure makes it retry. If no tab appeared, open the URL from daemon.log"
+      : `opened (first start ${p.firstStartedAt}); later starts don't open`;
     case "suppressed": return `handled without a tab: another project's companion opened within the window (first start ${p.firstStartedAt})`;
     case "waiting": return "waiting on another project's companion launch; if it fails or never reports, this project's next start can open";
     case "released": return "another project's launch failed while this one waited; its next start can open";
@@ -46,7 +48,9 @@ function describeProject(p: AutoOpenProjectRecord | null): string {
 function describeClaim(c: AutoOpenClaim | null): string {
   if (!c) return "none recorded";
   const at = new Date(c.claimedAt).toISOString();
-  return c.outcome === "opened" ? `opened at ${at}` : `launch claimed at ${at}, not reported as opened`;
+  return c.outcome === "opened" ? `opened at ${at}`
+    : c.outcome === "handed-off" ? `handed to the browser at ${at}, not confirmed`
+    : `launch claimed at ${at}, not reported as opened`;
 }
 
 /** Read-only status of the auto-open state lock (outside the project and

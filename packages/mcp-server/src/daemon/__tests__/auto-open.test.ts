@@ -66,14 +66,22 @@ class FakeAutoOpenState implements AutoOpenStateStore {
   state: AutoOpenState = { claim: null, projects: {} };
   broken = false;
   onEnter: (() => void) | null = null;
+  /** True while a callback runs: the stand-in for "holds the lock". */
+  inCallback = false;
   update<T>(fn: (s: AutoOpenState) => { state?: AutoOpenState; result: T }): T {
     if (this.broken) throw new Error("EACCES");
     const hook = this.onEnter;
     this.onEnter = null;
     hook?.();
-    const out = fn(this.state);
-    if (out.state) this.state = out.state;
-    return out.result;
+    const outer = this.inCallback;
+    this.inCallback = true;
+    try {
+      const out = fn(this.state);
+      if (out.state) this.state = out.state;
+      return out.result;
+    } finally {
+      this.inCallback = outer;
+    }
   }
   get projects() { return this.state.projects; }
 }
@@ -96,7 +104,7 @@ function decide(store: AutoOpenStateStore, env: NodeJS.ProcessEnv, hash: string,
 /** One start that, when it opens, reports the launch outcome like the daemon. */
 function start(store: AutoOpenStateStore, hash: string, nowMs: number, launchOk = true, env: NodeJS.ProcessEnv = FIRST): AutoOpenDecision {
   const d = decide(store, env, hash, nowMs);
-  if (d.open) recordAutoOpenResult({ store, projectHash: hash, decision: d, ok: launchOk, error: launchOk ? undefined : "no browser" });
+  if (d.open) recordAutoOpenResult({ store, projectHash: hash, decision: d, outcome: launchOk ? "opened" : "failed", error: launchOk ? undefined : "no browser" });
   return d;
 }
 
@@ -141,7 +149,7 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     expect(store.projects.bbbb0002).toMatchObject({ status: "waiting" });
     // While the claim is outstanding the log must not say a tab opened.
     if (!loser.open) expect(describeNoOpen(loser, "http://localhost:1")).toContain("launch is in progress");
-    if (winner.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: winner, ok: true });
+    if (winner.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: winner, outcome: "opened" });
     expect(store.projects.bbbb0002).toMatchObject({ status: "suppressed" });
     expect(start(store, "bbbb0002", T0 + 10 * AUTO_OPEN_COALESCE_MS).open).toBe(false);
   });
@@ -155,7 +163,7 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     for (const [i, h] of hashes.entries()) if (i !== winnerIndex) expect(store.projects[h]).toMatchObject({ status: "waiting" });
 
     const winner = decisions[winnerIndex]!;
-    if (winner.open) recordAutoOpenResult({ store, projectHash: hashes[winnerIndex]!, decision: winner, ok: false, error: "no browser" });
+    if (winner.open) recordAutoOpenResult({ store, projectHash: hashes[winnerIndex]!, decision: winner, outcome: "failed", error: "no browser" });
     expect(store.state.claim).toBeNull();
     const others = hashes.filter((_, i) => i !== winnerIndex);
     for (const h of others) expect(store.projects[h]).toMatchObject({ status: "released" });
@@ -183,17 +191,29 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     // LATER time and persists. Before the fix, A then read B's claim as in the
     // future (stale) and opened a second tab. The injected clock ticks per
     // read, so A's time can only be sampled in-lock if A coalesces.
+    // The outcome alone doesn't discriminate (a 1 ms "future" claim also
+    // coalesces under the absolute-difference window check), so this also
+    // pins WHERE the clock is sampled: every read, A's first included, happens
+    // inside the locked callback, after B's claim.
     const store = new FakeAutoOpenState();
     let clock = T0;
-    const now = () => ++clock;
+    const reads: Array<{ who: string; at: number; inLock: boolean }> = [];
+    let who = "a";
+    const now = () => { reads.push({ who, at: ++clock, inLock: store.inCallback }); return clock; };
     let bDecision: AutoOpenDecision | null = null;
     store.onEnter = () => {
+      who = "b";
       bDecision = decide(store, FIRST, "bbbb0002", now);
+      who = "a";
     };
     const aDecision = decide(store, FIRST, "aaaa0001", now);
     expect(bDecision).toMatchObject({ open: true });
     expect(aDecision).toMatchObject({ open: false, reason: "coalesced" });
     expect(store.state.claim).toMatchObject({ projectHash: "bbbb0002" });
+    expect(reads.every((r) => r.inLock)).toBe(true);
+    const firstA = reads.find((r) => r.who === "a")!;
+    expect(firstA.at).toBeGreaterThan(store.state.claim!.claimedAt);
+    expect(reads.map((r) => r.who)).toEqual(["b", "a"]);
   });
 
   it("first: the open decision returns the in-lock claim time and attempt id", () => {
@@ -208,11 +228,43 @@ describe("decideAutoOpen policy matrix (#871)", () => {
     const old = decide(store, FIRST, "aaaa0001", T0); // never reports in time
     const fresh = decide(store, FIRST, "aaaa0001", T0 + 2 * AUTO_OPEN_COALESCE_MS);
     expect(fresh).toMatchObject({ open: true, reason: "retry" });
-    if (old.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: old, ok: false, error: "late" });
+    if (old.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: old, outcome: "failed", error: "late" });
     expect(store.projects.aaaa0001).toMatchObject({ status: "launching", attempts: 2 });
     expect(store.state.claim).not.toBeNull(); // the newer claim stays
-    if (fresh.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: fresh, ok: true });
+    if (fresh.open) recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: fresh, outcome: "opened" });
     expect(store.projects.aaaa0001).toMatchObject({ status: "opened" });
+  });
+
+  it("first: a launch handed off (opener still running) suppresses its waiters; a LATE failure releases them", () => {
+    const store = new FakeAutoOpenState();
+    const winner = decide(store, FIRST, "aaaa0001", T0);
+    expect(decide(store, FIRST, "bbbb0002", T0 + 1)).toMatchObject({ reason: "coalesced", claimOutcome: "pending" });
+    if (!winner.open) throw new Error("expected open");
+    recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: winner, outcome: "handed-off" });
+    expect(store.projects.aaaa0001).toMatchObject({ status: "opened", unconfirmed: true });
+    expect(store.projects.bbbb0002).toMatchObject({ status: "suppressed", suppressedBy: winner.attemptId });
+    const c = decide(store, FIRST, "cccc0003", T0 + 2);
+    expect(c).toMatchObject({ reason: "coalesced", claimOutcome: "handed-off" });
+    // Never promise a tab: the line says "handed to the browser (not confirmed)".
+    if (!c.open) expect(describeNoOpen(c, "http://localhost:1")).toContain("not confirmed");
+
+    recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: winner, outcome: "failed", error: "xdg-open exited with 3" });
+    expect(store.projects.aaaa0001).toMatchObject({ status: "failed", attempts: 1, lastError: "xdg-open exited with 3" });
+    expect(store.projects.bbbb0002).toMatchObject({ status: "released" });
+    expect(store.projects.cccc0003).toMatchObject({ status: "released" });
+    expect(store.state.claim).toBeNull();
+    expect(start(store, "bbbb0002", T0 + 3)).toMatchObject({ open: true, reason: "first-start" });
+  });
+
+  it("first: a late exit 0 after a hand-off confirms it", () => {
+    const store = new FakeAutoOpenState();
+    const d = decide(store, FIRST, "aaaa0001", T0);
+    if (!d.open) throw new Error("expected open");
+    recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: d, outcome: "handed-off" });
+    recordAutoOpenResult({ store, projectHash: "aaaa0001", decision: d, outcome: "opened" });
+    expect(store.projects.aaaa0001).toEqual(expect.objectContaining({ status: "opened" }));
+    expect(store.projects.aaaa0001!.unconfirmed).toBeUndefined();
+    expect(store.state.claim).toMatchObject({ outcome: "opened" });
   });
 
   it("first: a new project after the window opens again", () => {

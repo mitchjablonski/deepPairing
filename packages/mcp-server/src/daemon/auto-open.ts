@@ -91,7 +91,9 @@ export function resolveAutoOpenMode(raw: string | undefined): { mode: AutoOpenMo
  *   - `opened`: a launch succeeded. Handled.
  *   - `waiting`: coalesced under another project's claim `waitingOn`, whose
  *     outcome isn't known yet. Not handled.
- *   - `suppressed`: coalesced under a claim that DID open a tab. Handled.
+ *   - `suppressed`: coalesced under a claim whose launch opened (or was handed
+ *     to the browser, unconfirmed). Handled — unless that launch later turns
+ *     out to have failed (`suppressedBy`), which releases it.
  *   - `released`: coalesced under a claim whose launch failed. Not handled.
  *   - `failed`: this project's own launch failed. Retried, bounded.
  */
@@ -105,6 +107,11 @@ export interface AutoOpenProjectRecord {
   attemptId?: string;
   /** `waiting` only: the claim this project coalesced under. */
   waitingOn?: string;
+  /** `suppressed` only: the launch whose outcome made it final. */
+  suppressedBy?: string;
+  /** `opened` only: true while the opener was still running at the settle
+   *  window, so no tab is confirmed. A late non-zero exit fails it. */
+  unconfirmed?: boolean;
   lastAttemptAt?: string;
   lastError?: string;
 }
@@ -114,7 +121,9 @@ export interface AutoOpenClaim {
   id: string;
   projectHash: string;
   claimedAt: number;
-  outcome: "pending" | "opened";
+  /** `handed-off`: the opener was still running at the settle window; the
+   *  browser probably has it, but no tab is confirmed. */
+  outcome: "pending" | "opened" | "handed-off";
 }
 
 export interface AutoOpenState {
@@ -211,8 +220,8 @@ export function planStart(
     // Coalesced. A project with its own failed attempt keeps its retry; it
     // just doesn't launch inside someone else's window.
     if (attempts > 0) return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
-    const record: AutoOpenProjectRecord = live.outcome === "opened"
-      ? { projectRoot, firstStartedAt, status: "suppressed", attempts: 0 }
+    const record: AutoOpenProjectRecord = live.outcome !== "pending"
+      ? { projectRoot, firstStartedAt, status: "suppressed", attempts: 0, suppressedBy: live.id }
       : { projectRoot, firstStartedAt, status: "waiting", attempts: 0, waitingOn: live.id };
     return {
       state: { ...state, projects: { ...state.projects, [projectHash]: record } },
@@ -237,35 +246,50 @@ export function planStart(
   };
 }
 
+/** How a launch went, as far as the daemon can tell. */
+export type LaunchOutcome = "opened" | "handed-off" | "failed";
+
 /**
  * The pure transition for a launch outcome. The launching project's record
  * changes only if it still holds THIS attempt (a late result never overwrites
- * a newer attempt). Projects waiting on the attempt are resolved either way:
- * a success makes their suppression final, a failure releases them, and a
- * failure also frees the claim so the next start of any project can open.
+ * a newer attempt). Projects coalesced under the attempt are resolved either
+ * way: a success makes their suppression final, a failure releases them, and
+ * a failure also frees the claim so the next start of any project can open.
+ *
+ * A `failed` that arrives AFTER `handed-off` (the opener outlived the settle
+ * window, then exited non-zero) is the late-exit case: the same transition
+ * undoes the hand-off — the project fails (bounded retry), the projects it
+ * suppressed are released, the claim is freed.
  */
 export function applyLaunchResult(
   state: AutoOpenState,
-  args: { projectHash: string; attemptId: string; ok: boolean; error?: string },
+  args: { projectHash: string; attemptId: string; outcome: LaunchOutcome; error?: string },
 ): AutoOpenState {
-  const { projectHash, attemptId, ok, error } = args;
+  const { projectHash, attemptId, outcome, error } = args;
+  const ok = outcome !== "failed";
   const projects: Record<string, AutoOpenProjectRecord> = {};
   for (const [hash, rec] of Object.entries(state.projects)) {
     if (rec.status === "waiting" && rec.waitingOn === attemptId) {
       const { waitingOn: _w, ...rest } = rec;
-      projects[hash] = { ...rest, status: ok ? "suppressed" : "released" };
+      projects[hash] = ok ? { ...rest, status: "suppressed", suppressedBy: attemptId } : { ...rest, status: "released" };
+    } else if (!ok && rec.status === "suppressed" && rec.suppressedBy === attemptId) {
+      const { suppressedBy: _s, ...rest } = rec;
+      projects[hash] = { ...rest, status: "released" };
     } else {
       projects[hash] = rec;
     }
   }
   const own = projects[projectHash];
-  if (own && own.status === "launching" && own.attemptId === attemptId) {
-    projects[projectHash] = ok
-      ? { ...own, status: "opened" }
-      : { ...own, status: "failed", ...(error ? { lastError: error.slice(0, 300) } : {}) };
+  const ownAttempt = own && own.attemptId === attemptId;
+  const ownOpen = ownAttempt && (own.status === "launching" || (own.status === "opened" && own.unconfirmed === true));
+  if (own && ownOpen) {
+    const { unconfirmed: _u, ...rest } = own;
+    projects[projectHash] = outcome === "opened" ? { ...rest, status: "opened" }
+      : outcome === "handed-off" ? { ...rest, status: "opened", unconfirmed: true }
+      : { ...rest, status: "failed", ...(error ? { lastError: error.slice(0, 300) } : {}) };
   }
   let claim = state.claim;
-  if (claim && claim.id === attemptId) claim = ok ? { ...claim, outcome: "opened" } : null;
+  if (claim && claim.id === attemptId) claim = ok ? { ...claim, outcome } : null;
   return { claim, projects };
 }
 
@@ -305,14 +329,14 @@ export function recordAutoOpenResult(input: {
   store: AutoOpenStateStore;
   projectHash: string;
   decision: Extract<AutoOpenDecision, { open: true }>;
-  ok: boolean;
+  outcome: LaunchOutcome;
   error?: string;
 }): void {
-  const { store, projectHash, decision, ok, error } = input;
+  const { store, projectHash, decision, outcome, error } = input;
   if (!decision.attemptId) return; // `always`: no state
   const attemptId = decision.attemptId;
   try {
-    store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, ok, error }), result: undefined }));
+    store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, outcome, error }), result: undefined }));
   } catch {
     /* best effort: an unreported launch reads as failed once its window ends */
   }
@@ -328,7 +352,9 @@ export function describeNoOpen(decision: Extract<AutoOpenDecision, { open: false
     // Never claim a tab opened while the other launch is only outstanding.
     coalesced: decision.claimOutcome === "opened"
       ? `another project's companion was opened in the last ${minutes} minutes`
-      : `another project's companion launch is in progress; if it fails, this project's next start can open`,
+      : decision.claimOutcome === "handed-off"
+        ? `another project's companion was handed to the browser in the last ${minutes} minutes (not confirmed)`
+        : `another project's companion launch is in progress; if it fails, this project's next start can open`,
     "retries-exhausted": `${MAX_LAUNCH_ATTEMPTS} earlier launch attempts failed`,
     "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`,
   };
@@ -400,7 +426,7 @@ function sanitizeClaim(raw: unknown): AutoOpenClaim | null {
     id: c.id,
     projectHash: typeof c.projectHash === "string" ? c.projectHash : "",
     claimedAt: c.claimedAt,
-    outcome: c.outcome === "opened" ? "opened" : "pending",
+    outcome: c.outcome === "opened" || c.outcome === "handed-off" ? c.outcome : "pending",
   };
 }
 

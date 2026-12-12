@@ -23,7 +23,7 @@ describe("autoOpenDoctorLines (#871)", () => {
     const store = createFileAutoOpenStateStore(stateDir);
     const projectHash = projectHashOf(cwd);
     const d = decideAutoOpen({ env: { DEEPPAIRING_AUTO_OPEN: "first" }, projectHash, projectRoot: cwd, store, now: () => Date.UTC(2026, 0, 2) });
-    if (d.open) recordAutoOpenResult({ store, projectHash, decision: d, ok: false, error: "no browser" });
+    if (d.open) recordAutoOpenResult({ store, projectHash, decision: d, outcome: "failed", error: "no browser" });
 
     const [line] = autoOpenDoctorLines(cwd, { env: {}, homeDir: home, stateDir });
     expect(line!.mark).toBe("info");

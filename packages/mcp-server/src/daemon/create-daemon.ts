@@ -30,7 +30,6 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { ERROR_CODES } from "../error-codes.js";
 import { FileStore } from "../store/file-store.js";
@@ -68,6 +67,7 @@ import {
   type ErrorEmittingWatcher,
 } from "./watchdog.js";
 import { createFileAutoOpenStateStore, decideAutoOpen, describeNoOpen, recordAutoOpenResult, type AutoOpenStateStore } from "./auto-open.js";
+import { createSpawnOpener, isUnconfirmedLaunch, OPEN_SETTLE_MS, type OpenBrowser } from "./browser-opener.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { summarizeProject } from "../store/context-bank.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
@@ -91,33 +91,6 @@ import { isDraftAwaitingReview } from "../mcp/tools/types.js";
  * dep. macOS = open, Linux = xdg-open, Windows = start. Best-effort: failure
  * is logged but non-fatal.
  */
-/**
- * #871 — resolves once the opener has handed off, REJECTS when it demonstrably
- * failed (spawn error, e.g. no xdg-open on headless Linux, or a non-zero exit),
- * so the `first` policy can tell a failed launch from a suppressed one and
- * retry. An opener still running after OPEN_SETTLE_MS counts as launched (some
- * openers stay attached to the browser).
- */
-const OPEN_SETTLE_MS = 10_000;
-function defaultOpenBrowser(url: string): Promise<void> {
-  const cmd = process.platform === "darwin" ? "open"
-    : process.platform === "win32" ? "cmd"
-    : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  return new Promise<void>((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-    const timer = setTimeout(() => resolve(), OPEN_SETTLE_MS);
-    timer.unref();
-    child.on("error", (err) => { clearTimeout(timer); reject(err); });
-    child.on("exit", (code, signal) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(`${cmd} exited with ${code ?? signal}`));
-    });
-    child.unref();
-  });
-}
-
 /** Minimal structural type for the accept socket the upgrade handler rides —
  *  matches how index.ts always called it: `(server as any).on?.("upgrade", …)`. */
 
@@ -181,8 +154,9 @@ export interface CreateDaemonDeps {
    * Production (index.ts) never passes it.
    */
   version?: string;
-  /** H4 — browser opener; injectable so the #152 guard test can observe calls. */
-  openBrowser?: (url: string) => Promise<void>;
+  /** H4 — browser opener; injectable so the #152 guard test can observe calls.
+   *  #871: may resolve to an unconfirmed launch (see browser-opener.ts). */
+  openBrowser?: OpenBrowser;
   /** #871 — the auto-open state (first start per project, machine-wide
    *  coalescing window). Defaults to the file store under ~/.deeppairing. */
   autoOpenState?: AutoOpenStateStore;
@@ -273,7 +247,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     remoteReviewOrigin,
     env = process.env,
     version = SERVER_VERSION,
-    openBrowser = defaultOpenBrowser,
+    openBrowser = createSpawnOpener(),
     autoOpenState = createFileAutoOpenStateStore(),
     autoOpenClock = Date.now,
     watch = (dir, listener) => fs.watch(dir, listener),
@@ -1810,12 +1784,35 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
       now: autoOpenClock,
     });
     if (decision.open) {
+      const record = (outcome: "opened" | "handed-off" | "failed", error?: string) =>
+        recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, outcome, ...(error ? { error } : {}) });
       return openBrowser(url).then(
-        () => recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, ok: true }),
+        (result) => {
+          if (!isUnconfirmedLaunch(result)) {
+            record("opened");
+            return;
+          }
+          // The opener outlived the settle window. Probably the browser has
+          // it, but no tab is confirmed: say so, keep the manual route in the
+          // same line, and treat it as handed off (no blind retry).
+          record("handed-off");
+          log(`Companion UI: ${url} (browser opener still running after ${Math.round(OPEN_SETTLE_MS / 1000)}s; if no tab appeared, open this URL)`);
+          // A late exit resolves it: exit 0 confirms; a non-zero exit is the
+          // reported failure after all — it undoes the hand-off (bounded retry,
+          // coalesced projects released). Nothing awaits this; an opener that
+          // never exits leaves the launch handed off.
+          result.lateExit.then(
+            () => record("opened"),
+            (err) => {
+              log(`Browser opener failed after ${Math.round(OPEN_SETTLE_MS / 1000)}s: ${err}. Companion UI: ${url}`);
+              record("failed", String(err));
+            },
+          );
+        },
         (err) => {
           // A failed ATTEMPT, not a suppression: `first` retries next start.
           log(`Failed to auto-open browser: ${err}. Companion UI: ${url}`);
-          recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, ok: false, error: String(err) });
+          record("failed", String(err));
         },
       );
     }
