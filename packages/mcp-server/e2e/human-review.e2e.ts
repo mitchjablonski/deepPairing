@@ -252,12 +252,12 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
         comments: [{ id: comment.id, parentCommentId: commentId, content: challenge }],
       });
       expect(feedback.verdict).toBeUndefined();
-      const original = await read(artifactId);
-      expect(original).toMatchObject({
+      const sourceAfterReply = await read(artifactId);
+      expect(sourceAfterReply).toMatchObject({
         artifact: { id: artifactId, version: 1, status: "superseded" },
         comments: [removedComment],
       });
-      expect(original.verdict).toBeUndefined();
+      expect(sourceAfterReply.verdict).toBeUndefined();
     });
 
     await test.step("Hold rollout on an untested requirement at 390px", async () => {
