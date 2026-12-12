@@ -92,6 +92,12 @@ You need Claude Code and Node on your `PATH`. Node 22 or 24 is recommended. Node
 
 If something is stuck, run `/deeppairing:doctor` (or `deeppairing doctor`) — it checks daemon, hook, ledger, clock, and standalone end-marker health — and see [docs/troubleshooting.md](docs/troubleshooting.md).
 
+### When several workers share a folder
+
+Open each worker’s returned `artifactUrl` in its own tab. In the expanded sidebar, use **Agents → All** to compare reviews, then select one session to narrow the list. The filter changes what you see. The bottom message box still sends to the session that opened the tab. Check the recipient before sending.
+
+If two workers’ items stay together, compare the links’ `session` values locally. Different `artifact` values can point into the same session. For Claude Code, check the corresponding `session-split` entries in `.deeppairing/server.log`. Two wrappers in `MODE=fallback` share one project session, even with different labels. Check that the launcher passes each session’s own `CLAUDE_CODE_SESSION_ID` to its MCP wrapper. For standalone workers, start separate reviews and reuse each worker’s own `--session-id` for follow-ups. Project rejection rules still apply across sessions.
+
 The Companion names each Claude Code session after the session's own name: the name you give it with `/rename` (or its agent name), otherwise the title Claude Code generates. The wrapper scans a bounded window of the local session transcript (its start and end, then newly appended lines). It may JSON-parse lines that look like name records, but keeps only those name fields, and it refreshes the label when the session is renamed. The name stays in the local daemon's memory and doesn't count as agent activity. To override it, for example from a harness, set `DEEPPAIRING_SESSION_LABEL` in the wrapper environment. An explicit label always takes precedence over a derived name. It accepts up to 80 characters after whitespace normalization, and control and bidirectional-formatting characters are removed. The latest wrapper registration for the session determines its label. Supply the same label when launching a fresh wrapper. Standalone CLI reviews use their existing labels.
 
 ## Standalone CLI

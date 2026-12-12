@@ -23,7 +23,7 @@ function workerEnv(daemon: AttentionDaemon) {
   };
 }
 
-async function connectWorker(daemon: AttentionDaemon, client: Client, nativeId?: string) {
+async function connectWorker(daemon: AttentionDaemon, client: Client, nativeId?: string, label?: string) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("../dist/standalone.js", import.meta.url))],
@@ -31,6 +31,7 @@ async function connectWorker(daemon: AttentionDaemon, client: Client, nativeId?:
     env: {
       ...workerEnv(daemon),
       CLAUDE_PROJECT_DIR: daemon.project,
+      ...(label ? { DEEPPAIRING_SESSION_LABEL: label } : {}),
       ...(nativeId === undefined ? {} : { CLAUDE_CODE_SESSION_ID: nativeId }),
     },
     stderr: "ignore",
@@ -116,6 +117,21 @@ async function checkLink(page: Page, own: Receipt, all: readonly Receipt[]) {
   return verifyWorker;
 }
 
+async function checkSharedSession(page: Page, first: Receipt, second: Receipt) {
+  expect(second.session).toBe(first.session);
+  expect(second.artifactId).not.toBe(first.artifactId);
+  const rows = page.getByTestId("sidebar-scroll").locator("[data-artifact-item]");
+  for (const link of [first, second]) {
+    await page.goto(link.artifactUrl);
+    await expect(page.getByTestId("agents-filter-menu")).toHaveValue(first.session);
+    await expect(rows).toHaveCount(2);
+    for (const { artifactId } of [first, second]) {
+      await expect(rows.and(page.locator(`[data-artifact-item="${artifactId}"]`))).toBeVisible();
+    }
+    await expect(page.locator("[data-dp-pane]:not([inert])")).toHaveAttribute("data-artifact-id", link.artifactId);
+  }
+}
+
 async function closeWorkers(daemon: AttentionDaemon, info: TestInfo, ...clients: Client[]) {
   try {
     const closed = await Promise.allSettled(clients.map((client) => client.close()));
@@ -148,14 +164,7 @@ test("#837 two same-folder MCP links keep their own worker on reload and after A
     // With just one artifact per worker a session-only fallback could look
     // correct. Two links in the same worker must land on different pages.
     const another = await present(daemon, first, firstSession, "Retry timing");
-    expect(another.session).toBe(a.session);
-    expect(another.artifactId).not.toBe(a.artifactId);
-    for (const link of [another, a]) {
-      await page.goto(link.artifactUrl);
-      await expect(page.getByTestId("agents-filter-menu")).toHaveValue(a.session);
-      await expect(page.getByTestId("sidebar-scroll").locator("[data-artifact-item]")).toHaveCount(2);
-      await expect(page.locator("[data-dp-pane]:not([inert])")).toHaveAttribute("data-artifact-id", link.artifactId);
-    }
+    await checkSharedSession(page, another, a);
   } finally {
     await closeWorkers(daemon, info, first, second);
   }
@@ -166,9 +175,10 @@ test("#837 native MCP, fallback MCP and standalone CLI keep separate artifact ro
   const daemon = await AttentionDaemon.create(info);
   const nativeWorker = new Client({ name: "native-review-worker", version: "1" });
   const fallbackWorker = new Client({ name: "fallback-review-worker", version: "1" });
+  const otherFallback = new Client({ name: "other-fallback-worker", version: "1" });
   try {
     const nativeSession = await connectWorker(daemon, nativeWorker, randomUUID());
-    const fallbackSession = await connectWorker(daemon, fallbackWorker);
+    const fallbackSession = await connectWorker(daemon, fallbackWorker, undefined, "Storage");
     const native = await present(daemon, nativeWorker, nativeSession, "Recovery procedure");
     const fallback = await present(daemon, fallbackWorker, fallbackSession, "Storage monitoring");
     const rejectedText = "Keep a local replay file.";
@@ -219,7 +229,12 @@ test("#837 native MCP, fallback MCP and standalone CLI keep separate artifact ro
     await verifyFallback();
     await page.goBack();
     await verifyNative();
+
+    // Diagnostic control: distinct labels cannot split a shared fallback session.
+    const sameSession = await connectWorker(daemon, otherFallback, undefined, "Layout");
+    const other = await present(daemon, otherFallback, sameSession, "Layout details");
+    await checkSharedSession(page, fallback, other);
   } finally {
-    await closeWorkers(daemon, info, nativeWorker, fallbackWorker);
+    await closeWorkers(daemon, info, nativeWorker, fallbackWorker, otherFallback);
   }
 });
