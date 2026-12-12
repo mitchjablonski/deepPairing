@@ -6,7 +6,7 @@
  * validation; an alias still only ASKS. Fakes, not mocks: a real FileStore in
  * a temp project behind the real routes / CLI runner.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -397,5 +397,70 @@ describe("#866 slice 2 review round 3 — the reason is stored once, whatever th
     expect(posted.status).toBe(200);
     expect((await status()).status).toBe(200);
     expect(stored()).toBe(1);
+  });
+});
+
+describe("#866 slice 2 review round 4 — one writer for the reason across a delayed retry", () => {
+  // The companion's sequence: the reason comment posts, the status half fails
+  // before the verdict commits, the human waits past the 5s dedupe window and
+  // retries with the same reason, naming the comment it already posted.
+  let ctx: RoutesTestContext;
+  afterEach(() => { vi.useRealTimers(); destroyRoutesTestContext(); });
+  const REASON = "keep config explicit";
+
+  async function postedThenDelayed(): Promise<string> {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T10:00:00.000Z"));
+    ctx = createRoutesTestContext();
+    ctx.store.createArtifact({ id: "art_cfg", type: "plan", title: TITLE, content: { steps: [] } } as never);
+    const posted = await ctx.app.request("/api/comments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ artifactId: "art_cfg", content: REASON, target: { artifactId: "art_cfg" } }),
+    });
+    expect(posted.status).toBe(200);
+    const id = (await posted.json()).comment.id as string;
+    // (The first status request failed before the verdict committed.)
+    vi.setSystemTime(new Date("2026-12-12T10:00:30.000Z")); // well past the dedupe window
+    return id;
+  }
+  const retry = (body: Record<string, unknown>) => ctx.app.request("/api/artifacts/art_cfg/status", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "rejected", feedback: REASON, concept: "global mutable state for config", ...body }),
+  });
+  const humanComments = () => ctx.store.getCommentsForArtifact("art_cfg").filter((c) => c.author === "human");
+
+  it("retry with an alias added: one saved comment, the reason in the ledger, the alias saved", async () => {
+    const id = await postedThenDelayed();
+    const res = await retry({ aliases: ["config singleton"], reasonCommentId: id });
+    expect(res.status).toBe(200);
+    expect(humanComments().map((c) => [c.id, c.content])).toEqual([[id, REASON]]);
+    const row = ctx.store.getSessionMemory().rejectedApproaches[0]!;
+    expect(row).toMatchObject({ reason: REASON, aliases: ["config singleton"] });
+    expect(ctx.store.getArtifacts().find((a) => a.id === "art_cfg")?.status).toBe("rejected");
+  });
+
+  it("retry with nothing changed: one saved comment, the reason in the ledger", async () => {
+    const id = await postedThenDelayed();
+    expect((await retry({ reasonCommentId: id })).status).toBe(200);
+    expect(humanComments().map((c) => [c.id, c.content])).toEqual([[id, REASON]]);
+    expect(ctx.store.getSessionMemory().rejectedApproaches[0]!.reason).toBe(REASON);
+  });
+
+  it("a reference that doesn't match (unknown id, or different text) is ignored: the reason is still stored", async () => {
+    const id = await postedThenDelayed();
+    expect((await retry({ reasonCommentId: "cmt_nope" })).status).toBe(200);
+    expect(humanComments().filter((c) => c.content === REASON)).toHaveLength(2);
+    destroyRoutesTestContext();
+    const id2 = await postedThenDelayed();
+    expect(id2).not.toBe(id);
+    const res = await ctx.app.request("/api/artifacts/art_cfg/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "rejected", feedback: "a different reason", reasonCommentId: id2 }),
+    });
+    expect(res.status).toBe(200);
+    expect(humanComments().map((c) => c.content).sort()).toEqual(["a different reason", REASON].sort());
   });
 });

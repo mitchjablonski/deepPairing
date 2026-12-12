@@ -574,7 +574,9 @@ export interface ArtifactState {
     // approval, preserved across a preceding comment submission or owner guard.
     // #866 slice 2 — `aliases`: on reject only, the other names the human
     // typed at the reject step, saved as confirmed aliases on the stance.
-    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean; reviewedRevision?: string; aliases?: string[] },
+    // `reasonCommentId`: on reject only, the reason comment an earlier attempt
+    // of this reject already posted (the route then writes no second copy).
+    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean; reviewedRevision?: string; aliases?: string[]; reasonCommentId?: string },
   ) => Promise<void>;
 
   resolveDecision: (
@@ -1357,6 +1359,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       ...(reviewedRevision ? { reviewedRevision } : {}),
       ...(status === "approved" && opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
       ...(status === "rejected" && opts?.aliases?.length ? { aliases: opts.aliases } : {}),
+      ...(status === "rejected" && opts?.reasonCommentId ? { reasonCommentId: opts.reasonCommentId } : {}),
     };
     try {
       await optimisticArtifactPatch(

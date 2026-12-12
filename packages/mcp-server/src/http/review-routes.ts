@@ -953,7 +953,7 @@ export function createReviewRoutes({
       log(`[status] REJECTED — body schema invalid for ${artifactId} (header.sid=${sid ?? "(none)"}, store.sid=${storeSid}): ${parsed.error.issues[0]?.message}`);
       return c.json(formatZodIssues(parsed.error), 400);
     }
-    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
+    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments, reasonCommentId } = parsed.data;
     // #866 slice 2 — "Other names for this?" from the companion's reject step.
     // Blank entries are dropped; an all-blank list is the same as none.
     const rejectAliases = (parsed.data.aliases ?? []).filter((a) => a.trim().length > 0);
@@ -1285,7 +1285,15 @@ export function createReviewRoutes({
       // concurrent proposal rewrite. flush() keeps comments durable while it
       // rejects the unsafe artifact merge below, so the 409 is truthful about
       // the verdict without silently discarding the user's words.
-      if (feedback) {
+      // #866 slice 2 review — ONE writer for the reason: a retried reject
+      // whose reason comment an earlier attempt already posted names it, and
+      // that exact comment stands for this verdict (no second copy, however
+      // long after the dedupe window). The ledger still records `feedback`.
+      const reasonAlreadyStored = !!feedback && !!reasonCommentId && status === "rejected" && target.type !== "page" &&
+        (await store.getCommentsForArtifact(artifactId)).some((cm) =>
+          cm.id === reasonCommentId && cm.author === "human" && cm.target.artifactId === artifactId &&
+          !cm.parentCommentId && cm.content.trim() === feedback.trim());
+      if (feedback && !reasonAlreadyStored) {
         const comment = pageFeedbackComment ?? await addFeedbackComment(feedback);
         broadcast({ type: "comment_added", comment }, sid);
       }

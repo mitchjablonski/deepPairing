@@ -329,7 +329,9 @@ export function ArtifactStatusActions({
   // #866 slice 2 review — the reject reason already posted as a comment by a
   // reject whose status half then failed; a retry with the same text must not
   // post it again.
-  const postedRejectReasonRef = useRef<string | null>(null);
+  // `id` is the server's comment id: the status call names it so the route
+  // writes no second copy (one writer for the reason, #866 round 4).
+  const postedRejectReasonRef = useRef<{ text: string; id?: string } | null>(null);
   // #686 P2d — the daemon refused a skeleton plan approve (stale view / open
   // line comments); shown in place next to the approve control.
   // #792 — keyed to the revision it answers, so a live revision hides it.
@@ -845,12 +847,18 @@ export function ArtifactStatusActions({
       // refuses before writing anything) and a corrected retry stores one.
       const rejectNames = action === "rejected" && !suppressRejectConcept ? splitRejectAliases(rejectAliases) : [];
       const statusOwnsReason = (artifact.type === "page" && action !== "approved") || rejectNames.length > 0;
-      const reasonAlreadyPosted = action === "rejected" && postedRejectReasonRef.current === trimmedComment;
+      const reasonAlreadyPosted = action === "rejected" && postedRejectReasonRef.current?.text === trimmedComment;
       if (trimmedComment && !statusOwnsReason && !reasonAlreadyPosted) {
         const sessionAtComment = useConnectionStore.getState().sessionId;
         await submitComment(artifact.id, trimmedComment);
         commentPosted = true;
-        if (action === "rejected") postedRejectReasonRef.current = trimmedComment;
+        // The server-id'd comment submitComment just reconciled into the store
+        // (never a provisional `local_` one).
+        const postedId = action === "rejected"
+          ? [...(useArtifactStore.getState().comments[artifact.id] ?? [])].reverse()
+            .find((cm) => cm.author === "human" && cm.content === trimmedComment && !cm.parentCommentId && !cm.id.startsWith("local_"))?.id
+          : undefined;
+        if (action === "rejected") postedRejectReasonRef.current = { text: trimmedComment, ...(postedId ? { id: postedId } : {}) };
         // #407 review — the tab SWITCHED sessions while the comment was in the
         // air (it still went to this artifact's session). The status half must
         // not follow: it would post this artifact's id under the NEW binding.
@@ -882,9 +890,17 @@ export function ArtifactStatusActions({
         // #866 slice 2 — the other names the human typed at the reject step
         // (never on a debrief reject, which records no stance).
         const aliases = rejectNames;
-        // Callers without names keep the exact four-argument call shape.
-        if (aliases.length > 0) {
-          await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, { aliases });
+        // #866 round 4 — the reason comment this reject already posted (this
+        // attempt or an earlier one whose status half failed): named, so the
+        // route records the reason without storing a second copy.
+        const posted = action === "rejected" && trimmedComment && postedRejectReasonRef.current?.text === trimmedComment
+          ? postedRejectReasonRef.current.id : undefined;
+        // Callers without names or a posted reason keep the exact four-argument call shape.
+        if (aliases.length > 0 || posted) {
+          await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, {
+            ...(aliases.length > 0 ? { aliases } : {}),
+            ...(posted ? { reasonCommentId: posted } : {}),
+          });
         } else {
           await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
         }

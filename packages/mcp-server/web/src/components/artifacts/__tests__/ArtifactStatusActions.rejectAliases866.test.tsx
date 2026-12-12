@@ -23,12 +23,17 @@ function artifact(): Artifact {
 interface Sent { url: string; body: Record<string, unknown> | null }
 let sent: Sent[] = [];
 let statusReply: Record<string, unknown> = { status: "updated", artifactId: "art_x" };
+let failNextStatus = false;
 /** The daemon refuses names the companion can't check (recovery paths). */
 const DAEMON_ONLY_BAD = "stance retire";
 
 async function fakeDaemon(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
   sent.push({ url, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+  if (url.includes("/status") && failNextStatus) {
+    failNextStatus = false;
+    return new Response(JSON.stringify({ error: "busy", code: "lock_busy" }), { status: 503, headers: { "Content-Type": "application/json" } });
+  }
   if (url.includes("/status")) {
     const aliases = (sent[sent.length - 1]!.body?.aliases ?? []) as string[];
     if (aliases.includes(DAEMON_ONLY_BAD)) {
@@ -36,7 +41,9 @@ async function fakeDaemon(input: RequestInfo | URL, init?: RequestInit): Promise
     }
     return new Response(JSON.stringify(statusReply), { status: 200, headers: { "Content-Type": "application/json" } });
   }
-  return new Response(JSON.stringify({ id: "cmt_1" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  const body = sent[sent.length - 1]!.body ?? {};
+  const comment = { id: "cmt_reason1", sessionId: "s1", target: body.target, parentCommentId: null, author: "human", content: body.content, acknowledged: false, createdAt: new Date().toISOString() };
+  return new Response(JSON.stringify({ comment }), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
 const statusBodies = () => sent.filter((s) => s.url.includes("/status")).map((s) => s.body!);
@@ -44,6 +51,7 @@ const commentPosts = () => sent.filter((s) => s.url.includes("/api/comments"));
 
 beforeEach(() => {
   sent = [];
+  failNextStatus = false;
   statusReply = { status: "updated", artifactId: "art_x" };
   useArtifactStore.getState().reset();
   useArtifactStore.setState({ artifacts: [artifact()] });
@@ -164,5 +172,34 @@ describe("#866 slice 2 — other names at the reject step", () => {
     const fields = screen.getAllByLabelText(/other words you or the agent might use/i);
     expect(fields).toHaveLength(2);
     expect(fields[0]!.id).not.toBe(fields[1]!.id);
+  });
+
+  it("round 4: a failed status after the reason posted, then a retry with an alias added, names the posted comment and posts no second one", async () => {
+    failNextStatus = true;
+    await openReject();
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(1));
+    expect(commentPosts()).toHaveLength(1);
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    await userEvent.type(screen.getByLabelText(/other words you or the agent might use/i), "config singleton");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reject & remember" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(2));
+    expect(statusBodies()[1]).toMatchObject({ feedback: "keep config explicit", aliases: ["config singleton"], reasonCommentId: "cmt_reason1" });
+    expect(commentPosts()).toHaveLength(1);
+  });
+
+  it("round 4: the same retry with nothing changed names the posted comment too", async () => {
+    failNextStatus = true;
+    await openReject();
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(1));
+    expect(statusBodies()[0]).toMatchObject({ reasonCommentId: "cmt_reason1" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reject & remember" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(2));
+    expect(statusBodies()[1]).toMatchObject({ feedback: "keep config explicit", reasonCommentId: "cmt_reason1" });
+    expect(statusBodies()[1]).not.toHaveProperty("aliases");
+    expect(commentPosts()).toHaveLength(1);
   });
 });

@@ -172,6 +172,14 @@ export const StatusUpdateBodySchema = z.object({
    */
   aliases: z.array(z.string().max(500)).max(64).optional(),
   /**
+   * #866 slice 2 review — on reject only: the id of the human comment that
+   * already carries this reason (posted by an earlier attempt of the same
+   * reject whose status half failed). When it names a human comment on this
+   * artifact with exactly this text, the route records the reason in the
+   * ledger but writes no second comment. Anything else is ignored.
+   */
+  reasonCommentId: z.string().max(64).optional(),
+  /**
    * #521 — marks an approval as the confidence auto-approve countdown (not a
    * human click). The server re-checks, at commit, that the current autonomy
    * level still permits it and refuses (409 auto_approve_not_permitted) if not.
