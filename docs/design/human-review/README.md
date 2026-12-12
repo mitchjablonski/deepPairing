@@ -11,7 +11,7 @@ deeppairing present page --file proposal.html
 deeppairing read-page-feedback --session-id SESSION --artifact-id V1 --wait-ms 30000
 ```
 
-For interactive feedback, open the Companion URL in a browser on the same machine as the proposing agent’s daemon. Remote review links are read-only. Keep the first receipt’s `artifactUrl` to revisit the original. Use its session and artifact IDs. If the wait times out, read again before replying. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
+For interactive feedback, open the Companion URL in a browser on the same machine as the proposing agent’s daemon. Remote review links are read-only. Save the first receipt’s `artifactUrl`, session ID and artifact ID so you can revisit the original. If the wait times out, read again before replying. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
 
 **Missing context.** Use a fresh copy of the same proposal in a separate scratch review. Make just two edits. Leave the title, options, sign-out question and facilitator prompts unchanged.
 
@@ -32,7 +32,9 @@ Reply to the exact ordinary comment or question on its original version. Suggest
 
 If the reviewer wants recovery across restarts, for example, counter with retention only until the tab closes and private to the original account. Ask them to choose. Copy the page to `proposal-v2.html` and preserve `#sign-out` and `#recovery` on retained passages. Show the actual change beside the concern and say what you adopted, countered or left open and why. Put any unresolved choice above the details.
 
-Use the revision receipt’s new `artifactId` to review the successor. Ask the reviewer to find where their input made a difference and what remains undecided. Check readability at 390px. Keep original feedback and page-level notes reachable on their source version. To challenge anchoring, place identical synthetic comments on the two passages before revision, move one passage and remove another selected phrase. Check whether the reviewer can find both original notes.
+While the review is still open, append `&view=focus` to the original receipt’s `artifactUrl`, keeping its `session` and `artifact` query parameters. The regular Companion link can fall back to the session after the original is superseded. In the original page’s comment list, select the note and open **Thread** to read the reply. Follow **Open v2** to the successor and check that its artifact ID matches the revision receipt. Ask the reviewer to find where their input made a difference and what remains undecided. Check readability at 390px. Keep original feedback and page-level notes reachable on their source version. To challenge anchoring, place identical synthetic comments on the two passages before revision, move one passage and remove another selected phrase. Check whether the reviewer can find both original notes.
+
+The automated walkthrough uses a real browser comment and a synthetic agent response sent through the daemon API. The command sequence above is for the manual walkthrough.
 
 ## Ask what would justify rollout
 
