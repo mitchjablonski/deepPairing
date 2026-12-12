@@ -36,12 +36,12 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, StanceAliasEdit, StanceAliasEditOptions, StanceAliasEditResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
-import { normalizeConceptKey } from "../mcp/preflight-validator.js";
+import { normalizeConceptKey, cleanStanceAliases, MAX_STANCE_ALIASES } from "../mcp/preflight-validator.js";
 
-import { isPublishableStance, stanceIdOf } from "./stance-add.js";
+import { isPublishableStance, stanceIdOf, stanceRevisionOf } from "./stance-add.js";
 import { decisionApprovalKeys } from "./decision-approval.js";
 import { PageRevisionFeedbackConflictError, provePageRevisionFeedback, type PageRevisionFeedbackProof } from "./page-revision-feedback.js";
 
@@ -177,7 +177,25 @@ export type SessionSnapshotView = Pick<FileStore,
 
 /** #620 — Narrow project-preferences view for CLI `stance list` / `stance retire`:
  *  never creates a session directory, loads session files, or replays mirrors. */
-export type ProjectPreferencesStoreView = Pick<FileStore, "getSessionMemory" | "previewStanceRetire" | "retireStance" | "dispose">;
+export type ProjectPreferencesStoreView = Pick<FileStore, "getSessionMemory" | "previewStanceRetire" | "retireStance" | "updateStanceAliases" | "dispose">;
+
+/** #866 slice 2 — a cleaned alias list as an optional field (absent when empty). */
+function withAliasList<K extends "aliases" | "suggestedAliases">(key: K, raw: unknown): Partial<Record<K, string[]>> {
+  const list = cleanStanceAliases(raw);
+  return list.length ? ({ [key]: list } as Partial<Record<K, string[]>>) : {};
+}
+
+/** #866 slice 2 — merge agent suggestions into a row's inert suggestion list,
+ *  skipping ones already confirmed. True when the row changed. */
+function mergeSuggestedAliases(row: RejectedApproach, suggested: readonly string[]): boolean {
+  if (suggested.length === 0) return false;
+  const confirmed = new Set((row.aliases ?? []).map((a) => a.toLowerCase()));
+  const before = row.suggestedAliases ?? [];
+  const next = cleanStanceAliases([...before, ...suggested.filter((a) => !confirmed.has(a.toLowerCase()))]);
+  if (isDeepStrictEqual(before, next)) return false;
+  row.suggestedAliases = next;
+  return true;
+}
 
 export class FileStore implements IStore {
   private static readonly sessionSnapshot = Symbol("sessionSnapshot");
@@ -3005,6 +3023,7 @@ export class FileStore implements IStore {
    */
   addStance(params: AddStanceParams): AddStanceResult {
     const { concept, reason, addedVia, requestedBy, maxRows } = params;
+    const suggested = cleanStanceAliases(params.suggestedAliases);
     const key = normalizeConceptKey(concept);
     let result: AddStanceResult | null = null;
     this.mutatePreferences((prefs) => {
@@ -3022,6 +3041,7 @@ export class FileStore implements IStore {
           // included — treats it exactly like a fresh `stance add`. The
           // existing reason is kept (an existing reason is never replaced).
           delete existing.origin;
+          mergeSuggestedAliases(existing, suggested);
           existing.concept = concept;
           existing.addedVia = addedVia;
           existing.requestedBy = requestedBy;
@@ -3032,7 +3052,15 @@ export class FileStore implements IStore {
           result = { status: "widened", row: { ...existing } };
           return true;
         }
-        if (existing.reason) { result = { status: "exists", row: { ...existing } }; return false; }
+        if (existing.reason) {
+          // #866 slice 2 — suggestions are inert (never matched), so merging
+          // them into an existing row changes nothing it gates. Written
+          // losslessly: only that row's raw entry changes.
+          const changed = mergeSuggestedAliases(existing, suggested) && this.writeSuggestedAliasesRaw(prefs, existing, key);
+          result = { status: "exists", row: { ...existing } };
+          return changed;
+        }
+        mergeSuggestedAliases(existing, suggested);
         // Same rule as recordRejectedApproach's dedupe: fill a missing reason,
         // never replace one. The reason is display-only, so what the row
         // matches doesn't change; its concept and provenance stay as they were.
@@ -3044,7 +3072,7 @@ export class FileStore implements IStore {
         return true;
       }
       if (rejected.length >= maxRows) { result = { status: "cap_reached", count: rejected.length }; return false; }
-      const row: RejectedApproach = { description: concept, concept, reason, rejectedAt: new Date().toISOString(), instanceId: nanoid(10), addedVia, requestedBy };
+      const row: RejectedApproach = { description: concept, concept, reason, rejectedAt: new Date().toISOString(), instanceId: nanoid(10), addedVia, requestedBy, ...(suggested.length ? { suggestedAliases: suggested } : {}) };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result = { status: "recorded", row: { ...row } };
@@ -3193,6 +3221,9 @@ export class FileStore implements IStore {
             // #680 slice 4 — same: a later write must not strip a page stance's anchor.
             ...withSourceAnchor((entry as { sourceAnchor?: unknown } | null)?.sourceAnchor),
             ...(isRejectedApproachOrigin((entry as { origin?: unknown } | null)?.origin) ? { origin: "page_rule_out" as const } : {}),
+            // #866 slice 2 — kept so a later write doesn't strip them.
+            ...withAliasList("aliases", (entry as { aliases?: unknown } | null)?.aliases),
+            ...withAliasList("suggestedAliases", (entry as { suggestedAliases?: unknown } | null)?.suggestedAliases),
           },
     ).filter((r) => r.description);
   }
@@ -3391,6 +3422,101 @@ export class FileStore implements IStore {
       matched[idx] = true;
     }
     return true;
+  }
+
+  /**
+   * #866 slice 2 — add or remove HUMAN-confirmed aliases on THE row with
+   * this stanceIdOf, in one preferences transaction. Called only from the
+   * human doors (the companion's bearer-gated route and the interactive
+   * `deeppairing stance alias`); no MCP tool reaches it. Inputs are validated
+   * by the caller (validateStanceAliasEdit). Bound to the reviewed row like
+   * retire: refused (nothing written) when the row is gone, duplicated, or no
+   * longer at `options.expectedRevision`, and when the edit would pass
+   * MAX_STANCE_ALIASES, all checked under the preferences lock. Lossless:
+   * only the matching raw entry changes (a legacy string row becomes an object), and
+   * every other entry is written back as read. Add/confirm/remove/dismiss are
+   * distinct (see StanceAliasEdit): remove never touches suggestions, dismiss
+   * never touches aliases, and a name no longer where the human saw it is a
+   * stale "changed".
+   */
+  updateStanceAliases(id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions): StanceAliasEditResult {
+    const targetId = id.trim().toLowerCase();
+    const list = (v: string[] | undefined) => cleanStanceAliases(v ?? [], Number.MAX_SAFE_INTEGER);
+    const lower = (v: string[]) => new Set(v.map((a) => a.toLowerCase()));
+    const add = list(edit.add);
+    const confirm = list(edit.confirm);
+    const remove = lower(list(edit.remove));
+    const dismiss = lower(list(edit.dismiss));
+    let result: StanceAliasEditResult = { status: "not_found", id: targetId };
+    this.mutatePreferences((prefs) => {
+      const rawList: unknown = prefs.rejectedApproaches;
+      if (!Array.isArray(rawList)) return false;
+      // #866 review — bind to the ONE row the human reviewed, under the lock.
+      const matches: Array<{ index: number; view: RejectedApproach }> = [];
+      for (let i = 0; i < rawList.length; i++) {
+        const view = this.normalizeRejectedApproaches([rawList[i]])[0];
+        if (view && stanceIdOf(view) === targetId) matches.push({ index: i, view });
+      }
+      if (matches.length === 0) return false;
+      if (matches.length > 1) { result = { status: "ambiguous", id: targetId, count: matches.length }; return false; }
+      const { index, view } = matches[0]!;
+      if (options?.expectedRevision !== undefined && stanceRevisionOf(view) !== options.expectedRevision) {
+        result = { status: "changed", id: targetId, reason: "revision" };
+        return false;
+      }
+      const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
+      const active = lower(before.aliases);
+      const suggested = lower(before.suggestedAliases);
+      // #866 review — membership the human saw, checked under the lock. A
+      // Dismiss of a name since confirmed, or a Confirm of a suggestion since
+      // dismissed, is stale: nothing is written and the caller refreshes.
+      const stale = [
+        ...[...dismiss].filter((a) => active.has(a)),
+        ...confirm.filter((a) => !suggested.has(a.toLowerCase()) && !active.has(a.toLowerCase())),
+      ];
+      if (stale.length) {
+        result = { status: "changed", id: targetId, reason: "membership", names: stale };
+        return false;
+      }
+      // `remove` touches only aliases; `dismiss` only suggestions.
+      // Uncapped here so the cap is a refusal, never a silent drop.
+      const aliases = cleanStanceAliases([...before.aliases.filter((a) => !remove.has(a.toLowerCase())), ...add, ...confirm], Number.MAX_SAFE_INTEGER);
+      if (aliases.length > MAX_STANCE_ALIASES && aliases.length > before.aliases.length) {
+        result = { status: "too_many", id: targetId, count: aliases.length, max: MAX_STANCE_ALIASES };
+        return false;
+      }
+      const confirmed = lower(aliases);
+      const suggestions = before.suggestedAliases.filter((a) => !dismiss.has(a.toLowerCase()) && !confirmed.has(a.toLowerCase()));
+      const unchanged = isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions);
+      result = { status: unchanged ? "unchanged" : "updated", id: targetId, aliases, suggestedAliases: suggestions };
+      if (unchanged) return false;
+      const entry: Record<string, unknown> = typeof rawList[index] === "string"
+        ? { description: rawList[index] }
+        : { ...(rawList[index] as Record<string, unknown>) };
+      if (aliases.length) entry.aliases = aliases; else delete entry.aliases;
+      if (suggestions.length) entry.suggestedAliases = suggestions; else delete entry.suggestedAliases;
+      rawList[index] = entry;
+      return true;
+    });
+    return result;
+  }
+
+  /** #866 slice 2 — put `row.suggestedAliases` onto the FIRST raw entry with
+   *  this concept key (the one addStance's `find` picked), leaving every other
+   *  raw entry as read. */
+  private writeSuggestedAliasesRaw(prefs: Record<string, any>, row: RejectedApproach, key: string): boolean {
+    const rawList: unknown = prefs.rejectedApproaches;
+    if (!Array.isArray(rawList)) return false;
+    for (let i = 0; i < rawList.length; i++) {
+      const view = this.normalizeRejectedApproaches([rawList[i]])[0];
+      if (!view) continue;
+      if (normalizeConceptKey(view.description) !== key && !(typeof view.concept === "string" && normalizeConceptKey(view.concept) === key)) continue;
+      const entry: Record<string, unknown> = typeof rawList[i] === "string" ? { description: rawList[i] } : { ...(rawList[i] as Record<string, unknown>) };
+      entry.suggestedAliases = row.suggestedAliases ?? [];
+      rawList[i] = entry;
+      return true;
+    }
+    return false;
   }
 
   previewStanceRetire(id: string): StanceRetirePreview {
@@ -4284,6 +4410,7 @@ export class FileStore implements IStore {
       getSessionMemory: (options?: { readOnly?: boolean }) => store.getSessionMemory(options),
       previewStanceRetire: (id: string) => store.previewStanceRetire(id),
       retireStance: (id: string, options?: RetireStanceOptions) => store.retireStance(id, options),
+      updateStanceAliases: (id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions) => store.updateStanceAliases(id, edit, options),
       dispose: () => store.dispose(),
     });
   }

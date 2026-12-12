@@ -190,7 +190,20 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     (stemmed words in one line or sentence, a short synonym and abbreviation
     list), not meaning: a paraphrase that shares no words is not caught. A
     match that only appears while removing or replacing the approach ("remove
-    X", "don't switch to X") always asks, even under strict-stop.
+    X", "don't switch to X") always asks, even under strict-stop. So does a
+    match on an alias you confirmed for a stance; an alias never refuses.
+    For a `present_*` proposal either match is advice, not a hold: the
+    proposal is admitted with a note, and your existing autonomy and
+    confidence auto-approval settings still apply.
+    Aliases widen the gate, so they are written only through the human doors:
+    the companion's route and the interactive `deeppairing stance alias`.
+    These are cooperative safeguards, not proof that a human acted. MCP has a
+    suggestion-only path (`record_stance`'s `suggestedAliases`, inert until
+    confirmed). The companion route is gated by the daemon bearer, which the
+    MCP wrapper also holds, so a process with that token can call it. The
+    CLI's TTY check and the Bash ask hook make the obvious agent path a human
+    prompt, but a scripted pty or a command assembled at runtime gets past
+    them (see the Bash hook below).
   - **deepPairing's own state (`deeppairing-state`).** The edit targets
     `.deeppairing/preferences.json` (your stances: an edit there could quietly
     retire one), `.deeppairing/team.json` (your team's committed rules), any
@@ -291,10 +304,11 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     rejection there and it sticks across sessions.
 - **PreToolUse, `Bash` only (`hooks/stance-allow-ask.sh`)** — a POSIX
   `sh` + `awk` script, so no `node` start per shell command. If the agent's
-  `Bash` command contains the words `stance allow` or `stance retire` (any
-  case, any whitespace between) or the grant route's path
-  `preflight-blocks/…/exception`, it returns `permissionDecision: "ask"` with
-  "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it." Before
+  `Bash` command contains the words `stance allow`, `stance retire` or
+  `stance alias` (any case, any whitespace between) or the grant route's path
+  `preflight-blocks/…/exception` or the alias route's path
+  `api/stances/…/aliases`, it returns `permissionDecision: "ask"` with
+  "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it." Before
   matching it decodes JSON escapes and normalises what a shell would: quotes
   and backslashes are dropped, and `$IFS`/`${IFS}` and a backslash-newline
   count as whitespace. For every other command it prints nothing and exits 0.
@@ -365,7 +379,8 @@ Invitation issuance uses a separate per-start capability stored in a private
 per-user directory on supported Linux filesystems. The ordinary daemon bearer
 cannot issue invitations. The CLI asks for typed confirmation in an
 interactive terminal. Claude Code's Bash hook also asks before commands
-containing the words `remote invite`, with the permission-mode limits above. Processes that can run as your OS user can access the
+containing the words `remote invite`, with the permission-mode limits above (a
+command that also changes a stance gets one ask naming both). Processes that can run as your OS user can access the
 operator capability. Use a separate OS account or a sandbox if you need
 isolation from code running as that user. The daemon disables issuance when it
 cannot verify private storage, including on native Windows.

@@ -60,6 +60,12 @@ export const PreflightNearMissSchema = z.object({
    * admitted for review instead of refused; `why` names the cue.
    */
   negated: z.boolean().optional(),
+  /**
+   * #866 slice 2 — set when a session stance matched only through this
+   * human-confirmed alias. Admitted for review instead of refused, like
+   * `negated`.
+   */
+  alias: z.string().optional(),
 });
 
 export const PreflightBlockSummarySchema = z.object({

@@ -8,6 +8,7 @@ import { useLedgerStore, ensureLedgerSubscriptions } from "../stores/ledger";
 import { LedgerPanel, SeedAffordance, FilterPill, EntryRow } from "./ledger/LedgerPanel";
 import { DigestPanel } from "./ledger/DigestPanel";
 import { TeamPanel } from "./ledger/TeamPanel";
+import { StanceAliases } from "./ledger/StanceAliases";
 import { isDigestEnabled } from "./ledger/types";
 import type { Tab, PhilosophyEntry, DigestData, TeamPreferencesData, Filter } from "./ledger/types";
 
@@ -164,6 +165,8 @@ export function LedgerDrawer({
           <>
             {/* #470 — allowances per stance, with Revoke. */}
             <LedgerAllowances />
+            {/* #866 slice 2 — this project's stances and their aliases. */}
+            <StanceAliases />
             <div className="px-5 py-3 border-b border-border-default flex gap-1 flex-wrap">
               <FilterPill active={filter === "all"} onClick={() => setFilter("all")} label={`All (${entries?.length ?? 0})`} />
               <FilterPill active={filter === "avoid"} onClick={() => setFilter("avoid")} label={`Avoid (${avoid})`} tone="red" />
