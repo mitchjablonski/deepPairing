@@ -125,9 +125,9 @@ interface ConnectionState {
    * #711 gate 4 — this tab's standalone review has ended (or its End marker
    * cannot be verified, `code: "session_marker_invalid"`). Set from the
    * daemon's `review_ended` frame — pushed when End completes, or sent on
-   * connect after End — and cleared on the next connect, which re-sends it
-   * while it still holds. Writes are refused server-side either way; this
-   * only lets the UI say so up front.
+   * connect after End. Confirmed End stays with this binding across reconnects. A
+   * repairable invalid marker is checked anew on each connect. The daemon
+   * independently refuses writes while the review is closed or unverifiable.
    */
   reviewEnded: { endedAt?: string; code: "session_ended" | "session_marker_invalid" } | null;
   /** D8 (H4) — epoch ms of the FIRST disconnect of the current outage; null while connected. */
@@ -410,6 +410,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
   ) {
     const inboundSid = data.type === "connected" ? data.state?.sessionId : undefined;
     const currentSid = get().sessionId;
+    const reviewEndedAtReceipt = get().reviewEnded;
     const isNewDaemon =
       data.type === "connected" &&
       get().daemonStartedAt != null &&
@@ -512,8 +513,18 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
             ? connectedSid // discard stale local sid; trust the new daemon
             : (connectedSid ?? get().sessionId);
 
+          const previousProjectRoot = get().projectRoot;
+          const previousProjectHash = get().projectHash;
+          const projectChanged =
+            (previousProjectRoot !== null && typeof data.projectRoot === "string" && previousProjectRoot !== data.projectRoot) ||
+            (previousProjectHash !== null && typeof data.projectHash === "string" && previousProjectHash !== data.projectHash);
+          // The End frame can arrive while the snapshot import is pending.
+          // Drop old project evidence without clearing a fresh frame for this socket.
+          const clearReviewEnded = sessionId !== previousSessionId ||
+            (projectChanged && get().reviewEnded === reviewEndedAtReceipt);
           set({
             sessionId,
+            ...(clearReviewEnded ? { reviewEnded: null } : {}),
             projectRoot: data.projectRoot ?? null,
             // AA4 — capture the daemon's projectHash so api.ts can echo
             // it on every mutation as X-Project-Hash.
@@ -1302,7 +1313,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         // also erase a fast replacement snapshot. Same-binding reconnects and
         // deliberate replay retention continue through their existing paths.
         useArtifactStore.getState().reset();
-        set({ hydrated: false, hydratedBinding: null, agentActivityAt: null, agentActiveSince: null });
+        set({ hydrated: false, hydratedBinding: null, agentActivityAt: null, agentActiveSince: null, reviewEnded: null });
       }
       set({ adapter, ...(sessionId !== undefined ? { sessionId } : {}) });
 
@@ -1314,7 +1325,12 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         // the bounded probe may decline to reload and must not strand it.
         reloadIfChunkFailedOffline();
         thisConnection = ++connectionGeneration;
-        set({ connected: true, disconnectedSince: null, staleDaemon: false, snapshotUnavailable: false, sessionConflict: false, reviewEnded: null });
+        // Confirmed End is durable. Keep writes closed while a same-session
+        // socket reconnects, but allow a repaired invalid marker to recover.
+        set((state) => ({
+          connected: true, disconnectedSince: null, staleDaemon: false, snapshotUnavailable: false, sessionConflict: false,
+          reviewEnded: state.reviewEnded?.code === "session_ended" ? state.reviewEnded : null,
+        }));
         // Request notification permission on first connect
         if (typeof Notification !== "undefined" && Notification.permission === "default") {
           Notification.requestPermission();
@@ -1438,7 +1454,8 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     switchSession: (sessionId: string, options?: SwitchSessionOptions) => {
       const { adapter } = get();
       if (adapter && "switchSession" in adapter) {
-        if (sessionId !== get().sessionId) sessionVisits.leave();
+        const sameSession = sessionId === get().sessionId;
+        if (!sameSession) sessionVisits.leave();
         const transition = beginSessionTransition(sessionId);
         sessionGeneration++;
         snapshotGeneration++;
@@ -1450,10 +1467,11 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         // -> A revives A's old key after its artifacts were cleared. Replay's
         // preserveStateUntilConnected path deliberately retains the actual
         // frame; its existing binding still identifies that retained evidence.
-        set({
-          sessionId, agentActivityAt: null, agentActiveSince: null, reviewEnded: null,
+        set((state) => ({
+          sessionId, agentActivityAt: null, agentActiveSince: null,
+          reviewEnded: sameSession && state.reviewEnded?.code === "session_ended" ? state.reviewEnded : null,
           ...(!options?.preserveStateUntilConnected ? { hydrated: false, hydratedBinding: null } : {}),
-        });
+        }));
         void import("./artifact").then(({ useArtifactStore }) => {
           if (
             get().adapter !== adapter ||
