@@ -20,7 +20,13 @@ import { isSessionReviewConflictError } from "../store/session-records.js";
 import type { IStore } from "../store/store-interface.js";
 import { stripLeadingPathToken } from "../store/concept-hygiene.js";
 import { isCrossTerminalVerdictFlip, stalePageVerdictSuccessor } from "../store/verdict-guard.js";
-import { staleResolveBody, closedResolveBody, classifyClosedDecision, withDecisionResolveLock } from "../store/decision-resolve-guard.js";
+import {
+  staleResolveBody,
+  closedResolveBody,
+  classifyClosedDecision,
+  findVerifiedDecisionBacking,
+  withDecisionResolveLock,
+} from "../store/decision-resolve-guard.js";
 import { settlePickLedger } from "../store/decision-approval.js";
 import { getSessionId, NO_SESSION_RESPONSE, readJsonValue } from "./route-helpers.js";
 import { composeOptionRejectReason, recordRejectedOption } from "../store/rejected-option-recorder.js";
@@ -43,6 +49,9 @@ export type ReviewStore = Pick<
   | "previewReviewConflict"
   | "recordRejectedApproach"
   | "resolveDecisionAtomic"
+  | "rejectDecisionAtomic"
+  | "settleDecisionRejection"
+  | "isDecisionRejectionDurable"
   | "isResolutionDurable"
   | "settleDecisionLedger"
   | "settleResolution"
@@ -108,7 +117,7 @@ export function createReviewRoutes({
     if (!bodyVal.ok) return bodyVal.res;
     const parsed = DecisionResolveBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    const { optionId, reasoning, reviewedRevision } = parsed.data;
+    const { optionId, reasoning, reviewedRevision, requestId, requireDecisionRecord } = parsed.data;
 
     // F6 — a decision this store doesn't know (no record AND no artifact
     // carrying the decisionId) means the tab is bound to a different session
@@ -139,9 +148,31 @@ export function createReviewRoutes({
     // Serialized per store from the atomic write through its flush — see
     // withDecisionResolveLock.
     return withReviewWrite(c, store, sid, (sid) => withDecisionResolveLock(store, async () => {
+      const preDec = await store.getDecision(decisionId);
+      const preArts = await store.getArtifacts();
+      if (requireDecisionRecord) {
+        const verified = findVerifiedDecisionBacking(preArts, decisionId, preDec);
+        if (!verified.ok) {
+          if (verified.kind === "not_found") {
+            return c.json(
+              { error: "decision_not_in_session", code: "decision_not_in_session",
+                message: "This decision belongs to a different session than the one this tab is bound to." },
+              404,
+            );
+          }
+          return c.json({
+            error: ERROR_CODES.decision_record_missing,
+            code: ERROR_CODES.decision_record_missing,
+            decisionId,
+            ...(verified.artifactId ? { artifactId: verified.artifactId } : {}),
+            ...(verified.wrongType ? { wrongType: verified.wrongType } : {}),
+            message: verified.wrongType
+              ? `Decision ${decisionId} points to a "${verified.wrongType}" artifact instead of a decision card.`
+              : `Decision ${decisionId} has no active decision record backing it.`,
+          }, 409);
+        }
+      }
       if (reviewedRevision !== undefined) {
-        const preDec = await store.getDecision(decisionId);
-        const preArts = await store.getArtifacts();
         const preBacking = findBackingDecisionArtifact(preArts, decisionId, preDec);
         const preClosed = classifyClosedDecision(preBacking, preArts);
         if (
@@ -164,7 +195,7 @@ export function createReviewRoutes({
           }, 409);
         }
       }
-      const outcome = await store.resolveDecisionAtomic(decisionId, optionId, reasoning);
+      const outcome = await store.resolveDecisionAtomic(decisionId, optionId, reasoning, undefined, requestId);
       // #484 review — a `resolved` write is settled exactly once: committed after
       // a durable flush, otherwise ROLLED BACK so memory matches disk (the 503 the
       // human saw stays true: no delivery, no false "already answered", no event).
@@ -329,7 +360,7 @@ export function createReviewRoutes({
           broadcast({ type: "ledger_write", kind: "approved", description: approval.description, concept: approval.concept, sourceArtifactId: approval.artifactId }, sid);
         }
 
-        return c.json({ status: "resolved", decisionId, ...(ledgerPending ? { ledgerPending: true } : {}) });
+        return c.json({ status: "resolved", decisionId, ...(requestId ? { requestId } : {}), ...(ledgerPending ? { ledgerPending: true } : {}) });
       } finally {
         if (outcome.kind === "resolved" && !settled) await store.settleResolution(decisionId, committed);
       }
@@ -351,125 +382,153 @@ export function createReviewRoutes({
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
     const { feedback, concept: humanConcept, reviewedRevision, requestId } = parsed.data;
 
+    if (!store.rejectDecisionAtomic) {
+      return c.json({
+        error: "Decision rejection requires a writable local session store.",
+        code: ERROR_CODES.unsupported,
+      }, 501);
+    }
+
     return withReviewWrite(c, store, sid, (sid) => withDecisionResolveLock(store, async () => {
-      const decision = await store.getDecision(decisionId);
-      const artifacts = await store.getArtifacts();
-      const backing = findBackingDecisionArtifact(artifacts, decisionId, decision);
-      if (!backing) {
+      const feedbackCommentId = requestId ? `cmt_dec_rej_${requestId}` : `cmt_${nanoid(10)}`;
+      const outcome = await store.rejectDecisionAtomic!({
+        decisionId,
+        feedback,
+        concept: humanConcept,
+        feedbackCommentId,
+        reviewedRevision,
+        requestId,
+      });
+
+      if (outcome.kind === "not_found") {
         return c.json(
           { error: "decision_not_in_session", code: "decision_not_in_session",
             message: "This decision belongs to a different session than the one this tab is bound to." },
           404,
         );
       }
-
-      const feedbackCommentId = requestId ? `cmt_dec_rej_${requestId}` : `cmt_${nanoid(10)}`;
-      const content = backing.content as { context?: string; title?: string } | null;
-      const context = content?.context?.trim() || backing.title;
-      const concept = humanConcept?.trim() || content?.title?.trim() || context || undefined;
-      const rejection = { description: backing.title, reason: feedback, sourceArtifactId: backing.id, concept };
-
-      if (backing.status === "rejected") {
-        const comments = await store.getCommentsForArtifact(backing.id);
-        const matchesRequest = !!requestId && (
-          (backing.statusHistory ?? []).some((h) => h.status === "rejected" && h.feedbackCommentId === feedbackCommentId) ||
-          comments.some((cm) => cm.id === feedbackCommentId)
-        );
-        if (matchesRequest) {
-          await store.forceFlush();
-          const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
-            .some((r) => r.description === rejection.description);
-          if (!alreadyHadStance) {
-            await store.recordRejectedApproach(rejection);
-            broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid);
-          }
-          return c.json({ status: "rejected", alreadyRejected: true, decisionId, artifactId: backing.id, requestId, feedbackCommentId });
-        }
+      if (outcome.kind === "missing_record") {
         return c.json({
-          error: ERROR_CODES.verdict_already_final,
-          code: ERROR_CODES.verdict_already_final,
-          currentStatus: "rejected",
-          at: backing.updatedAt,
+          error: ERROR_CODES.decision_record_missing,
+          code: ERROR_CODES.decision_record_missing,
           decisionId,
-          artifactId: backing.id,
-          message: `This decision was already rejected${backing.updatedAt ? ` at ${backing.updatedAt}` : ""} elsewhere.`,
+          ...(outcome.artifactId ? { artifactId: outcome.artifactId } : {}),
+          ...(outcome.wrongType ? { wrongType: outcome.wrongType } : {}),
+          message: outcome.wrongType
+            ? `Decision ${decisionId} points to a "${outcome.wrongType}" artifact instead of a decision card.`
+            : `Decision ${decisionId} has no active decision record backing it.`,
         }, 409);
       }
-
-      if (decision?.response?.optionId || isCrossTerminalVerdictFlip(backing.status, "rejected", "ui_reject_button")) {
-        const at = decision?.resolvedAt ?? backing.updatedAt;
-        broadcast({ type: "artifact_updated", artifactId: backing.id, status: backing.status }, sid);
-        return c.json({
-          error: ERROR_CODES.verdict_already_final,
-          code: ERROR_CODES.verdict_already_final,
-          currentStatus: backing.status,
-          decisionId,
-          artifactId: backing.id,
-          ...(decision?.response ? {
-            resolution: {
-              optionId: decision.response.optionId,
-              ...(decision.response.reasoning ? { reasoning: decision.response.reasoning } : {}),
-              ...(decision.resolvedAt ? { resolvedAt: decision.resolvedAt } : {}),
-            },
-          } : {}),
-          at,
-          message: decision?.response
-            ? `This decision was already answered${at ? ` at ${at}` : ""} elsewhere — it can't be rejected.`
-            : `This decision was already ${backing.status}${at ? ` at ${at}` : ""} elsewhere — it can't be rejected.`,
-        }, 409);
-      }
-
-      const closed = classifyClosedDecision(backing, artifacts);
-      if (closed) {
-        log(`[decision] REFUSED reject on closed decision ${decisionId} (${closed.currentStatus})`);
-        return c.json(closedResolveBody(closed, decisionId), 409);
-      }
-
-      if (reviewedRevision !== undefined && backing.updatedAt !== reviewedRevision) {
-        log(`[decision] REFUSED stale revision reject on ${decisionId}: reviewed=${reviewedRevision} current=${backing.updatedAt}`);
-        broadcast({ type: "artifact_content_updated", artifact: backing }, sid);
+      if (outcome.kind === "stale_review") {
+        log(`[decision] REFUSED stale revision reject on ${decisionId}: reviewed=${reviewedRevision} current=${outcome.currentRevision}`);
+        broadcast({ type: "artifact_content_updated", artifact: outcome.artifact }, sid);
         return c.json({
           error: ERROR_CODES.stale_review,
           code: ERROR_CODES.stale_review,
-          currentStatus: backing.status,
-          currentRevision: backing.updatedAt,
+          currentStatus: outcome.currentStatus,
+          currentRevision: outcome.currentRevision,
           decisionId,
-          artifactId: backing.id,
+          artifactId: outcome.artifactId,
           message: "This decision card changed after you opened it. Review the current version before rejecting.",
         }, 409);
       }
-
-      await store.updateArtifactStatus(backing.id, "rejected", "ui_reject_button", { feedbackCommentId });
-      const existingComments = await store.getCommentsForArtifact(backing.id);
-      const comment = existingComments.some((cm) => cm.id === feedbackCommentId)
-        ? undefined
-        : await store.addComment({ id: feedbackCommentId, artifactId: backing.id, content: feedback, author: "human", verdictFeedback: true });
-      await store.resolvePlanReview(backing.id, "rejected", feedback);
-      await updateTaskStatus(backing.id, store);
-
-      try {
-        await store.forceFlush();
-      } catch (err) {
-        if (isSessionReviewConflictError(err)) {
+      if (outcome.kind === "closed") {
+        log(`[decision] REFUSED reject on closed decision ${decisionId} (${outcome.currentStatus})`);
+        return c.json(closedResolveBody(outcome, decisionId), 409);
+      }
+      if (outcome.kind === "conflict") {
+        if (outcome.reason === "request_id_mismatch") {
           return c.json({
-            error: "session_review_conflict",
-            code: ERROR_CODES.session_review_conflict,
-            message: err.message,
+            error: ERROR_CODES.request_id_conflict,
+            code: ERROR_CODES.request_id_conflict,
+            currentStatus: outcome.currentStatus,
+            decisionId,
+            artifactId: outcome.artifactId,
+            at: outcome.at,
+            message: "This request ID was already used with a different rejection reason or concept.",
           }, 409);
         }
-        throw err;
+        if (outcome.resolution || outcome.currentStatus !== "rejected") {
+          broadcast({ type: "artifact_updated", artifactId: outcome.artifactId, status: outcome.currentStatus }, sid);
+        }
+        return c.json({
+          error: ERROR_CODES.verdict_already_final,
+          code: ERROR_CODES.verdict_already_final,
+          currentStatus: outcome.currentStatus,
+          decisionId,
+          artifactId: outcome.artifactId,
+          ...(outcome.resolution ? { resolution: outcome.resolution } : {}),
+          at: outcome.at,
+          message: outcome.currentStatus === "rejected"
+            ? `This decision was already rejected${outcome.at ? ` at ${outcome.at}` : ""} elsewhere.`
+            : outcome.resolution
+              ? `This decision was already answered${outcome.at ? ` at ${outcome.at}` : ""} elsewhere — it can't be rejected.`
+              : `This decision was already ${outcome.currentStatus}${outcome.at ? ` at ${outcome.at}` : ""} elsewhere — it can't be rejected.`,
+        }, 409);
+      }
+      if (outcome.kind === "same") {
+        await store.forceFlush();
+        const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
+          .some((r) => r.description === outcome.rejection.description);
+        if (!alreadyHadStance) {
+          await store.recordRejectedApproach(outcome.rejection);
+          broadcast({ type: "ledger_write", kind: "rejected", ...outcome.rejection }, sid);
+        }
+        return c.json({
+          status: "rejected",
+          alreadyRejected: true,
+          decisionId,
+          artifactId: outcome.artifactId,
+          requestId,
+          feedbackCommentId: outcome.feedbackCommentId,
+        });
       }
 
-      const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
-        .some((r) => r.description === rejection.description);
-      if (!alreadyHadStance) {
-        await store.recordRejectedApproach(rejection);
-        broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid);
-      }
-      if (comment) broadcast({ type: "comment_added", comment }, sid);
-      broadcast({ type: "artifact_updated", artifactId: backing.id, status: "rejected" }, sid);
+      let committed = false;
+      let settled = false;
+      try {
+        try {
+          await store.forceFlush();
+        } catch (err) {
+          if (!(await store.isDecisionRejectionDurable?.(decisionId))) {
+            if (isSessionReviewConflictError(err)) {
+              await store.settleDecisionRejection?.(decisionId, false);
+              settled = true;
+              return c.json({
+                error: "session_review_conflict",
+                code: ERROR_CODES.session_review_conflict,
+                message: err.message,
+              }, 409);
+            }
+            throw err;
+          }
+          log(`[decision] flush failed after ${decisionId}'s rejection was persisted — treating as committed: ${String(err)}`);
+        }
+        committed = true;
+        await store.settleDecisionRejection?.(decisionId, true);
+        settled = true;
 
-      return c.json({ status: "rejected", decisionId, artifactId: backing.id, ...(requestId ? { requestId } : {}), feedbackCommentId });
+        await updateTaskStatus(outcome.artifactId, store);
+
+        const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
+          .some((r) => r.description === outcome.rejection.description);
+        if (!alreadyHadStance) {
+          await store.recordRejectedApproach(outcome.rejection);
+          broadcast({ type: "ledger_write", kind: "rejected", ...outcome.rejection }, sid);
+        }
+        broadcast({ type: "comment_added", comment: outcome.comment }, sid);
+        broadcast({ type: "artifact_updated", artifactId: outcome.artifactId, status: "rejected" }, sid);
+
+        return c.json({
+          status: "rejected",
+          decisionId,
+          artifactId: outcome.artifactId,
+          ...(requestId ? { requestId } : {}),
+          feedbackCommentId: outcome.feedbackCommentId,
+        });
+      } finally {
+        if (!settled) await store.settleDecisionRejection?.(decisionId, committed);
+      }
     }));
   });
 

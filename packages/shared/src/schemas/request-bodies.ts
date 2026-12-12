@@ -117,6 +117,8 @@ export const DecisionResolveBodySchema = z.object({
   optionId: z.string().min(1),
   reasoning: z.string().optional(),
   reviewedRevision: z.string().max(64).optional(),
+  requestId: z.string().uuid().transform((id) => id.toLowerCase()).optional(),
+  requireDecisionRecord: z.boolean().optional(),
 });
 export type DecisionResolveBody = z.infer<typeof DecisionResolveBodySchema>;
 

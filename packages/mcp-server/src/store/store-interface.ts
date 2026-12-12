@@ -2,7 +2,7 @@ import type { CommentNotReanchorableReason } from "./comment-reanchor.js";
 import type { Artifact, ArtifactType, BriefRef, FileWatchNoticeRef, ArtifactStatus, Comment, CommentRuleOut, CommentSuggestion, HtmlAnchor, SuggestionState, SuggestionCounter, DecisionOption, PreflightTrace, Request, RequestIntent, RequestScope, RequestSource } from "@deeppairing/shared";
 
 import type { PostedReviewRecord } from "./posted-reviews.js";
-import type { DecisionResolveOutcome, ResolutionAnnouncement } from "./decision-resolve-guard.js";
+import type { DecisionRejectOutcome, DecisionResolveOutcome, ResolutionAnnouncement } from "./decision-resolve-guard.js";
 import type { DurableReviewPostStore } from "../github/durable-review-post.js";
 import type { WorkerStopBatch } from "./worker-stop-notices.js";
 import type { RetirementInput, RetirementOutcome } from "./retirement.js";
@@ -40,6 +40,14 @@ export type StatusTransitionReason =
   | "comment_side_effect"
   | "unspecified";
 
+export interface DecisionRejectionRecord {
+  requestId?: string;
+  feedbackCommentId: string;
+  feedback: string;
+  concept?: string;
+  rejectedAt: string;
+}
+
 export interface DecisionRecord {
   decisionId: string;
   artifactId: string;
@@ -55,9 +63,12 @@ export interface DecisionRecord {
   response?: {
     optionId: string;
     reasoning?: string;
+    requestId?: string;
     confidence?: "low" | "medium" | "high";
     predictedOutcome?: string;
   };
+  /** #620 — recorded metadata for requestId-fenced whole-card rejection. */
+  rejection?: DecisionRejectionRecord;
   acknowledged?: boolean;
   createdAt: string;
   resolvedAt?: string;
@@ -612,6 +623,7 @@ export interface IStore {
     optionId: string,
     reasoning?: string,
     prediction?: { confidence?: "low" | "medium" | "high"; predictedOutcome?: string },
+    requestId?: string,
   ): MaybePromise<void>;
   /**
    * #464 (Astra review) — THE authoritative check-and-resolve: the stale-resolve
@@ -626,7 +638,24 @@ export interface IStore {
     optionId: string,
     reasoning?: string,
     prediction?: { confidence?: "low" | "medium" | "high"; predictedOutcome?: string },
+    requestId?: string,
   ): MaybePromise<DecisionResolveOutcome>;
+  /**
+   * #620 — atomic check-and-reject for whole-card decision rejections: verifies
+   * backing DecisionRecord, terminal verdict, closed/superseded state, optional
+   * reviewedRevision, and requestId identity BEFORE mutating memory; holds
+   * feedback waiters until settled durably via settleDecisionRejection.
+   */
+  rejectDecisionAtomic?(params: {
+    decisionId: string;
+    feedback: string;
+    concept?: string;
+    feedbackCommentId: string;
+    reviewedRevision?: string;
+    requestId?: string;
+  }): MaybePromise<DecisionRejectOutcome>;
+  settleDecisionRejection?(decisionId: string, committed: boolean): MaybePromise<void>;
+  isDecisionRejectionDurable?(decisionId: string): MaybePromise<boolean>;
   /**
    * #484 review — exactly-once announcement of a resolve. A resolve that WROTE
    * the answer marks it unannounced; the route takes the mark only after a

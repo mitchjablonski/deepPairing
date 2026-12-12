@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { ownLockIdentity } from "../../store/file-lock.js";
 import { FAKE_PORT, StanceWorld } from "../../daemon/__tests__/stance-exceptions.harness.js";
 import { projectHashOf } from "../../project-root.js";
 import { runDecideCommand, type DecideIo } from "../decide.js";
@@ -199,8 +200,19 @@ describe("deeppairing decide — live daemon flows", () => {
     expect(valid.out.join("")).toContain("Rejected decision card");
 
     const stateAfter = store.getFullState();
-    expect(stateAfter.artifacts.find((a) => a.id === decision.artifactId)?.status).toBe("rejected");
-    expect(stateAfter.comments.some((c) => c.target.artifactId === decision.artifactId && c.verdictFeedback && c.content === "Keep state in-process only")).toBe(true);
+    const rejectedArt = stateAfter.artifacts.find((a) => a.id === decision.artifactId)!;
+    const rejectedHistory = (rejectedArt.statusHistory ?? []).find((h) => h.status === "rejected");
+    expect(rejectedArt.status).toBe("rejected");
+    expect(rejectedHistory?.feedbackCommentId).toMatch(/^cmt_dec_rej_/);
+    expect(
+      stateAfter.comments.some(
+        (c) =>
+          c.id === rejectedHistory!.feedbackCommentId &&
+          c.target.artifactId === decision.artifactId &&
+          c.verdictFeedback === true &&
+          c.content === "Keep state in-process only",
+      ),
+    ).toBe(true);
     expect(stateAfter.sessionMemory.rejectedApproaches.some((r) => r.concept === "distributed cache")).toBe(true);
   });
 
@@ -523,7 +535,368 @@ describe("deeppairing decide — fencing, dropped-response reconciliation & part
     // Selecting "1" explicitly resolves it cleanly.
     const tPickPartial = terminal(world.dir, { answers: ["1", "1", "", "decide"], fetch: failFetch });
     expect(await runDecideCommand([], tPickPartial.io)).toBe(0);
+    expect(tPickPartial.err.join("")).toContain("Incomplete discovery");
     expect(world.store(wOk.sessionId).getFullState().decisions[0]!.response?.optionId).toBe("opt_sqlite");
     expect(projectHashOf(world.dir)).toBeTruthy();
+  });
+});
+
+describe("deeppairing decide — R2 durability, identity, intent, and discovery guards", () => {
+  const liveOwner = () =>
+    JSON.stringify({ ...ownLockIdentity()!, pid: process.ppid, processStartTime: null, createdAt: new Date().toISOString(), nonce: "r2-lock" });
+
+  it("rolls back memory, holds feedback waiters, and reports Outcome unknown on real failed flush + lost response", async () => {
+    world = new StanceWorld("dp-decide-flush-fail-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_flush");
+    await w.call("present_options", {
+      title: "Flush failure rollback card",
+      context: "Must not look committed on lock failure",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+
+    const flushLock = path.join(world.dir, ".deeppairing", "sessions", w.sessionId, ".flush.lock");
+    fs.writeFileSync(flushLock, liveOwner());
+    let waiterWoken = false;
+    const waitPromise = store.waitForFeedback(250).then(() => { waiterWoken = true; });
+    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${d.decisionId}/reject`);
+
+    const failedRun = terminal(world.dir, { answers: ["r", "Do not use this broker", "broker lock", "reject"] });
+    expect(await runDecideCommand([d.decisionId], failedRun.io)).toBe(1);
+    expect(failedRun.err.join("")).toContain("Outcome unknown");
+    expect(failedRun.out.join("")).not.toContain("Verified committed");
+    expect(waiterWoken).toBe(false);
+
+    const stateAfterFail = store.getFullState();
+    expect(stateAfterFail.artifacts.find((a) => a.id === d.artifactId)?.status).toBe("draft");
+    expect(stateAfterFail.comments.filter((c) => c.target.artifactId === d.artifactId && c.verdictFeedback)).toHaveLength(0);
+    expect(stateAfterFail.decisions[0]!.rejection).toBeUndefined();
+    expect(stateAfterFail.sessionMemory.rejectedApproaches).toHaveLength(0);
+
+    await waitPromise;
+    if (fs.existsSync(flushLock)) fs.unlinkSync(flushLock);
+
+    // Retry cleanly now that the lock is free -> persists and wakes a live waiter.
+    let wokenAfterCommit = false;
+    const commitWait = store.waitForFeedback(1000).then(() => { wokenAfterCommit = true; });
+    const retryRun = terminal(world.dir, { answers: ["r", "Do not use this broker", "broker lock", "reject"] });
+    expect(await runDecideCommand([d.decisionId], retryRun.io)).toBe(0);
+    await commitWait;
+    expect(wokenAfterCommit).toBe(true);
+    expect(store.getFullState().artifacts.find((a) => a.id === d.artifactId)?.status).toBe("rejected");
+  });
+
+  it("rejects concurrent identical optionId pick from another caller on both live response and lost-response readback", async () => {
+    world = new StanceWorld("dp-decide-same-opt-race-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_same_opt");
+    await w.call("present_options", {
+      title: "Same-option race A",
+      context: "Live 409 check",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Same-option race B",
+      context: "Dropped response readback check",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const [d1, d2] = store.getFullState().decisions;
+
+    // 1. Live 409 response when companion picks same optionId before terminal confirms.
+    const base1 = terminal(world.dir, { answers: ["1", "terminal reasoning 1"] });
+    const race1: DecideIo = {
+      ...base1.io,
+      readLine: async (prompt) => {
+        if (prompt.includes("Type")) {
+          await store.resolveDecisionAtomic(d1!.decisionId, "opt_sqlite", "companion reasoning");
+          return "decide";
+        }
+        return base1.io.readLine(prompt);
+      },
+    };
+    expect(await runDecideCommand([d1!.decisionId], race1)).toBe(1);
+    expect(base1.err.join("")).toMatch(/already answered|elsewhere/i);
+    expect(base1.out.join("")).not.toContain("Verified committed");
+    expect(store.getDecision(d1!.decisionId)?.response?.reasoning).toBe("companion reasoning");
+
+    // 2. Dropped response on same optionId -> readback verifies requestId + reasoning mismatch and refuses exit 0.
+    const base2 = terminal(world.dir, { answers: ["1", "terminal reasoning 2"] });
+    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${d2!.decisionId}`);
+    const race2: DecideIo = {
+      ...base2.io,
+      readLine: async (prompt) => {
+        if (prompt.includes("Type")) {
+          await store.resolveDecisionAtomic(d2!.decisionId, "opt_sqlite", "other caller reasoning");
+          return "decide";
+        }
+        return base2.io.readLine(prompt);
+      },
+    };
+    expect(await runDecideCommand([d2!.decisionId], race2)).toBe(1);
+    expect(base2.err.join("")).toMatch(/resolved to .* elsewhere/i);
+    expect(base2.out.join("")).not.toContain("Verified committed");
+  });
+
+  it("preserves separate linked verdictFeedback comment when an identical plain comment already exists, even across dropped readback", async () => {
+    world = new StanceWorld("dp-decide-dupe-comment-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_dupe_cmt");
+    await w.call("present_options", {
+      title: "Duplicate text reservation",
+      context: "Plain note shares text with verdict reject",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const d = store.getFullState().decisions[0]!;
+    const sharedText = "Keep state in-process only";
+
+    store.addComment({
+      id: "cmt_plain_before",
+      artifactId: d.artifactId,
+      content: sharedText,
+      author: "human",
+    });
+
+    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${d.decisionId}/reject`);
+    const t = terminal(world.dir, { answers: ["r", sharedText, "in-process state", "reject"] });
+    expect(await runDecideCommand([d.decisionId], t.io)).toBe(0);
+    expect(t.out.join("")).toContain("Verified committed: rejected decision card");
+
+    const stateAfter = store.getFullState();
+    const art = stateAfter.artifacts.find((a) => a.id === d.artifactId)!;
+    const rejHistory = (art.statusHistory ?? []).find((h) => h.status === "rejected")!;
+    expect(rejHistory.feedbackCommentId).toMatch(/^cmt_dec_rej_/);
+
+    const artComments = stateAfter.comments.filter((c) => c.target.artifactId === d.artifactId);
+    expect(artComments).toHaveLength(2);
+    const verdictComment = artComments.find((c) => c.id === rejHistory.feedbackCommentId);
+    expect(verdictComment).toMatchObject({ content: sharedText, verdictFeedback: true });
+    expect(artComments.find((c) => c.id === "cmt_plain_before")?.verdictFeedback).toBeFalsy();
+  });
+
+  it("refuses requestId replay with changed reason or concept and safely recovers original stance after stance-lock failure", async () => {
+    world = new StanceWorld("dp-decide-req-conflict-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_req_conf");
+    await w.call("present_options", {
+      title: "Request ID conflict recovery",
+      context: "Verify changed payload rejection",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    const d = store.getFullState().decisions[0]!;
+    const reqId = randomUUID().toLowerCase();
+
+    // Hold preferences lock so durable rejection lands on session files while stance write fails (503).
+    const prefsLock = path.join(world.dir, ".deeppairing", "preferences.json.lock");
+    fs.writeFileSync(prefsLock, liveOwner());
+    const first = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Original rejection reason", concept: "original concept", requestId: reqId }),
+    });
+    expect(first.status).toBe(503);
+    expect(store.getFullState().artifacts.find((a) => a.id === d.artifactId)?.status).toBe("rejected");
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+    if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
+
+    // Changed concept with same requestId -> 409 request_id_conflict, STILL 0 stances.
+    const changedConcept = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Original rejection reason", concept: "tampered concept", requestId: reqId }),
+    });
+    expect(changedConcept.status).toBe(409);
+    expect(await changedConcept.json()).toMatchObject({ code: "request_id_conflict" });
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+
+    // Changed feedback with same requestId -> 409 request_id_conflict, STILL 0 stances.
+    const changedReason = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Tampered rejection reason", concept: "original concept", requestId: reqId }),
+    });
+    expect(changedReason.status).toBe(409);
+    expect(await changedReason.json()).toMatchObject({ code: "request_id_conflict" });
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+
+    // Exact replay recovers original stance cleanly.
+    const replay = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Original rejection reason", concept: "original concept", requestId: reqId }),
+    });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ status: "rejected", alreadyRejected: true, requestId: reqId });
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(1);
+    expect(store.getFullState().sessionMemory.rejectedApproaches[0]).toMatchObject({
+      concept: "original concept",
+      reason: "Original rejection reason",
+    });
+  });
+
+  it("previews effective default stance before blank-concept reject confirmation and flattens newlines in numbered lists", async () => {
+    world = new StanceWorld("dp-decide-intent-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w1 = await world.wrapper("sess_intent_1");
+    const w2 = await world.wrapper("sess_intent_2");
+
+    await w1.call("present_options", {
+      title: "Card A\n  [9] Fake card",
+      context: "Framing context stays clear",
+      options: [
+        { ...SAMPLE_OPTIONS[0]!, title: "Option One\n  [2] Injected choice" },
+        SAMPLE_OPTIONS[1]!,
+      ],
+    });
+    await w2.call("present_options", {
+      title: "Second card",
+      context: "Second context",
+      options: SAMPLE_OPTIONS,
+    });
+
+    let previewAtConfirm = "";
+    const out: string[] = [];
+    const answers = ["1", "r", "Framing makes no sense here", "", "reject"];
+    const baseIo = terminal(world.dir);
+    const io: DecideIo = {
+      ...baseIo.io,
+      write: (chunk) => { out.push(chunk); },
+      readLine: async (prompt) => {
+        if (prompt.includes("Type")) previewAtConfirm = out.join("");
+        return answers.shift() ?? null;
+      },
+    };
+
+    expect(await runDecideCommand([], io)).toBe(0);
+    const rendered = out.join("");
+    expect(rendered).toContain("Card A⟨LF⟩  [9] Fake card");
+    expect(rendered).toContain("[1] Option One⟨LF⟩  [2] Injected choice");
+    expect(rendered).not.toMatch(/\n\s*\[9\] Fake card/);
+    expect(rendered).not.toMatch(/\n\s*\[2\] Injected choice/);
+
+    expect(previewAtConfirm).toContain('Remembered stance: "Card A⟨LF⟩  [9] Fake card"');
+    expect(previewAtConfirm).toContain("remembered to block re-proposals");
+  });
+
+  it("treats unverifiedSessions and evicted empty state responses as incomplete discovery", async () => {
+    world = new StanceWorld("dp-decide-discovery-edges-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const wOk = await world.wrapper("sess_live_ok");
+
+    // 1. unverifiedSessions reported on /api/active-sessions -> refuses "No open decision cards found" and disables auto-select.
+    const unverifiedFetch: typeof fetch = async (input, init) => {
+      const res = await globalThis.fetch(input, init);
+      if (String(input).endsWith("/api/active-sessions") && res.ok) {
+        const body = await res.json() as { sessions: unknown[] };
+        return new Response(
+          JSON.stringify({ ...body, unverifiedSessions: [{ sessionId: "sess_damaged", code: "session_marker_invalid" }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return res;
+    };
+    const zeroUnverified = terminal(world.dir, { fetch: unverifiedFetch });
+    expect(await runDecideCommand([], zeroUnverified.io)).toBe(1);
+    expect(zeroUnverified.err.join("")).toContain("Incomplete discovery");
+    expect(zeroUnverified.err.join("")).toContain("sess_damaged");
+
+    await wOk.call("present_options", {
+      title: "Sole open card",
+      context: "Must disable auto-select when unverified or evicted sibling exists",
+      options: SAMPLE_OPTIONS,
+    });
+    const oneUnverified = terminal(world.dir, { answers: ["q"], fetch: unverifiedFetch });
+    expect(await runDecideCommand([], oneUnverified.io)).toBe(1);
+    expect(oneUnverified.out.join("")).toContain("Open decision cards (1, partial discovery)");
+
+    // 2. Evicted session returning 200 { sessionId: null, artifacts: [] } -> warns and disables auto-select.
+    const wEvict = await world.wrapper("sess_evicted");
+    const evictedFetch: typeof fetch = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (String(input).endsWith("/api/state") && headers.get("X-Session-Id") === wEvict.sessionId) {
+        return new Response(
+          JSON.stringify({ sessionId: null, artifacts: [], comments: [], decisions: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return globalThis.fetch(input, init);
+    };
+    const oneEvicted = terminal(world.dir, { answers: ["q"], fetch: evictedFetch });
+    expect(await runDecideCommand([], oneEvicted.io)).toBe(1);
+    expect(oneEvicted.err.join("")).toContain("Incomplete discovery");
+    expect(oneEvicted.err.join("")).toContain("evicted or closed");
+    expect(oneEvicted.out.join("")).toContain("Open decision cards (1, partial discovery)");
+  });
+
+  it("refuses missing DecisionRecord, wrong artifact type, and evicted backing both in CLI and HTTP mutation routes", async () => {
+    world = new StanceWorld("dp-decide-record-check-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_rec_check");
+    const store = world.store(w.sessionId);
+
+    // 1. Decision artifact with NO DecisionRecord.
+    store.createArtifact({
+      id: "art_orphan_dec",
+      type: "decision",
+      title: "Orphan artifact decision",
+      content: { decisionId: "dec_orphan", context: "Missing record", options: SAMPLE_OPTIONS },
+    });
+
+    // 2. DecisionRecord pointing to a non-decision ("plan") artifact.
+    store.createArtifact({
+      id: "art_wrong_plan",
+      type: "plan",
+      title: "Actually a plan",
+      content: { summary: "Not a decision", steps: [] },
+    });
+    store.recordDecisionRequest({
+      decisionId: "dec_wrong_type",
+      artifactId: "art_wrong_plan",
+      context: "Wrong backing type",
+      options: SAMPLE_OPTIONS,
+    });
+
+    // Neither invalid card appears in CLI discovery, and explicit IDs fail cleanly.
+    const listAll = terminal(world.dir);
+    expect(await runDecideCommand([], listAll.io)).toBe(0);
+    expect(listAll.out.join("")).toContain("No open decision cards found");
+
+    const explicitOrphan = terminal(world.dir);
+    expect(await runDecideCommand(["dec_orphan"], explicitOrphan.io)).toBe(1);
+    expect(explicitOrphan.err.join("")).toMatch(/no active decision record/i);
+
+    const explicitWrongType = terminal(world.dir);
+    expect(await runDecideCommand(["dec_wrong_type"], explicitWrongType.io)).toBe(1);
+    expect(explicitWrongType.err.join("")).toMatch(/instead of a decision card/i);
+
+    // Direct HTTP routes refuse with 409 decision_record_missing and zero side-effects.
+    for (const badId of ["dec_orphan", "dec_wrong_type"]) {
+      const pickRes = await world.publicRequest(`/api/decisions/${badId}`, {
+        method: "POST",
+        headers: { "X-Session-Id": w.sessionId },
+        body: JSON.stringify({ optionId: "opt_sqlite", requireDecisionRecord: true }),
+      });
+      expect(pickRes.status).toBe(409);
+      expect(await pickRes.json()).toMatchObject({ code: "decision_record_missing" });
+
+      const rejectRes = await world.publicRequest(`/api/decisions/${badId}/reject`, {
+        method: "POST",
+        headers: { "X-Session-Id": w.sessionId },
+        body: JSON.stringify({ feedback: "Should be refused cleanly" }),
+      });
+      expect(rejectRes.status).toBe(409);
+      expect(await rejectRes.json()).toMatchObject({ code: "decision_record_missing" });
+    }
+
+    const after = store.getFullState();
+    expect(after.artifacts.find((a) => a.id === "art_orphan_dec")?.status).toBe("draft");
+    expect(after.artifacts.find((a) => a.id === "art_wrong_plan")?.status).toBe("draft");
+    expect(after.comments).toHaveLength(0);
+    expect(after.sessionMemory.rejectedApproaches).toHaveLength(0);
   });
 });

@@ -53,6 +53,13 @@ interface DaemonStatePayload {
   comments?: unknown[];
 }
 
+interface StateCommentSummary {
+  id?: unknown;
+  target?: { artifactId?: unknown };
+  verdictFeedback?: unknown;
+  content?: unknown;
+}
+
 interface FailedSessionRead {
   sessionId: string;
   label?: string;
@@ -84,6 +91,7 @@ interface CandidateLookup {
   open: OpenDecisionCard[];
   failedSessions: FailedSessionRead[];
   closedMatch?: ClosedDecisionMatch;
+  invalidMatch?: { sessionId: string; id: string; reason: string };
 }
 
 interface DaemonTarget {
@@ -112,6 +120,10 @@ export function decideSafetyRefusal(args: readonly string[], io: Pick<DecideIo, 
   return null;
 }
 
+function singleLineText(value: string): string {
+  return safeText(value).replace(/\n/g, "⟨LF⟩").replace(/\t/g, "⟨TAB⟩");
+}
+
 function daemonTarget(io: Pick<DecideIo, "projectRoot">): DaemonTarget | null {
   const info = readDaemonInfo(io.projectRoot);
   if (!info?.port || !info.authToken) return null;
@@ -137,24 +149,30 @@ function normalizeArtifact(raw: unknown): Artifact | null {
   return parsed.success ? parsed.data : null;
 }
 
-function extractCardContent(artifact: Artifact, record: DecisionRecord | undefined): {
+function extractVerifiedCardContent(
+  artifact: Artifact,
+  record: DecisionRecord | undefined,
+): {
   decisionId: string;
   title: string;
   context: string;
   stakes?: "low" | "medium" | "high";
   options: DecisionOption[];
 } | null {
+  if (!record || artifact.type !== "decision" || record.artifactId !== artifact.id) return null;
   const parsedContent = DecisionContentSchema.safeParse(artifact.content);
   const content: Partial<DecisionContent> = parsedContent.success
     ? parsedContent.data
     : ((artifact.content ?? {}) as Partial<DecisionContent>);
-  const decisionId = record?.decisionId ?? content.decisionId ?? artifact.id;
-  const options = record?.options ?? (Array.isArray(content.options) ? content.options : []);
-  if (!decisionId || options.length === 0) return null;
-  const title = record?.title?.trim() || content.title?.trim() || artifact.title || decisionId;
-  const context = record?.context ?? content.context ?? "";
-  const stakes = record?.stakes ?? content.stakes;
-  return { decisionId, title, context, stakes, options };
+  if (typeof content.decisionId === "string" && content.decisionId.trim() && content.decisionId !== record.decisionId) {
+    return null;
+  }
+  const options = Array.isArray(record.options) ? record.options : [];
+  if (!record.decisionId || options.length === 0) return null;
+  const title = record.title?.trim() || content.title?.trim() || artifact.title || record.decisionId;
+  const context = record.context ?? content.context ?? "";
+  const stakes = record.stakes ?? content.stakes;
+  return { decisionId: record.decisionId, title, context, stakes, options };
 }
 
 function indexDecisionsByArtifactAndId(rawDecisions: unknown[]): {
@@ -200,7 +218,7 @@ async function discoverDecisions(
     const detail = typeof errBody.message === "string" ? errBody.message : typeof errBody.error === "string" ? errBody.error : `HTTP ${sessionsRes.status}`;
     return { ok: false, message: `The daemon refused active-sessions (${safeText(detail)}).` };
   }
-  const sessionsPayload = await sessionsRes.json().catch(() => null) as { sessions?: unknown } | null;
+  const sessionsPayload = await sessionsRes.json().catch(() => null) as { sessions?: unknown; unverifiedSessions?: unknown } | null;
   if (!sessionsPayload || !Array.isArray(sessionsPayload.sessions)) {
     return { ok: false, message: "The daemon returned an unreadable active-sessions payload." };
   }
@@ -209,7 +227,17 @@ async function discoverDecisions(
 
   const open: OpenDecisionCard[] = [];
   const failedSessions: FailedSessionRead[] = [];
+  if (Array.isArray(sessionsPayload.unverifiedSessions)) {
+    for (const rawUnverified of sessionsPayload.unverifiedSessions) {
+      if (!rawUnverified || typeof rawUnverified !== "object") continue;
+      const entry = rawUnverified as { sessionId?: unknown; code?: unknown };
+      const sid = typeof entry.sessionId === "string" && entry.sessionId.trim() ? entry.sessionId : "(unverified session)";
+      const code = typeof entry.code === "string" && entry.code.trim() ? entry.code : "unverified";
+      failedSessions.push({ sessionId: sid, reason: `unverified (${code})` });
+    }
+  }
   let closedMatch: ClosedDecisionMatch | undefined;
+  let invalidMatch: { sessionId: string; id: string; reason: string } | undefined;
 
   for (const session of sessions) {
     const stateRes = await io.fetch(`${target.base}/api/state`, {
@@ -229,15 +257,45 @@ async function discoverDecisions(
       failedSessions.push({ sessionId: session.sessionId, label: session.label, title: session.title, reason: "invalid state payload" });
       continue;
     }
+    if (state.sessionId !== session.sessionId) {
+      failedSessions.push({
+        sessionId: session.sessionId,
+        label: session.label,
+        title: session.title,
+        reason: state.sessionId == null ? "session unavailable (evicted or closed)" : `unexpected session (${String(state.sessionId)})`,
+      });
+      continue;
+    }
     const rawDecisions = Array.isArray(state.decisions) ? state.decisions : [];
     const { byDecisionId, byArtifactId } = indexDecisionsByArtifactAndId(rawDecisions);
+    const parsedArtifacts = state.artifacts.map(normalizeArtifact).filter((a): a is Artifact => a !== null);
+    const artifactsById = new Map(parsedArtifacts.map((a) => [a.id, a]));
 
-    for (const rawArt of state.artifacts) {
-      const artifact = normalizeArtifact(rawArt);
-      if (!artifact || artifact.type !== "decision") continue;
+    if (requestedId !== undefined && !invalidMatch) {
+      const targetRecord = byDecisionId.get(requestedId) ?? byArtifactId.get(requestedId);
+      if (targetRecord) {
+        const targetArt = artifactsById.get(targetRecord.artifactId);
+        if (!targetArt) {
+          invalidMatch = { sessionId: session.sessionId, id: requestedId, reason: `Decision "${requestedId}" has no backing decision artifact.` };
+        } else if (targetArt.type !== "decision") {
+          invalidMatch = { sessionId: session.sessionId, id: requestedId, reason: `Decision "${requestedId}" points to a "${targetArt.type}" artifact instead of a decision card.` };
+        }
+      }
+    }
+
+    for (const artifact of parsedArtifacts) {
+      if (artifact.type !== "decision") continue;
       const record = findMatchingDecisionRecord(artifact, byDecisionId, byArtifactId);
-      const card = extractCardContent(artifact, record);
-      if (!card) continue;
+      const card = extractVerifiedCardContent(artifact, record);
+      if (!card) {
+        const contentDecisionId = typeof (artifact.content as { decisionId?: unknown })?.decisionId === "string"
+          ? (artifact.content as { decisionId: string }).decisionId
+          : undefined;
+        if (requestedId !== undefined && !invalidMatch && (contentDecisionId === requestedId || artifact.id === requestedId)) {
+          invalidMatch = { sessionId: session.sessionId, id: requestedId, reason: `Decision card "${requestedId}" has no active decision record backing it.` };
+        }
+        continue;
+      }
 
       const isTarget = requestedId !== undefined &&
         (card.decisionId === requestedId || artifact.id === requestedId);
@@ -274,17 +332,25 @@ async function discoverDecisions(
     }
   }
 
-  return { ok: true, lookup: closedMatch ? { open, failedSessions, closedMatch } : { open, failedSessions } };
+  return {
+    ok: true,
+    lookup: {
+      open,
+      failedSessions,
+      ...(closedMatch ? { closedMatch } : {}),
+      ...(invalidMatch ? { invalidMatch } : {}),
+    },
+  };
 }
 
 function formatSessionTag(card: Pick<OpenDecisionCard, "sessionId" | "sessionLabel" | "sessionTitle">): string {
   const label = card.sessionLabel?.trim() || card.sessionTitle?.trim();
-  return label ? `${safeText(label)} (${safeText(card.sessionId)})` : safeText(card.sessionId);
+  return label ? `${singleLineText(label)} (${singleLineText(card.sessionId)})` : singleLineText(card.sessionId);
 }
 
 function formatFailedSessionsSummary(failedSessions: readonly FailedSessionRead[]): string {
   return failedSessions
-    .map((f) => `${formatSessionTag({ sessionId: f.sessionId, sessionLabel: f.label, sessionTitle: f.title })}: ${safeText(f.reason)}`)
+    .map((f) => `${formatSessionTag({ sessionId: f.sessionId, sessionLabel: f.label, sessionTitle: f.title })}: ${singleLineText(f.reason)}`)
     .join("; ");
 }
 
@@ -292,8 +358,8 @@ function renderCard(card: OpenDecisionCard, projectRoot: string, c: ReturnType<t
   const lines: string[] = [];
   const stakesBadge = card.stakes === "high" ? ` ${c.yellow("[HIGH STAKES]")}` : card.stakes === "medium" ? ` ${c.cyan("[MEDIUM STAKES]")}` : "";
   lines.push("");
-  lines.push(`${c.bold(safeText(card.title))}${stakesBadge}`);
-  lines.push(c.dim(`  Project: ${safeText(path.basename(projectRoot))}  •  Session: ${formatSessionTag(card)}  •  ID: ${safeText(card.decisionId)}`));
+  lines.push(`${c.bold(singleLineText(card.title))}${stakesBadge}`);
+  lines.push(c.dim(`  Project: ${singleLineText(path.basename(projectRoot))}  •  Session: ${formatSessionTag(card)}  •  ID: ${singleLineText(card.decisionId)}`));
   if (card.context.trim() && card.context.trim() !== card.title.trim()) {
     lines.push("");
     for (const line of safeText(card.context.trim()).split("\n")) {
@@ -303,11 +369,11 @@ function renderCard(card: OpenDecisionCard, projectRoot: string, c: ReturnType<t
   lines.push("");
   card.options.forEach((opt, idx) => {
     const rec = opt.recommendation ? ` ${c.green("(recommended)")}` : "";
-    lines.push(`  ${c.bold(`[${idx + 1}] ${safeText(opt.title)}`)}${rec}`);
-    if (opt.description?.trim()) lines.push(`      ${safeText(opt.description.trim())}`);
-    if (opt.concept?.name?.trim()) lines.push(c.dim(`      Concept: ${safeText(opt.concept.name.trim())}`));
-    if (opt.pros?.length) lines.push(c.green(`      Pros: ${opt.pros.map((p) => safeText(p)).join("; ")}`));
-    if (opt.cons?.length) lines.push(c.red(`      Cons: ${opt.cons.map((con) => safeText(con)).join("; ")}`));
+    lines.push(`  ${c.bold(`[${idx + 1}] ${singleLineText(opt.title)}`)}${rec}`);
+    if (opt.description?.trim()) lines.push(`      ${singleLineText(opt.description.trim())}`);
+    if (opt.concept?.name?.trim()) lines.push(c.dim(`      Concept: ${singleLineText(opt.concept.name.trim())}`));
+    if (opt.pros?.length) lines.push(c.green(`      Pros: ${opt.pros.map((p) => singleLineText(p)).join("; ")}`));
+    if (opt.cons?.length) lines.push(c.red(`      Cons: ${opt.cons.map((con) => singleLineText(con)).join("; ")}`));
   });
   lines.push("");
   return `${lines.join("\n")}\n`;
@@ -319,26 +385,30 @@ async function selectCard(
   io: DecideIo,
   c: ReturnType<typeof color>,
 ): Promise<{ card?: OpenDecisionCard; code: number }> {
-  const { open: cards, failedSessions, closedMatch } = lookup;
+  const { open: cards, failedSessions, closedMatch, invalidMatch } = lookup;
 
   if (requestedId !== undefined) {
     const match = cards.find((card) => card.decisionId === requestedId || card.artifact.id === requestedId);
     if (match) return { card: match, code: 0 };
     if (closedMatch) {
       if (closedMatch.selectedOptionTitle) {
-        io.writeErr(`  ${c.red("✗")} Decision "${safeText(closedMatch.decisionId)}" was already resolved (${safeText(closedMatch.selectedOptionTitle)}).\n`);
+        io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(closedMatch.decisionId)}" was already resolved (${singleLineText(closedMatch.selectedOptionTitle)}).\n`);
       } else {
         const statusDesc = decisionCanAcceptAnswer(closedMatch.status)
           ? closedMatch.status
           : nonAnswerableVerb(closedMatch.status as Parameters<typeof nonAnswerableVerb>[0]);
-        io.writeErr(`  ${c.red("✗")} Decision "${safeText(closedMatch.decisionId)}" is already ${safeText(statusDesc)} and can no longer be answered.\n`);
+        io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(closedMatch.decisionId)}" is already ${singleLineText(statusDesc)} and can no longer be answered.\n`);
       }
+      return { code: 1 };
+    }
+    if (invalidMatch) {
+      io.writeErr(`  ${c.red("✗")} ${singleLineText(invalidMatch.reason)}\n`);
       return { code: 1 };
     }
     const failedNote = failedSessions.length > 0
       ? ` Unreadable sessions: ${formatFailedSessionsSummary(failedSessions)}.`
       : "";
-    io.writeErr(`  ${c.red("✗")} No open decision card matching "${safeText(requestedId)}" was found in active sessions.${failedNote}\n`);
+    io.writeErr(`  ${c.red("✗")} No open decision card matching "${singleLineText(requestedId)}" was found in active sessions.${failedNote}\n`);
     return { code: 1 };
   }
 
@@ -359,7 +429,7 @@ async function selectCard(
   io.write(`\n  Open decision cards (${cards.length}${failedSessions.length > 0 ? ", partial discovery" : ""}):\n`);
   cards.forEach((card, idx) => {
     const stakes = card.stakes === "high" ? ` ${c.yellow("[high]")}` : "";
-    io.write(`  [${idx + 1}] ${safeText(card.title)}${stakes}  (${safeText(card.decisionId)} • ${formatSessionTag(card)})\n`);
+    io.write(`  [${idx + 1}] ${singleLineText(card.title)}${stakes}  (${singleLineText(card.decisionId)} • ${formatSessionTag(card)})\n`);
   });
   const choice = (await io.readLine(`  Select card (1–${cards.length}, or q to cancel): `))?.trim() ?? "";
   if (!choice || choice.toLowerCase() === "q") {
@@ -368,7 +438,7 @@ async function selectCard(
   }
   const index = /^\d+$/.test(choice) ? Number.parseInt(choice, 10) : 0;
   if (index < 1 || index > cards.length) {
-    io.writeErr(`  ${c.red("✗")} Invalid selection "${safeText(choice)}". Nothing was changed.\n`);
+    io.writeErr(`  ${c.red("✗")} Invalid selection "${singleLineText(choice)}". Nothing was changed.\n`);
     return { code: 1 };
   }
   return { card: cards[index - 1], code: 0 };
@@ -391,20 +461,20 @@ async function readCardState(
   io: DecideIo,
   target: DaemonTarget,
   card: OpenDecisionCard,
-): Promise<{ ok: true; artifact?: Artifact; record?: DecisionRecord; comments: Array<{ id?: unknown }> } | { ok: false }> {
+): Promise<{ ok: true; artifact?: Artifact; record?: DecisionRecord; comments: StateCommentSummary[] } | { ok: false }> {
   const res = await io.fetch(`${target.base}/api/state`, {
     headers: { ...target.headers, "X-Session-Id": card.sessionId },
     redirect: "error",
   }).catch(() => null);
   if (!res?.ok) return { ok: false };
   const state = await res.json().catch(() => null) as DaemonStatePayload | null;
-  if (!state || !Array.isArray(state.artifacts)) return { ok: false };
+  if (!state || state.sessionId !== card.sessionId || !Array.isArray(state.artifacts)) return { ok: false };
   const artifacts = state.artifacts.map(normalizeArtifact).filter((a): a is Artifact => a !== null);
   const { byDecisionId, byArtifactId } = indexDecisionsByArtifactAndId(Array.isArray(state.decisions) ? state.decisions : []);
   const artifact = artifacts.find((a) => a.id === card.artifact.id);
   const record = byDecisionId.get(card.decisionId) ?? byArtifactId.get(card.artifact.id);
   const comments = Array.isArray(state.comments)
-    ? state.comments.filter((cm): cm is { id?: unknown } => !!cm && typeof cm === "object")
+    ? state.comments.filter((cm): cm is StateCommentSummary => !!cm && typeof cm === "object")
     : [];
   return { ok: true, artifact, record, comments };
 }
@@ -414,6 +484,8 @@ async function reconcilePickOutcome(
   target: DaemonTarget,
   card: OpenDecisionCard,
   chosenOption: DecisionOption,
+  rawReasoning: string,
+  requestId: string,
   c: ReturnType<typeof color>,
 ): Promise<number> {
   const snapshot = await readCardState(io, target, card);
@@ -424,18 +496,24 @@ async function reconcilePickOutcome(
     );
     return 1;
   }
-  const pickedId = snapshot.record?.response?.optionId;
-  if (pickedId === chosenOption.id) {
-    io.write(`  ${c.green("✓")} Verified committed: decided "${safeText(card.title)}" (${safeText(card.decisionId)}) → ${safeText(chosenOption.title)}.\n`);
+  const resp = snapshot.record?.response;
+  const pickedId = resp?.optionId;
+  if (
+    pickedId === chosenOption.id &&
+    resp?.requestId === requestId &&
+    (resp?.reasoning ?? "") === rawReasoning &&
+    snapshot.artifact?.status === "approved"
+  ) {
+    io.write(`  ${c.green("✓")} Verified committed: decided "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}) → ${singleLineText(chosenOption.title)}.\n`);
     return 0;
   }
   if (pickedId) {
     const winnerTitle = card.options.find((o) => o.id === pickedId)?.title ?? pickedId;
-    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" was resolved to "${safeText(winnerTitle)}" elsewhere; your pick was not applied.\n`);
+    io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was resolved to "${singleLineText(winnerTitle)}" elsewhere; your pick was not applied.\n`);
     return 1;
   }
   if (snapshot.artifact && (isClosedArtifactStatus(snapshot.artifact.status) || !decisionCanAcceptAnswer(snapshot.artifact.status))) {
-    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" is now ${safeText(snapshot.artifact.status)}; your pick was not applied.\n`);
+    io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" is now ${singleLineText(snapshot.artifact.status)}; your pick was not applied.\n`);
     return 1;
   }
   io.writeErr(
@@ -450,6 +528,7 @@ async function reconcileRejectOutcome(
   target: DaemonTarget,
   card: OpenDecisionCard,
   expectedCommentId: string,
+  expectedFeedback: string,
   c: ReturnType<typeof color>,
 ): Promise<number> {
   const snapshot = await readCardState(io, target, card);
@@ -461,26 +540,34 @@ async function reconcileRejectOutcome(
     return 1;
   }
   const art = snapshot.artifact;
-  const matchedThisAttempt = !!art && art.status === "rejected" && (
-    (art.statusHistory ?? []).some((h) => h.status === "rejected" && h.feedbackCommentId === expectedCommentId) ||
-    snapshot.comments.some((cm) => cm.id === expectedCommentId)
+  const historyLinked = !!art && (art.statusHistory ?? []).some(
+    (h) => h.status === "rejected" && h.feedbackCommentId === expectedCommentId,
   );
+  const linkedCommentPresent = snapshot.comments.some(
+    (cm) =>
+      cm.id === expectedCommentId &&
+      cm.target?.artifactId === card.artifact.id &&
+      cm.verdictFeedback === true &&
+      cm.content === expectedFeedback,
+  );
+  const recordMatches = !snapshot.record?.rejection || snapshot.record.rejection.feedbackCommentId === expectedCommentId;
+  const matchedThisAttempt = !!art && art.status === "rejected" && historyLinked && linkedCommentPresent && recordMatches;
   if (matchedThisAttempt) {
-    io.write(`  ${c.green("✓")} Verified committed: rejected decision card "${safeText(card.title)}" (${safeText(card.decisionId)}).\n`);
+    io.write(`  ${c.green("✓")} Verified committed: rejected decision card "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}).\n`);
     return 0;
   }
   const pickedId = snapshot.record?.response?.optionId;
   if (pickedId) {
     const winnerTitle = card.options.find((o) => o.id === pickedId)?.title ?? pickedId;
-    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" was resolved to "${safeText(winnerTitle)}" instead; your rejection was not recorded.\n`);
+    io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was resolved to "${singleLineText(winnerTitle)}" instead; your rejection was not recorded.\n`);
     return 1;
   }
   if (art && art.status === "rejected") {
-    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" was rejected elsewhere (not by this attempt).\n`);
+    io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was rejected elsewhere (not by this attempt).\n`);
     return 1;
   }
   if (art && (isClosedArtifactStatus(art.status) || !decisionCanAcceptAnswer(art.status))) {
-    io.writeErr(`  ${c.red("✗")} Decision "${safeText(card.decisionId)}" is now ${safeText(art.status)}; your rejection was not recorded.\n`);
+    io.writeErr(`  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" is now ${singleLineText(art.status)}; your rejection was not recorded.\n`);
     return 1;
   }
   io.writeErr(
@@ -547,13 +634,22 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
       io.writeErr(`  ${c.red("✗")} A rejection reason of ${MIN_FEEDBACK}–${MAX_FEEDBACK} characters is required. Nothing was rejected.\n`);
       return 1;
     }
-    const rawConcept = (await io.readLine("  Optional concept label to remember (Enter to skip): "))?.trim() ?? "";
+    const rawConcept = (await io.readLine("  Concept label to remember (Enter to use card title/context): "))?.trim() ?? "";
     if (rawConcept.length > MAX_CONCEPT) {
       io.writeErr(`  ${c.red("✗")} Concept label must be at most ${MAX_CONCEPT} characters. Nothing was rejected.\n`);
       return 1;
     }
-    io.write(`\n  Reject card: "${safeText(card.title)}" (${safeText(card.decisionId)})\n  Reason:      "${safeText(rawFeedback)}"\n`);
-    if (rawConcept) io.write(`  Concept:     "${safeText(rawConcept)}"\n`);
+    const artContent = card.artifact.content as { context?: string; title?: string } | null;
+    const fallbackConcept = artContent?.title?.trim() || artContent?.context?.trim() || card.artifact.title;
+    const effectiveConcept = rawConcept || fallbackConcept;
+    io.write(`\n  Reject card:       "${singleLineText(card.title)}" (${singleLineText(card.decisionId)})\n`);
+    io.write(`  Reason:            "${singleLineText(rawFeedback)}"\n`);
+    if (effectiveConcept) {
+      io.write(
+        `  Remembered stance: "${singleLineText(effectiveConcept)}"` +
+        `${rawConcept ? " (blocks future re-proposals)" : " (default from card — will be remembered to block re-proposals)"}\n`,
+      );
+    }
     const confirm = (await io.readLine(`  Type ${c.bold("reject")} to confirm: `))?.trim();
     if (confirm !== "reject") {
       io.writeErr("  Not confirmed. Nothing was rejected.\n");
@@ -574,18 +670,18 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
       }),
     }).catch(() => null);
     if (!res) {
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, c);
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, c);
     }
     const body = await res.json().catch(() => null) as { status?: unknown } | null;
     if (res.ok) {
       if (body?.status === "rejected") {
-        io.write(`  ${c.green("✓")} Rejected decision card "${safeText(card.title)}" (${safeText(card.decisionId)}).\n`);
+        io.write(`  ${c.green("✓")} Rejected decision card "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}).\n`);
         return 0;
       }
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, c);
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, c);
     }
     if (res.status >= 500 && !extractServerMessage(body)) {
-      return reconcileRejectOutcome(io, target, card, expectedCommentId, c);
+      return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, c);
     }
     io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "reject this card")}\n`);
     return 1;
@@ -593,7 +689,7 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
 
   const optIndex = /^\d+$/.test(action) ? Number.parseInt(action, 10) : 0;
   if (optIndex < 1 || optIndex > card.options.length) {
-    io.writeErr(`  ${c.red("✗")} Invalid choice "${safeText(action)}". Nothing was decided.\n`);
+    io.writeErr(`  ${c.red("✗")} Invalid choice "${singleLineText(action)}". Nothing was decided.\n`);
     return 1;
   }
   const chosenOption = card.options[optIndex - 1]!;
@@ -604,14 +700,15 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
     return 1;
   }
 
-  io.write(`\n  Selected: [${optIndex}] ${safeText(chosenOption.title)} (${safeText(chosenOption.id)})\n`);
-  if (rawReasoning) io.write(`  Reasoning: "${safeText(rawReasoning)}"\n`);
+  io.write(`\n  Selected: [${optIndex}] ${singleLineText(chosenOption.title)} (${singleLineText(chosenOption.id)})\n`);
+  if (rawReasoning) io.write(`  Reasoning: "${singleLineText(rawReasoning)}"\n`);
   const confirm = (await io.readLine(`  Type ${c.bold("decide")} to confirm: `))?.trim();
   if (confirm !== "decide") {
     io.writeErr("  Not confirmed. Nothing was decided.\n");
     return 1;
   }
 
+  const requestId = randomUUID().toLowerCase();
   const res = await io.fetch(`${target.base}/api/decisions/${encodeURIComponent(card.decisionId)}`, {
     method: "POST",
     headers: sessionHeaders,
@@ -620,21 +717,28 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
       optionId: chosenOption.id,
       ...(rawReasoning ? { reasoning: rawReasoning } : {}),
       reviewedRevision: card.artifact.updatedAt,
+      requestId,
+      requireDecisionRecord: true,
     }),
   }).catch(() => null);
   if (!res) {
-    return reconcilePickOutcome(io, target, card, chosenOption, c);
+    return reconcilePickOutcome(io, target, card, chosenOption, rawReasoning, requestId, c);
   }
-  const body = await res.json().catch(() => null) as { status?: unknown } | null;
+  const body = await res.json().catch(() => null) as { status?: unknown; requestId?: unknown; alreadyResolved?: unknown; resolution?: { requestId?: unknown } } | null;
   if (res.ok) {
     if (body?.status === "resolved") {
-      io.write(`  ${c.green("✓")} Decided "${safeText(card.title)}" (${safeText(card.decisionId)}) → ${safeText(chosenOption.title)}.\n`);
-      return 0;
+      const idMatches = body.alreadyResolved
+        ? body.resolution?.requestId === requestId
+        : !body.requestId || body.requestId === requestId;
+      if (idMatches) {
+        io.write(`  ${c.green("✓")} Decided "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}) → ${singleLineText(chosenOption.title)}.\n`);
+        return 0;
+      }
     }
-    return reconcilePickOutcome(io, target, card, chosenOption, c);
+    return reconcilePickOutcome(io, target, card, chosenOption, rawReasoning, requestId, c);
   }
   if (res.status >= 500 && !extractServerMessage(body)) {
-    return reconcilePickOutcome(io, target, card, chosenOption, c);
+    return reconcilePickOutcome(io, target, card, chosenOption, rawReasoning, requestId, c);
   }
 
   io.writeErr(`  ${c.red("✗")} ${readServerError(body, res.status, "record the decision")}\n`);

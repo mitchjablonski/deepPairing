@@ -1,4 +1,4 @@
-import { decisionCanAcceptAnswer, nonAnswerableVerb, type Artifact, type DecisionClosedStatus, type DecisionSupersededBy, type DecisionNonAnswerableStatus } from "@deeppairing/shared";
+import { decisionCanAcceptAnswer, nonAnswerableVerb, type Artifact, type Comment, type DecisionClosedStatus, type DecisionSupersededBy, type DecisionNonAnswerableStatus } from "@deeppairing/shared";
 import type { DecisionRecord } from "./store-interface.js";
 import { isCrossTerminalVerdictFlip } from "./verdict-guard.js";
 
@@ -28,6 +28,7 @@ import { isCrossTerminalVerdictFlip } from "./verdict-guard.js";
 export interface RecordedResolution {
   optionId: string;
   reasoning?: string;
+  requestId?: string;
   resolvedAt?: string;
 }
 
@@ -35,6 +36,7 @@ export interface RecordedResolution {
 export interface ResolutionAnnouncement {
   optionId: string;
   reasoning?: string;
+  requestId?: string;
   confidence?: "low" | "medium" | "high";
   predictedOutcome?: string;
   artifactId?: string;
@@ -49,19 +51,111 @@ export type DecisionResolveOutcome =
   /** #492 — the decision's artifact is closed: refuse, write nothing. */
   | { kind: "closed"; artifactId?: string; currentStatus: DecisionClosedStatus; supersededBy?: DecisionSupersededBy; successorStatus?: DecisionNonAnswerableStatus };
 
+export type DecisionRejectOutcome =
+  | {
+      kind: "rejected";
+      artifactId: string;
+      feedbackCommentId: string;
+      comment: Comment;
+      rejection: { description: string; reason: string; sourceArtifactId: string; concept?: string };
+    }
+  | {
+      kind: "same";
+      artifactId: string;
+      feedbackCommentId: string;
+      rejection: { description: string; reason: string; sourceArtifactId: string; concept?: string };
+    }
+  | {
+      kind: "conflict";
+      artifactId: string;
+      currentStatus: string;
+      at?: string;
+      reason: "already_rejected" | "request_id_mismatch" | "verdict_already_final";
+      resolution?: RecordedResolution;
+    }
+  | {
+      kind: "closed";
+      artifactId: string;
+      currentStatus: DecisionClosedStatus;
+      supersededBy?: DecisionSupersededBy;
+      successorStatus?: DecisionNonAnswerableStatus;
+    }
+  | {
+      kind: "stale_review";
+      artifactId: string;
+      currentStatus: string;
+      currentRevision: string;
+      artifact: Artifact;
+    }
+  | { kind: "missing_record"; artifactId?: string; wrongType?: string }
+  | { kind: "not_found" };
+
+export type VerifiedDecisionBackingResult =
+  | { ok: true; decision: DecisionRecord; backing: Artifact }
+  | { ok: false; kind: "missing_record"; artifactId?: string; wrongType?: string }
+  | { ok: false; kind: "not_found" };
+
+/**
+ * #620 — verify a real DecisionRecord whose backing artifact exists, has
+ * type `"decision"`, and (when its content declares a decisionId) matches it.
+ */
+export function findVerifiedDecisionBacking(
+  artifacts: readonly Artifact[],
+  decisionId: string,
+  decision: DecisionRecord | undefined,
+): VerifiedDecisionBackingResult {
+  if (decision) {
+    const backing = artifacts.find((a) => a.id === decision.artifactId);
+    if (!backing) {
+      return { ok: false, kind: "missing_record", artifactId: decision.artifactId };
+    }
+    const contentDecisionId = (backing.content as { decisionId?: unknown } | null)?.decisionId;
+    const idMatches = typeof contentDecisionId !== "string" || !contentDecisionId.trim() || contentDecisionId === decisionId;
+    if (backing.type !== "decision" || !idMatches) {
+      return { ok: false, kind: "missing_record", artifactId: backing.id, ...(backing.type !== "decision" ? { wrongType: backing.type } : {}) };
+    }
+    return { ok: true, decision, backing };
+  }
+  const matchingArtifact = artifacts.find(
+    (a) => (a.content as { decisionId?: unknown } | null)?.decisionId === decisionId || a.id === decisionId,
+  );
+  if (matchingArtifact) {
+    return {
+      ok: false,
+      kind: "missing_record",
+      artifactId: matchingArtifact.id,
+      ...(matchingArtifact.type !== "decision" ? { wrongType: matchingArtifact.type } : {}),
+    };
+  }
+  return { ok: false, kind: "not_found" };
+}
+
 /** The stale-resolve rule for a decision RECORD (pure; called inside the
  *  store's critical section). Null = go ahead and resolve. */
 export function classifyStaleResolve(
   record: Pick<DecisionRecord, "response" | "resolvedAt">,
   backing: Artifact | undefined,
   optionId: string,
+  reasoning?: string,
+  requestId?: string,
 ): Extract<DecisionResolveOutcome, { kind: "same" | "conflict" }> | null {
   const prior = record.response;
   const resolution: RecordedResolution | undefined = prior
-    ? { optionId: prior.optionId, ...(prior.reasoning ? { reasoning: prior.reasoning } : {}), ...(record.resolvedAt ? { resolvedAt: record.resolvedAt } : {}) }
+    ? {
+        optionId: prior.optionId,
+        ...(prior.reasoning ? { reasoning: prior.reasoning } : {}),
+        ...(prior.requestId ? { requestId: prior.requestId } : {}),
+        ...(record.resolvedAt ? { resolvedAt: record.resolvedAt } : {}),
+      }
     : undefined;
-  if (resolution && prior!.optionId === optionId) {
-    return { kind: "same", ...(backing ? { artifactId: backing.id } : {}), resolution };
+  if (resolution) {
+    if (requestId !== undefined) {
+      if (prior!.requestId === requestId && prior!.optionId === optionId && (prior!.reasoning ?? "") === (reasoning ?? "")) {
+        return { kind: "same", ...(backing ? { artifactId: backing.id } : {}), resolution };
+      }
+    } else if (prior!.optionId === optionId) {
+      return { kind: "same", ...(backing ? { artifactId: backing.id } : {}), resolution };
+    }
   }
   const closedElsewhere = !!backing && isCrossTerminalVerdictFlip(backing.status, "approved", "ui_decision_resolve");
   if (!resolution && !closedElsewhere) return null;

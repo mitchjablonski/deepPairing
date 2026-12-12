@@ -44,6 +44,7 @@ export type DecisionConfidence = z.infer<typeof DecisionConfidenceSchema>;
 export const DecisionResponseSchema = z.object({
   optionId: z.string(),
   reasoning: z.string().optional(),
+  requestId: z.string().optional(),
   /**
    * Legacy craft-development fields, retained OPTIONAL for backward compat so
    * decisions.json written before the calibration-loop cut (E3, #194) still

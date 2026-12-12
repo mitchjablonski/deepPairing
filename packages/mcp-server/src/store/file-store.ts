@@ -1,7 +1,14 @@
 import fs from "node:fs";
 import { z } from "zod";
 import { retirementFeedback, type RetirementInput, type RetirementOutcome } from "./retirement.js";
-import { classifyStaleResolve, classifyClosedDecision, type DecisionResolveOutcome, type ResolutionAnnouncement } from "./decision-resolve-guard.js";
+import {
+  classifyStaleResolve,
+  classifyClosedDecision,
+  findVerifiedDecisionBacking,
+  type DecisionRejectOutcome,
+  type DecisionResolveOutcome,
+  type ResolutionAnnouncement,
+} from "./decision-resolve-guard.js";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CommentSchema, effectivePageAnchor } from "@deeppairing/shared";
@@ -2272,6 +2279,7 @@ export class FileStore implements IStore {
     optionId: string,
     reasoning?: string,
     prediction?: { confidence?: "low" | "medium" | "high"; predictedOutcome?: string },
+    requestId?: string,
   ): void {
     this.assertAuthorizationReadable();
     const dec = this.decisions.get(decisionId);
@@ -2289,6 +2297,7 @@ export class FileStore implements IStore {
     dec.response = {
       optionId,
       reasoning,
+      ...(requestId ? { requestId } : {}),
       confidence: prediction?.confidence,
       predictedOutcome: prediction?.predictedOutcome,
     };
@@ -2334,6 +2343,7 @@ export class FileStore implements IStore {
     optionId: string,
     reasoning?: string,
     prediction?: { confidence?: "low" | "medium" | "high"; predictedOutcome?: string },
+    requestId?: string,
   ): DecisionResolveOutcome {
     this.assertAuthorizationReadable();
     const dec = this.decisions.get(decisionId);
@@ -2342,7 +2352,7 @@ export class FileStore implements IStore {
       this.artifacts.find((a) =>
         a.type === "decision" &&
         ((a.content as { decisionId?: string } | null)?.decisionId === decisionId || a.id === decisionId));
-    const stale = classifyStaleResolve(dec, backing, optionId);
+    const stale = classifyStaleResolve(dec, backing, optionId, reasoning, requestId);
     if (stale) return stale;
     // #492 — a closed (superseded / retracted / obsolete) decision takes no
     // new answer; in the same critical section, so it's race-free.
@@ -2365,7 +2375,7 @@ export class FileStore implements IStore {
     // notify internally) must not count as "another event queued one": restore
     // the flag after the write, so an uncommitted settle wakes nobody.
     const otherNotifyPending = this.feedbackNotifyPending;
-    this.resolveDecision(decisionId, optionId, reasoning, prediction);
+    this.resolveDecision(decisionId, optionId, reasoning, prediction, requestId);
     this.feedbackNotifyPending = otherNotifyPending;
     const written = this.decisions.get(decisionId)!;
     // #711 gate 1 — the durable ledger intent rides the pick's own write: on
@@ -2450,6 +2460,267 @@ export class FileStore implements IStore {
     }
   }
 
+  /** #620 — whole-card decision rejections written by rejectDecisionAtomic whose flush hasn't settled yet. */
+  private pendingRejections = new Map<string, {
+    prevDecision: DecisionRecord;
+    prevBacking: Artifact;
+    writtenRejection: NonNullable<DecisionRecord["rejection"]>;
+    feedbackCommentId: string;
+    backingStatus: Artifact["status"];
+    backingHistoryLength: number;
+    prevPlanReview: PlanReviewRecord | undefined;
+    prevLatencyLen: number;
+  }>();
+
+  rejectDecisionAtomic(params: {
+    decisionId: string;
+    feedback: string;
+    concept?: string;
+    feedbackCommentId: string;
+    reviewedRevision?: string;
+    requestId?: string;
+  }): DecisionRejectOutcome {
+    this.assertAuthorizationReadable();
+    const verified = findVerifiedDecisionBacking(this.artifacts, params.decisionId, this.decisions.get(params.decisionId));
+    if (!verified.ok) {
+      return verified.kind === "not_found"
+        ? { kind: "not_found" }
+        : { kind: "missing_record", ...(verified.artifactId ? { artifactId: verified.artifactId } : {}), ...(verified.wrongType ? { wrongType: verified.wrongType } : {}) };
+    }
+    const { decision: dec, backing } = verified;
+    const content = backing.content as { context?: string; title?: string } | null;
+    const context = content?.context?.trim() || backing.title;
+    const concept = params.concept?.trim() || content?.title?.trim() || context || undefined;
+    const rejection = {
+      description: backing.title,
+      reason: params.feedback,
+      sourceArtifactId: backing.id,
+      ...(concept ? { concept } : {}),
+    };
+
+    if (backing.status === "rejected") {
+      const linkedComment = this.comments.find(
+        (cm) => cm.id === params.feedbackCommentId && cm.target.artifactId === backing.id && cm.verdictFeedback === true,
+      );
+      const historyLinked = (backing.statusHistory ?? []).some(
+        (h) => h.status === "rejected" && h.feedbackCommentId === params.feedbackCommentId,
+      );
+      const sameRequest = !!params.requestId && (
+        dec.rejection?.requestId === params.requestId ||
+        (historyLinked && !!linkedComment)
+      );
+      if (sameRequest) {
+        const storedFeedback = dec.rejection?.feedback ?? linkedComment?.content;
+        const storedConcept = dec.rejection?.concept;
+        const inputMatches = !!linkedComment &&
+          historyLinked &&
+          linkedComment.content === params.feedback &&
+          storedFeedback === params.feedback &&
+          (storedConcept ?? undefined) === (concept ?? undefined);
+        if (inputMatches) {
+          return {
+            kind: "same",
+            artifactId: backing.id,
+            feedbackCommentId: params.feedbackCommentId,
+            rejection: {
+              description: backing.title,
+              reason: storedFeedback,
+              sourceArtifactId: backing.id,
+              ...(storedConcept ? { concept: storedConcept } : {}),
+            },
+          };
+        }
+        return {
+          kind: "conflict",
+          reason: "request_id_mismatch",
+          artifactId: backing.id,
+          currentStatus: "rejected",
+          at: backing.updatedAt,
+        };
+      }
+      return {
+        kind: "conflict",
+        reason: "already_rejected",
+        artifactId: backing.id,
+        currentStatus: "rejected",
+        at: backing.updatedAt,
+      };
+    }
+
+    if (dec.response?.optionId || isCrossTerminalVerdictFlip(backing.status, "rejected", "ui_reject_button")) {
+      const resolution = dec.response
+        ? {
+            optionId: dec.response.optionId,
+            ...(dec.response.reasoning ? { reasoning: dec.response.reasoning } : {}),
+            ...(dec.response.requestId ? { requestId: dec.response.requestId } : {}),
+            ...(dec.resolvedAt ? { resolvedAt: dec.resolvedAt } : {}),
+          }
+        : undefined;
+      return {
+        kind: "conflict",
+        reason: "verdict_already_final",
+        artifactId: backing.id,
+        currentStatus: backing.status,
+        at: resolution?.resolvedAt ?? backing.updatedAt,
+        ...(resolution ? { resolution } : {}),
+      };
+    }
+
+    const closed = classifyClosedDecision(backing, this.artifacts);
+    if (closed) {
+      return { ...closed, artifactId: backing.id };
+    }
+
+    if (params.reviewedRevision !== undefined && backing.updatedAt !== params.reviewedRevision) {
+      return {
+        kind: "stale_review",
+        artifactId: backing.id,
+        currentStatus: backing.status,
+        currentRevision: backing.updatedAt,
+        artifact: backing,
+      };
+    }
+
+    const prevDecision = structuredClone(dec);
+    const prevBacking = structuredClone(backing);
+    const existingPlanReview = this.planReviews.get(backing.id);
+    const prevPlanReview = existingPlanReview ? structuredClone(existingPlanReview) : undefined;
+    const prevLatencyLen = this.reviewLatencies.length;
+
+    this.feedbackNotifyHolds++;
+    const otherNotifyPending = this.feedbackNotifyPending;
+    let addedComment: Comment;
+    try {
+      this.updateArtifactStatus(backing.id, "rejected", "ui_reject_button", { feedbackCommentId: params.feedbackCommentId });
+      addedComment = this.addComment({
+        id: params.feedbackCommentId,
+        artifactId: backing.id,
+        content: params.feedback,
+        author: "human",
+        verdictFeedback: true,
+      });
+      if (addedComment.id !== params.feedbackCommentId || addedComment.verdictFeedback !== true) {
+        throw new Error("Verdict feedback comment could not be linked to decision rejection.");
+      }
+      const liveArt = this.artifacts.find((a) => a.id === backing.id) ?? backing;
+      const writtenRejection: NonNullable<DecisionRecord["rejection"]> = {
+        ...(params.requestId ? { requestId: params.requestId } : {}),
+        feedbackCommentId: params.feedbackCommentId,
+        feedback: params.feedback,
+        ...(concept ? { concept } : {}),
+        rejectedAt: liveArt.updatedAt,
+      };
+      dec.rejection = writtenRejection;
+      this.resolvePlanReview(backing.id, "rejected", params.feedback);
+      this.feedbackNotifyPending = otherNotifyPending;
+
+      this.pendingRejections.set(params.decisionId, {
+        prevDecision,
+        prevBacking,
+        writtenRejection,
+        feedbackCommentId: params.feedbackCommentId,
+        backingStatus: liveArt.status,
+        backingHistoryLength: (liveArt.statusHistory ?? []).length,
+        prevPlanReview,
+        prevLatencyLen,
+      });
+      return {
+        kind: "rejected",
+        artifactId: backing.id,
+        feedbackCommentId: params.feedbackCommentId,
+        comment: addedComment,
+        rejection,
+      };
+    } catch (err) {
+      this.rollbackPendingRejection(params.decisionId, {
+        prevDecision,
+        prevBacking,
+        feedbackCommentId: params.feedbackCommentId,
+        backingStatus: this.artifacts.find((a) => a.id === backing.id)?.status ?? backing.status,
+        backingHistoryLength: (this.artifacts.find((a) => a.id === backing.id)?.statusHistory ?? []).length,
+        prevPlanReview,
+        prevLatencyLen,
+      });
+      this.feedbackNotifyPending = otherNotifyPending;
+      this.feedbackNotifyHolds = Math.max(0, this.feedbackNotifyHolds - 1);
+      throw err;
+    }
+  }
+
+  private rollbackPendingRejection(
+    decisionId: string,
+    pending: {
+      prevDecision: DecisionRecord;
+      prevBacking: Artifact;
+      writtenRejection?: NonNullable<DecisionRecord["rejection"]>;
+      feedbackCommentId: string;
+      backingStatus: Artifact["status"];
+      backingHistoryLength: number;
+      prevPlanReview: PlanReviewRecord | undefined;
+      prevLatencyLen: number;
+    },
+  ): void {
+    const dec = this.decisions.get(decisionId);
+    if (dec && (!pending.writtenRejection || dec.rejection === pending.writtenRejection)) {
+      for (const k of Object.keys(dec)) delete (dec as unknown as Record<string, unknown>)[k];
+      Object.assign(dec, pending.prevDecision);
+    }
+    const art = this.artifacts.find((a) => a.id === pending.prevBacking.id);
+    const history = ((art as { statusHistory?: unknown[] } | undefined)?.statusHistory ?? []).length;
+    if (art && art.status === pending.backingStatus && history === pending.backingHistoryLength) {
+      for (const k of Object.keys(art)) delete (art as unknown as Record<string, unknown>)[k];
+      Object.assign(art, pending.prevBacking);
+    }
+    this.comments = this.comments.filter((c) => c.id !== pending.feedbackCommentId);
+    if (pending.prevPlanReview) {
+      this.planReviews.set(pending.prevBacking.id, pending.prevPlanReview);
+    } else {
+      this.planReviews.delete(pending.prevBacking.id);
+    }
+    if (this.reviewLatencies.length > pending.prevLatencyLen) {
+      this.reviewLatencies.length = Math.max(this.flushedLatencyCount, pending.prevLatencyLen);
+    }
+  }
+
+  settleDecisionRejection(decisionId: string, committed: boolean): void {
+    const pending = this.pendingRejections.get(decisionId);
+    if (!pending) return;
+    this.pendingRejections.delete(decisionId);
+    if (!committed) {
+      this.rollbackPendingRejection(decisionId, pending);
+      try { this.scheduleFlush(); } catch { /* disposed */ }
+    }
+    this.feedbackNotifyHolds = Math.max(0, this.feedbackNotifyHolds - 1);
+    if (committed) this.feedbackNotifyPending = true;
+    if (this.feedbackNotifyHolds === 0 && this.feedbackNotifyPending) {
+      this.feedbackNotifyPending = false;
+      this.notifyFeedbackWaiters();
+    }
+  }
+
+  isDecisionRejectionDurable(decisionId: string): boolean {
+    const pending = this.pendingRejections.get(decisionId);
+    if (!pending) return false;
+    try {
+      const arts = JSON.parse(fs.readFileSync(path.join(this.sessionDir(), "artifacts.json"), "utf8")) as Artifact[];
+      const comments = JSON.parse(fs.readFileSync(path.join(this.sessionDir(), "comments.json"), "utf8")) as Comment[];
+      const decs = JSON.parse(fs.readFileSync(path.join(this.sessionDir(), "decisions.json"), "utf8")) as DecisionRecord[];
+      const artOnDisk = Array.isArray(arts) ? arts.find((a) => a?.id === pending.prevBacking.id) : undefined;
+      const artDurable = !!artOnDisk && artOnDisk.status === "rejected" &&
+        (artOnDisk.statusHistory ?? []).some((h) => h.status === "rejected" && h.feedbackCommentId === pending.feedbackCommentId);
+      const commentDurable = Array.isArray(comments) && comments.some(
+        (cm) => cm?.id === pending.feedbackCommentId && cm.target?.artifactId === pending.prevBacking.id && cm.verdictFeedback === true,
+      );
+      const decOnDisk = Array.isArray(decs) ? decs.find((d) => d?.decisionId === decisionId) : undefined;
+      const decDurable = decOnDisk?.rejection?.feedbackCommentId === pending.feedbackCommentId;
+      const durable = artDurable && commentDurable && decDurable;
+      if (durable) { try { this.scheduleFlush(); } catch { /* disposed */ } }
+      return durable;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * #490 — after a FAILED flush, did this resolution land on disk anyway? A
    * flush writes collections in sequence (artifacts → … → decisions → plan
@@ -2466,7 +2737,10 @@ export class FileStore implements IStore {
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(this.sessionDir(), "decisions.json"), "utf8")) as DecisionRecord[];
       const onDisk = Array.isArray(raw) ? raw.find((d) => d?.decisionId === decisionId)?.response : undefined;
-      const durable = !!onDisk && onDisk.optionId === written.optionId && (onDisk.reasoning ?? null) === (written.reasoning ?? null);
+      const durable = !!onDisk &&
+        onDisk.optionId === written.optionId &&
+        (onDisk.reasoning ?? null) === (written.reasoning ?? null) &&
+        (onDisk.requestId ?? null) === (written.requestId ?? null);
       // The flush that just failed left the LATER collections memory-only;
       // committing here schedules no write of its own, so re-flush to converge
       // them once the store can write (the rollback path does the same).
@@ -2601,6 +2875,7 @@ export class FileStore implements IStore {
     return {
       optionId: response.optionId,
       ...(response.reasoning ? { reasoning: response.reasoning } : {}),
+      ...(response.requestId ? { requestId: response.requestId } : {}),
       ...(response.confidence ? { confidence: response.confidence } : {}),
       ...(response.predictedOutcome ? { predictedOutcome: response.predictedOutcome } : {}),
       ...(dec.artifactId ? { artifactId: dec.artifactId } : {}),
