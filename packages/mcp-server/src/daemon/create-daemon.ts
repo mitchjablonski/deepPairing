@@ -30,7 +30,6 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { ERROR_CODES } from "../error-codes.js";
 import { FileStore } from "../store/file-store.js";
@@ -67,7 +66,8 @@ import {
   type HeartbeatState,
   type ErrorEmittingWatcher,
 } from "./watchdog.js";
-import { shouldAutoOpenBrowser } from "./auto-open.js";
+import { createFileAutoOpenStateStore, decideAutoOpen, describeNoOpen, recordAutoOpenResult, type AutoOpenStateStore } from "./auto-open.js";
+import { createSpawnOpener, isUnconfirmedLaunch, OPEN_SETTLE_MS, type OpenBrowser } from "./browser-opener.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
 import { summarizeProject } from "../store/context-bank.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
@@ -91,16 +91,6 @@ import { isDraftAwaitingReview } from "../mcp/tools/types.js";
  * dep. macOS = open, Linux = xdg-open, Windows = start. Best-effort: failure
  * is logged but non-fatal.
  */
-async function defaultOpenBrowser(url: string): Promise<void> {
-  const cmd = process.platform === "darwin" ? "open"
-    : process.platform === "win32" ? "cmd"
-    : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-  child.on("error", () => {}); // swallow spawn errors (e.g. xdg-open missing on headless Linux)
-  child.unref();
-}
-
 /** Minimal structural type for the accept socket the upgrade handler rides —
  *  matches how index.ts always called it: `(server as any).on?.("upgrade", …)`. */
 
@@ -164,8 +154,16 @@ export interface CreateDaemonDeps {
    * Production (index.ts) never passes it.
    */
   version?: string;
-  /** H4 — browser opener; injectable so the #152 guard test can observe calls. */
-  openBrowser?: (url: string) => Promise<void>;
+  /** H4 — browser opener; injectable so the #152 guard test can observe calls.
+   *  #871: may resolve to an unconfirmed launch (see browser-opener.ts). */
+  openBrowser?: OpenBrowser;
+  /** #871 — the auto-open state (first start per project, machine-wide
+   *  coalescing window). Defaults to the file store under ~/.deeppairing. */
+  autoOpenState?: AutoOpenStateStore;
+  /** #871 — wall clock for the auto-open policy (tests inject one). */
+  autoOpenClock?: () => number;
+  /** Schedule another attempt to save a late opener failure. */
+  scheduleAutoOpenRetry?: (retry: () => void) => void;
   /** #680 slice 3 — overrides for the page file watch (watcher factory,
    *  poll/quiet/rate timings, gate). Tests only; production uses the defaults. */
   pageWatch?: Partial<Pick<PageWatchDeps, "watch" | "pollIntervalMs" | "quietMs" | "minIntervalMs" | "gate">>;
@@ -222,8 +220,10 @@ export interface Daemon {
   startHeartbeat: (port: number) => ReturnType<typeof setInterval>;
   /** X7 + H1-2 — hooks-state watcher through guardWatcher. */
   startHooksWatcher: () => void;
-  /** H4/#152 — auto-open gated on shouldAutoOpenBrowser(env). */
-  maybeAutoOpenBrowser: (port: number) => void;
+  /** H4/#152/#871 — auto-open gated on decideAutoOpen (env opt-outs, the
+   *  DEEPPAIRING_AUTO_OPEN mode, first start, machine-wide coalescing). The
+   *  promise settles (never rejects) once a launch's outcome is recorded. */
+  maybeAutoOpenBrowser: (port: number) => Promise<void>;
   /** R4 — install-health ping gated on decidePing(env). */
   scheduleInstallHealthPing: () => void;
   /** Flush every session + remove daemon.json and the III9 token sidecar. */
@@ -249,7 +249,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     remoteReviewOrigin,
     env = process.env,
     version = SERVER_VERSION,
-    openBrowser = defaultOpenBrowser,
+    openBrowser = createSpawnOpener(),
+    autoOpenState = createFileAutoOpenStateStore(),
+    autoOpenClock = Date.now,
+    scheduleAutoOpenRetry = (retry) => { setTimeout(retry, 250).unref(); },
     watch = (dir, listener) => fs.watch(dir, listener),
     heartbeatIntervalMs = 30_000,
     hooksPollIntervalMs = 750,
@@ -1767,18 +1770,67 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     }
   }
 
-  function maybeAutoOpenBrowser(port: number): void {
-    // H4: auto-open the companion UI on first daemon start. Skip if the user
-    // set DEEPPAIRING_NO_OPEN=1 (#152 — scripted/CI/agent-driven starts) or
-    // DEEPPAIRING_OPEN_BROWSER=0/false (legacy opt-out; CI, VS Code extension
-    // mode, etc.) — see auto-open.ts for why this is an env var and not TTY
-    // sniffing. Skip if we're adopting an already-running daemon (only this
-    // fresh process hits this code path).
-    if (shouldAutoOpenBrowser(env)) {
-      openBrowser(`http://localhost:${port}`).catch((err) => {
-        log(`Failed to auto-open browser: ${err}`);
-      });
+  function maybeAutoOpenBrowser(port: number): Promise<void> {
+    // H4: auto-open the companion UI. Hard opt-outs: DEEPPAIRING_NO_OPEN=1
+    // (#152 — scripted/CI/agent-driven starts) and DEEPPAIRING_OPEN_BROWSER=0
+    // (legacy; CI, VS Code extension mode) — see auto-open.ts for why this is
+    // an env var and not TTY sniffing. #871: in `first` mode only a project's
+    // first start opens, at most once per ~2 minutes machine-wide, so
+    // reopening many sessions doesn't open a tab per daemon. Only this fresh
+    // process hits this code path (an adopted daemon never does).
+    const url = `http://localhost:${port}`;
+    const decision = decideAutoOpen({
+      env,
+      projectHash: daemonProjectHash,
+      projectRoot,
+      store: autoOpenState,
+      now: autoOpenClock,
+    });
+    if (decision.open) {
+      const record = (outcome: "opened" | "handed-off" | "failed", error?: string) =>
+        recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, outcome, ...(error ? { error } : {}) });
+      return openBrowser(url).then(
+        (result) => {
+          if (!isUnconfirmedLaunch(result)) {
+            record("opened");
+            return;
+          }
+          // The opener outlived the settle window. Probably the browser has
+          // it, but no tab is confirmed: say so, keep the manual route in the
+          // same line, and treat it as handed off (no blind retry).
+          record("handed-off");
+          log(`Companion UI: ${url} (browser opener still running after ${Math.round(OPEN_SETTLE_MS / 1000)}s; if no tab appeared, open this URL)`);
+          // A late exit resolves it: exit 0 confirms; a non-zero exit is the
+          // reported failure after all — it undoes the hand-off (bounded retry,
+          // coalesced projects released). Nothing awaits this; an opener that
+          // never exits leaves the launch handed off.
+          void result.lateExit.then(
+            () => record("opened"),
+            (err) => {
+              log(`Browser opener failed after ${Math.round(OPEN_SETTLE_MS / 1000)}s: ${err}. Companion UI: ${url}`);
+              const failure = String(err);
+              // Retry only this attempt's failure record, never the opener or handoff.
+              const saveFailure = (retriesLeft: number): void => {
+                if (disposed || record("failed", failure)) return;
+                if (retriesLeft > 0) {
+                  scheduleAutoOpenRetry(() => saveFailure(retriesLeft - 1));
+                } else {
+                  log(`Could not save the late browser opener failure after 3 attempts. Open the companion manually: ${url}`);
+                }
+              };
+              saveFailure(2);
+            },
+          );
+        },
+        (err) => {
+          // A failed ATTEMPT, not a suppression: `first` retries next start.
+          log(`Failed to auto-open browser: ${err}. Companion UI: ${url}`);
+          record("failed", String(err));
+        },
+      );
     }
+    log(describeNoOpen(decision, url));
+    return Promise.resolve();
   }
 
   let pingTimer: ReturnType<typeof setTimeout> | null = null;

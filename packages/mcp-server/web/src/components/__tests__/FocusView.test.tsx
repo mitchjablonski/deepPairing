@@ -199,7 +199,7 @@ describe("FocusView — settled", () => {
     renderFocus("plan1");
     const banner = screen.getByTestId("focus-settled");
     expect(banner).toHaveTextContent("Replaced with v2.");
-    expect(banner).toHaveTextContent("v2 is waiting for you. Your comments carried over.");
+    expect(banner).toHaveTextContent("v2 is waiting for you. Step comments stay on the version you reviewed.");
     const open = within(banner).getByRole("link", { name: "Open v2 →" });
     expect(open).toHaveAttribute("href", "?session=s1&artifact=plan2&view=focus");
   });
