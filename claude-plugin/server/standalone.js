@@ -30433,7 +30433,7 @@ import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/version.ts
-var SERVER_VERSION = "0.1.84";
+var SERVER_VERSION = "0.1.85";
 function parseSemver(v2) {
   const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v2);
   if (!m) return null;
@@ -32441,15 +32441,15 @@ function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
     if (rej.origin === "page_rule_out") continue;
     const aliases = cleanStanceAliases(rej.aliases);
     if (aliases.length === 0) continue;
-    const stanceText = `${rej.description} ${rej.concept ?? ""} ${aliases.join(" ")}`;
-    const take = (m, contexts) => {
-      if (!opts.negationGuard) return m;
-      const cue = negatedContextCue(contexts, stanceText);
-      if (!cue) return m;
-      firstNegated ??= { ...m, negated: { cue } };
-      return null;
-    };
     for (const alias of aliases) {
+      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
+      const take = (m, contexts) => {
+        if (!opts.negationGuard) return m;
+        const cue = negatedContextCue(contexts, stanceText);
+        if (!cue) return m;
+        firstNegated ??= { ...m, negated: { cue } };
+        return null;
+      };
       const lower = alias.toLowerCase();
       const tokens = cache.distinct(alias);
       for (const pp of prepared) {
@@ -44935,12 +44935,23 @@ Read a full session via resource deeppairing://session/{id} or an artifact via d
 function suggestedAliasesNote(raw, outcome) {
   if (raw === void 0 || outcome.status === "invalid") return "";
   const { accepted, dropped } = suggestedAliasesOf(raw);
+  const has = (list2, a) => (list2 ?? []).some((x) => x.toLowerCase() === a.toLowerCase());
+  const saved = accepted.filter((a) => has(outcome.row.suggestedAliases, a));
+  const confirmed = accepted.filter((a) => has(outcome.row.aliases, a));
+  const left = accepted.length - saved.length - confirmed.length;
+  const quote = (l) => l.map((a) => `"${a}"`).join(", ");
   const parts = [];
-  if (accepted.length) {
+  if (saved.length) {
     parts.push(`
 
-Suggested aliases saved for the human to review: ${accepted.map((a) => `"${a}"`).join(", ")}. They do nothing until the human confirms them in the companion's stance list (or with \`deeppairing stance alias\`); a confirmed alias makes a match ask, never refuse.`);
+Suggested aliases waiting for the human to review: ${quote(saved)}. They do nothing until the human confirms them in the companion's stance list (or with \`deeppairing stance alias\`); a confirmed alias makes a match ask, never refuse.`);
   }
+  if (confirmed.length) parts.push(`
+
+Already confirmed by the human (nothing to suggest): ${quote(confirmed)}.`);
+  if (left > 0) parts.push(`
+
+${left} suggested alias${left === 1 ? " was" : "es were"} not saved: this stance already holds the most suggestions it can.`);
   if (dropped) parts.push(`
 
 ${dropped} suggested alias${dropped === 1 ? " was" : "es were"} not saved (empty, too short or long, hidden characters, secret-shaped, or matching a recovery path).`);

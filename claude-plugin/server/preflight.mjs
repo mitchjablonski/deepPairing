@@ -478,15 +478,15 @@ function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
     if (rej.origin === "page_rule_out") continue;
     const aliases = cleanStanceAliases(rej.aliases);
     if (aliases.length === 0) continue;
-    const stanceText = `${rej.description} ${rej.concept ?? ""} ${aliases.join(" ")}`;
-    const take = (m, contexts) => {
-      if (!opts.negationGuard) return m;
-      const cue = negatedContextCue(contexts, stanceText);
-      if (!cue) return m;
-      firstNegated ??= { ...m, negated: { cue } };
-      return null;
-    };
     for (const alias of aliases) {
+      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
+      const take = (m, contexts) => {
+        if (!opts.negationGuard) return m;
+        const cue = negatedContextCue(contexts, stanceText);
+        if (!cue) return m;
+        firstNegated ??= { ...m, negated: { cue } };
+        return null;
+      };
       const lower = alias.toLowerCase();
       const tokens = cache.distinct(alias);
       for (const pp of prepared) {

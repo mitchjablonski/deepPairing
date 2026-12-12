@@ -4446,7 +4446,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/version.ts
-var SERVER_VERSION = "0.1.84";
+var SERVER_VERSION = "0.1.85";
 
 // src/cli-invocation.ts
 var __thisFile = fileURLToPath(import.meta.url);
@@ -29611,15 +29611,15 @@ function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
     if (rej.origin === "page_rule_out") continue;
     const aliases = cleanStanceAliases(rej.aliases);
     if (aliases.length === 0) continue;
-    const stanceText = `${rej.description} ${rej.concept ?? ""} ${aliases.join(" ")}`;
-    const take = (m, contexts) => {
-      if (!opts.negationGuard) return m;
-      const cue = negatedContextCue(contexts, stanceText);
-      if (!cue) return m;
-      firstNegated ??= { ...m, negated: { cue } };
-      return null;
-    };
     for (const alias of aliases) {
+      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
+      const take = (m, contexts) => {
+        if (!opts.negationGuard) return m;
+        const cue = negatedContextCue(contexts, stanceText);
+        if (!cue) return m;
+        firstNegated ??= { ...m, negated: { cue } };
+        return null;
+      };
       const lower = alias.toLowerCase();
       const tokens = cache2.distinct(alias);
       for (const pp of prepared) {
@@ -30784,10 +30784,25 @@ function stanceIdOf(row) {
   const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
   return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
 }
+function stanceRevisionOf(row) {
+  const payload = JSON.stringify([
+    row.description,
+    row.concept ?? null,
+    row.origin ?? null,
+    row.reason ?? null,
+    row.rejectedAt ?? null,
+    row.instanceId ?? null,
+    row.addedVia ?? null,
+    row.requestedBy ?? null,
+    row.sourceArtifactId ?? null
+  ]);
+  return `rv_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 16)}`;
+}
 async function listProjectStances(store) {
   const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
   return rejectedApproaches.map((r) => ({
     id: stanceIdOf(r),
+    revision: stanceRevisionOf(r),
     concept: r.concept ?? r.description,
     description: r.description,
     reason: r.reason ?? null,
@@ -33541,53 +33556,63 @@ var FileStore = class _FileStore {
     return true;
   }
   /**
-   * #866 slice 2 — add or remove HUMAN-confirmed aliases on every row with
+   * #866 slice 2 — add or remove HUMAN-confirmed aliases on THE row with
    * this stanceIdOf, in one preferences transaction. Called only from the
    * human doors (the companion's bearer-gated route and the interactive
    * `deeppairing stance alias`); no MCP tool reaches it. Inputs are validated
-   * by the caller (validateStanceAliases). Lossless like retire: only the
-   * matching raw entries change (a legacy string row becomes an object), and
+   * by the caller (validateStanceAliasEdit). Bound to the reviewed row like
+   * retire: refused (nothing written) when the row is gone, duplicated, or no
+   * longer at `options.expectedRevision`, and when the edit would pass
+   * MAX_STANCE_ALIASES, all checked under the preferences lock. Lossless:
+   * only the matching raw entry changes (a legacy string row becomes an object), and
    * every other entry is written back as read. An added alias leaves the
    * row's suggestions; a removed one leaves both lists (dismissing a
    * suggestion).
    */
-  updateStanceAliases(id, edit) {
+  updateStanceAliases(id, edit, options) {
     const targetId = id.trim().toLowerCase();
     const add = cleanStanceAliases(edit.add ?? [], Number.MAX_SAFE_INTEGER);
     const remove = new Set(cleanStanceAliases(edit.remove ?? [], Number.MAX_SAFE_INTEGER).map((a) => a.toLowerCase()));
-    let found = null;
-    let changed = false;
+    let result2 = { status: "not_found", id: targetId };
     this.mutatePreferences((prefs) => {
       const rawList = prefs.rejectedApproaches;
       if (!Array.isArray(rawList)) return false;
+      const matches = [];
       for (let i = 0; i < rawList.length; i++) {
-        const view = this.normalizeRejectedApproaches([rawList[i]])[0];
-        if (!view || stanceIdOf(view) !== targetId) continue;
-        const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
-        const keep = (a) => !remove.has(a.toLowerCase());
-        const aliases = cleanStanceAliases([...before.aliases.filter(keep), ...add]);
-        const confirmed = new Set(aliases.map((a) => a.toLowerCase()));
-        const suggestions = before.suggestedAliases.filter((a) => keep(a) && !confirmed.has(a.toLowerCase()));
-        found = { ...view, aliases, suggestedAliases: suggestions };
-        if (isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions)) continue;
-        const entry = typeof rawList[i] === "string" ? { description: rawList[i] } : { ...rawList[i] };
-        if (aliases.length) entry.aliases = aliases;
-        else delete entry.aliases;
-        if (suggestions.length) entry.suggestedAliases = suggestions;
-        else delete entry.suggestedAliases;
-        rawList[i] = entry;
-        changed = true;
+        const view2 = this.normalizeRejectedApproaches([rawList[i]])[0];
+        if (view2 && stanceIdOf(view2) === targetId) matches.push({ index: i, view: view2 });
       }
-      return changed;
+      if (matches.length === 0) return false;
+      if (matches.length > 1) {
+        result2 = { status: "ambiguous", id: targetId, count: matches.length };
+        return false;
+      }
+      const { index, view } = matches[0];
+      if (options?.expectedRevision !== void 0 && stanceRevisionOf(view) !== options.expectedRevision) {
+        result2 = { status: "changed", id: targetId };
+        return false;
+      }
+      const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
+      const keep = (a) => !remove.has(a.toLowerCase());
+      const aliases = cleanStanceAliases([...before.aliases.filter(keep), ...add], Number.MAX_SAFE_INTEGER);
+      if (aliases.length > MAX_STANCE_ALIASES && aliases.length > before.aliases.length) {
+        result2 = { status: "too_many", id: targetId, count: aliases.length, max: MAX_STANCE_ALIASES };
+        return false;
+      }
+      const confirmed = new Set(aliases.map((a) => a.toLowerCase()));
+      const suggestions = before.suggestedAliases.filter((a) => keep(a) && !confirmed.has(a.toLowerCase()));
+      const unchanged = isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions);
+      result2 = { status: unchanged ? "unchanged" : "updated", id: targetId, aliases, suggestedAliases: suggestions };
+      if (unchanged) return false;
+      const entry = typeof rawList[index] === "string" ? { description: rawList[index] } : { ...rawList[index] };
+      if (aliases.length) entry.aliases = aliases;
+      else delete entry.aliases;
+      if (suggestions.length) entry.suggestedAliases = suggestions;
+      else delete entry.suggestedAliases;
+      rawList[index] = entry;
+      return true;
     });
-    const row = found;
-    if (!row) return { status: "not_found", id: targetId };
-    return {
-      status: changed ? "updated" : "unchanged",
-      id: targetId,
-      aliases: row.aliases ?? [],
-      suggestedAliases: row.suggestedAliases ?? []
-    };
+    return result2;
   }
   /** #866 slice 2 — put `row.suggestedAliases` onto the FIRST raw entry with
    *  this concept key (the one addStance's `find` picked), leaving every other
@@ -34390,7 +34415,7 @@ var FileStore = class _FileStore {
       getSessionMemory: (options) => store.getSessionMemory(options),
       previewStanceRetire: (id) => store.previewStanceRetire(id),
       retireStance: (id, options) => store.retireStance(id, options),
-      updateStanceAliases: (id, edit) => store.updateStanceAliases(id, edit),
+      updateStanceAliases: (id, edit, options) => store.updateStanceAliases(id, edit, options),
       dispose: () => store.dispose()
     });
   }
@@ -46283,6 +46308,10 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     } catch {
       return c.json({ error: "invalid JSON body", code: ERROR_CODES.validation_error }, 400);
     }
+    const revision = typeof body?.revision === "string" ? body.revision : "";
+    if (!revision) {
+      return c.json({ error: "revision (the stance revision you reviewed, from GET /api/stances) is required", code: ERROR_CODES.validation_error }, 400);
+    }
     const add = Array.isArray(body?.add) ? body.add : [];
     const remove = Array.isArray(body?.remove) ? body.remove : [];
     if (add.length === 0 && remove.length === 0) {
@@ -46302,9 +46331,19 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     }
     const v2 = validateStanceAliasEdit(row.aliases ?? [], add, remove);
     if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
-    const result2 = await store.updateStanceAliases(id, { add: v2.add, remove: v2.remove });
+    const result2 = await store.updateStanceAliases(id, { add: v2.add, remove: v2.remove }, { expectedRevision: revision });
     if (result2.status === "not_found") {
       return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    }
+    if (result2.status === "changed" || result2.status === "ambiguous") {
+      return c.json({
+        error: result2.status === "changed" ? "This stance changed since you reviewed it (retired, re-recorded or edited). Reload the list and review it again." : `${result2.count} stances share this id, so which one you reviewed can't be told. Retire the duplicate first.`,
+        code: ERROR_CODES.validation_error,
+        status: result2.status
+      }, 409);
+    }
+    if (result2.status === "too_many") {
+      return c.json({ error: `A stance can have at most ${result2.max} aliases (this would make ${result2.count}). Remove one first.`, code: ERROR_CODES.validation_error, status: result2.status }, 409);
     }
     broadcast({ type: "stance_aliases_updated", id, aliases: result2.aliases }, sid);
     return c.json(result2);
@@ -47317,7 +47356,10 @@ var AddStanceBody = external_exports.object({
   reason: external_exports.string().min(1),
   addedVia: external_exports.enum(["cli", "mcp"]),
   requestedBy: external_exports.enum(["user", "unknown"]),
-  maxRows: external_exports.number().int().positive()
+  maxRows: external_exports.number().int().positive(),
+  // #866 slice 2 — inert agent suggestions (record_stance); the store cleans
+  // and caps them. Never `aliases`: the strict schema keeps refusing that.
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional()
 }).strict();
 var RecordApprovedBody = external_exports.object({
   description: external_exports.string().min(1),
