@@ -217,6 +217,38 @@ export function checkRejectAliases(names: readonly string[]): string | null {
   return null;
 }
 
+/** #866 slice 2 — the "Other names" field. Its own component so its useId()
+ *  runs only while the reject panel is open: the footer's hooks, and every
+ *  id generated after them, stay exactly as they were (the #838 guard). */
+function RejectAliasesField({ value, invalid, onChange, onCancel }: {
+  value: string;
+  invalid: boolean;
+  onChange: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  return (
+    <div className="mt-1 space-y-1">
+      <label htmlFor={id} className="block text-[10px] text-text-muted">
+        Other words you or the agent might use for the same approach, separated by commas or new lines. An other name never refuses: a matching proposal gets a note naming this stance, and a matching edit can prompt you in Claude Code. Your existing auto-approval settings still apply.
+      </label>
+      <textarea
+        id={id}
+        aria-invalid={invalid ? true : undefined}
+        rows={2}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") { e.preventDefault(); onCancel(); }
+        }}
+        placeholder="e.g. “config singleton, shared settings object”"
+        className="w-full px-2 py-1 bg-surface-secondary border border-border-default rounded text-xs text-text-primary
+                   placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-red resize-y"
+      />
+    </div>
+  );
+}
+
 /** Sol (#670) — the confirm ignores activation for this long after arming. */
 const DISMISS_CONFIRM_DELAY_MS = 400;
 
@@ -298,7 +330,6 @@ export function ArtifactStatusActions({
   // reject whose status half then failed; a retry with the same text must not
   // post it again.
   const postedRejectReasonRef = useRef<string | null>(null);
-  const rejectAliasesId = useId();
   // #686 P2d — the daemon refused a skeleton plan approve (stale view / open
   // line comments); shown in place next to the approve control.
   // #792 — keyed to the revision it answers, so a live revision hides it.
@@ -1353,24 +1384,12 @@ export function ArtifactStatusActions({
             <summary className="cursor-pointer select-none text-text-muted hover:text-text-secondary w-fit">
               Other names for this? (optional)
             </summary>
-            <div className="mt-1 space-y-1">
-              <label htmlFor={rejectAliasesId} className="block text-[10px] text-text-muted">
-                Other words you or the agent might use for the same approach, separated by commas or new lines. An other name never refuses: a matching proposal gets a note naming this stance, and a matching edit can prompt you in Claude Code. Your existing auto-approval settings still apply.
-              </label>
-              <textarea
-                id={rejectAliasesId}
-                aria-invalid={aliasError ? true : undefined}
-                rows={2}
-                value={rejectAliases}
-                onChange={(e) => { setAliasError(null); dispatch({ type: "rejectAliasesTyped", aliases: e.target.value }); }}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") { e.preventDefault(); dispatch({ type: "cancelReject" }); }
-                }}
-                placeholder="e.g. “config singleton, shared settings object”"
-                className="w-full px-2 py-1 bg-surface-secondary border border-border-default rounded text-xs text-text-primary
-                           placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-red resize-y"
-              />
-            </div>
+            <RejectAliasesField
+              value={rejectAliases}
+              invalid={!!aliasError}
+              onChange={(v) => { setAliasError(null); dispatch({ type: "rejectAliasesTyped", aliases: v }); }}
+              onCancel={() => dispatch({ type: "cancelReject" })}
+            />
           </details>
           {aliasError && (
             <div role="alert" className="text-[10px] text-accent-red">
