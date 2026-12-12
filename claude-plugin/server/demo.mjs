@@ -31,6 +31,7 @@ function shouldAutoOpenBrowser(env) {
   const openFlag = env.DEEPPAIRING_OPEN_BROWSER;
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
+var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
 
 // src/cli/isolated-demo.ts
 var DEMO_PORT_BASE = 41e3;
