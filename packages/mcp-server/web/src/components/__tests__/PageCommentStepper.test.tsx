@@ -5,7 +5,7 @@
  * current comment (stores/commentNav).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Comment } from "@deeppairing/shared";
 import { pageArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
@@ -13,12 +13,14 @@ import { PageArtifact } from "../artifacts/PageArtifact";
 import { PAGE_REVIEW_SHORTCUTS } from "../artifacts/PageShortcutHelp";
 import { useArtifactStore } from "../../stores/artifact";
 import { useCommentNavStore } from "../../stores/commentNav";
+import { useConnectionStore } from "../../stores/connection";
 
 /** A fake daemon: records every request and answers like the comments API. */
 class FakeDaemon {
   requests: { url: string; body: any }[] = [];
   /** Set → comment POSTs wait until `release()`. */
   held: Promise<void> | null = null;
+  rejectComment = false;
   release = () => {};
   hold() {
     this.held = new Promise<void>((r) => { this.release = r; });
@@ -26,7 +28,10 @@ class FakeDaemon {
   fetch = async (url: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     this.requests.push({ url: String(url), body });
-    if (this.held && String(url).endsWith("/api/comments")) await this.held;
+    if (String(url).endsWith("/api/comments")) {
+      if (this.held) await this.held;
+      if (this.rejectComment) return new Response(JSON.stringify({ error: "Send failed" }), { status: 500 });
+    }
     const comment = body?.content
       ? { id: `cmt_srv_${this.requests.length}`, sessionId: "sess_1", acknowledged: false, createdAt: new Date().toISOString(), author: "human", ...body }
       : undefined;
@@ -261,6 +266,57 @@ describe("#858 — Reply and Resolve in the bar", () => {
       target: { artifactId: pageArtifact.id, htmlAnchor: { quote: "TTL expiry" } },
     });
     expect(screen.queryByTestId("page-stepper-reply-box")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { scenario: "success while ended", reconnectFirst: false, fails: false, newerText: "", expected: "" },
+    { scenario: "failure while ended", reconnectFirst: false, fails: true, newerText: "", expected: "Original reply" },
+    { scenario: "success after explicit reopen", reconnectFirst: true, fails: false, newerText: "", expected: "" },
+    { scenario: "success after a newer edit", reconnectFirst: true, fails: false, newerText: "A newer reply", expected: "A newer reply" },
+  ])("a pending reply across End handles $scenario without stealing focus", async ({ reconnectFirst, fails, newerText, expected }) => {
+    const { reviewEnded, sessionId } = useConnectionStore.getState();
+    useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
+    const reopen = async () => {
+      act(() => useConnectionStore.setState({ reviewEnded: null }));
+      expect(screen.queryByTestId("page-stepper-reply-box")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByTestId("page-stepper-reply"));
+      return screen.getByLabelText("Reply to comment 1");
+    };
+    try {
+      seed();
+      render(<PageArtifact artifact={pageArtifact} />);
+      fakeFrameWindow();
+      press("]");
+      daemon.hold();
+      daemon.rejectComment = fails;
+      await userEvent.click(screen.getByTestId("page-stepper-reply"));
+      await userEvent.type(screen.getByLabelText("Reply to comment 1"), "Original reply");
+      await userEvent.click(screen.getByTestId("page-stepper-reply-send"));
+      expect(daemon.requests.some((r) => r.url.endsWith("/api/comments"))).toBe(true);
+
+      act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+      expect(screen.queryByTestId("page-stepper-reply-box")).not.toBeInTheDocument();
+      const editor = reconnectFirst ? await reopen() : null;
+      if (editor && newerText) {
+        await userEvent.clear(editor);
+        await userEvent.type(editor, newerText);
+      }
+      const focusBeforeResponse = document.activeElement;
+      await act(async () => daemon.release());
+
+      expect(document.activeElement).toBe(focusBeforeResponse);
+      const currentEditor = editor ?? (await reopen());
+      await waitFor(() => {
+        expect(currentEditor).toBeInTheDocument();
+        expect(currentEditor).toHaveValue(expected);
+        // A retryable draft is only sendable once the previous send settled.
+        if (expected) expect(screen.getByTestId("page-stepper-reply-send")).toBeEnabled();
+      });
+      if (editor) expect(editor).toHaveFocus();
+    } finally {
+      daemon.release();
+      act(() => useConnectionStore.setState({ reviewEnded, sessionId }));
+    }
   });
 
   it("Resolve posts mark-resolved; the next ] resumes from where the resolved comment was", async () => {
