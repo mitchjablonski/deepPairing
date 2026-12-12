@@ -1,7 +1,7 @@
 // #871 — the daemon's auto-open call site, end to end through createDaemon
 // with an injected openBrowser (never a real browser), the real file-backed
 // state store in a temp dir and an injected clock.
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,17 +9,22 @@ import { createDaemon, type Daemon } from "../create-daemon.js";
 import { EventEmitter } from "node:events";
 import { AUTO_OPEN_COALESCE_MS, createFileAutoOpenStateStore, decideAutoOpen, readAutoOpenState, type AutoOpenStateStore } from "../auto-open.js";
 import { createSpawnOpener, type OpenerChild } from "../browser-opener.js";
-import { projectHashOf } from "../../project-root.js";
+import { BASE_PORT, projectHashOf } from "../../project-root.js";
+import { clearContextBankCache } from "../../store/context-bank.js";
+import { upsertProject } from "../../store/project-registry.js";
+import { checkProjectParam, groupInbox, inboxDestination, normalizeInbox } from "../../../web/src/lib/inbox.js";
 
 const FIRST = { DEEPPAIRING_AUTO_OPEN: "first" };
 const daemons: Daemon[] = [];
 const dirs: string[] = [];
 
+function disposeDaemon(daemon: Daemon): void {
+  for (const store of daemon.sessions.values()) store.dispose();
+  daemon.dispose();
+}
+
 afterEach(() => {
-  for (const d of daemons.splice(0)) {
-    for (const s of d.sessions.values()) s.dispose();
-    d.dispose();
-  }
+  for (const daemon of daemons.splice(0)) disposeDaemon(daemon);
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -272,6 +277,142 @@ describe("#871 — the companion opens on a project's first start only", () => {
       expect(opens).toEqual(["http://localhost:20411"]);
     },
   );
+
+  it("eight first starts and quiet restarts leave every live project reachable from one manual inbox", async () => {
+    const stateDir = tmp("dp-871-recovery-state-");
+    const opened: string[] = [];
+    const projects = Array.from({ length: 8 }, (_, index) => ({
+      root: tmp(`dp-871-project-${index}-`),
+      sessionId: `s_review_${index}`,
+      artifactId: `plan_${index}`,
+      title: `Review plan ${index + 1}`,
+      token: `test-wrapper-${index}`,
+      companionToken: `test-companion-${index}`,
+    }));
+    type Project = typeof projects[number];
+    let now = Date.UTC(2026, 11, 11, 9);
+    const live = new Map<number, Daemon>();
+
+    // Only the loopback transport and the OS opener are replaced. Requests run
+    // through the real Hono apps, including the discovery and click-time probes.
+    const request: typeof fetch = async (input, init) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      const target = url.protocol === "http:" && url.hostname === "localhost" ? live.get(Number(url.port)) : undefined;
+      return target ? target.app.request(req) : new Response(null, { status: 503 });
+    };
+    const transport = vi.spyOn(globalThis, "fetch").mockImplementation(request);
+    const urlFor = (port: number) => `http://localhost:${port}`;
+    const headersFor = (project: Project) => ({
+      Authorization: `Bearer ${project.token}`,
+      "X-Project-Hash": projectHashOf(project.root),
+      "X-DeepPairing-Companion": project.companionToken,
+    });
+    const start = async (project: Project, port: number, env: NodeJS.ProcessEnv = FIRST) => {
+      const logs: string[] = [];
+      const daemon = createDaemon({
+        projectRoot: project.root,
+        authToken: project.token,
+        companionToken: project.companionToken,
+        log: (message) => logs.push(message),
+        exitProcess: () => {},
+        releaseListenSocket: () => {},
+        env,
+        openBrowser: async (url) => { opened.push(url); },
+        autoOpenState: createFileAutoOpenStateStore(stateDir),
+        autoOpenClock: () => now,
+      });
+      daemons.push(daemon);
+      daemon.setBoundPort(port);
+      live.set(port, daemon);
+      upsertProject(project.root); // the startup registry write in index.ts
+      await daemon.maybeAutoOpenBrowser(port);
+      return { store: daemon.createSession(project.sessionId), manualLine: logs.find((line) => line.startsWith("Companion UI: ")) };
+    };
+    const stop = (port: number) => {
+      const daemon = live.get(port)!;
+      live.delete(port);
+      disposeDaemon(daemon);
+      daemons.splice(daemons.indexOf(daemon), 1);
+    };
+
+    try {
+      for (const [index, project] of projects.entries()) {
+        const { store } = await start(project, BASE_PORT + index);
+        store.createArtifact({ id: project.artifactId, type: "plan", title: project.title, content: {} });
+        store.forceFlush();
+      }
+      expect(opened).toEqual([urlFor(BASE_PORT)]);
+
+      for (const port of live.keys()) stop(port);
+      now += 2 * AUTO_OPEN_COALESCE_MS;
+      // Reverse the port assignments on restart, so stale port mappings cannot
+      // make a link pass. Reopen the same persisted sessions without reseeding.
+      const ports = projects.map((_, index) => BASE_PORT + projects.length - 1 - index);
+      for (const [index, project] of projects.entries()) await start(project, ports[index]!);
+      expect(opened).toEqual([urlFor(BASE_PORT)]);
+      stop(ports[0]!); // even the project that opened the first tab is offline
+
+      // Force "always" so the opt-outs, not first-start state, prevent a launch.
+      const optOuts = [{ DEEPPAIRING_NO_OPEN: "1" }, { DEEPPAIRING_OPEN_BROWSER: "0" }];
+      let manualUrl = "";
+      for (const [index, optOut] of optOuts.entries()) {
+        const port = ports[index + 1]!;
+        stop(port);
+        const { manualLine } = await start(projects[index + 1]!, port, { ...optOut, DEEPPAIRING_AUTO_OPEN: "always" });
+        expect(manualLine).toContain(`Companion UI: ${urlFor(port)} (not auto-opened:`);
+        if (index === 0) manualUrl = manualLine!.match(/^Companion UI: (\S+)/)![1]!;
+      }
+      expect(opened).toEqual([urlFor(BASE_PORT)]);
+
+      const entry = projects[1]!;
+      const entryHeaders = headersFor(entry);
+      const read = await request(new URL("/api/inbox?fresh=1", manualUrl), { headers: entryHeaders });
+      expect(read.status).toBe(200);
+      const inbox = normalizeInbox(await read.json());
+      expect(inbox?.totals).toMatchObject({ actionable: 7, liveProjects: 7, offlineProjects: 1 });
+      const groups = groupInbox(inbox);
+      expect(groups.offline.map((item) => item.artifactId)).toEqual([projects[0]!.artifactId]);
+      expect(inboxDestination(groups.offline[0]!)).toEqual({ kind: "offline" });
+      const items = [...groups.blocking, ...groups.review];
+      expect(items.map((item) => item.artifactId).sort()).toEqual(projects.slice(1).map((project) => project.artifactId));
+
+      for (const [offset, project] of projects.slice(1).entries()) {
+        const index = offset + 1;
+        const item = items.find((row) => row.artifactId === project.artifactId)!;
+        expect(item).toMatchObject({ port: ports[index], sessionId: project.sessionId, verified: true });
+        const destination = inboxDestination(item);
+        expect(destination.kind).toBe(index === 1 ? "here" : "peer");
+        if (destination.kind !== "here" && destination.kind !== "peer") throw new Error("pending item has no destination");
+        const link = new URL(destination.href, manualUrl);
+        expect(link.origin).toBe(urlFor(ports[index]!));
+        if (destination.kind === "peer") {
+          expect(link.searchParams.get("view")).toBe("focus");
+          const verify = new URL("/api/inbox/verify", manualUrl);
+          verify.search = new URLSearchParams({ port: link.port, hash: item.projectHash }).toString();
+          const response = await request(verify, { headers: entryHeaders });
+          expect(await response.json()).toEqual({ verified: true });
+          const identity = await (await request(new URL("/api/daemon-info", link))).json() as { projectHash: string };
+          expect(checkProjectParam(link.search, identity.projectHash)).toMatchObject({ mismatch: false });
+        }
+        // Read the selected review from that daemon, using the same
+        // project/session headers the companion would send when binding.
+        const response = await request(new URL("/api/state", link), {
+          headers: { ...headersFor(project), "X-Session-Id": link.searchParams.get("session")! },
+        });
+        expect(response.status).toBe(200);
+        expect(link.searchParams.get("artifact")).toBe(project.artifactId);
+        expect(await response.json()).toMatchObject({
+          sessionId: project.sessionId,
+          artifacts: [{ id: project.artifactId, status: "draft", title: project.title }],
+        });
+      }
+      expect(opened).toEqual([urlFor(BASE_PORT)]);
+    } finally {
+      transport.mockRestore();
+      clearContextBankCache();
+    }
+  });
 
   it("first start opens; a restart and a second project inside the window don't; always opens every time", async () => {
     const stateDir = tmp("dp-871-state-");
