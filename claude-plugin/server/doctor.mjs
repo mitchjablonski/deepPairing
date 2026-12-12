@@ -16497,10 +16497,18 @@ var DecisionRejectBodySchema = external_exports.object({
   feedback: external_exports.string().trim().min(3).max(2e3),
   concept: external_exports.string().trim().max(200).optional(),
   reviewedRevision: external_exports.string().max(64).optional(),
-  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional()
+  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional(),
+  /** #866 slice 2 — `deeppairing decide … --also`: other names the human
+   *  typed for the rejected framing, saved as confirmed aliases on the stance
+   *  this reject records (validated like POST /api/stances/:id/aliases). */
+  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
 });
 var DecisionOptionNeverSuggestBodySchema = external_exports.object({
-  reason: external_exports.string().max(2e3).optional()
+  reason: external_exports.string().max(2e3).optional(),
+  /** #866 slice 2 — other names the human typed for this option, saved as
+   *  confirmed aliases on the stance it records (validated like
+   *  POST /api/stances/:id/aliases). */
+  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
 });
 var StatusUpdateBodySchema = external_exports.object({
   status: external_exports.enum(["approved", "revised", "rejected", "obsolete"]),
