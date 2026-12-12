@@ -232,8 +232,8 @@ async function discoverDecisions(
       if (!rawUnverified || typeof rawUnverified !== "object") continue;
       const entry = rawUnverified as { sessionId?: unknown; code?: unknown };
       const sid = typeof entry.sessionId === "string" && entry.sessionId.trim() ? entry.sessionId : "(unverified session)";
-      const code = typeof entry.code === "string" && entry.code.trim() ? entry.code : "unverified";
-      failedSessions.push({ sessionId: sid, reason: `unverified (${code})` });
+      const detail = typeof entry.code === "string" && entry.code.trim() ? entry.code.trim() : "marker unverified";
+      failedSessions.push({ sessionId: sid, reason: `unverified (${detail})` });
     }
   }
   let closedMatch: ClosedDecisionMatch | undefined;
