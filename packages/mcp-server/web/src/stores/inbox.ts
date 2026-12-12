@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { apiBase, apiGet } from "../lib/api";
-import { normalizeInbox, type Inbox, type InboxItem } from "../lib/inbox";
+import { inboxDestination, inboxRowKey, normalizeInbox, type Inbox, type InboxItem } from "../lib/inbox";
 
 /**
  * #848 — the cross-project inbox store. Read-only: GET /api/inbox, plus the
@@ -55,6 +55,15 @@ interface InboxState {
    * discarded, never applied to rows the newer read produced (#848, Sol).
    */
   generation: number;
+  /**
+   * Per row (inboxRowKey): its destination in the last ACCEPTED read, and the
+   * generation since which that destination has been unchanged. A click-time
+   * verification is bound to `since`, so it survives reads that keep the
+   * destination, and dies for good at the first accepted read that changes
+   * it — even if the next read changes it back, and even if React batches
+   * those reads into one render (A → B → A) (#848, Astra/Sol).
+   */
+  destinations: Record<string, { dest: string; since: number }>;
   load: (opts?: { fresh?: boolean }) => Promise<void>;
   /**
    * Ask THIS page's daemon to probe the row's port now: does it still serve
@@ -63,6 +72,27 @@ interface InboxState {
    */
   verifyPeer: (item: InboxItem) => Promise<boolean>;
   reset: () => void;
+}
+
+/**
+ * Accept one inbox read: bump the generation and carry each row's
+ * destination epoch forward only where its destination is unchanged.
+ * Exported so a test can accept reads back-to-back inside one batch.
+ */
+export function acceptInboxSnapshot(
+  prev: Pick<InboxState, "generation" | "destinations">,
+  inbox: Inbox,
+): Pick<InboxState, "inbox" | "generation" | "destinations"> {
+  const generation = prev.generation + 1;
+  const destinations: InboxState["destinations"] = {};
+  for (const item of inbox.items) {
+    const key = inboxRowKey(item);
+    const d = inboxDestination(item);
+    const dest = `${d.kind}|${"href" in d ? d.href : ""}`;
+    const before = prev.destinations[key];
+    destinations[key] = before && before.dest === dest ? before : { dest, since: generation };
+  }
+  return { inbox, generation, destinations };
 }
 
 let inFlight: Promise<void> | null = null;
@@ -74,6 +104,7 @@ export const useInboxStore = create<InboxState>((set) => ({
   error: null,
   loadedAt: null,
   generation: 0,
+  destinations: {},
 
   load: ({ fresh } = {}) => {
     // Coalesce: a poll that lands during an in-flight read rides it.
@@ -90,7 +121,7 @@ export const useInboxStore = create<InboxState>((set) => ({
         const inbox = normalizeInbox(await res.json());
         if (!inbox) throw new Error("The daemon returned an unreadable inbox");
         if (id !== requestSeq) return;
-        set((st) => ({ inbox, loading: false, error: null, loadedAt: Date.now(), generation: st.generation + 1 }));
+        set((st) => ({ ...acceptInboxSnapshot(st, inbox), loading: false, error: null, loadedAt: Date.now() }));
       } catch (err) {
         if (id !== requestSeq) return;
         set({ loading: false, error: err instanceof Error ? err.message : "Couldn't load the inbox" });
@@ -121,6 +152,6 @@ export const useInboxStore = create<InboxState>((set) => ({
     inFlight = null;
     requestSeq++;
     companionToken = undefined;
-    set((st) => ({ inbox: null, loading: false, error: null, loadedAt: null, generation: st.generation + 1 }));
+    set((st) => ({ inbox: null, loading: false, error: null, loadedAt: null, generation: st.generation + 1, destinations: {} }));
   },
 }));

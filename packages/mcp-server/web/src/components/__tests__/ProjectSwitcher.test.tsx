@@ -3,7 +3,8 @@ import { render, screen, waitFor, within, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ProjectSwitcher } from "../ProjectSwitcher";
 import { setCurrentHost } from "../../lib/api";
-import { useInboxStore } from "../../stores/inbox";
+import { useInboxStore, acceptInboxSnapshot } from "../../stores/inbox";
+import { normalizeInbox } from "../../lib/inbox";
 import { useArtifactStore } from "../../stores/artifact";
 import { useReplayStore } from "../../stores/replay";
 import type { Artifact } from "@deeppairing/shared";
@@ -490,6 +491,103 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     const panel = await screen.findByTestId("inbox-panel");
     expect(panel.textContent).toContain("61 across your projects");
     expect(panel.textContent).not.toMatch(/61 across 1 project/);
+  });
+
+  /** Focus the verified link for `id` (keyboard path). */
+  async function focusVerifiedLink(id: string): Promise<HTMLElement> {
+    rowOf(id).focus();
+    await userEvent.keyboard("{Enter}");
+    const link = await screen.findByTestId("inbox-open-peer");
+    await waitFor(() => expect(document.activeElement).toBe(link));
+    return link;
+  }
+
+  it("focus survives its row unmounting: a peer that goes offline keeps focus on its (moved) row", async () => {
+    await openWith([item({ artifactId: "dec_idem", type: "decision" }), item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" })]);
+    await focusVerifiedLink("dec_idem");
+    // The poll takes that peer offline: the row moves group (unmount + mount).
+    await reread([
+      item({ artifactId: "dec_idem", type: "decision", live: false, port: undefined }),
+      item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" }),
+    ]);
+    const moved = rowOf("dec_idem");
+    expect(moved.getAttribute("data-dest")).toBe("offline");
+    expect(document.activeElement).toBe(moved);
+  });
+
+  it("focus whose row is gone lands on Refresh", async () => {
+    await openWith([item({ artifactId: "dec_idem", type: "decision" }), item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" })]);
+    await focusVerifiedLink("dec_idem");
+    await reread([item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" })]);
+    expect(document.activeElement).toBe(screen.getByTestId("inbox-refresh"));
+  });
+
+  it("focus the person moved to another control is never taken back", async () => {
+    await openWith([item({ artifactId: "dec_idem", type: "decision" }), item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" })]);
+    await focusVerifiedLink("dec_idem");
+    const elsewhere = within(screen.getByTestId("inbox-projects")).getAllByRole("button")[0]!;
+    act(() => elsewhere.focus());
+    await act(async () => {}); // let the blur bookkeeping settle
+    await reread([item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" })]);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("a failed check that replaces its button keeps focus on the row", async () => {
+    daemon.peerHashByPort = { 29002: "cccc0003" };
+    await openWith([item({ artifactId: "dec_idem", type: "decision" })]);
+    rowOf("dec_idem").focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(rowOf("dec_idem").getAttribute("data-dest")).toBe("unverified"));
+    expect(document.activeElement).toBe(rowOf("dec_idem"));
+  });
+
+  it("an expired link is refused at activation even if its timer never ran (clock jump)", async () => {
+    await openWith([item({ artifactId: "dec_idem", type: "decision" })]);
+    await userEvent.click(rowOf("dec_idem"));
+    const link = await screen.findByTestId("inbox-open-peer");
+    const realNow = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(realNow + 20_001);
+    try {
+      // A document listener runs after React's root handler has decided.
+      let prevented: boolean | null = null;
+      const seen = (e: Event) => {
+        if (e.target === link) { prevented = e.defaultPrevented; e.preventDefault(); }
+      };
+      document.addEventListener("click", seen);
+      try {
+        await userEvent.click(link);
+      } finally {
+        document.removeEventListener("click", seen);
+      }
+      expect(prevented).toBe(true);
+      expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+      // The panel stayed open; the row is back to its check button.
+      expect(rowOf("dec_idem").getAttribute("data-dest")).toBe("peer");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("reads batched into one render (A → B → A) still retire the verification", async () => {
+    const atA = [item({ artifactId: "dec_idem", type: "decision", port: 29002 })];
+    const atB = [item({ artifactId: "dec_idem", type: "decision", port: 29007 })];
+    await openWith(atA);
+    await userEvent.click(rowOf("dec_idem"));
+    await screen.findByTestId("inbox-open-peer");
+    const snap = (items: ReturnType<typeof item>[]) => normalizeInbox({ scope: "full", ...inboxOf(items) })!;
+    act(() => {
+      useInboxStore.setState((st) => acceptInboxSnapshot(st, snap(atB)));
+      useInboxStore.setState((st) => acceptInboxSnapshot(st, snap(atA)));
+    });
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    expect(rowOf("dec_idem").getAttribute("data-dest")).toBe("peer");
+    // A same-destination read does NOT retire a fresh verification.
+    await userEvent.click(rowOf("dec_idem"));
+    await screen.findByTestId("inbox-open-peer");
+    act(() => {
+      useInboxStore.setState((st) => acceptInboxSnapshot(st, snap(atA)));
+    });
+    expect(screen.getByTestId("inbox-open-peer")).toBeInTheDocument();
   });
 
   it("a settled local artifact neither hides nor opens another worker's item with the same short id", async () => {

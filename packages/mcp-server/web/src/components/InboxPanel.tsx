@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { useInboxStore } from "../stores/inbox";
 import {
   askLabel,
   groupInbox,
   inboxAge,
   inboxDestination,
+  inboxRowKey,
   kindLabel,
   type Inbox,
   type InboxItem,
@@ -80,22 +81,25 @@ function Row({
   const linked = inboxDestination(item);
   // #848 (Sol) — every click-time result is bound to the EXACT destination it
   // checked: the full href (host, port, project hash, session, artifact) AND
-  // the destination's epoch. The React key survives a refresh that moves the
-  // same item to another port, so:
-  //  - A verified link CARRIES FORWARD across inbox reads while the href is
+  // the destination's epoch — the inbox generation since which the store has
+  // seen this row's destination unchanged (stores/inbox.ts `destinations`).
+  // Epochs advance per ACCEPTED read, not per render, so:
+  //  - A verified link CARRIES FORWARD across reads while the href is
   //    unchanged (a 30s poll must not take the link away before the click).
-  //  - Once the href CHANGES the epoch advances and every earlier outcome is
-  //    dead for good — including A → B → A: a probe or a link from the first
-  //    A never comes back when A does.
+  //  - Once a read changes the destination, every earlier outcome is dead for
+  //    good — including A → B → A, even when React batches those reads into
+  //    a single render.
   //  - A refusal holds only for the read it happened in, so a refresh retries.
+  const rowKey = inboxRowKey(item);
   const binding = linked.kind === "peer" ? linked.href : null;
-  const bindingRef = useRef(binding);
-  const epochRef = useRef(0);
-  if (bindingRef.current !== binding) {
-    bindingRef.current = binding;
-    epochRef.current += 1;
-  }
-  const epoch = epochRef.current;
+  const epoch = useInboxStore((s) => s.destinations[rowKey]?.since ?? -1);
+  /** Is (epoch, href) still this row's current destination, per the store? */
+  const stillCurrent = (e: number, href: string): boolean => {
+    const st = useInboxStore.getState();
+    const cur = st.inbox?.items.find((i) => inboxRowKey(i) === rowKey);
+    const d = cur ? inboxDestination(cur) : null;
+    return st.destinations[rowKey]?.since === e && d?.kind === "peer" && d.href === href;
+  };
   const generationRef = useRef(generation);
   generationRef.current = generation;
   const [checking, setChecking] = useState<number | null>(null);
@@ -107,6 +111,13 @@ function Row({
   const isChecking = binding !== null && checking === epoch;
   const isRefused = binding !== null && refused?.epoch === epoch && refused.generation === generation;
   const verifiedHref = binding !== null && verified?.epoch === epoch && verified.href === binding ? binding : null;
+  /**
+   * The link is live only until its deadline and only for the destination it
+   * was verified for — checked again at ACTIVATION, not only by the timer (a
+   * throttled or late timer must never leave an expired link working).
+   */
+  const linkStillGood = (): boolean =>
+    verified !== null && Date.now() < verified.at + VERIFIED_LINK_TTL_MS && stillCurrent(verified.epoch, verified.href);
   // FOCUS (Astra/Sol): the check button stays focusable while busy. When the
   // probe passes, focus moves to the new link ONLY if the button that started
   // it still has focus — Enter on A, Tab to B, A succeeds: focus stays on B.
@@ -117,21 +128,28 @@ function Row({
   const rowRef = useRef<HTMLElement | null>(null);
   const focusLinkRef = useRef(false);
   const restoreFocusRef = useRef(false);
-  if (verifiedHref === null && linkRef.current && typeof document !== "undefined" && document.activeElement === linkRef.current) {
-    // Rendering without the link while it holds focus: hand focus back after
-    // commit. (Read during render because the node is gone by the effect.)
+  // Row-local half of the focus rule (the panel handles rows that unmount):
+  // this row re-renders into a different element — check button → verified
+  // link, link → button (TTL, refresh), button → disabled row (a failed
+  // check) — and the focused node leaves the DOM. Note it during render (the
+  // node is gone by the effect), and after commit put focus back on the
+  // row's new element, only if focus actually dropped.
+  if (typeof document !== "undefined" && rowRef.current && document.activeElement && rowRef.current.contains(document.activeElement)) {
     restoreFocusRef.current = true;
   }
-  useEffect(() => {
-    if (verifiedHref !== null && focusLinkRef.current) {
+  useLayoutEffect(() => {
+    if (focusLinkRef.current && linkRef.current) {
       focusLinkRef.current = false;
-      linkRef.current?.focus();
-    }
-    if (verifiedHref === null && restoreFocusRef.current) {
       restoreFocusRef.current = false;
-      rowRef.current?.focus();
+      linkRef.current.focus();
+      return;
     }
-  }, [verifiedHref]);
+    if (!restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return; // still placed
+    rowRef.current?.focus();
+  });
   const verifiedAt = verifiedHref !== null ? verified!.at : null;
   useEffect(() => {
     if (verifiedAt === null) return;
@@ -217,6 +235,7 @@ function Row({
         className={`${base} cursor-default opacity-80 focus:outline-none`}
         aria-disabled="true"
         data-testid="inbox-row"
+        data-row-key={rowKey}
         data-artifact-id={item.artifactId}
         data-dest={dest.kind}
       >
@@ -238,6 +257,7 @@ function Row({
         title={hint}
         className={`${base} hover:bg-surface-hover cursor-pointer`}
         data-testid="inbox-row"
+        data-row-key={rowKey}
         data-artifact-id={item.artifactId}
         data-dest="here"
       >
@@ -259,6 +279,7 @@ function Row({
         tabIndex={-1}
         className={`${base} bg-surface-hover/50 focus:outline-none`}
         data-testid="inbox-row"
+        data-row-key={rowKey}
         data-artifact-id={item.artifactId}
         data-dest="peer-verified"
       >
@@ -269,7 +290,16 @@ function Row({
             href={verifiedHref}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={onNavigate}
+            onClick={(e) => {
+              if (!linkStillGood()) {
+                // Expired or no longer this row's destination: don't open;
+                // fall back to the check button (focus follows, see above).
+                e.preventDefault();
+                setVerified(null);
+                return;
+              }
+              onNavigate();
+            }}
             className="self-start ml-7 px-2 py-0.5 rounded text-2xs font-medium bg-accent-blue-dim text-accent-blue hover:underline"
             data-testid="inbox-open-peer"
           >
@@ -292,7 +322,7 @@ function Row({
     // back) while the probe ran. Its outcome is dead; drop it. (A row that
     // is gone entirely is unmounted; nothing applies.)
     setChecking((c) => (c === started ? null : c));
-    if (epochRef.current !== started) return;
+    if (!stillCurrent(started, href)) return;
     if (ok) {
       focusLinkRef.current = typeof document !== "undefined" && document.activeElement === buttonRef.current && buttonRef.current !== null;
       setVerified({ epoch: started, href, at: Date.now() });
@@ -310,6 +340,7 @@ function Row({
       title={hint}
       className={`${base} hover:bg-surface-hover cursor-pointer aria-disabled:cursor-progress`}
       data-testid="inbox-row"
+      data-row-key={rowKey}
       data-artifact-id={item.artifactId}
       data-dest="peer"
     >
@@ -340,7 +371,7 @@ function Group({
       </h3>
       {items.map((i) => (
         <Row
-          key={`${i.projectRoot}::${i.sessionId}::${i.artifactId}`}
+          key={inboxRowKey(i)}
           item={i}
           now={now}
           onOpenHere={onOpenHere}
@@ -394,10 +425,44 @@ export function InboxPanel({
 }) {
   const now = useNow();
   const groups = groupInbox(inbox, settledHere);
+  // #848 (Astra/Sol) — PANEL-level focus memory. A read can move a row to
+  // another group (live → offline) or replace it, which UNMOUNTS the focused
+  // element — a row-local restore never runs then. So: remember which row
+  // holds focus; when that element leaves the DOM, keep the memory, and after
+  // layout put focus back on the same row (wherever it now renders) or, if
+  // it is gone, on Refresh. Only when focus actually DROPPED (to <body>):
+  // focus the person moved to another control is never taken back.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const focusedRowKey = useRef<string | null>(null);
+  const onFocusIn = (e: FocusEvent<HTMLDivElement>) => {
+    const row = (e.target as HTMLElement).closest?.("[data-row-key]");
+    focusedRowKey.current = row?.getAttribute("data-row-key") ?? null;
+  };
+  const onFocusOut = (e: FocusEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const next = e.relatedTarget as Node | null;
+    if (next && panelRef.current?.contains(next)) return; // focusin records it
+    // Removal (the row unmounted) keeps the memory for the restore below;
+    // a real blur to elsewhere clears it. Decide after the commit settles.
+    queueMicrotask(() => {
+      if (target.isConnected) focusedRowKey.current = null;
+    });
+  };
+  useLayoutEffect(() => {
+    const key = focusedRowKey.current;
+    if (key === null || !panelRef.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return; // not dropped
+    const rows = panelRef.current.querySelectorAll<HTMLElement>("[data-row-key]");
+    const row = Array.from(rows).find((el) => el.getAttribute("data-row-key") === key);
+    const fallback = panelRef.current.querySelector<HTMLElement>("[data-testid=inbox-refresh]");
+    (row ?? fallback)?.focus();
+    if (!row) focusedRowKey.current = null;
+  });
   const empty = groups.blocking.length + groups.review.length + groups.offline.length === 0;
   const t = inbox?.totals;
   return (
-    <div data-testid="inbox-panel">
+    <div data-testid="inbox-panel" ref={panelRef} onFocus={onFocusIn} onBlur={onFocusOut}>
       <div className="sticky top-0 z-10 bg-surface-elevated px-3 py-2 flex items-center justify-between gap-2 border-b border-border-subtle">
         <span className="text-xs font-semibold text-text-primary">
           Needs you

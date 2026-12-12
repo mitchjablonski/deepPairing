@@ -249,6 +249,11 @@ const VALID_HASH = /^[0-9a-f]{8}$/;
  * The inbox never writes to a peer: acting happens on the destination's own
  * review path.
  */
+/** One row's identity across reads: project, worker (session), artifact. */
+export function inboxRowKey(item: Pick<InboxItem, "projectRoot" | "sessionId" | "artifactId">): string {
+  return `${item.projectRoot}::${item.sessionId}::${item.artifactId}`;
+}
+
 export function inboxDestination(item: InboxItem): InboxDestination {
   const session = `session=${encodeURIComponent(item.sessionId)}`;
   const artifact = `artifact=${encodeURIComponent(item.artifactId)}`;
