@@ -21591,6 +21591,14 @@ var StatusUpdateBodySchema = external_exports.object({
    */
   aliases: external_exports.array(external_exports.string().max(500)).max(64).optional(),
   /**
+   * #866 slice 2 review — on reject only: the id of the human comment that
+   * already carries this reason (posted by an earlier attempt of the same
+   * reject whose status half failed). When it names a human comment on this
+   * artifact with exactly this text, the route records the reason in the
+   * ledger but writes no second comment. Anything else is ignored.
+   */
+  reasonCommentId: external_exports.string().max(64).optional(),
+  /**
    * #521 — marks an approval as the confidence auto-approve countdown (not a
    * human click). The server re-checks, at commit, that the current autonomy
    * level still permits it and refuses (409 auto_approve_not_permitted) if not.
@@ -46280,7 +46288,7 @@ function createReviewRoutes({
       log2(`[status] REJECTED \u2014 body schema invalid for ${artifactId} (header.sid=${sid ?? "(none)"}, store.sid=${storeSid}): ${parsed.error.issues[0]?.message}`);
       return c.json(formatZodIssues(parsed.error), 400);
     }
-    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
+    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments, reasonCommentId } = parsed.data;
     const rejectAliases = (parsed.data.aliases ?? []).filter((a) => a.trim().length > 0);
     if (rejectAliases.length > 0 && status !== "rejected") {
       return c.json({ error: "aliases can only be named when rejecting", code: ERROR_CODES.validation_error }, 400);
@@ -46458,7 +46466,8 @@ function createReviewRoutes({
         await store.resolvePlanReview(artifactId, status, feedback);
       }
       await updateTaskStatus(artifactId, store);
-      if (feedback) {
+      const reasonAlreadyStored = !!feedback && !!reasonCommentId && status === "rejected" && target.type !== "page" && (await store.getCommentsForArtifact(artifactId)).some((cm) => cm.id === reasonCommentId && cm.author === "human" && cm.target.artifactId === artifactId && !cm.parentCommentId && cm.content.trim() === feedback.trim());
+      if (feedback && !reasonAlreadyStored) {
         const comment = pageFeedbackComment ?? await addFeedbackComment(feedback);
         broadcast({ type: "comment_added", comment }, sid2);
       }
