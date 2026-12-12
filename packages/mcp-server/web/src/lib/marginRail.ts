@@ -51,7 +51,9 @@ export interface RailLayout {
   /** In view but no room for a marker: one "+n more" group at `y`
    *  (null = none), its comments in page order. */
   more: { y: number; ids: string[] } | null;
-  /** Anchors scrolled above / below the frame's viewport, in page order. */
+  /** Anchors scrolled above / below the frame's viewport, NEAREST FIRST:
+   *  `above[0]` is the one just above the top edge, `below[0]` the one just
+   *  below the bottom edge (whatever order the comments were written in). */
   above: string[];
   below: string[];
   /** Comments with no drawn anchor (the footer group). */
@@ -80,12 +82,19 @@ export function layoutRail(
   const gap = opts.gap ?? MARKER_GAP;
   const out: RailLayout = { placed: [], more: null, above: [], below: [], missing: [] };
   const inView: { id: string; want: number; size: number; order: number }[] = [];
+  const above: { id: string; edge: number; order: number }[] = [];
+  const below: { id: string; edge: number; order: number }[] = [];
   items.forEach((it, order) => {
     if (it.top === null) return void out.missing.push(it.id);
-    if (it.top + Math.max(it.height, 1) <= 0) return void out.above.push(it.id);
-    if (it.top >= band) return void out.below.push(it.id);
+    const bottom = it.top + Math.max(it.height, 1);
+    if (bottom <= 0) return void above.push({ id: it.id, edge: -bottom, order });
+    if (it.top >= band) return void below.push({ id: it.id, edge: it.top - band, order });
     inView.push({ id: it.id, want: it.top, size: it.size, order });
   });
+  // Distance from the viewport edge to the anchor's nearest edge.
+  const nearest = (a: { edge: number; order: number }, b: { edge: number; order: number }) => a.edge - b.edge || a.order - b.order;
+  out.above = above.sort(nearest).map((a) => a.id);
+  out.below = below.sort(nearest).map((b) => b.id);
   const lo = out.above.length > 0 ? EDGE_HEIGHT : 0;
   const hi = Math.max(lo, band - (out.below.length > 0 ? EDGE_HEIGHT : 0));
   const room = hi - lo;

@@ -88,6 +88,15 @@ describe("layoutRail", () => {
   });
 });
 
+describe("layoutRail — above / below nearest first", () => {
+  const m = (id: string, top: number) => ({ id, top, height: 20, size: MARKER_HEIGHT });
+  it("orders by distance from the edge, whatever the written order (reverse chronology)", () => {
+    const r = layoutRail([m("old-far", -2000), m("mid", -400), m("new-near", -30), m("b-far", 3000), m("b-near", 610)], 600);
+    expect(r.above).toEqual(["new-near", "mid", "old-far"]);
+    expect(r.below).toEqual(["b-near", "b-far"]);
+  });
+});
+
 describe("pinVisible", () => {
   const view = { top: 0, bottom: 800, barTop: 700 };
   it("a pin above its frame is not visible though it's inside the review viewport", () => {

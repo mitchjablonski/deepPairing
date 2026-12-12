@@ -25,6 +25,10 @@ export interface PageCommentStepperControl {
    *  moves to the layer's button only when `restoreFocus` (Escape pressed
    *  inside the dock); from the list or the page it stays where it is. */
   dismissInner: (restoreFocus?: boolean) => boolean;
+  /** Put focus on the bar's first action for this comment: Reply, else
+   *  Resolve / Reopen, else the thread toggle (opened from the rail by
+   *  keyboard, whose button went away). */
+  focusEntry: () => void;
 }
 
 export interface PageCommentStepperProps {
@@ -116,7 +120,12 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     if (!restore) restoreFocus.current = null;
     return true;
   };
-  useImperativeHandle(controlRef, () => ({ dismissInner }));
+  const resolveBtnRef = useRef<HTMLButtonElement>(null);
+  const focusEntry = () => {
+    const usable = (b: HTMLButtonElement | null) => (b && !b.disabled ? b : null);
+    (usable(replyBtnRef.current) ?? usable(resolveBtnRef.current) ?? threadBtnRef.current)?.focus?.({ preventScroll: true });
+  };
+  useImperativeHandle(controlRef, () => ({ dismissInner, focusEntry }));
   // While this reply box is open the general message box steps back (one
   // place to reply to a comment); it comes back when this one closes.
   const replyOpen = replying && !!onReply;
@@ -261,6 +270,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           )}
           {action && onResolve && (
             <button
+              ref={resolveBtnRef}
               type="button"
               onClick={() => {
                 if (!offlineReason) onResolve();

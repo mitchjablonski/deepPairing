@@ -1548,12 +1548,41 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // screen in the review scroller, else the first row (or filter) that is:
   // never to a row scrolled out of view. Run once the dock is gone.
   const pendingFocusRef = useRef<(string | null | undefined)[] | null>(null);
+  // #870 — the bar was opened from the rail by keyboard (its button went
+  // away): focus goes into the bar, and back to the rail when it closes.
+  const railReturnRef = useRef(false);
+  const pendingRailFocusRef = useRef(false);
+  const pendingStepperFocusRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!stepperShown) railReturnRef.current = false;
+    if (stepperShown && pendingStepperFocusRef.current) {
+      pendingStepperFocusRef.current = false;
+      stepperControlRef.current?.focusEntry();
+    }
+  });
   useLayoutEffect(() => {
     const ids = pendingFocusRef.current;
     if (!ids || stepperShown) return;
     pendingFocusRef.current = null;
     const root = rootRef.current;
     if (!root) return;
+    if (pendingRailFocusRef.current) {
+      pendingRailFocusRef.current = false;
+      // The current comment's marker: its "Reply / Resolve" (back where you
+      // were), else its own button; a marker scrolled out of the frame has
+      // none, and the list fallback below takes over.
+      const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
+      const m = id
+        ? Array.from(root.querySelectorAll<HTMLElement>('[data-testid="page-margin-band"] [data-testid="page-margin-marker"]')).find(
+            (el) => el.getAttribute("data-comment-id") === id,
+          )
+        : undefined;
+      const target = m?.querySelector<HTMLElement>('[data-testid="page-margin-open"]') ?? m?.querySelector<HTMLElement>("button");
+      if (target) {
+        target.focus?.({ preventScroll: true });
+        return;
+      }
+    }
     const scroller = reviewScroller();
     const box =
       scroller && scroller !== document.scrollingElement ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
@@ -1585,7 +1614,11 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const active = document.activeElement;
     const inDock = !!active && !!stepperRef.current?.contains(active);
     store.closeStepper(artifactIdRef.current);
-    if (inDock) pendingFocusRef.current = ids ?? [st?.activeId, st?.entryId];
+    if (inDock) {
+      // Closed (✕ / Esc), not "← List": back to the rail if it opened from there.
+      pendingRailFocusRef.current = railReturnRef.current && !ids;
+      pendingFocusRef.current = ids ?? [st?.activeId, st?.entryId];
+    }
   }, []);
   escapeDock.current = () => {
     if (!stepperShownRef.current) return false;
@@ -1603,6 +1636,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!entry) return;
     const bucket = stateFilter(entry.state);
     if (filterRef.current !== "all" && filterRef.current !== bucket) setFilterPick(bucket);
+    // In the side rail, the row is brought into view (a long queue).
+    if (wideRef.current) setReveal((r) => ({ nonce: r.nonce + 1, focus: false }));
   }, []);
   const marginRail = queue.length > 0 && (headings.length > 0 ? fit.marginWithOutline : fit.marginNoOutline);
   /** A rail marker picked: it becomes the current comment (the stepper, if
@@ -1613,10 +1648,29 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (inView) store.highlight(artifactIdRef.current, id, "rail");
     else store.jumpTo(artifactIdRef.current, id, { origin: "rail" });
   }, [showInList]);
-  const openFromRail = useCallback((id: string) => {
-    showInList(id);
+  const openBar = useCallback((id: string, keyboard: boolean) => {
+    railReturnRef.current = keyboard;
+    pendingStepperFocusRef.current = keyboard;
     useCommentNavStore.getState().jumpTo(artifactIdRef.current, id, { origin: "rail", open: true });
-  }, [showInList]);
+  }, []);
+  const openFromRail = useCallback((id: string, keyboard: boolean) => {
+    showInList(id);
+    openBar(id, keyboard);
+  }, [showInList, openBar]);
+  /** "+n more": the bar on the first of the group. A group of mixed states
+   *  shows All, so stepping reaches every comment the button counted. */
+  const openGroupFromRail = useCallback((ids: string[], keyboard: boolean) => {
+    const first = ids[0];
+    if (!first) return;
+    const buckets = new Set(
+      ids.map((id) => queueRef.current.find((e) => e.comment.id === id)).filter((e) => !!e).map((e) => stateFilter(e!.state)),
+    );
+    if (buckets.size > 1) {
+      if (filterRef.current !== "all") setFilterPick("all");
+      if (wideRef.current) setReveal((r) => ({ nonce: r.nonce + 1, focus: false }));
+    } else showInList(first);
+    openBar(first, keyboard);
+  }, [showInList, openBar]);
   /** "← List": back to where you were in the list, focus on the row you
    *  entered from (or a visible one). */
   const backToList = useCallback(() => {
@@ -2070,6 +2124,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               pinsKey={pinsKey}
               onPick={pickFromRail}
               onOpen={openFromRail}
+              onOpenGroup={openGroupFromRail}
+              canReply={!readOnly && !ended}
+              canResolve={!readOnly}
             />
           )}
           <div

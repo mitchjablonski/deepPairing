@@ -90,8 +90,8 @@ function seed() {
   useArtifactStore.getState().addComment(human("cmt_2", "TTL expiry"));
   useArtifactStore.getState().addComment(human("cmt_3", "Write-through"));
 }
-function renderWithPositions(tops: (number | null)[]) {
-  render(<PageArtifact artifact={pageArtifact} />);
+function renderWithPositions(tops: (number | null)[], artifact = pageArtifact) {
+  render(<PageArtifact artifact={artifact} />);
   act(() => observers.forEach((cb) => cb([], {} as ResizeObserver)));
   const win = fakeFrameWindow();
   const key = pinsKeyOf(win);
@@ -295,5 +295,100 @@ describe("#870 review — crowded anchors, frame-true edges, continuity, one pla
     expect(useCommentNavStore.getState().replyingIn).toBe(pageArtifact.id);
     await userEvent.keyboard("{Escape}");
     expect(useCommentNavStore.getState().replyingIn).toBeNull();
+  });
+});
+
+describe("#870 round 3 — focus, mixed groups, nearest edge, read-only", () => {
+  it("Reply / Resolve from the keyboard hands focus to the bar and back to the rail on close", async () => {
+    seed();
+    renderWithPositions([60, 300, 480]);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    const open = screen.getByTestId("page-margin-open");
+    open.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByTestId("page-comment-stepper")).toBeInTheDocument();
+    expect(screen.queryByTestId("page-margin-open")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId("page-stepper-reply"));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId("page-margin-open"));
+    expect(screen.getByTestId("page-margin-open").closest('[data-testid="page-margin-marker"]')).toHaveAttribute("data-comment-id", "cmt_2");
+  });
+
+  it("a mouse click opens the bar without moving focus into it", async () => {
+    seed();
+    renderWithPositions([60, 300, 480]);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    await userEvent.click(screen.getByTestId("page-margin-open"));
+    expect(screen.getByTestId("page-comment-stepper")).toBeInTheDocument();
+    expect(document.activeElement).not.toBe(screen.getByTestId("page-stepper-reply"));
+  });
+
+  it("a rail pick reveals its row in the side-rail list (a long queue)", async () => {
+    seed();
+    const spy = vi.fn();
+    Element.prototype.scrollIntoView = spy;
+    renderWithPositions([60, 300, 480]);
+    spy.mockClear();
+    await userEvent.click(within(marker("cmt_3")).getByRole("button", { name: /Comment 3/ }));
+    const row = screen.getAllByTestId("page-annotation").find((r) => r.getAttribute("data-comment-id") === "cmt_3")!;
+    expect(spy.mock.contexts).toContain(row);
+  });
+
+  it("+n more over a mixed Open / Addressed cluster shows All, so every counted comment can be stepped to", async () => {
+    for (let i = 1; i <= 9; i++) {
+      const c = human(`cmt_${i}`, `Spot ${i}`);
+      useArtifactStore.getState().addComment(i % 2 === 0 ? ({ ...c, humanResolvedAt: "2026-02-01T00:00:00.000Z" } as Comment) : c);
+    }
+    vi.spyOn(HTMLIFrameElement.prototype, "clientHeight", "get").mockReturnValue(364);
+    renderWithPositions([10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    expect(screen.getByTestId("page-queue-filter-open")).toHaveAttribute("aria-pressed", "true");
+    const more = screen.getByTestId("page-margin-more");
+    const n = Number(/\+(\d+)/.exec(more.textContent ?? "")![1]);
+    const counted = [...Array(9).keys()].map((i) => `cmt_${i + 1}`).filter((id) => !markers().some((m) => m.getAttribute("data-comment-id") === id));
+    expect(counted).toHaveLength(n);
+    await userEvent.click(more);
+    expect(screen.getByTestId("page-queue-filter-all")).toHaveAttribute("aria-pressed", "true");
+    const order = useCommentNavStore.getState().byArtifact[pageArtifact.id]!.order;
+    for (const id of counted) expect(order).toContain(id);
+  });
+
+  it("+n more over one bucket keeps (or switches to) that bucket", async () => {
+    for (let i = 1; i <= 9; i++) useArtifactStore.getState().addComment(human(`cmt_${i}`, `Spot ${i}`));
+    vi.spyOn(HTMLIFrameElement.prototype, "clientHeight", "get").mockReturnValue(364);
+    renderWithPositions([10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    await userEvent.click(screen.getByTestId("page-margin-more"));
+    expect(screen.getByTestId("page-queue-filter-open")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("page-comment-stepper")).toBeInTheDocument();
+  });
+
+  it("↑ / ↓ go to the nearest anchor past the edge, not the first written (reverse chronology)", async () => {
+    seed();
+    // Written order cmt_1, cmt_2, cmt_3; on the page cmt_1 is farthest above,
+    // cmt_3 farthest below… and reversed: cmt_1 nearest.
+    const win = renderWithPositions([-50, -900, 1400]);
+    const key = (win.postMessage.mock.calls.map((c) => c[0]).filter((m: any) => m?.dp === "pins").at(-1) as any).key;
+    await userEvent.click(screen.getByTestId("page-margin-above"));
+    expect(useCommentNavStore.getState().byArtifact[pageArtifact.id]?.activeId).toBe("cmt_1");
+    fromFrame(win, { dp: "pin-positions", tops: [-900, -50, 700], heights: [24, 24, 24], vh: 600, key });
+    await userEvent.click(screen.getByTestId("page-margin-above"));
+    expect(useCommentNavStore.getState().byArtifact[pageArtifact.id]?.activeId).toBe("cmt_2");
+    fromFrame(win, { dp: "pin-positions", tops: [1400, 700, 100], heights: [24, 24, 24], vh: 600, key });
+    await userEvent.click(screen.getByTestId("page-margin-below"));
+    expect(useCommentNavStore.getState().byArtifact[pageArtifact.id]?.activeId).toBe("cmt_2");
+  });
+
+  it("read-only: the marker offers a neutral View thread, which opens the bar", async () => {
+    seed();
+    const closed = { ...pageArtifact, status: "rejected" } as typeof pageArtifact;
+    useArtifactStore.getState().addArtifact(closed);
+    renderWithPositions([60, 300, 480], closed);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    const open = screen.getByTestId("page-margin-open");
+    expect(open).toHaveTextContent("View thread");
+    expect(open).not.toHaveTextContent(/Reply|Resolve/);
+    expect(open).toHaveAccessibleName("View the thread of comment 2 in the comment bar");
+    await userEvent.click(open);
+    expect(screen.getByTestId("page-comment-stepper")).toBeInTheDocument();
   });
 });

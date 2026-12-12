@@ -42,9 +42,21 @@ export interface PageMarginRailProps {
   pinsKey: string;
   /** A marker was picked; `inView` = its anchor is on screen in the frame. */
   onPick: (id: string, inView: boolean) => void;
-  /** Open the comment bar on this comment (Reply / Resolve live there). */
-  onOpen: (id: string) => void;
+  /** Open the comment bar on this comment (Reply / Resolve live there).
+   *  `keyboard` = activated from the keyboard: focus goes into the bar and
+   *  comes back to the rail when it closes. */
+  onOpen: (id: string, keyboard: boolean) => void;
+  /** Open the comment bar on a "+n more" group, so every comment it counts
+   *  can be stepped to. */
+  onOpenGroup: (ids: string[], keyboard: boolean) => void;
+  /** What the bar offers here: the marker's action names only these (a
+   *  read-only page gets a neutral "View thread"). */
+  canReply?: boolean;
+  canResolve?: boolean;
 }
+
+/** A click with no pointer behind it (Enter / Space on the button). */
+const fromKeyboard = (e: { detail: number }) => e.detail === 0;
 
 function snippet(text: string, n: number): string {
   const t = text.trim().replace(/\s+/g, " ");
@@ -60,7 +72,11 @@ export function PageMarginRail({
   pinsKey,
   onPick,
   onOpen,
+  onOpenGroup,
+  canReply = true,
+  canResolve = true,
 }: PageMarginRailProps) {
+  const act = canReply && canResolve ? "Reply / Resolve" : canResolve ? "Resolve" : canReply ? "Reply" : null;
   const rootRef = useRef<HTMLElement>(null);
   const positions = useSyncExternalStore(store.subscribe, store.get, store.get);
   const [box, setBox] = useState<{ offset: number; band: number }>({ offset: 0, band: 0 });
@@ -116,8 +132,9 @@ export function PageMarginRail({
     const first = byId[ids[0]!];
     return first ? `comment ${first.index + 1}` : "the first";
   };
-  const jump = (ids: string[], last: boolean) => {
-    const id = last ? ids[ids.length - 1] : ids[0];
+  /** ↑ / ↓: the nearest anchor past that edge (layoutRail orders them so). */
+  const jump = (ids: string[]) => {
+    const id = ids[0];
     if (id) onPick(id, false);
   };
 
@@ -154,13 +171,17 @@ export function PageMarginRail({
           <div className="absolute bottom-1 right-1.5">
             <button
               type="button"
-              onClick={() => onOpen(e.comment.id)}
-              aria-label={`Reply or resolve comment ${e.index + 1} in the comment bar`}
-              title="Opens it in the comment bar: Reply, Resolve, the whole thread"
+              onClick={(ev) => onOpen(e.comment.id, fromKeyboard(ev))}
+              aria-label={
+                act
+                  ? `${act.replace(" / ", " or ")} comment ${e.index + 1} in the comment bar`
+                  : `View the thread of comment ${e.index + 1} in the comment bar`
+              }
+              title={act ? `Opens it in the comment bar: ${act.replace(" / ", ", ")}, the whole thread` : "Opens it in the comment bar: the whole thread"}
               className="px-1.5 py-0.5 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
               data-testid="page-margin-open"
             >
-              Reply / Resolve ↓
+              {act ? `${act} ↓` : "View thread ↓"}
             </button>
           </div>
         )}
@@ -175,7 +196,7 @@ export function PageMarginRail({
         {layout.above.length > 0 && (
           <button
             type="button"
-            onClick={() => jump(layout.above, true)}
+            onClick={() => jump(layout.above)}
             style={{ height: EDGE_HEIGHT - 4 }}
             className="absolute top-0 left-0 right-0 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated"
             data-testid="page-margin-above"
@@ -187,10 +208,10 @@ export function PageMarginRail({
         {layout.more && (
           <button
             type="button"
-            onClick={() => onOpen(layout.more!.ids[0]!)}
+            onClick={(ev) => onOpenGroup(layout.more!.ids, fromKeyboard(ev))}
             style={{ top: layout.more.y, height: MORE_HEIGHT }}
             aria-label={`${layout.more.ids.length} more ${layout.more.ids.length === 1 ? "comment" : "comments"} here: open ${moreNames(layout.more.ids)} in the comment bar`}
-            title="No room for them all beside the page: open the first in the comment bar and step through"
+            title="No room for them all beside the page: open the first in the comment bar and step through them all"
             className="absolute left-0 right-0 rounded border border-dashed border-border-default text-2xs text-text-secondary bg-surface-elevated hover:bg-surface-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
             data-testid="page-margin-more"
           >
@@ -200,7 +221,7 @@ export function PageMarginRail({
         {layout.below.length > 0 && (
           <button
             type="button"
-            onClick={() => jump(layout.below, false)}
+            onClick={() => jump(layout.below)}
             style={{ height: EDGE_HEIGHT - 4 }}
             className="absolute bottom-0 left-0 right-0 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated"
             data-testid="page-margin-below"
