@@ -138,6 +138,7 @@ export {
 export {
   CommentBodySchema,
   DecisionResolveBodySchema,
+  DecisionPickBodySchema,
   DecisionRejectBodySchema,
   DecisionOptionNeverSuggestBodySchema,
   DecisionCloseOutBodySchema,
@@ -162,6 +163,7 @@ export {
   type CommentReanchorBody,
   type SuggestionUpdateBody,
   type DecisionResolveBody,
+  type DecisionPickBody,
   type DecisionRejectBody,
   type DecisionOptionNeverSuggestBody,
   type DecisionCloseOutBody,

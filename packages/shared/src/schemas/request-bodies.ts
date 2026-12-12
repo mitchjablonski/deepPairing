@@ -122,6 +122,17 @@ export const DecisionResolveBodySchema = z.object({
 });
 export type DecisionResolveBody = z.infer<typeof DecisionResolveBodySchema>;
 
+// #620 — POST /api/decisions/:decisionId/pick — dedicated fenced endpoint for
+// terminal option picks so callers fail fast with 404 before any mutation on a
+// legacy pre-upgrade daemon that would omit requestId / requireDecisionRecord.
+export const DecisionPickBodySchema = z.object({
+  optionId: z.string().min(1),
+  reasoning: z.string().optional(),
+  reviewedRevision: z.string().max(64).optional(),
+  requestId: z.string().uuid().transform((id) => id.toLowerCase()),
+});
+export type DecisionPickBody = z.infer<typeof DecisionPickBodySchema>;
+
 // #620 — POST /api/decisions/:decisionId/reject — whole-card rejection behind
 // the same decision lock and revision/terminal fences as resolve.
 export const DecisionRejectBodySchema = z.object({

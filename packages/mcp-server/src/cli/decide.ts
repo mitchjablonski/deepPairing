@@ -544,6 +544,59 @@ async function readCardState(
   return { ok: true, artifact, record, comments };
 }
 
+interface RejectReceipt {
+  status?: unknown;
+  code?: unknown;
+  error?: unknown;
+  decisionId?: unknown;
+  artifactId?: unknown;
+  requestId?: unknown;
+  feedbackCommentId?: unknown;
+  stancePending?: unknown;
+}
+
+interface PickReceipt {
+  status?: unknown;
+  code?: unknown;
+  error?: unknown;
+  decisionId?: unknown;
+  artifactId?: unknown;
+  optionId?: unknown;
+  requestId?: unknown;
+  alreadyResolved?: unknown;
+  resolution?: { optionId?: unknown; requestId?: unknown };
+}
+
+function rejectReceiptMatches(
+  body: RejectReceipt | null,
+  card: Pick<OpenDecisionCard, "decisionId" | "artifact">,
+  expectedCommentId: string,
+  requestId: string,
+): boolean {
+  return !!body &&
+    body.status === "rejected" &&
+    !body.stancePending &&
+    body.decisionId === card.decisionId &&
+    body.artifactId === card.artifact.id &&
+    body.requestId === requestId &&
+    body.feedbackCommentId === expectedCommentId;
+}
+
+function pickReceiptMatches(
+  body: PickReceipt | null,
+  card: Pick<OpenDecisionCard, "decisionId" | "artifact">,
+  chosenOption: DecisionOption,
+  requestId: string,
+): boolean {
+  if (!body || body.status !== "resolved") return false;
+  if (body.decisionId !== card.decisionId || body.artifactId !== card.artifact.id) return false;
+  if (body.alreadyResolved) {
+    return body.resolution?.requestId === requestId &&
+      (!body.resolution?.optionId || body.resolution.optionId === chosenOption.id);
+  }
+  return body.requestId === requestId && (!body.optionId || body.optionId === chosenOption.id);
+}
+
 async function reconcilePickOutcome(
   io: DecideIo,
   target: DaemonTarget,
@@ -629,6 +682,13 @@ async function reconcileRejectOutcome(
     rej.feedback === expectedFeedback;
   const matchedThisAttempt = !!art && art.status === "rejected" && historyLinked && linkedCommentPresent && recordMatches;
   if (matchedThisAttempt) {
+    if (rej.stanceCollision) {
+      io.writeErr(
+        `  ${c.red("✗")} Decision rejection was saved for "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}), ` +
+        `but saving the remembered stance collided with an existing stance for "${singleLineText(rej.stanceCollision.title)}".\n`,
+      );
+      return 1;
+    }
     if (rej.stancePending) {
       io.writeErr(
         `  ${c.yellow("!")} Decision rejection was saved for "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}), but saving the remembered stance is still pending. ` +
@@ -708,10 +768,19 @@ async function runPendingStanceRecovery(
   if (!res) {
     return reconcileRejectOutcome(io, target, recoveryCard, recovery.feedbackCommentId, recovery.feedback, recovery.requestId, c);
   }
-  const body = await res.json().catch(() => null) as { status?: unknown; stancePending?: unknown } | null;
-  if (res.ok && body?.status === "rejected") {
-    io.write(`  ${c.green("✓")} Saved pending remembered stance for "${singleLineText(recovery.title)}" (${singleLineText(recovery.decisionId)}).\n`);
-    return 0;
+  const body = await res.json().catch(() => null) as RejectReceipt | null;
+  if (res.ok) {
+    if (rejectReceiptMatches(body, recoveryCard, recovery.feedbackCommentId, recovery.requestId)) {
+      io.write(`  ${c.green("✓")} Saved pending remembered stance for "${singleLineText(recovery.title)}" (${singleLineText(recovery.decisionId)}).\n`);
+      return 0;
+    }
+    return reconcileRejectOutcome(io, target, recoveryCard, recovery.feedbackCommentId, recovery.feedback, recovery.requestId, c);
+  }
+  if (res.status === 404 && body?.code !== "decision_not_in_session") {
+    io.writeErr(
+      `  ${c.red("✗")} The running daemon does not support fenced card rejection (/api/decisions/${singleLineText(recovery.decisionId)}/reject returned 404). Restart or upgrade the daemon.\n`,
+    );
+    return 1;
   }
   if (res.status >= 500 && !extractServerMessage(body) && !body?.stancePending) {
     return reconcileRejectOutcome(io, target, recoveryCard, recovery.feedbackCommentId, recovery.feedback, recovery.requestId, c);
@@ -818,13 +887,19 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
     if (!res) {
       return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
     }
-    const body = await res.json().catch(() => null) as { status?: unknown; stancePending?: unknown } | null;
+    const body = await res.json().catch(() => null) as RejectReceipt | null;
     if (res.ok) {
-      if (body?.status === "rejected") {
+      if (rejectReceiptMatches(body, card, expectedCommentId, requestId)) {
         io.write(`  ${c.green("✓")} Rejected decision card "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}).\n`);
         return 0;
       }
       return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
+    }
+    if (res.status === 404 && body?.code !== "decision_not_in_session") {
+      io.writeErr(
+        `  ${c.red("✗")} The running daemon does not support fenced card rejection (/api/decisions/${singleLineText(card.decisionId)}/reject returned 404). Restart or upgrade the daemon, or reject in the companion UI.\n`,
+      );
+      return 1;
     }
     if (res.status >= 500 && !extractServerMessage(body) && !body?.stancePending) {
       return reconcileRejectOutcome(io, target, card, expectedCommentId, rawFeedback, requestId, c);
@@ -855,7 +930,7 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
   }
 
   const requestId = randomUUID().toLowerCase();
-  const res = await io.fetch(`${target.base}/api/decisions/${encodeURIComponent(card.decisionId)}`, {
+  const res = await io.fetch(`${target.base}/api/decisions/${encodeURIComponent(card.decisionId)}/pick`, {
     method: "POST",
     headers: sessionHeaders,
     redirect: "error",
@@ -864,24 +939,24 @@ export async function runDecideCommand(args: readonly string[], io: DecideIo): P
       ...(rawReasoning ? { reasoning: rawReasoning } : {}),
       reviewedRevision: card.artifact.updatedAt,
       requestId,
-      requireDecisionRecord: true,
     }),
   }).catch(() => null);
   if (!res) {
     return reconcilePickOutcome(io, target, card, chosenOption, rawReasoning, requestId, c);
   }
-  const body = await res.json().catch(() => null) as { status?: unknown; requestId?: unknown; alreadyResolved?: unknown; resolution?: { requestId?: unknown } } | null;
+  const body = await res.json().catch(() => null) as PickReceipt | null;
   if (res.ok) {
-    if (body?.status === "resolved") {
-      const idMatches = body.alreadyResolved
-        ? body.resolution?.requestId === requestId
-        : body.requestId === requestId;
-      if (idMatches) {
-        io.write(`  ${c.green("✓")} Decided "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}) → ${singleLineText(chosenOption.title)}.\n`);
-        return 0;
-      }
+    if (pickReceiptMatches(body, card, chosenOption, requestId)) {
+      io.write(`  ${c.green("✓")} Decided "${singleLineText(card.title)}" (${singleLineText(card.decisionId)}) → ${singleLineText(chosenOption.title)}.\n`);
+      return 0;
     }
     return reconcilePickOutcome(io, target, card, chosenOption, rawReasoning, requestId, c);
+  }
+  if (res.status === 404 && body?.code !== "decision_not_in_session") {
+    io.writeErr(
+      `  ${c.red("✗")} The running daemon does not support fenced terminal picks (/api/decisions/${singleLineText(card.decisionId)}/pick returned 404). Restart or upgrade the daemon, or decide in the companion UI.\n`,
+    );
+    return 1;
   }
   if (res.status >= 500 && !extractServerMessage(body)) {
     return reconcilePickOutcome(io, target, card, chosenOption, rawReasoning, requestId, c);

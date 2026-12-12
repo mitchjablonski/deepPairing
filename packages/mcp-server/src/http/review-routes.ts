@@ -4,6 +4,7 @@ import type { Artifact, Comment, DecisionOption } from "@deeppairing/shared";
 import {
   ChangesetReviewBodySchema,
   DecisionOptionNeverSuggestBodySchema,
+  DecisionPickBodySchema,
   DecisionRejectBodySchema,
   DecisionResolveBodySchema,
   PageRuleOutBodySchema,
@@ -53,6 +54,7 @@ export type ReviewStore = Pick<
   | "rejectDecisionAtomic"
   | "commitDecisionRejection"
   | "markDecisionRejectionStanceRecorded"
+  | "markDecisionRejectionStanceCollision"
   | "settleDecisionRejection"
   | "isDecisionRejectionDurable"
   | "isResolutionDurable"
@@ -108,19 +110,30 @@ export function createReviewRoutes({
 }: ReviewRoutesDeps) {
   const app = new Hono();
 
-  // Resolve a decision from the web UI
-  app.post("/api/decisions/:decisionId", async (c) => {
+  const executeDecisionPick = async (
+    c: Context,
+    params: {
+      decisionId: string;
+      optionId: string;
+      reasoning?: string;
+      reviewedRevision?: string;
+      requestId?: string;
+      requireDecisionRecord?: boolean;
+      includeArtifactIdInResponse?: boolean;
+    },
+  ): Promise<Response> => {
     const sid = getSessionId(c);
     const store = getStore(sid);
     if (!store) return c.json(NO_SESSION_RESPONSE, 409);
-    const decisionId = c.req.param("decisionId");
-    // H2-2 (#145) — see /api/comments: honest generic 400 on a malformed
-    // body, Zod field-level errors preserved on a valid-but-wrong-shape body.
-    const bodyVal = await readJsonValue(c);
-    if (!bodyVal.ok) return bodyVal.res;
-    const parsed = DecisionResolveBodySchema.safeParse(bodyVal.value);
-    if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    const { optionId, reasoning, reviewedRevision, requestId, requireDecisionRecord } = parsed.data;
+    const {
+      decisionId,
+      optionId,
+      reasoning,
+      reviewedRevision,
+      requestId,
+      requireDecisionRecord,
+      includeArtifactIdInResponse,
+    } = params;
 
     // F6 — a decision this store doesn't know (no record AND no artifact
     // carrying the decisionId) means the tab is bound to a different session
@@ -225,7 +238,13 @@ export function createReviewRoutes({
             broadcast({ type: "decision_resolved", decisionId, artifactId: late.artifactId, optionId: late.optionId, reasoning: late.reasoning }, sid);
           }
         }
-        if (outcome.kind === "same") return c.json(staleResolveBody(outcome, decisionId));
+        if (outcome.kind === "same") {
+          const sameBody = staleResolveBody(outcome, decisionId);
+          return c.json({
+            ...sameBody,
+            ...(includeArtifactIdInResponse && requestId ? { requestId } : {}),
+          });
+        }
         if (outcome.kind === "conflict") {
           const body = staleResolveBody(outcome, decisionId);
           log(`[decision] REFUSED stale resolve on ${decisionId}: ${String(body.message)}`);
@@ -363,11 +382,51 @@ export function createReviewRoutes({
           broadcast({ type: "ledger_write", kind: "approved", description: approval.description, concept: approval.concept, sourceArtifactId: approval.artifactId }, sid);
         }
 
-        return c.json({ status: "resolved", decisionId, ...(requestId ? { requestId } : {}), ...(ledgerPending ? { ledgerPending: true } : {}) });
+        return c.json({
+          status: "resolved",
+          decisionId,
+          ...(includeArtifactIdInResponse && targetArtifactId ? { artifactId: targetArtifactId } : {}),
+          ...(includeArtifactIdInResponse ? { optionId } : {}),
+          ...(requestId ? { requestId } : {}),
+          ...(ledgerPending ? { ledgerPending: true } : {}),
+        });
       } finally {
         if (outcome.kind === "resolved" && !settled) await store.settleResolution(decisionId, committed);
       }
     }));
+  };
+
+  // Resolve a decision from the web UI
+  app.post("/api/decisions/:decisionId", async (c) => {
+    const decisionId = c.req.param("decisionId");
+    // H2-2 (#145) — see /api/comments: honest generic 400 on a malformed
+    // body, Zod field-level errors preserved on a valid-but-wrong-shape body.
+    const bodyVal = await readJsonValue(c);
+    if (!bodyVal.ok) return bodyVal.res;
+    const parsed = DecisionResolveBodySchema.safeParse(bodyVal.value);
+    if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
+    const { optionId, reasoning, reviewedRevision, requestId, requireDecisionRecord } = parsed.data;
+    return executeDecisionPick(c, { decisionId, optionId, reasoning, reviewedRevision, requestId, requireDecisionRecord });
+  });
+
+  // #620 — dedicated fenced pick route so terminal callers get 404 before any
+  // mutation when talking to a legacy daemon that omits /pick.
+  app.post("/api/decisions/:decisionId/pick", async (c) => {
+    const decisionId = c.req.param("decisionId");
+    const bodyVal = await readJsonValue(c);
+    if (!bodyVal.ok) return bodyVal.res;
+    const parsed = DecisionPickBodySchema.safeParse(bodyVal.value);
+    if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
+    const { optionId, reasoning, reviewedRevision, requestId } = parsed.data;
+    return executeDecisionPick(c, {
+      decisionId,
+      optionId,
+      reasoning,
+      reviewedRevision,
+      requestId,
+      requireDecisionRecord: true,
+      includeArtifactIdInResponse: true,
+    });
   });
 
   // #620 — whole-card decision rejection behind withDecisionResolveLock.
@@ -469,15 +528,71 @@ export function createReviewRoutes({
               : `This decision was already ${outcome.currentStatus}${outcome.at ? ` at ${outcome.at}` : ""} elsewhere — it can't be rejected.`,
         }, 409);
       }
+      const detectStanceCollision = (
+        existing: { description: string; concept?: string; reason?: string } | undefined,
+        incoming: { description: string; reason: string; concept?: string },
+      ) => {
+        if (!existing) return null;
+        const existingConcept = existing.concept?.trim() || undefined;
+        const incomingConcept = incoming.concept?.trim() || undefined;
+        const existingReason = existing.reason?.trim() || undefined;
+        const incomingReason = incoming.reason.trim() || undefined;
+        const conceptDiffers = !!existingConcept && !!incomingConcept && existingConcept !== incomingConcept;
+        const reasonDiffers = !!existingReason && !!incomingReason && existingReason !== incomingReason;
+        if (!conceptDiffers && !reasonDiffers) return null;
+        return {
+          title: incoming.description,
+          ...(existingConcept ? { existingConcept } : {}),
+          ...(incomingConcept ? { incomingConcept } : {}),
+          ...(existingReason ? { existingReason } : {}),
+          ...(incomingReason ? { incomingReason } : {}),
+        };
+      };
+
+      const stanceCollisionResponse = (collision: {
+        title: string;
+        existingConcept?: string;
+        incomingConcept?: string;
+        existingReason?: string;
+        incomingReason?: string;
+      }) =>
+        c.json({
+          error: ERROR_CODES.stance_collision,
+          code: ERROR_CODES.stance_collision,
+          rejected: true,
+          stanceCollision: collision,
+          decisionId,
+          artifactId: outcome.artifactId,
+          ...(requestId ? { requestId } : {}),
+          feedbackCommentId: outcome.feedbackCommentId,
+          message: `Decision rejection was saved, but "${collision.title}" collides with an existing remembered stance carrying a different concept or reason.`,
+        }, 409);
+
       const recordStanceBestEffort = async (
         rejectionPayload: { description: string; reason: string; sourceArtifactId: string; concept?: string },
         alreadyRejected: boolean,
       ): Promise<Response> => {
         try {
-          const alreadyHadStance = (await store.getSessionMemory()).rejectedApproaches
-            .some((r) => r.description === rejectionPayload.description && r.sourceArtifactId === outcome.artifactId);
-          if (!alreadyHadStance) {
+          const before = (await store.getSessionMemory()).rejectedApproaches
+            .find((r) => r.description === rejectionPayload.description);
+          const preCollision = detectStanceCollision(before, rejectionPayload);
+          if (preCollision) {
+            await store.markDecisionRejectionStanceCollision?.(decisionId, preCollision);
+            return stanceCollisionResponse(preCollision);
+          }
+
+          const shouldWrite = !before ||
+            before.origin === "page_rule_out" ||
+            (before.sourceArtifactId !== outcome.artifactId && (!before.concept || !before.reason));
+          if (shouldWrite) {
             await store.recordRejectedApproach(rejectionPayload);
+            const after = (await store.getSessionMemory()).rejectedApproaches
+              .find((r) => r.description === rejectionPayload.description);
+            const postCollision = detectStanceCollision(after, rejectionPayload);
+            if (postCollision) {
+              await store.markDecisionRejectionStanceCollision?.(decisionId, postCollision);
+              return stanceCollisionResponse(postCollision);
+            }
             broadcast({ type: "ledger_write", kind: "rejected", ...rejectionPayload }, sid);
           }
           await store.markDecisionRejectionStanceRecorded?.(decisionId);
@@ -507,7 +622,19 @@ export function createReviewRoutes({
       };
 
       if (outcome.kind === "same") {
-        await store.forceFlush();
+        if (outcome.stanceCollision) {
+          return stanceCollisionResponse(outcome.stanceCollision);
+        }
+        if (!outcome.stancePending) {
+          return c.json({
+            status: "rejected",
+            alreadyRejected: true,
+            decisionId,
+            artifactId: outcome.artifactId,
+            ...(requestId ? { requestId } : {}),
+            feedbackCommentId: outcome.feedbackCommentId,
+          });
+        }
         return recordStanceBestEffort(outcome.rejection, true);
       }
 

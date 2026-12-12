@@ -1,5 +1,5 @@
 import { decisionCanAcceptAnswer, nonAnswerableVerb, type Artifact, type Comment, type DecisionClosedStatus, type DecisionSupersededBy, type DecisionNonAnswerableStatus } from "@deeppairing/shared";
-import type { DecisionRecord } from "./store-interface.js";
+import type { DecisionRecord, DecisionRejectionStanceCollision } from "./store-interface.js";
 import { isCrossTerminalVerdictFlip } from "./verdict-guard.js";
 
 /**
@@ -63,6 +63,8 @@ export type DecisionRejectOutcome =
       kind: "same";
       artifactId: string;
       feedbackCommentId: string;
+      stancePending: boolean;
+      stanceCollision?: DecisionRejectionStanceCollision;
       rejection: { description: string; reason: string; sourceArtifactId: string; concept?: string };
     }
   | {

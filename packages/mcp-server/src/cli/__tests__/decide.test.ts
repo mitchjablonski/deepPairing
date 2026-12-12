@@ -10,6 +10,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { ownLockIdentity } from "../../store/file-lock.js";
+import { stanceIdOf } from "../../store/stance-add.js";
 import { FAKE_PORT, StanceWorld } from "../../daemon/__tests__/stance-exceptions.harness.js";
 import { projectHashOf } from "../../project-root.js";
 import { runDecideCommand, type DecideIo } from "../decide.js";
@@ -1043,22 +1044,54 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
     });
   });
 
-  it("refuses to report fenced success when talking to a pre-upgrade daemon that omits requestId", async () => {
+  it("fails fast with zero writes on a pre-upgrade daemon returning 404 for /pick", async () => {
     world = new StanceWorld("dp-decide-legacy-daemon-");
     world.daemon.writeDaemonInfo(FAKE_PORT);
     const w = await world.wrapper("sess_legacy");
     await w.call("present_options", {
       title: "Legacy compat card",
-      context: "Old daemon lacks requestId contract",
+      context: "Old daemon lacks dedicated /pick route",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+
+    const calls: string[] = [];
+    const legacyFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (init?.method === "POST") calls.push(url);
+      if (init?.method === "POST" && url.endsWith(`/api/decisions/${d.decisionId}/pick`)) {
+        // Pre-upgrade daemon only knows /api/decisions/:id (which would ignore requireDecisionRecord).
+        return new Response("Not Found", { status: 404 });
+      }
+      return globalThis.fetch(input, init);
+    };
+
+    const t = terminal(world.dir, { answers: ["1", "local sqlite", "decide"], fetch: legacyFetch });
+    expect(await runDecideCommand([d.decisionId], t.io)).toBe(1);
+    expect(calls.some((u) => u.endsWith(`/api/decisions/${d.decisionId}/pick`))).toBe(true);
+    expect(calls.some((u) => u.endsWith(`/api/decisions/${d.decisionId}`))).toBe(false);
+    expect(t.out.join("")).not.toContain("✓ Decided");
+    expect(t.err.join("")).toContain("/pick returned 404");
+    expect(store.getDecision(d.decisionId)?.response).toBeUndefined();
+    expect(store.getFullState().artifacts[0]!.status).toBe("draft");
+  });
+
+  it("refuses mismatched or bare 2xx receipts on /pick, /reject, and stance recovery", async () => {
+    world = new StanceWorld("dp-decide-bad-receipt-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_bad_receipt");
+    await w.call("present_options", {
+      title: "Receipt verification card",
+      context: "Verify client never trusts bare or swapped 2xx receipts",
       options: SAMPLE_OPTIONS,
     });
     const store = world.store(w.sessionId);
     const d = store.getFullState().decisions[0]!;
 
-    const legacyFetch: typeof fetch = async (input, init) => {
-      if (init?.method === "POST" && String(input).endsWith(`/api/decisions/${d.decisionId}`)) {
-        // Simulate pre-upgrade daemon returning { status: "resolved" } with no requestId on record or body.
-        await store.resolveDecisionAtomic(d.decisionId, "opt_sqlite", "legacy save");
+    const forgedPickFetch: typeof fetch = async (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith(`/api/decisions/${d.decisionId}/pick`)) {
         return new Response(JSON.stringify({ status: "resolved", decisionId: d.decisionId }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -1066,11 +1099,364 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
       }
       return globalThis.fetch(input, init);
     };
+    const pickRun = terminal(world.dir, { answers: ["1", "", "decide"], fetch: forgedPickFetch });
+    expect(await runDecideCommand([d.decisionId], pickRun.io)).toBe(1);
+    expect(pickRun.out.join("")).not.toContain("✓ Decided");
+    expect(pickRun.err.join("")).toContain("Outcome unknown");
 
-    const t = terminal(world.dir, { answers: ["1", "local sqlite", "decide"], fetch: legacyFetch });
-    expect(await runDecideCommand([d.decisionId], t.io)).toBe(1);
-    expect(t.out.join("")).not.toContain("✓ Decided");
-    expect(t.out.join("")).not.toContain("Verified committed");
-    expect(t.err.join("")).toContain("without request fencing");
+    const forgedRejectFetch: typeof fetch = async (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith(`/api/decisions/${d.decisionId}/reject`)) {
+        return new Response(JSON.stringify({
+          status: "rejected",
+          decisionId: "dec_wrong_card",
+          artifactId: d.artifactId,
+          requestId: "00000000-0000-0000-0000-000000000000",
+          feedbackCommentId: "cmt_wrong",
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return globalThis.fetch(input, init);
+    };
+    const rejectRun = terminal(world.dir, { answers: ["r", "No shared cluster", "", "reject"], fetch: forgedRejectFetch });
+    expect(await runDecideCommand([d.decisionId], rejectRun.io)).toBe(1);
+    expect(rejectRun.out.join("")).not.toContain("✓ Rejected");
+    expect(rejectRun.err.join("")).toContain("Outcome unknown");
+  });
+
+  it("keeps completed replay read-only so recover -> retire -> replay never resurrects a retired stance", async () => {
+    world = new StanceWorld("dp-decide-retire-replay-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_retire_replay");
+    await w.call("present_options", {
+      title: "Retire replay card",
+      context: "Replay of completed rejection must not re-add retired stance",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+    const reqId = randomUUID().toLowerCase();
+
+    const prefsLock = path.join(world.dir, ".deeppairing", "preferences.json.lock");
+    fs.writeFileSync(prefsLock, liveOwner());
+    const pendingRes = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Keep embedded store", concept: "external broker", requestId: reqId }),
+    });
+    expect(pendingRes.status).toBe(503);
+    if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
+
+    const recoverRun = terminal(world.dir, { answers: ["recover"] });
+    expect(await runDecideCommand([d.decisionId], recoverRun.io)).toBe(0);
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(1);
+
+    const savedRow = store.getFullState().sessionMemory.rejectedApproaches[0]!;
+    const retire = store.retireStance(stanceIdOf(savedRow));
+    expect(retire.status).toBe("retired");
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+
+    const replayRes = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Keep embedded store", concept: "external broker", requestId: reqId }),
+    });
+    expect(replayRes.status).toBe(200);
+    expect(await replayRes.json()).toMatchObject({
+      status: "rejected",
+      alreadyRejected: true,
+      decisionId: d.decisionId,
+      artifactId: d.artifactId,
+      requestId: reqId,
+    });
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+  });
+
+  it("fails recovery loudly when durable settlement lock is busy and preserves stancePending on disk", async () => {
+    world = new StanceWorld("dp-decide-settle-lock-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_settle_lock");
+    await w.call("present_options", {
+      title: "Settlement lock card",
+      context: "Settlement flush failure must fail before 200",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+    const reqId = randomUUID().toLowerCase();
+
+    const prefsLock = path.join(world.dir, ".deeppairing", "preferences.json.lock");
+    fs.writeFileSync(prefsLock, liveOwner());
+    const r1 = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Avoid broker dependency", concept: "broker cluster", requestId: reqId }),
+    });
+    expect(r1.status).toBe(503);
+    if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
+
+    const flushLock = path.join(world.dir, ".deeppairing", "sessions", w.sessionId, ".flush.lock");
+    fs.writeFileSync(flushLock, liveOwner());
+    const lockedRecover = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Avoid broker dependency", concept: "broker cluster", requestId: reqId }),
+    });
+    expect(lockedRecover.status).toBe(503);
+    const lockedBody = await lockedRecover.json() as { code?: string; stancePending?: boolean };
+    expect(lockedBody.code).toBe("lock_busy");
+    expect(lockedBody.stancePending).toBe(true);
+    expect(store.getDecision(d.decisionId)?.rejection?.stancePending).toBe(true);
+
+    if (fs.existsSync(flushLock)) fs.unlinkSync(flushLock);
+    await world.restart();
+    const wRe = await world.wrapper(w.sessionId);
+    expect(world.store(wRe.sessionId).getDecision(d.decisionId)?.rejection?.stancePending).toBe(true);
+    expect(world.store(wRe.sessionId).getDecision(d.decisionId)?.rejection?.stanceRecordedAt).toBeUndefined();
+  });
+
+  it("detects and persists stance_collision across distinct cards with same title (fresh and recovery)", async () => {
+    world = new StanceWorld("dp-decide-stance-collision-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_collision");
+    await w.call("present_options", {
+      title: "Shared Gate Title",
+      context: "First card context",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Shared Gate Title",
+      context: "Second card context",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Shared Gate Title",
+      context: "Third card recovery collision context",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const [d1, d2, d3] = store.getFullState().decisions;
+
+    const r1 = await world.publicRequest(`/api/decisions/${d1!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({
+        feedback: "First reason keeps embedded engine",
+        concept: "first concept label",
+        requestId: randomUUID().toLowerCase(),
+      }),
+    });
+    expect(r1.status).toBe(200);
+
+    // Fresh reject on second card sharing title with different concept & reason returns 409 stance_collision.
+    const r2Req = randomUUID().toLowerCase();
+    const r2 = await world.publicRequest(`/api/decisions/${d2!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({
+        feedback: "Second different reason",
+        concept: "second concept label",
+        requestId: r2Req,
+      }),
+    });
+    expect(r2.status).toBe(409);
+    const r2Body = await r2.json() as { code?: string; rejected?: boolean; stanceCollision?: { title?: string } };
+    expect(r2Body.code).toBe("stance_collision");
+    expect(r2Body.rejected).toBe(true);
+    expect(r2Body.stanceCollision?.title).toBe("Shared Gate Title");
+    expect(store.getDecision(d2!.decisionId)?.rejection?.stancePending).toBeUndefined();
+    expect(store.getDecision(d2!.decisionId)?.rejection?.stanceCollision?.incomingConcept).toBe("second concept label");
+    expect(store.getFullState().sessionMemory.rejectedApproaches).toHaveLength(1);
+    expect(store.getFullState().sessionMemory.rejectedApproaches[0]?.concept).toBe("first concept label");
+
+    // Replay returns 409 stance_collision deterministically without overwriting.
+    const r2Replay = await world.publicRequest(`/api/decisions/${d2!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({
+        feedback: "Second different reason",
+        concept: "second concept label",
+        requestId: r2Req,
+      }),
+    });
+    expect(r2Replay.status).toBe(409);
+    expect((await r2Replay.json() as { code?: string }).code).toBe("stance_collision");
+
+    // Recovery collision on third card also returns 409 stance_collision cleanly.
+    const prefsLock = path.join(world.dir, ".deeppairing", "preferences.json.lock");
+    fs.writeFileSync(prefsLock, liveOwner());
+    const r3Req = randomUUID().toLowerCase();
+    const r3Pending = await world.publicRequest(`/api/decisions/${d3!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({
+        feedback: "Third colliding reason",
+        concept: "third concept label",
+        requestId: r3Req,
+      }),
+    });
+    expect(r3Pending.status).toBe(503);
+    if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
+
+    const r3Recover = await world.publicRequest(`/api/decisions/${d3!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({
+        feedback: "Third colliding reason",
+        concept: "third concept label",
+        requestId: r3Req,
+      }),
+    });
+    expect(r3Recover.status).toBe(409);
+    expect((await r3Recover.json() as { code?: string }).code).toBe("stance_collision");
+  });
+
+  it("compensates mid-flush failures after_decisions and after_comments and preserves unrelated flushTimer", async () => {
+    world = new StanceWorld("dp-decide-midflush-fault-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_midflush");
+    await w.call("present_options", {
+      title: "Unrelated card",
+      context: "Holds unrelated comment",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Mid-flush fault card",
+      context: "Tests compensation between decisions, comments, and artifacts writes",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const stateInit = store.getFullState();
+    const unrelatedArt = stateInit.artifacts.find((a) => a.title === "Unrelated card")!;
+    const dUnrelated = stateInit.decisions.find((x) => x.artifactId === unrelatedArt.id)!;
+    const faultArt = stateInit.artifacts.find((a) => a.title === "Mid-flush fault card")!;
+    const d = stateInit.decisions.find((x) => x.artifactId === faultArt.id)!;
+    const sessDir = path.join(world.dir, ".deeppairing", "sessions", w.sessionId);
+
+    // Queue an unrelated debounced comment right before a failing commitDecisionRejection.
+    const unrelatedCmt = store.addComment({
+      id: "cmt_unrelated_timer",
+      artifactId: dUnrelated.artifactId,
+      content: "Must still flush later",
+      author: "human",
+    });
+    store.setDecisionRejectionCommitFaultForTest((stage) => {
+      if (stage === "after_decisions") throw new Error("injected fault after decisions");
+    });
+    const fail1 = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Fault after decisions", requestId: randomUUID().toLowerCase() }),
+    });
+    expect(fail1.status).toBe(500);
+    expect(store.getDecision(d.decisionId)?.rejection).toBeUndefined();
+    const diskDecs1 = JSON.parse(fs.readFileSync(path.join(sessDir, "decisions.json"), "utf8")) as Array<{ decisionId: string; rejection?: unknown }>;
+    expect(diskDecs1.find((x) => x.decisionId === d.decisionId)?.rejection).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(path.join(sessDir, "artifacts.json"), "utf8")).find((a: { id: string }) => a.id === d.artifactId)?.status).toBe("draft");
+
+    // Wait past debounce interval to prove unrelated flushTimer survived commitDecisionRejection failure.
+    await new Promise((r) => setTimeout(r, 250));
+    const diskCmtsAfterDelay = JSON.parse(fs.readFileSync(path.join(sessDir, "comments.json"), "utf8")) as Array<{ id: string }>;
+    expect(diskCmtsAfterDelay.some((c) => c.id === unrelatedCmt.id)).toBe(true);
+
+    // Now fail at after_comments and confirm BOTH decisions.json and comments.json are compensated.
+    store.setDecisionRejectionCommitFaultForTest((stage) => {
+      if (stage === "after_comments") throw new Error("injected fault after comments");
+    });
+    const fail2Req = randomUUID().toLowerCase();
+    const fail2 = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Fault after comments", requestId: fail2Req }),
+    });
+    expect(fail2.status).toBe(500);
+    expect(store.getDecision(d.decisionId)?.rejection).toBeUndefined();
+    const diskDecs2 = JSON.parse(fs.readFileSync(path.join(sessDir, "decisions.json"), "utf8")) as Array<{ decisionId: string; rejection?: unknown }>;
+    expect(diskDecs2.find((x) => x.decisionId === d.decisionId)?.rejection).toBeUndefined();
+    const diskCmtsAfterFail2 = JSON.parse(fs.readFileSync(path.join(sessDir, "comments.json"), "utf8")) as Array<{ id: string }>;
+    expect(diskCmtsAfterFail2.some((c) => c.id === `cmt_dec_rej_${fail2Req}`)).toBe(false);
+
+    // Clearing the fault lets rejection succeed cleanly.
+    store.setDecisionRejectionCommitFaultForTest(null);
+    const ok = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Retry succeeds cleanly", requestId: fail2Req }),
+    });
+    expect(ok.status).toBe(200);
+  });
+
+  it("reconciles torn SIGKILL prefix states (decisions only and decisions+comments before artifacts) on restart", async () => {
+    world = new StanceWorld("dp-decide-prefix-reconcile-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_prefix_reconcile");
+    await w.call("present_options", {
+      title: "Prefix reconciliation card",
+      context: "Reopen strips uncommitted rejection prefixes cleanly",
+      options: SAMPLE_OPTIONS,
+    });
+    const store = world.store(w.sessionId);
+    await store.forceFlush();
+    const d = store.getFullState().decisions[0]!;
+    const sessDir = path.join(world.dir, ".deeppairing", "sessions", w.sessionId);
+    const decPath = path.join(sessDir, "decisions.json");
+    const cmtPath = path.join(sessDir, "comments.json");
+
+    // Prefix 1: decisions.json has uncommitted rejection while artifacts.json is still draft and comments.json is empty.
+    const crashReq1 = randomUUID().toLowerCase();
+    const decs1 = JSON.parse(fs.readFileSync(decPath, "utf8")) as Array<Record<string, unknown>>;
+    decs1[0]!.rejection = {
+      requestId: crashReq1,
+      feedbackCommentId: `cmt_dec_rej_${crashReq1}`,
+      feedback: "Crashed after decisions write",
+      rejectedAt: new Date().toISOString(),
+      stancePending: true,
+    };
+    fs.writeFileSync(decPath, JSON.stringify(decs1, null, 2));
+    await world.restart();
+    const wRe1 = await world.wrapper(w.sessionId);
+    expect(world.store(wRe1.sessionId).getDecision(d.decisionId)?.rejection).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(decPath, "utf8"))[0]?.rejection).toBeUndefined();
+
+    // Prefix 2: decisions.json AND comments.json wrote orphan verdictFeedback comment before artifacts.json stayed draft.
+    const crashReq2 = randomUUID().toLowerCase();
+    const orphanCmtId = `cmt_dec_rej_${crashReq2}`;
+    const decs2 = JSON.parse(fs.readFileSync(decPath, "utf8")) as Array<Record<string, unknown>>;
+    decs2[0]!.rejection = {
+      requestId: crashReq2,
+      feedbackCommentId: orphanCmtId,
+      feedback: "Crashed after comments write",
+      rejectedAt: new Date().toISOString(),
+      stancePending: true,
+    };
+    fs.writeFileSync(decPath, JSON.stringify(decs2, null, 2));
+    fs.writeFileSync(cmtPath, JSON.stringify([{
+      id: orphanCmtId,
+      sessionId: w.sessionId,
+      target: { artifactId: d.artifactId },
+      parentCommentId: null,
+      author: "human",
+      content: "Crashed after comments write",
+      createdAt: new Date().toISOString(),
+      verdictFeedback: true,
+    }], null, 2));
+
+    await world.restart();
+    const wRe2 = await world.wrapper(w.sessionId);
+    const reStore2 = world.store(wRe2.sessionId);
+    expect(reStore2.getDecision(d.decisionId)?.rejection).toBeUndefined();
+    expect(reStore2.getFullState().comments.some((c) => c.id === orphanCmtId)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(decPath, "utf8"))[0]?.rejection).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(cmtPath, "utf8"))).toHaveLength(0);
+
+    // Card remains cleanly actionable via decide after reopen reconciliation.
+    const t = terminal(world.dir, { answers: ["r", "Recovered cleanly after SIGKILL", "", "reject"] });
+    expect(await runDecideCommand([d.decisionId], t.io)).toBe(0);
+    expect(t.out.join("")).toContain("✓ Rejected decision card");
   });
 });

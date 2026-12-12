@@ -43,7 +43,7 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, DecisionRejectionStanceCollision, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
@@ -299,6 +299,13 @@ export class FileStore implements IStore {
     if (!preferencesOnly) {
       this.load();
       if (!this.snapshotOnly) this.captureRecordBaselines();
+      if (this.reconcileUncommittedDecisionRejections() && !this.snapshotOnly) {
+        try {
+          this.flush();
+        } catch {
+          try { this.scheduleFlush(); } catch { /* retry later */ }
+        }
+      }
       this.loadPreferences();
       this.loadSessionPrefs();
     }
@@ -431,6 +438,44 @@ export class FileStore implements IStore {
       this.reviewLatencies = [];
     }
     this.flushedLatencyCount = this.reviewLatencies.length;
+  }
+
+  /**
+   * #620 — Reconcile torn decision-rejection prefixes after a crash/SIGKILL mid-flush
+   * where decisions.json (and possibly comments.json) landed before artifacts.json.
+   */
+  private reconcileUncommittedDecisionRejections(): boolean {
+    const orphans: Array<{ feedbackCommentId: string; artifactId?: string }> = [];
+    let changed = false;
+    for (const [decisionId, dec] of this.decisions.entries()) {
+      const rej = dec.rejection;
+      if (!rej) continue;
+      const backing = this.artifacts.find(
+        (a) => a.type === "decision" && (a.content as { decisionId?: string } | null)?.decisionId === decisionId,
+      );
+      const historyLinked = !!backing && backing.status === "rejected" &&
+        (backing.statusHistory ?? []).some(
+          (h) => h.status === "rejected" && h.feedbackCommentId === rej.feedbackCommentId,
+        );
+      if (!historyLinked) {
+        orphans.push({ feedbackCommentId: rej.feedbackCommentId, ...(backing ? { artifactId: backing.id } : {}) });
+        delete dec.rejection;
+        changed = true;
+      }
+    }
+    if (orphans.length > 0) {
+      const nextComments = this.comments.filter((c) => {
+        if (!c.verdictFeedback) return true;
+        return !orphans.some((o) =>
+          o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId),
+        );
+      });
+      if (nextComments.length !== this.comments.length) {
+        this.comments = nextComments;
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   // D1 — the salvage helpers (disk trust boundary) live in salvage.ts since
@@ -2573,6 +2618,8 @@ export class FileStore implements IStore {
             kind: "same",
             artifactId: backing.id,
             feedbackCommentId: params.feedbackCommentId,
+            stancePending: rec.stancePending === true,
+            ...(rec.stanceCollision ? { stanceCollision: rec.stanceCollision } : {}),
             rejection: {
               description: backing.title,
               reason: rec.feedback,
@@ -2764,6 +2811,13 @@ export class FileStore implements IStore {
     }
   }
 
+  private decisionRejectionCommitFault: ((stage: "after_decisions" | "after_comments") => void) | null = null;
+
+  /** Test hook: inject a crash/lock failure between core collection writes in commitDecisionRejection. */
+  setDecisionRejectionCommitFaultForTest(fault: ((stage: "after_decisions" | "after_comments") => void) | null): void {
+    this.decisionRejectionCommitFault = fault;
+  }
+
   /**
    * #620 — persist decisions.json -> comments.json -> artifacts.json under .flush.lock
    * with conflict preflight and compensating disk restore on partial failure so a failed
@@ -2772,125 +2826,171 @@ export class FileStore implements IStore {
   commitDecisionRejection(_decisionId: string): void {
     this.assertWritable();
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
+    const hadScheduledFlush = this.flushTimer !== null;
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
-    if (this.reviewConflict) throw this.reviewConflict;
-
     try {
-      withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
-        if (this.reviewConflict) throw this.reviewConflict;
-        const dir = this.sessionDir();
+      if (this.reviewConflict) throw this.reviewConflict;
 
-        // Preflight-verify artifacts merge before writing decisions/comments.
-        const artPath = path.join(dir, "artifacts.json");
-        let artDiskBytes: string | undefined;
-        let artRaw: unknown = [];
-        try {
-          artDiskBytes = fs.readFileSync(artPath, "utf8");
-          artRaw = JSON.parse(artDiskBytes);
-        } catch (err) {
-          const knownCorruption = err instanceof SyntaxError && artDiskBytes !== undefined &&
-            this.backedUpCorruption[artPath] === artDiskBytes;
-          if (errorCode(err) === "ENOENT" && this.observedRecordFiles.has("artifacts.json")) {
-            throw Object.assign(new Error(`Previously observed session collection disappeared: ${artPath}`), { code: "ESESSIONFILEMISSING", path: artPath });
-          }
-          if (errorCode(err) !== "ENOENT" && !knownCorruption) throw err;
-        }
-        mergeArtifactRecords(
-          JSON.parse(this.recordBaselines["artifacts.json"] ?? "[]") as Artifact[],
-          this.artifacts,
-          FileStore.salvageArray<Artifact>(`${this.sessionId}:artifacts.json (external)`, artRaw, "id"),
-          (r) => r.id,
-        );
+      try {
+        withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
+          if (this.reviewConflict) throw this.reviewConflict;
+          const dir = this.sessionDir();
 
-        const snapDisk = (file: string) => {
-          const filePath = path.join(dir, file);
-          let bytes: string | undefined;
-          let exists = false;
+          // Preflight-verify artifacts merge before writing decisions/comments.
+          const artPath = path.join(dir, "artifacts.json");
+          let artDiskBytes: string | undefined;
+          let artRaw: unknown = [];
           try {
-            bytes = fs.readFileSync(filePath, "utf8");
-            exists = true;
+            artDiskBytes = fs.readFileSync(artPath, "utf8");
+            artRaw = JSON.parse(artDiskBytes);
           } catch (err) {
-            if (errorCode(err) !== "ENOENT") throw err;
+            const knownCorruption = err instanceof SyntaxError && artDiskBytes !== undefined &&
+              this.backedUpCorruption[artPath] === artDiskBytes;
+            if (errorCode(err) === "ENOENT" && this.observedRecordFiles.has("artifacts.json")) {
+              throw Object.assign(new Error(`Previously observed session collection disappeared: ${artPath}`), { code: "ESESSIONFILEMISSING", path: artPath });
+            }
+            if (errorCode(err) !== "ENOENT" && !knownCorruption) throw err;
           }
-          return {
-            filePath,
-            exists,
-            bytes,
-            baseline: this.recordBaselines[file],
-            observed: this.observedRecordFiles.has(file),
+          mergeArtifactRecords(
+            JSON.parse(this.recordBaselines["artifacts.json"] ?? "[]") as Artifact[],
+            this.artifacts,
+            FileStore.salvageArray<Artifact>(`${this.sessionId}:artifacts.json (external)`, artRaw, "id"),
+            (r) => r.id,
+          );
+
+          const snapDisk = (file: string) => {
+            const filePath = path.join(dir, file);
+            let bytes: string | undefined;
+            let exists = false;
+            try {
+              bytes = fs.readFileSync(filePath, "utf8");
+              exists = true;
+            } catch (err) {
+              if (errorCode(err) !== "ENOENT") throw err;
+            }
+            return {
+              filePath,
+              exists,
+              bytes,
+              baseline: this.recordBaselines[file],
+              observed: this.observedRecordFiles.has(file),
+            };
           };
-        };
-        const restoreDisk = (file: string, snap: ReturnType<typeof snapDisk>) => {
-          if (snap.exists && snap.bytes !== undefined) {
-            writeStringAtomic(snap.filePath, snap.bytes);
-          } else if (!snap.exists) {
-            fs.rmSync(snap.filePath, { force: true });
-          }
-          if (snap.baseline !== undefined) this.recordBaselines[file] = snap.baseline;
-          else delete this.recordBaselines[file];
-          if (snap.observed) this.observedRecordFiles.add(file);
-          else this.observedRecordFiles.delete(file);
-        };
+          const restoreDisk = (file: string, snap: ReturnType<typeof snapDisk>) => {
+            if (snap.exists && snap.bytes !== undefined) {
+              writeStringAtomic(snap.filePath, snap.bytes);
+            } else if (!snap.exists) {
+              fs.rmSync(snap.filePath, { force: true });
+            }
+            if (snap.baseline !== undefined) this.recordBaselines[file] = snap.baseline;
+            else delete this.recordBaselines[file];
+            if (snap.observed) this.observedRecordFiles.add(file);
+            else this.observedRecordFiles.delete(file);
+          };
 
-        const decSnap = snapDisk("decisions.json");
-        const cmtSnap = snapDisk("comments.json");
-        try {
-          this.decisions = new Map(
-            this.flushRecords("decisions.json", [...this.decisions.values()], (r) => r.decisionId,
-              (raw) => FileStore.salvageArray<DecisionRecord>("decisions.json (external)", raw, "decisionId"))
-              .map((r) => [r.decisionId, r]),
-          );
-          this.comments = this.flushRecords("comments.json", this.comments, (r) => r.id,
-            (raw) => FileStore.salvageArray<Comment>("comments.json (external)", raw, "id"));
-          this.artifacts = this.flushRecords("artifacts.json", this.artifacts, (r) => r.id,
-            (raw) => FileStore.salvageArray<Artifact>(`${this.sessionId}:artifacts.json (external)`, raw, "id"),
-            false, mergeArtifactRecords);
-        } catch (err) {
-          try { restoreDisk("comments.json", cmtSnap); } catch { /* best-effort compensate */ }
-          try { restoreDisk("decisions.json", decSnap); } catch { /* best-effort compensate */ }
-          throw err;
-        }
-
-        // Non-critical sidecars flush after all 3 core files succeeded.
-        try {
-          this.planReviews = new Map(
-            this.flushRecords("plan-reviews.json", [...this.planReviews.values()], (r) => r.artifactId,
-              (raw) => FileStore.salvageArray<PlanReviewRecord>("plan-reviews.json (external)", raw, "artifactId"))
-              .map((r) => [r.artifactId, r]),
-          );
-        } catch {
-          try { this.scheduleFlush(); } catch { /* disposed */ }
-        }
-        const metricsPath = path.join(dir, "metrics.json");
-        if (this.reviewLatencies.length > this.flushedLatencyCount) {
+          const decSnap = snapDisk("decisions.json");
+          const cmtSnap = snapDisk("comments.json");
           try {
-            const raw = this.loadJsonFile<unknown>(metricsPath, []);
-            const disk = Array.isArray(raw) ? raw.filter((r) => r && typeof r.type === "string" && Number.isFinite(r.latencyMs)) : [];
-            const merged = [...disk, ...this.reviewLatencies.slice(this.flushedLatencyCount)];
-            writeJsonAtomic(metricsPath, merged);
-            this.reviewLatencies = merged;
-            this.flushedLatencyCount = merged.length;
+            this.decisions = new Map(
+              this.flushRecords("decisions.json", [...this.decisions.values()], (r) => r.decisionId,
+                (raw) => FileStore.salvageArray<DecisionRecord>("decisions.json (external)", raw, "decisionId"))
+                .map((r) => [r.decisionId, r]),
+            );
+            this.decisionRejectionCommitFault?.("after_decisions");
+            this.comments = this.flushRecords("comments.json", this.comments, (r) => r.id,
+              (raw) => FileStore.salvageArray<Comment>("comments.json (external)", raw, "id"));
+            this.decisionRejectionCommitFault?.("after_comments");
+            this.artifacts = this.flushRecords("artifacts.json", this.artifacts, (r) => r.id,
+              (raw) => FileStore.salvageArray<Artifact>(`${this.sessionId}:artifacts.json (external)`, raw, "id"),
+              false, mergeArtifactRecords);
+          } catch (err) {
+            try { restoreDisk("comments.json", cmtSnap); } catch { /* best-effort compensate */ }
+            try { restoreDisk("decisions.json", decSnap); } catch { /* best-effort compensate */ }
+            throw err;
+          }
+
+          // Non-critical sidecars flush after all 3 core files succeeded.
+          try {
+            this.planReviews = new Map(
+              this.flushRecords("plan-reviews.json", [...this.planReviews.values()], (r) => r.artifactId,
+                (raw) => FileStore.salvageArray<PlanReviewRecord>("plan-reviews.json (external)", raw, "artifactId"))
+                .map((r) => [r.artifactId, r]),
+            );
           } catch {
             try { this.scheduleFlush(); } catch { /* disposed */ }
           }
-        }
+          const metricsPath = path.join(dir, "metrics.json");
+          if (this.reviewLatencies.length > this.flushedLatencyCount) {
+            try {
+              const raw = this.loadJsonFile<unknown>(metricsPath, []);
+              const disk = Array.isArray(raw) ? raw.filter((r) => r && typeof r.type === "string" && Number.isFinite(r.latencyMs)) : [];
+              const merged = [...disk, ...this.reviewLatencies.slice(this.flushedLatencyCount)];
+              writeJsonAtomic(metricsPath, merged);
+              this.reviewLatencies = merged;
+              this.flushedLatencyCount = merged.length;
+            } catch {
+              try { this.scheduleFlush(); } catch { /* disposed */ }
+            }
+          }
+        });
+      } catch (error) {
+        if (error instanceof SessionReviewConflictError) this.reviewConflict = error;
+        throw error;
+      }
+    } finally {
+      if (hadScheduledFlush && !this.disposed && !this.snapshotOnly && !this.flushTimer) {
+        try { this.scheduleFlush(); } catch { /* disposed */ }
+      }
+    }
+  }
+
+  private persistDecisionRejectionSettlement(
+    decisionId: string,
+    mutate: (rejection: NonNullable<DecisionRecord["rejection"]>) => void,
+  ): void {
+    this.assertWritable();
+    this.assertAuthorizationReadable();
+    if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
+    const dec = this.decisions.get(decisionId);
+    if (!dec?.rejection) return;
+    const prevRejection = structuredClone(dec.rejection);
+    mutate(dec.rejection);
+    try {
+      withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
+        this.assertAuthorizationReadable();
+        this.decisions = new Map(
+          this.flushRecords(
+            "decisions.json",
+            [...this.decisions.values()],
+            (r) => r.decisionId,
+            (raw) => FileStore.salvageArray<DecisionRecord>("decisions.json (external)", raw, "decisionId"),
+          ).map((r) => [r.decisionId, r]),
+        );
       });
     } catch (error) {
+      const live = this.decisions.get(decisionId);
+      if (live) live.rejection = prevRejection;
       if (error instanceof SessionReviewConflictError) this.reviewConflict = error;
       throw error;
     }
   }
 
   markDecisionRejectionStanceRecorded(decisionId: string): void {
-    this.assertAuthorizationReadable();
-    const dec = this.decisions.get(decisionId);
-    if (!dec?.rejection) return;
-    delete dec.rejection.stancePending;
-    dec.rejection.stanceRecordedAt = new Date().toISOString();
-    try { this.forceFlush(); } catch { try { this.scheduleFlush(); } catch { /* disposed */ } }
+    this.persistDecisionRejectionSettlement(decisionId, (rej) => {
+      delete rej.stancePending;
+      delete rej.stanceCollision;
+      rej.stanceRecordedAt = new Date().toISOString();
+    });
+  }
+
+  markDecisionRejectionStanceCollision(decisionId: string, collision: DecisionRejectionStanceCollision): void {
+    this.persistDecisionRejectionSettlement(decisionId, (rej) => {
+      delete rej.stancePending;
+      rej.stanceCollision = collision;
+    });
   }
 
   isDecisionRejectionDurable(decisionId: string): boolean {
