@@ -121,21 +121,37 @@ describe("#866 slice 2 — other names at the reject step", () => {
     expect(sent).toEqual([]);
   });
 
-  it("a daemon 400 on a name, then fix and retry: the reason comment is posted exactly once", async () => {
+  it("a reject with names sends its reason on the status request only: refused, then retried, no separate comment", async () => {
     await openReject();
     await userEvent.click(screen.getByText("Other names for this? (optional)"));
     const field = screen.getByLabelText(/other words you or the agent might use/i);
     await userEvent.type(field, DAEMON_ONLY_BAD);
     await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
     await waitFor(() => expect(statusBodies()).toHaveLength(1));
-    expect(commentPosts()).toHaveLength(1);
+    expect(commentPosts()).toHaveLength(0);
+    expect(statusBodies()[0]).toMatchObject({ feedback: "keep config explicit", aliases: [DAEMON_ONLY_BAD] });
     // Fix the name and retry.
     await userEvent.clear(field);
     await userEvent.type(field, "config singleton");
     await waitFor(() => expect(screen.getByRole("button", { name: "Reject & remember" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
     await waitFor(() => expect(statusBodies()).toHaveLength(2));
-    expect(statusBodies()[1]).toMatchObject({ status: "rejected", aliases: ["config singleton"] });
+    expect(statusBodies()[1]).toMatchObject({ status: "rejected", feedback: "keep config explicit", aliases: ["config singleton"] });
+    expect(commentPosts()).toHaveLength(0);
+  });
+
+  it("refused, then the last name removed: the no-name path posts the comment once, as before", async () => {
+    await openReject();
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    const field = screen.getByLabelText(/other words you or the agent might use/i);
+    await userEvent.type(field, DAEMON_ONLY_BAD);
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(1));
+    await userEvent.clear(field);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reject & remember" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(2));
+    expect(statusBodies()[1]).not.toHaveProperty("aliases");
     expect(commentPosts()).toHaveLength(1);
   });
 

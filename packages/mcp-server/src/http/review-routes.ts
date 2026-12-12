@@ -1333,14 +1333,10 @@ export function createReviewRoutes({
       let aliasesSaved: string[] | undefined;
       if (rejection && aliasAdd.length > 0) {
         try {
-          if (!aliasTarget) {
-            // A store that doesn't return the recorded row (FileStore does).
-            const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches
-              .find((r) => r.description === rejection!.description);
-            if (row) aliasTarget = { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
-          }
+          // No exact row (a store whose recorder returns nothing): never guess
+          // by description, which could be someone else's row by now.
           if (!aliasTarget || !store.updateStanceAliases) {
-            aliasesNotSaved = "The stance this reject recorded couldn't be found, so its other names weren't saved. Add them in Ledger > Stances.";
+            aliasesNotSaved = "The reject was saved, but the exact stance it recorded couldn't be identified, so its other names weren't saved. Add them in Ledger > Stances.";
           } else {
             const { id, revision } = aliasTarget;
             const result = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: revision });

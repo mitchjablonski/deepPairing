@@ -809,7 +809,11 @@ export function ArtifactStatusActions({
       const trimmedComment = comment.trim();
       // The page status route owns this reason and binds its comment to the
       // verdict. A separate Respond would duplicate the same submission.
-      const statusOwnsReason = artifact.type === "page" && action !== "approved";
+      // #866 slice 2 review — a reject carrying other names: the status route
+      // owns the reason too, so a refused name stores no comment at all (it
+      // refuses before writing anything) and a corrected retry stores one.
+      const rejectNames = action === "rejected" && !suppressRejectConcept ? splitRejectAliases(rejectAliases) : [];
+      const statusOwnsReason = (artifact.type === "page" && action !== "approved") || rejectNames.length > 0;
       const reasonAlreadyPosted = action === "rejected" && postedRejectReasonRef.current === trimmedComment;
       if (trimmedComment && !statusOwnsReason && !reasonAlreadyPosted) {
         const sessionAtComment = useConnectionStore.getState().sessionId;
@@ -846,7 +850,7 @@ export function ArtifactStatusActions({
       } else {
         // #866 slice 2 — the other names the human typed at the reject step
         // (never on a debrief reject, which records no stance).
-        const aliases = action === "rejected" && !suppressRejectConcept ? splitRejectAliases(rejectAliases) : [];
+        const aliases = rejectNames;
         // Callers without names keep the exact four-argument call shape.
         if (aliases.length > 0) {
           await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, { aliases });

@@ -288,18 +288,19 @@ describe("#866 slice 2 review — the reject stays authoritative when its other 
     expect(row.aliases).toBeUndefined();
   });
 
-  it("a throw from the post-verdict preferences read is reported too, never a failed response", async () => {
-    let reads = 0;
+  it("a recorder that returns no row: the verdict stands and the names are reported unsaved, with no guess by description", async () => {
+    let readsAfterRecord = 0;
+    let recorded = false;
     const { store, reject } = setupWith((real) => ({
-      // The first two reads (pre-validation, `had`) are real; afterwards the
-      // store pretends the row came back void and the read-back throws.
-      getSessionMemory: (...a: unknown[]) => { reads++; if (reads > 2) throw new Error("read failed"); return real.getSessionMemory(...(a as [])); },
-      recordRejectedApproach: (p: Parameters<FileStore["recordRejectedApproach"]>[0]) => { real.recordRejectedApproach(p); },
+      recordRejectedApproach: (p: Parameters<FileStore["recordRejectedApproach"]>[0]) => { real.recordRejectedApproach(p); recorded = true; },
+      getSessionMemory: (...a: unknown[]) => { if (recorded) readsAfterRecord++; return real.getSessionMemory(...(a as [])); },
     }));
     const res = await reject(["config singleton"]);
     expect(res.status).toBe(200);
-    expect((await res.json()).aliasesNotSaved).toMatch(/reject was saved/);
+    expect((await res.json()).aliasesNotSaved).toMatch(/couldn't be identified/);
+    expect(readsAfterRecord).toBe(0);
     expect(store.getArtifacts().find((a) => a.id === "art_cfg")?.status).toBe("rejected");
+    expect(store.getSessionMemory().rejectedApproaches[0]!.aliases).toBeUndefined();
   });
 
   it("binds to the exact row recorded: retired and re-created with the same description in the gap, the replacement gets no aliases", async () => {
@@ -354,5 +355,47 @@ describe("#866 slice 2 review — `stance add --also` checks the cap on the matc
     expect(row.reason).toBe("keep config explicit");
     expect(row.aliases).toEqual([...full.slice(0, 11), "config singleton"]);
     expect(row.suggestedAliases).toBeUndefined();
+  });
+});
+
+describe("#866 slice 2 review round 3 — the reason is stored once, whatever the names do", () => {
+  // The companion's sequences against the real routes: a reject carrying
+  // names sends its reason ON the status request (no separate comment); a
+  // reject without names posts the comment, then the status.
+  let ctx: RoutesTestContext;
+  afterEach(() => destroyRoutesTestContext());
+  const REASON = "keep config explicit";
+  const status = (aliases?: string[]) => ctx.app.request("/api/artifacts/art_cfg/status", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "rejected", feedback: REASON, concept: "global mutable state for config", ...(aliases ? { aliases } : {}) }),
+  });
+  const stored = () => ctx.store.getCommentsForArtifact("art_cfg").filter((c) => c.content === REASON).length;
+  function setup() {
+    ctx = createRoutesTestContext();
+    ctx.store.createArtifact({ id: "art_cfg", type: "plan", title: TITLE, content: { steps: [] } } as never);
+  }
+
+  it("a refused name stores no comment; the corrected retry stores exactly one", async () => {
+    setup();
+    expect((await status(["stance retire"])).status).toBe(400);
+    expect(stored()).toBe(0);
+    expect((await status(["config singleton"])).status).toBe(200);
+    expect(stored()).toBe(1);
+    expect(ctx.store.getSessionMemory().rejectedApproaches[0]!.aliases).toEqual(["config singleton"]);
+  });
+
+  it("a refused name, then the last name removed: the no-name path stores exactly one", async () => {
+    setup();
+    expect((await status(["stance retire"])).status).toBe(400);
+    expect(stored()).toBe(0);
+    const posted = await ctx.app.request("/api/comments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ artifactId: "art_cfg", content: REASON, target: { artifactId: "art_cfg" } }),
+    });
+    expect(posted.status).toBe(200);
+    expect((await status()).status).toBe(200);
+    expect(stored()).toBe(1);
   });
 });
