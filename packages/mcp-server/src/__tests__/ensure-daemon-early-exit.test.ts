@@ -12,8 +12,11 @@
  * Deterministic early death with the REAL daemon: give the child a one-port
  * window (DEEPPAIRING_PORT_SPAN=1) whose only port we already hold, so every
  * bind attempt hits EADDRINUSE and the daemon exits 2 ("No free port…") on
- * stderr. The port is the LAST slot of this worker's test window, never the
- * canonical 3847-3974 range.
+ * stderr. The squatter allocates an ephemeral loopback port within
+ * 1024..65000 (the valid DEEPPAIRING_PORT_BASE range accepted by
+ * resolvePortWindow) and outside the canonical 3847..3974 product window,
+ * falling back to scanning the worker's test window if needed so parallel
+ * runners never collide on a hardcoded slot.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import net from "node:net";
@@ -35,18 +38,81 @@ function setEnv(key: string, value: string): void {
   restore.push(() => { if (prev === undefined) delete process.env[key]; else process.env[key] = prev; });
 }
 
+function isIsolatedDaemonPort(port: number): boolean {
+  return port >= 1024 && port <= 65000 && (port < 3847 || port > 3974);
+}
+
+function listenOnPort(port: number): Promise<{ server: net.Server; port: number }> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    const onError = (err: Error) => {
+      server.close();
+      reject(err);
+    };
+    server.once("error", onError);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", onError);
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        server.close();
+        reject(new Error("Expected numeric loopback address from server.address()"));
+        return;
+      }
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+function closeServer(server: net.Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+  });
+}
+
+async function bindIsolatedSquatterPort(
+  base: number,
+  span: number,
+): Promise<{ server: net.Server; port: number }> {
+  const rejected: net.Server[] = [];
+  try {
+    // Ephemeral loopback probes avoid fixed-slot races across parallel workers
+    // while staying within 1024..65000 so resolvePortWindow honors the override.
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const bound = await listenOnPort(0);
+      if (isIsolatedDaemonPort(bound.port)) {
+        return bound;
+      }
+      rejected.push(bound.server);
+    }
+  } finally {
+    await Promise.all(rejected.map((server) => closeServer(server)));
+  }
+
+  for (let offset = span - 1; offset >= 0; offset--) {
+    const candidate = base + offset;
+    if (!isIsolatedDaemonPort(candidate)) continue;
+    try {
+      return await listenOnPort(candidate);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EADDRINUSE") continue;
+      throw err;
+    }
+  }
+
+  throw new Error(`Could not bind an isolated squatter port in ${base}..${base + span - 1}`);
+}
+
 describe("#426 — ensureDaemon surfaces an early daemon exit immediately", () => {
   it("rejects within ~1 s of the child's death with its exit code and stderr tail (not the 40 s ceiling)", async () => {
     const base = Number(process.env.DEEPPAIRING_PORT_BASE);
     const span = Number(process.env.DEEPPAIRING_PORT_SPAN ?? "128");
     expect(base).toBeGreaterThanOrEqual(20000); // the test window, never 3847-3974
-    const squatPort = base + span - 1;
-    const squatter = net.createServer();
-    await new Promise<void>((resolve, reject) => {
-      squatter.once("error", reject);
-      squatter.listen(squatPort, "127.0.0.1", () => resolve());
-    });
+    const { server: squatter, port: squatPort } = await bindIsolatedSquatterPort(base, span);
     restore.push(() => squatter.close());
+    expect(squatPort).toBeGreaterThanOrEqual(1024);
+    expect(squatPort).toBeLessThanOrEqual(65000);
+    expect(squatPort < 3847 || squatPort > 3974).toBe(true);
 
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dp-426-"));
     restore.push(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
