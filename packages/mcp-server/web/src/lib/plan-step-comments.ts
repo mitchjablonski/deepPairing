@@ -58,7 +58,11 @@ export type PlanThreadState = "unanswered" | "replied" | "resolved";
 export function planThreadState(root: Comment, replies: Comment[]): PlanThreadState {
   if (planThreadIsOpen(root, replies)) return "unanswered";
   const thread = [root, ...replies];
-  if (thread.some((c) => c.author === "human" && c.humanResolvedAt)) return "resolved";
+  // Resolution is per comment: only when the person resolved EVERY note of
+  // their own in the thread does the thread read as resolved by them. One
+  // resolved follow-up question never stands in for an unresolved root.
+  const human = thread.filter((c) => c.author === "human");
+  if (human.length > 0 && human.every((c) => c.humanResolvedAt)) return "resolved";
   return "replied";
 }
 

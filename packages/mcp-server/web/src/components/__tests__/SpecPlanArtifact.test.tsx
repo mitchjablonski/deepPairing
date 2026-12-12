@@ -664,6 +664,28 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     expect(summary()).not.toHaveTextContent(/settled|resolved/i);
   });
 
+  it("a resolved follow-up question does not mark a countered note resolved by you", () => {
+    const original = plan([privateDrafts, retrySave], 1);
+    const successor = plan([retrySave], 2);
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: {
+        [original.id]: [
+          note("keep-explicit", 1, 1, { content: "Please keep retry explicit." }),
+          { ...agentReply("counter", "keep-explicit"), content: "I disagree, let's do it silently." },
+          note("follow-up", 1, 1, {
+            intent: "question", content: "Does silent retry log anything?",
+            parentCommentId: "counter", createdAt: "2026-06-01T10:06:00.000Z",
+            humanResolvedAt: "2026-06-01T10:07:00.000Z", target: { artifactId: original.id },
+          }),
+        ],
+      },
+    });
+    render(<PlanArtifact artifact={successor} />);
+    expect(summary()).toHaveTextContent(/^Earlier notes: 0 unanswered · 1 replied$/);
+    expect(summary()).not.toHaveTextContent(/resolved/i);
+  });
+
   it("replay shows a neutral notes count, not the final snapshot's states", () => {
     const original = plan([privateDrafts, retrySave], 1);
     const successor = plan([retrySave], 2);
