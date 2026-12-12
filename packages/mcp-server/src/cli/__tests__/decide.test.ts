@@ -430,7 +430,7 @@ describe("deeppairing decide — fencing, dropped-response reconciliation & part
     const [dPick, dRej, dLost] = world.store(w.sessionId).getFullState().decisions;
 
     // 1. Pick response dropped AFTER daemon commits -> readback confirms success (exit 0).
-    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${dPick!.decisionId}`);
+    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${dPick!.decisionId}/pick`);
     const tPick = terminal(world.dir, { answers: ["1", "local sqlite fits best", "decide"] });
     expect(await runDecideCommand([dPick!.decisionId], tPick.io)).toBe(0);
     expect(tPick.out.join("")).toContain("Verified committed: decided");
@@ -626,7 +626,7 @@ describe("deeppairing decide — R2 durability, identity, intent, and discovery 
 
     // 2. Dropped response on same optionId -> readback verifies requestId + reasoning mismatch and refuses exit 0.
     const base2 = terminal(world.dir, { answers: ["1", "terminal reasoning 2"] });
-    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${d2!.decisionId}`);
+    world.drop = (url, init) => init?.method === "POST" && url.endsWith(`/api/decisions/${d2!.decisionId}/pick`);
     const race2: DecideIo = {
       ...base2.io,
       readLine: async (prompt) => {
@@ -1241,6 +1241,22 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
     await store.forceFlush();
     const [d1, d2, d3] = store.getFullState().decisions;
 
+    // Leave d3 stancePending while preferences.json is locked before d1 writes the shared title.
+    const prefsLock = path.join(world.dir, ".deeppairing", "preferences.json.lock");
+    fs.writeFileSync(prefsLock, liveOwner());
+    const r3Req = randomUUID().toLowerCase();
+    const r3Pending = await world.publicRequest(`/api/decisions/${d3!.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({
+        feedback: "Third colliding reason",
+        concept: "third concept label",
+        requestId: r3Req,
+      }),
+    });
+    expect(r3Pending.status).toBe(503);
+    if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
+
     const r1 = await world.publicRequest(`/api/decisions/${d1!.decisionId}/reject`, {
       method: "POST",
       headers: { "X-Session-Id": w.sessionId },
@@ -1287,21 +1303,6 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
     expect((await r2Replay.json() as { code?: string }).code).toBe("stance_collision");
 
     // Recovery collision on third card also returns 409 stance_collision cleanly.
-    const prefsLock = path.join(world.dir, ".deeppairing", "preferences.json.lock");
-    fs.writeFileSync(prefsLock, liveOwner());
-    const r3Req = randomUUID().toLowerCase();
-    const r3Pending = await world.publicRequest(`/api/decisions/${d3!.decisionId}/reject`, {
-      method: "POST",
-      headers: { "X-Session-Id": w.sessionId },
-      body: JSON.stringify({
-        feedback: "Third colliding reason",
-        concept: "third concept label",
-        requestId: r3Req,
-      }),
-    });
-    expect(r3Pending.status).toBe(503);
-    if (fs.existsSync(prefsLock)) fs.unlinkSync(prefsLock);
-
     const r3Recover = await world.publicRequest(`/api/decisions/${d3!.decisionId}/reject`, {
       method: "POST",
       headers: { "X-Session-Id": w.sessionId },
