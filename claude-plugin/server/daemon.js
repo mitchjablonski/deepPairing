@@ -4401,7 +4401,7 @@ var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing \u2014 narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
-# whitespace between, after decoding JSON escapes), ask the human first.
+# whitespace between, after decoding JSON escapes), or "stance add" with "--also", ask the human first.
 # It also asks before a shell command containing "remote invite" or "deeppairing decide".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -4448,7 +4448,7 @@ END {
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
     inv = inv || (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
-    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/ || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+add([^a-z0-9_]|$)/ && cmd ~ /--also/) || (cmd ~ /api\\/artifacts\\/[^ \\t\\r\\n]*\\/status/ && cmd ~ /aliases/))
     dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_./@-]*)?|@deeppairing\\/mcp-server(@[0-9a-z._-]+)?|init\\.js|standalone\\.js)[ \\t\\r\\n\\v\\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\\/decisions\\/[^ \\t\\r\\n]*/)
     rest = substr(rest, RSTART + RLENGTH)
   }
@@ -21582,6 +21582,14 @@ var StatusUpdateBodySchema = external_exports.object({
    * explicitly is what lets a future paraphrase get caught across projects.
    */
   concept: external_exports.string().optional(),
+  /**
+   * #866 slice 2 — on reject only: other names for the rejected approach,
+   * typed by the human in the companion's reject step ("Other names for
+   * this?"). Saved as confirmed aliases on the resulting stance (a match on
+   * one ASKS, never blocks), validated server-side exactly like
+   * POST /api/stances/:id/aliases. Absent or empty = no change.
+   */
+  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional(),
   /**
    * #521 — marks an approval as the confidence auto-approve countdown (not a
    * human click). The server re-checks, at commit, that the current autonomy
@@ -46240,6 +46248,10 @@ function createReviewRoutes({
       return c.json(formatZodIssues(parsed.error), 400);
     }
     const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
+    const rejectAliases = (parsed.data.aliases ?? []).filter((a) => a.trim().length > 0);
+    if (rejectAliases.length > 0 && status !== "rejected") {
+      return c.json({ error: "aliases can only be named when rejecting", code: ERROR_CODES.validation_error }, 400);
+    }
     const artsBefore = await store.getArtifacts();
     const target = artsBefore.find((a) => a.id === artifactId);
     const reason = status === "approved" ? "ui_approve_button" : status === "revised" ? "ui_revise_button" : status === "obsolete" ? "ui_dismiss_obsolete" : "ui_reject_button";
@@ -46349,6 +46361,19 @@ function createReviewRoutes({
           rejection = { description: artifact.title, reason: feedback?.trim() || void 0, sourceArtifactId: artifactId, concept };
         }
       }
+      let aliasAdd = [];
+      if (rejectAliases.length > 0) {
+        if (!rejection) {
+          return c.json({ error: "This reject records no stance, so it can't take other names.", code: ERROR_CODES.validation_error }, 400);
+        }
+        const existingRow = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === rejection.description);
+        if (!store.updateStanceAliases) {
+          return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
+        }
+        const v2 = validateStanceAliasOps(existingRow?.aliases ?? [], { add: rejectAliases });
+        if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
+        aliasAdd = v2.edit.add;
+      }
       let retractOnConflict = null;
       let recordAfterFlush = false;
       if (rejection && await store.previewReviewConflict?.(artifactId, status)) {
@@ -46419,7 +46444,31 @@ function createReviewRoutes({
       if (rejection && recordAfterFlush) await store.recordRejectedApproach(rejection);
       if (rejection) broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid2);
       broadcast({ type: "artifact_updated", artifactId, status }, sid2);
-      return c.json({ status: "updated", artifactId });
+      let aliasesNotSaved;
+      let aliasesSaved;
+      if (rejection && aliasAdd.length > 0 && store.updateStanceAliases) {
+        const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === rejection.description);
+        if (!row) {
+          aliasesNotSaved = "The stance this reject recorded is gone, so its other names weren't saved.";
+        } else {
+          const id = stanceIdOf(row);
+          const result2 = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: stanceRevisionOf(row) });
+          if (result2.status === "updated" || result2.status === "unchanged") {
+            aliasesSaved = result2.aliases;
+            if (result2.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result2.aliases }, sid2);
+          } else if (result2.status === "too_many") {
+            aliasesNotSaved = `A stance can have at most ${result2.max} other names (this would make ${result2.count}). The reject was saved; add names in Ledger > Stances.`;
+          } else {
+            aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+          }
+        }
+      }
+      return c.json({
+        status: "updated",
+        artifactId,
+        ...aliasesSaved ? { aliases: aliasesSaved } : {},
+        ...aliasesNotSaved ? { aliasesNotSaved } : {}
+      });
     });
   });
   app.post("/api/artifacts/:artifactId/changeset-review", async (c) => {
