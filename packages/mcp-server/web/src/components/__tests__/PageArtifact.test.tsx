@@ -9,7 +9,7 @@
  * composer pre-targeted; submitting stores the comment with its htmlAnchor.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Artifact, Comment } from "@deeppairing/shared";
 import { PAGE_RULE_OUT_MESSAGES } from "@deeppairing/shared";
@@ -232,21 +232,89 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
     expect(document.activeElement).toBe(within(composer).getByLabelText("Comment on the selected spot"));
   });
 
-  it("End hides the draft composer and ignores new anchors from its frame", () => {
+  it.each(["composer", "toolbar"])("End closes the composer with focus on the %s and keeps its saved draft", async (focused) => {
     const { reviewEnded, sessionId } = useConnectionStore.getState();
     try {
       useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
       render(<PageArtifact artifact={pageArtifact} />);
       const win = fakeFrameWindow();
       fromFrame(win, { dp: "anchor", anchor: cellAnchor });
-      expect(screen.getByTestId("page-anchor-composer")).toBeInTheDocument();
+      const editor = screen.getByLabelText("Comment on the selected spot");
+      expect(editor).toHaveFocus();
+      await userEvent.type(editor, "Preserve this note");
+      const toolbar = screen.getByTestId("page-expand-toggle");
+      if (focused === "toolbar") toolbar.focus();
+
+      act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+
+      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("page-pointing-bar")).not.toBeInTheDocument();
+      expect(focused === "toolbar" ? toolbar : frame()).toHaveFocus();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+
+      act(() => useConnectionStore.setState({ reviewEnded: null }));
+
+      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+      expect(focused === "toolbar" ? toolbar : frame()).toHaveFocus();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(screen.getByLabelText("Comment on the selected spot")).toHaveValue("Preserve this note");
+    } finally {
+      act(() => useConnectionStore.setState({ reviewEnded, sessionId }));
+    }
+  });
+
+  it.each([200, 500])("an anchored send stays pending across End and explicit reopen (status %s)", async (status) => {
+    const { reviewEnded, sessionId } = useConnectionStore.getState();
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/comments") && init?.method === "POST") return pending;
+      return new Response("{}", { status: 200 });
+    });
+    const commentPosts = () => fetchMock.mock.calls.filter(([url, init]) => url.endsWith("/api/comments") && init?.method === "POST");
+    const textBox = () => screen.getByLabelText("Comment on the selected spot");
+    const composer = () => within(screen.getByTestId("page-anchor-composer"));
+    const otherAnchor = { kind: "element", locator: "#another-spot", quote: "Another spot" };
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
+      render(<PageArtifact artifact={pageArtifact} />);
+      const win = fakeFrameWindow();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      await userEvent.type(textBox(), "Keep this for retry");
+      await userEvent.click(composer().getByRole("button", { name: "Send" }));
+      expect(commentPosts()).toHaveLength(1);
 
       act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
       expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("page-pointing-bar")).not.toBeInTheDocument();
+      act(() => useConnectionStore.setState({ reviewEnded: null }));
       fromFrame(win, { dp: "anchor", anchor: cellAnchor });
-      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+
+      expect(textBox()).toHaveValue("Keep this for retry");
+      expect(textBox()).toBeDisabled();
+      const send = composer().getByRole("button", { name: "Send" });
+      expect(send).toBeDisabled();
+      expect(composer().getByRole("button", { name: "Ask" })).toBeDisabled();
+      await userEvent.click(send);
+      expect(commentPosts()).toHaveLength(1);
+
+      fromFrame(win, { dp: "anchor", anchor: otherAnchor });
+      await userEvent.type(textBox(), "A draft at another spot");
+      expect(composer().getByRole("button", { name: "Send" })).toBeEnabled();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(textBox()).toBeDisabled();
+      await act(async () => finish(new Response("{}", { status })));
+
+      await waitFor(() => {
+        expect(textBox()).toBeEnabled();
+        expect(textBox()).toHaveValue(status === 200 ? "" : "Keep this for retry");
+      });
+      expect(commentPosts()).toHaveLength(1);
+      fromFrame(win, { dp: "anchor", anchor: otherAnchor });
+      expect(textBox()).toHaveValue("A draft at another spot");
     } finally {
+      finish(new Response("{}", { status }));
       act(() => useConnectionStore.setState({ reviewEnded, sessionId }));
     }
   });
