@@ -16759,7 +16759,13 @@ var PreflightNearMissSchema = external_exports.object({
    * replacing context ("remove X", "don't switch to X"). The proposal was
    * admitted for review instead of refused; `why` names the cue.
    */
-  negated: external_exports.boolean().optional()
+  negated: external_exports.boolean().optional(),
+  /**
+   * #866 slice 2 — set when a session stance matched only through this
+   * human-confirmed alias. Admitted for review instead of refused, like
+   * `negated`.
+   */
+  alias: external_exports.string().optional()
 });
 var PreflightBlockSummarySchema = external_exports.object({
   source: external_exports.enum(["session", "team"]),
@@ -17996,7 +18002,7 @@ import fs13 from "node:fs";
 import path10 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.";
 var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
@@ -18013,9 +18019,9 @@ function askJson(reason) {
 var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
 var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
+# If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
@@ -18063,7 +18069,7 @@ END {
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
     if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'

@@ -4366,7 +4366,7 @@ import fs34 from "node:fs";
 import path40 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.";
+var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.";
 var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
@@ -4383,9 +4383,9 @@ function askJson(reason) {
 var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
 var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
-# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`stance retire\` (#470, #620). GENERATED, do not
+# deepPairing \u2014 narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
+# If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # It also asks before a shell command containing "remote invite".
 # Every other command: no output, exit 0. A substring check, not a parser.
@@ -4433,7 +4433,7 @@ END {
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
     if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'
@@ -22072,7 +22072,13 @@ var PreflightNearMissSchema = external_exports.object({
    * replacing context ("remove X", "don't switch to X"). The proposal was
    * admitted for review instead of refused; `why` names the cue.
    */
-  negated: external_exports.boolean().optional()
+  negated: external_exports.boolean().optional(),
+  /**
+   * #866 slice 2 — set when a session stance matched only through this
+   * human-confirmed alias. Admitted for review instead of refused, like
+   * `negated`.
+   */
+  alias: external_exports.string().optional()
 });
 var PreflightBlockSummarySchema = external_exports.object({
   source: external_exports.enum(["session", "team"]),
@@ -29582,6 +29588,67 @@ function findRejectedApproachMatch(proposalStrings, rejected, opts = {}) {
   }
   return firstNegated;
 }
+var MAX_STANCE_ALIASES = 12;
+var STANCE_ALIAS_MIN = 3;
+var STANCE_ALIAS_MAX = 60;
+function tidyAlias(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function cleanStanceAliases(raw2, cap = MAX_STANCE_ALIASES) {
+  if (!Array.isArray(raw2)) return [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const v2 of raw2) {
+    if (typeof v2 !== "string") continue;
+    const a = tidyAlias(v2);
+    if (a.length < STANCE_ALIAS_MIN || a.length > STANCE_ALIAS_MAX) continue;
+    const key2 = a.toLowerCase();
+    if (seen.has(key2)) continue;
+    seen.add(key2);
+    out.push(a);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache2 = new TokenCache();
+  let firstNegated = null;
+  for (const rej of rejected) {
+    if (rej.origin === "page_rule_out") continue;
+    const aliases = cleanStanceAliases(rej.aliases);
+    if (aliases.length === 0) continue;
+    for (const alias of aliases) {
+      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
+      const take = (m, contexts) => {
+        if (!opts.negationGuard) return m;
+        const cue = negatedContextCue(contexts, stanceText);
+        if (!cue) return m;
+        firstNegated ??= { ...m, negated: { cue } };
+        return null;
+      };
+      const lower = alias.toLowerCase();
+      const tokens = cache2.distinct(alias);
+      for (const pp of prepared) {
+        if (!pp.lower) continue;
+        if (containsAsPhrase(pp.lower, lower)) {
+          const m = take({ proposal: pp.raw, rejected: rej, via: "surface", alias }, opts.negationGuard ? phraseContexts(pp, lower) : []);
+          if (m) return m;
+        }
+        if (tokens.length >= 2) {
+          const seg = conceptSegmentMatch(tokens, pp);
+          if (seg) {
+            const located = opts.negationGuard ? pp.segments.filter((g) => tokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, tokens)) : [];
+            const contexts = located.every((c) => c !== null) ? located : [];
+            const m = take({ proposal: pp.raw, rejected: rej, via: "concept", segment: seg.text, alias }, contexts);
+            if (m) return m;
+          }
+        }
+      }
+    }
+  }
+  return firstNegated;
+}
 var NEGATION_CUE = /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
 function cueText(text) {
   return text.toLowerCase().replace(/’/g, "'");
@@ -29732,6 +29799,26 @@ function runPreflight(input) {
         }
       }
     }
+    if (!match2 || match2.negated) {
+      const aliasMatch = match2 ? null : findStanceAliasMatch(proposalStrings, rejectedApproaches, { negationGuard: true });
+      if (aliasMatch && !aliasMatch.negated) {
+        caution = buildAliasCaution(aliasMatch);
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          alias: aliasMatch.alias,
+          why: `Matched "${aliasMatch.alias}", a name you confirmed for this stance, so it was admitted for your review instead of refused.`
+        });
+      } else if (aliasMatch?.negated) {
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          why: `Mentions "${aliasMatch.alias}", a name you confirmed for this stance, but in a removing or replacing context ("${aliasMatch.negated.cue}"), so it was not asked about.`
+        });
+      }
+    }
     if (match2?.negated) {
       caution = buildCaution(match2, match2.negated.cue);
       nearMisses.push({
@@ -29861,6 +29948,29 @@ Team rationale: "${pref.rationale}"${attribution}.${scope}
       nearMisses
     },
     ...caution ? { caution } : {}
+  };
+}
+function buildAliasCaution(match2) {
+  const rej = match2.rejected;
+  const reasonLine = rej.reason ? `
+Prior rejection reason: "${rej.reason}"` : "";
+  const where = match2.segment ? ` (in "${match2.segment.trim().slice(0, 160)}")` : "";
+  const message = `REJECTED_APPROACH_ASK: this change matches "${match2.alias}"${where}, which you confirmed as another name for your stance "${rej.description}". An alias asks rather than refuses, so it is paused for your review.${reasonLine}
+
+Allow it if it isn't that approach; deny it if it brings that approach back.`;
+  const note = `Also, this change matches "${match2.alias}", which you confirmed as another name for your stance "${rej.description}"; on its own that would have been a question for you, not a refusal.${reasonLine}`;
+  return {
+    source: "session",
+    message,
+    note,
+    match: {
+      proposal: match2.proposal,
+      description: rej.description,
+      ...rej.reason ? { reason: rej.reason } : {},
+      ...rej.concept ? { concept: rej.concept } : {},
+      via: match2.via,
+      alias: match2.alias
+    }
   };
 }
 function buildCaution(match2, cue) {
@@ -30618,9 +30728,122 @@ import crypto5 from "node:crypto";
 function isPublishableStance(addedVia, requestedBy) {
   return addedVia !== "mcp" && requestedBy !== "unknown";
 }
+var RECOVERY_PROBES = [
+  "deeppairing doctor --fix",
+  "/deeppairing:doctor",
+  "/deeppairing:stance",
+  "/deeppairing:reject",
+  "deeppairing stance allow",
+  "deeppairing stance exceptions revoke",
+  "deeppairing stance add",
+  "deeppairing stance list",
+  "deeppairing stance retire",
+  "deeppairing philosophy remove",
+  "deeppairing philosophy publish off",
+  "Allow this proposal once",
+  "Retire this stance",
+  "check_feedback",
+  "record_stance",
+  ".deeppairing/preferences.json",
+  ".deeppairing/team.json"
+];
+var HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u;
+function tidy(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function validateStanceAlias(raw2) {
+  if (typeof raw2 !== "string") return { ok: false, error: "An alias must be text." };
+  if (HIDDEN_CHARS.test(raw2.replace(/[\t\n\r]/g, " "))) {
+    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
+  }
+  const alias = tidy(raw2);
+  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
+    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
+  }
+  if (alias.length > STANCE_ALIAS_MAX) {
+    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
+  }
+  if (scanForSecrets(alias).length > 0) {
+    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
+  if (recovery) {
+    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
+  }
+  return { ok: true, alias };
+}
+function validateStanceAliasEdit(current, add, remove = []) {
+  const added = [];
+  for (const raw2 of add) {
+    const v2 = validateStanceAlias(raw2);
+    if (!v2.ok) return v2;
+    added.push(v2.alias);
+  }
+  const removed = remove.filter((r) => typeof r === "string").map(tidy).filter(Boolean);
+  const gone = new Set(removed.map((r) => r.toLowerCase()));
+  const total = new Set([...current.filter((a) => !gone.has(a.toLowerCase())), ...added].map((a) => a.toLowerCase()));
+  if (total.size > MAX_STANCE_ALIASES) {
+    return { ok: false, error: `A stance can have at most ${MAX_STANCE_ALIASES} aliases (this would make ${total.size}). Remove one first.` };
+  }
+  return { ok: true, add: added, remove: removed };
+}
+function validateStanceAliasOps(current, ops) {
+  const names = (raw2) => (raw2 ?? []).filter((r) => typeof r === "string").map(tidy).filter(Boolean);
+  const confirm = [];
+  for (const raw2 of ops.confirm ?? []) {
+    const v2 = validateStanceAlias(raw2);
+    if (!v2.ok) return v2;
+    confirm.push(v2.alias);
+  }
+  const base = validateStanceAliasEdit(current, [...ops.add ?? [], ...confirm], ops.remove ?? []);
+  if (!base.ok) return base;
+  return { ok: true, edit: { add: base.add.slice(0, base.add.length - confirm.length), confirm, remove: base.remove, dismiss: names(ops.dismiss) } };
+}
+function ambiguousStanceIdMessage(id, count2) {
+  return `No change was made: ${count2} stances share id "${id}", so which one you reviewed can't be told. Retiring this id (\`deeppairing stance retire ${id}\`, or Retire in the companion) removes all ${count2} of them.`;
+}
 function stanceIdOf(row) {
   const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
   return `st_${crypto5.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+}
+function stanceRevisionOf(row) {
+  const payload = JSON.stringify([
+    row.description,
+    row.concept ?? null,
+    row.origin ?? null,
+    row.reason ?? null,
+    row.rejectedAt ?? null,
+    row.instanceId ?? null,
+    row.addedVia ?? null,
+    row.requestedBy ?? null,
+    row.sourceArtifactId ?? null
+  ]);
+  return `rv_${crypto5.createHash("sha256").update(payload).digest("hex").slice(0, 16)}`;
+}
+async function listProjectStances(store) {
+  const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+  return rejectedApproaches.map((r) => ({
+    id: stanceIdOf(r),
+    revision: stanceRevisionOf(r),
+    concept: r.concept ?? r.description,
+    description: r.description,
+    reason: r.reason ?? null,
+    rejectedAt: r.rejectedAt ?? null,
+    scope: r.origin === "page_rule_out" ? "page_rule_out" : "project",
+    provenance: stanceProvenance(r),
+    ...r.addedVia ? { addedVia: r.addedVia } : {},
+    ...r.requestedBy ? { requestedBy: r.requestedBy } : {},
+    ...r.sourceArtifactId ? { sourceArtifactId: r.sourceArtifactId } : {},
+    ...r.aliases?.length ? { aliases: [...r.aliases] } : {},
+    ...r.suggestedAliases?.length ? { suggestedAliases: [...r.suggestedAliases] } : {}
+  }));
+}
+function stanceProvenance(r) {
+  const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
+  if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
+  if (r.addedVia === "mcp") return `added with /deeppairing:reject (record_stance), requested by: ${who}`;
+  if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
+  return "rejected in the companion";
 }
 
 // src/store/decision-approval.ts
@@ -30802,6 +31025,19 @@ var ParentSupersededError = class extends Error {
   successorFromFile;
   code = "parent_superseded";
 };
+function withAliasList(key2, raw2) {
+  const list2 = cleanStanceAliases(raw2);
+  return list2.length ? { [key2]: list2 } : {};
+}
+function mergeSuggestedAliases(row, suggested) {
+  if (suggested.length === 0) return false;
+  const confirmed = new Set((row.aliases ?? []).map((a) => a.toLowerCase()));
+  const before = row.suggestedAliases ?? [];
+  const next = cleanStanceAliases([...before, ...suggested.filter((a) => !confirmed.has(a.toLowerCase()))]);
+  if (isDeepStrictEqual(before, next)) return false;
+  row.suggestedAliases = next;
+  return true;
+}
 var FileStore = class _FileStore {
   static sessionSnapshot = /* @__PURE__ */ Symbol("sessionSnapshot");
   static preferencesOnly = /* @__PURE__ */ Symbol("preferencesOnly");
@@ -33022,6 +33258,7 @@ var FileStore = class _FileStore {
    */
   addStance(params) {
     const { concept, reason, addedVia, requestedBy, maxRows } = params;
+    const suggested = cleanStanceAliases(params.suggestedAliases);
     const key2 = normalizeConceptKey2(concept);
     let result2 = null;
     this.mutatePreferences((prefs) => {
@@ -33032,6 +33269,7 @@ var FileStore = class _FileStore {
       if (existing) {
         if (existing.origin === "page_rule_out") {
           delete existing.origin;
+          mergeSuggestedAliases(existing, suggested);
           existing.concept = concept;
           existing.addedVia = addedVia;
           existing.requestedBy = requestedBy;
@@ -33043,9 +33281,11 @@ var FileStore = class _FileStore {
           return true;
         }
         if (existing.reason) {
+          const changed = mergeSuggestedAliases(existing, suggested) && this.writeSuggestedAliasesRaw(prefs, existing, key2);
           result2 = { status: "exists", row: { ...existing } };
-          return false;
+          return changed;
         }
+        mergeSuggestedAliases(existing, suggested);
         existing.reason = reason;
         existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
         existing.instanceId = existing.instanceId ?? nanoid3(10);
@@ -33057,7 +33297,7 @@ var FileStore = class _FileStore {
         result2 = { status: "cap_reached", count: rejected.length };
         return false;
       }
-      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy };
+      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy, ...suggested.length ? { suggestedAliases: suggested } : {} };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result2 = { status: "recorded", row: { ...row } };
@@ -33185,7 +33425,10 @@ var FileStore = class _FileStore {
         ...typeof entry?.instanceId === "string" && entry.instanceId ? { instanceId: entry.instanceId } : {},
         // #680 slice 4 — same: a later write must not strip a page stance's anchor.
         ...withSourceAnchor(entry?.sourceAnchor),
-        ...isRejectedApproachOrigin(entry?.origin) ? { origin: "page_rule_out" } : {}
+        ...isRejectedApproachOrigin(entry?.origin) ? { origin: "page_rule_out" } : {},
+        // #866 slice 2 — kept so a later write doesn't strip them.
+        ...withAliasList("aliases", entry?.aliases),
+        ...withAliasList("suggestedAliases", entry?.suggestedAliases)
       }
     ).filter((r) => r.description);
   }
@@ -33333,6 +33576,96 @@ var FileStore = class _FileStore {
       matched[idx] = true;
     }
     return true;
+  }
+  /**
+   * #866 slice 2 — add or remove HUMAN-confirmed aliases on THE row with
+   * this stanceIdOf, in one preferences transaction. Called only from the
+   * human doors (the companion's bearer-gated route and the interactive
+   * `deeppairing stance alias`); no MCP tool reaches it. Inputs are validated
+   * by the caller (validateStanceAliasEdit). Bound to the reviewed row like
+   * retire: refused (nothing written) when the row is gone, duplicated, or no
+   * longer at `options.expectedRevision`, and when the edit would pass
+   * MAX_STANCE_ALIASES, all checked under the preferences lock. Lossless:
+   * only the matching raw entry changes (a legacy string row becomes an object), and
+   * every other entry is written back as read. Add/confirm/remove/dismiss are
+   * distinct (see StanceAliasEdit): remove never touches suggestions, dismiss
+   * never touches aliases, and a name no longer where the human saw it is a
+   * stale "changed".
+   */
+  updateStanceAliases(id, edit, options) {
+    const targetId = id.trim().toLowerCase();
+    const list2 = (v2) => cleanStanceAliases(v2 ?? [], Number.MAX_SAFE_INTEGER);
+    const lower = (v2) => new Set(v2.map((a) => a.toLowerCase()));
+    const add = list2(edit.add);
+    const confirm = list2(edit.confirm);
+    const remove = lower(list2(edit.remove));
+    const dismiss = lower(list2(edit.dismiss));
+    let result2 = { status: "not_found", id: targetId };
+    this.mutatePreferences((prefs) => {
+      const rawList = prefs.rejectedApproaches;
+      if (!Array.isArray(rawList)) return false;
+      const matches = [];
+      for (let i = 0; i < rawList.length; i++) {
+        const view2 = this.normalizeRejectedApproaches([rawList[i]])[0];
+        if (view2 && stanceIdOf(view2) === targetId) matches.push({ index: i, view: view2 });
+      }
+      if (matches.length === 0) return false;
+      if (matches.length > 1) {
+        result2 = { status: "ambiguous", id: targetId, count: matches.length };
+        return false;
+      }
+      const { index, view } = matches[0];
+      if (options?.expectedRevision !== void 0 && stanceRevisionOf(view) !== options.expectedRevision) {
+        result2 = { status: "changed", id: targetId, reason: "revision" };
+        return false;
+      }
+      const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
+      const active = lower(before.aliases);
+      const suggested = lower(before.suggestedAliases);
+      const stale = [
+        ...[...dismiss].filter((a) => active.has(a)),
+        ...confirm.filter((a) => !suggested.has(a.toLowerCase()) && !active.has(a.toLowerCase()))
+      ];
+      if (stale.length) {
+        result2 = { status: "changed", id: targetId, reason: "membership", names: stale };
+        return false;
+      }
+      const aliases = cleanStanceAliases([...before.aliases.filter((a) => !remove.has(a.toLowerCase())), ...add, ...confirm], Number.MAX_SAFE_INTEGER);
+      if (aliases.length > MAX_STANCE_ALIASES && aliases.length > before.aliases.length) {
+        result2 = { status: "too_many", id: targetId, count: aliases.length, max: MAX_STANCE_ALIASES };
+        return false;
+      }
+      const confirmed = lower(aliases);
+      const suggestions = before.suggestedAliases.filter((a) => !dismiss.has(a.toLowerCase()) && !confirmed.has(a.toLowerCase()));
+      const unchanged = isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions);
+      result2 = { status: unchanged ? "unchanged" : "updated", id: targetId, aliases, suggestedAliases: suggestions };
+      if (unchanged) return false;
+      const entry = typeof rawList[index] === "string" ? { description: rawList[index] } : { ...rawList[index] };
+      if (aliases.length) entry.aliases = aliases;
+      else delete entry.aliases;
+      if (suggestions.length) entry.suggestedAliases = suggestions;
+      else delete entry.suggestedAliases;
+      rawList[index] = entry;
+      return true;
+    });
+    return result2;
+  }
+  /** #866 slice 2 — put `row.suggestedAliases` onto the FIRST raw entry with
+   *  this concept key (the one addStance's `find` picked), leaving every other
+   *  raw entry as read. */
+  writeSuggestedAliasesRaw(prefs, row, key2) {
+    const rawList = prefs.rejectedApproaches;
+    if (!Array.isArray(rawList)) return false;
+    for (let i = 0; i < rawList.length; i++) {
+      const view = this.normalizeRejectedApproaches([rawList[i]])[0];
+      if (!view) continue;
+      if (normalizeConceptKey2(view.description) !== key2 && !(typeof view.concept === "string" && normalizeConceptKey2(view.concept) === key2)) continue;
+      const entry = typeof rawList[i] === "string" ? { description: rawList[i] } : { ...rawList[i] };
+      entry.suggestedAliases = row.suggestedAliases ?? [];
+      rawList[i] = entry;
+      return true;
+    }
+    return false;
   }
   previewStanceRetire(id) {
     const targetId = id.trim().toLowerCase();
@@ -34118,6 +34451,7 @@ var FileStore = class _FileStore {
       getSessionMemory: (options) => store.getSessionMemory(options),
       previewStanceRetire: (id) => store.previewStanceRetire(id),
       retireStance: (id, options) => store.retireStance(id, options),
+      updateStanceAliases: (id, edit, options) => store.updateStanceAliases(id, edit, options),
       dispose: () => store.dispose()
     });
   }
@@ -34540,6 +34874,9 @@ function formatPreflightTraceSummary(trace) {
   let out = ` Preflight: ${clauses.join("; ")}.`;
   for (const n of nm.filter((x) => x.negated)) {
     out += ` Stance check (not a block): this mentions your pair's rejected approach "${n.concept}" in a removing or replacing context, so it was admitted instead of refused${n.reason ? ` (their reason: "${n.reason}")` : ""}. If it actually brings that approach back, withdraw it and propose an alternative.`;
+  }
+  for (const n of nm.filter((x) => x.alias && !x.negated)) {
+    out += ` Stance check (not a block): this matches "${n.alias}", which your pair confirmed as another name for their rejected approach "${n.concept}"${n.reason ? ` (their reason: "${n.reason}")` : ""}, so it waits for their review in the companion. If it is that approach, withdraw it and propose an alternative.`;
   }
   const globals = nm.filter((n) => n.source === "global");
   const shown = globals.slice(0, MAX_NUDGES_SPELLED_OUT);
@@ -45994,6 +46331,59 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     broadcast({ type: "stance_overridden", concept: concept ?? description, retired: result2.retired }, sid);
     return c.json({ status: "overridden", concept: concept ?? description, ...result2 });
   });
+  app.get("/api/stances", async (c) => {
+    const store = getStore(getSessionId(c));
+    if (!store) return c.json({ stances: [] });
+    const stances = await listProjectStances(store);
+    return c.json({ stances });
+  });
+  app.post("/api/stances/:id/aliases", async (c) => {
+    let body;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid JSON body", code: ERROR_CODES.validation_error }, 400);
+    }
+    const revision = typeof body?.revision === "string" ? body.revision : "";
+    if (!revision) {
+      return c.json({ error: "revision (the stance revision you reviewed, from GET /api/stances) is required", code: ERROR_CODES.validation_error }, 400);
+    }
+    const listOf = (k) => Array.isArray(body?.[k]) ? body[k] : [];
+    const ops = { add: listOf("add"), confirm: listOf("confirm"), remove: listOf("remove"), dismiss: listOf("dismiss") };
+    if (Object.values(ops).every((l) => l.length === 0)) {
+      return c.json({ error: "add, confirm, remove or dismiss (a list of names) is required", code: ERROR_CODES.validation_error }, 400);
+    }
+    const sid = getSessionId(c);
+    const store = getStore(sid);
+    if (!store?.updateStanceAliases) {
+      return c.json({ error: "No active session to edit stances in.", code: ERROR_CODES.no_active_session }, 409);
+    }
+    const id = c.req.param("id").trim().toLowerCase();
+    const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+    const row = rejectedApproaches.find((r) => stanceIdOf(r) === id);
+    if (!row) return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    if (row.origin === "page_rule_out") {
+      return c.json({ error: "A page rule-out matches only its own phrase on pages; it can't have aliases.", code: ERROR_CODES.validation_error }, 400);
+    }
+    const v2 = validateStanceAliasOps(row.aliases ?? [], ops);
+    if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
+    const result2 = await store.updateStanceAliases(id, v2.edit, { expectedRevision: revision });
+    if (result2.status === "not_found") {
+      return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    }
+    if (result2.status === "changed" || result2.status === "ambiguous") {
+      return c.json({
+        error: result2.status === "changed" ? result2.reason === "membership" ? `No change was made: ${result2.names?.map((n) => `"${n}"`).join(", ")} changed since you looked (confirmed or dismissed elsewhere). Reload the list and review it again.` : "No change was made: this stance changed since you reviewed it (retired, re-recorded or edited). Reload the list and review it again." : ambiguousStanceIdMessage(id, result2.count),
+        code: ERROR_CODES.validation_error,
+        status: result2.status
+      }, 409);
+    }
+    if (result2.status === "too_many") {
+      return c.json({ error: `A stance can have at most ${result2.max} aliases (this would make ${result2.count}). Remove one first.`, code: ERROR_CODES.validation_error, status: result2.status }, 409);
+    }
+    broadcast({ type: "stance_aliases_updated", id, aliases: result2.aliases }, sid);
+    return c.json(result2);
+  });
   app.get("/api/philosophy/digest", async (c) => {
     const sinceDays = Math.min(Math.max(Number(c.req.query("sinceDays") ?? 7), 1), 90);
     const now = Date.now();
@@ -47002,7 +47392,10 @@ var AddStanceBody = external_exports.object({
   reason: external_exports.string().min(1),
   addedVia: external_exports.enum(["cli", "mcp"]),
   requestedBy: external_exports.enum(["user", "unknown"]),
-  maxRows: external_exports.number().int().positive()
+  maxRows: external_exports.number().int().positive(),
+  // #866 slice 2 — inert agent suggestions (record_stance); the store cleans
+  // and caps them. Never `aliases`: the strict schema keeps refusing that.
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional()
 }).strict();
 var RecordApprovedBody = external_exports.object({
   description: external_exports.string().min(1),
