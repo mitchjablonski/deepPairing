@@ -45,11 +45,20 @@
  * .deeppairing/hooks/stance-allow-ask.sh.
  */
 
-export const STANCE_ALLOW_ASK_REASON =
-  "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.";
+const STANCE_ACTION = "grant a stance allowance, retire a stance, or change the aliases of a stance";
+const REMOTE_INVITE_ACTION = "create a read-only remote review link";
+const DECIDE_ACTION = "answer or reject a decision card";
 
-export const REMOTE_INVITE_ASK_REASON =
-  "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
+// These reasons are inserted in a single-quoted awk program.
+function askReason(action: string, requested = "it"): string {
+  return `The agent is trying to ${action} from the shell. Only allow this if you asked for ${requested}.`;
+}
+
+export const STANCE_ALLOW_ASK_REASON = askReason(STANCE_ACTION);
+export const REMOTE_INVITE_ASK_REASON = askReason(REMOTE_INVITE_ACTION);
+export const DECIDE_ASK_REASON = askReason(DECIDE_ACTION);
+export const REMOTE_INVITE_AND_STANCE_ASK_REASON =
+  askReason(`${REMOTE_INVITE_ACTION} AND to ${STANCE_ACTION}`, "both");
 
 export const STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 export const STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
@@ -68,18 +77,20 @@ function askJson(reason: string): string {
 
 const ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
 const REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
-/** #866 review — one command doing both gets one ask naming both. (No
- *  apostrophes: the text sits inside a single-quoted awk program.) */
-export const REMOTE_INVITE_AND_STANCE_ASK_REASON =
-  "The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.";
-const BOTH_ASK_JSON = askJson(REMOTE_INVITE_AND_STANCE_ASK_REASON);
+const DECIDE_ASK_JSON = askJson(DECIDE_ASK_REASON);
+const INVITE_STANCE_ASK_JSON = askJson(REMOTE_INVITE_AND_STANCE_ASK_REASON);
+const INVITE_DECIDE_ASK_JSON = askJson(askReason(`${REMOTE_INVITE_ACTION} AND to ${DECIDE_ACTION}`, "both"));
+const STANCE_DECIDE_ASK_JSON = askJson(askReason(`${STANCE_ACTION} AND to ${DECIDE_ACTION}`, "both"));
+const INVITE_STANCE_DECIDE_ASK_JSON = askJson(
+  askReason(`${REMOTE_INVITE_ACTION} AND to ${STANCE_ACTION} AND to ${DECIDE_ACTION}`, "all three"),
+);
 
 export const STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing — narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
-# It also asks before a shell command containing "remote invite".
+# It also asks before a shell command containing "remote invite" or "deeppairing decide".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
 function hexval(h,   i, c, v) {
@@ -124,13 +135,18 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    inv = (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
-    st = (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
-    if (inv && st) { print ${JSON.stringify(BOTH_ASK_JSON)}; exit 0 }
-    if (inv) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
-    if (st) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    inv = inv || (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
+    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_./@-]*)?|@deeppairing\\/mcp-server(@[0-9a-z._-]+)?|init\\.js|standalone\\.js)[ \\t\\r\\n\\v\\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\\/decisions\\/[^ \\t\\r\\n]*/)
     rest = substr(rest, RSTART + RLENGTH)
   }
+  if (inv && st && dec) print ${JSON.stringify(INVITE_STANCE_DECIDE_ASK_JSON)}
+  else if (inv && st) print ${JSON.stringify(INVITE_STANCE_ASK_JSON)}
+  else if (inv && dec) print ${JSON.stringify(INVITE_DECIDE_ASK_JSON)}
+  else if (st && dec) print ${JSON.stringify(STANCE_DECIDE_ASK_JSON)}
+  else if (inv) print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}
+  else if (st) print ${JSON.stringify(ASK_JSON)}
+  else if (dec) print ${JSON.stringify(DECIDE_ASK_JSON)}
 }'
 exit 0
 `;

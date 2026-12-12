@@ -358,10 +358,13 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
 - **PreToolUse, `Bash` only (`hooks/stance-allow-ask.sh`)** — a POSIX
   `sh` + `awk` script, so no `node` start per shell command. If the agent's
   `Bash` command contains the words `stance allow`, `stance retire` or
-  `stance alias` (any case, any whitespace between) or the grant route's path
-  `preflight-blocks/…/exception` or the alias route's path
-  `api/stances/…/aliases`, it returns `permissionDecision: "ask"` with
-  "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it." Before
+  `stance alias` (any case, any whitespace between), the grant path
+  `preflight-blocks/…/exception` or the alias path `api/stances/…/aliases`,
+  the hook asks before changing a stance. The prompt for a stance action alone reads
+  "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it." It also asks before `remote invite` creates a read-only link
+  and before `deeppairing decide` or a request naming `api/decisions/…`
+  answers or rejects a decision card. A compound command gets one
+  `permissionDecision: "ask"` naming all matched actions. Before
   matching it decodes JSON escapes and normalises what a shell would: quotes
   and backslashes are dropped, and `$IFS`/`${IFS}` and a backslash-newline
   count as whitespace. For every other command it prints nothing and exits 0.

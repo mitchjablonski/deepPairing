@@ -95,6 +95,14 @@ export const ERROR_CODES = {
   /** #549 — "Never suggest this" on a decision with no recorded pick: the
    *  control is for an UNCHOSEN option, and nothing is unchosen yet. */
   decision_not_resolved: "decision_not_resolved",
+  /** #620 — terminal decision mutation refused because no matching DecisionRecord backed by a decision artifact exists. */
+  decision_record_missing: "decision_record_missing",
+  /** #620 — retry reused a requestId with different decision input. */
+  request_id_conflict: "request_id_conflict",
+  /** #620 — decision rejection is durable, but writing the remembered stance failed (retryable via decide). */
+  stance_record_failed: "stance_record_failed",
+  /** #620 — an already-remembered stance with the same card title has a conflicting concept or reason. */
+  stance_collision: "stance_collision",
   /** F6 — mark-resolved for a comment the bound session doesn't own. */
   comment_not_in_session: "comment_not_in_session",
   /** #725 — mark-resolved on a plain comment that answers one of a page's

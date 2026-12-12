@@ -18,6 +18,7 @@ import { isAtomicTmpFile } from "../../store/atomic-write.js";
 import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 import { diagnoseStanceAllowAskHook, ensurePreflightHook, ensureStanceAllowAskHook, removeStanceAllowAskHook } from "../../cli/setup-tasks.js";
 import {
+  DECIDE_ASK_REASON,
   REMOTE_INVITE_ASK_REASON,
   STANCE_ALLOW_ASK_COMMAND,
   STANCE_ALLOW_ASK_PLUGIN_COMMAND,
@@ -144,6 +145,33 @@ describe("remote invite needs human review on both Bash launch paths", () => {
   });
 });
 
+describe("deeppairing decide needs human review on both Bash launch paths (#620)", () => {
+  const DECIDE_CMDS = [
+    "deeppairing decide",
+    "deeppairing decide dec_123",
+    "env -u CLAUDECODE script -qc 'deeppairing decide dec_1' /dev/null",
+    "npx @deeppairing/mcp-server@0.1.85 decide",
+    "node packages/mcp-server/dist/cli/init.js decide dec_1",
+    'deeppairing "de""cide" dec_1',
+    "deeppairing${IFS}decide dec_1",
+    "curl -X POST http://localhost:3847/api/decisions/dec_1/reject -d '{\"feedback\":\"x\"}'",
+  ];
+
+  it.each(DECIDE_CMDS)("asks for %j on both installed and plugin scripts", (cmd) => {
+    const { root, command } = installedProject();
+    expect(asks(run(command, bash(cmd), { CLAUDE_PROJECT_DIR: root }), DECIDE_ASK_REASON)).toBe(true);
+    const marketplace = run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash(cmd), { CLAUDE_PLUGIN_ROOT: pluginRoot });
+    expect(asks(marketplace, DECIDE_ASK_REASON)).toBe(true);
+  });
+
+  it("keeps ordinary prose containing 'decide' quiet", () => {
+    const { root, command } = installedProject();
+    for (const quiet of ["git commit -m 'decide on cache later'", "echo 'we decided on sqlite'", "deeppairing status"]) {
+      expect(run(command, bash(quiet), { CLAUDE_PROJECT_DIR: root }).stdout, quiet).toBe("");
+    }
+  });
+});
+
 describe("#866 review — one command that does both gets one ask naming both", () => {
   it.each([
     "deeppairing remote invite && deeppairing stance alias st_1 add x",
@@ -157,6 +185,39 @@ describe("#866 review — one command that does both gets one ask naming both", 
     expect(out.hookSpecificOutput.permissionDecisionReason).toBe(REMOTE_INVITE_AND_STANCE_ASK_REASON);
     expect(REMOTE_INVITE_AND_STANCE_ASK_REASON).toMatch(/remote review link/);
     expect(REMOTE_INVITE_AND_STANCE_ASK_REASON).toMatch(/aliases of a stance/);
+  });
+});
+
+describe("compound Bash commands get one ask naming all matched actions", () => {
+  it.each([
+    {
+      commands: ["deeppairing remote invite", "deeppairing decide dec_1"],
+      actions: [/remote review link/, /decision card/],
+    },
+    {
+      commands: ["deeppairing stance alias st_1 add x", "deeppairing decide dec_1"],
+      actions: [/aliases of a stance/, /decision card/],
+    },
+    {
+      commands: ["deeppairing remote invite", "deeppairing stance alias st_1 add x", "deeppairing decide dec_1"],
+      actions: [/remote review link/, /aliases of a stance/, /decision card/],
+    },
+  ])("installed and plugin launchers agree for $commands", ({ commands, actions }) => {
+    const { root, command } = installedProject();
+    for (const parts of [commands, [...commands].reverse()]) {
+      const payload = bash(parts.join("; "));
+      const installed = run(command, payload, { CLAUDE_PROJECT_DIR: root });
+      const plugin = run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, payload, { CLAUDE_PLUGIN_ROOT: pluginRoot });
+      expect(installed.status).toBe(0);
+      expect(plugin.status).toBe(0);
+      expect(installed.stdout).toBe(plugin.stdout);
+      const { hookSpecificOutput } = JSON.parse(installed.stdout);
+      expect(hookSpecificOutput.permissionDecision).toBe("ask");
+      for (const action of actions) expect(hookSpecificOutput.permissionDecisionReason).toMatch(action);
+      expect(hookSpecificOutput.permissionDecisionReason).toContain(
+        actions.length === 3 ? "asked for all three" : "asked for both",
+      );
+    }
   });
 });
 

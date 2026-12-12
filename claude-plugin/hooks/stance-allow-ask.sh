@@ -3,7 +3,7 @@
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
-# It also asks before a shell command containing "remote invite".
+# It also asks before a shell command containing "remote invite" or "deeppairing decide".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
 function hexval(h,   i, c, v) {
@@ -48,12 +48,17 @@ END {
     gsub(/\\\n/, " ", cmd)
     gsub(/\$\{ifs\}|\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\/, "", cmd)
-    inv = (cmd ~ /(^|[^a-z0-9_])remote[ \t\r\n\v\f]+invite([^a-z0-9_]|$)/)
-    st = (cmd ~ /(^|[^a-z0-9_])stance[ \t\r\n\v\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\/[^ \t\r\n]*\/exception/ || cmd ~ /api\/stances\/[^ \t\r\n]*\/aliases/)
-    if (inv && st) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.\"}}"; exit 0 }
-    if (inv) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
-    if (st) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
+    inv = inv || (cmd ~ /(^|[^a-z0-9_])remote[ \t\r\n\v\f]+invite([^a-z0-9_]|$)/)
+    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \t\r\n\v\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\/[^ \t\r\n]*\/exception/ || cmd ~ /api\/stances\/[^ \t\r\n]*\/aliases/)
+    dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_./@-]*)?|@deeppairing\/mcp-server(@[0-9a-z._-]+)?|init\.js|standalone\.js)[ \t\r\n\v\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\/decisions\/[^ \t\r\n]*/)
     rest = substr(rest, RSTART + RLENGTH)
   }
+  if (inv && st && dec) print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance AND to answer or reject a decision card from the shell. Only allow this if you asked for all three.\"}}"
+  else if (inv && st) print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.\"}}"
+  else if (inv && dec) print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link AND to answer or reject a decision card from the shell. Only allow this if you asked for both.\"}}"
+  else if (st && dec) print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance AND to answer or reject a decision card from the shell. Only allow this if you asked for both.\"}}"
+  else if (inv) print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.\"}}"
+  else if (st) print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.\"}}"
+  else if (dec) print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to answer or reject a decision card from the shell. Only allow this if you asked for it.\"}}"
 }'
 exit 0

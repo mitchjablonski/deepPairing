@@ -22773,6 +22773,7 @@ var DecisionConfidenceSchema = external_exports.enum(["low", "medium", "high"]);
 var DecisionResponseSchema = external_exports.object({
   optionId: external_exports.string(),
   reasoning: external_exports.string().optional(),
+  requestId: external_exports.string().optional(),
   /**
    * Legacy craft-development fields, retained OPTIONAL for backward compat so
    * decisions.json written before the calibration-loop cut (E3, #194) still
@@ -23874,7 +23875,22 @@ var SuggestionUpdateBodySchema = external_exports.object({
 }).strict();
 var DecisionResolveBodySchema = external_exports.object({
   optionId: external_exports.string().min(1),
-  reasoning: external_exports.string().optional()
+  reasoning: external_exports.string().optional(),
+  reviewedRevision: external_exports.string().max(64).optional(),
+  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional(),
+  requireDecisionRecord: external_exports.boolean().optional()
+});
+var DecisionPickBodySchema = external_exports.object({
+  optionId: external_exports.string().min(1),
+  reasoning: external_exports.string().optional(),
+  reviewedRevision: external_exports.string().max(64).optional(),
+  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase())
+});
+var DecisionRejectBodySchema = external_exports.object({
+  feedback: external_exports.string().trim().min(3).max(2e3),
+  concept: external_exports.string().trim().max(200).optional(),
+  reviewedRevision: external_exports.string().max(64).optional(),
+  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional()
 });
 var DecisionOptionNeverSuggestBodySchema = external_exports.object({
   reason: external_exports.string().max(2e3).optional()
@@ -30685,8 +30701,16 @@ function resolveProjectRoot(opts = {}) {
 }
 
 // src/hooks/stance-allow-ask.ts
-var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.";
-var REMOTE_INVITE_ASK_REASON = "The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.";
+var STANCE_ACTION = "grant a stance allowance, retire a stance, or change the aliases of a stance";
+var REMOTE_INVITE_ACTION = "create a read-only remote review link";
+var DECIDE_ACTION = "answer or reject a decision card";
+function askReason(action, requested = "it") {
+  return `The agent is trying to ${action} from the shell. Only allow this if you asked for ${requested}.`;
+}
+var STANCE_ALLOW_ASK_REASON = askReason(STANCE_ACTION);
+var REMOTE_INVITE_ASK_REASON = askReason(REMOTE_INVITE_ACTION);
+var DECIDE_ASK_REASON = askReason(DECIDE_ACTION);
+var REMOTE_INVITE_AND_STANCE_ASK_REASON = askReason(`${REMOTE_INVITE_ACTION} AND to ${STANCE_ACTION}`, "both");
 var STANCE_ALLOW_ASK_REL_PATH = ".deeppairing/hooks/stance-allow-ask.sh";
 var STANCE_ALLOW_ASK_COMMAND = `sh "$CLAUDE_PROJECT_DIR/${STANCE_ALLOW_ASK_REL_PATH}"`;
 function askJson(reason) {
@@ -30700,14 +30724,19 @@ function askJson(reason) {
 }
 var ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
 var REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
-var REMOTE_INVITE_AND_STANCE_ASK_REASON = "The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.";
-var BOTH_ASK_JSON = askJson(REMOTE_INVITE_AND_STANCE_ASK_REASON);
+var DECIDE_ASK_JSON = askJson(DECIDE_ASK_REASON);
+var INVITE_STANCE_ASK_JSON = askJson(REMOTE_INVITE_AND_STANCE_ASK_REASON);
+var INVITE_DECIDE_ASK_JSON = askJson(askReason(`${REMOTE_INVITE_ACTION} AND to ${DECIDE_ACTION}`, "both"));
+var STANCE_DECIDE_ASK_JSON = askJson(askReason(`${STANCE_ACTION} AND to ${DECIDE_ACTION}`, "both"));
+var INVITE_STANCE_DECIDE_ASK_JSON = askJson(
+  askReason(`${REMOTE_INVITE_ACTION} AND to ${STANCE_ACTION} AND to ${DECIDE_ACTION}`, "all three")
+);
 var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing \u2014 narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
-# It also asks before a shell command containing "remote invite".
+# It also asks before a shell command containing "remote invite" or "deeppairing decide".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
 function hexval(h,   i, c, v) {
@@ -30752,13 +30781,18 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    inv = (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
-    st = (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
-    if (inv && st) { print ${JSON.stringify(BOTH_ASK_JSON)}; exit 0 }
-    if (inv) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
-    if (st) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    inv = inv || (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
+    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_./@-]*)?|@deeppairing\\/mcp-server(@[0-9a-z._-]+)?|init\\.js|standalone\\.js)[ \\t\\r\\n\\v\\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\\/decisions\\/[^ \\t\\r\\n]*/)
     rest = substr(rest, RSTART + RLENGTH)
   }
+  if (inv && st && dec) print ${JSON.stringify(INVITE_STANCE_DECIDE_ASK_JSON)}
+  else if (inv && st) print ${JSON.stringify(INVITE_STANCE_ASK_JSON)}
+  else if (inv && dec) print ${JSON.stringify(INVITE_DECIDE_ASK_JSON)}
+  else if (st && dec) print ${JSON.stringify(STANCE_DECIDE_ASK_JSON)}
+  else if (inv) print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}
+  else if (st) print ${JSON.stringify(ASK_JSON)}
+  else if (dec) print ${JSON.stringify(DECIDE_ASK_JSON)}
 }'
 exit 0
 `;
@@ -31689,6 +31723,14 @@ var ERROR_CODES = {
   /** #549 — "Never suggest this" on a decision with no recorded pick: the
    *  control is for an UNCHOSEN option, and nothing is unchosen yet. */
   decision_not_resolved: "decision_not_resolved",
+  /** #620 — terminal decision mutation refused because no matching DecisionRecord backed by a decision artifact exists. */
+  decision_record_missing: "decision_record_missing",
+  /** #620 — retry reused a requestId with different decision input. */
+  request_id_conflict: "request_id_conflict",
+  /** #620 — decision rejection is durable, but writing the remembered stance failed (retryable via decide). */
+  stance_record_failed: "stance_record_failed",
+  /** #620 — an already-remembered stance with the same card title has a conflicting concept or reason. */
+  stance_collision: "stance_collision",
   /** F6 — mark-resolved for a comment the bound session doesn't own. */
   comment_not_in_session: "comment_not_in_session",
   /** #725 — mark-resolved on a plain comment that answers one of a page's
