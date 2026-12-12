@@ -2288,7 +2288,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes7, createHash: createHash9 } = __require("crypto");
+    var { randomBytes: randomBytes8, createHash: createHash9 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2826,7 +2826,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key2 = randomBytes7(16).toString("base64");
+      const key2 = randomBytes8(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -4362,7 +4362,7 @@ var serve = (options, listeningListener) => {
 
 // src/daemon/index.ts
 import crypto10 from "node:crypto";
-import fs34 from "node:fs";
+import fs35 from "node:fs";
 import path41 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
@@ -26791,10 +26791,9 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/daemon/create-daemon.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
-import fs33 from "node:fs";
+import fs34 from "node:fs";
 import path40 from "node:path";
-import { spawn } from "node:child_process";
-import { randomBytes as randomBytes6, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -39609,54 +39608,6 @@ var StandaloneCloseout = class {
   }
 };
 
-// src/store/pending-items.ts
-var INBOX_TITLE_MAX = 240;
-var ID_MAX = 200;
-var BLOCKING_TYPES = /* @__PURE__ */ new Set(["decision", "plan", "changeset", "code_change"]);
-var REVIEW_LINE = /^Review:[ \t]*(packet|line-by-line)[ \t]*\r?$/im;
-function isDelegateBrief(a) {
-  if (a.type !== "spec") return false;
-  const context = a.content?.context;
-  return typeof context === "string" && context.length > 0 && REVIEW_LINE.test(context);
-}
-function capped(value, max) {
-  if (typeof value !== "string") return void 0;
-  const trimmed = value.trim();
-  if (!trimmed) return void 0;
-  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}\u2026` : trimmed;
-}
-function pendingItemOf(a) {
-  if (!isDraftAwaitingReview(a)) return null;
-  const artifactId = typeof a.id === "string" && a.id.length > 0 && a.id.length <= ID_MAX ? a.id : null;
-  if (!artifactId) return null;
-  const item = {
-    artifactId,
-    type: String(a.type),
-    title: capped(a.title, INBOX_TITLE_MAX) ?? "(untitled)",
-    tier: BLOCKING_TYPES.has(String(a.type)) || isDelegateBrief(a) ? "blocking" : "review"
-  };
-  if (typeof a.createdAt === "string") item.createdAt = a.createdAt;
-  const worker = capped(a.presentedBy, 80);
-  if (worker) item.presentedBy = worker;
-  if (a.type === "decision") {
-    const s = a.content?.stakes;
-    if (s === "low" || s === "medium" || s === "high") item.stakes = s;
-  }
-  if ((a.secretWarnings?.length ?? 0) > 0) item.possibleSecret = true;
-  return item;
-}
-function pendingItemsOf(artifacts) {
-  const out = [];
-  for (const a of artifacts) {
-    try {
-      const item = pendingItemOf(a);
-      if (item) out.push(item);
-    } catch {
-    }
-  }
-  return out;
-}
-
 // src/store/context-bank.ts
 var RUNG_QUALITY = {
   "debrief-summary": "rich",
@@ -39913,7 +39864,6 @@ function scanSession(input) {
     draftReviewCount,
     pendingCount: needsYou,
     missingDecisionReceiptCount,
-    pending: pendingItemsOf(awaiting),
     unansweredQuestionCount,
     salience: deriveSalience({
       needsYou,
@@ -40004,15 +39954,6 @@ function getContextBank(options = {}) {
   const bank = buildContextBank(options);
   cache = { at: nowMs, key: key2, bank };
   return bank;
-}
-function withoutInboxDetail(bank) {
-  return {
-    ...bank,
-    projects: bank.projects.map((p) => ({
-      ...p,
-      sessions: p.sessions.map(({ pending: _pending, ...rest }) => rest)
-    }))
-  };
 }
 function clearContextBankCache() {
   cache = null;
@@ -45810,7 +45751,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   });
   app.get("/api/context-bank", (c) => {
     try {
-      return c.json(withoutInboxDetail(getContextBank({ fresh: c.req.query("fresh") === "1" })));
+      return c.json(getContextBank({ fresh: c.req.query("fresh") === "1" }));
     } catch (err) {
       log2(`[context-bank] read failed, returning empty: ${err}`);
       return c.json({
@@ -46628,14 +46569,13 @@ function mermaidRendererCsp(host) {
   ].join("; ");
 }
 function mountStaticUi(app, opts) {
-  const { webDistPath, authToken, projectHash, companionToken, log: log2 } = opts;
+  const { webDistPath, authToken, projectHash, log: log2 } = opts;
   if (!fs28.existsSync(webDistPath)) return;
   const serveInjectedIndex = (indexPath) => {
     const html = fs28.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
-    const companionJson = companionToken ? ` window.__dpCompanionToken = ${JSON.stringify(companionToken)};` : "";
-    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};${companionJson}</script>`;
+    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};</script>`;
     let injected;
     if (html.includes("</head>")) {
       injected = html.replace("</head>", `${injection}</head>`);
@@ -49113,160 +49053,266 @@ function safeHeartbeatTick(tick2, log2, state, escalate) {
 }
 
 // src/daemon/auto-open.ts
+import fs31 from "node:fs";
+import os6 from "node:os";
+import path36 from "node:path";
+import { randomBytes as randomBytes5 } from "node:crypto";
 function shouldAutoOpenBrowser(env) {
   const noOpen = (env.DEEPPAIRING_NO_OPEN ?? "").trim().toLowerCase();
   if (noOpen === "1" || noOpen === "true" || noOpen === "yes") return false;
   const openFlag = env.DEEPPAIRING_OPEN_BROWSER;
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
-
-// src/store/inbox.ts
-import path36 from "node:path";
-var INBOX_MAX_ITEMS = 60;
-var INBOX_BANK_TTL_MS = 35e3;
-var COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
-function inboxCountsOnly(inbox) {
-  const t = inbox.totals;
-  return {
-    scope: "counts",
-    generatedAt: inbox.generatedAt,
-    totals: {
-      items: t.items,
-      actionable: t.actionable,
-      waitingOnAgent: t.waitingOnAgent,
-      projectsChecked: t.projectsChecked,
-      sessionsChecked: t.sessionsChecked,
-      liveProjects: t.liveProjects,
-      offlineProjects: t.offlineProjects
-    }
-  };
+var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
+var DEFAULT_AUTO_OPEN_MODE = "always";
+var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
+var MAX_LAUNCH_ATTEMPTS = 3;
+function resolveAutoOpenMode(raw2) {
+  const v2 = (raw2 ?? "").trim().toLowerCase();
+  if (v2 === "") return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: false };
+  if (v2 === "first" || v2 === "always" || v2 === "never") return { mode: v2, invalid: false };
+  return { mode: DEFAULT_AUTO_OPEN_MODE, invalid: true };
 }
-function projectIdentity(root) {
-  return projectHashOf(path36.resolve(root));
+function claimLive(claim2, nowMs, windowMs) {
+  return claim2 !== null && Math.abs(nowMs - claim2.claimedAt) < windowMs;
 }
-function validPort(port, window) {
-  return Number.isInteger(port) && port >= window.base && port < window.base + window.span;
-}
-function compareInboxItems(a, b) {
-  return Number(b.live) - Number(a.live) || (a.tier === b.tier ? 0 : a.tier === "blocking" ? -1 : 1) || (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.projectName.localeCompare(b.projectName) || a.artifactId.localeCompare(b.artifactId);
-}
-function buildInbox(input) {
-  const { bank, self: self2, portWindow: portWindow2 } = input;
-  const maxItems = input.maxItems ?? INBOX_MAX_ITEMS;
-  const items = [];
-  const degradedProjects = [];
-  let waitingOnAgent = 0;
-  let sessionsChecked = 0;
-  let projectsChecked = 0;
-  let liveProjects = 0;
-  let offlineProjects = 0;
-  let sawSelf = false;
-  const selfId = self2.projectHash || projectIdentity(self2.projectRoot);
-  const liveSelf = /* @__PURE__ */ new Map();
-  for (const s of self2.sessions) liveSelf.set(s.sessionId, s);
-  for (const project of bank.projects) {
-    if (project.stale) continue;
-    const id = projectIdentity(project.projectRoot);
-    const isSelf = id === selfId;
-    if (isSelf) sawSelf = true;
-    const peer = isSelf ? { projectRoot: self2.projectRoot, projectHash: selfId, port: self2.port, version: self2.version, deepLinkProjectGuard: true } : input.peers.find((p) => typeof p.projectRoot === "string" && projectIdentity(p.projectRoot) === id && p.projectHash === id && validPort(p.port, portWindow2));
-    const live = !!peer;
-    const verified = isSelf || live && peer?.deepLinkProjectGuard === true;
-    projectsChecked++;
-    if (live) liveProjects++;
-    else offlineProjects++;
-    if (project.degraded) degradedProjects.push(project.name);
-    const projectHash = peer?.projectHash ?? "";
-    const seen = /* @__PURE__ */ new Set();
-    const push = (sessionId, sessionLabel, pending, demo) => {
-      for (const p of pending) {
-        items.push({
-          ...p,
-          projectRoot: project.projectRoot,
-          projectName: project.name,
-          projectHash,
-          sessionId,
-          ...sessionLabel ? { sessionLabel } : {},
-          live,
-          ...live && peer ? { port: peer.port } : {},
-          ...peer?.version ? { version: peer.version } : {},
-          isSelf,
-          verified,
-          ...demo ? { demo: true } : {}
-        });
-      }
+function planStart(state, args) {
+  const { projectHash, projectRoot: projectRoot2, nowMs, windowMs, attemptId } = args;
+  const p = state.projects[projectHash];
+  const live = claimLive(state.claim, nowMs, windowMs) ? state.claim : null;
+  if (p && (p.status === "opened" || p.status === "suppressed")) {
+    return { result: { open: false, reason: "not-first-start" } };
+  }
+  if (p && p.status === "waiting" && live && live.id === p.waitingOn) {
+    return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+  }
+  const attempts = p?.attempts ?? 0;
+  if (attempts >= MAX_LAUNCH_ATTEMPTS) return { result: { open: false, reason: "retries-exhausted" } };
+  const firstStartedAt = p?.firstStartedAt ?? new Date(nowMs).toISOString();
+  if (live) {
+    if (attempts > 0) return { result: { open: false, reason: "coalesced", claimOutcome: live.outcome } };
+    const record4 = live.outcome !== "pending" ? { projectRoot: projectRoot2, firstStartedAt, status: "suppressed", attempts: 0, suppressedBy: live.id } : { projectRoot: projectRoot2, firstStartedAt, status: "waiting", attempts: 0, waitingOn: live.id };
+    return {
+      state: { ...state, projects: { ...state.projects, [projectHash]: record4 } },
+      result: { open: false, reason: "coalesced", claimOutcome: live.outcome }
     };
-    for (const session of project.sessions) {
-      seen.add(session.sessionId);
-      sessionsChecked++;
-      const demo = session.fixtureLike === true || isDemoSessionId(session.sessionId);
-      const narrated = session.derivationRung === "debrief-summary" || session.derivationRung === "changeset-summary";
-      const label = narrated && session.oneLiner ? session.oneLiner : void 0;
-      const overlay = isSelf ? liveSelf.get(session.sessionId) : void 0;
-      if (overlay) {
-        if (overlay.ended) continue;
-        push(session.sessionId, overlay.label ?? label, pendingItemsOf(overlay.artifacts), demo);
-        if (!demo) waitingOnAgent += overlay.unansweredQuestionCount;
-      } else {
-        push(session.sessionId, label, session.pending ?? [], demo);
-        if (live && !demo) waitingOnAgent += session.unansweredQuestionCount;
-      }
-    }
-    if (isSelf) {
-      for (const s of self2.sessions) {
-        if (seen.has(s.sessionId) || s.ended) continue;
-        sessionsChecked++;
-        const demo = isDemoSessionId(s.sessionId);
-        push(s.sessionId, s.label, pendingItemsOf(s.artifacts), demo);
-        if (!demo) waitingOnAgent += s.unansweredQuestionCount;
-      }
+  }
+  const record3 = {
+    projectRoot: projectRoot2,
+    firstStartedAt,
+    status: "launching",
+    attempts: attempts + 1,
+    attemptId,
+    lastAttemptAt: new Date(nowMs).toISOString(),
+    ...p?.lastError ? { lastError: p.lastError } : {}
+  };
+  return {
+    state: {
+      claim: { id: attemptId, projectHash, claimedAt: nowMs, outcome: "pending" },
+      projects: { ...state.projects, [projectHash]: record3 }
+    },
+    result: { open: true, reason: attempts > 0 ? "retry" : "first-start", attemptId, claimedAt: nowMs }
+  };
+}
+function applyLaunchResult(state, args) {
+  const { projectHash, attemptId, outcome, error: error51 } = args;
+  const ok = outcome !== "failed";
+  const projects = {};
+  for (const [hash2, rec] of Object.entries(state.projects)) {
+    if (rec.status === "waiting" && rec.waitingOn === attemptId) {
+      const { waitingOn: _w, ...rest } = rec;
+      projects[hash2] = ok ? { ...rest, status: "suppressed", suppressedBy: attemptId } : { ...rest, status: "released" };
+    } else if (!ok && rec.status === "suppressed" && rec.suppressedBy === attemptId) {
+      const { suppressedBy: _s, ...rest } = rec;
+      projects[hash2] = { ...rest, status: "released" };
+    } else {
+      projects[hash2] = rec;
     }
   }
-  if (!sawSelf) {
-    const name = path36.basename(self2.projectRoot) || self2.projectRoot;
-    projectsChecked++;
-    liveProjects++;
-    for (const s of self2.sessions) {
-      if (s.ended) continue;
-      sessionsChecked++;
-      const demo = isDemoSessionId(s.sessionId);
-      for (const p of pendingItemsOf(s.artifacts)) {
-        items.push({
-          ...p,
-          projectRoot: self2.projectRoot,
-          projectName: name,
-          projectHash: self2.projectHash,
-          sessionId: s.sessionId,
-          ...s.label ? { sessionLabel: s.label } : {},
-          live: true,
-          port: self2.port,
-          version: self2.version,
-          isSelf: true,
-          verified: true,
-          ...demo ? { demo: true } : {}
-        });
-      }
-      if (!demo) waitingOnAgent += s.unansweredQuestionCount;
-    }
+  const own2 = projects[projectHash];
+  const ownAttempt = own2 && own2.attemptId === attemptId;
+  const ownOpen = ownAttempt && (own2.status === "launching" || own2.status === "opened" && own2.unconfirmed === true);
+  if (own2 && ownOpen) {
+    const { unconfirmed: _u, ...rest } = own2;
+    projects[projectHash] = outcome === "opened" ? { ...rest, status: "opened" } : outcome === "handed-off" ? { ...rest, status: "opened", unconfirmed: true } : { ...rest, status: "failed", ...error51 ? { lastError: error51.slice(0, 300) } : {} };
   }
-  items.sort(compareInboxItems);
-  const actionable = items.filter((i) => i.live && !i.demo).length;
-  const payload = {
-    generatedAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
-    items: items.slice(0, maxItems),
-    totals: {
-      items: items.length,
-      actionable,
-      waitingOnAgent,
-      projectsChecked,
-      sessionsChecked,
-      liveProjects,
-      offlineProjects
+  let claim2 = state.claim;
+  if (claim2 && claim2.id === attemptId) claim2 = ok ? { ...claim2, outcome } : null;
+  return { claim: claim2, projects };
+}
+function decideAutoOpen(input) {
+  const { env, projectHash, projectRoot: projectRoot2, store, now } = input;
+  const windowMs = input.windowMs ?? AUTO_OPEN_COALESCE_MS;
+  const newAttemptId = input.newAttemptId ?? (() => randomBytes5(8).toString("hex"));
+  const { mode, invalid: invalidMode } = resolveAutoOpenMode(env[AUTO_OPEN_ENV]);
+  if (!shouldAutoOpenBrowser(env)) return { open: false, mode, invalidMode, reason: "env-opt-out" };
+  if (mode === "never") return { open: false, mode, invalidMode, reason: "never" };
+  if (mode === "always") return { open: true, mode, invalidMode, reason: "always" };
+  try {
+    const attemptId = newAttemptId();
+    const planned = store.update((s) => planStart(s, { projectHash, projectRoot: projectRoot2, nowMs: now(), windowMs, attemptId }));
+    if (planned.open) {
+      return { open: true, mode, invalidMode, reason: planned.reason, attemptId: planned.attemptId, claimedAt: planned.claimedAt };
+    }
+    return planned.reason === "coalesced" ? { open: false, mode, invalidMode, reason: "coalesced", claimOutcome: planned.claimOutcome } : { open: false, mode, invalidMode, reason: planned.reason };
+  } catch (err) {
+    return { open: false, mode, invalidMode, reason: "state-error", detail: String(err) };
+  }
+}
+function recordAutoOpenResult(input) {
+  const { store, projectHash, decision, outcome, error: error51 } = input;
+  if (!decision.attemptId) return true;
+  const attemptId = decision.attemptId;
+  try {
+    store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, outcome, error: error51 }), result: void 0 }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function describeNoOpen(decision, url2) {
+  const minutes = Math.round(AUTO_OPEN_COALESCE_MS / 6e4);
+  const why = {
+    "env-opt-out": "DEEPPAIRING_NO_OPEN or DEEPPAIRING_OPEN_BROWSER=0 is set",
+    never: `${AUTO_OPEN_ENV}=never`,
+    "not-first-start": `this project's first open is already handled; set ${AUTO_OPEN_ENV}=always to open on every start`,
+    // Never claim a tab opened while the other launch is only outstanding.
+    coalesced: decision.claimOutcome === "opened" ? `another project's companion was opened in the last ${minutes} minutes` : decision.claimOutcome === "handed-off" ? `another project's companion was handed to the browser in the last ${minutes} minutes (not confirmed)` : `another project's companion launch is in progress; if it fails, this project's next start can open`,
+    "retries-exhausted": `${MAX_LAUNCH_ATTEMPTS} earlier launch attempts failed`,
+    "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`
+  };
+  const invalid = decision.invalidMode ? ` (${AUTO_OPEN_ENV} has an unrecognised value; using ${DEFAULT_AUTO_OPEN_MODE})` : "";
+  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}`;
+}
+function realHomeAutoOpenDir() {
+  return path36.join(os6.homedir(), ".deeppairing", "auto-open");
+}
+var testDirOverride = null;
+function autoOpenStateDir() {
+  if (testDirOverride) return testDirOverride;
+  if (process.env.VITEST || process.env.NODE_ENV === "test") {
+    throw new Error(
+      `The auto-open state refused to open the real ~/.deeppairing/auto-open under test (${realHomeAutoOpenDir()}). Call setAutoOpenStateDirForTests(<tmpDir>).`
+    );
+  }
+  return realHomeAutoOpenDir();
+}
+var AUTO_OPEN_STATE_FILE = "state.json";
+var AUTO_OPEN_LOCK_FILE = "state.lock";
+var STATE_LOCK_TIMEOUT_MS = 3e3;
+var STATUSES = /* @__PURE__ */ new Set(["launching", "opened", "waiting", "suppressed", "released", "failed"]);
+function sanitizeRecord2(raw2) {
+  const r = raw2;
+  if (!r || typeof r !== "object" || !STATUSES.has(r.status)) {
+    return { firstStartedAt: (/* @__PURE__ */ new Date(0)).toISOString(), status: "suppressed", attempts: 0 };
+  }
+  return {
+    ...r,
+    firstStartedAt: typeof r.firstStartedAt === "string" ? r.firstStartedAt : (/* @__PURE__ */ new Date(0)).toISOString(),
+    status: r.status,
+    attempts: typeof r.attempts === "number" && Number.isFinite(r.attempts) ? r.attempts : MAX_LAUNCH_ATTEMPTS
+  };
+}
+function sanitizeClaim(raw2) {
+  const c = raw2;
+  if (!c || typeof c !== "object" || typeof c.id !== "string" || typeof c.claimedAt !== "number" || !Number.isFinite(c.claimedAt)) return null;
+  return {
+    id: c.id,
+    projectHash: typeof c.projectHash === "string" ? c.projectHash : "",
+    claimedAt: c.claimedAt,
+    outcome: c.outcome === "opened" || c.outcome === "handed-off" ? c.outcome : "pending"
+  };
+}
+function readStateFile(file2, preserveCorrupt) {
+  let raw2;
+  try {
+    raw2 = JSON.parse(fs31.readFileSync(file2, "utf-8"));
+  } catch (err) {
+    if (err.code !== "ENOENT" && preserveCorrupt) {
+      try {
+        fs31.copyFileSync(file2, `${file2}.corrupt-${Date.now()}`);
+      } catch {
+      }
+    }
+    return { claim: null, projects: {} };
+  }
+  const o = raw2 ?? {};
+  const projects = {};
+  if (o.projects && typeof o.projects === "object" && !Array.isArray(o.projects)) {
+    for (const [hash2, rec] of Object.entries(o.projects)) projects[hash2] = sanitizeRecord2(rec);
+  }
+  return { claim: sanitizeClaim(o.claim), projects };
+}
+function createFileAutoOpenStateStore(dir) {
+  return {
+    update(fn) {
+      const root = dir ?? autoOpenStateDir();
+      fs31.mkdirSync(root, { recursive: true });
+      const file2 = path36.join(root, AUTO_OPEN_STATE_FILE);
+      return withFileLock(path36.join(root, AUTO_OPEN_LOCK_FILE), () => {
+        const out = fn(readStateFile(file2, true));
+        if (out.state) writeJsonAtomic(file2, { version: 1, ...out.state });
+        return out.result;
+      }, { label: "Auto-open state lock", timeoutMs: STATE_LOCK_TIMEOUT_MS });
     }
   };
-  if (items.length > maxItems) payload.truncated = items.length - maxItems;
-  if (degradedProjects.length) payload.degradedProjects = degradedProjects;
-  return payload;
+}
+
+// src/daemon/browser-opener.ts
+import { spawn as nodeSpawn } from "node:child_process";
+var OPEN_SETTLE_MS = 1e4;
+function isUnconfirmedLaunch(r) {
+  return typeof r === "object" && r !== null && r.confirmed === false;
+}
+function createSpawnOpener(deps = {}) {
+  const platform = deps.platform ?? process.platform;
+  const spawn = deps.spawn ?? ((cmd, args) => nodeSpawn(cmd, args, { stdio: "ignore", detached: true }));
+  const setTimer = deps.setTimer ?? ((fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref();
+    return () => clearTimeout(t);
+  });
+  const settleMs = deps.settleMs ?? OPEN_SETTLE_MS;
+  return (url2) => {
+    const cmd = platform === "darwin" ? "open" : platform === "win32" ? "cmd" : "xdg-open";
+    const args = platform === "win32" ? ["/c", "start", "", url2] : [url2];
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let late = null;
+      const finish = (err) => {
+        if (!settled) {
+          settled = true;
+          cancel();
+          if (err) reject(err);
+          else resolve(void 0);
+        } else if (late) {
+          if (err) late.reject(err);
+          else late.resolve();
+          late = null;
+        }
+      };
+      let child;
+      try {
+        child = spawn(cmd, args);
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      child.on("error", (err) => finish(err));
+      child.on("exit", (code, signal) => finish(code === 0 ? null : new Error(`${cmd} exited with ${code ?? signal}`)));
+      const cancel = setTimer(() => {
+        if (settled) return;
+        settled = true;
+        const lateExit = new Promise((res, rej) => {
+          late = { resolve: res, reject: rej };
+        });
+        lateExit.catch(() => {
+        });
+        resolve({ confirmed: false, lateExit });
+      }, settleMs);
+      child.unref();
+    });
+  };
 }
 
 // src/daemon/lifecycle.ts
@@ -49277,16 +49323,12 @@ var MAX_PEER_COUNT = 1e6;
 function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
 }
-function isGuardedDeepLinkTarget(identity, expectedHash) {
-  if (!identity || identity.deepLinkProjectGuard !== true || !identity.projectHash) return false;
-  if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
-  return expectedHash === void 0 || identity.projectHash === expectedHash;
-}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal });
+    clearTimeout(timer);
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -49296,22 +49338,18 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
-    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
     const pendingCount = parsePeerCount(data.pendingCount);
     if (pendingCount !== void 0) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
-    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 // src/daemon/page-watch.ts
-import fs31 from "node:fs";
+import fs32 from "node:fs";
 import path38 from "node:path";
 import crypto9 from "node:crypto";
 
@@ -49325,7 +49363,7 @@ var PAGE_WATCH_MISSING_RECHECK_MS = 50;
 var MISSING = "missing";
 function statSig(p) {
   try {
-    const st = fs31.statSync(p);
+    const st = fs32.statSync(p);
     return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
   } catch {
     return MISSING;
@@ -49362,7 +49400,7 @@ var PageWatcher = class {
     this.deps = deps;
     let real = deps.projectRoot;
     try {
-      real = fs31.realpathSync(deps.projectRoot);
+      real = fs32.realpathSync(deps.projectRoot);
     } catch {
     }
     this.rootReal = real;
@@ -49572,7 +49610,7 @@ var PageWatcher = class {
     const dir = path38.dirname(absPath);
     const base = path38.basename(absPath);
     try {
-      const watchFn = this.deps.watch ?? ((d, l) => fs31.watch(d, l));
+      const watchFn = this.deps.watch ?? ((d, l) => fs32.watch(d, l));
       const w = watchFn(dir, (_event, filename) => {
         const name = filename == null ? null : String(filename);
         if (name === null || name === base) this.onChange(entry);
@@ -49743,7 +49781,7 @@ var PageWatcher = class {
       this.deps.beforeGraceRead?.(entry.absPath);
     } else {
       try {
-        fs31.lstatSync(entry.absPath);
+        fs32.lstatSync(entry.absPath);
       } catch {
         return;
       }
@@ -49930,7 +49968,7 @@ function reviewEndedOnConnect(closeout, projectRoot2, sessionId) {
 }
 
 // src/daemon/remote-review/grants.ts
-import { createHash as createHash7, randomBytes as randomBytes5, timingSafeEqual } from "node:crypto";
+import { createHash as createHash7, randomBytes as randomBytes6, timingSafeEqual } from "node:crypto";
 import { performance as performance3 } from "node:perf_hooks";
 var INVITATION_LIFETIME_MS = 10 * 6e4;
 var GRANT_LIFETIME_MS = 2 * 60 * 6e4;
@@ -49971,7 +50009,7 @@ var RemoteReviewGrants = class {
       if (record3.expiresAt <= now) this.previews.delete(ticket2);
     }
     if (this.previews.size >= MAX_RECORDS) return;
-    const ticket = randomBytes5(16).toString("hex");
+    const ticket = randomBytes6(16).toString("hex");
     this.previews.set(ticket, { sessionId, incarnation, expiresAt: now + PREVIEW_LIFETIME_MS });
     return ticket;
   }
@@ -50042,9 +50080,9 @@ var RemoteReviewGrants = class {
   insert(records, binding, expiresAt) {
     let id;
     do {
-      id = randomBytes5(16).toString("hex");
+      id = randomBytes6(16).toString("hex");
     } while (records.has(id));
-    const secret = randomBytes5(32).toString("hex");
+    const secret = randomBytes6(32).toString("hex");
     records.set(id, { sessionId: binding.sessionId, incarnation: binding.incarnation, digest: digest(secret), expiresAt });
     return id + "." + secret;
   }
@@ -50056,8 +50094,8 @@ var RemoteReviewGrants = class {
 };
 
 // src/daemon/remote-review/operator-capability.ts
-import fs32 from "node:fs";
-import os6 from "node:os";
+import fs33 from "node:fs";
+import os7 from "node:os";
 import path39 from "node:path";
 var OPERATOR_SECRET = /^[a-f0-9]{64}$/;
 function isLocalPort(port) {
@@ -50067,10 +50105,10 @@ function capabilityPath(projectRoot2, instanceId, create) {
   if (!/^[a-f0-9]{24}$/.test(instanceId)) throw new Error("Invalid daemon instance");
   const uid = process.getuid?.();
   if (process.platform !== "linux" || uid === void 0) throw new Error("Unsupported private storage");
-  const home = path39.resolve(os6.homedir());
+  const home = path39.resolve(os7.homedir());
   const root = path39.parse(home).root;
   for (let dir = home; ; dir = path39.dirname(dir)) {
-    const stat = fs32.lstatSync(dir);
+    const stat = fs33.lstatSync(dir);
     if (!stat.isDirectory() || stat.uid !== 0 && stat.uid !== uid || (stat.mode & 18) !== 0) {
       throw new Error("Unsafe home directory");
     }
@@ -50081,12 +50119,12 @@ function capabilityPath(projectRoot2, instanceId, create) {
   for (const dir of [data, operator]) {
     if (create) {
       try {
-        fs32.mkdirSync(dir, { mode: 448 });
+        fs33.mkdirSync(dir, { mode: 448 });
       } catch (error51) {
         if (error51.code !== "EEXIST") throw error51;
       }
     }
-    const stat = fs32.lstatSync(dir);
+    const stat = fs33.lstatSync(dir);
     const unsafeBits = dir === operator ? 63 : 18;
     if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & unsafeBits) !== 0) {
       throw new Error("Unsafe operator directory");
@@ -50099,7 +50137,7 @@ function publishOperatorCapability(projectRoot2, instanceId, capability) {
   writeJsonAtomic(file2, capability, 0, { mode: 384 });
   if (readOperatorCapability(projectRoot2, instanceId)?.secret !== capability.secret) {
     try {
-      fs32.unlinkSync(file2);
+      fs33.unlinkSync(file2);
     } catch {
     }
     throw new Error("Could not verify private operator storage");
@@ -50108,19 +50146,19 @@ function publishOperatorCapability(projectRoot2, instanceId, capability) {
 function readOperatorCapability(projectRoot2, instanceId) {
   try {
     const file2 = capabilityPath(projectRoot2, instanceId, false);
-    const fd = fs32.openSync(file2, fs32.constants.O_RDONLY | fs32.constants.O_NOFOLLOW | fs32.constants.O_NONBLOCK);
+    const fd = fs33.openSync(file2, fs33.constants.O_RDONLY | fs33.constants.O_NOFOLLOW | fs33.constants.O_NONBLOCK);
     try {
-      const stat = fs32.fstatSync(fd);
+      const stat = fs33.fstatSync(fd);
       if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || stat.nlink !== 1 || stat.size > 256) return;
       const bytes2 = Buffer.alloc(257);
-      const length = fs32.readSync(fd, bytes2, 0, bytes2.length, null);
+      const length = fs33.readSync(fd, bytes2, 0, bytes2.length, null);
       if (length > 256) return;
       const record3 = JSON.parse(bytes2.toString("utf8", 0, length));
       if (isLocalPort(record3?.port) && typeof record3?.secret === "string" && OPERATOR_SECRET.test(record3.secret)) {
         return { port: record3.port, secret: record3.secret };
       }
     } finally {
-      fs32.closeSync(fd);
+      fs33.closeSync(fd);
     }
   } catch {
     return;
@@ -50129,7 +50167,7 @@ function readOperatorCapability(projectRoot2, instanceId) {
 function removeOperatorCapability(projectRoot2, instanceId, secret) {
   try {
     if (readOperatorCapability(projectRoot2, instanceId)?.secret === secret) {
-      fs32.unlinkSync(capabilityPath(projectRoot2, instanceId, false));
+      fs33.unlinkSync(capabilityPath(projectRoot2, instanceId, false));
     }
   } catch {
   }
@@ -50626,14 +50664,6 @@ function createRemoteReviewRoutes(options) {
 }
 
 // src/daemon/create-daemon.ts
-async function defaultOpenBrowser(url2) {
-  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url2] : [url2];
-  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-  child.on("error", () => {
-  });
-  child.unref();
-}
 var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "artifact_created",
   "artifact_updated",
@@ -50651,7 +50681,6 @@ var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "secret_warning"
 ]);
 function createDaemon(deps) {
-  const companionToken = deps.companionToken ?? randomBytes6(32).toString("hex");
   const {
     projectRoot: projectRoot2,
     authToken: daemonAuthToken2,
@@ -50662,8 +50691,13 @@ function createDaemon(deps) {
     remoteReviewOrigin: remoteReviewOrigin2,
     env = process.env,
     version: version2 = SERVER_VERSION,
-    openBrowser = defaultOpenBrowser,
-    watch = (dir, listener) => fs33.watch(dir, listener),
+    openBrowser = createSpawnOpener(),
+    autoOpenState = createFileAutoOpenStateStore(),
+    autoOpenClock = Date.now,
+    scheduleAutoOpenRetry = (retry) => {
+      setTimeout(retry, 250).unref();
+    },
+    watch = (dir, listener) => fs34.watch(dir, listener),
     heartbeatIntervalMs = 3e4,
     hooksPollIntervalMs = 750,
     stanceExceptionClock,
@@ -50675,7 +50709,7 @@ function createDaemon(deps) {
   let boundPort = 0;
   const dpDir2 = path40.join(projectRoot2, ".deeppairing");
   const daemonInfoFile = path40.join(dpDir2, "daemon.json");
-  const instanceId = randomBytes6(12).toString("hex");
+  const instanceId = randomBytes7(12).toString("hex");
   let operatorSecret;
   let remoteReview;
   const sessions = /* @__PURE__ */ new Map();
@@ -50792,7 +50826,7 @@ function createDaemon(deps) {
   const globalClients = /* @__PURE__ */ new Set();
   const demoReplayEvents = /* @__PURE__ */ new Map();
   const sessionRevisions = /* @__PURE__ */ new Map();
-  const revisionEpoch = randomBytes6(6).toString("hex");
+  const revisionEpoch = randomBytes7(6).toString("hex");
   function broadcast(sessionId, event) {
     let outgoing = event;
     if (PAGE_WATCH_SYNC_EVENTS.has(event?.type)) schedulePageWatchSync(sessionId);
@@ -50914,7 +50948,7 @@ function createDaemon(deps) {
       grants,
       enableOperator: (port) => {
         if (operatorSecret) return;
-        const secret = randomBytes6(32).toString("hex");
+        const secret = randomBytes7(32).toString("hex");
         try {
           publishOperatorCapability(projectRoot2, instanceId, { port, secret });
           operatorSecret = secret;
@@ -51064,99 +51098,24 @@ function createDaemon(deps) {
     return n;
   }
   app.get("/api/daemon-info", (c) => {
-    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
+    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount() });
   });
   const PROJECTS_SWEEP_TTL_MS = 35e3;
   let projectsSweepCache = null;
   let projectsSweepInFlight = null;
-  async function readProjectsSweep(fresh) {
+  app.get("/api/projects", async (c) => {
+    const fresh = c.req.query("fresh") === "1";
     const maxAge = fresh ? 2e3 : PROJECTS_SWEEP_TTL_MS;
     if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return projectsSweepCache.payload;
+      return c.json(projectsSweepCache.payload);
     }
     if (!projectsSweepInFlight) {
       projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
     }
-    return projectsSweepInFlight;
-  }
-  app.get("/api/projects", async (c) => {
-    const payload = await readProjectsSweep(c.req.query("fresh") === "1");
+    const payload = await projectsSweepInFlight;
     return c.json(payload);
-  });
-  function hasCompanionToken(header) {
-    if (!header) return false;
-    const a = Buffer.from(header);
-    const b = Buffer.from(companionToken);
-    return a.length === b.length && timingSafeEqual3(a, b);
-  }
-  function inboxGate(c) {
-    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
-      return c.json({ error: "Authorization required to read the inbox.", code: ERROR_CODES.daemon_auth_required }, 401);
-    }
-    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
-      return c.json({ error: "Project mismatch", code: ERROR_CODES.project_hash_mismatch }, 403);
-    }
-    return null;
-  }
-  app.get("/api/inbox", async (c) => {
-    const refused2 = inboxGate(c);
-    if (refused2) return refused2;
-    const fresh = c.req.query("fresh") === "1";
-    let peers = [];
-    try {
-      const sweep = await readProjectsSweep(fresh);
-      peers = sweep.projects ?? [];
-    } catch (err) {
-      log2(`[inbox] project sweep failed: ${err}`);
-    }
-    let bank;
-    try {
-      bank = getContextBank({ fresh, ttlMs: INBOX_BANK_TTL_MS });
-    } catch (err) {
-      log2(`[inbox] bank read failed, using this project only: ${err}`);
-      bank = { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
-    }
-    const selfSessions = [];
-    for (const [sessionId, store] of sessions.entries()) {
-      try {
-        const meta3 = sessionMeta.get(sessionId);
-        const named = [meta3?.label, meta3?.title].find((t) => t && t.trim() && t !== sessionId);
-        const label = (named ?? "").trim().slice(0, 200);
-        selfSessions.push({
-          sessionId,
-          ...label ? { label } : {},
-          artifacts: store.getArtifacts(),
-          unansweredQuestionCount: collectUnansweredQuestions(store.getComments()).length,
-          ended: endedStandalone(store)
-        });
-      } catch {
-      }
-    }
-    const inbox = buildInbox({
-      bank,
-      peers,
-      self: { projectRoot: projectRoot2, projectHash: daemonProjectHash, port: boundPort, version: version2, sessions: selfSessions },
-      portWindow: { base: BASE_PORT, span: PORT_SPAN }
-    });
-    if (hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) return c.json({ scope: "full", ...inbox });
-    return c.json(inboxCountsOnly(inbox));
-  });
-  app.get("/api/inbox/verify", async (c) => {
-    const refused2 = inboxGate(c);
-    if (refused2) return refused2;
-    if (!hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) {
-      return c.json({ error: "Companion credential required.", code: ERROR_CODES.daemon_auth_required }, 403);
-    }
-    const port = Number(c.req.query("port"));
-    const hash2 = c.req.query("hash") ?? "";
-    if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash2)) {
-      return c.json({ verified: false });
-    }
-    const identity = await probeDaemonIdentity(port, 1500);
-    const verified = isGuardedDeepLinkTarget(identity, hash2);
-    return c.json({ verified });
   });
   async function sweepProjects() {
     const probes = [];
@@ -51180,12 +51139,6 @@ function createDaemon(deps) {
         // #849 — probeDaemonIdentity validates + carries it; an older peer
         // that omits it reads as 0.
         pendingCount: identity.pendingCount ?? 0,
-        // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
-        // skip views it does not have (focus view, ?artifact=). Optional.
-        ...typeof identity.version === "string" ? { version: identity.version } : {},
-        // #848 — guarded only when the peer's reported hash agrees with
-        // the hash of the root it reports (isGuardedDeepLinkTarget).
-        ...isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {},
         lastActivity: bank.lastActivity,
         openDecisionCount: bank.openDecisionCount
       };
@@ -51235,8 +51188,8 @@ function createDaemon(deps) {
     const claudeMdPath = path40.join(projectRoot2, "CLAUDE.md");
     let claudeMdHasMarker = false;
     try {
-      if (fs33.existsSync(claudeMdPath)) {
-        claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+      if (fs34.existsSync(claudeMdPath)) {
+        claudeMdHasMarker = fs34.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
       }
     } catch {
     }
@@ -51273,7 +51226,7 @@ function createDaemon(deps) {
     }
     const MAX_DEMO_SESSIONS = 5;
     const sessionRoot = path40.resolve(dpDir2, "sessions");
-    const diskIds = fs33.existsSync(sessionRoot) ? fs33.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
+    const diskIds = fs34.existsSync(sessionRoot) ? fs34.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
     const demoIds = [.../* @__PURE__ */ new Set([...diskIds, ...Array.from(sessions.keys()).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id))])].sort();
     while (demoIds.length >= MAX_DEMO_SESSIONS) {
       const oldest = demoIds.shift();
@@ -51282,13 +51235,13 @@ function createDaemon(deps) {
       sessions.get(oldest)?.dispose();
       const demoDir = path40.resolve(sessionRoot, oldest);
       if (path40.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
-      fs33.rmSync(demoDir, { recursive: true, force: true });
+      fs34.rmSync(demoDir, { recursive: true, force: true });
       sessions.delete(oldest);
       sessionMeta.delete(oldest);
       activeSessions.delete(oldest);
       demoReplayEvents.delete(oldest);
     }
-    const sessionId = `demo_${Date.now()}_${randomBytes6(4).toString("hex")}`;
+    const sessionId = `demo_${Date.now()}_${randomBytes7(4).toString("hex")}`;
     const store = createSession(sessionId);
     sessionMeta.set(sessionId, {
       title: "deepPairing demo",
@@ -51311,12 +51264,11 @@ function createDaemon(deps) {
   const __thisDir3 = path40.dirname(fileURLToPath4(import.meta.url));
   const monorepoWebDist = path40.join(__thisDir3, "../../dist/web");
   const webDistCandidates = [monorepoWebDist, path40.join(__thisDir3, "web")];
-  const webDistPath = webDistCandidates.find((p) => fs33.existsSync(p)) ?? monorepoWebDist;
+  const webDistPath = webDistCandidates.find((p) => fs34.existsSync(p)) ?? monorepoWebDist;
   mountStaticUi(app, {
     webDistPath,
     authToken: daemonAuthToken2,
     projectHash: daemonProjectHash,
-    companionToken,
     log: log2
   });
   function cleanup() {
@@ -51337,8 +51289,8 @@ function createDaemon(deps) {
       }
     }
     try {
-      const info = JSON.parse(fs33.readFileSync(daemonInfoFile, "utf-8"));
-      if (info?.pid === process.pid && info?.instanceId === instanceId) fs33.unlinkSync(daemonInfoFile);
+      const info = JSON.parse(fs34.readFileSync(daemonInfoFile, "utf-8"));
+      if (info?.pid === process.pid && info?.instanceId === instanceId) fs34.unlinkSync(daemonInfoFile);
     } catch {
     }
     try {
@@ -51362,7 +51314,7 @@ function createDaemon(deps) {
   function writeDaemonInfo(port) {
     const discovery = { pid: process.pid, instanceId, port, startedAt: startedAt2, projectRoot: projectRoot2, version: version2 };
     try {
-      fs33.mkdirSync(dpDir2, { recursive: true });
+      fs34.mkdirSync(dpDir2, { recursive: true });
       if (resolveTokenPlacement() === "in-repo") {
         writeFile0600(daemonInfoFile, { ...discovery, authToken: daemonAuthToken2 });
         return;
@@ -51646,8 +51598,8 @@ function createDaemon(deps) {
     const hooksStatePath = path40.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const broadcastNewFires = () => {
       try {
-        if (!fs33.existsSync(hooksStatePath)) return;
-        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
+        if (!fs34.existsSync(hooksStatePath)) return;
+        const raw2 = JSON.parse(fs34.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string" && !gateFiresSeen.has(f.id)) {
@@ -51697,8 +51649,8 @@ function createDaemon(deps) {
       }
     };
     try {
-      if (fs33.existsSync(hooksStatePath)) {
-        const raw2 = JSON.parse(fs33.readFileSync(hooksStatePath, "utf-8"));
+      if (fs34.existsSync(hooksStatePath)) {
+        const raw2 = JSON.parse(fs34.readFileSync(hooksStatePath, "utf-8"));
         const fires = Array.isArray(raw2?.fires) ? raw2.fires : [];
         for (const f of fires) {
           if (f?.gate && typeof f.id === "string") noteGateSeen(f.id);
@@ -51710,7 +51662,7 @@ function createDaemon(deps) {
     }
     try {
       const hooksDir = path40.dirname(hooksStatePath);
-      fs33.mkdirSync(hooksDir, { recursive: true });
+      fs34.mkdirSync(hooksDir, { recursive: true });
       const watcher = watch(hooksDir, (_event, filename) => {
         if (filename === "hooks-state.json" || filename === path40.basename(hooksStatePath)) {
           broadcastNewFires();
@@ -51724,13 +51676,13 @@ function createDaemon(deps) {
     if (hooksPollIntervalMs > 0 && !hooksPollTimer) {
       let lastStat = "";
       try {
-        const st = fs33.statSync(hooksStatePath);
+        const st = fs34.statSync(hooksStatePath);
         lastStat = `${st.mtimeMs}:${st.size}`;
       } catch {
       }
       hooksPollTimer = setInterval(() => {
         try {
-          const st = fs33.statSync(hooksStatePath);
+          const st = fs34.statSync(hooksStatePath);
           const sig = `${st.mtimeMs}:${st.size}`;
           if (sig === lastStat) return;
           lastStat = sig;
@@ -51770,11 +51722,49 @@ function createDaemon(deps) {
     }
   }
   function maybeAutoOpenBrowser(port) {
-    if (shouldAutoOpenBrowser(env)) {
-      openBrowser(`http://localhost:${port}`).catch((err) => {
-        log2(`Failed to auto-open browser: ${err}`);
-      });
+    const url2 = `http://localhost:${port}`;
+    const decision = decideAutoOpen({
+      env,
+      projectHash: daemonProjectHash,
+      projectRoot: projectRoot2,
+      store: autoOpenState,
+      now: autoOpenClock
+    });
+    if (decision.open) {
+      const record3 = (outcome, error51) => recordAutoOpenResult({ store: autoOpenState, projectHash: daemonProjectHash, decision, outcome, ...error51 ? { error: error51 } : {} });
+      return openBrowser(url2).then(
+        (result2) => {
+          if (!isUnconfirmedLaunch(result2)) {
+            record3("opened");
+            return;
+          }
+          record3("handed-off");
+          log2(`Companion UI: ${url2} (browser opener still running after ${Math.round(OPEN_SETTLE_MS / 1e3)}s; if no tab appeared, open this URL)`);
+          void result2.lateExit.then(
+            () => record3("opened"),
+            (err) => {
+              log2(`Browser opener failed after ${Math.round(OPEN_SETTLE_MS / 1e3)}s: ${err}. Companion UI: ${url2}`);
+              const failure = String(err);
+              const saveFailure = (retriesLeft) => {
+                if (disposed || record3("failed", failure)) return;
+                if (retriesLeft > 0) {
+                  scheduleAutoOpenRetry(() => saveFailure(retriesLeft - 1));
+                } else {
+                  log2(`Could not save the late browser opener failure after 3 attempts. Open the companion manually: ${url2}`);
+                }
+              };
+              saveFailure(2);
+            }
+          );
+        },
+        (err) => {
+          log2(`Failed to auto-open browser: ${err}. Companion UI: ${url2}`);
+          record3("failed", String(err));
+        }
+      );
     }
+    log2(describeNoOpen(decision, url2));
+    return Promise.resolve();
   }
   let pingTimer = null;
   let evictTimer = null;
@@ -51785,8 +51775,8 @@ function createDaemon(deps) {
         const claudeMdPath = path40.join(projectRoot2, "CLAUDE.md");
         let claudeMdHasMarker = false;
         try {
-          if (fs33.existsSync(claudeMdPath)) {
-            claudeMdHasMarker = fs33.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
+          if (fs34.existsSync(claudeMdPath)) {
+            claudeMdHasMarker = fs34.readFileSync(claudeMdPath, "utf-8").includes("<!-- deepPairing -->");
           }
         } catch {
         }
@@ -51944,13 +51934,13 @@ var LOG_MAX_BYTES = 1024 * 1024;
 var LOG_KEEP_FILES = 3;
 function maybeRotateLog() {
   try {
-    const stat = fs34.statSync(logFile);
+    const stat = fs35.statSync(logFile);
     if (stat.size < LOG_MAX_BYTES) return;
     for (let i = LOG_KEEP_FILES - 1; i >= 1; i--) {
       const src = i === 1 ? logFile : `${logFile}.${i - 1}`;
       const dst = `${logFile}.${i}`;
       try {
-        if (fs34.existsSync(src)) fs34.renameSync(src, dst);
+        if (fs35.existsSync(src)) fs35.renameSync(src, dst);
       } catch {
       }
     }
@@ -51961,9 +51951,9 @@ function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [daemon] ${msg}
 `;
   try {
-    fs34.mkdirSync(path41.dirname(logFile), { recursive: true });
+    fs35.mkdirSync(path41.dirname(logFile), { recursive: true });
     maybeRotateLog();
-    fs34.appendFileSync(logFile, line);
+    fs35.appendFileSync(logFile, line);
   } catch {
   }
 }
@@ -52125,7 +52115,7 @@ Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
   daemon.startHeartbeat(port);
   daemon.startHooksWatcher();
   log(`Daemon running on http://localhost:${port}`);
-  daemon.maybeAutoOpenBrowser(port);
+  void daemon.maybeAutoOpenBrowser(port);
   daemon.scheduleInstallHealthPing();
   process.on("exit", () => daemon.cleanup());
 }

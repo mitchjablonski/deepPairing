@@ -71,7 +71,7 @@ export function dispatchScrollToAnchor(artifactId: string, anchorKey: string): v
 /** Resolve the anchor on the page and scroll it into view + flash a
  *  brief highlight. Idempotent — safe to call after the artifact has
  *  already mounted, or to retry if the first call lost the race. */
-export function scrollToAnchor(artifactId: string, anchorKey: string): boolean {
+export function scrollToAnchor(artifactId: string, anchorKey: string, focusNotes = false): boolean {
   // Scope by both artifactId AND anchorKey so multi-artifact pages
   // (the artifact panel can render two stacked artifacts during transitions)
   // don't grab the wrong one.
@@ -79,9 +79,22 @@ export function scrollToAnchor(artifactId: string, anchorKey: string): boolean {
   const el = document.querySelector(selector) as HTMLElement | null;
   if (!el) return false;
   el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  if (focusNotes) el.querySelector<HTMLElement>("[data-view-step-notes]")?.focus({ preventScroll: true });
   el.classList.add(HIGHLIGHT_CLASS);
   window.setTimeout(() => el.classList.remove(HIGHLIGHT_CLASS), HIGHLIGHT_DURATION_MS);
   return true;
+}
+
+/** Allow a newly selected artifact pane a few frames to mount its anchor. */
+export function scrollToAnchorAfterRender(artifactId: string, anchorKey: string, focusNotes = false): void {
+  const opener = document.activeElement;
+  const tryScroll = (retries: number) => {
+    // Never pull the reviewer back after they moved to a different control.
+    const stillHere = document.activeElement === opener || document.activeElement === document.body;
+    if (scrollToAnchor(artifactId, anchorKey, focusNotes && stillHere)) return;
+    if (retries > 0) requestAnimationFrame(() => tryScroll(retries - 1));
+  };
+  requestAnimationFrame(() => tryScroll(2));
 }
 
 /** CSS.escape polyfill for jsdom (which still doesn't expose it) and for

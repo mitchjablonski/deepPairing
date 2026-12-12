@@ -14,6 +14,7 @@ import { detectWorktreeMissingHooks, worktreeMissingHooksMessage } from "../work
 import { ensureGitignoreEntry, ensureStopHook, ensureCheckpointHook, ensurePreflightHook, ensureStanceAllowAskHook, HOOK_MARKERS, detectCrossScopeDpEntries, cleanDpEntriesFromScope, isPluginManaged, diagnoseLocalHooks, diagnoseStanceAllowAskHook, removeStanceAllowAskHook } from "./setup-tasks.js";
 import { inspectLocks, clearDeadLockFile } from "../store/file-lock.js";
 import { buildPreflightDoctorReport, preflightDoctorLines } from "./preflight-doctor.js";
+import { autoOpenDoctorLines } from "./auto-open-doctor.js";
 import { sessionCatalogDoctorLines } from "./session-catalog-doctor.js";
 import { inspectPinnedAgentBlocks } from "./setup-agent.js";
 
@@ -554,6 +555,16 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
     }
   } catch (err) {
     console.log(`  ${dim(`· Could not check preflight diagnostics: ${err}`)}`);
+  }
+
+  // #871 — report-only: the companion auto-open setting and its recorded state.
+  try {
+    for (const line of autoOpenDoctorLines(cwd)) {
+      console.log(`  ${line.mark === "warn" ? yellow("!") : dim("·")} ${line.text}`);
+      for (const d of line.details) console.log(`    ${dim(d)}`);
+    }
+  } catch (err) {
+    console.log(`  ${dim(`· Could not check the auto-open setting: ${err}`)}`);
   }
 
   // #854 — informational only: report agent instruction blocks pinned to an

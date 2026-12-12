@@ -65,7 +65,7 @@ import {
   resolveInitialSessionFilter,
 } from "./lib/artifactDeepLink";
 import { shouldLandOnBank } from "./lib/bank";
-import { scrollToAnchor } from "./lib/comment-anchor";
+import { scrollToAnchorAfterRender } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
 import { countUnansweredQuestions } from "./lib/unanswered";
 import { useOverlayStore } from "./stores/overlay";
@@ -141,6 +141,11 @@ function LiveApp() {
   // fallback toast, and deferred `[data-dp-pane]` scroll. FocusView validates
   // the owner session and advances its own replay cursor.
   const [focusParams] = useState(() => (typeof window === "undefined" ? null : readFocusViewParams(window.location.search)));
+  const [sourcePlanJump, setSourcePlanJump] = useState<{ artifactId: string; anchorKey?: string } | null>(null);
+  useEffect(() => {
+    // Let the rail restore its opener on unmount before handing focus to the source.
+    if (sourcePlanJump?.anchorKey) scrollToAnchorAfterRender(sourcePlanJump.artifactId, sourcePlanJump.anchorKey, true);
+  }, [sourcePlanJump]);
   const connected = useConnectionStore((s) => s.connected);
   const everConnected = useConnectionGraceStore((s) => s.everConnected);
   const connect = useConnectionStore((s) => s.connect);
@@ -877,38 +882,30 @@ function LiveApp() {
     return () => window.removeEventListener("dp:open-conversation", openConv);
   }, []);
 
-  // O7: question-answered toast's "Jump to answer" action selects the
-  // artifact the answer belongs to, scrolling it into view.
-  // X10: when the dispatcher carries a comment anchor (filePath+line, step,
-  // or finding), follow up with a scroll-to-anchor on the next tick so the
-  // artifact has rendered before we query the DOM.
+  // Close the rail before scrolling. A source-step jump can select the saved
+  // plan version; ordinary focus and deep links keep their current behavior.
   useEffect(() => {
     const focus = (evt: Event) => {
       const detail = (evt as CustomEvent).detail as
-        | { artifactId?: string; anchorKey?: string }
+        | { artifactId?: string; anchorKey?: string; exact?: boolean }
         | undefined;
       if (!detail?.artifactId) return;
-      // H1 — a jump must CLOSE the overlay that covers its target: every
-      // rail row's jump landed behind the rail's full-screen backdrop
-      // (nothing visibly happened until Esc). LedgerDrawer already got
-      // this right; the rail's dispatches route through here.
+      const { artifactId, anchorKey } = detail;
       setShowConversation(false);
-      useArtifactStore.getState().openArtifact(detail.artifactId);
-      if (detail.anchorKey) {
-        // requestAnimationFrame waits one paint — usually enough for the
-        // artifact panel to swap. If the element still isn't there, try
-        // a couple more times before giving up; the artifact may be
-        // mounting async (suspense, dynamic imports, etc.).
-        const tryScroll = (retries: number) => {
-          if (scrollToAnchor(detail.artifactId!, detail.anchorKey!)) return;
-          if (retries > 0) requestAnimationFrame(() => tryScroll(retries - 1));
-        };
-        requestAnimationFrame(() => tryScroll(2));
+      const store = useArtifactStore.getState();
+      if (detail.exact === true) {
+        evt.preventDefault();
+        store.openArtifactExact(artifactId);
+        setSourcePlanJump({ artifactId, anchorKey });
+        return;
+      } else {
+        store.openArtifact(artifactId);
       }
+      if (anchorKey) scrollToAnchorAfterRender(artifactId, anchorKey);
     };
     window.addEventListener("dp:focus-artifact", focus);
     return () => window.removeEventListener("dp:focus-artifact", focus);
-  }, []);
+  }, [focusParams]);
 
   // #838 — `?view=focus`: one artifact, no sidebar. Every hook above still runs
   // (connection, hydration, deep-link replay, sibling sync); only the shell is
@@ -916,7 +913,8 @@ function LiveApp() {
   if (focusParams) {
     return (
       <FocusView
-        artifactId={focusParams.artifactId}
+        key={sourcePlanJump?.artifactId ?? focusParams.artifactId}
+        artifactId={sourcePlanJump?.artifactId ?? focusParams.artifactId}
         requestedSessionId={focusParams.sessionId}
         hydrated={hydrated}
         // The full app's own failure points: past the hydration grace with no
