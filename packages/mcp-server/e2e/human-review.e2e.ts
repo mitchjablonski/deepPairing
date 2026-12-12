@@ -1,9 +1,9 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { buildArtifactUrl, buildCompanionUrl } from "../src/companion-url.js";
-import { DaemonClient } from "../src/daemon/client.js";
-import { readDaemonInfo } from "../src/daemon/lifecycle.js";
-import { createStandaloneSessionId } from "../src/standalone-session-id.js";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { test, expect } from "./test.js";
 import { AttentionDaemon } from "./attention-walkthrough-harness.js";
 
@@ -11,24 +11,39 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
   test.setTimeout(120_000);
   const html = await readFile(new URL("../../../docs/design/human-review/proposal.html", import.meta.url), "utf8");
   const walkthrough = await readFile(new URL("../../../docs/design/human-review/README.md", import.meta.url), "utf8");
-  const title = "Should a draft survive sign-out?";
+  const entry = fileURLToPath(new URL("../dist/cli/init.js", import.meta.url));
+  const exec = promisify(execFile);
   const daemon = await AttentionDaemon.create(info);
 
   try {
-    const meta = readDaemonInfo(daemon.project);
-    if (!meta?.authToken || meta.port !== Number(new URL(daemon.baseURL).port)) {
-      throw new Error("Could not authenticate to the walkthrough daemon");
-    }
-    const session = createStandaloneSessionId(daemon.project);
-    const client = new DaemonClient(meta.port, session, daemon.project, meta.authToken);
-    await client.openStandaloneReview("open", daemon.project, AbortSignal.timeout(10_000));
-    const presented = await client.presentStandalonePage(daemon.project, randomUUID(), {
-      title, htmlBase64: Buffer.from(html, "utf8").toString("base64"),
-    }, AbortSignal.timeout(10_000));
-    expect(presented.structuredContent).toMatchObject({ artifactId: expect.stringMatching(/^art_/) });
-    const artifactId = presented.structuredContent!.artifactId as string;
-    // Standalone CLI receipts add this URL to the daemon's artifact ID.
-    const artifactUrl = buildArtifactUrl(buildCompanionUrl(meta.port, session), artifactId);
+    // Only use public commands and their receipts to advance the review.
+    const cli = async (...args: string[]) => {
+      const { stdout } = await exec(process.execPath, [entry, ...args], {
+        cwd: daemon.project, timeout: 40_000,
+        env: {
+          HOME: daemon.home, USERPROFILE: daemon.home, CLAUDE_CONFIG_DIR: daemon.home,
+          DEEPPAIRING_PROJECT_ROOT: daemon.project, DEEPPAIRING_NO_OPEN: "1",
+          DEEPPAIRING_PORT_BASE: process.env.DEEPPAIRING_PORT_BASE,
+          DEEPPAIRING_PORT_SPAN: process.env.DEEPPAIRING_PORT_SPAN,
+        },
+      });
+      return JSON.parse(stdout);
+    };
+    const present = async (file: string, content: string, sessionId?: string) => {
+      await writeFile(path.join(daemon.project, file), content, "utf8");
+      const receipt = await cli("present", "page", ...(sessionId ? ["--session-id", sessionId] : []), "--file", file);
+      expect(receipt).toMatchObject({
+        artifactId: expect.stringMatching(/^art_/), sessionId: sessionId ?? expect.stringMatching(/^review_/),
+      });
+      const url = new URL(receipt.artifactUrl);
+      expect(url.origin).toBe("http://localhost:" + new URL(daemon.baseURL).port);
+      expect(url.searchParams.get("session")).toBe(receipt.sessionId);
+      expect(url.searchParams.get("artifact")).toBe(receipt.artifactId);
+      return receipt as { sessionId: string; artifactId: string; artifactUrl: string };
+    };
+    const { sessionId: session, artifactId, artifactUrl } = await present("proposal.html", html);
+    const read = (id: string, wait = false) => cli("read-page-feedback", "--session-id", session,
+      "--artifact-id", id, ...(wait ? ["--wait-ms", "30000"] : []));
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(artifactUrl);
@@ -105,7 +120,13 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
         target: { artifactId, htmlAnchor: { kind: "element", locator: "#sign-out", quote, version: 1 } },
       },
     });
-    const commentId: string = body.comment.id;
+    const pending = await read(artifactId, true);
+    expect(pending).toMatchObject({
+      waitStatus: "feedback_available", artifact: { id: artifactId, version: 1, status: "draft" },
+      comments: [{ id: body.comment.id, content: direction, htmlAnchor: body.comment.target.htmlAnchor }],
+    });
+    expect(pending.verdict).toBeUndefined();
+    const { id: commentId, htmlAnchor } = pending.comments[0];
     await expect(artifact.getByTestId("page-annotation").getByText(direction, { exact: true })).toBeVisible();
     expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: artifactId, status: "draft" }));
 
@@ -117,21 +138,23 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
       .replace(/(<p id="recommendation">)[^<]*(<\/p>)/, "$1Proposed safeguard: clear any retained draft when the tab closes.$2");
 
     const successorId = await test.step("Reply to the original note and revise the proposal", async () => {
-      const reply = await client.replyStandaloneComment(
-        daemon.project, randomUUID(), artifactId, commentId, counter, AbortSignal.timeout(10_000),
-      );
-      expect(reply.structuredContent).toMatchObject({
+      const reply = await cli("reply-comment", "--session-id", session, "--artifact-id", artifactId,
+        "--comment-id", commentId, "--request-id", randomUUID(), "--answer", counter);
+      expect(reply).toMatchObject({
         sessionId: session, artifactId, commentId, replyCommentId: expect.any(String),
       });
-      const revision = await client.reviseStandalonePage(
-        daemon.project, randomUUID(), artifactId, Buffer.from(revisedHtml, "utf8").toString("base64"),
-        "Keep recovery private to the original account while the reviewer decides when to offer it.",
-        AbortSignal.timeout(10_000),
-      );
-      expect(revision.structuredContent).toMatchObject({
+      const afterReply = await read(artifactId);
+      expect(afterReply).toMatchObject({ artifact: { id: artifactId, status: "draft" }, comments: [] });
+      expect(afterReply.verdict).toBeUndefined();
+
+      await writeFile(path.join(daemon.project, "proposal-v2.html"), revisedHtml, "utf8");
+      const revision = await cli("revise-page", "--session-id", session, "--artifact-id", artifactId,
+        "--request-id", randomUUID(), "--file", "proposal-v2.html",
+        "--reason", "Keep recovery private to the original account while the reviewer decides when to offer it.");
+      expect(revision).toMatchObject({
         sessionId: session, parentArtifactId: artifactId, artifactId: expect.stringMatching(/^art_/), version: 2, status: "draft",
       });
-      const revisedId = revision.structuredContent!.artifactId as string;
+      const revisedId: string = revision.artifactId;
       expect(revisedId).not.toBe(artifactId);
       expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: artifactId, status: "superseded" }));
       return revisedId;
@@ -179,18 +202,14 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
 
       await page.setViewportSize({ width: 390, height: 900 });
       const openEvidence = async (evidenceHtml: string) => {
-        const presented = await client.presentStandalonePage(daemon.project, randomUUID(), {
-          htmlBase64: Buffer.from(evidenceHtml, "utf8").toString("base64"),
-        }, AbortSignal.timeout(10_000));
-        expect(presented.structuredContent).toMatchObject({ artifactId: expect.stringMatching(/^art_/) });
-        const id = presented.structuredContent!.artifactId as string;
-        await page.goto(buildArtifactUrl(buildCompanionUrl(meta.port, session), id));
+        const { artifactId: id, artifactUrl: link } = await present("evidence.html", evidenceHtml, session);
+        await page.goto(link);
         const evidence = page.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`).getByTestId("page-artifact");
         const evidenceFrame = evidence.frameLocator("iframe");
         const criterion = evidenceFrame.locator("#criterion");
         await expect(criterion).toBeVisible();
         await expect(evidenceFrame.locator("#concern")).toHaveText(
-          "Source concern — Artifact " + artifactId + " (v1), comment " + commentId + " at #sign-out.",
+          "Source concern — Artifact " + artifactId + " (v1), comment " + commentId + " at " + htmlAnchor.locator + ".",
         );
         await expect(evidenceFrame.locator("#open-rule")).toHaveText(openChoice);
         const trace = evidenceFrame.locator("#trace");
@@ -254,13 +273,28 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
         expect(await footer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       }
       await note.fill("");
-      const feedback = await client.readStandalonePageFeedback(daemon.project, stricter.id, AbortSignal.timeout(10_000));
+      const feedback = await read(stricter.id, true);
+      expect(feedback).toMatchObject({ sessionId: session, waitStatus: "feedback_available" });
       expect(feedback.artifact).toEqual({ id: stricter.id, version: 1, status: "draft" });
       expect(feedback.verdict).toBeUndefined();
       expect(feedback.comments).toEqual([expect.objectContaining({
         id: comment.id, content: objection, parentCommentId: null, htmlAnchor: comment.target.htmlAnchor,
       })]);
       expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: successorId, status: "draft" }));
+
+      await page.getByRole("button", { name: "End review…", exact: true }).click();
+      const [ended] = await Promise.all([
+        page.waitForResponse((res) => res.request().method() === "POST" &&
+          new URL(res.url()).pathname === `/api/sessions/${session}/end-review`),
+        page.getByRole("button", { name: "End review", exact: true }).click(),
+      ]);
+      expect(ended.ok()).toBe(true);
+      const history = await read(stricter.id, true);
+      expect(history).toMatchObject({
+        sessionId: session, waitStatus: "session_ended", artifact: feedback.artifact,
+        comments: [{ id: comment.id, content: objection, htmlAnchor: comment.target.htmlAnchor }],
+      });
+      expect(history.verdict).toBeUndefined();
     });
   } finally {
     await daemon.close(info);

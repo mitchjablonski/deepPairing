@@ -34,7 +34,7 @@ If the reviewer wants recovery across restarts, for example, counter with retent
 
 While the review is still open, append `&view=focus` to the original receipt’s `artifactUrl`, keeping its `session` and `artifact` query parameters. The regular Companion link can fall back to the session after the original is superseded. In the original page’s comment list, select the note and open **Thread** to read the reply. Follow **Open v2** to the successor and check that its artifact ID matches the revision receipt. Ask the reviewer to find where their input made a difference and what remains undecided. Check readability at 390px. Keep original feedback and page-level notes reachable on their source version. To challenge anchoring, place identical synthetic comments on the two passages before revision, move one passage and remove another selected phrase. Check whether the reviewer can find both original notes.
 
-The automated walkthrough uses a real browser comment and a synthetic agent response sent through the daemon API. The command sequence above is for the manual walkthrough.
+The automated walkthrough runs the built CLI against a scratch project. It opens the returned link in Chromium, posts a synthetic reviewer comment and uses the first feedback receipt to reply and revise. The response acknowledges the comment without deciding the open choice.
 
 ## Ask what would justify rollout
 
@@ -128,7 +128,7 @@ Give the reader just the page. Ask “What can you establish? What risk remains?
 
 **One missing requirement.** Repeat **Current visible behavior** for a reviewer who also required clearing on tab close. Append “Closing the tab must clear the draft.” to `#criterion` and leave every observation unchanged. Can the reader connect the disclosed gap to the new requirement and request the missing check on `#gap`? The account switch happened in an open tab. If protection of stored text is also required, that is a separate open question.
 
-The automated walkthrough shows the two criterion variants at 390px. It checks that the observations stay the same and that a synthetic objection on `#gap` can be read back on its exact evidence page while the verdict stays open.
+The automated walkthrough shows the two criterion variants at 390px. It checks that the observations stay the same and that a synthetic objection on `#gap` can be read back on its exact evidence page while the verdict stays open. After **End review**, the CLI still returns the objection and reports `session_ended` without a verdict.
 
 A proposal verdict covers the plan. **End review** closes the session without approving delivery.
 
