@@ -948,7 +948,9 @@ export function DecisionArtifactView({ artifact }: { artifact: Artifact }) {
     let latest: Artifact = artifact;
     const seen = new Set<string>([artifact.id]);
     for (;;) {
-      const next = s.artifacts.find((a) => a.parentId === latest.id && !seen.has(a.id));
+      const next = s.artifacts.find((a) =>
+        a.sessionId === artifact.sessionId && a.parentId === latest.id && !seen.has(a.id),
+      );
       if (!next) break;
       seen.add(next.id);
       latest = next;

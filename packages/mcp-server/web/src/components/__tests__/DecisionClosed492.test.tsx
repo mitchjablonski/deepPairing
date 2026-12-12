@@ -79,6 +79,21 @@ describe("#493 review — the card around revisions", () => {
     expect(screen.queryAllByRole("button", { name: /^Select / })).toHaveLength(0);
   });
 
+  it("ignores a sibling session's child and links only the decision's own successor", () => {
+    const v1 = decision("art_d", "dec_d", { status: "superseded" });
+    const sibling = decision("art_foreign", "dec_foreign", { sessionId: "s2", parentId: v1.id, version: 2 });
+    const v2 = decision("art_d2", "dec_d2", { parentId: v1.id, version: 2 });
+    useArtifactStore.setState({ artifacts: [v1, sibling] });
+    render(<DecisionArtifactView artifact={v1} />);
+
+    expect(screen.getByTestId("decision-closed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open the new version →" })).not.toBeInTheDocument();
+
+    act(() => useArtifactStore.setState({ artifacts: [v1, sibling, v2] }));
+    fireEvent.click(screen.getByRole("button", { name: "Open the new version →" }));
+    expect(useArtifactStore.getState().selectedArtifactId).toBe(v2.id);
+  });
+
   it("v1 → v2 (retracted): 'the newer version was withdrawn too', and no link to the withdrawn card", () => {
     const v1 = decision("art_d", "dec_d", { status: "superseded" });
     const v2 = decision("art_d2", "dec_d2", { parentId: "art_d", version: 2, status: "retracted" });

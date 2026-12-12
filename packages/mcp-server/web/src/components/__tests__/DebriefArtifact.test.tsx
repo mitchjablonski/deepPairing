@@ -34,6 +34,8 @@ function lastCommentPost(): any {
 }
 
 beforeEach(() => {
+  // The shared DOM harness resets the bridge sessionHeaders reads.
+  vi.stubGlobal("__dpConnectionStore", { getState: useConnectionStore.getState });
   const previous = useConnectionStore.getState().sessionId;
   useConnectionStore.setState({ sessionId: debriefArtifact.sessionId });
   useArtifactStore.getState().reset();

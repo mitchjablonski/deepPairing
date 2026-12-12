@@ -3,6 +3,7 @@ import type { Artifact } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
 import { useConnectionStore } from "../stores/connection";
 import { useReplayStore } from "../stores/replay";
+import { isClosedDeepLinkStatus } from "../lib/artifactDeepLink";
 import { orderedPendingArtifacts } from "../lib/attention";
 import { sessionLabelsFrom } from "../lib/sessionLabel";
 import { HYDRATION_STALLED_TEXT, RELOAD_TITLE, reloadPage } from "../lib/connectionGrace";
@@ -252,6 +253,8 @@ function FocusNotice({ testId, title, body, sessionId, artifactId, banner, reloa
 
 export interface FocusViewProps {
   artifactId: string;
+  /** An explicit jump to a source inside this tab, distinct from following a live review URL. */
+  exactSource?: boolean;
   /** `?session=` from the link, if any. */
   requestedSessionId: string | null;
   /** The current binding's first snapshot has applied (selectHydratedForBinding). */
@@ -317,7 +320,7 @@ export function resolveFocus(input: {
   return { kind: "loading" };
 }
 
-export function FocusView({ artifactId, requestedSessionId, hydrated, connectionFailed = false, stalled = false, banner, children }: FocusViewProps) {
+export function FocusView({ artifactId, exactSource = false, requestedSessionId, hydrated, connectionFailed = false, stalled = false, banner, children }: FocusViewProps) {
   const artifacts = useArtifactStore((s) => s.artifacts);
   const boundSessionId = useConnectionStore((s) => s.sessionId);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
@@ -374,6 +377,7 @@ export function FocusView({ artifactId, requestedSessionId, hydrated, connection
       page = (
         <FocusDoc
           artifact={res.artifact}
+          exactSource={exactSource}
           artifacts={artifacts}
           replay={res.replay ? replayCursor : null}
           sessionLabel={sessionLabelsFrom(activeSessions)[res.artifact.sessionId] ?? null}
@@ -446,7 +450,8 @@ export function FocusView({ artifactId, requestedSessionId, hydrated, connection
   return <>{page}{children}</>;
 }
 
-function FocusDoc({ artifact, artifacts, sessionLabel, banner, replay }: {
+function FocusDoc({ artifact, exactSource, artifacts, sessionLabel, banner, replay }: {
+  exactSource: boolean;
   artifact: Artifact; artifacts: Artifact[]; sessionLabel: string | null; banner?: ReactNode;
   /** The confirmed replay cursor while replaying; null when live. */
   replay: string | null;
@@ -455,8 +460,8 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner, replay }: {
   const replaying = replay !== null;
   // In replay, related versions exist only up to the cursor.
   const frame = useMemo(
-    () => (replaying && replay ? artifacts.filter((a) => a.sessionId === artifact.sessionId && a.createdAt <= replay) : artifacts),
-    [artifacts, artifact.sessionId, replaying, replay],
+    () => artifacts.filter((a) => a.sessionId === artifact.sessionId && (!replay || a.createdAt <= replay)),
+    [artifacts, artifact.sessionId, replay],
   );
   const newer = useMemo(() => newestDescendant(frame, artifact.id), [frame, artifact.id]);
   const othersWaiting = useMemo(
@@ -484,7 +489,9 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner, replay }: {
     return () => { pane.removeEventListener("scroll", onScroll); ro.disconnect(); mo.disconnect(); };
   }, []);
 
-  if (CLOSED.has(artifact.status) || (artifact.status === "superseded" && !newer)) {
+  // A direct review link still gets the closed notice. An explicit citation
+  // shows the same historical detail and write locks as the full companion.
+  if (!exactSource && (CLOSED.has(artifact.status) || (artifact.status === "superseded" && !newer))) {
     return (
       <FocusNotice
         testId="focus-closed"
@@ -497,6 +504,7 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner, replay }: {
     );
   }
 
+  const sessionOnly = exactSource && isClosedDeepLinkStatus(artifact.status);
   const waiting = !replaying && (artifact.status === "draft" || artifact.status === "reviewing");
   const typeWord = TYPE_WORD[artifact.type] ?? artifact.type;
 
@@ -521,7 +529,18 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner, replay }: {
               <span className="ml-auto" />
               <span className="inline-flex items-center gap-3">
                 {!replaying && <OthersWaitingLink sessionId={artifact.sessionId} count={othersWaiting} />}
-                <OpenFull sessionId={artifact.sessionId} artifactId={artifact.id} />
+                {/* A normal full-companion link to a closed ID falls back to the queue.
+                    Name that destination explicitly instead of promising the cited version. */}
+                {sessionOnly ? (
+                  <a
+                    href={companionSessionHref(artifact.sessionId)}
+                    className="shrink-0 text-2xs text-accent-blue hover:underline whitespace-nowrap"
+                  >
+                    Open session ↗
+                  </a>
+                ) : (
+                  <OpenFull sessionId={artifact.sessionId} artifactId={artifact.id} />
+                )}
               </span>
             </nav>
             <article className="dp-focus-sheet sm:rounded-xl w-full min-w-0 mx-auto max-w-[1140px]">
@@ -530,13 +549,15 @@ function FocusDoc({ artifact, artifacts, sessionLabel, banner, replay }: {
                   <span className="font-semibold text-text-primary">Replay · read-only</span>
                   <span className="text-text-secondary">You're viewing this session's history as it was. Nothing here can be changed.</span>
                   <span className="ml-auto" />
-                  <a
-                    href={companionArtifactHref(artifact.sessionId, artifact.id)}
-                    data-testid="focus-replay-return"
-                    className="text-2xs text-accent-blue hover:underline whitespace-nowrap"
-                  >
-                    Open in full companion ↗
-                  </a>
+                  {!sessionOnly && (
+                    <a
+                      href={companionArtifactHref(artifact.sessionId, artifact.id)}
+                      data-testid="focus-replay-return"
+                      className="text-2xs text-accent-blue hover:underline whitespace-nowrap"
+                    >
+                      Open in full companion ↗
+                    </a>
+                  )}
                 </div>
               )}
               <SettledBanner artifact={artifact} newer={newer} othersWaiting={othersWaiting} checkIn={checkIn} replay={replaying} />
