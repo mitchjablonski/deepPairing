@@ -232,6 +232,25 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
     expect(document.activeElement).toBe(within(composer).getByLabelText("Comment on the selected spot"));
   });
 
+  it("End hides the draft composer and ignores new anchors from its frame", () => {
+    const { reviewEnded, sessionId } = useConnectionStore.getState();
+    try {
+      useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
+      render(<PageArtifact artifact={pageArtifact} />);
+      const win = fakeFrameWindow();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(screen.getByTestId("page-anchor-composer")).toBeInTheDocument();
+
+      act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("page-pointing-bar")).not.toBeInTheDocument();
+      fromFrame(win, { dp: "anchor", anchor: cellAnchor });
+      expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+    } finally {
+      act(() => useConnectionStore.setState({ reviewEnded, sessionId }));
+    }
+  });
+
   it("drops a frame anchor while a companion BUTTON holds focus", () => {
     render(<PageArtifact artifact={pageArtifact} />);
     const win = fakeFrameWindow();

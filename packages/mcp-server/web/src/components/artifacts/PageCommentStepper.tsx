@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { Comment, HtmlAnchor } from "@deeppairing/shared";
 import { htmlAnchorKindLabel } from "../../lib/htmlAnchorDisplay";
 import { stateLabel, type QueueEntry } from "../../lib/pageReviewQueue";
@@ -65,6 +65,26 @@ export interface PageCommentStepperProps {
 const BTN =
   "shrink-0 px-2 py-1 rounded border border-border-default text-2xs text-text-secondary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue pointer-coarse:min-h-[max(44px,2.75rem)] pointer-coarse:min-w-[max(44px,2.75rem)] disabled:opacity-50 disabled:cursor-not-allowed";
 
+type RemovedWriteFocus = { kind: "reply" | "resolve"; element: HTMLElement };
+
+/** A ref cleanup sees focus before React removes the control from the DOM. */
+function useWriteControlRef<T extends HTMLElement>(
+  kind: RemovedWriteFocus["kind"],
+  removedFocusRef: RefObject<RemovedWriteFocus | null>,
+  controlRef?: RefObject<T | null>,
+) {
+  return useCallback((element: T | null) => {
+    if (controlRef) controlRef.current = element;
+    if (!element) return;
+    return () => {
+      if (element.contains(element.ownerDocument.activeElement)) {
+        removedFocusRef.current = { kind, element };
+      }
+      if (controlRef) controlRef.current = null;
+    };
+  }, [kind, removedFocusRef, controlRef]);
+}
+
 export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperProps>(function PageCommentStepper(
   { entry, anchor, thread, position, total, onStep, onClose, onBackToList, onShowOnPage, action, onResolve, onReply, onResize, offlineReason = null, controlRef, maxHeight = null, onReplyingChange },
   ref,
@@ -77,6 +97,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   const [sendingFor, setSendingFor] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const replyBtnRef = useRef<HTMLButtonElement>(null);
+  const resolveBtnRef = useRef<HTMLButtonElement>(null);
   const threadBtnRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef<"reply" | "thread" | null>(null);
   const commentId = entry.comment.id;
@@ -91,6 +112,31 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     setThreadOpen(false);
     setText("");
   }, [commentId]);
+  const replyOpen = replying && !!onReply;
+  const removedFocusRef = useRef<RemovedWriteFocus | null>(null);
+  const attachReplyButton = useWriteControlRef("reply", removedFocusRef, replyBtnRef);
+  const attachResolveButton = useWriteControlRef("resolve", removedFocusRef, resolveBtnRef);
+  const attachReplyBox = useWriteControlRef<HTMLDivElement>("reply", removedFocusRef);
+  useLayoutEffect(() => {
+    const removed = removedFocusRef.current;
+    removedFocusRef.current = null;
+
+    if (!onReply) {
+      if (restoreFocus.current === "reply") restoreFocus.current = null;
+      if (replying) {
+        // An in-flight send must not close a reply again after this write lane disappears.
+        draftRev.current++;
+        setReplying(false);
+      }
+    }
+
+    if (!removed || removed.element.isConnected) return;
+    const lostAction = removed.kind === "reply" ? !onReply : !action || !onResolve;
+    const doc = removed.element.ownerDocument;
+    if (lostAction && doc.activeElement === doc.body) {
+      threadBtnRef.current?.focus({ preventScroll: true });
+    }
+  });
   const firstRender = useRef(true);
   useEffect(() => {
     if (firstRender.current) {
@@ -98,12 +144,12 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
       return;
     }
     onResize?.();
-    if (replying) textRef.current?.focus?.({ preventScroll: true });
+    if (replyOpen) textRef.current?.focus?.({ preventScroll: true });
     else if (restoreFocus.current === "reply") replyBtnRef.current?.focus?.({ preventScroll: true });
     if (restoreFocus.current === "thread") threadBtnRef.current?.focus?.({ preventScroll: true });
     restoreFocus.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [replying, threadOpen]);
+  }, [replyOpen, threadOpen]);
   const closeReply = () => {
     restoreFocus.current = "reply";
     setReplying(false);
@@ -114,13 +160,12 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   };
   /** One dismissal order everywhere: reply box, then thread, then the dock. */
   const dismissInner = (restore = true): boolean => {
-    if (replying) closeReply();
+    if (replyOpen) closeReply();
     else if (threadOpen) closeThread();
     else return false;
     if (!restore) restoreFocus.current = null;
     return true;
   };
-  const resolveBtnRef = useRef<HTMLButtonElement>(null);
   const focusEntry = () => {
     const usable = (b: HTMLButtonElement | null) => (b && !b.disabled ? b : null);
     (usable(replyBtnRef.current) ?? usable(resolveBtnRef.current) ?? threadBtnRef.current)?.focus?.({ preventScroll: true });
@@ -128,7 +173,6 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   useImperativeHandle(controlRef, () => ({ dismissInner, focusEntry }));
   // While this reply box is open the general message box steps back (one
   // place to reply to a comment); it comes back when this one closes.
-  const replyOpen = replying && !!onReply;
   const onReplyingRef = useRef(onReplyingChange);
   onReplyingRef.current = onReplyingChange;
   useEffect(() => {
@@ -255,9 +299,9 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
             </button>
           )}
           <span className="flex-1" />
-          {onReply && !replying && (
+          {onReply && !replyOpen && (
             <button
-              ref={replyBtnRef}
+              ref={attachReplyButton}
               type="button"
               onClick={() => setReplying(true)}
               disabled={!!offlineReason}
@@ -270,7 +314,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           )}
           {action && onResolve && (
             <button
-              ref={resolveBtnRef}
+              ref={attachResolveButton}
               type="button"
               onClick={() => {
                 if (!offlineReason) onResolve();
@@ -284,8 +328,8 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
             </button>
           )}
       </div>
-      {replying && onReply && (
-        <div className="shrink-0 space-y-1.5" data-testid="page-stepper-reply-box">
+      {replyOpen && (
+        <div ref={attachReplyBox} className="shrink-0 space-y-1.5" data-testid="page-stepper-reply-box">
           <textarea
             ref={textRef}
             value={text}

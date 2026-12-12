@@ -501,6 +501,50 @@ describe("#870 round 3 — focus, mixed groups, nearest edge, read-only", () => 
     expect(bar.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
+  it.each(["reply editor", "queue filter"])("End closes a composing reply with focus on the %s", async (focused) => {
+    seed();
+    useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
+    renderWithPositions([60, 300, 480]);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    screen.getByTestId("page-margin-open").focus();
+    await userEvent.keyboard("{Enter}");
+    const bar = within(screen.getByTestId("page-comment-stepper"));
+    await userEvent.click(bar.getByRole("button", { name: "Reply" }));
+    const editor = bar.getByRole("textbox", { name: "Reply to comment 2" });
+    expect(editor).toHaveFocus();
+    await userEvent.type(editor, "An unsent response");
+    const filter = screen.getByTestId("page-queue-filter-all");
+    if (focused === "queue filter") filter.focus();
+
+    act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+
+    expect(editor).not.toBeInTheDocument();
+    expect(focused === "queue filter" ? filter : bar.getByRole("button", { name: "Thread" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(focused === "queue filter"
+      ? filter
+      : screen.getByRole("button", { name: "View the thread of comment 2 in the comment bar" })).toHaveFocus();
+  });
+
+  it.each(["Reply", "Resolve"])("End moves focus from a removed %s button to Thread", async (label) => {
+    seed();
+    useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
+    renderWithPositions([60, 300, 480]);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    await userEvent.click(screen.getByTestId("page-margin-open"));
+    const bar = within(screen.getByTestId("page-comment-stepper"));
+    const action = bar.getByRole("button", { name: label });
+    action.focus();
+    expect(action).toHaveFocus();
+
+    act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+
+    expect(action).not.toBeInTheDocument();
+    expect(bar.getByRole("button", { name: "Thread" })).toHaveFocus();
+  });
+
   it("read-only: the marker offers a neutral View thread, which opens the bar", async () => {
     seed();
     const closed = { ...pageArtifact, status: "rejected" } as typeof pageArtifact;

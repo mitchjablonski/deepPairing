@@ -281,7 +281,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const replayActive = useReplayStore((s) => s.active);
   const lifecycle = reviewLifecycle(artifact.status, replayActive);
-  const readOnly = lifecycle === "closed" || lifecycle === "frozen";
+  // End closes the bound review for writes even if a page is still draft.
+  // The frame composer, marker, queue and stepper all use this same gate.
+  const owner = useArtifactStore((s) => s.owningSession(artifact.id));
+  const reviewEnded = useConnectionStore((s) => s.reviewEnded);
+  const boundSession = useConnectionStore((s) => s.sessionId);
+  const ended = reviewEnded !== null && (!owner || owner === boundSession);
+  const readOnly = ended || lifecycle === "closed" || lifecycle === "frozen";
 
   // #680 slice 3 — what the daemon's file watch did with this version.
   const fileWatch = readFileWatch(artifact.fileWatch);
@@ -297,7 +303,6 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // ordinary rejection widened (origin dropped): every stance is matched
   // forward against page body text, so a page still containing the phrase is
   // refused either way — "Ruled out" stays true.
-  const owner = useArtifactStore((s) => s.owningSession(artifact.id));
   const { rows: rememberedRows, remember } = useRememberedRejections(owner);
   const liveStances = useMemo(() => new Set(rememberedRows.map((r) => r.description)), [rememberedRows]);
   const anchored = useMemo(() => anchoredPageComments(comments), [comments]);
@@ -328,7 +333,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     .join(",");
   const pinStates = useMemo(() => (pinStatesKey ? (pinStatesKey.split(",") as PinStateValue[]) : []), [pinStatesKey]);
 
-  const [draft, setDraft] = useState<HtmlAnchor | null>(null);
+  const [draftAnchor, setDraft] = useState<HtmlAnchor | null>(null);
+  const draft = readOnly ? null : draftAnchor;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [openNonce, setOpenNonce] = useState(0);
@@ -459,14 +465,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     setPinAsks(null);
     setAskPinStatus(null);
   }, [artifact.id]);
-  const [annotate, setAnnotate] = useState(true);
+  const [pointing, setPointing] = useState(true);
+  const annotate = !readOnly && pointing;
   // #714 gap 9 — keyboard comment mode (arrow/Tab between blocks in the
   // frame, Enter to comment). Only while pointing is on.
   const [kbd, setKbd] = useState(false);
   // Off once the page's own scripts run (#725): the cursor's block names are
   // ignored then (agent script could forge them), so the mode would be silent
   // for a screen reader while still taking the arrow keys.
-  const kbdOn = kbd && annotate && !readOnly && !running;
+  const kbdOn = kbd && annotate && !running;
   const kbdOnRef = useRef(kbdOn);
   kbdOnRef.current = kbdOn;
   // #856 — comment mode: the hover outline follows the pointer. Off by
@@ -474,7 +481,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // comment ("Move here") shows the outline too, whatever the mode.
   const commentMode = usePreferencesStore((s) => s.pageCommentMode);
   const setCommentMode = usePreferencesStore((s) => s.setPageCommentMode);
-  const hoverOutline = annotate && !readOnly && (commentMode || pick !== null);
+  const hoverOutline = annotate && (commentMode || pick !== null);
   // #714 gap 13 — the expanded (full-window) review, the shortcut popover,
   // and the screen-reader live region.
   const [expanded, setExpanded] = useState(false);
@@ -616,7 +623,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         // identity and could flip it) and only while the reviewer is actually
         // in THIS page's frame. After Run the toggle and the companion-level
         // shortcut still work.
-        if (!readOnly && !runningRef.current && frameOwnsFocusRef.current(element)) setAnnotate((a) => !a);
+        if (!readOnly && !runningRef.current && frameOwnsFocusRef.current(element)) setPointing((a) => !a);
         return;
       }
       // #714 gap 9 — the reviewer left keyboard comment mode inside the page.
@@ -726,7 +733,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       if (!root || !root.isConnected || root.closest("[inert]")) return;
       if (useArtifactStore.getState().selectedArtifactId !== artifactIdRef.current) return;
       e.preventDefault();
-      setAnnotate((a) => !a);
+      setPointing((a) => !a);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -989,7 +996,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const next = !(kbd && annotate);
     setKbd(next);
     if (next) {
-      setAnnotate(true);
+      setPointing(true);
       iframeRef.current?.focus?.();
     }
     announce(
@@ -1009,7 +1016,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (readOnly) return;
     const next = !(commentMode && annotate);
     setCommentMode(next);
-    if (next) setAnnotate(true);
+    if (next) setPointing(true);
     announce(
       next
         ? "Comment mode on. An outline follows the element under the pointer; click it to comment."
@@ -1088,12 +1095,6 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missingCount]);
 
-  // End closes the bound review for writes, even if its artifact is still draft.
-  const reviewEnded = useConnectionStore((s) => s.reviewEnded);
-  const boundSession = useConnectionStore((s) => s.sessionId);
-  const ended = reviewEnded !== null && (!owner || owner === boundSession);
-  const canRespond = !readOnly && !ended;
-
   /** #714 — Resolve / Reopen a plain comment from the queue, over the
    *  existing humanResolvedAt resolution. */
   const markQuestionResolved = useArtifactStore((s) => s.markQuestionResolved);
@@ -1101,7 +1102,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const onResolve = useCallback(
     (commentId: string, resolve: boolean) => {
       // Offline: the buttons are disabled; never post from here either.
-      if (!canRespond || offlineReason) return;
+      if (readOnly || offlineReason) return;
       const n = anchored.findIndex((c) => c.id === commentId) + 1;
       const op = resolve ? markQuestionResolved(commentId) : reopenComment(commentId);
       void op.then(
@@ -1109,7 +1110,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         () => {},
       );
     },
-    [anchored, markQuestionResolved, reopenComment, announce, canRespond, offlineReason],
+    [anchored, markQuestionResolved, reopenComment, announce, readOnly, offlineReason],
   );
 
   // #727 — re-anchor an orphaned comment. Never on a read-only or closed page, nor once
@@ -1117,14 +1118,14 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // offline the button is disabled, like Resolve.
   // An approved page is late-commentable but closed for moves: the daemon
   // refuses a re-anchor onto it (page_closed), so don't offer one.
-  const canMove = canRespond && !isClosedArtifactStatus(artifact.status);
+  const canMove = !readOnly && !isClosedArtifactStatus(artifact.status);
   const reanchorComment = useArtifactStore((s) => s.reanchorComment);
   /** Leave pick mode. `focusId` gets the comment's row back into view and
    *  focus (Enter on it opens its thread). */
   const endPick = useCallback((focusId: string | null, said: string | null) => {
     // Pointing goes back to what it was before picking turned it on.
     const before = pickRef.current;
-    if (before) setAnnotate(before.pointing);
+    if (before) setPointing(before.pointing);
     setPick(null);
     setPickTo(null);
     movingRef.current = false;
@@ -1151,7 +1152,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         pointing: pointingRef.current,
       });
       // Pointing on: the next click or selection in the page is the new spot.
-      setAnnotate(true);
+      setPointing(true);
       setHighlightId(commentId);
       announce(
         `Re-anchoring comment ${n}. Click or select its new spot in the page, use keyboard commenting, or pick a section in the outline. Escape cancels.`,
@@ -1391,7 +1392,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const replyToAsk = (index: number) => {
     const ask = asks[index];
     const anchor = ask ? askAnchor(ask) : null;
-    if (!ask || !anchor || !canRespond) return;
+    if (!ask || !anchor || readOnly) return;
     postToFrame({ dp: "focus-ask", index, locator: ask.locator });
     acceptingFrame.current = null;
     setDraft({ ...anchor, version: artifact.version });
@@ -1436,7 +1437,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     closeComposer();
   };
   const composer =
-    draft && !readOnly ? (
+    draft ? (
       <div
         className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2"
         ref={composerBoxRef}
@@ -1501,7 +1502,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       liveStances={liveStances}
       variant={variant}
       onStep={stepComment}
-      onResolve={canRespond ? onResolve : undefined}
+      onResolve={readOnly ? undefined : onResolve}
       askAnswerIds={askAnswerIds}
       offlineReason={offlineReason}
       onReanchor={canMove ? startPick : undefined}
@@ -1693,7 +1694,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const submitComment = useArtifactStore((s) => s.submitComment);
   const stepperEl = stepperEntry ? (() => {
     const c = stepperEntry.comment;
-    const action = canRespond ? resolveAction(stepperEntry, { answersAsk: askAnswerIds.has(c.id) }) : null;
+    const action = readOnly ? null : resolveAction(stepperEntry, { answersAsk: askAnswerIds.has(c.id) });
     const position = nav.order.indexOf(c.id) + 1;
     return (
       <PageCommentStepper
@@ -1712,7 +1713,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         action={action}
         onResolve={action ? () => onResolve(c.id, action.kind === "resolve") : undefined}
         onReply={
-          canRespond
+          !readOnly
             ? (text) => submitComment(artifact.id, text, { htmlAnchor: pinAnchor(c) }, { parentCommentId: c.id })
             : undefined
         }
@@ -1927,7 +1928,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-pointing-bar">
           <button
             type="button"
-            onClick={() => setAnnotate((a) => !a)}
+            onClick={() => setPointing((a) => !a)}
             aria-pressed={annotate}
             aria-describedby={hintId}
             aria-keyshortcuts="Control+I Meta+I"
@@ -1990,7 +1991,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         </div>
       )}
       <PageRenderIssues diagnostics={diagnostics} />
-      <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={!canRespond} onJump={jumpToAsk} onReply={replyToAsk} />
+      <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} />
       {pick && (
         // #727 — pick mode, compact and above the frame (never over it, and
         // clear of the composer, which stays shut while picking).
@@ -2132,8 +2133,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               onPick={pickFromRail}
               onOpen={openFromRail}
               onOpenGroup={openGroupFromRail}
-              canReply={canRespond}
-              canResolve={canRespond}
+              canReply={!readOnly}
+              canResolve={!readOnly}
             />
           )}
           <div
