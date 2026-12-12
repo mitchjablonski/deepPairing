@@ -460,13 +460,14 @@ const MAX_NUDGES_SPELLED_OUT = 2;
  */
 /**
  * #866 — true when the preflight admitted this proposal although it matched a
- * stance in a removing/replacing context. The inline elicitation (Accept /
+ * stance in a removing/replacing context, or (slice 2) through an alias the
+ * human confirmed. The inline elicitation (Accept /
  * Decline) can't show that caution, so every present_* quick-approve path
  * skips itself for such a proposal: the human reviews it in the companion,
  * where the preflight breadcrumb names the stance before any approval.
  */
 export function hasNegatedStanceMatch(trace: PreflightTracePartial | undefined): boolean {
-  return !!trace?.nearMisses?.some((n) => n.negated);
+  return !!trace?.nearMisses?.some((n) => n.negated || n.alias);
 }
 
 export function formatPreflightTraceSummary(trace: PreflightTracePartial): string {
@@ -492,6 +493,12 @@ export function formatPreflightTraceSummary(trace: PreflightTracePartial): strin
     out += ` Stance check (not a block): this mentions your pair's rejected approach "${n.concept}" in a removing or replacing context, ` +
       `so it was admitted instead of refused${n.reason ? ` (their reason: "${n.reason}")` : ""}. ` +
       `If it actually brings that approach back, withdraw it and propose an alternative.`;
+  }
+  // #866 slice 2 — a confirmed alias matched: admitted for the human's review.
+  for (const n of nm.filter((x) => x.alias && !x.negated)) {
+    out += ` Stance check (not a block): this matches "${n.alias}", which your pair confirmed as another name for their rejected approach "${n.concept}"` +
+      `${n.reason ? ` (their reason: "${n.reason}")` : ""}, so it waits for their review in the companion. ` +
+      `If it is that approach, withdraw it and propose an alternative.`;
   }
   const globals = nm.filter((n) => n.source === "global");
   // Q2 review LOW — cap the concatenation. Every additional nudge dilutes the

@@ -677,6 +677,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
           properties: {
             text: { type: "string", description: "The human's words, verbatim: \"<what to avoid> -- <why>\". The reason after \" -- \" is required." },
             requestedBy: { type: "string", enum: ["user"], description: "Who asked. Only \"user\" is accepted: this tool never records on the agent's own initiative." },
+            suggestedAliases: { type: "array", items: { type: "string" }, maxItems: 12, description: "Optional. Other short names for the same approach that you SUGGEST (e.g. \"store raw passwords\" for \"plaintext password storage\"). Inert until the human confirms one in the companion's stance list; a confirmed alias makes a match ask, never refuse. You cannot confirm them." },
           },
           required: ["text", "requestedBy"],
         },

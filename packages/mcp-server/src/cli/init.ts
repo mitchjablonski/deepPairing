@@ -1548,6 +1548,9 @@ ${helpInvocations}
     dp stance list [--json]                List stances in THIS project with IDs (omits team.json rules)
     dp stance retire <id>                  Retire a stance in THIS project by ID (interactive only:
                                            shows the stance and asks for a typed "retire")
+    dp stance alias <id> add|remove <alias>
+                                           Confirm or remove another name for a stance in THIS project
+                                           (interactive only; an alias match asks, it never refuses)
     dp stance allow <blockId>              Allow ONE blocked proposal past your stance, once (interactive
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
@@ -1726,11 +1729,11 @@ ${helpInvocations}
     console.error(`  ${red("✗")} list failed: ${errorMessage(err)}`);
     process.exit(1);
   });
-} else if (cmd === "stance" && (args[1] === "add" || args[1] === "list" || args[1] === "retire")) {
+} else if (cmd === "stance" && (args[1] === "add" || args[1] === "list" || args[1] === "retire" || args[1] === "alias")) {
   // #620 — project-local stance commands; shares store/stance-add.ts with the
   // record_stance MCP tool behind /deeppairing:reject.
   const sub = args[1];
-  import("./stance-add.js").then(async ({ runStanceAddCommand, runStanceListCommand, runStanceRetireCommand }) => {
+  import("./stance-add.js").then(async ({ runStanceAddCommand, runStanceListCommand, runStanceRetireCommand, runStanceAliasCommand }) => {
     const baseIo = {
       projectRoot: cwd,
       env: process.env,
@@ -1738,20 +1741,23 @@ ${helpInvocations}
       write: (t: string) => { process.stdout.write(t); },
       writeErr: (t: string) => { process.stderr.write(t); },
     };
+    const interactiveIo = {
+      ...baseIo,
+      stdoutIsTTY: !!process.stdout.isTTY,
+      readLine: async (prompt: string) => {
+        const { createInterface } = await import("node:readline/promises");
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try { return await rl.question(prompt); } catch { return null; } finally { rl.close(); }
+      },
+      openStore: openPreferencesStore,
+    };
     process.exitCode = await (sub === "add"
       ? runStanceAddCommand(args.slice(2), { ...baseIo, openStore: openSeedStore })
       : sub === "list"
         ? runStanceListCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore })
-        : runStanceRetireCommand(args.slice(2), {
-          ...baseIo,
-          stdoutIsTTY: !!process.stdout.isTTY,
-          readLine: async (prompt) => {
-            const { createInterface } = await import("node:readline/promises");
-            const rl = createInterface({ input: process.stdin, output: process.stdout });
-            try { return await rl.question(prompt); } catch { return null; } finally { rl.close(); }
-          },
-          openStore: openPreferencesStore,
-        }));
+        : sub === "alias"
+          ? runStanceAliasCommand(args.slice(2), interactiveIo)
+          : runStanceRetireCommand(args.slice(2), interactiveIo));
   }).catch((err) => {
     console.error(`  ${red("✗")} stance ${sub} failed: ${errorMessage(err)}`);
     process.exitCode = 1;

@@ -50,6 +50,10 @@ the same call, that gate governs: its decision and its reason come first, and
 the stance appears after it as a short note with no Allow/Deny wording (so a
 strict stop's 1,800-character cap trims the note, never the stop reason).
 
+The same holds for a match on a stance's human-confirmed alias (#866 slice 2):
+an ask in both modes, never a block. Its reason starts with
+`REJECTED_APPROACH_ASK` and names the stance and the alias.
+
 `present_*` proposals with such a caution skip the opt-in terminal quick-approve
 prompt (`DEEPPAIRING_TERMINAL_APPROVE`), which can't show the caution; they go
 to review in the companion, where the preflight breadcrumb names the stance.

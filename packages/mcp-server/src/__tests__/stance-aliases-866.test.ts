@@ -1,0 +1,363 @@
+/**
+ * #866 slice 2 — human-confirmed aliases per stance.
+ *
+ * An alias is another name for a rejected approach that a HUMAN confirmed. It
+ * widens what the gate catches, so:
+ *  - it ASKS, never blocks (hook: ask even under strict-stop; present_*:
+ *    admitted with an `alias` near-miss that skips every quick-approve);
+ *  - it obeys the stance's own rules (phrase, or all words in one line or
+ *    sentence; negation guard);
+ *  - it is written only by the human doors (companion route, interactive
+ *    `deeppairing stance alias`); MCP can only SUGGEST, and a suggestion is
+ *    inert.
+ * Real FileStore, real matcher, real hook core, real MCP server. No mocks.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createMcpServer } from "../mcp/server.js";
+import { FileStore } from "../store/file-store.js";
+import { withGlobalStore, type GlobalStoreFixture } from "./global-store-fixture.js";
+import {
+  cleanStanceAliases,
+  findStanceAliasMatch,
+  runPreflight,
+  MAX_STANCE_ALIASES,
+} from "../mcp/preflight-validator.js";
+import { evaluatePreflightHook, preflightHookOutput, resolvePreflightMode } from "../cli/preflight-hook-core.js";
+import { hasNegatedStanceMatch, formatPreflightTraceSummary } from "../mcp/tool-helpers.js";
+import { stanceIdOf, validateStanceAlias, validateStanceAliasEdit, listProjectStances } from "../store/stance-add.js";
+import { runStanceAliasCommand, type StanceAliasIo } from "../cli/stance-add.js";
+import { createRoutesTestContext, destroyRoutesTestContext } from "../http/__tests__/routes.harness.js";
+import type { RejectedApproach } from "../store/store-interface.js";
+
+const PW: RejectedApproach = {
+  description: "plaintext password storage",
+  concept: "plaintext password storage",
+  reason: "hash with argon2id",
+  aliases: ["store raw passwords", "md5 password"],
+};
+
+const fixtures: GlobalStoreFixture[] = [];
+const dirs: string[] = [];
+afterEach(() => {
+  for (const f of fixtures.splice(0)) f.dispose();
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+function project(prefix = "dp-866a-"): { fx: GlobalStoreFixture; root: string; store: FileStore } {
+  const fx = withGlobalStore(prefix);
+  fixtures.push(fx);
+  const store = fx.track(new FileStore(fx.dir, "s866a"));
+  return { fx, root: fx.dir, store };
+}
+
+function rawProject(rows: unknown[]): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dp-866a-raw-"));
+  dirs.push(root);
+  fs.mkdirSync(path.join(root, ".deeppairing"));
+  fs.writeFileSync(path.join(root, ".deeppairing", "preferences.json"), JSON.stringify({ rejectedApproaches: rows }));
+  return root;
+}
+
+function prefsRaw(root: string): string {
+  return fs.readFileSync(path.join(root, ".deeppairing", "preferences.json"), "utf-8");
+}
+
+const present = (text: string, rows: RejectedApproach[]) =>
+  runPreflight({ toolName: "present_plan", proposalStrings: [text], rejectedApproaches: rows, teamPreferences: [] });
+
+function hook(root: string, text: string, mode: "ask" | "strict-stop" = "strict-stop") {
+  const cfg = resolvePreflightMode(mode);
+  const d = evaluatePreflightHook({
+    toolName: "Edit",
+    toolInput: { file_path: path.join(root, "src/f.ts"), old_string: "x", new_string: text },
+    projectRoot: root,
+    mode: cfg.mode,
+    env: { DEEPPAIRING_GUARDRAIL_BACKSTOP: "off" },
+  });
+  return { d, out: d.fire ? preflightHookOutput(d, cfg) : null };
+}
+
+describe("#866 slice 2 — alias matching (matcher)", () => {
+  it("matches an alias as a phrase, or all its words in ONE line or sentence", () => {
+    expect(findStanceAliasMatch(["We store raw passwords in the users table"], [PW], { negationGuard: true })).toMatchObject({ alias: "store raw passwords", via: "surface" });
+    expect(findStanceAliasMatch(["Passwords are stored raw for now"], [PW], { negationGuard: true })).toMatchObject({ alias: "store raw passwords", via: "concept" });
+    // Locality: the words split across sentences don't count.
+    expect(findStanceAliasMatch(["We store the session. Raw logs go to disk. Passwords are hashed."], [PW], { negationGuard: true })).toBeNull();
+  });
+
+  it("an alias in a removing or replacing context is negated; one without a cue is not", () => {
+    const m = findStanceAliasMatch(["Replace the md5 password hashes with argon2id"], [PW], { negationGuard: true });
+    expect(m?.negated?.cue).toBeTruthy();
+    expect(findStanceAliasMatch(["Hash each md5 password again"], [PW], { negationGuard: true })?.negated).toBeUndefined();
+  });
+
+  it("has no reverse lane and no colon split: a short proposal inside an alias, or the text after a colon, is not a match", () => {
+    const rows: RejectedApproach[] = [{ description: "shell execution with unsanitized input", aliases: ["shell: true", "child_process exec"] }];
+    expect(findStanceAliasMatch(["exec"], rows)).toBeNull();
+    expect(findStanceAliasMatch(["return true"], rows)).toBeNull();
+    expect(findStanceAliasMatch(["spawn(cmd, { shell: true })"], rows)).toMatchObject({ alias: "shell: true" });
+  });
+
+  it("never reads a page rule-out's aliases, or suggestions", () => {
+    expect(findStanceAliasMatch(["store raw passwords"], [{ ...PW, origin: "page_rule_out" }])).toBeNull();
+    expect(findStanceAliasMatch(["store raw passwords"], [{ ...PW, aliases: undefined, suggestedAliases: ["store raw passwords"] }])).toBeNull();
+  });
+
+  it("cleanStanceAliases ignores junk entries instead of throwing", () => {
+    expect(cleanStanceAliases([" store  raw passwords ", 42, null, "x", "STORE RAW PASSWORDS", "a".repeat(61)])).toEqual(["store raw passwords"]);
+    expect(cleanStanceAliases("nope")).toEqual([]);
+    expect(cleanStanceAliases(Array.from({ length: 30 }, (_, i) => `alias number ${i}`))).toHaveLength(MAX_STANCE_ALIASES);
+  });
+});
+
+describe("#866 slice 2 — an alias asks, never blocks (present_* and hook parity)", () => {
+  it("present_*: admitted with a caution and an `alias` near-miss that skips quick-approve", () => {
+    const r = present("Store raw passwords so support can read them", [PW]);
+    expect(r.blocked).toBe(false);
+    if (r.blocked) return;
+    expect(r.caution?.message).toMatch(/^REJECTED_APPROACH_ASK: /);
+    expect(r.caution?.message).toContain('"store raw passwords"');
+    expect(r.caution?.message).toContain('"plaintext password storage"');
+    expect(r.caution?.match.alias).toBe("store raw passwords");
+    const nm = r.trace.nearMisses.find((n) => n.alias);
+    expect(nm).toMatchObject({ source: "session", concept: "plaintext password storage", alias: "store raw passwords" });
+    expect(hasNegatedStanceMatch(r.trace)).toBe(true);
+    expect(formatPreflightTraceSummary(r.trace)).toContain("Stance check (not a block)");
+  });
+
+  it("the stance's own words still hard-block, whatever the aliases say", () => {
+    const r = present("Use plaintext password storage", [PW]);
+    expect(r.blocked).toBe(true);
+  });
+
+  it("a negated alias asks nothing and skips nothing", () => {
+    const r = present("Replace the md5 password column with argon2id hashes", [PW]);
+    expect(r.blocked).toBe(false);
+    if (r.blocked) return;
+    expect(r.caution).toBeUndefined();
+    expect(hasNegatedStanceMatch(r.trace)).toBe(false);
+  });
+
+  it("hook: an alias asks even under strict-stop, naming the stance and the alias; the same text asks on present_*", () => {
+    const root = rawProject([PW]);
+    for (const text of ["const sql = 'store raw passwords';", "// passwords are stored raw here"]) {
+      const { d, out } = hook(root, text, "strict-stop");
+      expect(d.fire).toBe(true);
+      expect(d.askOnly).toBe(true);
+      expect(out!.hookSpecificOutput.permissionDecision).toBe("ask");
+      expect(out!.hookSpecificOutput.permissionDecisionReason).toContain("REJECTED_APPROACH_ASK");
+      expect(out!.hookSpecificOutput.permissionDecisionReason).toContain("plaintext password storage");
+      expect(present(text, [PW]).blocked).toBe(false);
+      expect((present(text, [PW]) as { caution?: unknown }).caution).toBeTruthy();
+    }
+  });
+
+  it("hook: suggested aliases are never read (inert), and junk alias values don't disable the stance", () => {
+    const root = rawProject([{ description: "plaintext password storage", concept: "plaintext password storage", suggestedAliases: ["store raw passwords"], aliases: [7, "store raw passwords"] }]);
+    expect(hook(root, "store raw passwords").d.askOnly).toBe(true);
+    const suggestedOnly = rawProject([{ description: "plaintext password storage", concept: "plaintext password storage", suggestedAliases: ["store raw passwords"] }]);
+    expect(hook(suggestedOnly, "store raw passwords").d.fire).toBe(false);
+    expect(hook(suggestedOnly, "plaintext password storage").out!.hookSpecificOutput.permissionDecision).toBe("deny");
+  });
+});
+
+describe("#866 slice 2 — store: lossless alias edits; suggestions stay inert", () => {
+  it("updateStanceAliases changes only the matching row, keeps unknown fields, and moves a confirmed suggestion", () => {
+    const root = rawProject([
+      "legacy string stance",
+      { description: "plaintext password storage", concept: "plaintext password storage", reason: "hash", suggestedAliases: ["store raw passwords", "md5 password"], futureField: { a: 1 } },
+      { description: "other stance", concept: "other stance", futureField: 2 },
+    ]);
+    const store = FileStore.openPreferencesStore(root);
+    try {
+      const before = JSON.parse(prefsRaw(root)).rejectedApproaches;
+      const id = stanceIdOf({ description: "plaintext password storage", concept: "plaintext password storage" });
+      const r = store.updateStanceAliases(id, { add: ["store raw passwords"] });
+      expect(r).toMatchObject({ status: "updated", aliases: ["store raw passwords"], suggestedAliases: ["md5 password"] });
+      const after = JSON.parse(prefsRaw(root)).rejectedApproaches;
+      expect(after[0]).toEqual(before[0]);
+      expect(after[2]).toEqual(before[2]);
+      expect(after[1]).toMatchObject({ futureField: { a: 1 }, aliases: ["store raw passwords"], suggestedAliases: ["md5 password"] });
+      // Remove dismisses from both lists; empty lists are dropped.
+      expect(store.updateStanceAliases(id, { remove: ["STORE RAW PASSWORDS", "md5 password"] })).toMatchObject({ status: "updated", aliases: [], suggestedAliases: [] });
+      expect(JSON.parse(prefsRaw(root)).rejectedApproaches[1]).not.toHaveProperty("aliases");
+      expect(store.updateStanceAliases(id, { remove: ["nothing"] }).status).toBe("unchanged");
+      expect(store.updateStanceAliases("st_0000000000", { add: ["x y z"] }).status).toBe("not_found");
+      // A legacy string row can take an alias (it becomes an object).
+      const legacyId = stanceIdOf({ description: "legacy string stance" });
+      expect(store.updateStanceAliases(legacyId, { add: ["old way"] }).status).toBe("updated");
+      expect(JSON.parse(prefsRaw(root)).rejectedApproaches[0]).toEqual({ description: "legacy string stance", aliases: ["old way"] });
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("another write (a new rejection) keeps aliases and suggestions", () => {
+    const { store, root } = project();
+    store.recordRejectedApproach({ description: "plaintext password storage", concept: "plaintext password storage" });
+    const id = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
+    store.updateStanceAliases(id, { add: ["store raw passwords"] });
+    store.recordRejectedApproach({ description: "redis for caching", concept: "redis for caching" });
+    const row = JSON.parse(prefsRaw(root)).rejectedApproaches.find((r: { description: string }) => r.description === "plaintext password storage");
+    expect(row.aliases).toEqual(["store raw passwords"]);
+  });
+
+  it("validateStanceAlias: bounds, hidden characters, secrets, recovery paths; short command spellings are fine", () => {
+    expect(validateStanceAlias("sh -c")).toEqual({ ok: true, alias: "sh -c" });
+    expect(validateStanceAlias("  curl   -k ")).toEqual({ ok: true, alias: "curl -k" });
+    expect(validateStanceAlias("ab").ok).toBe(false);
+    expect(validateStanceAlias("a".repeat(61)).ok).toBe(false);
+    expect(validateStanceAlias("raw​passwords").ok).toBe(false);
+    expect(validateStanceAlias("AKIAIOSFODNN7EXAMPLE").ok).toBe(false);
+    expect(validateStanceAlias("stance retire").ok).toBe(false);
+    expect(validateStanceAlias(5).ok).toBe(false);
+    const many = Array.from({ length: MAX_STANCE_ALIASES }, (_, i) => `alias number ${i}`);
+    expect(validateStanceAliasEdit(many, ["one more alias"]).ok).toBe(false);
+    expect(validateStanceAliasEdit(many, ["one more alias"], ["alias number 0"]).ok).toBe(true);
+  });
+});
+
+async function mcpOver(store: FileStore) {
+  const { server } = createMcpServer(store, () => {}, 4000);
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  const client = new Client({ name: "t866", version: "1" });
+  await client.connect(ct);
+  return client;
+}
+
+describe("#866 slice 2 — MCP can only suggest", () => {
+  it("record_stance stores suggestedAliases inert, never as aliases; the gate ignores them", async () => {
+    const { store, root } = project();
+    const client = await mcpOver(store);
+    const r = await client.callTool({
+      name: "record_stance",
+      arguments: { text: "plaintext password storage -- hash with argon2id", requestedBy: "user", suggestedAliases: ["store raw passwords", "x", 3] },
+    });
+    const text = (r.content as Array<{ text?: string }>).map((b) => b.text ?? "").join("");
+    expect(r.isError).toBeFalsy();
+    expect(text).toContain("Suggested aliases saved for the human to review");
+    expect(text).toMatch(/2 suggested aliases were not saved/);
+    const row = JSON.parse(prefsRaw(root)).rejectedApproaches[0];
+    expect(row.suggestedAliases).toEqual(["store raw passwords"]);
+    expect(row).not.toHaveProperty("aliases");
+    expect(present("store raw passwords", store.getSessionMemory().rejectedApproaches).blocked).toBe(false);
+    expect((present("store raw passwords", store.getSessionMemory().rejectedApproaches) as { caution?: unknown }).caution).toBeUndefined();
+
+    // A repeat on the existing stance merges suggestions without rewriting it.
+    await client.callTool({ name: "record_stance", arguments: { text: "plaintext password storage -- another reason", requestedBy: "user", suggestedAliases: ["md5 password"] } });
+    const again = JSON.parse(prefsRaw(root)).rejectedApproaches;
+    expect(again).toHaveLength(1);
+    expect(again[0]).toMatchObject({ reason: "hash with argon2id", suggestedAliases: ["store raw passwords", "md5 password"] });
+    expect(again[0]).not.toHaveProperty("aliases");
+    await client.close();
+  });
+
+  it("no MCP tool takes an `aliases` argument, and none confirms one", async () => {
+    const { store } = project();
+    const client = await mcpOver(store);
+    const { tools } = await client.listTools();
+    for (const t of tools) {
+      const props = Object.keys((t.inputSchema as { properties?: Record<string, unknown> }).properties ?? {});
+      expect(props, t.name).not.toContain("aliases");
+    }
+    expect(tools.map((t) => t.name).filter((n) => /alias/i.test(n))).toEqual([]);
+    // Even an `aliases` field smuggled into record_stance is not stored as aliases.
+    await client.callTool({ name: "record_stance", arguments: { text: "redis for caching -- costs", requestedBy: "user", aliases: ["memcached"] } });
+    const rows = store.getSessionMemory().rejectedApproaches;
+    expect(rows.find((r) => r.description === "redis for caching")?.aliases).toBeUndefined();
+    await client.close();
+  });
+});
+
+function aliasIo(root: string, fx: GlobalStoreFixture, over: Partial<StanceAliasIo> = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const prompts: string[] = [];
+  const io: StanceAliasIo = {
+    projectRoot: root,
+    env: {},
+    stdinIsTTY: true,
+    stdoutIsTTY: true,
+    write: (t) => { out.push(t); },
+    writeErr: (t) => { err.push(t); },
+    readLine: async (p) => { prompts.push(p); return "alias"; },
+    openStore: async (r) => fx.track(FileStore.openPreferencesStore(r)),
+    homeDir: path.join(os.tmpdir(), "dp-866a-no-such-home"),
+    ...over,
+  };
+  return { io, out, err, prompts };
+}
+
+describe("#866 slice 2 — `deeppairing stance alias` (human terminal door)", () => {
+  it("adds and removes with a typed confirmation; the alias text may start with '-'", async () => {
+    const { fx, root, store } = project();
+    store.recordRejectedApproach({ description: "disabling tls certificate verification", concept: "disabling tls certificate verification" });
+    const id = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
+    const a = aliasIo(root, fx);
+    expect(await runStanceAliasCommand([id, "add", "curl", "-k"], a.io)).toBe(0);
+    expect(a.prompts).toEqual(["  Type alias to confirm: "]);
+    expect(a.out.join("")).toContain('Add:      "curl -k"');
+    expect((await listProjectStances(store)).find((s) => s.id === id)?.aliases).toEqual(["curl -k"]);
+    const b = aliasIo(root, fx);
+    expect(await runStanceAliasCommand([id, "remove", "curl -k"], b.io)).toBe(0);
+    expect((await listProjectStances(store)).find((s) => s.id === id)?.aliases).toBeUndefined();
+  });
+
+  it("refuses inside Claude Code, in CI, without a TTY, with a flag for the id/verb, or unconfirmed — and writes nothing", async () => {
+    const { fx, root, store } = project();
+    store.recordRejectedApproach({ description: "plaintext password storage", concept: "plaintext password storage" });
+    const id = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
+    const before = prefsRaw(root);
+    const cases: Array<[string[], Partial<StanceAliasIo>, RegExp]> = [
+      [[id, "add", "store raw passwords"], { env: { CLAUDECODE: "1" } }, /refuses to run inside Claude Code/],
+      [[id, "add", "store raw passwords"], { env: { CI: "true" } }, /refuses to run in CI/],
+      [[id, "add", "store raw passwords"], { stdinIsTTY: false }, /needs an interactive terminal/],
+      [[id, "add", "store raw passwords"], { stdoutIsTTY: false }, /needs an interactive terminal/],
+      [["--yes", "add", "store raw passwords"], {}, /takes no flags/],
+      [[id, "add", "store raw passwords"], { readLine: async () => "yes" }, /Not confirmed/],
+      [[id, "add", "ab"], {}, /too short/],
+      [["st_0000000000", "add", "store raw passwords"], {}, /No stance with id/],
+      [[id, "remove", "never added"], {}, /not an alias or suggestion/],
+    ];
+    for (const [args, over, re] of cases) {
+      const x = aliasIo(root, fx, over);
+      expect(await runStanceAliasCommand(args, x.io), args.join(" ")).toBe(1);
+      expect(x.err.join(""), args.join(" ")).toMatch(re);
+    }
+    expect(prefsRaw(root)).toBe(before);
+  });
+});
+
+describe("#866 slice 2 — companion routes", () => {
+  it("GET /api/stances lists aliases and suggestions; POST /api/stances/:id/aliases confirms and validates", async () => {
+    const ctx = createRoutesTestContext();
+    try {
+      ctx.store.recordRejectedApproach({ description: "plaintext password storage", concept: "plaintext password storage" });
+      const id = stanceIdOf(ctx.store.getSessionMemory().rejectedApproaches[0]!);
+      const post = (body: unknown, sid = id) => ctx.app.request(`/api/stances/${sid}/aliases`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const ok = await post({ add: ["store raw passwords"] });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ status: "updated", aliases: ["store raw passwords"] });
+      const list = await (await ctx.app.request("/api/stances")).json();
+      expect(list.stances[0]).toMatchObject({ id, aliases: ["store raw passwords"] });
+      expect((await post({ add: ["ab"] })).status).toBe(400);
+      expect((await post({ add: ["stance retire"] })).status).toBe(400);
+      expect((await post({})).status).toBe(400);
+      expect((await post({ add: ["store raw passwords"] }, "st_0000000000")).status).toBe(404);
+      // The gate now asks on the alias.
+      expect((present("store raw passwords", ctx.store.getSessionMemory().rejectedApproaches) as { caution?: unknown }).caution).toBeTruthy();
+    } finally {
+      destroyRoutesTestContext();
+    }
+  });
+});

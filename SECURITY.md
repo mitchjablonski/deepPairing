@@ -190,7 +190,11 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     (stemmed words in one line or sentence, a short synonym and abbreviation
     list), not meaning: a paraphrase that shares no words is not caught. A
     match that only appears while removing or replacing the approach ("remove
-    X", "don't switch to X") always asks, even under strict-stop.
+    X", "don't switch to X") always asks, even under strict-stop. So does a
+    match on an alias you confirmed for a stance; an alias never refuses.
+    Aliases widen the gate, so only the human writes them (the companion's
+    bearer-gated route and the interactive `deeppairing stance alias`); the
+    agent can only suggest one through MCP, and a suggestion is inert.
   - **deepPairing's own state (`deeppairing-state`).** The edit targets
     `.deeppairing/preferences.json` (your stances: an edit there could quietly
     retire one), `.deeppairing/team.json` (your team's committed rules), any
@@ -291,10 +295,11 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     rejection there and it sticks across sessions.
 - **PreToolUse, `Bash` only (`hooks/stance-allow-ask.sh`)** — a POSIX
   `sh` + `awk` script, so no `node` start per shell command. If the agent's
-  `Bash` command contains the words `stance allow` or `stance retire` (any
-  case, any whitespace between) or the grant route's path
-  `preflight-blocks/…/exception`, it returns `permissionDecision: "ask"` with
-  "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it." Before
+  `Bash` command contains the words `stance allow`, `stance retire` or
+  `stance alias` (any case, any whitespace between) or the grant route's path
+  `preflight-blocks/…/exception` or the alias route's path
+  `api/stances/…/aliases`, it returns `permissionDecision: "ask"` with
+  "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it." Before
   matching it decodes JSON escapes and normalises what a shell would: quotes
   and backslashes are dropped, and `$IFS`/`${IFS}` and a backslash-newline
   count as whitespace. For every other command it prints nothing and exits 0.

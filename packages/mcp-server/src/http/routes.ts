@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ERROR_CODES } from "../error-codes.js";
 import type { IStore } from "../store/store-interface.js";
+import { listProjectStances, stanceIdOf, validateStanceAliasEdit } from "../store/stance-add.js";
 import { FileStore } from "../store/file-store.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 import type { LiveDecisionSource } from "../store/session-scan.js";
@@ -1453,6 +1454,53 @@ export function createHttpRoutes(
     // the tempo layer can confirm the override landed.
     broadcast({ type: "stance_overridden", concept: concept ?? description, retired: result.retired }, sid);
     return c.json({ status: "overridden", concept: concept ?? description, ...result });
+  });
+
+  // #866 slice 2 — the companion's stance list: this project's stances with
+  // their confirmed aliases and any the agent suggested. Read-only.
+  app.get("/api/stances", async (c) => {
+    const store = getStore(getSessionId(c));
+    if (!store) return c.json({ stances: [] });
+    const stances = await listProjectStances(store);
+    return c.json({ stances });
+  });
+
+  // #866 slice 2 — confirm (add) or remove a stance's aliases. HUMAN authority:
+  // an alias widens what the gate catches, so this is a companion action
+  // (bearer-gated like every mutation; no MCP tool reaches it, and the Bash
+  // ask hook covers this route). An alias match asks, never blocks.
+  app.post("/api/stances/:id/aliases", async (c) => {
+    let body: any;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid JSON body", code: ERROR_CODES.validation_error }, 400);
+    }
+    const add: unknown[] = Array.isArray(body?.add) ? body.add : [];
+    const remove: unknown[] = Array.isArray(body?.remove) ? body.remove : [];
+    if (add.length === 0 && remove.length === 0) {
+      return c.json({ error: "add or remove (a list of aliases) is required", code: ERROR_CODES.validation_error }, 400);
+    }
+    const sid = getSessionId(c);
+    const store = getStore(sid);
+    if (!store?.updateStanceAliases) {
+      return c.json({ error: "No active session to edit stances in.", code: ERROR_CODES.no_active_session }, 409);
+    }
+    const id = c.req.param("id").trim().toLowerCase();
+    const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+    const row = rejectedApproaches.find((r) => stanceIdOf(r) === id);
+    if (!row) return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    if (row.origin === "page_rule_out") {
+      return c.json({ error: "A page rule-out matches only its own phrase on pages; it can't have aliases.", code: ERROR_CODES.validation_error }, 400);
+    }
+    const v = validateStanceAliasEdit(row.aliases ?? [], add, remove);
+    if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
+    const result = await store.updateStanceAliases(id, { add: v.add, remove: v.remove });
+    if (result.status === "not_found") {
+      return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    }
+    broadcast({ type: "stance_aliases_updated", id, aliases: result.aliases }, sid);
+    return c.json(result);
   });
 
   app.get("/api/philosophy/digest", async (c) => {

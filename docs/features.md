@@ -214,6 +214,18 @@ So you never have to make the same call twice:
     a softer catch: *"replace X with the rejected thing"* also asks instead of
     being refused. A proposal that names the stance as its own concept is
     still refused.
+  - **Aliases ask (#866 slice 2).** You can give a stance other names for the
+    same approach ("store raw passwords" for *plaintext password storage*):
+    in the companion's Ledger, Stances tab, under *This project's stances*,
+    or with `deeppairing stance alias <id> add <alias>` from your own
+    interactive terminal. An alias matches by the stance's own rules (the
+    phrase, or all of its words in one line or sentence) but never refuses:
+    a direct edit gets a permission prompt naming the stance and the alias
+    (even under strict-stop), and a `present_*` proposal is admitted with a
+    note and goes to review in the companion. An alias in a removing or
+    replacing context asks nothing. Aliases are yours to confirm: the agent
+    can only *suggest* them (`record_stance`'s `suggestedAliases`), and a
+    suggestion does nothing until you confirm it in the companion.
   - **False positives: allow once, or retire.** For any other wrong refusal,
     you have two ways out:
     - **Allow this proposal once** (the block card's main button, or

@@ -1,7 +1,7 @@
 #!/bin/sh
-# deepPairing — narrow Bash check for `stance allow` / `stance retire` (#470, #620). GENERATED, do not
+# deepPairing — narrow Bash check for `stance allow` / `retire` / `alias` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
-# If the agent's Bash command contains "stance allow" or "stance retire" (case-insensitive, any
+# If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
 # whitespace between, after decoding JSON escapes), ask the human first.
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -47,7 +47,7 @@ END {
     gsub(/\\\n/, " ", cmd)
     gsub(/\$\{ifs\}|\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \t\r\n\v\f]+(allow|retire)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\/[^ \t\r\n]*\/exception/) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
+    if (cmd ~ /(^|[^a-z0-9_])stance[ \t\r\n\v\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\/[^ \t\r\n]*\/exception/ || cmd ~ /api\/stances\/[^ \t\r\n]*\/aliases/) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'

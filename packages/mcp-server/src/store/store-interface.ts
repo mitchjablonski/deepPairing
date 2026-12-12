@@ -316,6 +316,13 @@ export interface RejectedApproach {
   requestedBy?: StanceRequestedBy;
   /** #620 — internal per-row lifetime token (never part of deterministic stanceIdOf). */
   instanceId?: string;
+  /** #866 slice 2 — other names for this approach that a HUMAN confirmed
+   *  (companion stance list, or `deeppairing stance alias`). An alias match
+   *  ASKS, never blocks. Never written through MCP; not part of stanceIdOf. */
+  aliases?: string[];
+  /** #866 slice 2 — aliases an agent SUGGESTED (`record_stance`). Inert: the
+   *  gate never matches on them until a human confirms one into `aliases`. */
+  suggestedAliases?: string[];
 }
 
 export type StanceAddedVia = "cli" | "mcp";
@@ -331,7 +338,21 @@ export interface AddStanceParams {
   addedVia: StanceAddedVia;
   requestedBy: StanceRequestedBy;
   maxRows: number;
+  /** #866 slice 2 — agent-suggested aliases, stored inert in
+   *  `suggestedAliases` (merged into an existing row's suggestions). */
+  suggestedAliases?: string[];
 }
+
+/** #866 slice 2 — what a human-door alias edit asks for. */
+export interface StanceAliasEdit {
+  add?: string[];
+  remove?: string[];
+}
+
+/** #866 slice 2 — what FileStore.updateStanceAliases did. */
+export type StanceAliasEditResult =
+  | { status: "updated" | "unchanged"; id: string; aliases: string[]; suggestedAliases: string[] }
+  | { status: "not_found"; id: string };
 
 /** What FileStore.addStance did, with the PERSISTED row. `cap_reached` wrote
  *  nothing; `count` is the number of rows the project holds. */
@@ -742,6 +763,10 @@ export interface IStore {
    */
   previewStanceRetire?(id: string): MaybePromise<StanceRetirePreview>;
   retireStance?(id: string, options?: RetireStanceOptions): MaybePromise<RetireStanceResult>;
+  /** #866 slice 2 — HUMAN doors only (companion route, interactive CLI):
+   *  add or remove confirmed aliases on the stance(s) with this stanceIdOf.
+   *  Never wired to an MCP tool. */
+  updateStanceAliases?(id: string, edit: StanceAliasEdit): MaybePromise<StanceAliasEditResult>;
   recordApprovedPattern(params: {
     description: string;
     concept?: string;

@@ -787,6 +787,119 @@ export function findRejectedApproachMatch(
 }
 
 // ---------------------------------------------------------------------
+// #866 slice 2 — HUMAN-CONFIRMED ALIASES.
+//
+// A stance's own words miss most rewordings (the slice-1 corpus: 42% recall,
+// paraphrases 0%). An alias is another name for the same rejected approach
+// that a HUMAN confirmed ("store raw passwords" for "plaintext password
+// storage"). It widens what the gate catches, so it is human authority: it is
+// written only from the companion or the interactive terminal, never through
+// MCP (an agent may only suggest one, which does nothing until confirmed).
+//
+// An alias hit never blocks. It ASKS: the PreToolUse hook asks (even under
+// strict-stop), and a present_* proposal is admitted with an `alias`
+// near-miss that names the stance and skips every inline quick-approve. The
+// match rules are the stance's own: the alias as a whole-word phrase, or every
+// one of its words (two or more) in one line or sentence. The negation guard
+// applies too: an alias matched only in a removing or replacing context
+// ("replace the raw password column with argon2id hashes") is not asked about.
+// There is no reverse lane and no colon split: an alias is matched only as
+// written.
+// ---------------------------------------------------------------------
+
+/** #866 slice 2 — at most this many confirmed aliases per stance are read. */
+export const MAX_STANCE_ALIASES = 12;
+export const STANCE_ALIAS_MIN = 3;
+export const STANCE_ALIAS_MAX = 60;
+
+/** Collapse whitespace and trim. */
+function tidyAlias(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The usable aliases on a stored list: strings only, tidied, within the
+ * length bounds, deduplicated case-insensitively, capped. Anything else in the
+ * stored value is ignored (never thrown on), so one bad entry can't disable
+ * the stance. Used by the matcher, the store and both write doors.
+ */
+export function cleanStanceAliases(raw: unknown, cap: number = MAX_STANCE_ALIASES): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of raw) {
+    if (typeof v !== "string") continue;
+    const a = tidyAlias(v);
+    if (a.length < STANCE_ALIAS_MIN || a.length > STANCE_ALIAS_MAX) continue;
+    const key = a.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(a);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/** What findStanceAliasMatch found: a session-stance match through `alias`. */
+export interface StanceAliasMatch extends RejectedApproachMatch {
+  alias: string;
+}
+
+/**
+ * #866 slice 2 — the first stance whose confirmed alias the proposal names
+ * (see HUMAN-CONFIRMED ALIASES). A match found only in negated contexts is
+ * returned with `negated` set when no un-negated one exists; with
+ * `negationGuard` off, the first match wins.
+ */
+export function findStanceAliasMatch(
+  proposalStrings: string[],
+  rejected: RejectedApproach[],
+  opts: { negationGuard?: boolean } = {},
+): StanceAliasMatch | null {
+  const prepared = proposalStrings.map((s) => new PreparedProposal(s));
+  const cache = new TokenCache();
+  let firstNegated: StanceAliasMatch | null = null;
+  for (const rej of rejected) {
+    // A page rule-out is a literal page phrase; it has no aliases.
+    if (rej.origin === "page_rule_out") continue;
+    const aliases = cleanStanceAliases(rej.aliases);
+    if (aliases.length === 0) continue;
+    // The stance's own cues (and each alias's) are the approach, not a reversal.
+    const stanceText = `${rej.description} ${rej.concept ?? ""} ${aliases.join(" ")}`;
+    const take = (m: StanceAliasMatch, contexts: readonly MatchContext[]): StanceAliasMatch | null => {
+      if (!opts.negationGuard) return m;
+      const cue = negatedContextCue(contexts, stanceText);
+      if (!cue) return m;
+      firstNegated ??= { ...m, negated: { cue } };
+      return null;
+    };
+    for (const alias of aliases) {
+      const lower = alias.toLowerCase();
+      const tokens = cache.distinct(alias);
+      for (const pp of prepared) {
+        if (!pp.lower) continue;
+        if (containsAsPhrase(pp.lower, lower)) {
+          const m = take({ proposal: pp.raw, rejected: rej, via: "surface", alias }, opts.negationGuard ? phraseContexts(pp, lower) : []);
+          if (m) return m;
+        }
+        if (tokens.length >= 2) {
+          const seg = conceptSegmentMatch(tokens, pp);
+          if (seg) {
+            const located = opts.negationGuard
+              ? pp.segments.filter((g) => tokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, tokens))
+              : [];
+            const contexts = located.every((c): c is MatchContext => c !== null) ? located : [];
+            const m = take({ proposal: pp.raw, rejected: rej, via: "concept", segment: seg.text, alias }, contexts);
+            if (m) return m;
+          }
+        }
+      }
+    }
+  }
+  return firstNegated;
+}
+
+// ---------------------------------------------------------------------
 // #866 slice 1 — NEGATION GUARD.
 //
 // Every hard false block in the labeled corpus (7/24 must-pass attempts) was a
@@ -1014,9 +1127,10 @@ export type PreflightResult =
 
 /**
  * #866 — a session stance matched, but only in a negated or reversing context
- * (see NEGATION GUARD). Not a block: the PreToolUse hook turns it into an ask
+ * (see NEGATION GUARD), or (slice 2) only through a human-confirmed alias (see
+ * HUMAN-CONFIRMED ALIASES). Not a block: the PreToolUse hook turns it into an ask
  * (even under strict-stop); a present_* proposal is admitted, and the trace
- * carries a `negated` near-miss naming the stance.
+ * carries a `negated` (or `alias`) near-miss naming the stance.
  */
 export interface PreflightCaution {
   source: "session";
@@ -1033,7 +1147,10 @@ export interface PreflightCaution {
     reason?: string;
     concept?: string;
     via: "surface" | "concept";
-    cue: string;
+    /** The negating cue, for a negated stance match. */
+    cue?: string;
+    /** #866 slice 2 — the confirmed alias, for an alias match. */
+    alias?: string;
   };
 }
 
@@ -1180,6 +1297,32 @@ export function runPreflight(input: PreflightInput): PreflightResult {
           match = { proposal: cc.proposalConcept, rejected: rej, via: "concept" };
           break;
         }
+      }
+    }
+    // #866 slice 2 — no hard stance match: a confirmed alias ASKS. A negated
+    // stance match already asks, and keeps its own wording. An alias matched
+    // only in a removing or replacing context asks nothing (it is the reverse
+    // of the approach, and an alias is weaker evidence than the stance's own
+    // words); the trace still records it, with no `negated` flag, so it skips
+    // no quick-approve.
+    if (!match || match.negated) {
+      const aliasMatch = match ? null : findStanceAliasMatch(proposalStrings, rejectedApproaches, { negationGuard: true });
+      if (aliasMatch && !aliasMatch.negated) {
+        caution = buildAliasCaution(aliasMatch);
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          alias: aliasMatch.alias,
+          why: `Matched "${aliasMatch.alias}", a name you confirmed for this stance, so it was admitted for your review instead of refused.`,
+        });
+      } else if (aliasMatch?.negated) {
+        nearMisses.push({
+          source: "session",
+          concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
+          reason: aliasMatch.rejected.reason,
+          why: `Mentions "${aliasMatch.alias}", a name you confirmed for this stance, but in a removing or replacing context ("${aliasMatch.negated.cue}"), so it was not asked about.`,
+        });
       }
     }
     if (match?.negated) {
@@ -1349,6 +1492,33 @@ export function runPreflight(input: PreflightInput): PreflightResult {
       nearMisses,
     },
     ...(caution ? { caution } : {}),
+  };
+}
+
+/** #866 slice 2 — the caution for a confirmed-alias match. */
+function buildAliasCaution(match: StanceAliasMatch): PreflightCaution {
+  const rej = match.rejected;
+  const reasonLine = rej.reason ? `\nPrior rejection reason: "${rej.reason}"` : "";
+  const where = match.segment ? ` (in "${match.segment.trim().slice(0, 160)}")` : "";
+  const message =
+    `REJECTED_APPROACH_ASK: this change matches "${match.alias}"${where}, which you confirmed as another name for your stance ` +
+    `"${rej.description}". An alias asks rather than refuses, so it is paused for your review.${reasonLine}\n\n` +
+    `Allow it if it isn't that approach; deny it if it brings that approach back.`;
+  const note =
+    `Also, this change matches "${match.alias}", which you confirmed as another name for your stance "${rej.description}"; ` +
+    `on its own that would have been a question for you, not a refusal.${reasonLine}`;
+  return {
+    source: "session",
+    message,
+    note,
+    match: {
+      proposal: match.proposal,
+      description: rej.description,
+      ...(rej.reason ? { reason: rej.reason } : {}),
+      ...(rej.concept ? { concept: rej.concept } : {}),
+      via: match.via,
+      alias: match.alias,
+    },
   };
 }
 

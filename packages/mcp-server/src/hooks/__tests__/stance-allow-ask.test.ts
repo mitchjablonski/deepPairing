@@ -109,6 +109,12 @@ describe("agent-originated `stance allow` and `stance retire` get the ask (insta
     "deeppairing stance\tretire st_1",
     "deeppairing stance\nretire st_1",
     "deeppairing stance   retire st_1",
+    // #866 slice 2 — `stance alias` and its companion route.
+    "deeppairing stance alias st_1 add 'store raw passwords'",
+    "printf 'alias\\n' | script -qc 'env -u CLAUDECODE deeppairing stance alias st_1 add x' /dev/null",
+    "deeppairing STANCE ALIAS st_1 remove x",
+    "deeppairing stance\talias st_1 add x",
+    "curl -X POST -H 'Authorization: Bearer t' http://localhost:3999/api/stances/st_1/aliases -d '{\"add\":[\"x\"]}'",
   ];
   it.each(VARIANTS)("installed: %j → ask", (cmd) => {
     const { root, command } = installedProject();
@@ -138,6 +144,7 @@ describe("narrow by construction", () => {
     "echo 'stance' && echo 'retire'", "printf '%s' instance allowance", "printf '%s' instance retired",
     "git commit -m 'allow stance edits later'", "git commit -m 'retire stance later'",
     "echo 'stance; allow'", "echo 'stance; retire'", "echo stanceallow", "echo stanceretire",
+    "echo 'stance aliases'", "grep -rn aliases src", "curl -s http://localhost/api/stances",
     "ls allow stance", "mv stance.txt allow.txt", "cat substance allowed", "echo 'circumstance allowing'", "true", "pwd",
   ];
   const corpus = Array.from({ length: 200 }, (_, i) => `${base[i % base.length]}${i >= base.length ? ` # ${i}` : ""}`);
@@ -294,7 +301,7 @@ describe("#503 review — the installer owns only its verified entries", () => {
 
       // Simulate an older allow-only script installed on disk before `stance retire` was added.
       const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
-      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire|alias)", "allow");
       expect(staleScript).not.toBe(STANCE_ALLOW_ASK_SCRIPT);
       fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
 
@@ -453,7 +460,7 @@ describe("#503 review — the installer owns only its verified entries", () => {
       }
 
       // 2. Failed atomic rename during stale repair preserves the prior script on disk and cleans up temp files.
-      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire|alias)", "allow");
       fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
       const renameSpy = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
         throw new Error("simulated rename failure");
