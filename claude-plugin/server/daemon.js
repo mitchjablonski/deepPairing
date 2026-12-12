@@ -46488,12 +46488,8 @@ function createReviewRoutes({
       let aliasesSaved;
       if (rejection && aliasAdd.length > 0) {
         try {
-          if (!aliasTarget) {
-            const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === rejection.description);
-            if (row) aliasTarget = { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
-          }
           if (!aliasTarget || !store.updateStanceAliases) {
-            aliasesNotSaved = "The stance this reject recorded couldn't be found, so its other names weren't saved. Add them in Ledger > Stances.";
+            aliasesNotSaved = "The reject was saved, but the exact stance it recorded couldn't be identified, so its other names weren't saved. Add them in Ledger > Stances.";
           } else {
             const { id, revision } = aliasTarget;
             const result2 = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: revision });
