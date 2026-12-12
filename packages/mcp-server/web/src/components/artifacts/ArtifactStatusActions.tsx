@@ -801,10 +801,12 @@ export function ArtifactStatusActions({
         // #866 slice 2 — the other names the human typed at the reject step
         // (never on a debrief reject, which records no stance).
         const aliases = action === "rejected" && !suppressRejectConcept ? splitRejectAliases(rejectAliases) : [];
-        await updateArtifactStatus(
-          artifact.id, action, trimmedComment || undefined, concept, undefined,
-          aliases.length > 0 ? { aliases } : undefined,
-        );
+        // Callers without names keep the exact four-argument call shape.
+        if (aliases.length > 0) {
+          await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, { aliases });
+        } else {
+          await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
+        }
       }
       // Q2 — a reject that CARRIED A CONCEPT is the moment a cross-project
       // memory key was just created (and the human was just told so by the
