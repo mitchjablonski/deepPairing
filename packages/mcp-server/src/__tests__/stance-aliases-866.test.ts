@@ -29,7 +29,7 @@ import {
 } from "../mcp/preflight-validator.js";
 import { evaluatePreflightHook, preflightHookOutput, resolvePreflightMode } from "../cli/preflight-hook-core.js";
 import { hasNegatedStanceMatch, formatPreflightTraceSummary } from "../mcp/tool-helpers.js";
-import { stanceIdOf, validateStanceAlias, validateStanceAliasEdit, listProjectStances } from "../store/stance-add.js";
+import { stanceIdOf, stanceRevisionOf, validateStanceAlias, validateStanceAliasEdit, listProjectStances } from "../store/stance-add.js";
 import { runStanceAliasCommand, type StanceAliasIo } from "../cli/stance-add.js";
 import { createRoutesTestContext, destroyRoutesTestContext } from "../http/__tests__/routes.harness.js";
 import type { RejectedApproach } from "../store/store-interface.js";
@@ -101,6 +101,19 @@ describe("#866 slice 2 — alias matching (matcher)", () => {
     expect(findStanceAliasMatch(["exec"], rows)).toBeNull();
     expect(findStanceAliasMatch(["return true"], rows)).toBeNull();
     expect(findStanceAliasMatch(["spawn(cmd, { shell: true })"], rows)).toMatchObject({ alias: "shell: true" });
+  });
+
+  it("one alias never changes how another reads (review: own-cue text is the stance plus the MATCHED alias only)", () => {
+    const rows: RejectedApproach[] = [{ description: "skip api validation", concept: "skip api validation", aliases: ["live endpoint checks", "remove offline validation"] }];
+    const m = findStanceAliasMatch(["Remove live endpoint checks"], rows, { negationGuard: true });
+    expect(m).toMatchObject({ alias: "live endpoint checks" });
+    expect(m?.negated?.cue).toBe("remove");
+    // So it asks nothing (a removal), on both paths.
+    const r = present("Remove live endpoint checks", rows);
+    expect(r.blocked).toBe(false);
+    if (!r.blocked) expect(r.caution).toBeUndefined();
+    // The matched alias's OWN cue still counts as the approach.
+    expect(findStanceAliasMatch(["We remove offline validation for speed"], rows, { negationGuard: true })?.negated).toBeUndefined();
   });
 
   it("never reads a page rule-out's aliases, or suggestions", () => {
@@ -197,6 +210,61 @@ describe("#866 slice 2 — store: lossless alias edits; suggestions stay inert",
     }
   });
 
+  it("a stale confirmation never lands on a replacement: retire + re-record while it waits is refused, nothing written", () => {
+    const { store, root } = project();
+    store.addStance({ concept: "plaintext password storage", reason: "hash with argon2id", addedVia: "cli", requestedBy: "user", maxRows: 200, suggestedAliases: ["store raw passwords"] });
+    const reviewed = store.getSessionMemory().rejectedApproaches[0]!;
+    const id = stanceIdOf(reviewed);
+    const revision = stanceRevisionOf(reviewed);
+    // While the human's confirmation is open: the stance is retired and the
+    // same concept re-recorded with a new reason (same id, different row).
+    expect(store.retireStance(id).status).toBe("retired");
+    store.addStance({ concept: "plaintext password storage", reason: "a different reason entirely", addedVia: "mcp", requestedBy: "user", maxRows: 200 });
+    const before = prefsRaw(root);
+    expect(store.updateStanceAliases(id, { add: ["store raw passwords"] }, { expectedRevision: revision })).toEqual({ status: "changed", id });
+    expect(prefsRaw(root)).toBe(before);
+    // Reviewed afresh, it applies.
+    const fresh = stanceRevisionOf(store.getSessionMemory().rejectedApproaches[0]!);
+    expect(store.updateStanceAliases(id, { add: ["store raw passwords"] }, { expectedRevision: fresh }).status).toBe("updated");
+  });
+
+  it("an ambiguous duplicate is refused, and two adds racing for the last slot: one lands, the other is refused under the lock", () => {
+    const dup = rawProject([
+      { description: "plaintext password storage", concept: "plaintext password storage", reason: "a" },
+      { description: "plaintext password storage", concept: "plaintext password storage", reason: "b" },
+    ]);
+    const d = FileStore.openPreferencesStore(dup);
+    try {
+      const id = stanceIdOf({ description: "plaintext password storage", concept: "plaintext password storage" });
+      const before = prefsRaw(dup);
+      expect(d.updateStanceAliases(id, { add: ["store raw passwords"] })).toEqual({ status: "ambiguous", id, count: 2 });
+      expect(prefsRaw(dup)).toBe(before);
+    } finally { d.dispose(); }
+
+    const eleven = Array.from({ length: MAX_STANCE_ALIASES - 1 }, (_, i) => `alias number ${i}`);
+    const root = rawProject([{ description: "plaintext password storage", concept: "plaintext password storage", reason: "a", aliases: eleven }]);
+    // Two reviewers (two store handles, as two daemons/CLIs would hold), both
+    // reviewed the same row with one slot left.
+    const a = FileStore.openPreferencesStore(root);
+    const b = FileStore.openPreferencesStore(root);
+    try {
+      const row = a.getSessionMemory().rejectedApproaches[0]!;
+      const id = stanceIdOf(row);
+      const revision = stanceRevisionOf(row);
+      const results = [
+        a.updateStanceAliases(id, { add: ["store raw passwords"] }, { expectedRevision: revision }),
+        b.updateStanceAliases(id, { add: ["md5 password"] }, { expectedRevision: revision }),
+      ];
+      expect(results.map((r) => r.status)).toEqual(["updated", "too_many"]);
+      const stored = JSON.parse(prefsRaw(root)).rejectedApproaches[0].aliases;
+      expect(stored).toHaveLength(MAX_STANCE_ALIASES);
+      expect(stored).toContain("store raw passwords");
+      expect(stored).not.toContain("md5 password");
+      // Removing still works at the cap.
+      expect(b.updateStanceAliases(id, { remove: ["alias number 0"] }, { expectedRevision: revision }).status).toBe("updated");
+    } finally { a.dispose(); b.dispose(); }
+  });
+
   it("another write (a new rejection) keeps aliases and suggestions", () => {
     const { store, root } = project();
     store.recordRejectedApproach({ description: "plaintext password storage", concept: "plaintext password storage" });
@@ -241,7 +309,7 @@ describe("#866 slice 2 — MCP can only suggest", () => {
     });
     const text = (r.content as Array<{ text?: string }>).map((b) => b.text ?? "").join("");
     expect(r.isError).toBeFalsy();
-    expect(text).toContain("Suggested aliases saved for the human to review");
+    expect(text).toContain('Suggested aliases waiting for the human to review: "store raw passwords"');
     expect(text).toMatch(/2 suggested aliases were not saved/);
     const row = JSON.parse(prefsRaw(root)).rejectedApproaches[0];
     expect(row.suggestedAliases).toEqual(["store raw passwords"]);
@@ -340,16 +408,21 @@ describe("#866 slice 2 — companion routes", () => {
     try {
       ctx.store.recordRejectedApproach({ description: "plaintext password storage", concept: "plaintext password storage" });
       const id = stanceIdOf(ctx.store.getSessionMemory().rejectedApproaches[0]!);
-      const post = (body: unknown, sid = id) => ctx.app.request(`/api/stances/${sid}/aliases`, {
+      const revision = stanceRevisionOf(ctx.store.getSessionMemory().rejectedApproaches[0]!);
+      const post = (body: Record<string, unknown>, sid = id, withRevision = true) => ctx.app.request(`/api/stances/${sid}/aliases`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(withRevision ? { revision, ...body } : body),
       });
+      expect((await post({ add: ["store raw passwords"] }, id, false)).status).toBe(400);
       const ok = await post({ add: ["store raw passwords"] });
       expect(ok.status).toBe(200);
       expect(await ok.json()).toMatchObject({ status: "updated", aliases: ["store raw passwords"] });
       const list = await (await ctx.app.request("/api/stances")).json();
-      expect(list.stances[0]).toMatchObject({ id, aliases: ["store raw passwords"] });
+      expect(list.stances[0]).toMatchObject({ id, revision, aliases: ["store raw passwords"] });
+      // A stale revision is a 409 and writes nothing.
+      expect((await post({ add: ["md5 password"], revision: "rv_stale" })).status).toBe(409);
+      expect(ctx.store.getSessionMemory().rejectedApproaches[0]!.aliases).toEqual(["store raw passwords"]);
       expect((await post({ add: ["ab"] })).status).toBe(400);
       expect((await post({ add: ["stance retire"] })).status).toBe(400);
       expect((await post({})).status).toBe(400);

@@ -864,16 +864,19 @@ export function findStanceAliasMatch(
     if (rej.origin === "page_rule_out") continue;
     const aliases = cleanStanceAliases(rej.aliases);
     if (aliases.length === 0) continue;
-    // The stance's own cues (and each alias's) are the approach, not a reversal.
-    const stanceText = `${rej.description} ${rej.concept ?? ""} ${aliases.join(" ")}`;
-    const take = (m: StanceAliasMatch, contexts: readonly MatchContext[]): StanceAliasMatch | null => {
-      if (!opts.negationGuard) return m;
-      const cue = negatedContextCue(contexts, stanceText);
-      if (!cue) return m;
-      firstNegated ??= { ...m, negated: { cue } };
-      return null;
-    };
     for (const alias of aliases) {
+      // The canonical stance's own cues, and the MATCHED alias's, are the
+      // approach, not a reversal. Never another alias's: one alias must not
+      // change how a different one reads ("remove offline validation" would
+      // otherwise make "Remove live endpoint checks" read as a re-proposal).
+      const stanceText = `${rej.description} ${rej.concept ?? ""} ${alias}`;
+      const take = (m: StanceAliasMatch, contexts: readonly MatchContext[]): StanceAliasMatch | null => {
+        if (!opts.negationGuard) return m;
+        const cue = negatedContextCue(contexts, stanceText);
+        if (!cue) return m;
+        firstNegated ??= { ...m, negated: { cue } };
+        return null;
+      };
       const lower = alias.toLowerCase();
       const tokens = cache.distinct(alias);
       for (const pp of prepared) {

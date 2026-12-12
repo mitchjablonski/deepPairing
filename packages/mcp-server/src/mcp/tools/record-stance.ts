@@ -1,15 +1,23 @@
 import { formatRecordStanceOutcome, parseStanceArguments, recordStance, suggestedAliasesOf, type RecordStanceOutcome } from "../../store/stance-add.js";
 
-/** #866 slice 2 — what happened to the agent's alias suggestions. They are
- *  inert until the human confirms them, and the reply says so. */
+/** #866 slice 2 — what happened to the agent's alias suggestions, read from
+ *  the PERSISTED row (never the input): a name already confirmed, or one the
+ *  per-stance cap left out, is not reported as saved. */
 function suggestedAliasesNote(raw: unknown, outcome: RecordStanceOutcome): string {
   if (raw === undefined || outcome.status === "invalid") return "";
   const { accepted, dropped } = suggestedAliasesOf(raw);
+  const has = (list: readonly string[] | undefined, a: string) => (list ?? []).some((x) => x.toLowerCase() === a.toLowerCase());
+  const saved = accepted.filter((a) => has(outcome.row.suggestedAliases, a));
+  const confirmed = accepted.filter((a) => has(outcome.row.aliases, a));
+  const left = accepted.length - saved.length - confirmed.length;
+  const quote = (l: string[]) => l.map((a) => `"${a}"`).join(", ");
   const parts: string[] = [];
-  if (accepted.length) {
-    parts.push(`\n\nSuggested aliases saved for the human to review: ${accepted.map((a) => `"${a}"`).join(", ")}. ` +
+  if (saved.length) {
+    parts.push(`\n\nSuggested aliases waiting for the human to review: ${quote(saved)}. ` +
       "They do nothing until the human confirms them in the companion's stance list (or with `deeppairing stance alias`); a confirmed alias makes a match ask, never refuse.");
   }
+  if (confirmed.length) parts.push(`\n\nAlready confirmed by the human (nothing to suggest): ${quote(confirmed)}.`);
+  if (left > 0) parts.push(`\n\n${left} suggested alias${left === 1 ? " was" : "es were"} not saved: this stance already holds the most suggestions it can.`);
   if (dropped) parts.push(`\n\n${dropped} suggested alias${dropped === 1 ? " was" : "es were"} not saved (empty, too short or long, hidden characters, secret-shaped, or matching a recovery path).`);
   return parts.join("");
 }

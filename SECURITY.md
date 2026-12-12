@@ -192,9 +192,15 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     match that only appears while removing or replacing the approach ("remove
     X", "don't switch to X") always asks, even under strict-stop. So does a
     match on an alias you confirmed for a stance; an alias never refuses.
-    Aliases widen the gate, so only the human writes them (the companion's
-    bearer-gated route and the interactive `deeppairing stance alias`); the
-    agent can only suggest one through MCP, and a suggestion is inert.
+    Aliases widen the gate, so they are written only through the human doors:
+    the companion's route and the interactive `deeppairing stance alias`.
+    These are cooperative safeguards, not proof that a human acted. MCP has a
+    suggestion-only path (`record_stance`'s `suggestedAliases`, inert until
+    confirmed). The companion route is gated by the daemon bearer, which the
+    MCP wrapper also holds, so a process with that token can call it. The
+    CLI's TTY check and the Bash ask hook make the obvious agent path a human
+    prompt, but a scripted pty or a command assembled at runtime gets past
+    them (see the Bash hook below).
   - **deepPairing's own state (`deeppairing-state`).** The edit targets
     `.deeppairing/preferences.json` (your stances: an edit there could quietly
     retire one), `.deeppairing/team.json` (your team's committed rules), any

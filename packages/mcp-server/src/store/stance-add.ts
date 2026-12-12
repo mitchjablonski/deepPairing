@@ -319,8 +319,26 @@ export function stanceIdOf(row: Pick<RejectedApproach, "description" | "concept"
   return `st_${crypto.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
 }
 
+/**
+ * #866 slice 2 review — the reviewed identity of ONE stance row: everything
+ * but its alias lists. A human alias edit carries the revision it was
+ * reviewed at; the store refuses it under the preferences lock when the row
+ * is gone, replaced (retired and re-recorded with a new reason, which gets a
+ * new rejectedAt/instanceId) or duplicated. The alias lists are left out so
+ * two edits on the same stance meet the cap check, not a false "changed".
+ */
+export function stanceRevisionOf(row: RejectedApproach): string {
+  const payload = JSON.stringify([
+    row.description, row.concept ?? null, row.origin ?? null, row.reason ?? null, row.rejectedAt ?? null,
+    row.instanceId ?? null, row.addedVia ?? null, row.requestedBy ?? null, row.sourceArtifactId ?? null,
+  ]);
+  return `rv_${crypto.createHash("sha256").update(payload).digest("hex").slice(0, 16)}`;
+}
+
 export interface StanceListItem {
   id: string;
+  /** #866 slice 2 review — see stanceRevisionOf; an alias edit sends it back. */
+  revision: string;
   concept: string;
   description: string;
   reason: string | null;
@@ -343,6 +361,7 @@ export async function listProjectStances(
   const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
   return rejectedApproaches.map((r) => ({
     id: stanceIdOf(r),
+    revision: stanceRevisionOf(r),
     concept: r.concept ?? r.description,
     description: r.description,
     reason: r.reason ?? null,

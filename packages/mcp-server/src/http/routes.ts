@@ -1476,6 +1476,10 @@ export function createHttpRoutes(
     } catch {
       return c.json({ error: "invalid JSON body", code: ERROR_CODES.validation_error }, 400);
     }
+    const revision = typeof body?.revision === "string" ? body.revision : "";
+    if (!revision) {
+      return c.json({ error: "revision (the stance revision you reviewed, from GET /api/stances) is required", code: ERROR_CODES.validation_error }, 400);
+    }
     const add: unknown[] = Array.isArray(body?.add) ? body.add : [];
     const remove: unknown[] = Array.isArray(body?.remove) ? body.remove : [];
     if (add.length === 0 && remove.length === 0) {
@@ -1495,9 +1499,21 @@ export function createHttpRoutes(
     }
     const v = validateStanceAliasEdit(row.aliases ?? [], add, remove);
     if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
-    const result = await store.updateStanceAliases(id, { add: v.add, remove: v.remove });
+    const result = await store.updateStanceAliases(id, { add: v.add, remove: v.remove }, { expectedRevision: revision });
     if (result.status === "not_found") {
       return c.json({ error: `No stance with id "${id}" in this project.`, code: ERROR_CODES.stance_not_found }, 404);
+    }
+    if (result.status === "changed" || result.status === "ambiguous") {
+      return c.json({
+        error: result.status === "changed"
+          ? "This stance changed since you reviewed it (retired, re-recorded or edited). Reload the list and review it again."
+          : `${result.count} stances share this id, so which one you reviewed can't be told. Retire the duplicate first.`,
+        code: ERROR_CODES.validation_error,
+        status: result.status,
+      }, 409);
+    }
+    if (result.status === "too_many") {
+      return c.json({ error: `A stance can have at most ${result.max} aliases (this would make ${result.count}). Remove one first.`, code: ERROR_CODES.validation_error, status: result.status }, 409);
     }
     broadcast({ type: "stance_aliases_updated", id, aliases: result.aliases }, sid);
     return c.json(result);

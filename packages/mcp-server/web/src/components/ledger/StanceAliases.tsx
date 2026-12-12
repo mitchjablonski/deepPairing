@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage } from "@deeppairing/shared";
 import { apiBase, sessionHeaders } from "../../lib/api";
+import { useOfflineReason } from "../../hooks/useOfflineReason";
 
 /**
  * #866 slice 2 — this project's stances and their aliases, in the Ledger
@@ -9,28 +10,38 @@ import { apiBase, sessionHeaders } from "../../lib/api";
  * gate catches, so only the human does it, here or with
  * `deeppairing stance alias`. The agent can only SUGGEST aliases
  * (record_stance); a suggestion does nothing until it is confirmed here.
+ *
+ * Every edit carries the `revision` of the row the human saw; the daemon
+ * refuses it (409) when that stance was retired, re-recorded or duplicated
+ * since, and the list reloads for a fresh review. Every act control is gated
+ * on useOfflineReason (#465): disabled with the reason while the tab is
+ * disconnected; the draft input stays editable and keeps its text.
  */
 export interface ProjectStanceRow {
   id: string;
   concept: string;
   reason: string | null;
   scope: "project" | "page_rule_out";
+  /** #866 review — the reviewed row's revision; sent back with every edit. */
+  revision: string;
   aliases?: string[];
   suggestedAliases?: string[];
 }
 
-async function postAliases(id: string, body: { add?: string[]; remove?: string[] }): Promise<string | null> {
+type AliasEdit = { add?: string[]; remove?: string[] };
+
+async function postAliases(stance: ProjectStanceRow, body: AliasEdit): Promise<{ error: string | null; stale: boolean }> {
   try {
-    const res = await fetch(`${apiBase()}/api/stances/${encodeURIComponent(id)}/aliases`, {
+    const res = await fetch(`${apiBase()}/api/stances/${encodeURIComponent(stance.id)}/aliases`, {
       method: "POST",
       headers: sessionHeaders(),
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, revision: stance.revision }),
     });
-    if (res.ok) return null;
+    if (res.ok) return { error: null, stale: false };
     const data = await res.json().catch(() => ({}));
-    return typeof data?.error === "string" ? data.error : `Request failed (${res.status})`;
+    return { error: typeof data?.error === "string" ? data.error : `Request failed (${res.status})`, stale: res.status === 409 };
   } catch (err) {
-    return errorMessage(err);
+    return { error: errorMessage(err), stale: false };
   }
 }
 
@@ -51,10 +62,11 @@ export function StanceAliases() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const edit = async (id: string, body: { add?: string[]; remove?: string[] }) => {
-    const failed = await postAliases(id, body);
+  const edit = async (stance: ProjectStanceRow, body: AliasEdit) => {
+    const { error: failed, stale } = await postAliases(stance, body);
     setError(failed);
-    if (!failed) await load();
+    // A stale review reloads too, so the human sees what changed.
+    if (!failed || stale) await load();
     return !failed;
   };
 
@@ -81,15 +93,19 @@ function StanceAliasRow({
   onEdit,
 }: {
   stance: ProjectStanceRow;
-  onEdit: (id: string, body: { add?: string[]; remove?: string[] }) => Promise<boolean>;
+  onEdit: (stance: ProjectStanceRow, body: AliasEdit) => Promise<boolean>;
 }) {
+  const offline = useOfflineReason();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
-  const run = async (body: { add?: string[]; remove?: string[] }) => {
+  const run = async (body: AliasEdit) => {
+    // Disabled buttons can't fire this, but Enter in the input can: the
+    // submit path is gated too, and the draft is kept for when it reconnects.
+    if (offline) return false;
     setBusy(true);
     try {
-      return await onEdit(stance.id, body);
+      return await onEdit(stance, body);
     } finally {
       setBusy(false);
     }
@@ -97,6 +113,8 @@ function StanceAliasRow({
   const aliases = stance.aliases ?? [];
   const suggested = stance.suggestedAliases ?? [];
   const chip = "inline-flex items-center gap-1 rounded border border-border-default px-1.5 py-0.5";
+  const blocked = busy || !!offline;
+  const tip = offline ?? undefined;
   const btn = "min-h-[32px] min-w-[32px] cursor-pointer px-2 rounded border border-border-default hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed";
   return (
     <li className="text-2xs" data-testid={`stance-aliases-${stance.id}`}>
@@ -106,7 +124,7 @@ function StanceAliasRow({
           {aliases.map((a) => (
             <span key={a} className={chip}>
               {a}
-              <button type="button" disabled={busy} aria-label={`Remove alias '${a}'`} title="Remove alias"
+              <button type="button" disabled={blocked} aria-label={`Remove alias '${a}'`} title={tip ?? "Remove alias"}
                 onClick={() => void run({ remove: [a] })}
                 className="min-h-[24px] min-w-[24px] cursor-pointer rounded hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed">
                 ×
@@ -123,11 +141,11 @@ function StanceAliasRow({
               <li key={a} className="flex items-center justify-between gap-2 text-text-secondary">
                 <span>“{a}”</span>
                 <span className="flex gap-1">
-                  <button type="button" disabled={busy} className={btn} aria-label={`Confirm alias '${a}'`}
+                  <button type="button" disabled={blocked} title={tip} className={btn} aria-label={`Confirm alias '${a}'`}
                     onClick={() => void run({ add: [a] })}>
                     Confirm
                   </button>
-                  <button type="button" disabled={busy} className={btn} aria-label={`Dismiss suggestion '${a}'`}
+                  <button type="button" disabled={blocked} title={tip} className={btn} aria-label={`Dismiss suggestion '${a}'`}
                     onClick={() => void run({ remove: [a] })}>
                     Dismiss
                   </button>
@@ -146,7 +164,7 @@ function StanceAliasRow({
         className="mt-1 flex gap-1"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!draft.trim()) return;
+          if (!draft.trim() || offline) return;
           if (await run({ add: [draft] })) { setDraft(""); setAdding(false); }
         }}
       >
@@ -159,7 +177,7 @@ function StanceAliasRow({
           autoFocus
           className="flex-1 min-h-[32px] rounded border border-border-default bg-transparent px-2"
         />
-        <button type="submit" disabled={busy || !draft.trim()} className={btn}>Add</button>
+        <button type="submit" disabled={blocked || !draft.trim()} title={tip} className={btn}>Add</button>
         <button type="button" className={btn} onClick={() => { setAdding(false); setDraft(""); }}>Cancel</button>
       </form>}
     </li>

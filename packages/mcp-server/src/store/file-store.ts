@@ -36,12 +36,12 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, StanceAliasEdit, StanceAliasEditResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, StanceAliasEdit, StanceAliasEditOptions, StanceAliasEditResult, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
-import { normalizeConceptKey, cleanStanceAliases } from "../mcp/preflight-validator.js";
+import { normalizeConceptKey, cleanStanceAliases, MAX_STANCE_ALIASES } from "../mcp/preflight-validator.js";
 
-import { isPublishableStance, stanceIdOf } from "./stance-add.js";
+import { isPublishableStance, stanceIdOf, stanceRevisionOf } from "./stance-add.js";
 import { decisionApprovalKeys } from "./decision-approval.js";
 import { PageRevisionFeedbackConflictError, provePageRevisionFeedback, type PageRevisionFeedbackProof } from "./page-revision-feedback.js";
 
@@ -3425,53 +3425,62 @@ export class FileStore implements IStore {
   }
 
   /**
-   * #866 slice 2 — add or remove HUMAN-confirmed aliases on every row with
+   * #866 slice 2 — add or remove HUMAN-confirmed aliases on THE row with
    * this stanceIdOf, in one preferences transaction. Called only from the
    * human doors (the companion's bearer-gated route and the interactive
    * `deeppairing stance alias`); no MCP tool reaches it. Inputs are validated
-   * by the caller (validateStanceAliases). Lossless like retire: only the
-   * matching raw entries change (a legacy string row becomes an object), and
+   * by the caller (validateStanceAliasEdit). Bound to the reviewed row like
+   * retire: refused (nothing written) when the row is gone, duplicated, or no
+   * longer at `options.expectedRevision`, and when the edit would pass
+   * MAX_STANCE_ALIASES, all checked under the preferences lock. Lossless:
+   * only the matching raw entry changes (a legacy string row becomes an object), and
    * every other entry is written back as read. An added alias leaves the
    * row's suggestions; a removed one leaves both lists (dismissing a
    * suggestion).
    */
-  updateStanceAliases(id: string, edit: StanceAliasEdit): StanceAliasEditResult {
+  updateStanceAliases(id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions): StanceAliasEditResult {
     const targetId = id.trim().toLowerCase();
     const add = cleanStanceAliases(edit.add ?? [], Number.MAX_SAFE_INTEGER);
     const remove = new Set(cleanStanceAliases(edit.remove ?? [], Number.MAX_SAFE_INTEGER).map((a) => a.toLowerCase()));
-    let found: RejectedApproach | null = null;
-    let changed = false;
+    let result: StanceAliasEditResult = { status: "not_found", id: targetId };
     this.mutatePreferences((prefs) => {
       const rawList: unknown = prefs.rejectedApproaches;
       if (!Array.isArray(rawList)) return false;
+      // #866 review — bind to the ONE row the human reviewed, under the lock.
+      const matches: Array<{ index: number; view: RejectedApproach }> = [];
       for (let i = 0; i < rawList.length; i++) {
         const view = this.normalizeRejectedApproaches([rawList[i]])[0];
-        if (!view || stanceIdOf(view) !== targetId) continue;
-        const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
-        const keep = (a: string) => !remove.has(a.toLowerCase());
-        const aliases = cleanStanceAliases([...before.aliases.filter(keep), ...add]);
-        const confirmed = new Set(aliases.map((a) => a.toLowerCase()));
-        const suggestions = before.suggestedAliases.filter((a) => keep(a) && !confirmed.has(a.toLowerCase()));
-        found = { ...view, aliases, suggestedAliases: suggestions };
-        if (isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions)) continue;
-        const entry: Record<string, unknown> = typeof rawList[i] === "string"
-          ? { description: rawList[i] }
-          : { ...(rawList[i] as Record<string, unknown>) };
-        if (aliases.length) entry.aliases = aliases; else delete entry.aliases;
-        if (suggestions.length) entry.suggestedAliases = suggestions; else delete entry.suggestedAliases;
-        rawList[i] = entry;
-        changed = true;
+        if (view && stanceIdOf(view) === targetId) matches.push({ index: i, view });
       }
-      return changed;
+      if (matches.length === 0) return false;
+      if (matches.length > 1) { result = { status: "ambiguous", id: targetId, count: matches.length }; return false; }
+      const { index, view } = matches[0]!;
+      if (options?.expectedRevision !== undefined && stanceRevisionOf(view) !== options.expectedRevision) {
+        result = { status: "changed", id: targetId };
+        return false;
+      }
+      const before = { aliases: view.aliases ?? [], suggestedAliases: view.suggestedAliases ?? [] };
+      const keep = (a: string) => !remove.has(a.toLowerCase());
+      // Uncapped here so the cap is a refusal, never a silent drop.
+      const aliases = cleanStanceAliases([...before.aliases.filter(keep), ...add], Number.MAX_SAFE_INTEGER);
+      if (aliases.length > MAX_STANCE_ALIASES && aliases.length > before.aliases.length) {
+        result = { status: "too_many", id: targetId, count: aliases.length, max: MAX_STANCE_ALIASES };
+        return false;
+      }
+      const confirmed = new Set(aliases.map((a) => a.toLowerCase()));
+      const suggestions = before.suggestedAliases.filter((a) => keep(a) && !confirmed.has(a.toLowerCase()));
+      const unchanged = isDeepStrictEqual(before.aliases, aliases) && isDeepStrictEqual(before.suggestedAliases, suggestions);
+      result = { status: unchanged ? "unchanged" : "updated", id: targetId, aliases, suggestedAliases: suggestions };
+      if (unchanged) return false;
+      const entry: Record<string, unknown> = typeof rawList[index] === "string"
+        ? { description: rawList[index] }
+        : { ...(rawList[index] as Record<string, unknown>) };
+      if (aliases.length) entry.aliases = aliases; else delete entry.aliases;
+      if (suggestions.length) entry.suggestedAliases = suggestions; else delete entry.suggestedAliases;
+      rawList[index] = entry;
+      return true;
     });
-    const row = found as RejectedApproach | null;
-    if (!row) return { status: "not_found", id: targetId };
-    return {
-      status: changed ? "updated" : "unchanged",
-      id: targetId,
-      aliases: row.aliases ?? [],
-      suggestedAliases: row.suggestedAliases ?? [],
-    };
+    return result;
   }
 
   /** #866 slice 2 — put `row.suggestedAliases` onto the FIRST raw entry with
@@ -4383,7 +4392,7 @@ export class FileStore implements IStore {
       getSessionMemory: (options?: { readOnly?: boolean }) => store.getSessionMemory(options),
       previewStanceRetire: (id: string) => store.previewStanceRetire(id),
       retireStance: (id: string, options?: RetireStanceOptions) => store.retireStance(id, options),
-      updateStanceAliases: (id: string, edit: StanceAliasEdit) => store.updateStanceAliases(id, edit),
+      updateStanceAliases: (id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions) => store.updateStanceAliases(id, edit, options),
       dispose: () => store.dispose(),
     });
   }

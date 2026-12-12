@@ -125,6 +125,9 @@ const AddStanceBody = z.object({
   addedVia: z.enum(["cli", "mcp"]),
   requestedBy: z.enum(["user", "unknown"]),
   maxRows: z.number().int().positive(),
+  // #866 slice 2 — inert agent suggestions (record_stance); the store cleans
+  // and caps them. Never `aliases`: the strict schema keeps refusing that.
+  suggestedAliases: z.array(z.string()).max(12).optional(),
 }).strict();
 const RecordApprovedBody = z.object({
   description: z.string().min(1),

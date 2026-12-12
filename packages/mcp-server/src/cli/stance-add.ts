@@ -10,6 +10,7 @@ import {
   recordStance,
   stanceIdOf,
   stanceProvenance,
+  stanceRevisionOf,
   STANCE_USAGE,
   validateStanceAliasEdit,
 } from "../store/stance-add.js";
@@ -388,7 +389,12 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
   const store = await io.openStore(root);
   try {
     const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
-    const row = rejectedApproaches.find((r) => stanceIdOf(r) === id);
+    const rows = rejectedApproaches.filter((r) => stanceIdOf(r) === id);
+    if (rows.length > 1) {
+      io.writeErr(`  ✗ No alias was changed. ${rows.length} stances share id "${safeText(id)}", so which one you mean can't be told. Retire the duplicate first.\n`);
+      return 1;
+    }
+    const row = rows[0];
     if (!row) {
       io.writeErr(`  ✗ No alias was changed. No stance with id "${safeText(id)}" in ${scope}. Run \`deeppairing stance list\` to see current IDs.\n`);
       return 1;
@@ -433,9 +439,20 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
       io.writeErr("  ✗ No alias was changed. Not confirmed.\n");
       return 1;
     }
-    const outcome: StanceAliasEditResult = await store.updateStanceAliases(id, edit);
-    if (outcome.status === "not_found") {
-      io.writeErr(`  ✗ No alias was changed. Stance "${safeText(id)}" is gone (retired while waiting?).\n`);
+    // #866 review — bound to the row shown above: a retire and re-record, a
+    // duplicate, or another edit's last slot while this prompt waited is
+    // refused under the preferences lock, not applied to an unreviewed row.
+    const outcome: StanceAliasEditResult = await store.updateStanceAliases(id, edit, { expectedRevision: stanceRevisionOf(row) });
+    if (outcome.status === "not_found" || outcome.status === "changed") {
+      io.writeErr(`  ✗ No alias was changed. Stance "${safeText(id)}" was retired or changed while waiting for confirmation. Run \`deeppairing stance list\` and try again.\n`);
+      return 1;
+    }
+    if (outcome.status === "ambiguous") {
+      io.writeErr(`  ✗ No alias was changed. ${outcome.count} stances now share id "${safeText(id)}". Retire the duplicate first.\n`);
+      return 1;
+    }
+    if (outcome.status === "too_many") {
+      io.writeErr(`  ✗ No alias was changed. A stance can have at most ${outcome.max} aliases (this would make ${outcome.count}). Remove one first.\n`);
       return 1;
     }
     io.write(

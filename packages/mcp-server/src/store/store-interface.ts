@@ -352,7 +352,18 @@ export interface StanceAliasEdit {
 /** #866 slice 2 — what FileStore.updateStanceAliases did. */
 export type StanceAliasEditResult =
   | { status: "updated" | "unchanged"; id: string; aliases: string[]; suggestedAliases: string[] }
-  | { status: "not_found"; id: string };
+  | { status: "not_found"; id: string }
+  /** The row the human reviewed was retired, replaced or changed since. */
+  | { status: "changed"; id: string }
+  /** More than one row has this id: which one was reviewed can't be told. */
+  | { status: "ambiguous"; id: string; count: number }
+  /** The edit would exceed MAX_STANCE_ALIASES (checked under the lock). */
+  | { status: "too_many"; id: string; count: number; max: number };
+
+export interface StanceAliasEditOptions {
+  /** stanceRevisionOf the row the human reviewed. Required by the human doors. */
+  expectedRevision?: string;
+}
 
 /** What FileStore.addStance did, with the PERSISTED row. `cap_reached` wrote
  *  nothing; `count` is the number of rows the project holds. */
@@ -766,7 +777,7 @@ export interface IStore {
   /** #866 slice 2 — HUMAN doors only (companion route, interactive CLI):
    *  add or remove confirmed aliases on the stance(s) with this stanceIdOf.
    *  Never wired to an MCP tool. */
-  updateStanceAliases?(id: string, edit: StanceAliasEdit): MaybePromise<StanceAliasEditResult>;
+  updateStanceAliases?(id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions): MaybePromise<StanceAliasEditResult>;
   recordApprovedPattern(params: {
     description: string;
     concept?: string;
