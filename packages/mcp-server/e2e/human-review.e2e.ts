@@ -201,10 +201,11 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
       const stricterHtml = baselineHtml.replace(/(<p id="criterion">[^\r\n]*)(<\/p>)/, "$1 " + extraRequirement + "$2");
 
       await page.setViewportSize({ width: 390, height: 900 });
-      const openEvidence = async (evidenceHtml: string) => {
+      const openEvidence = async (evidenceHtml: string, input: "keyboard" | "pointer") => {
         const { artifactId: id, artifactUrl: link } = await present("evidence.html", evidenceHtml, session);
         await page.goto(link);
-        const evidence = page.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`).getByTestId("page-artifact");
+        const evidencePane = page.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`);
+        const evidence = evidencePane.getByTestId("page-artifact");
         const evidenceFrame = evidence.frameLocator("iframe");
         const criterion = evidenceFrame.locator("#criterion");
         await expect(criterion).toBeVisible();
@@ -213,10 +214,31 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
         );
         await expect(evidenceFrame.locator("#open-rule")).toHaveText(openChoice);
         const trace = evidenceFrame.locator("#trace");
-        // The sticky review footer expands as this last control scrolls into
-        // view. Activate the native disclosure without racing its position.
         const summary = trace.locator("summary");
-        await summary.press("Enter");
+        await expect(trace).toHaveJSProperty("open", false);
+        if (input === "keyboard") {
+          await summary.press("Enter");
+        } else {
+          // Scrolling to the end expands the sticky footer. Let it take up its
+          // full height before locating the last control inside the iframe.
+          const footer = evidence.locator("[data-dp-sticky-chrome]");
+          const scrollToEnd = () => evidencePane.evaluate((pane) => { pane.scrollTop = pane.scrollHeight; });
+          await scrollToEnd();
+          const reply = footer.getByRole("textbox");
+          // Focusing the reply keeps it expanded when the frame scrolls.
+          await reply.focus();
+          await summary.evaluate((el) => el.scrollIntoView({ block: "end", behavior: "instant" }));
+          await scrollToEnd();
+          await expect.poll(async () => {
+            const [control, bar, pane] = await Promise.all([
+              summary.boundingBox(), footer.boundingBox(), evidencePane.boundingBox(),
+            ]);
+            return !!control && !!bar && !!pane && await reply.isVisible() &&
+              control.y >= Math.max(0, pane.y) && control.y + control.height <= Math.min(bar.y, pane.y + pane.height);
+          }).toBe(true);
+          await summary.click();
+          await expect(evidence.getByTestId("page-anchor-composer")).toHaveCount(0);
+        }
         await expect(trace).toHaveJSProperty("open", true);
         await expect(trace.locator("li")).toHaveCount(4);
         await expect(trace.locator("li").last()).toBeVisible();
@@ -234,9 +256,9 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
         return { id, evidence, frame: evidenceFrame, criterion: await criterion.innerText(), observations };
       };
 
-      const baseline = await openEvidence(baselineHtml);
+      const baseline = await openEvidence(baselineHtml, "keyboard");
       expect(baseline.criterion).not.toContain(extraRequirement);
-      const stricter = await openEvidence(stricterHtml);
+      const stricter = await openEvidence(stricterHtml, "pointer");
       expect(stricter.id).not.toBe(baseline.id);
       expect(stricter.criterion).toBe(baseline.criterion + " " + extraRequirement);
       expect(stricter.observations).toEqual(baseline.observations);
