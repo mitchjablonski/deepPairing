@@ -42,7 +42,7 @@ export function shouldAutoOpenBrowser(env: NodeJS.ProcessEnv): boolean {
 //
 // Reopening several agent sessions at once (say 8 after a restart) started 8
 // daemons and opened 8 tabs. The modes:
-//   - `first` (default): open only while a project's onboarding is not yet handled, and
+//   - `first`: open only while a project's onboarding is not yet handled, and
 //     at most one launch per AUTO_OPEN_COALESCE_MS across ALL projects.
 //       * The start that wins the machine-wide CLAIM launches the opener.
 //       * A start that loses is coalesced. It waits on the winning claim:
@@ -52,7 +52,7 @@ export function shouldAutoOpenBrowser(env: NodeJS.ProcessEnv): boolean {
 //         losers are released and their next start may open.
 //       * A launch that fails is not handled either: the project's next start
 //         retries, up to MAX_LAUNCH_ATTEMPTS.
-//   - `always`: one open per daemon start (the pre-#871 default). Touches
+//   - `always`: one open per daemon start (the pre-#871 behaviour). Touches
 //     no state.
 //   - `never`: never open.
 // Whatever the mode, a start that doesn't open logs the companion URL, and
@@ -68,7 +68,7 @@ export type AutoOpenMode = "first" | "always" | "never";
 export const AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
 
 /** The mode when DEEPPAIRING_AUTO_OPEN is unset, empty or unrecognised. */
-export const DEFAULT_AUTO_OPEN_MODE: AutoOpenMode = "first";
+export const DEFAULT_AUTO_OPEN_MODE: AutoOpenMode = "always";
 
 /** Machine-wide coalescing window: at most one launch per window. */
 export const AUTO_OPEN_COALESCE_MS = 2 * 60_000;
