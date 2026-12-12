@@ -46,7 +46,7 @@ In **Source concern**, replace `V1` with the original artifact ID from the recei
 deeppairing present page --session-id SESSION --file evidence.html
 ```
 
-Give the reader just the page. Ask “What can you establish? What risk remains? Would you proceed?” Let them ask for a missing check in an inline comment. Check their answer against the build and provenance shown on the page. The fixture traces describe simulated observations. No implementation was tested or independently verified.
+Give the reader just the page. Ask “What can you establish? What risk remains? Would you release this build to users under the stated criterion? What would you ask the agent to do next?” Keep the release recommendation separate from permission to continue testing. Let the reader request a missing check in an inline comment. Check their answer against the build and provenance shown on the page. The fixture traces describe simulated observations. No implementation was tested or independently verified.
 
 ### Retry alone
 
