@@ -615,35 +615,47 @@ Words to the agent:
     - **After feedback, the `reason` is a response map.** For each comment,
       say what it was on and whether you adopted, countered, deferred or
       couldn't meet it, and why. Identify it only by what `check_feedback`
-      gave you. A plain comment carries `id` and `artifactId`. A question or
-      suggested edit carries `commentId` and `artifactId`. Any anchor rides
-      alongside (`stepIndex`, `requirementId`, `optionId`, `filePath` with
-      `lineStart`, or `htmlAnchor`). There is no separate version field.
-      Each revision has its own `art_` id, so the `artifactId` names the
-      version the comment was on. If you don't have that artifact in hand,
-      look it up through the `deeppairing://` resources or `recall`. Never
-      guess which comment you're answering by matching text. If you can't
-      tell which comment or passage someone meant, ask them rather than
-      infer.
-      A worked `reason`, answering two identical comments on the v1 plan:
-      > "On `art_plan1` step 3, comment `cmt_7fK2pQ9xL0` ('keep it through reload'):
-      > adopted. Step 3 now writes the draft to local storage before retrying.
-      > On `art_plan1` step 5, comment `cmt_9aM1rT4vB8` ('keep it through reload'):
-      > countered. You asked for recovery across restarts. I propose
-      > same-account recovery until the tab closes, to limit shared-device
-      > exposure. Is that enough, or do we need a different retention rule?
-      > Old step 4, 'retry silently', is removed."
+      returned. The prose lines omit the id. Use
+      `structuredContent.comments[].id` for ordinary comments, and
+      `structuredContent.questions[].commentId` or
+      `structuredContent.suggestions[].commentId` for questions and suggested
+      edits. Each carries an `artifactId`. Anchors ride alongside it:
+      `stepIndex`, `requirementId`, `optionId`, `htmlAnchor`, or `filePath`
+      with `lineStart` on an ordinary line comment (a suggested edit names
+      its file as `file`). There is no separate version field. Each revision
+      has its own `art_` id, so the `artifactId` names the version. On a page
+      comment the human moved, `artifactId` can name the effective target, and
+      `reanchoredFrom` describes the earlier selection. If an id was omitted,
+      read `deeppairing://session/current`, which lists the session's comments
+      and artifacts. Never guess which comment you're answering by matching
+      text. If you can't tell which comment or passage someone meant, ask
+      them rather than infer.
+      A worked `reason` for v2 of a plan (`art_plan2`, superseding
+      `art_plan1`). Your pair left the same note on two steps of v1:
+      > "Comment `cmt_7fK2pQ9xL0` on `art_plan1` step 3 ('keep it through
+      > reload'): adopted. It's now v2 step 2, 'Write the draft to local
+      > storage before retrying', and a reload restores it.
+      > Comment `cmt_9aM1rT4vB8` on `art_plan1` step 5 ('keep it through
+      > reload'): countered. I removed step 5, 'Keep the draft for every
+      > account on this device'. That would expose the draft to the next
+      > person on a shared device. I propose recovering it only for the same
+      > account until the tab closes. Is that enough, or do you need a
+      > different retention rule? This one stays open until you decide."
       Keep identical comments as separate entries, one per id. A
       `stepIndex` is a position in that version only. After you reorder or
-      remove steps it no longer names the same step, so say which passage
-      the comment now maps to, or that its passage was removed. Point to the
-      changed passage. A reopened or conflicting ask stays open. The
-      `reason` is a revision note: it resolves nothing per comment, and
-      reading a comment is not resolving it. An unresolved tradeoff stays
-      open for your pair. Your reply, a seen indicator, silence, ending the
-      review or approval of an earlier version never settles it. Standalone:
-      `deeppairing revise-page --ack-comment-id <id>` marks a comment as
-      read in that revision, and that doesn't resolve it either.
+      remove steps it no longer names the same step, so name the passage
+      each comment now maps to, or say that its passage was removed. Don't
+      stretch a request past what was said. "Keep it through reload" isn't
+      "recover across restarts". For an unanchored or reopened note, name
+      the version it was left on (for example, "your v1 note"). A reopened or
+      conflicting ask stays open. The `reason` is a revision note: it
+      resolves nothing per comment, and reading a comment is not resolving
+      it. An unresolved tradeoff stays open for your pair. Your reply, a seen
+      indicator, silence, ending the review or approval of an earlier version
+      never settles it. Standalone: `deeppairing revise-page --ack-comment-id
+      <id>` marks an eligible ordinary anchored page comment **addressed in
+      vN** (`addressedIn`) for the new page version. Your pair still decides
+      whether it's resolved.
     - When superseding a **decision**, REUSE each surviving option's `id`
       (mint a new id only for a genuinely new option). The human's discussion
       threads anchor to the option `id`, so reusing it carries a thread on an
