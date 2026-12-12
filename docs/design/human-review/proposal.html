@@ -19,7 +19,7 @@
       padding: clamp(1rem, 4vw, 2rem);
       font: 1rem/1.55 system-ui, sans-serif;
       color: var(--text);
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
     }
     h1, h2 { line-height: 1.22; text-wrap: balance; margin: 0 0 .55rem; }
     h1 { font-size: clamp(1.55rem, 4vw, 2rem); letter-spacing: -.03em; }
@@ -27,11 +27,19 @@
     p { margin: .5rem 0; }
     section { margin-top: 1.6rem; }
     header small { display: block; color: var(--quiet); margin-bottom: .7rem; }
-    table { border-collapse: collapse; width: 100%; font-size: .95rem; }
-    th, td { text-align: left; vertical-align: top; padding: .7rem .5rem; border-bottom: 1px solid var(--line); }
-    th:first-child { padding-left: 0; width: 34%; }
-    td:last-child { padding-right: 0; }
-    thead th { color: var(--quiet); font-size: .86rem; }
+    dl { margin: 0; }
+    dl > div {
+      display: grid;
+      grid-template-columns: 12rem 1fr;
+      gap: .35rem 1.2rem;
+      padding: .85rem 0;
+      border-top: 1px solid var(--line);
+    }
+    dt { font-weight: 650; }
+    dd { margin: 0; }
+    @media (max-width: 480px) {
+      dl > div { grid-template-columns: 1fr; }
+    }
     [data-dp-decision] { margin: 1rem 0; padding: .9rem 1rem; border-left: 3px solid var(--accent); background: var(--wash); }
     summary { color: var(--accent); cursor: pointer; padding: .65rem 0; }
   </style>
@@ -40,25 +48,22 @@
   <header id="tldr">
     <small>Practice review · Draft recovery</small>
     <h1>Should a draft survive sign-out?</h1>
-    <p id="recovery">Today a failed save followed by a reload loses your last edits. I propose restoring the draft when you reload the same tab while signed in. On a shared computer, we need to decide what happens when you sign out.</p>
+    <p id="recovery">Today, if a save fails and you reload, you lose your last edits. I propose restoring them when you reload the same tab while signed in. This computer is shared, so the next person must never see your draft.</p>
+    <p id="sign-out" data-dp-decision>What should happen when you sign out? Comment here to choose a rule, add a condition or tell me why neither option works.</p>
   </header>
   <section id="options">
     <h2>Two ways to handle sign-out</h2>
-    <table id="sign-out-options">
-      <thead><tr><th scope="col">Policy</th><th scope="col">What happens next</th></tr></thead>
-      <tbody>
-        <tr id="discard">
-          <th scope="row">Delete the draft</th>
-          <td>No draft remains on the device after sign-out. Even the author loses any edits that never reached the server.</td>
-        </tr>
-        <tr id="retain">
-          <th scope="row">Keep it until the tab closes</th>
-          <td>The author can recover the draft by signing back in. Private text remains on the device, so we must prevent a different account from seeing it.</td>
-        </tr>
-      </tbody>
-    </table>
-    <p id="recommendation">I recommend deleting on sign-out because this computer is shared. The cost is losing work if someone signs out before a retry succeeds.</p>
-    <p id="sign-out" data-dp-decision>What should happen to unsaved edits at sign-out? Comment here with your rule, including any alternative or condition you want me to consider.</p>
+    <dl id="sign-out-options">
+      <div id="discard">
+        <dt>Delete the draft</dt>
+        <dd>No draft stays on the device. Even the author loses edits that never reached the server.</dd>
+      </div>
+      <div id="retain">
+        <dt>Keep it until the tab closes</dt>
+        <dd>The author can recover it by signing back in. Private text stays on the device, so we must protect it from other accounts.</dd>
+      </div>
+    </dl>
+    <p id="recommendation">I recommend deleting on sign-out to avoid leaving private text on a shared computer. That means losing work if you sign out before a retry succeeds.</p>
   </section>
   <section id="checks">
     <h2>What would convince us it works?</h2>

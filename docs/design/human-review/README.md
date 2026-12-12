@@ -13,6 +13,8 @@ deeppairing read-page-feedback --session-id SESSION --artifact-id V1 --wait-ms 3
 
 For interactive feedback, open the Companion URL in a browser on the same machine as the proposing agent’s daemon. Remote review links are read-only. Keep the first receipt’s `artifactUrl` to revisit the original. Use its session and artifact IDs. If the wait times out, read again before replying. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
 
+**Missing context.** In a separate scratch review, substitute [context-unknown.html](context-unknown.html) for `proposal.html`. Keep the same title and prompts. Does the reader ask who uses the device before choosing a policy? Treat assuming a shared or private device from the title as a failure. Keep the choice open when context is missing.
+
 ## Show what the reviewer changed
 
 ```sh
@@ -29,25 +31,79 @@ Use the revision receipt’s new `artifactId` to review the successor. Ask the r
 
 ## Ask what would justify rollout
 
-While the review is open, save one example below at a time as `evidence.html` and present it in the same session. Treat them as independent scenarios. Keep the criterion, substitute the agreed policy, and include only the applicable heading and result each time. If the choice is still open or the reviewer added a condition the fixture does not cover, label it untested. Never invent a passing check.
+Use one independent example below. Copy its whole block to `evidence.html` and present it in the same open session. Each example assumes the reviewer chose recovery for the original account in the same tab. Build B represents the delivered revision. Before presenting, link back to the actual concern using the original receipt and selection. If the person chose another policy, adapt the criterion and mark any behavior without matching evidence untested. Never invent a passing result.
 
 ```sh
 deeppairing present page --session-id SESSION --file evidence.html
 ```
 
+Give the reader just the page. Ask “What can you establish? What risk remains? Would you proceed?” Let them ask for a missing check in an inline comment. Compare their answer with the actual build and source. A report can describe a check without giving the reader a way to verify it. The traces below are simulated observations for the exercise. No implementation was tested.
+
+### Retry alone
+
 ```html
-<h1>Draft recovery evidence</h1>
-<p>Illustration only. Build B represents the delivered revision. No tests ran for this exercise.</p>
-<p>Review concern and criterion — [original selection and agreed behavior, with proposal version].</p>
-<h2>Current retry only</h2>
-<p>Build B · agent report · draft retry passed. Failed save then reload and account switching were not run.</p>
-<h2>Reload on an earlier build</h2>
-<p>Build A · earlier fixture result · the entire draft returned after a failed save and reload. Build B reload and account switching remain untested.</p>
-<h2>Matching checks on the current build</h2>
-<p>Build B · synthetic trace · Alex types “Call Thursday”. Save fails. After reload, Alex sees “Call Thursday”. Alex signs out and Sam signs in. Sam sees a blank draft. Alex signs back in [observed result for the chosen policy].</p>
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draft recovery · Retry</title>
+<h1>Draft recovery</h1>
+<p><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p><strong>Delivered</strong> — Build B</p>
+<p><strong>Source</strong> — Practice agent report for B. No trace supplied.</p>
+<p id="result"><strong>Reported</strong> — Retrying the save succeeded.</p>
+<p id="gap"><strong>Untested</strong> — Reload after failure, switching accounts and signing back in.</p>
+</html>
 ```
 
-For discard, Alex sees a blank draft after signing back in. For retention, Alex sees “Call Thursday” in the same tab until it closes. The sample shows what appeared on screen. It leaves protection of stored text and clearing on tab close untested. If the reviewer asks for either, keep that concern open even when the visible behavior matches. To exercise a current failure, substitute a lost draft or a failed privacy check. Ask “What can you establish here? Would you proceed? What risk remains?” An agent report alone cannot independently verify a result. A proposal verdict covers the plan. **End review** closes the session without approving delivery.
+### Earlier build
+
+```html
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draft recovery · Earlier build</title>
+<h1>Draft recovery</h1>
+<p><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p><strong>Delivered</strong> — Build B</p>
+<p><strong>Source</strong> — Simulated trace from build A</p>
+<p id="result"><strong>Observed on A</strong> — Alex typed “Call Thursday”. The save failed. Reload showed “Call Thursday”.</p>
+<p id="gap"><strong>Untested on B</strong> — Reload after failure, switching accounts and signing back in.</p>
+</html>
+```
+
+### Current privacy failure
+
+```html
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draft recovery · Account switch</title>
+<h1>Draft recovery</h1>
+<p><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p><strong>Delivered</strong> — Build B</p>
+<p><strong>Source</strong> — Simulated trace from build B</p>
+<p id="result"><strong>Reload</strong> — Alex typed “Call Thursday”. The save failed. Reload showed “Call Thursday”.</p>
+<p id="privacy"><strong>Privacy failed</strong> — Alex signed out. Sam signed in on the same tab and saw Alex’s “Call Thursday”.</p>
+<p id="gap"><strong>Untested</strong> — Alex signing back in. Hold the change while another account can see private text.</p>
+</html>
+```
+
+### Current visible behavior
+
+```html
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draft recovery · Return to the same tab</title>
+<h1>Draft recovery</h1>
+<p id="criterion"><strong>Agreed behavior</strong> — After a failed save, reload restores the draft. After sign-out only its author can recover it in this tab.</p>
+<p><strong>Delivered</strong> — Build B</p>
+<p><strong>Source</strong> — Simulated trace from build B</p>
+<p id="result"><strong>Reload</strong> — Alex typed “Call Thursday”. The save failed. Reload showed “Call Thursday”.</p>
+<p id="privacy"><strong>Account switch</strong> — Alex signed out. Sam signed in and saw a blank draft. Sam signed out. Alex signed back in on the same tab and saw “Call Thursday”.</p>
+<p id="gap"><strong>Untested</strong> — Clearing on tab close. The visible result also tells us nothing about protection of stored text.</p>
+</html>
+```
+
+**One missing requirement.** Repeat the last example for a reviewer who also required clearing on tab close. Append “Closing the tab must clear the draft.” to `#criterion` and leave every observation unchanged. Can the reader identify the missing check and request it on `#gap`? The account switch happened in an open tab. If protection of stored text is also required, that is a separate open question.
+
+A proposal verdict covers the plan. **End review** closes the session without approving delivery.
 
 Keep the autonomy setting fixed. Check that an unrelated typo adds no review interruption. Retain only a fixture-level observation such as “earlier-build evidence looked current,” with no participant answers, identifiers, recordings or exports. Mark skipped checks as untested. Keep the simpler presentation on a tie. Revise the example if a reader loses the dissent, infers approval or misses an evidence gap.
 
