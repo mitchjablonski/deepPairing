@@ -10,6 +10,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { ownLockIdentity } from "../../store/file-lock.js";
+import { FileStore } from "../../store/file-store.js";
+import { getGlobalStore } from "../../store/global-store.js";
 import { stanceIdOf } from "../../store/stance-add.js";
 import { FAKE_PORT, StanceWorld } from "../../daemon/__tests__/stance-exceptions.harness.js";
 import { projectHashOf } from "../../project-root.js";
@@ -1214,8 +1216,24 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
     if (fs.existsSync(flushLock)) fs.unlinkSync(flushLock);
     await world.restart();
     const wRe = await world.wrapper(w.sessionId);
-    expect(world.store(wRe.sessionId).getDecision(d.decisionId)?.rejection?.stancePending).toBe(true);
-    expect(world.store(wRe.sessionId).getDecision(d.decisionId)?.rejection?.stanceRecordedAt).toBeUndefined();
+    const reStore = world.store(wRe.sessionId);
+    expect(reStore.getDecision(d.decisionId)?.rejection?.stancePending).toBe(true);
+    expect(reStore.getDecision(d.decisionId)?.rejection?.stanceRecordedAt).toBeUndefined();
+
+    // Retire the already-saved stance while settlement is still pending, reopen, and retry recovery:
+    // retry must clear stancePending without resurrecting the human-retired stance.
+    const savedRow = reStore.getFullState().sessionMemory.rejectedApproaches[0]!;
+    expect(reStore.retireStance(stanceIdOf(savedRow)).status).toBe("retired");
+    expect(reStore.getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+
+    await world.restart();
+    const wRe2 = await world.wrapper(w.sessionId);
+    const retryAfterRetire = terminal(world.dir, { answers: ["recover"] });
+    expect(await runDecideCommand([d.decisionId], retryAfterRetire.io)).toBe(0);
+    expect(world.store(wRe2.sessionId).getDecision(d.decisionId)?.rejection?.stancePending).toBeUndefined();
+    expect(world.store(wRe2.sessionId).getDecision(d.decisionId)?.rejection?.stanceRecordedAt).toBeDefined();
+    expect(world.store(wRe2.sessionId).getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+    expect(Object.keys(getGlobalStore().exportLedger().concepts)).toHaveLength(0);
   });
 
   it("detects and persists stance_collision across distinct cards with same title (fresh and recovery)", async () => {
@@ -1459,5 +1477,178 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
     const t = terminal(world.dir, { answers: ["r", "Recovered cleanly after SIGKILL", "", "reject"] });
     expect(await runDecideCommand([d.decisionId], t.io)).toBe(0);
     expect(t.out.join("")).toContain("✓ Rejected decision card");
+  });
+
+  it("reconciles second writable store under flush lock safely across live commits, torn prefixes, and legacy artifactId links", async () => {
+    world = new StanceWorld("dp-decide-second-writer-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const w = await world.wrapper("sess_second_writer");
+    await w.call("present_options", {
+      title: "Concurrent open store card",
+      context: "Store B opens during Store A commit right after comments.json",
+      options: SAMPLE_OPTIONS,
+    });
+    await w.call("present_options", {
+      title: "Unrelated target card",
+      context: "Receives unrelated comment on Store B",
+      options: SAMPLE_OPTIONS,
+    });
+    const storeA = world.store(w.sessionId);
+    await storeA.forceFlush();
+    const state0 = storeA.getFullState();
+    const artTarget = state0.artifacts.find((a) => a.title === "Concurrent open store card")!;
+    const dTarget = state0.decisions.find((x) => x.artifactId === artTarget.id)!;
+    const artOther = state0.artifacts.find((a) => a.title === "Unrelated target card")!;
+    const sessDir = path.join(world.dir, ".deeppairing", "sessions", w.sessionId);
+
+    // Schedule A: open writable Store B right after comments.json while Store A holds .flush.lock, then let A finish.
+    let storeB: FileStore | undefined;
+    storeA.setDecisionRejectionCommitFaultForTest((stage) => {
+      if (stage === "after_comments" && !storeB) {
+        storeB = new FileStore(world.dir, w.sessionId);
+      }
+    });
+    const liveReq = randomUUID().toLowerCase();
+    const res = await world.publicRequest(`/api/decisions/${dTarget.decisionId}/reject`, {
+      method: "POST",
+      headers: { "X-Session-Id": w.sessionId },
+      body: JSON.stringify({ feedback: "Committed concurrently with B opening", concept: "concurrent reject", requestId: liveReq }),
+    });
+    expect(res.status).toBe(200);
+    storeA.setDecisionRejectionCommitFaultForTest(null);
+    expect(storeB).toBeDefined();
+
+    // Wait past B's bounded reconcile timer and flush an unrelated comment through B; A's feedback & status must survive.
+    await new Promise((r) => setTimeout(r, 250));
+    storeB!.addComment({
+      id: "cmt_b_unrelated",
+      artifactId: artOther.id,
+      content: "Unrelated comment on Store B",
+      author: "human",
+    });
+    storeB!.forceFlush();
+    storeB!.dispose();
+
+    await world.restart();
+    const wAfterA = await world.wrapper(w.sessionId);
+    const storeAfterA = world.store(wAfterA.sessionId);
+    expect(storeAfterA.getDecision(dTarget.decisionId)?.rejection?.feedbackCommentId).toBe(`cmt_dec_rej_${liveReq}`);
+    expect(storeAfterA.getFullState().artifacts.find((a) => a.id === artTarget.id)?.status).toBe("rejected");
+    expect(storeAfterA.getCommentsForArtifact(artTarget.id).some((c) => c.id === `cmt_dec_rej_${liveReq}`)).toBe(true);
+    expect(storeAfterA.getCommentsForArtifact(artOther.id).some((c) => c.id === "cmt_b_unrelated")).toBe(true);
+
+    // Legacy backing artifact without embedded content.decisionId still counts as committed via DecisionRecord.artifactId.
+    const artPath = path.join(sessDir, "artifacts.json");
+    const legacyArts = JSON.parse(fs.readFileSync(artPath, "utf8")) as Array<{ id: string; content?: Record<string, unknown> }>;
+    const legacyEntry = legacyArts.find((a) => a.id === artTarget.id)!;
+    if (legacyEntry.content) delete legacyEntry.content.decisionId;
+    fs.writeFileSync(artPath, JSON.stringify(legacyArts, null, 2));
+    await world.restart();
+    const wLegacy = await world.wrapper(w.sessionId);
+    expect(world.store(wLegacy.sessionId).getDecision(dTarget.decisionId)?.rejection?.feedbackCommentId).toBe(`cmt_dec_rej_${liveReq}`);
+    expect(world.store(wLegacy.sessionId).getCommentsForArtifact(artTarget.id).some((c) => c.id === `cmt_dec_rej_${liveReq}`)).toBe(true);
+
+    // Schedule B: torn prefix left on disk under temporary .flush.lock contention -> cleans up once lock clears.
+    const tornReq = randomUUID().toLowerCase();
+    const tornCmtId = `cmt_dec_rej_${tornReq}`;
+    const dOther = storeAfterA.getFullState().decisions.find((x) => x.artifactId === artOther.id)!;
+    const decPath = path.join(sessDir, "decisions.json");
+    const cmtPath = path.join(sessDir, "comments.json");
+    const decDisk = JSON.parse(fs.readFileSync(decPath, "utf8")) as Array<Record<string, unknown>>;
+    decDisk.find((x) => x.decisionId === dOther.decisionId)!.rejection = {
+      requestId: tornReq,
+      feedbackCommentId: tornCmtId,
+      feedback: "Orphan torn rejection",
+      rejectedAt: new Date().toISOString(),
+      stancePending: true,
+    };
+    const cmtDisk = JSON.parse(fs.readFileSync(cmtPath, "utf8")) as Array<Record<string, unknown>>;
+    cmtDisk.push({
+      id: tornCmtId,
+      sessionId: w.sessionId,
+      target: { artifactId: artOther.id },
+      parentCommentId: null,
+      author: "human",
+      content: "Orphan torn rejection",
+      createdAt: new Date().toISOString(),
+      verdictFeedback: true,
+    });
+    fs.writeFileSync(decPath, JSON.stringify(decDisk, null, 2));
+    fs.writeFileSync(cmtPath, JSON.stringify(cmtDisk, null, 2));
+
+    const flushLock = path.join(sessDir, ".flush.lock");
+    fs.writeFileSync(flushLock, liveOwner());
+    const storeB2 = new FileStore(world.dir, w.sessionId);
+    if (fs.existsSync(flushLock)) fs.unlinkSync(flushLock);
+    await new Promise((r) => setTimeout(r, 250));
+    storeB2.dispose();
+
+    await world.restart();
+    const wFinal = await world.wrapper(w.sessionId);
+    expect(world.store(wFinal.sessionId).getDecision(dOther.decisionId)?.rejection).toBeUndefined();
+    expect(world.store(wFinal.sessionId).getCommentsForArtifact(artOther.id).some((c) => c.id === tornCmtId)).toBe(false);
+  });
+
+  it("prevents global ledger leak and local overwrite when two publishing sessions collide concurrently on the same title", async () => {
+    world = new StanceWorld("dp-decide-pub-race-");
+    world.daemon.writeDaemonInfo(FAKE_PORT);
+    const wA = await world.wrapper("sess_pub_a");
+    const wB = await world.wrapper("sess_pub_b");
+    await wA.call("present_options", {
+      title: "Published Race Title",
+      context: "Session A card",
+      options: SAMPLE_OPTIONS,
+    });
+    await wB.call("present_options", {
+      title: "Published Race Title",
+      context: "Session B card",
+      options: SAMPLE_OPTIONS,
+    });
+    const storeA = world.store(wA.sessionId);
+    const storeB = world.store(wB.sessionId);
+    storeA.setGlobalLedgerPublish(true);
+    await storeA.forceFlush();
+    await storeB.forceFlush();
+    const dA = storeA.getFullState().decisions[0]!;
+    const dB = storeB.getFullState().decisions[0]!;
+
+    const [resA, resB] = await Promise.all([
+      world.publicRequest(`/api/decisions/${dA.decisionId}/reject`, {
+        method: "POST",
+        headers: { "X-Session-Id": wA.sessionId },
+        body: JSON.stringify({
+          feedback: "Reason alpha rejects shared broker",
+          concept: "concept-alpha",
+          requestId: randomUUID().toLowerCase(),
+        }),
+      }),
+      world.publicRequest(`/api/decisions/${dB.decisionId}/reject`, {
+        method: "POST",
+        headers: { "X-Session-Id": wB.sessionId },
+        body: JSON.stringify({
+          feedback: "Reason beta uses different critique",
+          concept: "concept-beta",
+          requestId: randomUUID().toLowerCase(),
+        }),
+      }),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((x, y) => x - y);
+    expect(statuses).toEqual([200, 409]);
+    const winnerA = resA.status === 200;
+    const loserRes = winnerA ? resB : resA;
+    expect((await loserRes.json() as { code?: string }).code).toBe("stance_collision");
+
+    const localRows = storeA.getFullState().sessionMemory.rejectedApproaches;
+    expect(localRows).toHaveLength(1);
+    const expectedWinnerConcept = winnerA ? "concept-alpha" : "concept-beta";
+    const expectedLoserConcept = winnerA ? "concept-beta" : "concept-alpha";
+    const expectedWinnerReason = winnerA ? "Reason alpha rejects shared broker" : "Reason beta uses different critique";
+    expect(localRows[0]?.concept).toBe(expectedWinnerConcept);
+    expect(localRows[0]?.reason).toBe(expectedWinnerReason);
+
+    const globalConcepts = getGlobalStore().exportLedger().concepts;
+    expect(Object.keys(globalConcepts)).toContain(expectedWinnerConcept);
+    expect(Object.keys(globalConcepts)).not.toContain(expectedLoserConcept);
   });
 });

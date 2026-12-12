@@ -55,6 +55,7 @@ export type ReviewStore = Pick<
   | "commitDecisionRejection"
   | "markDecisionRejectionStanceRecorded"
   | "markDecisionRejectionStanceCollision"
+  | "recordDecisionRejectionStance"
   | "settleDecisionRejection"
   | "isDecisionRejectionDurable"
   | "isResolutionDurable"
@@ -573,27 +574,44 @@ export function createReviewRoutes({
         alreadyRejected: boolean,
       ): Promise<Response> => {
         try {
-          const before = (await store.getSessionMemory()).rejectedApproaches
-            .find((r) => r.description === rejectionPayload.description);
-          const preCollision = detectStanceCollision(before, rejectionPayload);
-          if (preCollision) {
-            await store.markDecisionRejectionStanceCollision?.(decisionId, preCollision);
-            return stanceCollisionResponse(preCollision);
-          }
-
-          const shouldWrite = !before ||
-            before.origin === "page_rule_out" ||
-            (before.sourceArtifactId !== outcome.artifactId && (!before.concept || !before.reason));
-          if (shouldWrite) {
-            await store.recordRejectedApproach(rejectionPayload);
-            const after = (await store.getSessionMemory()).rejectedApproaches
-              .find((r) => r.description === rejectionPayload.description);
-            const postCollision = detectStanceCollision(after, rejectionPayload);
-            if (postCollision) {
-              await store.markDecisionRejectionStanceCollision?.(decisionId, postCollision);
-              return stanceCollisionResponse(postCollision);
+          if (store.recordDecisionRejectionStance) {
+            const stanceOut = await store.recordDecisionRejectionStance({
+              key: outcome.feedbackCommentId,
+              description: rejectionPayload.description,
+              reason: rejectionPayload.reason,
+              sourceArtifactId: rejectionPayload.sourceArtifactId,
+              ...(rejectionPayload.concept ? { concept: rejectionPayload.concept } : {}),
+            });
+            if (stanceOut.kind === "collision") {
+              await store.markDecisionRejectionStanceCollision?.(decisionId, stanceOut.collision);
+              return stanceCollisionResponse(stanceOut.collision);
             }
-            broadcast({ type: "ledger_write", kind: "rejected", ...rejectionPayload }, sid);
+            if (stanceOut.kind === "recorded" && stanceOut.wroteRow) {
+              broadcast({ type: "ledger_write", kind: "rejected", ...rejectionPayload }, sid);
+            }
+          } else {
+            const before = (await store.getSessionMemory()).rejectedApproaches
+              .find((r) => r.description === rejectionPayload.description);
+            const preCollision = detectStanceCollision(before, rejectionPayload);
+            if (preCollision) {
+              await store.markDecisionRejectionStanceCollision?.(decisionId, preCollision);
+              return stanceCollisionResponse(preCollision);
+            }
+
+            const shouldWrite = !before ||
+              before.origin === "page_rule_out" ||
+              (before.sourceArtifactId !== outcome.artifactId && (!before.concept || !before.reason));
+            if (shouldWrite) {
+              await store.recordRejectedApproach(rejectionPayload);
+              const after = (await store.getSessionMemory()).rejectedApproaches
+                .find((r) => r.description === rejectionPayload.description);
+              const postCollision = detectStanceCollision(after, rejectionPayload);
+              if (postCollision) {
+                await store.markDecisionRejectionStanceCollision?.(decisionId, postCollision);
+                return stanceCollisionResponse(postCollision);
+              }
+              broadcast({ type: "ledger_write", kind: "rejected", ...rejectionPayload }, sid);
+            }
           }
           await store.markDecisionRejectionStanceRecorded?.(decisionId);
           return c.json({

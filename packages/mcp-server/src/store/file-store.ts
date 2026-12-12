@@ -43,7 +43,7 @@ import { ReviewPostJournal } from "./review-post-journal.js";
 import { reanchorRefusal } from "./comment-reanchor.js";
 import { effectiveHumanResolution } from "./comment-resolution.js";
 import { findPageSuccessor } from "../daemon/page-successor.js";
-import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, DecisionRejectionStanceCollision, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
+import type { IStore, ReanchorCommentInput, ReanchorCommentResult, DecisionRecord, DecisionRejectionStanceCollision, DecisionRejectionStanceOutcome, PlanReviewRecord, RejectedApproach, RenderFailureRecord, StatusTransitionReason , RecordDecisionParams, StanceAddedVia, StanceRequestedBy, AddStanceParams, AddStanceResult, RetireStanceOptions, RetireStanceResult, StanceRetirePreview, RejectedApproachOrigin, CommentResolutionSnapshot, DecisionLedgerSettlement } from "./store-interface.js";
 import { isRejectedApproachOrigin, PAGE_RENDER_ISSUES_WAKE_WINDOW_MS } from "./store-interface.js";
 import { PAGE_RENDER_ISSUES_VISUAL_ID, pageRenderIssuesWakeKey, parsePageRenderIssues } from "@deeppairing/shared";
 import { normalizeConceptKey } from "../mcp/preflight-validator.js";
@@ -212,6 +212,9 @@ export class FileStore implements IStore {
   // gate to refuse a duplicate post; never sent anywhere.
   private postedReviews: PostedReviewRecord[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private rejectionReconcileTimer: ReturnType<typeof setTimeout> | null = null;
+  private rejectionReconcilePending = false;
+  private static readonly REJECTION_RECONCILE_DELAYS_MS = [50, 100, 250, 500];
   private sessionId: string;
   /**
    * Demo isolation — `demo_`-prefixed sessions are the daemon's scripted,
@@ -298,13 +301,13 @@ export class FileStore implements IStore {
     if (!noSessionDir) this.ensureDir();
     if (!preferencesOnly) {
       this.load();
-      if (!this.snapshotOnly) this.captureRecordBaselines();
-      if (this.reconcileUncommittedDecisionRejections() && !this.snapshotOnly) {
-        try {
-          this.flush();
-        } catch {
-          try { this.scheduleFlush(); } catch { /* retry later */ }
+      if (!this.snapshotOnly) {
+        this.captureRecordBaselines();
+        if (this.hasPotentialUncommittedDecisionRejections()) {
+          this.reconcileUncommittedDecisionRejectionsUnderLock();
         }
+      } else {
+        this.reconcileUncommittedDecisionRejectionsInMemory();
       }
       this.loadPreferences();
       this.loadSessionPrefs();
@@ -440,42 +443,178 @@ export class FileStore implements IStore {
     this.flushedLatencyCount = this.reviewLatencies.length;
   }
 
-  /**
-   * #620 — Reconcile torn decision-rejection prefixes after a crash/SIGKILL mid-flush
-   * where decisions.json (and possibly comments.json) landed before artifacts.json.
-   */
-  private reconcileUncommittedDecisionRejections(): boolean {
-    const orphans: Array<{ feedbackCommentId: string; artifactId?: string }> = [];
-    let changed = false;
-    for (const [decisionId, dec] of this.decisions.entries()) {
+  private findBackingDecisionArtifactForReconcile(
+    artifacts: readonly Artifact[],
+    decisionId: string,
+    dec: DecisionRecord,
+  ): Artifact | undefined {
+    if (dec.artifactId) {
+      const byId = artifacts.find((a) => a.id === dec.artifactId);
+      if (byId && byId.type === "decision") {
+        const contentDecisionId = (byId.content as { decisionId?: unknown } | null)?.decisionId;
+        if (typeof contentDecisionId !== "string" || !contentDecisionId.trim() || contentDecisionId === decisionId) {
+          return byId;
+        }
+      }
+    }
+    return artifacts.find(
+      (a) => a.type === "decision" && (a.content as { decisionId?: unknown } | null)?.decisionId === decisionId,
+    );
+  }
+
+  private findUncommittedDecisionRejections(
+    artifacts: readonly Artifact[],
+    decisions: readonly DecisionRecord[],
+  ): Array<{ decisionId: string; feedbackCommentId: string; artifactId?: string }> {
+    const uncommitted: Array<{ decisionId: string; feedbackCommentId: string; artifactId?: string }> = [];
+    for (const dec of decisions) {
       const rej = dec.rejection;
       if (!rej) continue;
-      const backing = this.artifacts.find(
-        (a) => a.type === "decision" && (a.content as { decisionId?: string } | null)?.decisionId === decisionId,
-      );
+      const backing = this.findBackingDecisionArtifactForReconcile(artifacts, dec.decisionId, dec);
       const historyLinked = !!backing && backing.status === "rejected" &&
         (backing.statusHistory ?? []).some(
           (h) => h.status === "rejected" && h.feedbackCommentId === rej.feedbackCommentId,
         );
       if (!historyLinked) {
-        orphans.push({ feedbackCommentId: rej.feedbackCommentId, ...(backing ? { artifactId: backing.id } : {}) });
+        uncommitted.push({
+          decisionId: dec.decisionId,
+          feedbackCommentId: rej.feedbackCommentId,
+          ...(backing ? { artifactId: backing.id } : dec.artifactId ? { artifactId: dec.artifactId } : {}),
+        });
+      }
+    }
+    return uncommitted;
+  }
+
+  private hasPotentialUncommittedDecisionRejections(): boolean {
+    return this.findUncommittedDecisionRejections(this.artifacts, [...this.decisions.values()]).length > 0;
+  }
+
+  private reconcileUncommittedDecisionRejectionsInMemory(): void {
+    const uncommitted = this.findUncommittedDecisionRejections(this.artifacts, [...this.decisions.values()]);
+    if (uncommitted.length === 0) return;
+    for (const item of uncommitted) {
+      const dec = this.decisions.get(item.decisionId);
+      if (dec?.rejection?.feedbackCommentId === item.feedbackCommentId) {
         delete dec.rejection;
-        changed = true;
       }
     }
-    if (orphans.length > 0) {
-      const nextComments = this.comments.filter((c) => {
-        if (!c.verdictFeedback) return true;
-        return !orphans.some((o) =>
-          o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId),
-        );
-      });
-      if (nextComments.length !== this.comments.length) {
-        this.comments = nextComments;
-        changed = true;
+    this.comments = this.comments.filter((c) => {
+      if (!c.verdictFeedback) return true;
+      return !uncommitted.some((o) =>
+        o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId),
+      );
+    });
+  }
+
+  /**
+   * #620 — Reconcile torn decision-rejection prefixes ONLY under `.flush.lock`
+   * against fresh disk collections so a second writable store opening during a live
+   * commit never deletes another writer's committed feedback.
+   */
+  private reconcileUncommittedDecisionRejectionsLocked(): void {
+    const dir = this.sessionDir();
+    const diskArtifacts = FileStore.salvageArray<Artifact>(
+      `${this.sessionId}:artifacts.json`, this.loadJsonFile<unknown>(path.join(dir, "artifacts.json"), [], { readOnly: true }), "id",
+    );
+    const diskComments = FileStore.salvageArray<Comment>(
+      `${this.sessionId}:comments.json`, this.loadJsonFile<unknown>(path.join(dir, "comments.json"), [], { readOnly: true }), "id",
+    );
+    const diskDecisions = FileStore.salvageArray<DecisionRecord>(
+      `${this.sessionId}:decisions.json`, this.loadJsonFile<unknown>(path.join(dir, "decisions.json"), [], { readOnly: true }), "decisionId",
+    );
+
+    this.rejectionReconcilePending = false;
+    const uncommitted = this.findUncommittedDecisionRejections(diskArtifacts, diskDecisions);
+
+    if (uncommitted.length === 0) {
+      // Live commit finished before we took the lock: refresh clean in-memory
+      // views/baselines from committed disk without touching unrelated local edits.
+      if (JSON.stringify(this.artifacts) === (this.recordBaselines["artifacts.json"] ?? "[]")) {
+        this.artifacts = diskArtifacts;
+        this.recordBaselines["artifacts.json"] = JSON.stringify(diskArtifacts);
+      }
+      if (JSON.stringify(this.comments) === (this.recordBaselines["comments.json"] ?? "[]")) {
+        this.comments = diskComments;
+        this.recordBaselines["comments.json"] = JSON.stringify(diskComments);
+      }
+      if (JSON.stringify([...this.decisions.values()]) === (this.recordBaselines["decisions.json"] ?? "[]")) {
+        this.decisions = new Map(diskDecisions.map((d) => [d.decisionId, d]));
+        this.recordBaselines["decisions.json"] = JSON.stringify(diskDecisions);
+      }
+      return;
+    }
+
+    for (const item of uncommitted) {
+      const diskDec = diskDecisions.find((d) => d.decisionId === item.decisionId);
+      if (diskDec?.rejection?.feedbackCommentId === item.feedbackCommentId) {
+        delete diskDec.rejection;
+      }
+      const memDec = this.decisions.get(item.decisionId);
+      if (memDec?.rejection?.feedbackCommentId === item.feedbackCommentId) {
+        delete memDec.rejection;
       }
     }
-    return changed;
+    const decPath = path.join(dir, "decisions.json");
+    if (fs.existsSync(decPath) || this.observedRecordFiles.has("decisions.json")) {
+      writeJsonAtomic(decPath, diskDecisions);
+      this.observedRecordFiles.add("decisions.json");
+      delete this.backedUpCorruption[decPath];
+    }
+    this.recordBaselines["decisions.json"] = JSON.stringify(diskDecisions);
+
+    const cleanedDiskComments = diskComments.filter((c) => {
+      if (!c.verdictFeedback) return true;
+      return !uncommitted.some((o) =>
+        o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId),
+      );
+    });
+    if (cleanedDiskComments.length !== diskComments.length) {
+      const cmtPath = path.join(dir, "comments.json");
+      if (fs.existsSync(cmtPath) || this.observedRecordFiles.has("comments.json")) {
+        writeJsonAtomic(cmtPath, cleanedDiskComments);
+        this.observedRecordFiles.add("comments.json");
+        delete this.backedUpCorruption[cmtPath];
+      }
+      this.recordBaselines["comments.json"] = JSON.stringify(cleanedDiskComments);
+    }
+    this.comments = this.comments.filter((c) => {
+      if (!c.verdictFeedback) return true;
+      return !uncommitted.some((o) =>
+        o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId),
+      );
+    });
+  }
+
+  private reconcileUncommittedDecisionRejectionsUnderLock(attempt = 0): void {
+    if (this.disposed || this.snapshotOnly) return;
+    try {
+      withFileLock(
+        path.join(this.sessionDir(), ".flush.lock"),
+        () => this.reconcileUncommittedDecisionRejectionsLocked(),
+        { label: "Session flush lock", timeoutMs: 0 },
+      );
+    } catch (err) {
+      if (isFileLockError(err)) {
+        this.rejectionReconcilePending = true;
+        this.scheduleRejectionReconcile(attempt);
+      }
+      // Lock/I/O error on background open check: never queue unlocked deletions.
+    }
+  }
+
+  private scheduleRejectionReconcile(attempt: number): void {
+    if (this.disposed || this.snapshotOnly || this.rejectionReconcileTimer) return;
+    const delays = FileStore.REJECTION_RECONCILE_DELAYS_MS;
+    const delay = delays[Math.min(attempt, delays.length - 1)]!;
+    const timer = setTimeout(() => {
+      this.rejectionReconcileTimer = null;
+      if (!this.disposed && this.rejectionReconcilePending) {
+        this.reconcileUncommittedDecisionRejectionsUnderLock(attempt + 1);
+      }
+    }, delay);
+    timer.unref?.();
+    this.rejectionReconcileTimer = timer;
   }
 
   // D1 — the salvage helpers (disk trust boundary) live in salvage.ts since
@@ -662,6 +801,9 @@ export class FileStore implements IStore {
     const reviewConflict = this.reviewConflict;
     try {
       withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
+        if (this.rejectionReconcilePending) {
+          this.reconcileUncommittedDecisionRejectionsLocked();
+        }
         // An ACK retry must validate the raw collections before the ordinary
         // merge can salvage a corrupt or duplicate selected row.
         if (pageFeedback) this.readDurablePageRevisionFeedback(pageFeedback.parentId, pageFeedback.proof, false);
@@ -764,6 +906,11 @@ export class FileStore implements IStore {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
+    }
+    this.rejectionReconcilePending = false;
+    if (this.rejectionReconcileTimer) {
+      clearTimeout(this.rejectionReconcileTimer);
+      this.rejectionReconcileTimer = null;
     }
     if (this.mirrorReplayTimer) {
       clearTimeout(this.mirrorReplayTimer);
@@ -3537,6 +3684,141 @@ export class FileStore implements IStore {
         FileStore.logLedgerMirrorFailure("rejected", err);
       }
     }
+  }
+
+  /**
+   * #620 — Atomic check-dedupe-collision-record under `preferences.json.lock`
+   * for whole-card decision rejections:
+   *  - Retains a durable per-request `appliedDecisionRejections[key]` receipt
+   *    across stance retirement so pending-retry never resurrects a retired row.
+   *  - Detects conflicting concept/reason for an existing matching title under the
+   *    same lock and mirrors ONLY newly accepted/enriched writes (never collisions).
+   */
+  recordDecisionRejectionStance(params: {
+    key: string;
+    description: string;
+    reason: string;
+    sourceArtifactId: string;
+    concept?: string;
+  }): DecisionRejectionStanceOutcome {
+    const { key, description, reason, sourceArtifactId, concept } = params;
+    const src = this.artifacts.find((a) => a.id === sourceArtifactId);
+    if (src && LEDGER_EXEMPT_REJECT_TYPES.has(src.type)) {
+      return { kind: "already_applied" };
+    }
+    try {
+      const trace = this.getPreflightTrace(sourceArtifactId);
+      detectAndRecordGateEscape({
+        projectRoot: this.projectRoot,
+        rejectedConcept: concept?.trim() || description.trim(),
+        reason,
+        trace,
+      });
+    } catch {
+      // Telemetry only — never interferes with rejection.
+    }
+
+    let outcome: DecisionRejectionStanceOutcome = { kind: "already_applied" };
+    let shouldMirror = false;
+    let mirroredRow: RejectedApproach | null = null;
+
+    this.mutatePreferences((prefs) => {
+      const rawApplied = prefs.appliedDecisionRejections;
+      const appliedMap: Record<string, {
+        status?: unknown;
+        collision?: DecisionRejectionStanceCollision;
+        at?: string;
+      }> = rawApplied && typeof rawApplied === "object" && !Array.isArray(rawApplied)
+        ? { ...(rawApplied as Record<string, { status?: unknown; collision?: DecisionRejectionStanceCollision; at?: string }>) }
+        : {};
+      const priorReceipt = appliedMap[key];
+      if (priorReceipt?.status === "collision" && priorReceipt.collision) {
+        outcome = { kind: "collision", collision: priorReceipt.collision };
+        return false;
+      }
+      if (priorReceipt?.status === "recorded") {
+        outcome = { kind: "already_applied" };
+        return false;
+      }
+
+      const now = new Date().toISOString();
+      const rejected = this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []);
+      const existing = rejected.find((r) => r.description === description);
+      if (existing) {
+        const existingConcept = existing.concept?.trim() || undefined;
+        const incomingConcept = concept?.trim() || undefined;
+        const existingReason = existing.reason?.trim() || undefined;
+        const incomingReason = reason.trim() || undefined;
+        const conceptDiffers = !!existingConcept && !!incomingConcept && existingConcept !== incomingConcept;
+        const reasonDiffers = !!existingReason && !!incomingReason && existingReason !== incomingReason;
+        if (conceptDiffers || reasonDiffers) {
+          const collision: DecisionRejectionStanceCollision = {
+            title: description,
+            ...(existingConcept ? { existingConcept } : {}),
+            ...(incomingConcept ? { incomingConcept } : {}),
+            ...(existingReason ? { existingReason } : {}),
+            ...(incomingReason ? { incomingReason } : {}),
+          };
+          appliedMap[key] = { status: "collision", collision, at: now };
+          prefs.appliedDecisionRejections = appliedMap;
+          outcome = { kind: "collision", collision };
+          return true;
+        }
+
+        let wroteRow = false;
+        if (reason && !existing.reason) { existing.reason = reason; wroteRow = true; }
+        if (concept && !existing.concept) { existing.concept = concept; wroteRow = true; }
+        if (sourceArtifactId && !existing.sourceArtifactId) { existing.sourceArtifactId = sourceArtifactId; wroteRow = true; }
+        if (existing.origin === "page_rule_out") { delete existing.origin; wroteRow = true; }
+        if (!existing.instanceId) { existing.instanceId = nanoid(10); wroteRow = true; }
+        if (wroteRow) {
+          existing.rejectedAt = existing.rejectedAt ?? now;
+          prefs.rejectedApproaches = rejected;
+        }
+        appliedMap[key] = { status: "recorded", at: now };
+        prefs.appliedDecisionRejections = appliedMap;
+        mirroredRow = { ...existing };
+        shouldMirror = wroteRow;
+        outcome = { kind: "recorded", wroteRow, row: mirroredRow };
+        return true;
+      }
+
+      const row: RejectedApproach = {
+        description,
+        reason: reason || undefined,
+        concept: concept || undefined,
+        rejectedAt: now,
+        instanceId: nanoid(10),
+        sourceArtifactId,
+      };
+      rejected.push(row);
+      prefs.rejectedApproaches = rejected;
+      appliedMap[key] = { status: "recorded", at: now };
+      prefs.appliedDecisionRejections = appliedMap;
+      mirroredRow = { ...row };
+      shouldMirror = true;
+      outcome = { kind: "recorded", wroteRow: true, row: mirroredRow };
+      return true;
+    });
+
+    const mirrorRow = mirroredRow as RejectedApproach | null;
+    if (shouldMirror && mirrorRow) {
+      const conceptKey = mirrorRow.concept?.trim() || mirrorRow.description.trim();
+      if (conceptKey && !this.isDemoSession && this.globalLedgerPublishEnabled()) {
+        try {
+          this.mirrorToLedger(
+            "rejected",
+            conceptKey,
+            description,
+            reason,
+            { rowId: stanceIdOf(mirrorRow), rowInstanceId: mirrorRow.instanceId, rowRejectedAt: mirrorRow.rejectedAt },
+          );
+        } catch (err) {
+          FileStore.logLedgerMirrorFailure("rejected", err);
+        }
+      }
+    }
+    return outcome;
   }
 
   /**

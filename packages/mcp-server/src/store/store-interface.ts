@@ -48,6 +48,11 @@ export interface DecisionRejectionStanceCollision {
   incomingReason?: string;
 }
 
+export type DecisionRejectionStanceOutcome =
+  | { kind: "recorded"; wroteRow: boolean; row: RejectedApproach }
+  | { kind: "already_applied" }
+  | { kind: "collision"; collision: DecisionRejectionStanceCollision };
+
 export interface DecisionRejectionRecord {
   requestId?: string;
   feedbackCommentId: string;
@@ -692,6 +697,13 @@ export interface IStore {
     decisionId: string,
     collision: DecisionRejectionStanceCollision,
   ): MaybePromise<void>;
+  recordDecisionRejectionStance?(params: {
+    key: string;
+    description: string;
+    reason: string;
+    sourceArtifactId: string;
+    concept?: string;
+  }): MaybePromise<DecisionRejectionStanceOutcome>;
   isDecisionRejectionDurable?(decisionId: string): MaybePromise<boolean>;
   /**
    * #484 review — exactly-once announcement of a resolve. A resolve that WROTE
