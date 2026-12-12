@@ -46,6 +46,97 @@ describe("MCP Tool Handlers — feedback loop", () => {
       expect(sc.comments[0]).toMatchObject({ id: "ans_1", questionIndex: 0 });
     });
 
+    it("distinguishes identical notes on the first and second plan steps after another presentation", async () => {
+      await client.listTools();
+      await callTool("present_plan", {
+        title: "Recover unsynced drafts",
+        objective: "Preserve user edits across failed saves",
+        steps: [
+          { description: "Persist the draft", reasoning: "Keep it when a save fails" },
+          { description: "Restore on reload", reasoning: "Let the user recover it" },
+        ],
+        estimatedChanges: 2,
+      });
+      const plan = store.getArtifacts().find((a) => a.type === "plan")!;
+      const content = "Add a recovery check";
+      for (const stepIndex of [0, 1]) {
+        store.addComment({
+          id: `cmt_step_${stepIndex}`, artifactId: plan.id, author: "human", content,
+          target: { stepIndex },
+        });
+      }
+
+      const intervening = await callTool("present_findings", {
+        summary: "Recovery audit",
+        findings: [{ category: "other", detail: "A failed save leaves the draft pending.", significance: "medium" }],
+      });
+      expect(intervening.isError).toBeFalsy();
+      expect(intervening.text).not.toContain(content);
+
+      const feedback = await callTool("check_feedback");
+      expect(feedback.text).toContain(`[${plan.id} (step #1)] ${content}`);
+      expect(feedback.text).toContain(`[${plan.id} (step #2)] ${content}`);
+      expect(feedback.structuredContent.comments).toHaveLength(2);
+      expect(feedback.structuredContent.comments).toEqual(expect.arrayContaining([0, 1].map((stepIndex) =>
+        expect.objectContaining({ id: `cmt_step_${stepIndex}`, artifactId: plan.id, content, stepIndex }))));
+    });
+
+    it("shows the whole range for an ordinary line selection", async () => {
+      store.createArtifact({
+        id: "change", type: "code_change", title: "Restore a draft",
+        content: { filePath: "draft.ts", newCode: "load();\nrestore();\nnotify();" },
+      });
+      store.addComment({
+        id: "cmt_range", artifactId: "change", author: "human", content: "Handle both failures",
+        target: { lineStart: 1, lineEnd: 2 },
+      });
+      const feedback = await callTool("check_feedback");
+      expect(feedback.text).toContain("[change:1-2] Handle both failures");
+      expect(feedback.structuredContent.comments).toContainEqual(expect.objectContaining({
+        id: "cmt_range", lineStart: 1, lineEnd: 2,
+      }));
+    });
+
+    it("identifies evidence, reasoning alternatives and standalone visuals in the rich poll", async () => {
+      await client.listTools();
+      store.createArtifact({
+        id: "research", type: "research", title: "Review recovery",
+        content: { summary: "Recovery audit", findings: [{ category: "other", detail: "Drafts can survive", significance: "low", evidence: ["draft.ts:1", "reload.ts:1"] }] },
+      });
+      store.createArtifact({
+        id: "reasoning", type: "reasoning", title: "Choose recovery behavior",
+        content: { action: "Restore the draft", reasoning: "Retain user input", alternativeDetails: [{ title: "Discard the draft", reason: "Would lose edits" }] },
+      });
+      store.createArtifact({
+        id: "plan", type: "plan", title: "Show recovery flow",
+        content: {
+          objective: "Explain the flow",
+          steps: [{ description: "Build recovery", reasoning: "Retain user input" }],
+          visuals: [{ id: "recovery-flow", kind: "diagram", source: "flowchart TD\n  Save --> Recover" }],
+        },
+      });
+      store.addComment({ id: "cmt_evidence", artifactId: "research", author: "human", content: "Check this passage", target: { findingIndex: 0, evidenceIndex: 1 } });
+      store.addComment({ id: "cmt_alternative", artifactId: "reasoning", author: "human", content: "Why not this?", intent: "question", target: { alternativeIndex: 0 } });
+      store.addComment({ id: "cmt_visual", artifactId: "plan", author: "human", content: "Clarify this diagram", target: { visualId: "recovery-flow" } });
+      store.addComment({ id: "cmt_skeleton", artifactId: "plan", author: "human", content: "Clarify this snapshot", target: { visualId: "skelcode:private.ts" } });
+
+      const feedback = await callTool("check_feedback");
+      expect(feedback.text).toContain("finding #1) (evidence #2");
+      expect(feedback.text).toContain("alternative #1");
+      expect(feedback.text).toContain("visual recovery-flow");
+      expect(feedback.text).not.toContain("skelcode:private.ts");
+      expect(feedback.structuredContent.comments).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "cmt_evidence", findingIndex: 0, evidenceIndex: 1 }),
+        expect.objectContaining({ id: "cmt_visual", visualId: "recovery-flow" }),
+      ]));
+      const skeleton = feedback.structuredContent.comments.find((comment: { id: string }) => comment.id === "cmt_skeleton");
+      expect(skeleton).toBeDefined();
+      expect(skeleton).not.toHaveProperty("visualId");
+      expect(feedback.structuredContent.questions).toContainEqual(expect.objectContaining({
+        commentId: "cmt_alternative", alternativeIndex: 0,
+      }));
+    });
+
     it("B3 — carries structuredContent mirroring the prose (status/suggestedAction/summary)", async () => {
       // Activate SDK client-side outputSchema validation: after listTools(),
       // the client THROWS if a check_feedback result omits structuredContent

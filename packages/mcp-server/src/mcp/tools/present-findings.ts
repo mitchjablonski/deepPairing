@@ -3,7 +3,7 @@ import { withPresentUrls } from "../../companion-url.js";
 import { preflightArtifact } from "../artifact-preflight.js";
 import { validatePresentFindingsInput } from "../validate-tool-input.js";
 import { maybeEmitTaskHandle, maybeUpdateTaskStatus } from "../tasks-probe.js";
-import { persistPreflightTrace, formatPreflightTraceSummary, notifyResourcesListChanged, hashPresentArgs, buildDedupResponse, formatStyleWarnings } from "../tool-helpers.js";
+import { persistPreflightTrace, formatPreflightTraceSummary, hasNegatedStanceMatch, notifyResourcesListChanged, hashPresentArgs, buildDedupResponse, formatStyleWarnings } from "../tool-helpers.js";
 import type { ToolContext, ToolResult } from "./types.js";
 
 export async function handlePresentFindings(ctx: ToolContext, args: any): Promise<ToolResult> {
@@ -99,7 +99,8 @@ export async function handlePresentFindings(ctx: ToolContext, args: any): Promis
 
   // Try elicitation for quick approval
   const elicitPort = ctx.store.getLivePort?.() ?? ctx.port;
-  const elicitAction = await ctx.helpers.tryElicit(
+  // #866 — a stance caution skips the inline prompt (see hasNegatedStanceMatch).
+  const elicitAction = hasNegatedStanceMatch(pre.trace) ? null : await ctx.helpers.tryElicit(
     `Findings: "${artifact.title}"\n\n` +
     `Accept to approve these findings.\n` +
     `Decline to review in detail at http://localhost:${elicitPort}`,

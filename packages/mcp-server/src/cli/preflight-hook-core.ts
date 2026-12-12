@@ -226,6 +226,9 @@ export interface HookDecision {
   /** #544 — the tool and the file it targeted, for the same companion entry. */
   toolName?: string;
   target?: string;
+  /** #866 — a stance matched only in a removing/replacing context: this fire
+   *  is always an ask, even under strict-stop (never a deny, never silent). */
+  askOnly?: boolean;
 }
 
 export interface HookStanceMatch {
@@ -317,6 +320,8 @@ function strictRejectionReason(block: PreflightBlock): string {
 /** Keep the default wire shape unchanged; a strict stop blocks the current
  * call as well as stopping continuation (continue:false alone is insufficient). */
 export function preflightHookOutput(decision: HookDecision, config: PreflightModeConfig) {
+  // #866 — a negated stance match asks whatever the configured mode.
+  if (decision.askOnly) config = { mode: "ask", invalid: false };
   const rawReason = (config.invalid ? PREFLIGHT_MODE_WARNING + "\n\n" : "") +
     (decision.reason || "This change matches a previously-rejected approach.");
   const reason = config.mode === "strict-stop" ? sanitizeStrictReason(rawReason) : rawReason;
@@ -801,6 +806,8 @@ export function recordHookFire(
   // exactly the lost-update the lock exists to prevent.
   // #544 — the gate record rides the SAME append (no network from the hook):
   // the daemon's hooks-state watcher turns it into a gate-log entry + toast.
+  // #866 — a negated stance match is recorded as the ask it was.
+  if (decision.askOnly) mode = "ask";
   const gate = hookGateRecord(decision, mode);
   const session = typeof claudeSessionId === "string" ? claudeSessionId.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) : "";
   if (gate && session) gate.session = session;
@@ -1071,7 +1078,40 @@ function evaluateHookGates(args: {
       ? { ...state, reason: `${reason}\n\n${state.reason}`, source: result.block.source, ...(stance ? { stance } : {}) }
       : { fire: true, reason, source: result.block.source, ...(stance ? { stance } : {}) };
   }
+  // #866 — a stance matched only in a removing/replacing context. Alone it is
+  // an ask in every mode, with Allow/Deny wording. When another gate also fires,
+  // THAT gate governs: its decision and its reason come first (a strict stop
+  // has no Allow control, and the 1,800-char strict cap must cut the caution,
+  // never the governing reason), and the caution rides after it as a neutral
+  // note with no Allow wording.
+  if (result.caution) {
+    const c = result.caution;
+    const stance: HookStanceMatch = {
+      concept: c.match.concept ?? c.match.description,
+      description: c.match.description,
+      ...(c.match.reason ? { reason: c.match.reason } : {}),
+      via: c.match.via,
+    };
+    const rest = state ?? evaluateRemainingGates(args);
+    if (rest.fire) return { ...rest, reason: rest.reason ? `${rest.reason}\n\n${c.note}` : c.note };
+    return { fire: true, reason: c.message, source: "session", stance, askOnly: true };
+  }
   if (state) return state;
+  return evaluateRemainingGates(args);
+}
+
+/** The gates after the stance gate: the skeleton fence, then the guardrail
+ *  backstop. */
+function evaluateRemainingGates(args: {
+  toolName: string;
+  toolInput: unknown;
+  projectRoot: string;
+  now?: number;
+  env?: Record<string, string | undefined>;
+  mode?: PreflightMode;
+  failures?: PreflightFailureSink;
+} & PreflightIdentity): HookDecision {
+  const { toolName, toolInput, projectRoot, failures } = args;
   // Skeleton plans — after the stance gate (its pinned wording leads) and
   // before the backstop: an approved skeleton plan IS live ceremony, so the
   // fence is the more specific thing to say.
@@ -1187,6 +1227,7 @@ export function hookAgentFields(agent: { agent_id?: unknown; agent_type?: unknow
 export function hookGateRecord(decision: HookDecision, mode: PreflightMode = "ask"): HookGateRecord | undefined {
   try {
     if (!decision.fire) return undefined;
+    if (decision.askOnly) mode = "ask"; // #866
     const stance = decision.stance;
     // Skeleton plans — a fence fire reads as its own guardrail class in the gate log.
     const g = decision.guardrail ?? (decision.skeleton

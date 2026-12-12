@@ -6,7 +6,7 @@ import { SERVER_VERSION } from "../version.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
 import { getGlobalStore } from "../store/global-store.js";
 import { buildLedgerHealthReport, shQuote } from "../store/ledger-health.js";
-import { cliInvocation, installedMcpServerConfig } from "../cli-invocation.js";
+import { cliInvocation, installedMcpServerConfig, PACKAGE_NAME } from "../cli-invocation.js";
 import { inspectMcpLauncher, repairMcpLauncher } from "./mcp-launcher-config.js";
 import { errorMessage } from "@deeppairing/shared";
 import { checkClock } from "./clock-check.js";
@@ -15,6 +15,7 @@ import { ensureGitignoreEntry, ensureStopHook, ensureCheckpointHook, ensurePrefl
 import { inspectLocks, clearDeadLockFile } from "../store/file-lock.js";
 import { buildPreflightDoctorReport, preflightDoctorLines } from "./preflight-doctor.js";
 import { sessionCatalogDoctorLines } from "./session-catalog-doctor.js";
+import { inspectPinnedAgentBlocks } from "./setup-agent.js";
 
 function green(text: string): string {
   return `\x1b[32m${text}\x1b[0m`;
@@ -513,11 +514,11 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
       });
   }
 
-  // #470 / #503 review — the narrow Bash `stance allow` ask row.
+  // #470 / #503 review / #620 — the narrow Bash `stance allow` / `stance retire` ask row.
   {
     switch (diagnoseStanceAllowAskHook(cwd, pluginManaged)) {
       case "ok":
-        console.log(`  ${green("✓")} Bash \`stance allow\` ask hook ${pluginManaged ? pluginHookSource : "configured"}`);
+        console.log(`  ${green("✓")} Bash operator ask hook (\`stance allow\`, \`stance retire\`, \`remote invite\`) ${pluginManaged ? pluginHookSource : "configured"}`);
         break;
       case "redundant":
         console.log(`  ${yellow("!")} Local Bash \`stance allow\` ask hook overlaps the installed plugin declaration — redundant only if the plugin is enabled for this project`);
@@ -527,10 +528,17 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
           apply: () => { const r = removeStanceAllowAskHook(cwd, { backup: true }); return { ok: r.ok, message: r.message }; },
         });
         break;
-      default:
-        console.log(`  ${yellow("!")} Bash \`stance allow\` ask hook NOT configured (the agent's shell could run \`stance allow\` without a prompt)`);
+      case "legacy":
+        console.log(`  ${yellow("!")} Bash ask hook (.deeppairing/hooks/stance-allow-ask.sh) is an older install (doesn't match the current operator ask script)`);
         fixes.push({
-          label: "Add the Bash `stance allow` ask hook to .claude/settings.local.json",
+          label: "Update the Bash ask hook script (.deeppairing/hooks/stance-allow-ask.sh)",
+          apply: () => { const r = ensureStanceAllowAskHook(cwd, { backup: true }); return { ok: r.ok, message: r.message }; },
+        });
+        break;
+      default:
+        console.log(`  ${yellow("!")} Bash operator ask hook (\`stance allow\`, \`stance retire\`, \`remote invite\`) NOT configured (agent shell commands for stance changes and remote invitations may run without a prompt)`);
+        fixes.push({
+          label: "Add the Bash operator ask hook to .claude/settings.local.json",
           apply: () => { const r = ensureStanceAllowAskHook(cwd, { backup: true }); return { ok: r.ok, message: r.message }; },
         });
     }
@@ -546,6 +554,25 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
     }
   } catch (err) {
     console.log(`  ${dim(`· Could not check preflight diagnostics: ${err}`)}`);
+  }
+
+  // #854 — informational only: report agent instruction blocks pinned to an
+  // older CLI version. Never a warning/error and never mutates under --fix.
+  try {
+    const stalePins = inspectPinnedAgentBlocks(
+      opts.workspaceDir ?? cwd,
+      SERVER_VERSION,
+      (agentHint) =>
+        pluginManaged
+          ? `npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent ${agentHint}`
+          : cliInvocation(`setup-agent --agent ${agentHint}`, { pinVersion: true }),
+    );
+    for (const pin of stalePins) {
+      console.log(`  ${dim("·")} ${pin.text}`);
+      console.log(`    ${dim(pin.detail)}`);
+    }
+  } catch {
+    // Non-fatal informational check.
   }
 
   // #538 — report-only: a linked worktree of an initialised checkout has no

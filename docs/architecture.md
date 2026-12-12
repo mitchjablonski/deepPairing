@@ -13,8 +13,9 @@ Findings, decisions, plans, and code changes go through structured
 artifacts that the human reviews in a local web UI; every rejection
 becomes a typed entry that this project's pre-flight gate checks later
 `present_*` proposals against, refusing a match (a direct edit that matches
-gets a permission prompt instead). Matching is on stemmed words plus a short
-curated synonym list, not meaning, so a rewording that shares no words
+gets a permission prompt instead). Matching is on stemmed words that
+co-occur in one line or sentence, plus a short curated synonym and
+abbreviation list, not meaning, so a rewording that shares no words
 gets through; see ["Your taste compounds"](features.md#your-taste-compounds). If the project has opted in
 to publish (one prompt at `init`, default OFF), the rejection also
 mirrors into a cross-project Philosophy Ledger — which other projects
@@ -109,7 +110,7 @@ in `src/mcp/server.ts`. The split:
 - `record_stance` — add-only: records a project stance the human asked for,
   from their verbatim `"<what> -- <why>"` (the door behind
   `/deeppairing:reject`; shares `store/stance-add.ts` with
-  `deeppairing stance add`)
+  `deeppairing stance add`, `stance list`, and `stance retire`)
 - `log_reasoning` — record agent reasoning (low-stakes journal entry)
 - `revise_artifact` — supersede, retract, or obsolete a prior artifact
 - `withdraw_artifact` — retract your OWN still-`draft` artifact with a

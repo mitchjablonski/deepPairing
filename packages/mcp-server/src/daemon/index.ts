@@ -30,7 +30,13 @@ import { canonicalProjectDir } from "../git-worktree.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
 import { cliInvocation } from "../cli-invocation.js";
 import { createDaemon } from "./create-daemon.js";
+import { parseRemoteReviewOrigin } from "./remote-review/origin.js";
+import { readRemoteReviewPort, startRemoteReviewListener } from "./remote-review-listener.js";
 
+const remoteReviewOrigin = parseRemoteReviewOrigin(process.env.DEEPPAIRING_PUBLIC_URL);
+const remoteReviewPort = remoteReviewOrigin
+  ? readRemoteReviewPort(process.env.DEEPPAIRING_REMOTE_PORT, BASE_PORT, PORT_SPAN)
+  : undefined;
 const MAX_PORT_ATTEMPTS = 10;
 // #532 — the wrapper always passes the (already canonical) root; a bare
 // launch from a git linked worktree resolves to its main checkout too.
@@ -101,6 +107,7 @@ function log(msg: string): void {
 // socket FIRST frees the port immediately; the flush + exit then run while the
 // next daemon is already free to bind.
 let httpServer: ReturnType<typeof serve> | null = null;
+let remoteHttpServer: ReturnType<typeof serve> | null = null;
 let wsServer: WebSocketServer | null = null;
 let shuttingDown = false;
 
@@ -108,8 +115,8 @@ let shuttingDown = false;
  * I5 — release the accept socket ASAP. `httpServer.close()` stops *accepting*
  * new connections immediately (in-flight requests drain on their own, and
  * already-upgraded WS connections stay alive), which frees the LISTEN port for
- * the next binder even while cleanup() is still flushing. httpServer is the
- * ONLY thing holding the port: wss is noServer:true, so it owns no LISTEN
+ * the next binder even while cleanup() is still flushing. The dedicated
+ * remote HTTP listener closes here too. wss is noServer:true, so it owns no LISTEN
  * socket — the upgrade path is wired onto httpServer's "upgrade" event, which
  * close() also tears down.
  *
@@ -128,6 +135,7 @@ let shuttingDown = false;
  * socket for the next binder; the WS server owns no listen socket of its own.
  */
 function releaseListenSocket({ closeWs = true }: { closeWs?: boolean } = {}): void {
+  try { remoteHttpServer?.close?.(); } catch {}
   try { httpServer?.close?.(); } catch {}
   if (closeWs) {
     try { wsServer?.close?.(); } catch {}
@@ -146,6 +154,7 @@ const daemon = createDaemon({
   authToken: daemonAuthToken,
   log,
   startedAt,
+  remoteReviewOrigin,
   exitProcess: (code) => process.exit(code),
   releaseListenSocket,
 });
@@ -379,6 +388,17 @@ async function main() {
     // the factory so they're testable against a real socket.
     daemon.attachUpgradeHandler(server);
 
+    if (daemon.remoteReview && remoteReviewPort !== undefined) {
+      const listener = startRemoteReviewListener(daemon.remoteReview.app, remoteReviewPort);
+      remoteHttpServer = listener.server;
+      try {
+        await listener.ready;
+      } catch {
+        throw new Error(`Could not bind the remote review listener on 127.0.0.1:${remoteReviewPort}. Check DEEPPAIRING_REMOTE_PORT.`);
+      }
+      log(`Read-only remote review is listening on 127.0.0.1:${remoteReviewPort}. To disable it, remove DEEPPAIRING_PUBLIC_URL and restart the daemon. Until restart, remote grants remain live unless revoked, expired, or ended.`);
+    }
+
     // A2: write daemon.json on startup AND on a recurring heartbeat so a
     // missing/stale info file self-heals without user intervention.
     //
@@ -390,6 +410,7 @@ async function main() {
     // continue + H2-3 escalation) so a transient ENOSPC at a 30s tick can't
     // kill a healthy daemon.
     daemon.writeDaemonInfo(port);
+    daemon.remoteReview?.enableOperator(port);
     daemon.startHeartbeat(port);
 
     // X7 — hooks-state watcher (through guardWatcher — see factory).
@@ -409,6 +430,10 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (remoteReviewOrigin) {
+    releaseListenSocket();
+    process.stderr.write(`deepPairing daemon: ${err instanceof Error ? err.message : String(err)}\n`);
+  }
   log(`Fatal: ${err}`);
   process.exit(1);
 });

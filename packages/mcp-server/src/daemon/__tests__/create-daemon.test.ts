@@ -24,6 +24,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { DecisionOption } from "@deeppairing/shared";
 import { createDaemon, type CreateDaemonDeps, type Daemon } from "../create-daemon.js";
+import { DaemonClient } from "../client.js";
+import { watchTranscriptLabel } from "../../session-transcript-name.js";
 import { FileStore } from "../../store/file-store.js";
 import { ownLockIdentity } from "../../store/file-lock.js";
 import type { IStore } from "../../store/store-interface.js";
@@ -133,6 +135,7 @@ it("refuses remaining internal writers at End's cutoff without touching records,
     ["metrics", { kind: "preflight_block", source: "session" }],
     ["preflight-block", { type: "preflight_blocked", artifactId: "plan", source: "session" }],
     ["rename", { title: "Other title" }],
+    ["label", { label: "Other label" }],
     ["recovered", {}],
     ["unregister", {}],
   ];
@@ -697,6 +700,250 @@ it("keeps the optional worker label separate from the session title across regis
   expect((await catalog()).find((session: { sessionId: string }) => session.sessionId === "worker-a")).not.toHaveProperty("label");
   expect((await register("worker-a", "🔎".repeat(90))).status).toBe(200);
   expect(await catalog()).toContainEqual(expect.objectContaining({ sessionId: "worker-a", label: "🔎".repeat(80) }));
+});
+
+it("#857 updates a registered session's label after registration and replays it on re-registration", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_857";
+  const catalogLabel = async () => {
+    const response = await daemon.app.request("/api/active-sessions", {
+      headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir) },
+    });
+    const { sessions } = await response.json() as { sessions: Array<{ sessionId: string; label?: string }> };
+    return sessions.find((session) => session.sessionId === sessionId)?.label;
+  };
+  // A fake transport: the real DaemonClient talks to the real daemon app in-process.
+  vi.stubGlobal("fetch", (async (url, init) => daemon.app.request(new Request(url, init))) as typeof fetch);
+  try {
+    const client = new DaemonClient(25001, sessionId, tmpDir, "test-token");
+    await client.register({ title: "Project", project: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    expect(await catalogLabel()).toBeUndefined();
+
+    await client.setSessionLabel("Reviewer \u202Eworker\u0007");
+    expect(await catalogLabel()).toBe("Reviewer worker");
+    await client.setSessionLabel("Renamed");
+    expect(await catalogLabel()).toBe("Renamed");
+
+    // Daemon forgets the session (restart). A label refresh never starts
+    // recovery itself; the agent's next call re-registers with the latest label.
+    daemon.sessions.get(sessionId)?.dispose();
+    daemon.sessions.delete(sessionId);
+    daemon.sessionMeta.delete(sessionId);
+    await expect(client.setSessionLabel("Renamed")).rejects.toMatchObject({ code: "session_not_registered" });
+    expect(daemon.sessions.has(sessionId)).toBe(false);
+    await client.getArtifacts();
+    expect(await catalogLabel()).toBe("Renamed");
+
+    await client.setSessionLabel(undefined);
+    expect(await catalogLabel()).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  // An unregistered session cannot be labeled.
+  const response = await daemon.app.request("/api/internal/sessions/s_never_registered/label", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "Content-Type": "application/json" },
+    body: JSON.stringify({ label: "x" }),
+  });
+  expect(response.status).toBe(404);
+  expect(daemon.sessionMeta.has("s_never_registered")).toBe(false);
+});
+
+it("#857 a revert after a lost label receipt reaches the daemon, and a failed clear replays on re-registration", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_revert_857";
+  const claudeSessionId = "0b7e2a5c-1111-4222-8333-944445555777";
+  const configDir = path.join(tmpDir, "claude-config");
+  const transcriptDir = path.join(configDir, "projects", "-work");
+  fs.mkdirSync(transcriptDir, { recursive: true });
+  const transcript = path.join(transcriptDir, `${claudeSessionId}.jsonl`);
+  const title = (t: string) => JSON.stringify({ type: "custom-title", customTitle: t, sessionId: claudeSessionId }) + "\n";
+  const shown = () => daemon.sessionMeta.get(sessionId)?.label;
+  // Fake transport to the in-process daemon. `mode` drops a /label request
+  // outright, or applies it and loses the response.
+  let mode: "ok" | "drop" | "lose-receipt" = "ok";
+  vi.stubGlobal("fetch", (async (url, init) => {
+    const req = new Request(url, init);
+    if (req.url.endsWith("/label") && mode !== "ok") {
+      if (mode === "lose-receipt") await daemon.app.request(req);
+      throw new TypeError("socket closed");
+    }
+    return daemon.app.request(req);
+  }) as typeof fetch);
+  const client = new DaemonClient(25002, sessionId, tmpDir, "test-token");
+  // As in the wrapper: register first, then start watching.
+  await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+  const watch = watchTranscriptLabel({
+    sessionId: claudeSessionId, cwd: "/work", configDir, intervalMs: 60_000,
+    publish: (label) => client.setSessionLabel(label),
+  });
+  try {
+    await watch.idle();
+    fs.writeFileSync(transcript, title("A"));
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("A");
+
+    // B is applied but its receipt is lost; the transcript then returns to A.
+    mode = "lose-receipt";
+    fs.appendFileSync(transcript, title("B"));
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("B");
+    mode = "ok";
+    fs.appendFileSync(transcript, title("A"));
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("A");
+
+    // Registration recovery after a restart shows A, not the attempted B.
+    daemon.sessions.get(sessionId)?.dispose();
+    daemon.sessions.delete(sessionId);
+    daemon.sessionMeta.delete(sessionId);
+    await client.getArtifacts();
+    expect(shown()).toBe("A");
+
+    // The transcript disappears and the clear is dropped; a re-registration
+    // against the retained metadata replays the clear.
+    mode = "drop";
+    fs.rmSync(transcript);
+    watch.poll(); await watch.idle();
+    expect(shown()).toBe("A");
+    await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    expect(shown()).toBeUndefined();
+  } finally {
+    watch.stop();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("#857 a successor wrapper with a missing or nameless transcript clears the predecessor's derived label", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_successor_857";
+  const claudeSessionId = "0b7e2a5c-1111-4222-8333-944445555888";
+  const configDir = path.join(tmpDir, "claude-config");
+  const transcriptDir = path.join(configDir, "projects", "-work");
+  fs.mkdirSync(transcriptDir, { recursive: true });
+  const transcript = path.join(transcriptDir, `${claudeSessionId}.jsonl`);
+  const shown = () => daemon.sessionMeta.get(sessionId)?.label;
+  vi.stubGlobal("fetch", (async (url, init) => daemon.app.request(new Request(url, init))) as typeof fetch);
+  const watches: Array<{ stop(): void; idle(): Promise<void> }> = [];
+  // One wrapper generation: register (split mode), then watch the transcript.
+  const wrapper = async (port: number) => {
+    const client = new DaemonClient(port, sessionId, tmpDir, "test-token");
+    await client.register({ title: "Project", expectedProjectRoot: tmpDir, splitMode: true });
+    const watch = watchTranscriptLabel({
+      sessionId: claudeSessionId, cwd: "/work", configDir, intervalMs: 60_000,
+      publish: (label) => client.setSessionLabel(label),
+    });
+    watches.push(watch);
+    await watch.idle();
+    return watch;
+  };
+  try {
+    // Predecessor derives a name, then goes away without clearing it.
+    fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", customTitle: "Predecessor", sessionId: claudeSessionId }) + "\n");
+    (await wrapper(25003)).stop();
+    expect(shown()).toBe("Predecessor");
+
+    // Successor with no transcript at all clears it.
+    fs.rmSync(transcript);
+    (await wrapper(25004)).stop();
+    expect(shown()).toBeUndefined();
+
+    // Same for a transcript that exists but carries no name.
+    fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", customTitle: "Again", sessionId: claudeSessionId }) + "\n");
+    (await wrapper(25005)).stop();
+    expect(shown()).toBe("Again");
+    fs.writeFileSync(transcript, JSON.stringify({ type: "user", message: { content: "hi" } }) + "\n");
+    (await wrapper(25006)).stop();
+    expect(shown()).toBeUndefined();
+
+    // An explicit harness label still wins over a deriving successor.
+    fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", customTitle: "Derived", sessionId: claudeSessionId }) + "\n");
+    const explicit = new DaemonClient(25007, sessionId, tmpDir, "test-token");
+    await explicit.register({ title: "Project", label: "Harness worker", expectedProjectRoot: tmpDir, splitMode: false });
+    const derivingWatch = watchTranscriptLabel({
+      sessionId: claudeSessionId, cwd: "/work", configDir, intervalMs: 60_000,
+      publish: (label) => explicit.setSessionLabel(label),
+    });
+    watches.push(derivingWatch);
+    await derivingWatch.idle();
+    expect(shown()).toBe("Harness worker");
+    fs.rmSync(transcript);
+    derivingWatch.poll(); await derivingWatch.idle();
+    expect(shown()).toBe("Harness worker");
+  } finally {
+    for (const watch of watches) watch.stop();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("#857 an explicit label always beats a derived one across interleaved registrations", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_precedence_857";
+  const headers = { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "Content-Type": "application/json" };
+  const post = (action: string, body: object, token?: string) =>
+    daemon.app.request(`/api/internal/sessions/${sessionId}/${action}`, {
+      method: "POST", headers: { ...headers, ...(token ? { "X-DeepPairing-Registration": token } : {}) }, body: JSON.stringify(body),
+    });
+  const register = async (body: object, splitMode: boolean) => {
+    const response = await post("register", { expectedProjectRoot: tmpDir, title: "Project", splitMode, ...body });
+    expect(response.status).toBe(200);
+    return (await response.json()).registrationToken as string;
+  };
+  const shown = () => daemon.sessionMeta.get(sessionId)?.label;
+
+  // Fallback mode: both wrappers stay live. A derives, B sets the env label.
+  const a = await register({}, false);
+  expect((await post("label", { label: "Generated" }, a)).status).toBe(200);
+  expect(shown()).toBe("Generated");
+  const b = await register({ label: "Lead" }, false);
+  expect(shown()).toBe("Lead");
+  // A's later derived update and clear, live token or none, never touch it.
+  expect((await post("label", { label: "Renamed" }, a)).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  expect((await post("label", { label: null }, a)).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  expect((await post("label", { label: "Legacy" })).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  // A re-registration that replays a derived label does not outrank B either…
+  await register({ label: "Lead", derivedLabel: "Replayed" }, false);
+  expect(shown()).toBe("Lead");
+  // …and the derived name is shown again only once no registration names it.
+  await register({}, false);
+  expect(shown()).toBe("Replayed");
+  expect(b).toBeTruthy();
+
+  // Split mode: a newer registration evicts the older; the evicted wrapper's
+  // derived update is ignored.
+  const older = await register({}, true);
+  const newer = await register({ label: "Lead" }, true);
+  expect(await (await post("label", { label: "Stale" }, older)).json()).toEqual({ status: "ignored" });
+  expect((await post("label", { label: "Current" }, newer)).status).toBe(200);
+  expect(shown()).toBe("Lead");
+  expect(daemon.sessionMeta.get(sessionId)?.derivedLabel).toBe("Current");
+  // The catalog serves only the displayed label, never the source fields.
+  const response = await daemon.app.request("/api/active-sessions", { headers });
+  const entry = (await response.json()).sessions.find((s: { sessionId: string }) => s.sessionId === sessionId);
+  expect(entry.label).toBe("Lead");
+  expect(entry).not.toHaveProperty("explicitLabel");
+  expect(entry).not.toHaveProperty("derivedLabel");
+});
+
+it("#857 a label update is silent for activity ordering", async () => {
+  const { tmpDir, daemon } = makeDaemon();
+  const sessionId = "s_label_activity_857";
+  const headers = { Authorization: "Bearer test-token", "X-Project-Hash": projectHashOf(tmpDir), "Content-Type": "application/json" };
+  const post = (action: string, body: object) => daemon.app.request(`/api/internal/sessions/${sessionId}/${action}`, {
+    method: "POST", headers, body: JSON.stringify(body),
+  });
+  expect((await post("register", { expectedProjectRoot: tmpDir, title: "Project" })).status).toBe(200);
+  const idle = "2026-01-01T00:00:00.000Z";
+  daemon.sessionMeta.get(sessionId)!.lastActivity = idle;
+  expect((await post("label", { label: "Named" })).status).toBe(200);
+  expect(daemon.sessionMeta.get(sessionId)).toMatchObject({ label: "Named", lastActivity: idle });
+  // Control: an ordinary session write does count as activity.
+  expect((await post("rename", { title: "Other" })).status).toBe(200);
+  expect(daemon.sessionMeta.get(sessionId)!.lastActivity).not.toBe(idle);
 });
 
 it("internal register never warms or creates a standalone review", async () => {

@@ -31,7 +31,7 @@ const CODE_PREVIEW = {
   blockId: "blk_1", source: "session", toolName: "present_code_change", eligible: true,
   stance: { description: "global mutable state", concept: "global mutable state" },
   snapshot: { kind: "create", type: "code_change", title: "modify src/config.ts",
-    content: { filePath: "src/config.ts", changeType: "modify", before: "let config = {};", after: "export function loadConfig() {}", reasoning: "Remove global mutable state" } },
+    content: { filePath: "src/config.ts", changeType: "modify", before: "let config = {};", after: "export function loadConfig() {}", reasoning: "Keep global mutable state" } },
   preconditions: [{ kind: "code_change_prior", filePath: "src/config.ts", priorCodeChangeId: "art_prior", priorAfterHash: "h" }],
 };
 const DECISION_PREVIEW = {
@@ -67,7 +67,7 @@ let t = 0;
 const at = () => `2026-06-01T00:${String(t++).padStart(2, "0")}:00.000Z`;
 const block = (over: Partial<PreflightBlockRecord> = {}): PreflightBlockRecord => ({
   id: `b${t}`, serverId: `blk_${t}`, at: at(), source: "session", concept: "global mutable state",
-  proposal: "Remove global mutable state", via: "surface", eligible: true, ...over,
+  proposal: "Keep global mutable state", via: "surface", eligible: true, ...over,
 });
 const receipt = (over: Partial<StanceAllowanceReceipt> = {}): StanceAllowanceReceipt => ({
   id: "sx_1", grantedVia: "ui", grantedAt: "2026-06-01T01:00:00.000Z", reason: "false positive", ceilingAt: "2026-06-04T01:00:00.000Z", state: "allowed", ...over,

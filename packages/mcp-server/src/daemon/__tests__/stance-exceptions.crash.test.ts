@@ -22,7 +22,7 @@ const STANCE = "global mutable state";
 const SID = "sx_session";
 const codeArgs = () => ({
   filePath: "src/config.ts", changeType: "modify", before: "let config = {};",
-  after: "export function loadConfig() { return {}; }", reasoning: "Remove global mutable state from the config loader",
+  after: "export function loadConfig() { return {}; }", reasoning: "Keep global mutable state from the config loader",
 });
 const OPTIONS = [
   { id: "a", title: "Inject config", description: "pass config explicitly", pros: ["testable"], cons: ["churn"], effort: "low", risk: "low", recommendation: true },
@@ -47,19 +47,19 @@ async function allowed(kind: Kind): Promise<{ w: Wrapper; tool: string; args: Re
   if (kind === "options-create") {
     holdStance(world.store(SID), STANCE);
     tool = "present_options";
-    args = { context: "How do we remove global mutable state from config?", title: "Config ownership", options: OPTIONS };
+    args = { context: "How do we keep global mutable state in config?", title: "Config ownership", options: OPTIONS };
   } else if (kind === "decision-revise") {
     await w.call("present_options", { context: "Which config owner?", title: "Config owner", options: OPTIONS, stakes: "high" });
     parentId = world.store(SID).getArtifacts()[0]!.id;
     holdStance(world.store(SID), STANCE);
     tool = "revise_artifact";
-    args = { artifactId: parentId, mode: "supersede", reason: "name the removal", content: { context: "Remove global mutable state from config: which owner?", options: OPTIONS } };
+    args = { artifactId: parentId, mode: "supersede", reason: "name the removal", content: { context: "Keep global mutable state in config: which owner?", options: OPTIONS } };
   } else {
     await w.call("present_plan", { title: "Config plan", steps: [{ description: "extract a loader", reasoning: "reuse" }], estimatedChanges: 1 });
     parentId = world.store(SID).getArtifacts()[0]!.id;
     holdStance(world.store(SID), STANCE);
     tool = "revise_artifact";
-    args = { artifactId: parentId, mode: "supersede", reason: "name the removal", content: { title: "Config plan", steps: [{ description: "remove global mutable state from the loader", reasoning: "testability" }], estimatedChanges: 1 } };
+    args = { artifactId: parentId, mode: "supersede", reason: "name the removal", content: { title: "Config plan", steps: [{ description: "keep global mutable state from the loader", reasoning: "testability" }], estimatedChanges: 1 } };
   }
   expect((await w.call(tool, args)).isError).toBe(true);
   const allowanceId = await world.allowNewest();
@@ -100,11 +100,11 @@ describe("#470 §10 (4) — a dropped response after commit", () => {
     world = new StanceWorld();
     const { w, allowanceId } = await allowed("options-create");
     world.drop = (url, init) => url.includes("/operations/") && String(init?.body).includes("\"admission\"");
-    const lost = await w.call("present_options", { context: "How do we remove global mutable state from config?", title: "Config ownership", options: OPTIONS });
+    const lost = await w.call("present_options", { context: "How do we keep global mutable state in config?", title: "Config ownership", options: OPTIONS });
     expect(lost.isError).toBe(true);
     expect(await stateOf(allowanceId)).toBe("used");
     const child = world.store(SID).getArtifacts()[0]!;
-    const retry = await w.call("present_options", { context: "How do we remove global mutable state from config?", title: "Config ownership", options: OPTIONS });
+    const retry = await w.call("present_options", { context: "How do we keep global mutable state in config?", title: "Config ownership", options: OPTIONS });
     expect(retry.text).toContain(`Already admitted. Returning the original result for ${child.id}`);
     expect(retry.structuredContent).toMatchObject({ artifactId: child.id, replayed: true });
     expectCompleted("options-create");
@@ -114,7 +114,7 @@ describe("#470 §10 (4) — a dropped response after commit", () => {
     world = new StanceWorld();
     const { w, allowanceId } = await allowed("options-create");
     world.drop = (url, init) => url.includes("/operations/") && String(init?.body).includes("\"admission\"");
-    await w.call("present_options", { context: "How do we remove global mutable state from config?", title: "Config ownership", options: OPTIONS });
+    await w.call("present_options", { context: "How do we keep global mutable state in config?", title: "Config ownership", options: OPTIONS });
     const claim = world.lastClaim();
     const res = await world.operation(SID, claim.operationId, claim.body, registrationTokenOf(w));
     expect(await res.json()).toMatchObject({ status: "replayed", replayed: true });
@@ -424,7 +424,7 @@ describe("#499 review P3 — two allowances for one call fingerprint never deadl
     world = new StanceWorld();
     const w = await world.wrapper(SID);
     holdStance(world.store(SID), STANCE);
-    const args = { filePath: "src/config.ts", changeType: "modify", after: "export function loadConfig() { return {}; }", reasoning: "Remove global mutable state from the config loader" };
+    const args = { filePath: "src/config.ts", changeType: "modify", after: "export function loadConfig() { return {}; }", reasoning: "Keep global mutable state from the config loader" };
     expect((await w.call("present_code_change", args)).isError).toBe(true);
     const block1 = await world.newestBlock();
     expect((await w.call("present_code_change", { filePath: "src/config.ts", changeType: "modify", before: "x", after: "let config = {};", reasoning: "tidy" })).isError).toBeFalsy();
@@ -451,7 +451,7 @@ describe("#499 review P3 — two allowances for one call fingerprint never deadl
     world = new StanceWorld();
     const w = await world.wrapper(SID);
     holdStance(world.store(SID), STANCE);
-    const args = { filePath: "src/config.ts", changeType: "modify", before: "a", after: "b", reasoning: "Remove global mutable state" };
+    const args = { filePath: "src/config.ts", changeType: "modify", before: "a", after: "b", reasoning: "Keep global mutable state" };
     await w.call("present_code_change", args);
     const allowanceId = await world.allowNewest();
     const block = (await world.blocks()).find((b) => b.allowance?.id === allowanceId)!;

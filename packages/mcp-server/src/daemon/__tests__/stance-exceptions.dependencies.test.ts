@@ -13,7 +13,7 @@ afterEach(async () => { await world?.dispose(); });
 
 const STANCE = "global mutable state";
 const SID = "sx_session";
-const blockedArgs = { filePath: "src/config.ts", changeType: "modify", after: "export function loadConfig() { return {}; }", reasoning: "Remove global mutable state from the config loader" };
+const blockedArgs = { filePath: "src/config.ts", changeType: "modify", after: "export function loadConfig() { return {}; }", reasoning: "Keep global mutable state from the config loader" };
 const clean = (after: string) => ({ filePath: "src/config.ts", changeType: "modify", before: "x", after, reasoning: "tidy the loader" });
 const stateOf = async (id: string) => (await world.allowances()).find((a) => a.id === id)?.state;
 const admitted = () => world.store(SID).getArtifacts().filter((a) => a.admission);
@@ -101,7 +101,7 @@ describe("#470 §10 (5a) — revise_artifact", () => {
     await w.call("present_options", { context: "Which config owner?", title: "Config audit", options: OPTIONS });
     const target = world.store(SID).getArtifacts()[0]!;
     holdStance(world.store(SID), STANCE);
-    const args = { artifactId: target.id, mode: "supersede", reason: "r", content: { context: "Remove global mutable state: which owner?", options: OPTIONS } };
+    const args = { artifactId: target.id, mode: "supersede", reason: "r", content: { context: "Keep global mutable state: which owner?", options: OPTIONS } };
     expect((await w.call("revise_artifact", args)).isError).toBe(true);
     const allowanceId = await world.allowNewest();
     return { w, target, args, allowanceId };

@@ -769,6 +769,12 @@ async function openSeedStore(projectRoot: string): Promise<import("../store/file
   return new FileStore(projectRoot, `session_${safeProjectName}_${projectHash}`);
 }
 
+/** Open only project preferences for CLI `stance list` / `stance retire`, without creating a session directory. */
+async function openPreferencesStore(projectRoot: string): Promise<import("../store/file-store.js").ProjectPreferencesStoreView> {
+  const { FileStore } = await import("../store/file-store.js");
+  return FileStore.openPreferencesStore(projectRoot);
+}
+
 /**
  * P5 — `deeppairing philosophy {export|import|publish}`. The Philosophy
  * Ledger at `~/.deeppairing/philosophy/v1.json` compounds across every
@@ -1486,6 +1492,9 @@ ${helpInvocations}
     dp url [--open]                        Print this project's companion UI URL (--open launches it)
     dp open                                Create a standalone review session and print its ID and companion URL as JSON
     dp resume <standalone-session-id>      Print a fresh URL for an existing standalone review session in this project
+    dp remote invite <standalone-session-id>  Create a single-use read-only link from a Linux terminal
+                                             (requires a configured remote review listener)
+    dp remote revoke <standalone-session-id>  Cancel all remote links and browser access for this session
     dp serve --session-id ID               Hold that standalone review's daemon open in the foreground until it is
                                            stopped, the review ends, or you interrupt it. Run it as a background
                                            process when your agent harness kills processes left by a shell call.
@@ -1515,10 +1524,11 @@ ${helpInvocations}
                                            Acknowledge up to 50 ordinary anchored comments on this page or a direct ancestor.
     dp reply-comment --session-id ID --artifact-id ID --comment-id ID --request-id UUID --answer TEXT
                                            Answer one exact human page comment. Reuse the request ID for unchanged reply input.
-    dp guide [--json]                      Print the standalone review protocol for any shell-capable agent
-    dp setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run]
+    dp guide [--json] [--track-latest]     Print the standalone review protocol for any shell-capable agent
+    dp setup-agent --agent codex|cursor|copilot|opencode|generic [--dry-run] [--track-latest]
                                            Add a marked block to that agent's instruction file telling it to
-                                           run \`dp guide\` (backs up first; --dry-run prints the diff)
+                                           run \`dp guide\` (backs up first; --dry-run prints the diff;
+                                           npm installs pin the CLI version unless --track-latest is passed)
     dp list                                List every live deepPairing daemon (project ↔ URL)
     dp export <format>                     Print a session as markdown
                                            (format: full | pr-description | pr-comments | adr | replay | learnings)
@@ -1538,6 +1548,9 @@ ${helpInvocations}
                                           marketplace install has no \`dp\` binary.)
     dp stance add <what> -- <why>          Record a stance in THIS project from the terminal (add-only;
                                            the reason is required and quoted back when it fires)
+    dp stance list [--json]                List stances in THIS project with IDs (omits team.json rules)
+    dp stance retire <id>                  Retire a stance in THIS project by ID (interactive only:
+                                           shows the stance and asks for a typed "retire")
     dp stance allow <blockId>              Allow ONE blocked proposal past your stance, once (interactive
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
@@ -1677,14 +1690,21 @@ ${helpInvocations}
     process.exitCode = err instanceof Error && "code" in err && err.code === ERROR_CODES.standalone_page_wait_interrupted ? 130 : 1;
   }
 } else if (cmd === "guide") {
-  // #681 — the standalone protocol, single-sourced in standalone-guide.ts.
+  // #681 / #854 — the standalone protocol, single-sourced in standalone-guide.ts.
   const { renderStandaloneGuide, standaloneGuideJson } = await import("./standalone-guide.js");
-  console.log(args.includes("--json") ? JSON.stringify(standaloneGuideJson()) : renderStandaloneGuide());
+  const invocation = cliInvocation("", { pinVersion: !args.includes("--track-latest") });
+  console.log(args.includes("--json") ? JSON.stringify(standaloneGuideJson(invocation)) : renderStandaloneGuide(invocation));
 } else if (cmd === "setup-agent") {
   try {
     const { runSetupAgentCommand } = await import("./setup-agent.js");
     // #681 review — resolve from the real cwd (git toplevel), never the env-driven project root.
-    console.log(runSetupAgentCommand(process.cwd(), args.slice(1), cliInvocation("guide")));
+    console.log(
+      runSetupAgentCommand(
+        process.cwd(),
+        args.slice(1),
+        ({ trackLatest }) => cliInvocation("guide", { pinVersion: !trackLatest }),
+      ),
+    );
   } catch (err) {
     console.error(`deepPairing: ${errorMessage(err)}`);
     process.exitCode = 1;
@@ -1710,20 +1730,34 @@ ${helpInvocations}
     console.error(`  ${red("✗")} list failed: ${errorMessage(err)}`);
     process.exit(1);
   });
-} else if (cmd === "stance" && args[1] === "add") {
-  // #620 — add-only, project-local; shares store/stance-add.ts with the
+} else if (cmd === "stance" && (args[1] === "add" || args[1] === "list" || args[1] === "retire")) {
+  // #620 — project-local stance commands; shares store/stance-add.ts with the
   // record_stance MCP tool behind /deeppairing:reject.
-  import("./stance-add.js").then(async ({ runStanceAddCommand }) => {
-    process.exitCode = await runStanceAddCommand(args.slice(2), {
+  const sub = args[1];
+  import("./stance-add.js").then(async ({ runStanceAddCommand, runStanceListCommand, runStanceRetireCommand }) => {
+    const baseIo = {
       projectRoot: cwd,
       env: process.env,
       stdinIsTTY: !!process.stdin.isTTY,
-      write: (t) => { process.stdout.write(t); },
-      writeErr: (t) => { process.stderr.write(t); },
-      openStore: (root) => openSeedStore(root),
-    });
+      write: (t: string) => { process.stdout.write(t); },
+      writeErr: (t: string) => { process.stderr.write(t); },
+    };
+    process.exitCode = await (sub === "add"
+      ? runStanceAddCommand(args.slice(2), { ...baseIo, openStore: openSeedStore })
+      : sub === "list"
+        ? runStanceListCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore })
+        : runStanceRetireCommand(args.slice(2), {
+          ...baseIo,
+          stdoutIsTTY: !!process.stdout.isTTY,
+          readLine: async (prompt) => {
+            const { createInterface } = await import("node:readline/promises");
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            try { return await rl.question(prompt); } catch { return null; } finally { rl.close(); }
+          },
+          openStore: openPreferencesStore,
+        }));
   }).catch((err) => {
-    console.error(`  ${red("✗")} stance add failed: ${errorMessage(err)}`);
+    console.error(`  ${red("✗")} stance ${sub} failed: ${errorMessage(err)}`);
     process.exitCode = 1;
   });
 } else if (cmd === "stance") {
@@ -1740,6 +1774,14 @@ ${helpInvocations}
     process.exitCode = await runDecideCommand(args.slice(1), processDecideIo(cwd));
   }).catch((err) => {
     console.error(`  ${red("✗")} decide failed: ${errorMessage(err)}`);
+    process.exitCode = 1;
+  });
+} else if (cmd === "remote") {
+  import("./remote-review.js").then(async ({ runRemoteReviewCommand }) => {
+    const { processStanceIo } = await import("./stance-allow.js");
+    process.exitCode = await runRemoteReviewCommand(args.slice(1), processStanceIo(cwd));
+  }).catch(() => {
+    console.error("The terminal remote review command could not complete.");
     process.exitCode = 1;
   });
 } else if (cmd === "review-posts") {

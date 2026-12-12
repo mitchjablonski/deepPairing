@@ -11,11 +11,16 @@ import {
   BLOCK_END,
   BLOCK_START,
   SETUP_AGENT_TARGETS,
+  inspectPinnedAgentBlocks,
   resolveSetupRoot,
   runSetupAgentCommand,
   setupAgent,
   type SetupAgentName,
 } from "../setup-agent.js";
+import { PACKAGE_NAME, formatCliInvocation } from "../../cli-invocation.js";
+import { SERVER_VERSION } from "../../version.js";
+import { doctor } from "../doctor.js";
+import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 
 const GUIDE = "npx -y -p @deeppairing/mcp-server deeppairing guide";
 const AGENTS = Object.keys(SETUP_AGENT_TARGETS) as SetupAgentName[];
@@ -302,5 +307,151 @@ describe("setup-agent file intent", () => {
     expect(text).toContain(BLOCK_START);
     expect(text).toContain(GUIDE);
     expect(text).toContain(BLOCK_END);
+  });
+});
+
+describe("#854 — setup-agent pins the CLI version by default with --track-latest opt-out", () => {
+  const resolver =
+    (version: string) =>
+    ({ trackLatest }: { trackLatest: boolean }) =>
+      formatCliInvocation({
+        installed: true,
+        cliPath: null,
+        subcommand: "guide",
+        version: trackLatest ? null : version,
+      });
+
+  it("writes the pinned version by default, rewrites on upgrade, and opts out cleanly via --track-latest", () => {
+    const out1 = runSetupAgentCommand(root, ["--agent", "codex"], resolver("0.1.83"));
+    expect(out1).toContain(`-p ${PACKAGE_NAME}@0.1.83 deeppairing guide`);
+    expect(read("AGENTS.md")).toContain(`\`npx -y -p ${PACKAGE_NAME}@0.1.83 deeppairing guide\``);
+    expect(backups("AGENTS.md")).toEqual([]);
+
+    // Upgrading rewrites the pin in place, preserves surroundings, and keeps one block.
+    const out2 = runSetupAgentCommand(root, ["--agent", "codex"], resolver("0.1.84"));
+    expect(out2).toContain("Updated");
+    expect(out2).toContain(`-p ${PACKAGE_NAME}@0.1.84 deeppairing guide`);
+    const upgraded = read("AGENTS.md");
+    expect(upgraded).toContain(`\`npx -y -p ${PACKAGE_NAME}@0.1.84 deeppairing guide\``);
+    expect(upgraded).not.toContain("@0.1.83");
+    expect(blocks(upgraded)).toBe(1);
+    expect(backups("AGENTS.md")).toHaveLength(1);
+
+    // Explicit opt-out switches to unpinned `latest`.
+    const outOptOut = runSetupAgentCommand(root, ["--agent", "codex", "--track-latest"], resolver("0.1.84"));
+    expect(outOptOut).toContain(`-p ${PACKAGE_NAME} deeppairing guide`);
+    expect(outOptOut).not.toContain("@0.1.84");
+    const unpinned = read("AGENTS.md");
+    expect(unpinned).toContain(`\`npx -y -p ${PACKAGE_NAME} deeppairing guide\``);
+    expect(unpinned).not.toContain("@0.1.84");
+    expect(blocks(unpinned)).toBe(1);
+  });
+
+  it("--dry-run previews pinned and --track-latest blocks without touching disk", () => {
+    const dryPinned = runSetupAgentCommand(root, ["--agent", "cursor", "--dry-run"], resolver("0.1.84"));
+    expect(dryPinned).toContain("Nothing written");
+    expect(dryPinned).toContain(`+At the start of every task, run \`npx -y -p ${PACKAGE_NAME}@0.1.84 deeppairing guide\``);
+    expect(fs.existsSync(path.join(root, SETUP_AGENT_TARGETS.cursor))).toBe(false);
+
+    runSetupAgentCommand(root, ["--agent", "cursor"], resolver("0.1.84"));
+    const dryOptOut = runSetupAgentCommand(root, ["--agent", "cursor", "--dry-run", "--track-latest"], resolver("0.1.84"));
+    expect(dryOptOut).toContain("would update");
+    expect(dryOptOut).toContain(`-At the start of every task, run \`npx -y -p ${PACKAGE_NAME}@0.1.84 deeppairing guide\``);
+    expect(dryOptOut).toContain(`+At the start of every task, run \`npx -y -p ${PACKAGE_NAME} deeppairing guide\``);
+    expect(read(SETUP_AGENT_TARGETS.cursor)).toContain(`@${"0.1.84"}`);
+  });
+
+  it("inspectPinnedAgentBlocks flags only strictly older pinned blocks once per file and ignores unpinned/matching/unsafe files", () => {
+    runSetupAgentCommand(root, ["--agent", "codex"], resolver("0.1.83"));
+    runSetupAgentCommand(root, ["--agent", "cursor"], resolver("0.1.84"));
+    runSetupAgentCommand(root, ["--agent", "copilot"], resolver("0.1.82"));
+
+    const findings = inspectPinnedAgentBlocks(root, "0.1.84");
+    expect(findings).toHaveLength(2);
+    expect(findings.map((f) => [f.file, f.pinnedVersion])).toEqual([
+      ["AGENTS.md", "0.1.83"],
+      [".github/copilot-instructions.md", "0.1.82"],
+    ]);
+    expect(findings[0]!.text).toContain("AGENTS.md pins deepPairing CLI v0.1.83 (running v0.1.84)");
+    expect(findings[0]!.detail).toContain("Informational");
+    expect(findings[1]!.detail).toContain("setup-agent --agent copilot");
+
+    // Unpinned (--track-latest), newer version, outside-marker text, and static symlinks on target or parent segments produce zero findings.
+    runSetupAgentCommand(root, ["--agent", "codex", "--track-latest"], resolver("0.1.84"));
+    runSetupAgentCommand(root, ["--agent", "copilot"], resolver("0.2.0"));
+    fs.appendFileSync(path.join(root, "AGENTS.md"), `\nNote: npx -y -p ${PACKAGE_NAME}@0.1.0 deeppairing guide\n`);
+    expect(inspectPinnedAgentBlocks(root, "0.1.84")).toEqual([]);
+
+    fs.rmSync(path.join(root, "AGENTS.md"));
+    fs.writeFileSync(path.join(outside, "AGENTS.md"), `${BLOCK_START}\n${PACKAGE_NAME}@0.1.80\n${BLOCK_END}\n`);
+    fs.symlinkSync(path.join(outside, "AGENTS.md"), path.join(root, "AGENTS.md"));
+    expect(inspectPinnedAgentBlocks(root, "0.1.84")).toEqual([]);
+  });
+
+  it("doctor reports an older pinned block as informational and leaves it untouched under --fix --yes", async () => {
+    const fx = withGlobalStore("dp-854-doc-");
+    try {
+      fs.mkdirSync(path.join(fx.dir, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(fx.dir, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      runSetupAgentCommand(fx.dir, ["--agent", "codex"], resolver("0.1.0"));
+      const before = fs.readFileSync(path.join(fx.dir, "AGENTS.md"), "utf8");
+
+      const ansiCsi = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g");
+      const lines: string[] = [];
+      const orig = console.log;
+      console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+      try {
+        await doctor(fx.dir, { workspaceDir: fx.dir });
+      } finally {
+        console.log = orig;
+      }
+      const output = lines.join("\n").replace(ansiCsi, "");
+      expect(output).toContain(`· AGENTS.md pins deepPairing CLI v0.1.0 (running v${SERVER_VERSION})`);
+      expect(output).toContain("Informational");
+      expect(output).not.toContain("! AGENTS.md pins");
+
+      const fixLines: string[] = [];
+      console.log = (...a: unknown[]) => { fixLines.push(a.map(String).join(" ")); };
+      try {
+        await doctor(fx.dir, { fix: true, yes: true, workspaceDir: fx.dir });
+      } finally {
+        console.log = orig;
+      }
+      const fixOutput = fixLines.join("\n").replace(ansiCsi, "");
+      expect(fixOutput).not.toMatch(/Proposed fixes[\s\S]*AGENTS\.md/);
+      expect(fs.readFileSync(path.join(fx.dir, "AGENTS.md"), "utf8")).toBe(before);
+    } finally {
+      fx.dispose();
+    }
+  });
+
+  it("plugin-managed doctor emits a pinned npx setup-agent command instead of repo-relative dist paths", async () => {
+    const fx = withGlobalStore("dp-854-plugin-doc-");
+    try {
+      fs.mkdirSync(path.join(fx.dir, ".deeppairing"), { recursive: true });
+      fs.writeFileSync(path.join(fx.dir, ".deeppairing", "daemon.json"), JSON.stringify({ port: 1 }));
+      runSetupAgentCommand(fx.dir, ["--agent", "codex"], resolver("0.1.0"));
+      runSetupAgentCommand(fx.dir, ["--agent", "cursor"], resolver("0.1.0"));
+
+      const ansiCsi = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g");
+      const lines: string[] = [];
+      const orig = console.log;
+      console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+      try {
+        await doctor(fx.dir, { workspaceDir: fx.dir, pluginManaged: true });
+      } finally {
+        console.log = orig;
+      }
+      const output = lines.join("\n").replace(ansiCsi, "");
+      expect(output).toContain(`AGENTS.md pins deepPairing CLI v0.1.0 (running v${SERVER_VERSION})`);
+      expect(output).toContain(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent <agent>`);
+      expect(output).toContain(`.cursor/rules/deeppairing.mdc pins deepPairing CLI v0.1.0 (running v${SERVER_VERSION})`);
+      expect(output).toContain(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing setup-agent --agent cursor`);
+      expect(output).toContain("resolve npm latest at each fresh guide entry");
+      expect(output).not.toContain("dist/cli/init.js");
+      expect(output).not.toContain("packages/mcp-server");
+    } finally {
+      fx.dispose();
+    }
   });
 });

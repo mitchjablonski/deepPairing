@@ -186,7 +186,11 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
   Errors, a missing ledger, or a
   non-matching edit exits 0 (allow), so a hook fault can never stop your work.
   - **Rejected approach.** The proposed change matches an approach you
-    previously rejected in this project.
+    previously rejected in this project. Matching is local word matching
+    (stemmed words in one line or sentence, a short synonym and abbreviation
+    list), not meaning: a paraphrase that shares no words is not caught. A
+    match that only appears while removing or replacing the approach ("remove
+    X", "don't switch to X") always asks, even under strict-stop.
   - **deepPairing's own state (`deeppairing-state`).** The edit targets
     `.deeppairing/preferences.json` (your stances: an edit there could quietly
     retire one), `.deeppairing/team.json` (your team's committed rules), any
@@ -287,10 +291,10 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     rejection there and it sticks across sessions.
 - **PreToolUse, `Bash` only (`hooks/stance-allow-ask.sh`)** — a POSIX
   `sh` + `awk` script, so no `node` start per shell command. If the agent's
-  `Bash` command contains the words `stance allow` (any case, any whitespace
-  between) or the grant route's path `preflight-blocks/…/exception`, it
-  returns `permissionDecision: "ask"` with "The agent is trying to grant a
-  stance allowance from the shell. Only allow this if you asked for it." Before
+  `Bash` command contains the words `stance allow` or `stance retire` (any
+  case, any whitespace between) or the grant route's path
+  `preflight-blocks/…/exception`, it returns `permissionDecision: "ask"` with
+  "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it." Before
   matching it decodes JSON escapes and normalises what a shell would: quotes
   and backslashes are dropped, and `$IFS`/`${IFS}` and a backslash-newline
   count as whitespace. For every other command it prints nothing and exits 0.
@@ -346,6 +350,25 @@ sides: a stamp more than five minutes in the future is treated as invalid and
 pruned, so a skewed clock or a hand-edited date cannot disarm either gate
 indefinitely. The hooks make no network calls and write no files outside the
 project's `.deeppairing/` directory.
+
+### Optional read-only remote review
+
+The opt-in remote listener serves only the remote review app. Point a reverse
+proxy at that dedicated loopback listener and configure its HTTPS origin on
+the daemon. An invitation grants the reader access to one open standalone
+review. Treat the invitation URL as a secret until it is redeemed or expires.
+Ending the review or using `deeppairing remote revoke <session-id>` clears its
+pending invitations and active browser access. Daemon restart clears all remote
+review credentials.
+
+Invitation issuance uses a separate per-start capability stored in a private
+per-user directory on supported Linux filesystems. The ordinary daemon bearer
+cannot issue invitations. The CLI asks for typed confirmation in an
+interactive terminal. Claude Code's Bash hook also asks before commands
+containing the words `remote invite`, with the permission-mode limits above. Processes that can run as your OS user can access the
+operator capability. Use a separate OS account or a sandbox if you need
+isolation from code running as that user. The daemon disables issuance when it
+cannot verify private storage, including on native Windows.
 
 ### The committed server bundle (`claude-plugin/server/`)
 

@@ -15,6 +15,7 @@ import {
   cliInvocation,
   PACKAGE_NAME,
 } from "../cli-invocation.js";
+import { SERVER_VERSION } from "../version.js";
 
 const INSTALLED_DIR = "/home/u/proj/node_modules/@deeppairing/mcp-server/dist/cli";
 const SOURCE_DIR = "/home/u/deepPairing/packages/mcp-server/dist/cli";
@@ -94,6 +95,21 @@ describe("formatCliInvocation — remediation-command form per layout", () => {
       `npx -y -p ${PACKAGE_NAME} deeppairing`,
     );
   });
+  it("installed with version → npx -y -p <pkg>@<version> deeppairing <sub>; source ignores version (#854)", () => {
+    expect(
+      formatCliInvocation({ installed: true, cliPath: null, subcommand: "guide", version: SERVER_VERSION }),
+    ).toBe(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing guide`);
+    expect(
+      formatCliInvocation({ installed: true, cliPath: null, version: SERVER_VERSION }),
+    ).toBe(`npx -y -p ${PACKAGE_NAME}@${SERVER_VERSION} deeppairing`);
+    expect(
+      formatCliInvocation({ installed: true, cliPath: null, subcommand: "guide", version: null }),
+    ).toBe(`npx -y -p ${PACKAGE_NAME} deeppairing guide`);
+    expect(
+      formatCliInvocation({ installed: false, cliPath: "/abs/dist/cli/init.js", subcommand: "guide", version: SERVER_VERSION }),
+    ).toBe('node "/abs/dist/cli/init.js" guide');
+  });
+
   it("the installed form never trips the unpublished-npx dead-end guard", () => {
     // no-npx-deeppairing.test.ts bans the literal `npx<space>deeppairing`.
     const s = formatCliInvocation({ installed: true, cliPath: null, subcommand: "doctor" });
