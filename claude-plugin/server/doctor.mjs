@@ -16870,11 +16870,10 @@ function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
 }
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal });
-    clearTimeout(timer);
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -16884,13 +16883,17 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
     const pendingCount = parsePeerCount(data.pendingCount);
     if (pendingCount !== void 0) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 async function evictDaemon(port, expectedPid, timeoutMs = 2e3) {

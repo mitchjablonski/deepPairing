@@ -18,6 +18,14 @@ export interface StaticUiOptions {
   authToken: string | undefined;
   /** Daemon projectHash injected as `window.__dpProjectHash` (II2.2/II2.3). */
   projectHash: string | undefined;
+  /**
+   * #848 — the COMPANION credential, injected as `window.__dpCompanionToken`.
+   * Minted in memory at daemon start and delivered ONLY here: never in
+   * daemon.json, the token sidecar, logs, wrapper responses or the MCP
+   * surface. It scopes companion-only reads (the cross-project inbox rows) to
+   * the served companion; see SECURITY.md for what it does not protect.
+   */
+  companionToken?: string;
   /** Optional logger for the pathological "index.html has no <head>" case. */
   log?: (msg: string) => void;
 }
@@ -90,14 +98,15 @@ export function mermaidRendererCsp(host: string | undefined): string {
  * and the SPA fallback now route index.html through one helper.
  */
 export function mountStaticUi(app: Hono, opts: StaticUiOptions): void {
-  const { webDistPath, authToken, projectHash, log } = opts;
+  const { webDistPath, authToken, projectHash, companionToken, log } = opts;
   if (!fs.existsSync(webDistPath)) return;
 
   const serveInjectedIndex = (indexPath: string): Response => {
     const html = fs.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
-    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};</script>`;
+    const companionJson = companionToken ? ` window.__dpCompanionToken = ${JSON.stringify(companionToken)};` : "";
+    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};${companionJson}</script>`;
     // IV4 — ordering matters. Prefer `</head>` injection (every Vite build
     // emits one); else after `<head>`; else after `<html>` so a leading
     // `<!doctype html>` stays first (a prepend would force quirks mode). Last

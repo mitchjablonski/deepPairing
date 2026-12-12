@@ -135,6 +135,11 @@ export interface DaemonIdentity {
   pendingCount?: number;
   /** #192 — human questions the agent still owes an answer. */
   unansweredQuestionCount?: number;
+  /** #848 — the projectHash the peer reports about itself (8 hex). */
+  projectHash?: string;
+  /** #848 — the peer's companion refuses a deep link whose `project=` hash
+   *  is not its own. Only a peer that says so can be an inbox link target. */
+  deepLinkProjectGuard?: true;
 }
 
 /** #849 — a peer's count is untrusted input: anything on the local machine can
@@ -148,17 +153,35 @@ export function parsePeerCount(value: unknown): number | undefined {
     : undefined;
 }
 
+/**
+ * #848 — may an inbox link straight into this peer's companion? Only when the
+ * peer (a) says its companion refuses a deep link for another project, and
+ * (b) reports a projectHash that AGREES with the hash of the root it reports
+ * (and with `expectedHash`, when the caller has one). A consistency check
+ * between things the peer says about itself — NOT authentication of the peer:
+ * any local process can answer on a sweep port. A legacy peer (no hash, no
+ * guard) is never a direct link target; its items stay listed, unlinked.
+ */
+export function isGuardedDeepLinkTarget(identity: DaemonIdentity | null, expectedHash?: string): boolean {
+  if (!identity || identity.deepLinkProjectGuard !== true || !identity.projectHash) return false;
+  if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
+  return expectedHash === undefined || identity.projectHash === expectedHash;
+}
+
 /** Ask a running daemon who it is. Returns null if unreachable or not a deepPairing daemon.
  *  II1 — /api/daemon-info does NOT include the authToken (that's the whole point —
  *  the token is delivered via the file-system permission boundary, not over HTTP).
  *  This probe is only for "is something there + what project does it serve", plus
  *  the peer's own waiting counts for the project switcher. */
 export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promise<DaemonIdentity | null> {
+  // #848 (Sol/Astra) — the timeout covers the WHOLE exchange, body parsing
+  // included: a peer that sends headers and then stalls its body must not hold
+  // a click or the whole Promise.all sweep past `timeoutMs`. Redirects are
+  // refused — a daemon never redirects this route, so a 3xx is not one.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal });
-    clearTimeout(timer);
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data: any = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -171,6 +194,11 @@ export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promi
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : undefined,
     };
+    // #848 — the hash the peer itself reports (AA4's X-Project-Hash value).
+    // Kept so callers can require it to AGREE with the hash of the root it
+    // reports: a consistency check between two things the peer says, not
+    // authentication of the peer.
+    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
     // #849 — the counts used to be dropped here, so /api/projects always
     // reported pendingCount 0 for live peers. Only set a key when the peer sent
     // a valid value, so an older peer's identity keeps its old shape.
@@ -178,9 +206,12 @@ export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promi
     if (pendingCount !== undefined) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== undefined) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

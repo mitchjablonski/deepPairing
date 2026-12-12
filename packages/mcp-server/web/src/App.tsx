@@ -64,7 +64,7 @@ import {
   resolveArtifactDeepLink,
   resolveInitialSessionFilter,
 } from "./lib/artifactDeepLink";
-import { displayCounts, shouldLandOnBank } from "./lib/bank";
+import { shouldLandOnBank } from "./lib/bank";
 import { scrollToAnchorAfterRender } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
 import { countUnansweredQuestions } from "./lib/unanswered";
@@ -327,21 +327,12 @@ function LiveApp() {
   /**
    * THE CONTEXT BANK — "what am I doing across all my projects".
    *
-   * ONE cached read at bootstrap. It feeds two things: the header badge (how
-   * many threads need you, anywhere) and the LANDING DECISION below. The
+   * ONE cached read at bootstrap. It feeds the LANDING DECISION below (#848:
+   * the header's needs-you number moved to the inbox on the project switcher). The
    * surface itself does one `fresh` read when it opens. Nothing polls — the
    * endpoint is a synchronous disk walk over every registered project.
    */
   const bank = useContextBankStore((s) => s.bank);
-  /**
-   * The badge counts what the BANK'S LANES count, never `bank.totals`.
-   *
-   * The server total includes fixture-flagged sessions; the lanes quarantine
-   * them. Read straight off totals, a fresh `deeppairing demo` install lit an
-   * amber "1" in the header over a Needs-you lane reading "(0) Nothing here" —
-   * a badge pointing at work that does not exist, on the onboarding path.
-   */
-  const bankNeedsYou = useContextBankStore((s) => displayCounts(s.bank).needsYou);
   const bankOpen = useContextBankStore((s) => s.open);
   const setBankOpen = useContextBankStore((s) => s.setOpen);
   const loadBank = useContextBankStore((s) => s.load);
@@ -994,7 +985,7 @@ function LiveApp() {
           a line of code, so the always-present bands (header, session nav, the
           waiting banner) each shed vertical padding WITHOUT losing function —
           every control, count and jump affordance stays. */}
-      <header className="flex items-center justify-between px-3 sm:px-4 py-1.5 border-b border-border-default bg-surface-secondary">
+      <header className="flex items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-border-default bg-surface-secondary">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <h1 className="text-sm font-bold shrink-0">deepPairing</h1>
           <ProjectSwitcher />
@@ -1015,23 +1006,15 @@ function LiveApp() {
             <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M1.5 3.5h9v6h-9zM1.5 3.5 3 1.5h6l1.5 2" />
             </svg>
-            {/* The label stays at EVERY width. Below 1100px the icon-only form
-                put two naked amber pills side by side (this one and the project
-                switcher's), which is the one arrangement that makes them
-                genuinely indistinguishable. */}
-            <span>Threads</span>
-            {bankNeedsYou > 0 && (
-              /* The DIM-CHIP form the bank surface itself uses — still amber
-                 (this is a needs-you count, T3 holds), but visibly not the
-                 switcher's solid amber pill, which counts something else
-                 entirely (pending in OTHER projects). */
-              <span
-                className="ml-0.5 px-1.5 rounded bg-accent-amber-dim text-accent-amber text-[10px] font-bold leading-tight"
-                aria-label={`${bankNeedsYou} threads need you`}
-              >
-                {bankNeedsYou}
-              </span>
-            )}
+            {/* #848 (Gemini) — with no count on it any more, the label can
+                fold on phones (the icon and aria-label stay), which gives the
+                390px header back the room it overlapped into. */}
+            <span className="hidden sm:inline">Threads</span>
+            {/* #848 — no count here any more. The ONE amber "needs you"
+                number is the inbox count on the project switcher: this chip
+                counted sessions while the switcher counted items, and two
+                amber numbers that disagree was the design review's worst
+                case. Threads keeps its job — "where did I leave off". */}
           </button>
           <TurnIndicator
             pendingBannerVisible={pendingBannerVisible}

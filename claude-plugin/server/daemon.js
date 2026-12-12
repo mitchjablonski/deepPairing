@@ -4363,7 +4363,7 @@ var serve = (options, listeningListener) => {
 // src/daemon/index.ts
 import crypto10 from "node:crypto";
 import fs35 from "node:fs";
-import path41 from "node:path";
+import path42 from "node:path";
 
 // src/hooks/stance-allow-ask.ts
 var STANCE_ALLOW_ASK_REASON = "The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.";
@@ -5300,10 +5300,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path42) {
-  if (!path42)
+function getElementAtPath(obj2, path43) {
+  if (!path43)
     return obj2;
-  return path42.reduce((acc, key2) => acc?.[key2], obj2);
+  return path43.reduce((acc, key2) => acc?.[key2], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -5712,11 +5712,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path42, issues) {
+function prefixIssues(path43, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path42);
+    iss.path.unshift(path43);
     return iss;
   });
 }
@@ -5863,16 +5863,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path42 = []) => {
+  const processError = (error52, path43 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path42, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path43, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path42, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path42, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else {
-        const fullpath = [...path42, ...issue2.path];
+        const fullpath = [...path43, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -5899,17 +5899,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result2 = { errors: [] };
-  const processError = (error52, path42 = []) => {
+  const processError = (error52, path43 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path42, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path43, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path42, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path42, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path43, ...issue2.path]);
       } else {
-        const fullpath = [...path42, ...issue2.path];
+        const fullpath = [...path43, ...issue2.path];
         if (fullpath.length === 0) {
           result2.errors.push(mapper(issue2));
           continue;
@@ -5941,8 +5941,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path42 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path42) {
+  const path43 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path43) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18634,13 +18634,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path42 = ref.slice(1).split("/").filter(Boolean);
-  if (path42.length === 0) {
+  const path43 = ref.slice(1).split("/").filter(Boolean);
+  if (path43.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path42[0] === defsKey) {
-    const key2 = path42[1];
+  if (path43[0] === defsKey) {
+    const key2 = path43[1];
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -24755,26 +24755,26 @@ var handleParsingNestedValues = (form, key2, value) => {
 };
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/utils/url.js
-var splitPath = (path42) => {
-  const paths = path42.split("/");
+var splitPath = (path43) => {
+  const paths = path43.split("/");
   if (paths[0] === "") {
     paths.shift();
   }
   return paths;
 };
 var splitRoutingPath = (routePath) => {
-  const { groups, path: path42 } = extractGroupsFromPath(routePath);
-  const paths = splitPath(path42);
+  const { groups, path: path43 } = extractGroupsFromPath(routePath);
+  const paths = splitPath(path43);
   return replaceGroupMarks(paths, groups);
 };
-var extractGroupsFromPath = (path42) => {
+var extractGroupsFromPath = (path43) => {
   const groups = [];
-  path42 = path42.replace(/\{[^}]+\}/g, (match2, index) => {
+  path43 = path43.replace(/\{[^}]+\}/g, (match2, index) => {
     const mark = `@${index}`;
     groups.push([mark, match2]);
     return mark;
   });
-  return { groups, path: path42 };
+  return { groups, path: path43 };
 };
 var replaceGroupMarks = (paths, groups) => {
   for (let i = groups.length - 1; i >= 0; i--) {
@@ -24831,8 +24831,8 @@ var getPath = (request) => {
       const queryIndex = url2.indexOf("?", i);
       const hashIndex = url2.indexOf("#", i);
       const end = queryIndex === -1 ? hashIndex === -1 ? void 0 : hashIndex : hashIndex === -1 ? queryIndex : Math.min(queryIndex, hashIndex);
-      const path42 = url2.slice(start, end);
-      return tryDecodeURI(path42.includes("%25") ? path42.replace(/%25/g, "%2525") : path42);
+      const path43 = url2.slice(start, end);
+      return tryDecodeURI(path43.includes("%25") ? path43.replace(/%25/g, "%2525") : path43);
     } else if (charCode === 63 || charCode === 35) {
       break;
     }
@@ -24849,11 +24849,11 @@ var mergePath = (base, sub, ...rest) => {
   }
   return `${base?.[0] === "/" ? "" : "/"}${base}${sub === "/" ? "" : `${base?.at(-1) === "/" ? "" : "/"}${sub?.[0] === "/" ? sub.slice(1) : sub}`}`;
 };
-var checkOptionalParameter = (path42) => {
-  if (path42.charCodeAt(path42.length - 1) !== 63 || !path42.includes(":")) {
+var checkOptionalParameter = (path43) => {
+  if (path43.charCodeAt(path43.length - 1) !== 63 || !path43.includes(":")) {
     return null;
   }
-  const segments = path42.split("/");
+  const segments = path43.split("/");
   const results = [];
   let basePath = "";
   segments.forEach((segment) => {
@@ -24994,9 +24994,9 @@ var HonoRequest = class {
    */
   path;
   bodyCache = {};
-  constructor(request, path42 = "/", matchResult = [[]]) {
+  constructor(request, path43 = "/", matchResult = [[]]) {
     this.raw = request;
-    this.path = path42;
+    this.path = path43;
     this.#matchResult = matchResult;
     this.#validatedData = {};
   }
@@ -25748,8 +25748,8 @@ var Hono = class _Hono {
         return this;
       };
     });
-    this.on = (method, path42, ...handlers) => {
-      for (const p of [path42].flat()) {
+    this.on = (method, path43, ...handlers) => {
+      for (const p of [path43].flat()) {
         this.#path = p;
         for (const m of [method].flat()) {
           handlers.map((handler) => {
@@ -25806,8 +25806,8 @@ var Hono = class _Hono {
    * app.route("/api", app2) // GET /api/user
    * ```
    */
-  route(path42, app) {
-    const subApp = this.basePath(path42);
+  route(path43, app) {
+    const subApp = this.basePath(path43);
     app.routes.map((r) => {
       let handler;
       if (app.errorHandler === errorHandler) {
@@ -25833,9 +25833,9 @@ var Hono = class _Hono {
    * const api = new Hono().basePath('/api')
    * ```
    */
-  basePath(path42) {
+  basePath(path43) {
     const subApp = this.#clone();
-    subApp._basePath = mergePath(this._basePath, path42);
+    subApp._basePath = mergePath(this._basePath, path43);
     return subApp;
   }
   /**
@@ -25909,7 +25909,7 @@ var Hono = class _Hono {
    * })
    * ```
    */
-  mount(path42, applicationHandler, options) {
+  mount(path43, applicationHandler, options) {
     let replaceRequest;
     let optionHandler;
     if (options) {
@@ -25936,7 +25936,7 @@ var Hono = class _Hono {
       return [c.env, executionContext];
     };
     replaceRequest ||= (() => {
-      const mergedPath = mergePath(this._basePath, path42);
+      const mergedPath = mergePath(this._basePath, path43);
       const pathPrefixLength = mergedPath === "/" ? 0 : mergedPath.length;
       return (request) => {
         const url2 = new URL(request.url);
@@ -25951,19 +25951,19 @@ var Hono = class _Hono {
       }
       await next();
     };
-    this.#addRoute(METHOD_NAME_ALL, mergePath(path42, "*"), handler);
+    this.#addRoute(METHOD_NAME_ALL, mergePath(path43, "*"), handler);
     return this;
   }
-  #addRoute(method, path42, handler, baseRoutePath) {
+  #addRoute(method, path43, handler, baseRoutePath) {
     method = method.toUpperCase();
-    path42 = mergePath(this._basePath, path42);
+    path43 = mergePath(this._basePath, path43);
     const r = {
       basePath: baseRoutePath !== void 0 ? mergePath(this._basePath, baseRoutePath) : this._basePath,
-      path: path42,
+      path: path43,
       method,
       handler
     };
-    this.router.add(method, path42, [handler, r]);
+    this.router.add(method, path43, [handler, r]);
     this.routes.push(r);
   }
   #handleError(err, c) {
@@ -25976,10 +25976,10 @@ var Hono = class _Hono {
     if (method === "HEAD") {
       return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
     }
-    const path42 = this.getPath(request, { env });
-    const matchResult = this.router.match(method, path42);
+    const path43 = this.getPath(request, { env });
+    const matchResult = this.router.match(method, path43);
     const c = new Context(request, {
-      path: path42,
+      path: path43,
       matchResult,
       env,
       executionCtx,
@@ -26079,7 +26079,7 @@ var Hono = class _Hono {
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/matcher.js
 var emptyParam = [];
-function match(method, path42) {
+function match(method, path43) {
   const matchers = this.buildAllMatchers();
   const match2 = ((method2, path210) => {
     const matcher = matchers[method2] || matchers[METHOD_NAME_ALL];
@@ -26095,7 +26095,7 @@ function match(method, path42) {
     return [matcher[1][index], match3];
   });
   this.match = match2;
-  return match2(method, path42);
+  return match2(method, path43);
 }
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/node.js
@@ -26210,12 +26210,12 @@ var Node = class _Node {
 var Trie = class {
   #context = { varIndex: 0 };
   #root = new Node();
-  insert(path42, index, pathErrorCheckOnly) {
+  insert(path43, index, pathErrorCheckOnly) {
     const paramAssoc = [];
     const groups = [];
     for (let i = 0; ; ) {
       let replaced = false;
-      path42 = path42.replace(/\{[^}]+\}/g, (m) => {
+      path43 = path43.replace(/\{[^}]+\}/g, (m) => {
         const mark = `@\\${i}`;
         groups[i] = [mark, m];
         i++;
@@ -26226,7 +26226,7 @@ var Trie = class {
         break;
       }
     }
-    const tokens = path42.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
+    const tokens = path43.match(/(?::[^\/]+)|(?:\/\*$)|./g) || [];
     for (let i = groups.length - 1; i >= 0; i--) {
       const [mark] = groups[i];
       for (let j = tokens.length - 1; j >= 0; j--) {
@@ -26265,9 +26265,9 @@ var Trie = class {
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/router/reg-exp-router/router.js
 var nullMatcher = [/^$/, [], /* @__PURE__ */ Object.create(null)];
 var wildcardRegExpCache = /* @__PURE__ */ Object.create(null);
-function buildWildcardRegExp(path42) {
-  return wildcardRegExpCache[path42] ??= new RegExp(
-    path42 === "*" ? "" : `^${path42.replace(
+function buildWildcardRegExp(path43) {
+  return wildcardRegExpCache[path43] ??= new RegExp(
+    path43 === "*" ? "" : `^${path43.replace(
       /\/\*$|([.\\+*[^\]$()])/g,
       (_, metaChar) => metaChar ? `\\${metaChar}` : "(?:|/.*)"
     )}$`
@@ -26289,17 +26289,17 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   );
   const staticMap = /* @__PURE__ */ Object.create(null);
   for (let i = 0, j = -1, len = routesWithStaticPathFlag.length; i < len; i++) {
-    const [pathErrorCheckOnly, path42, handlers] = routesWithStaticPathFlag[i];
+    const [pathErrorCheckOnly, path43, handlers] = routesWithStaticPathFlag[i];
     if (pathErrorCheckOnly) {
-      staticMap[path42] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
+      staticMap[path43] = [handlers.map(([h]) => [h, /* @__PURE__ */ Object.create(null)]), emptyParam];
     } else {
       j++;
     }
     let paramAssoc;
     try {
-      paramAssoc = trie.insert(path42, j, pathErrorCheckOnly);
+      paramAssoc = trie.insert(path43, j, pathErrorCheckOnly);
     } catch (e) {
-      throw e === PATH_ERROR ? new UnsupportedPathError(path42) : e;
+      throw e === PATH_ERROR ? new UnsupportedPathError(path43) : e;
     }
     if (pathErrorCheckOnly) {
       continue;
@@ -26333,12 +26333,12 @@ function buildMatcherFromPreprocessedRoutes(routes) {
   }
   return [regexp, handlerMap, staticMap];
 }
-function findMiddleware(middleware, path42) {
+function findMiddleware(middleware, path43) {
   if (!middleware) {
     return void 0;
   }
   for (const k of Object.keys(middleware).sort((a, b) => b.length - a.length)) {
-    if (buildWildcardRegExp(k).test(path42)) {
+    if (buildWildcardRegExp(k).test(path43)) {
       return [...middleware[k]];
     }
   }
@@ -26352,7 +26352,7 @@ var RegExpRouter = class {
     this.#middleware = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
     this.#routes = { [METHOD_NAME_ALL]: /* @__PURE__ */ Object.create(null) };
   }
-  add(method, path42, handler) {
+  add(method, path43, handler) {
     const middleware = this.#middleware;
     const routes = this.#routes;
     if (!middleware || !routes) {
@@ -26367,18 +26367,18 @@ var RegExpRouter = class {
         });
       });
     }
-    if (path42 === "/*") {
-      path42 = "*";
+    if (path43 === "/*") {
+      path43 = "*";
     }
-    const paramCount = (path42.match(/\/:/g) || []).length;
-    if (/\*$/.test(path42)) {
-      const re = buildWildcardRegExp(path42);
+    const paramCount = (path43.match(/\/:/g) || []).length;
+    if (/\*$/.test(path43)) {
+      const re = buildWildcardRegExp(path43);
       if (method === METHOD_NAME_ALL) {
         Object.keys(middleware).forEach((m) => {
-          middleware[m][path42] ||= findMiddleware(middleware[m], path42) || findMiddleware(middleware[METHOD_NAME_ALL], path42) || [];
+          middleware[m][path43] ||= findMiddleware(middleware[m], path43) || findMiddleware(middleware[METHOD_NAME_ALL], path43) || [];
         });
       } else {
-        middleware[method][path42] ||= findMiddleware(middleware[method], path42) || findMiddleware(middleware[METHOD_NAME_ALL], path42) || [];
+        middleware[method][path43] ||= findMiddleware(middleware[method], path43) || findMiddleware(middleware[METHOD_NAME_ALL], path43) || [];
       }
       Object.keys(middleware).forEach((m) => {
         if (method === METHOD_NAME_ALL || method === m) {
@@ -26396,7 +26396,7 @@ var RegExpRouter = class {
       });
       return;
     }
-    const paths = checkOptionalParameter(path42) || [path42];
+    const paths = checkOptionalParameter(path43) || [path43];
     for (let i = 0, len = paths.length; i < len; i++) {
       const path210 = paths[i];
       Object.keys(routes).forEach((m) => {
@@ -26423,13 +26423,13 @@ var RegExpRouter = class {
     const routes = [];
     let hasOwnRoute = method === METHOD_NAME_ALL;
     [this.#middleware, this.#routes].forEach((r) => {
-      const ownRoute = r[method] ? Object.keys(r[method]).map((path42) => [path42, r[method][path42]]) : [];
+      const ownRoute = r[method] ? Object.keys(r[method]).map((path43) => [path43, r[method][path43]]) : [];
       if (ownRoute.length !== 0) {
         hasOwnRoute ||= true;
         routes.push(...ownRoute);
       } else if (method !== METHOD_NAME_ALL) {
         routes.push(
-          ...Object.keys(r[METHOD_NAME_ALL]).map((path42) => [path42, r[METHOD_NAME_ALL][path42]])
+          ...Object.keys(r[METHOD_NAME_ALL]).map((path43) => [path43, r[METHOD_NAME_ALL][path43]])
         );
       }
     });
@@ -26449,13 +26449,13 @@ var SmartRouter = class {
   constructor(init) {
     this.#routers = init.routers;
   }
-  add(method, path42, handler) {
+  add(method, path43, handler) {
     if (!this.#routes) {
       throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
     }
-    this.#routes.push([method, path42, handler]);
+    this.#routes.push([method, path43, handler]);
   }
-  match(method, path42) {
+  match(method, path43) {
     if (!this.#routes) {
       throw new Error("Fatal error");
     }
@@ -26470,7 +26470,7 @@ var SmartRouter = class {
         for (let i2 = 0, len2 = routes.length; i2 < len2; i2++) {
           router.add(...routes[i2]);
         }
-        res = router.match(method, path42);
+        res = router.match(method, path43);
       } catch (e) {
         if (e instanceof UnsupportedPathError) {
           continue;
@@ -26520,10 +26520,10 @@ var Node2 = class _Node2 {
     }
     this.#patterns = [];
   }
-  insert(method, path42, handler) {
+  insert(method, path43, handler) {
     this.#order = ++this.#order;
     let curNode = this;
-    const parts = splitRoutingPath(path42);
+    const parts = splitRoutingPath(path43);
     const possibleKeys = [];
     for (let i = 0, len = parts.length; i < len; i++) {
       const p = parts[i];
@@ -26572,12 +26572,12 @@ var Node2 = class _Node2 {
       }
     }
   }
-  search(method, path42) {
+  search(method, path43) {
     const handlerSets = [];
     this.#params = emptyParams;
     const curNode = this;
     let curNodes = [curNode];
-    const parts = splitPath(path42);
+    const parts = splitPath(path43);
     const curNodesQueue = [];
     const len = parts.length;
     let partOffsets = null;
@@ -26619,13 +26619,13 @@ var Node2 = class _Node2 {
           if (matcher instanceof RegExp) {
             if (partOffsets === null) {
               partOffsets = new Array(len);
-              let offset = path42[0] === "/" ? 1 : 0;
+              let offset = path43[0] === "/" ? 1 : 0;
               for (let p = 0; p < len; p++) {
                 partOffsets[p] = offset;
                 offset += parts[p].length + 1;
               }
             }
-            const restPathString = path42.substring(partOffsets[i]);
+            const restPathString = path43.substring(partOffsets[i]);
             const m = matcher.exec(restPathString);
             if (m) {
               params[name] = m[0];
@@ -26678,18 +26678,18 @@ var TrieRouter = class {
   constructor() {
     this.#node = new Node2();
   }
-  add(method, path42, handler) {
-    const results = checkOptionalParameter(path42);
+  add(method, path43, handler) {
+    const results = checkOptionalParameter(path43);
     if (results) {
       for (let i = 0, len = results.length; i < len; i++) {
         this.#node.insert(method, results[i], handler);
       }
       return;
     }
-    this.#node.insert(method, path42, handler);
+    this.#node.insert(method, path43, handler);
   }
-  match(method, path42) {
-    return this.#node.search(method, path42);
+  match(method, path43) {
+    return this.#node.search(method, path43);
   }
 };
 
@@ -26803,8 +26803,8 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 // src/daemon/create-daemon.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import fs34 from "node:fs";
-import path40 from "node:path";
-import { randomBytes as randomBytes7 } from "node:crypto";
+import path41 from "node:path";
+import { randomBytes as randomBytes7, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 
 // src/error-codes.ts
 var ERROR_CODES = {
@@ -34920,7 +34920,7 @@ function formatStyleWarnings(type, content) {
   located.sort((a, b) => bySeverity(a.v, b.v));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  const lines = shown.map(({ path: path42, v: v2 }) => `- ${path42}: ${v2.message}`);
+  const lines = shown.map(({ path: path43, v: v2 }) => `- ${path43}: ${v2.message}`);
   return styleBlock(result2.score, lines, rest);
 }
 function formatProseStyleWarnings(label, text, mode = "strict") {
@@ -34934,7 +34934,7 @@ function formatProseStyleWarnings(label, text, mode = "strict") {
   const located = [...result2.violations].sort(bySeverity).map((v2) => ({ path: label, v: v2 }));
   const { shown } = topDistinctStyleLines(located, MAX_STYLE_LINES);
   const rest = located.length - shown.length;
-  return styleBlock(result2.score, shown.map(({ path: path42, v: v2 }) => `- ${path42}: ${v2.message}`), rest);
+  return styleBlock(result2.score, shown.map(({ path: path43, v: v2 }) => `- ${path43}: ${v2.message}`), rest);
 }
 function styleBlock(score, lines, rest) {
   const tail = rest > 0 ? ` (+${rest} more)` : "";
@@ -35350,9 +35350,9 @@ function scalarTypeTag(i) {
 function isScalarBoundIssue(i) {
   return i.code === "too_big" || i.code === "too_small";
 }
-function receivedSize(input, path42) {
+function receivedSize(input, path43) {
   let cur = input;
-  for (const seg of path42) {
+  for (const seg of path43) {
     if (cur == null || typeof cur !== "object") return void 0;
     cur = cur[seg];
   }
@@ -35375,8 +35375,8 @@ function scalarIssueClause(i, input) {
   }
   return `${field2} (${scalarTypeTag(i)})`;
 }
-function collapsePath(path42) {
-  return path42.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
+function collapsePath(path43) {
+  return path43.map((seg) => typeof seg === "number" ? "[*]" : String(seg)).join(".").replace(/\.\[\*\]/g, "[*]");
 }
 function formatValidationError(toolName, err, example, input) {
   const raw2 = err.issues;
@@ -35402,9 +35402,9 @@ function formatValidationError(toolName, err, example, input) {
   }
   const groupArr = [...groups.values()];
   const issues = groupArr.slice(0, 5).map((g) => {
-    const path42 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
+    const path43 = g.count > 1 ? collapsePath(g.first.path) : g.first.path.length ? g.first.path.join(".") : "(root)";
     const suffix = g.count > 1 ? ` (${g.count}\xD7)` : "";
-    return `  \u2022 ${path42}: ${g.first.message}${suffix}`;
+    return `  \u2022 ${path43}: ${g.first.message}${suffix}`;
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
@@ -39950,6 +39950,54 @@ var StandaloneCloseout = class {
   }
 };
 
+// src/store/pending-items.ts
+var INBOX_TITLE_MAX = 240;
+var ID_MAX = 200;
+var BLOCKING_TYPES = /* @__PURE__ */ new Set(["decision", "plan", "changeset", "code_change"]);
+var REVIEW_LINE = /^Review:[ \t]*(packet|line-by-line)[ \t]*\r?$/im;
+function isDelegateBrief(a) {
+  if (a.type !== "spec") return false;
+  const context = a.content?.context;
+  return typeof context === "string" && context.length > 0 && REVIEW_LINE.test(context);
+}
+function capped(value, max) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.trim();
+  if (!trimmed) return void 0;
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}\u2026` : trimmed;
+}
+function pendingItemOf(a) {
+  if (!isDraftAwaitingReview(a)) return null;
+  const artifactId = typeof a.id === "string" && a.id.length > 0 && a.id.length <= ID_MAX ? a.id : null;
+  if (!artifactId) return null;
+  const item = {
+    artifactId,
+    type: String(a.type),
+    title: capped(a.title, INBOX_TITLE_MAX) ?? "(untitled)",
+    tier: BLOCKING_TYPES.has(String(a.type)) || isDelegateBrief(a) ? "blocking" : "review"
+  };
+  if (typeof a.createdAt === "string") item.createdAt = a.createdAt;
+  const worker = capped(a.presentedBy, 80);
+  if (worker) item.presentedBy = worker;
+  if (a.type === "decision") {
+    const s = a.content?.stakes;
+    if (s === "low" || s === "medium" || s === "high") item.stakes = s;
+  }
+  if ((a.secretWarnings?.length ?? 0) > 0) item.possibleSecret = true;
+  return item;
+}
+function pendingItemsOf(artifacts) {
+  const out = [];
+  for (const a of artifacts) {
+    try {
+      const item = pendingItemOf(a);
+      if (item) out.push(item);
+    } catch {
+    }
+  }
+  return out;
+}
+
 // src/store/context-bank.ts
 var RUNG_QUALITY = {
   "debrief-summary": "rich",
@@ -40206,6 +40254,7 @@ function scanSession(input) {
     draftReviewCount,
     pendingCount: needsYou,
     missingDecisionReceiptCount,
+    pending: pendingItemsOf(awaiting),
     unansweredQuestionCount,
     salience: deriveSalience({
       needsYou,
@@ -40296,6 +40345,15 @@ function getContextBank(options = {}) {
   const bank = buildContextBank(options);
   cache = { at: nowMs, key: key2, bank };
   return bank;
+}
+function withoutInboxDetail(bank) {
+  return {
+    ...bank,
+    projects: bank.projects.map((p) => ({
+      ...p,
+      sessions: p.sessions.map(({ pending: _pending, ...rest }) => rest)
+    }))
+  };
 }
 function clearContextBankCache() {
   cache = null;
@@ -41480,7 +41538,7 @@ ${SIZE_CLIPPED_NOTE}` : "";
   return `${head}<pre class="code"${langAttr}><code>${fitted.text}${trunc}${sizeTrunc}</code></pre>`;
 }
 function diffBlock(file2, includeCode, projectRoot2) {
-  const path42 = sanitizePath(file2.path, projectRoot2);
+  const path43 = sanitizePath(file2.path, projectRoot2);
   const changeType = esc3(file2.changeType ?? "modified");
   const hunks = Array.isArray(file2.hunks) ? file2.hunks : [];
   const stats = file2.stats;
@@ -41497,7 +41555,7 @@ function diffBlock(file2, includeCode, projectRoot2) {
   const additions = stats?.additions ?? derived.additions;
   const deletions = stats?.deletions ?? derived.deletions;
   const statLine = `<span class="diffstat"><span class="add">+${additions}</span> <span class="del">\u2212${deletions}</span></span>`;
-  const header = `<div class="file-head"><code class="path">${esc3(path42)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
+  const header = `<div class="file-head"><code class="path">${esc3(path43)}</code><span class="chip chip--${changeType}">${changeType}</span>${statLine}</div>`;
   if (!includeCode) {
     return `<div class="file">${header}<p class="redacted">Diff omitted from this export.</p></div>`;
   }
@@ -41657,9 +41715,9 @@ function evidenceBlock(evidence, includeCode, projectRoot2) {
     }
     if (!ev || typeof ev !== "object") continue;
     const e = ev;
-    const path42 = sanitizePath(e.filePath, projectRoot2);
+    const path43 = sanitizePath(e.filePath, projectRoot2);
     const range = e.lineStart != null ? `:${e.lineStart}${e.lineEnd != null && e.lineEnd !== e.lineStart ? `-${e.lineEnd}` : ""}` : "";
-    let anchor = path42 ? `<p class="anchor"><code>${esc3(path42 + range)}</code></p>` : "";
+    let anchor = path43 ? `<p class="anchor"><code>${esc3(path43 + range)}</code></p>` : "";
     if (!anchor && e.locator && typeof e.locator.value === "string" && e.locator.value.length > 0) {
       const loc = e.locator;
       const label = loc.kind === "url" ? loc.href && loc.href.length > 0 ? `${loc.value} (${loc.href})` : loc.value : loc.kind === "charRange" ? `chars ${loc.value}` : loc.kind === "quote" ? `\u201C${loc.value}\u201D` : loc.value;
@@ -41816,9 +41874,9 @@ function decisionBody(a, ctx) {
 }
 function codeChangeBody(a, ctx) {
   const content = coerceCodeChangeContent(a.content);
-  const path42 = sanitizePath(content.filePath, ctx.projectRoot);
+  const path43 = sanitizePath(content.filePath, ctx.projectRoot);
   const parts = [
-    `<div class="file-head"><code class="path">${esc3(path42)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
+    `<div class="file-head"><code class="path">${esc3(path43)}</code><span class="chip chip--${esc3(content.changeType)}">${esc3(content.changeType)}</span></div>`
   ];
   if (content.reasoning) parts.push(`<p class="why">Why: ${renderInline(content.reasoning)}</p>`);
   if (content.concept?.name) {
@@ -46093,7 +46151,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   });
   app.get("/api/context-bank", (c) => {
     try {
-      return c.json(getContextBank({ fresh: c.req.query("fresh") === "1" }));
+      return c.json(withoutInboxDetail(getContextBank({ fresh: c.req.query("fresh") === "1" })));
     } catch (err) {
       log2(`[context-bank] read failed, returning empty: ${err}`);
       return c.json({
@@ -46964,13 +47022,14 @@ function mermaidRendererCsp(host) {
   ].join("; ");
 }
 function mountStaticUi(app, opts) {
-  const { webDistPath, authToken, projectHash, log: log2 } = opts;
+  const { webDistPath, authToken, projectHash, companionToken, log: log2 } = opts;
   if (!fs28.existsSync(webDistPath)) return;
   const serveInjectedIndex = (indexPath) => {
     const html = fs28.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
-    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};</script>`;
+    const companionJson = companionToken ? ` window.__dpCompanionToken = ${JSON.stringify(companionToken)};` : "";
+    const injection = `<script>window.__deepPairingToken = ${tokenJson}; window.__dpProjectHash = ${hashJson};${companionJson}</script>`;
     let injected;
     if (html.includes("</head>")) {
       injected = html.replace("</head>", `${injection}</head>`);
@@ -49713,20 +49772,173 @@ function createSpawnOpener(deps = {}) {
   };
 }
 
-// src/daemon/lifecycle.ts
+// src/store/inbox.ts
 import path37 from "node:path";
+var INBOX_MAX_ITEMS = 60;
+var INBOX_BANK_TTL_MS = 35e3;
+var COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
+function inboxCountsOnly(inbox) {
+  const t = inbox.totals;
+  return {
+    scope: "counts",
+    generatedAt: inbox.generatedAt,
+    totals: {
+      items: t.items,
+      actionable: t.actionable,
+      waitingOnAgent: t.waitingOnAgent,
+      projectsChecked: t.projectsChecked,
+      sessionsChecked: t.sessionsChecked,
+      liveProjects: t.liveProjects,
+      offlineProjects: t.offlineProjects
+    }
+  };
+}
+function projectIdentity(root) {
+  return projectHashOf(path37.resolve(root));
+}
+function validPort(port, window) {
+  return Number.isInteger(port) && port >= window.base && port < window.base + window.span;
+}
+function compareInboxItems(a, b) {
+  return Number(b.live) - Number(a.live) || (a.tier === b.tier ? 0 : a.tier === "blocking" ? -1 : 1) || (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.projectName.localeCompare(b.projectName) || a.artifactId.localeCompare(b.artifactId);
+}
+function buildInbox(input) {
+  const { bank, self: self2, portWindow: portWindow2 } = input;
+  const maxItems = input.maxItems ?? INBOX_MAX_ITEMS;
+  const items = [];
+  const degradedProjects = [];
+  let waitingOnAgent = 0;
+  let sessionsChecked = 0;
+  let projectsChecked = 0;
+  let liveProjects = 0;
+  let offlineProjects = 0;
+  let sawSelf = false;
+  const selfId = self2.projectHash || projectIdentity(self2.projectRoot);
+  const liveSelf = /* @__PURE__ */ new Map();
+  for (const s of self2.sessions) liveSelf.set(s.sessionId, s);
+  for (const project of bank.projects) {
+    if (project.stale) continue;
+    const id = projectIdentity(project.projectRoot);
+    const isSelf = id === selfId;
+    if (isSelf) sawSelf = true;
+    const peer = isSelf ? { projectRoot: self2.projectRoot, projectHash: selfId, port: self2.port, version: self2.version, deepLinkProjectGuard: true } : input.peers.find((p) => typeof p.projectRoot === "string" && projectIdentity(p.projectRoot) === id && p.projectHash === id && validPort(p.port, portWindow2));
+    const live = !!peer;
+    const verified = isSelf || live && peer?.deepLinkProjectGuard === true;
+    projectsChecked++;
+    if (live) liveProjects++;
+    else offlineProjects++;
+    if (project.degraded) degradedProjects.push(project.name);
+    const projectHash = peer?.projectHash ?? "";
+    const seen = /* @__PURE__ */ new Set();
+    const push = (sessionId, sessionLabel, pending, demo) => {
+      for (const p of pending) {
+        items.push({
+          ...p,
+          projectRoot: project.projectRoot,
+          projectName: project.name,
+          projectHash,
+          sessionId,
+          ...sessionLabel ? { sessionLabel } : {},
+          live,
+          ...live && peer ? { port: peer.port } : {},
+          ...peer?.version ? { version: peer.version } : {},
+          isSelf,
+          verified,
+          ...demo ? { demo: true } : {}
+        });
+      }
+    };
+    for (const session of project.sessions) {
+      seen.add(session.sessionId);
+      sessionsChecked++;
+      const demo = session.fixtureLike === true || isDemoSessionId(session.sessionId);
+      const narrated = session.derivationRung === "debrief-summary" || session.derivationRung === "changeset-summary";
+      const label = narrated && session.oneLiner ? session.oneLiner : void 0;
+      const overlay = isSelf ? liveSelf.get(session.sessionId) : void 0;
+      if (overlay) {
+        if (overlay.ended) continue;
+        push(session.sessionId, overlay.label ?? label, pendingItemsOf(overlay.artifacts), demo);
+        if (!demo) waitingOnAgent += overlay.unansweredQuestionCount;
+      } else {
+        push(session.sessionId, label, session.pending ?? [], demo);
+        if (live && !demo) waitingOnAgent += session.unansweredQuestionCount;
+      }
+    }
+    if (isSelf) {
+      for (const s of self2.sessions) {
+        if (seen.has(s.sessionId) || s.ended) continue;
+        sessionsChecked++;
+        const demo = isDemoSessionId(s.sessionId);
+        push(s.sessionId, s.label, pendingItemsOf(s.artifacts), demo);
+        if (!demo) waitingOnAgent += s.unansweredQuestionCount;
+      }
+    }
+  }
+  if (!sawSelf) {
+    const name = path37.basename(self2.projectRoot) || self2.projectRoot;
+    projectsChecked++;
+    liveProjects++;
+    for (const s of self2.sessions) {
+      if (s.ended) continue;
+      sessionsChecked++;
+      const demo = isDemoSessionId(s.sessionId);
+      for (const p of pendingItemsOf(s.artifacts)) {
+        items.push({
+          ...p,
+          projectRoot: self2.projectRoot,
+          projectName: name,
+          projectHash: self2.projectHash,
+          sessionId: s.sessionId,
+          ...s.label ? { sessionLabel: s.label } : {},
+          live: true,
+          port: self2.port,
+          version: self2.version,
+          isSelf: true,
+          verified: true,
+          ...demo ? { demo: true } : {}
+        });
+      }
+      if (!demo) waitingOnAgent += s.unansweredQuestionCount;
+    }
+  }
+  items.sort(compareInboxItems);
+  const actionable = items.filter((i) => i.live && !i.demo).length;
+  const payload = {
+    generatedAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
+    items: items.slice(0, maxItems),
+    totals: {
+      items: items.length,
+      actionable,
+      waitingOnAgent,
+      projectsChecked,
+      sessionsChecked,
+      liveProjects,
+      offlineProjects
+    }
+  };
+  if (items.length > maxItems) payload.truncated = items.length - maxItems;
+  if (degradedProjects.length) payload.degradedProjects = degradedProjects;
+  return payload;
+}
+
+// src/daemon/lifecycle.ts
+import path38 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-var __thisDir2 = path37.dirname(fileURLToPath3(import.meta.url));
+var __thisDir2 = path38.dirname(fileURLToPath3(import.meta.url));
 var MAX_PEER_COUNT = 1e6;
 function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
 }
+function isGuardedDeepLinkTarget(identity, expectedHash) {
+  if (!identity || identity.deepLinkProjectGuard !== true || !identity.projectHash) return false;
+  if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
+  return expectedHash === void 0 || identity.projectHash === expectedHash;
+}
 async function probeDaemonIdentity(port, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal });
-    clearTimeout(timer);
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -49736,19 +49948,23 @@ async function probeDaemonIdentity(port, timeoutMs = 1500) {
       startedAt: data.startedAt,
       version: typeof data.version === "string" ? data.version : void 0
     };
+    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
     const pendingCount = parsePeerCount(data.pendingCount);
     if (pendingCount !== void 0) identity.pendingCount = pendingCount;
     const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
     if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
     return identity;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 // src/daemon/page-watch.ts
 import fs32 from "node:fs";
-import path38 from "node:path";
+import path39 from "node:path";
 import crypto9 from "node:crypto";
 
 // src/page-watch-timing.ts
@@ -49985,8 +50201,8 @@ var PageWatcher = class {
   }
   start(sessionId, a) {
     const sourcePath = sourceOf(a);
-    if (!sourcePath || path38.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
-    const absPath = path38.resolve(this.rootReal, sourcePath);
+    if (!sourcePath || path39.isAbsolute(sourcePath) || sourcePath.split(/[\\/]/).includes("..")) return;
+    const absPath = path39.resolve(this.rootReal, sourcePath);
     const entry = {
       sessionId,
       artifactId: a.id,
@@ -50005,8 +50221,8 @@ var PageWatcher = class {
       grace: null
     };
     this.entries.set(this.key(sessionId, a.id), entry);
-    const dir = path38.dirname(absPath);
-    const base = path38.basename(absPath);
+    const dir = path39.dirname(absPath);
+    const base = path39.basename(absPath);
     try {
       const watchFn = this.deps.watch ?? ((d, l) => fs32.watch(d, l));
       const w = watchFn(dir, (_event, filename) => {
@@ -50494,7 +50710,7 @@ var RemoteReviewGrants = class {
 // src/daemon/remote-review/operator-capability.ts
 import fs33 from "node:fs";
 import os7 from "node:os";
-import path39 from "node:path";
+import path40 from "node:path";
 var OPERATOR_SECRET = /^[a-f0-9]{64}$/;
 function isLocalPort(port) {
   return typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535;
@@ -50503,17 +50719,17 @@ function capabilityPath(projectRoot2, instanceId, create) {
   if (!/^[a-f0-9]{24}$/.test(instanceId)) throw new Error("Invalid daemon instance");
   const uid = process.getuid?.();
   if (process.platform !== "linux" || uid === void 0) throw new Error("Unsupported private storage");
-  const home = path39.resolve(os7.homedir());
-  const root = path39.parse(home).root;
-  for (let dir = home; ; dir = path39.dirname(dir)) {
+  const home = path40.resolve(os7.homedir());
+  const root = path40.parse(home).root;
+  for (let dir = home; ; dir = path40.dirname(dir)) {
     const stat = fs33.lstatSync(dir);
     if (!stat.isDirectory() || stat.uid !== 0 && stat.uid !== uid || (stat.mode & 18) !== 0) {
       throw new Error("Unsafe home directory");
     }
     if (dir === root) break;
   }
-  const data = path39.join(home, ".deeppairing");
-  const operator = path39.join(data, "remote-operator");
+  const data = path40.join(home, ".deeppairing");
+  const operator = path40.join(data, "remote-operator");
   for (const dir of [data, operator]) {
     if (create) {
       try {
@@ -50528,7 +50744,7 @@ function capabilityPath(projectRoot2, instanceId, create) {
       throw new Error("Unsafe operator directory");
     }
   }
-  return path39.join(operator, `${projectHashOf(projectRoot2)}-${instanceId}.json`);
+  return path40.join(operator, `${projectHashOf(projectRoot2)}-${instanceId}.json`);
 }
 function publishOperatorCapability(projectRoot2, instanceId, capability) {
   const file2 = capabilityPath(projectRoot2, instanceId, true);
@@ -51079,6 +51295,7 @@ var REVISION_EVENTS = /* @__PURE__ */ new Set([
   "secret_warning"
 ]);
 function createDaemon(deps) {
+  const companionToken = deps.companionToken ?? randomBytes7(32).toString("hex");
   const {
     projectRoot: projectRoot2,
     authToken: daemonAuthToken2,
@@ -51105,8 +51322,8 @@ function createDaemon(deps) {
   } = deps;
   const daemonProjectHash = projectHashOf(projectRoot2);
   let boundPort = 0;
-  const dpDir2 = path40.join(projectRoot2, ".deeppairing");
-  const daemonInfoFile = path40.join(dpDir2, "daemon.json");
+  const dpDir2 = path41.join(projectRoot2, ".deeppairing");
+  const daemonInfoFile = path41.join(dpDir2, "daemon.json");
   const instanceId = randomBytes7(12).toString("hex");
   let operatorSecret;
   let remoteReview;
@@ -51496,24 +51713,99 @@ function createDaemon(deps) {
     return n;
   }
   app.get("/api/daemon-info", (c) => {
-    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount() });
+    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
   });
   const PROJECTS_SWEEP_TTL_MS = 35e3;
   let projectsSweepCache = null;
   let projectsSweepInFlight = null;
-  app.get("/api/projects", async (c) => {
-    const fresh = c.req.query("fresh") === "1";
+  async function readProjectsSweep(fresh) {
     const maxAge = fresh ? 2e3 : PROJECTS_SWEEP_TTL_MS;
     if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return c.json(projectsSweepCache.payload);
+      return projectsSweepCache.payload;
     }
     if (!projectsSweepInFlight) {
       projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
     }
-    const payload = await projectsSweepInFlight;
+    return projectsSweepInFlight;
+  }
+  app.get("/api/projects", async (c) => {
+    const payload = await readProjectsSweep(c.req.query("fresh") === "1");
     return c.json(payload);
+  });
+  function hasCompanionToken(header) {
+    if (!header) return false;
+    const a = Buffer.from(header);
+    const b = Buffer.from(companionToken);
+    return a.length === b.length && timingSafeEqual3(a, b);
+  }
+  function inboxGate(c) {
+    if (c.req.header("Authorization") !== `Bearer ${daemonAuthToken2}`) {
+      return c.json({ error: "Authorization required to read the inbox.", code: ERROR_CODES.daemon_auth_required }, 401);
+    }
+    if (c.req.header("X-Project-Hash") !== daemonProjectHash) {
+      return c.json({ error: "Project mismatch", code: ERROR_CODES.project_hash_mismatch }, 403);
+    }
+    return null;
+  }
+  app.get("/api/inbox", async (c) => {
+    const refused2 = inboxGate(c);
+    if (refused2) return refused2;
+    const fresh = c.req.query("fresh") === "1";
+    let peers = [];
+    try {
+      const sweep = await readProjectsSweep(fresh);
+      peers = sweep.projects ?? [];
+    } catch (err) {
+      log2(`[inbox] project sweep failed: ${err}`);
+    }
+    let bank;
+    try {
+      bank = getContextBank({ fresh, ttlMs: INBOX_BANK_TTL_MS });
+    } catch (err) {
+      log2(`[inbox] bank read failed, using this project only: ${err}`);
+      bank = { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), projects: [], totals: { projects: 0, sessions: 0, openDecisions: 0, needsYou: 0, waitingOnAgent: 0, staleProjects: 0 }, staleAfterDays: 21 };
+    }
+    const selfSessions = [];
+    for (const [sessionId, store] of sessions.entries()) {
+      try {
+        const meta3 = sessionMeta.get(sessionId);
+        const named = [meta3?.label, meta3?.title].find((t) => t && t.trim() && t !== sessionId);
+        const label = (named ?? "").trim().slice(0, 200);
+        selfSessions.push({
+          sessionId,
+          ...label ? { label } : {},
+          artifacts: store.getArtifacts(),
+          unansweredQuestionCount: collectUnansweredQuestions(store.getComments()).length,
+          ended: endedStandalone(store)
+        });
+      } catch {
+      }
+    }
+    const inbox = buildInbox({
+      bank,
+      peers,
+      self: { projectRoot: projectRoot2, projectHash: daemonProjectHash, port: boundPort, version: version2, sessions: selfSessions },
+      portWindow: { base: BASE_PORT, span: PORT_SPAN }
+    });
+    if (hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) return c.json({ scope: "full", ...inbox });
+    return c.json(inboxCountsOnly(inbox));
+  });
+  app.get("/api/inbox/verify", async (c) => {
+    const refused2 = inboxGate(c);
+    if (refused2) return refused2;
+    if (!hasCompanionToken(c.req.header(COMPANION_TOKEN_HEADER))) {
+      return c.json({ error: "Companion credential required.", code: ERROR_CODES.daemon_auth_required }, 403);
+    }
+    const port = Number(c.req.query("port"));
+    const hash2 = c.req.query("hash") ?? "";
+    if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash2)) {
+      return c.json({ verified: false });
+    }
+    const identity = await probeDaemonIdentity(port, 1500);
+    const verified = isGuardedDeepLinkTarget(identity, hash2);
+    return c.json({ verified });
   });
   async function sweepProjects() {
     const probes = [];
@@ -51537,6 +51829,12 @@ function createDaemon(deps) {
         // #849 — probeDaemonIdentity validates + carries it; an older peer
         // that omits it reads as 0.
         pendingCount: identity.pendingCount ?? 0,
+        // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
+        // skip views it does not have (focus view, ?artifact=). Optional.
+        ...typeof identity.version === "string" ? { version: identity.version } : {},
+        // #848 — guarded only when the peer's reported hash agrees with
+        // the hash of the root it reports (isGuardedDeepLinkTarget).
+        ...isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {},
         lastActivity: bank.lastActivity,
         openDecisionCount: bank.openDecisionCount
       };
@@ -51583,7 +51881,7 @@ function createDaemon(deps) {
     return c.json({ status: "stopping", pid: process.pid });
   });
   app.get("/api/skill-status", (c) => {
-    const claudeMdPath = path40.join(projectRoot2, "CLAUDE.md");
+    const claudeMdPath = path41.join(projectRoot2, "CLAUDE.md");
     let claudeMdHasMarker = false;
     try {
       if (fs34.existsSync(claudeMdPath)) {
@@ -51623,7 +51921,7 @@ function createDaemon(deps) {
       return c.json({ error: "Demo requests must come from the companion UI." }, 403);
     }
     const MAX_DEMO_SESSIONS = 5;
-    const sessionRoot = path40.resolve(dpDir2, "sessions");
+    const sessionRoot = path41.resolve(dpDir2, "sessions");
     const diskIds = fs34.existsSync(sessionRoot) ? fs34.readdirSync(sessionRoot).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id)) : [];
     const demoIds = [.../* @__PURE__ */ new Set([...diskIds, ...Array.from(sessions.keys()).filter((id) => /^demo_\d+(?:_[a-f0-9]+)?$/.test(id))])].sort();
     while (demoIds.length >= MAX_DEMO_SESSIONS) {
@@ -51631,8 +51929,8 @@ function createDaemon(deps) {
       demoRuns.get(oldest)?.();
       demoRuns.delete(oldest);
       sessions.get(oldest)?.dispose();
-      const demoDir = path40.resolve(sessionRoot, oldest);
-      if (path40.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
+      const demoDir = path41.resolve(sessionRoot, oldest);
+      if (path41.dirname(demoDir) !== sessionRoot) throw new Error("Invalid demo session path");
       fs34.rmSync(demoDir, { recursive: true, force: true });
       sessions.delete(oldest);
       sessionMeta.delete(oldest);
@@ -51659,14 +51957,15 @@ function createDaemon(deps) {
     { epoch: revisionEpoch, counts: sessionRevisions },
     (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot2) ? standaloneCloseout.state(sessionId) : void 0
   ));
-  const __thisDir3 = path40.dirname(fileURLToPath4(import.meta.url));
-  const monorepoWebDist = path40.join(__thisDir3, "../../dist/web");
-  const webDistCandidates = [monorepoWebDist, path40.join(__thisDir3, "web")];
+  const __thisDir3 = path41.dirname(fileURLToPath4(import.meta.url));
+  const monorepoWebDist = path41.join(__thisDir3, "../../dist/web");
+  const webDistCandidates = [monorepoWebDist, path41.join(__thisDir3, "web")];
   const webDistPath = webDistCandidates.find((p) => fs34.existsSync(p)) ?? monorepoWebDist;
   mountStaticUi(app, {
     webDistPath,
     authToken: daemonAuthToken2,
     projectHash: daemonProjectHash,
+    companionToken,
     log: log2
   });
   function cleanup() {
@@ -51993,7 +52292,7 @@ function createDaemon(deps) {
         gateFiresSeen.delete(oldest);
       }
     };
-    const hooksStatePath = path40.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const hooksStatePath = path41.join(projectRoot2, ".deeppairing", "hooks-state.json");
     const broadcastNewFires = () => {
       try {
         if (!fs34.existsSync(hooksStatePath)) return;
@@ -52059,10 +52358,10 @@ function createDaemon(deps) {
     } catch {
     }
     try {
-      const hooksDir = path40.dirname(hooksStatePath);
+      const hooksDir = path41.dirname(hooksStatePath);
       fs34.mkdirSync(hooksDir, { recursive: true });
       const watcher = watch(hooksDir, (_event, filename) => {
-        if (filename === "hooks-state.json" || filename === path40.basename(hooksStatePath)) {
+        if (filename === "hooks-state.json" || filename === path41.basename(hooksStatePath)) {
           broadcastNewFires();
         }
       });
@@ -52170,7 +52469,7 @@ function createDaemon(deps) {
     const pingDecision = decidePing(env);
     if (pingDecision.shouldSend) {
       pingTimer = setTimeout(() => {
-        const claudeMdPath = path40.join(projectRoot2, "CLAUDE.md");
+        const claudeMdPath = path41.join(projectRoot2, "CLAUDE.md");
         let claudeMdHasMarker = false;
         try {
           if (fs34.existsSync(claudeMdPath)) {
@@ -52324,8 +52623,8 @@ var remoteReviewOrigin = parseRemoteReviewOrigin(process.env.DEEPPAIRING_PUBLIC_
 var remoteReviewPort = remoteReviewOrigin ? readRemoteReviewPort(process.env.DEEPPAIRING_REMOTE_PORT, BASE_PORT, PORT_SPAN) : void 0;
 var MAX_PORT_ATTEMPTS = 10;
 var projectRoot = process.env.DEEPPAIRING_PROJECT_ROOT ?? canonicalProjectDir(process.cwd()).projectRoot;
-var dpDir = path41.join(projectRoot, ".deeppairing");
-var logFile = path41.join(dpDir, "daemon.log");
+var dpDir = path42.join(projectRoot, ".deeppairing");
+var logFile = path42.join(dpDir, "daemon.log");
 var startedAt = (/* @__PURE__ */ new Date()).toISOString();
 var daemonAuthToken = crypto10.randomBytes(32).toString("hex");
 var LOG_MAX_BYTES = 1024 * 1024;
@@ -52349,7 +52648,7 @@ function log(msg) {
   const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [daemon] ${msg}
 `;
   try {
-    fs35.mkdirSync(path41.dirname(logFile), { recursive: true });
+    fs35.mkdirSync(path42.dirname(logFile), { recursive: true });
     maybeRotateLog();
     fs35.appendFileSync(logFile, line);
   } catch {

@@ -13,6 +13,7 @@ import { isSessionReviewConflictError } from "../store/session-records.js";
 import type { LiveDecisionSource } from "../store/session-scan.js";
 import {
   getContextBank,
+  withoutInboxDetail,
   clearContextBankCache,
   DEFAULT_STALE_AFTER_DAYS,
 } from "../store/context-bank.js";
@@ -1123,7 +1124,7 @@ export function createHttpRoutes(
    */
   app.get("/api/context-bank", (c) => {
     try {
-      return c.json(getContextBank({ fresh: c.req.query("fresh") === "1" }));
+      return c.json(withoutInboxDetail(getContextBank({ fresh: c.req.query("fresh") === "1" })));
     } catch (err) {
       log(`[context-bank] read failed, returning empty: ${err}`);
       return c.json({
