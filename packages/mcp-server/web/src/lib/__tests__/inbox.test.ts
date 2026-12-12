@@ -144,6 +144,8 @@ describe("grouping and THE amber number", () => {
 
   it("items past the server's cap still count", () => {
     expect(actionableCount(inboxOf([base()], 7))).toBe(7);
+    // ...but the distinct-project count is unknowable from the rows.
+    expect(actionableProjectCount(inboxOf([base()], 7))).toBeNull();
   });
 });
 

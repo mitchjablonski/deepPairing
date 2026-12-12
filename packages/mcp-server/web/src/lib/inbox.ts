@@ -204,9 +204,18 @@ export function actionableCount(inbox: Inbox | null, settledHere: ReadonlySet<st
   return listed.length - settled + unlisted;
 }
 
-/** Distinct projects with an actionable item. */
-export function actionableProjectCount(inbox: Inbox | null, settledHere: ReadonlySet<string> = new Set()): number {
+/**
+ * Distinct projects with an actionable item — or null when that can't be
+ * known from the rows: a counts-only payload, or a capped list whose total
+ * includes rows (and so maybe projects) that aren't listed. 60 rows of A plus
+ * an unlisted one of B must not read "61 across 1 project" (#848, Sol);
+ * callers say "your projects" instead.
+ */
+export function actionableProjectCount(inbox: Inbox | null, settledHere: ReadonlySet<string> = new Set()): number | null {
   if (!inbox) return 0;
+  if (inbox.countsOnly) return null;
+  const listed = inbox.items.filter((i) => i.live && !i.demo).length;
+  if (inbox.totals.actionable > listed || (inbox.truncated ?? 0) > 0) return null;
   const roots = new Set<string>();
   for (const i of inbox.items) {
     // The server's canonical (path.resolve'd) root, compared exactly — never

@@ -79,39 +79,65 @@ function Row({
   const generation = useInboxStore((s) => s.generation);
   const linked = inboxDestination(item);
   // #848 (Sol) — every click-time result is bound to the EXACT destination it
-  // checked: the full href (host, port, project hash, session, artifact). The
-  // React key survives a refresh that moves the same item to another port, so
-  // an outcome — success or failure — is honoured only while the row still
-  // shows that exact href; a completion for any other href is discarded.
+  // checked: the full href (host, port, project hash, session, artifact) AND
+  // the destination's epoch. The React key survives a refresh that moves the
+  // same item to another port, so:
   //  - A verified link CARRIES FORWARD across inbox reads while the href is
   //    unchanged (a 30s poll must not take the link away before the click).
+  //  - Once the href CHANGES the epoch advances and every earlier outcome is
+  //    dead for good — including A → B → A: a probe or a link from the first
+  //    A never comes back when A does.
   //  - A refusal holds only for the read it happened in, so a refresh retries.
   const binding = linked.kind === "peer" ? linked.href : null;
   const bindingRef = useRef(binding);
-  bindingRef.current = binding;
+  const epochRef = useRef(0);
+  if (bindingRef.current !== binding) {
+    bindingRef.current = binding;
+    epochRef.current += 1;
+  }
+  const epoch = epochRef.current;
   const generationRef = useRef(generation);
   generationRef.current = generation;
-  const [checking, setChecking] = useState<string | null>(null);
-  const [refused, setRefused] = useState<{ href: string; generation: number } | null>(null);
+  const [checking, setChecking] = useState<number | null>(null);
+  const [refused, setRefused] = useState<{ epoch: number; generation: number } | null>(null);
   // The click-time check said yes: an explicit link the human clicks THEMSELF
   // (a real user gesture — never a script-opened tab a popup blocker can eat).
-  const [verified, setVerified] = useState<string | null>(null);
-  const isChecking = binding !== null && checking === binding;
-  const isRefused = binding !== null && refused?.href === binding && refused.generation === generation;
-  const verifiedHref = binding !== null && verified === binding ? binding : null;
-  // Keyboard activation replaces the focused button with the link; carry
-  // focus to it so the next Enter opens the tab.
-  const focusLinkRef = useRef(false);
+  // `at` lets the TTL survive re-renders without restarting.
+  const [verified, setVerified] = useState<{ epoch: number; href: string; at: number } | null>(null);
+  const isChecking = binding !== null && checking === epoch;
+  const isRefused = binding !== null && refused?.epoch === epoch && refused.generation === generation;
+  const verifiedHref = binding !== null && verified?.epoch === epoch && verified.href === binding ? binding : null;
+  // FOCUS (Astra/Sol): the check button stays focusable while busy. When the
+  // probe passes, focus moves to the new link ONLY if the button that started
+  // it still has focus — Enter on A, Tab to B, A succeeds: focus stays on B.
+  // When a FOCUSED link is retired (TTL, refresh, moved destination), focus
+  // returns to the row instead of falling to <body>.
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
+  const rowRef = useRef<HTMLElement | null>(null);
+  const focusLinkRef = useRef(false);
+  const restoreFocusRef = useRef(false);
+  if (verifiedHref === null && linkRef.current && typeof document !== "undefined" && document.activeElement === linkRef.current) {
+    // Rendering without the link while it holds focus: hand focus back after
+    // commit. (Read during render because the node is gone by the effect.)
+    restoreFocusRef.current = true;
+  }
   useEffect(() => {
-    if (verifiedHref === null) return;
-    if (focusLinkRef.current) {
+    if (verifiedHref !== null && focusLinkRef.current) {
       focusLinkRef.current = false;
       linkRef.current?.focus();
     }
-    const t = setTimeout(() => setVerified(null), VERIFIED_LINK_TTL_MS);
-    return () => clearTimeout(t);
+    if (verifiedHref === null && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      rowRef.current?.focus();
+    }
   }, [verifiedHref]);
+  const verifiedAt = verifiedHref !== null ? verified!.at : null;
+  useEffect(() => {
+    if (verifiedAt === null) return;
+    const t = setTimeout(() => setVerified(null), Math.max(0, verifiedAt + VERIFIED_LINK_TTL_MS - Date.now()));
+    return () => clearTimeout(t);
+  }, [verifiedAt]);
   const dest = linked.kind === "peer" && isRefused ? ({ kind: "unverified" } as const) : linked;
   const clickable = dest.kind === "here" || dest.kind === "peer";
   const age = inboxAge(item.createdAt, now);
@@ -186,7 +212,9 @@ function Row({
   if (dest.kind === "offline" || dest.kind === "unverified") {
     return (
       <div
-        className={`${base} cursor-default opacity-80`}
+        ref={(el) => { rowRef.current = el; }}
+        tabIndex={-1}
+        className={`${base} cursor-default opacity-80 focus:outline-none`}
         aria-disabled="true"
         data-testid="inbox-row"
         data-artifact-id={item.artifactId}
@@ -204,6 +232,7 @@ function Row({
     };
     return (
       <a
+        ref={(el) => { rowRef.current = el; }}
         href={dest.href}
         onClick={onClick}
         title={hint}
@@ -226,7 +255,9 @@ function Row({
   if (verifiedHref !== null) {
     return (
       <div
-        className={`${base} bg-surface-hover/50`}
+        ref={(el) => { rowRef.current = el; }}
+        tabIndex={-1}
+        className={`${base} bg-surface-hover/50 focus:outline-none`}
         data-testid="inbox-row"
         data-artifact-id={item.artifactId}
         data-dest="peer-verified"
@@ -248,33 +279,36 @@ function Row({
       </div>
     );
   }
-  const check = async (byKeyboard: boolean) => {
-    const started = binding;
-    if (started === null || checking === started) return;
+  const check = async () => {
+    const started = epoch;
+    const href = binding;
+    // In-flight guard: the button stays focusable (aria-disabled), so a
+    // second activation while busy is a no-op here, not via `disabled`.
+    if (href === null || checking === started) return;
     setChecking(started);
     // Probe exactly what this row shows now (port and hash from this item).
     const ok = await verifyPeer(item);
-    // Stale completion: the row moved to another destination while the
-    // probe ran. Its outcome belongs to an href this row no longer shows, so
-    // drop it. (A row that is gone entirely is unmounted; nothing applies.)
+    // Stale completion: the destination changed (even if it later changed
+    // back) while the probe ran. Its outcome is dead; drop it. (A row that
+    // is gone entirely is unmounted; nothing applies.)
     setChecking((c) => (c === started ? null : c));
-    if (bindingRef.current !== started) return;
+    if (epochRef.current !== started) return;
     if (ok) {
-      focusLinkRef.current = byKeyboard;
-      setVerified(started);
+      focusLinkRef.current = typeof document !== "undefined" && document.activeElement === buttonRef.current && buttonRef.current !== null;
+      setVerified({ epoch: started, href, at: Date.now() });
     } else {
-      setRefused({ href: started, generation: generationRef.current });
+      setRefused({ epoch: started, generation: generationRef.current });
     }
   };
   return (
     <button
+      ref={(el) => { buttonRef.current = el; rowRef.current = el; }}
       type="button"
-      // detail === 0: activated by keyboard (Enter/Space), not a pointer.
-      onClick={(e) => void check(e.detail === 0)}
-      disabled={isChecking}
+      onClick={() => void check()}
+      aria-disabled={isChecking || undefined}
       aria-busy={isChecking}
       title={hint}
-      className={`${base} hover:bg-surface-hover cursor-pointer disabled:cursor-progress`}
+      className={`${base} hover:bg-surface-hover cursor-pointer aria-disabled:cursor-progress`}
       data-testid="inbox-row"
       data-artifact-id={item.artifactId}
       data-dest="peer"
@@ -349,7 +383,8 @@ export function InboxPanel({
   inbox: Inbox | null;
   settledHere: ReadonlySet<string>;
   count: number;
-  projectCount: number;
+  /** null: not knowable from the rows (counts-only or a capped list). */
+  projectCount: number | null;
   loadedAt: number | null;
   loading: boolean;
   error: string | null;
@@ -368,7 +403,8 @@ export function InboxPanel({
           Needs you
           {count > 0 && !inbox?.countsOnly && (
             <span className="text-text-muted font-normal">
-              {" "}· {count} across {projectCount} project{projectCount === 1 ? "" : "s"}
+              {" "}· {count} across{" "}
+              {projectCount === null ? "your projects" : `${projectCount} project${projectCount === 1 ? "" : "s"}`}
             </span>
           )}
         </span>

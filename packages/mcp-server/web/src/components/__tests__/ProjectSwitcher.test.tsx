@@ -5,6 +5,7 @@ import { ProjectSwitcher } from "../ProjectSwitcher";
 import { setCurrentHost } from "../../lib/api";
 import { useInboxStore } from "../../stores/inbox";
 import { useArtifactStore } from "../../stores/artifact";
+import { useReplayStore } from "../../stores/replay";
 import type { Artifact } from "@deeppairing/shared";
 
 /**
@@ -110,6 +111,8 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
+  useReplayStore.setState({ active: false, cursor: "" });
   vi.unstubAllGlobals();
   delete (window as unknown as { __dpCompanionToken?: string }).__dpCompanionToken;
   setCurrentHost("");
@@ -347,6 +350,146 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     await userEvent.keyboard("{Enter}");
     const link = await screen.findByTestId("inbox-open-peer");
     await waitFor(() => expect(document.activeElement).toBe(link));
+  });
+
+  /** Open the panel on these items; returns the rows. */
+  async function openWith(items: ReturnType<typeof item>[]) {
+    daemon.inbox = inboxOf(items);
+    render(<ProjectSwitcher />);
+    await screen.findByTestId("inbox-count");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    await screen.findAllByTestId("inbox-row");
+  }
+  const rowOf = (id: string) => screen.getAllByTestId("inbox-row").find((r) => r.getAttribute("data-artifact-id") === id)!;
+  const reread = async (items: ReturnType<typeof item>[]) => {
+    daemon.inbox = inboxOf(items);
+    await act(async () => {
+      await useInboxStore.getState().load({ fresh: true });
+    });
+  };
+
+  it("a busy check stays focusable, ignores a second activation, and Tab-away keeps focus where the person put it", async () => {
+    daemon.heldVerifies = [];
+    await openWith([item({ artifactId: "dec_a", type: "decision" }), item({ artifactId: "dec_b", type: "decision", sessionId: "s_b" })]);
+    const a = rowOf("dec_a");
+    a.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(1));
+    // Busy: aria-disabled, NOT disabled — still focusable, and inert.
+    expect(a).toHaveAttribute("aria-disabled", "true");
+    expect(a).not.toBeDisabled();
+    expect(document.activeElement).toBe(a);
+    await userEvent.keyboard("{Enter}");
+    expect(daemon.heldVerifies).toHaveLength(1);
+    // Tab to B while A's probe is pending, then A succeeds.
+    await userEvent.tab();
+    const b = rowOf("dec_b");
+    expect(document.activeElement).toBe(b);
+    await act(async () => daemon.heldVerifies![0]!.release(true));
+    expect(await screen.findByTestId("inbox-open-peer")).toHaveAttribute("href", expect.stringContaining("artifact=dec_a"));
+    // A did not steal focus back: the next Enter acts on B, which was chosen.
+    expect(document.activeElement).toBe(b);
+  });
+
+  it("a focused link retired by a refresh hands focus back to its row", async () => {
+    await openWith([item({ artifactId: "dec_idem", type: "decision" })]);
+    rowOf("dec_idem").focus();
+    await userEvent.keyboard("{Enter}");
+    const link = await screen.findByTestId("inbox-open-peer");
+    await waitFor(() => expect(document.activeElement).toBe(link));
+    // The destination changes: the link retires; focus lands on the row.
+    await reread([item({ artifactId: "dec_idem", type: "decision", port: 29007 })]);
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(rowOf("dec_idem"));
+  });
+
+  it("a focused link retired by its TTL hands focus back to its row", async () => {
+    // Fake timers that still advance with real time, so userEvent works.
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await openWith([item({ artifactId: "dec_idem", type: "decision" })]);
+    rowOf("dec_idem").focus();
+    await userEvent.keyboard("{Enter}");
+    const link = await screen.findByTestId("inbox-open-peer");
+    await waitFor(() => expect(document.activeElement).toBe(link));
+    act(() => {
+      vi.advanceTimersByTime(20_001);
+    });
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(rowOf("dec_idem"));
+  });
+
+  it("a changed destination retires the verification for good: A → B → A does not revive it", async () => {
+    const atA = [item({ artifactId: "dec_idem", type: "decision", port: 29002 })];
+    const atB = [item({ artifactId: "dec_idem", type: "decision", port: 29007 })];
+    await openWith(atA);
+    await userEvent.click(rowOf("dec_idem"));
+    await screen.findByTestId("inbox-open-peer");
+    await reread(atB);
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    await reread(atA);
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    expect(rowOf("dec_idem").getAttribute("data-dest")).toBe("peer");
+
+    // And a probe of A still in flight across A → B → A is dead on arrival.
+    daemon.heldVerifies = [];
+    await userEvent.click(rowOf("dec_idem"));
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(1));
+    await reread(atB);
+    await reread(atA);
+    await act(async () => daemon.heldVerifies![0]!.release(true));
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    // A late FAILURE from that dead probe doesn't disable the row either.
+    await userEvent.click(rowOf("dec_idem"));
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(2));
+    await reread(atB);
+    await reread(atA);
+    await act(async () => daemon.heldVerifies![1]!.release(false));
+    expect(rowOf("dec_idem").getAttribute("data-dest")).toBe("peer");
+  });
+
+  it("during Replay before the artifact existed, the row uses its exact deep link instead of a no-op focus", async () => {
+    const created = new Date().toISOString();
+    const plan = { id: "plan_1", type: "plan", status: "draft", title: "A plan", content: {}, version: 1, sessionId: "s_auth", createdAt: created } as unknown as Artifact;
+    useArtifactStore.setState({ artifacts: [plan] });
+    useReplayStore.setState({ active: true, cursor: new Date(Date.parse(created) - 60_000).toISOString() });
+    const focused: unknown[] = [];
+    const onFocus = (e: Event) => focused.push((e as CustomEvent).detail);
+    window.addEventListener("dp:focus-artifact", onFocus);
+    try {
+      await openWith([item({ artifactId: "plan_1", projectRoot: "/src/auth", projectName: "auth-service", projectHash: "aaaa0001", isSelf: true, port: 29001, sessionId: "s_auth" })]);
+      const row = rowOf("plan_1");
+      expect(row.getAttribute("href")).toContain("session=s_auth");
+      let defaultPrevented: boolean | null = null;
+      row.addEventListener("click", (e) => {
+        defaultPrevented = e.defaultPrevented;
+        e.preventDefault(); // jsdom: no real navigation
+      });
+      await userEvent.click(row);
+      expect(focused).toEqual([]);
+      // The component let the link navigate (it did not swallow the click).
+      expect(defaultPrevented).toBe(false);
+
+      // Outside Replay the same row focuses in place.
+      useReplayStore.setState({ active: false, cursor: "" });
+      await userEvent.click(screen.getByTestId("project-switcher"));
+      await userEvent.click(await screen.findByTestId("inbox-row"));
+      expect(focused).toEqual([{ artifactId: "plan_1" }]);
+    } finally {
+      window.removeEventListener("dp:focus-artifact", onFocus);
+    }
+  });
+
+  it("a capped list never claims a project count it can't see", async () => {
+    const rows = Array.from({ length: 60 }, (_, n) => item({ artifactId: `a_${n}`, sessionId: `s_${n}` }));
+    daemon.inbox = { ...inboxOf(rows), truncated: 1, totals: { ...inboxOf(rows).totals, items: 61, actionable: 61 } };
+    render(<ProjectSwitcher />);
+    const badge = await screen.findByTestId("inbox-count");
+    expect(badge.textContent).toBe("61");
+    expect(screen.getByLabelText("61 items need you across your projects")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    const panel = await screen.findByTestId("inbox-panel");
+    expect(panel.textContent).toContain("61 across your projects");
+    expect(panel.textContent).not.toMatch(/61 across 1 project/);
   });
 
   it("a settled local artifact neither hides nor opens another worker's item with the same short id", async () => {

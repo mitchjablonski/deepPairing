@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiBase, getCurrentHost } from "../lib/api";
 import { useConnectionStore } from "../stores/connection";
-import { useArtifactStore } from "../stores/artifact";
+import { useArtifactStore, scopedVisibleArtifacts } from "../stores/artifact";
 import { useInboxStore } from "../stores/inbox";
 import { usePollingWhenVisible } from "../hooks/usePollingWhenVisible";
 import { actionableCount, actionableProjectCount, settledKey, type InboxItem } from "../lib/inbox";
@@ -132,6 +132,10 @@ export function ProjectSwitcher() {
   const openHere = (item: InboxItem): boolean => {
     const sameId = useArtifactStore.getState().artifacts.filter((a) => a.id === item.artifactId);
     if (sameId.length !== 1 || sameId[0]!.sessionId !== item.sessionId) return false;
+    // Present but not SHOWN — Replay's cursor predates it, or the agent filter
+    // hides its session — and a focus event would do nothing but close the
+    // panel. The exact deep link goes there instead (#848, Sol).
+    if (scopedVisibleArtifacts(sameId).length !== 1) return false;
     window.dispatchEvent(new CustomEvent("dp:focus-artifact", { detail: { artifactId: item.artifactId } }));
     setOpen(false);
     return true;
@@ -146,7 +150,7 @@ export function ProjectSwitcher() {
   if (projects.length <= 1 && !hasElsewhere) return null;
 
   const countLabel = `${count} item${count === 1 ? "" : "s"} need${count === 1 ? "s" : ""} you across ${
-    inbox?.countsOnly ? "your projects" : `${projectCount} project${projectCount === 1 ? "" : "s"}`
+    projectCount === null ? "your projects" : `${projectCount} project${projectCount === 1 ? "" : "s"}`
   }`;
 
   return (
