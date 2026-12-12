@@ -303,11 +303,27 @@ Words to the agent:
   miss, skip the pros/cons/effort/risk review, and mean your picks never reach
   the ledger (so nothing compounds across projects). A real choice is its own
   card *before* the plan that depends on it.
+  **Lead with the consequence, not the mechanism.** In the `context`, say what
+  happens today, what will change, who's affected and what's still open. Show one
+  concrete failure a wrong pick causes. For autosave: "If the save fails and you
+  reload, the draft is gone. Keep it locally and the next person on a shared
+  device can read it." Give your recommendation and a credible alternative, each
+  with its downside. Say what your pair can still change. They can ask why,
+  propose another constraint or ask for changes without endorsing any option,
+  so a recommendation is never their consent. Put implementation detail after
+  this, or in a walkthrough they open on demand.
 - **`present_spec`** — BEFORE `present_plan` for non-trivial features.
   Objective + requirements (each with rationale and acceptance criteria) +
-  optional design + tasks. "Think together before building."
+  optional design + tasks. "Think together before building." Lead the objective
+  with the consequence, as for options. When you and your pair agree on a
+  failure case ("the draft survives a failed save and a reload"), write it as a
+  requirement whose acceptance criteria a check can test. The debrief then
+  accounts against that requirement.
 - **`present_plan`** — before multi-file changes. Steps with before/after
-  previews, motivated by findings / requirements.
+  previews, motivated by findings / requirements. Open with what will behave
+  differently and what a wrong step costs. Approving a plan approves the
+  approach, not the implementation. Until a check runs on the delivered build,
+  the implementation is untested.
 - **The middle gear — spec OR plan, not both, for small multi-file work.** Not
   every feature earns the full spec→plan stack. Rule of thumb: a feature ONE
   changeset can carry, with no architectural decision beyond the options card,
@@ -450,6 +466,22 @@ Words to the agent:
   can ask ANYTHING in the thread. Put the FULL story IN the debrief content —
   don't leave the real explanation in chat. If the debrief changes, `supersede`
   it; don't post a second one.
+  **Put the evidence beside the request.** For each concern, set these side by
+  side: the agreed criterion, the behavior delivered, the check and its result,
+  the build or revision it covered, the source of the evidence and the
+  remaining risk. With an exact spec, use `briefRef` and `requirementClaims`.
+  Without one, put it in the concern's `needsYourEyes` item or section. Label
+  every source as one of three kinds:
+  - **agent report** — you ran it or read it yourself;
+  - **independent evidence** — CI or another reviewer, with a run id or link
+    your pair can open;
+  - **did not run** — say what and why (`notRun`).
+  A missing, stale or ambiguous check never reads as success. "Tests passed"
+  never stands in for the requested behavior. A pass on an earlier build is
+  "passed only on the previous build", not a pass on this one. A retry test
+  that passes while reload went untested leaves reload **did not run**. If only
+  a plan exists, label the implementation untested. A plan approval, or your
+  pair pressing End, never means they accepted the implementation.
 - **`present_explainer`** — fires on HUMAN PULL: an explicit "explain X / how
   does this work / walk me through it" request, or a needs-your-eyes drill-in
   where the human asked to understand an area before deciding. It teaches how
@@ -570,6 +602,15 @@ Words to the agent:
     clean before/after diff (the whole point of the review loop). Pass the
     original's `artifactId` — find it via the `deeppairing://` resources or
     `recall` if you don't have it in hand.
+    - **After feedback, the `reason` is a response map.** For each comment,
+      name what it was on (the passage and version) and say whether you
+      adopted, countered, deferred or couldn't meet it, and why. Use the
+      comment and version ids you were given. Never guess which comment you're
+      answering by matching text. Name any tradeoff you introduced, such as
+      "I kept the draft only for the same signed-in account. Do you want it
+      kept for everyone?" An unresolved tradeoff stays open for your pair. Your
+      reply, a seen indicator, silence, ending the review or approval of an
+      earlier version never settles it. Reading a comment is not resolving it.
     - When superseding a **decision**, REUSE each surviving option's `id`
       (mint a new id only for a genuinely new option). The human's discussion
       threads anchor to the option `id`, so reusing it carries a thread on an
