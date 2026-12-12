@@ -15,8 +15,12 @@ const IDENTICAL = "Can we keep it through reload?";
 const PROPOSAL = "I propose keeping it only for the signed-in account until the tab closes.";
 const FOLLOW_UP_TEXT = "Is the retry limit unchanged?";
 const CHALLENGE = "Please keep same-account drafts through a full reload. Can we do that safely?";
-const REMOVED_STEP = { description: "Review save behavior", reasoning: "Keep drafts for every account on this device." };
-const MOVED_STEP = { description: "Review save behavior", reasoning: "Retry a failed save explicitly." };
+const REPEATED_HEADING = "Review how the draft save behaves for signed-in accounts after the network reconnects or the user reloads the active page";
+const REMOVED_STEP = { description: REPEATED_HEADING, reasoning: "Keep drafts for every account on this device." };
+const MOVED_STEP = {
+  description: REPEATED_HEADING.replace("draft save", "draft \t\n save"),
+  reasoning: "Retry a failed save explicitly.",
+};
 const FINAL_STEP = { description: "Check the saved revision", reasoning: "Verify the stored revision after saving." };
 
 async function seed(daemon: AttentionDaemon) {
@@ -75,8 +79,23 @@ test("#879 Earlier notes at 390px preserve identical objections and the open cho
     await expect(summary).toHaveText("Earlier notes: 2 unanswered", { timeout: 15_000 });
     await expect(removed).toHaveAccessibleDescription(/Keep drafts for every account/);
     await expect(moved).toHaveAccessibleDescription(/Retry a failed save explicitly/);
-    await expect(removed.getByText(REMOVED_STEP.reasoning, { exact: false })).toBeVisible();
-    await expect(moved.getByText(MOVED_STEP.reasoning, { exact: false })).toBeVisible();
+    for (const [jump, step] of [[removed, REMOVED_STEP], [moved, MOVED_STEP]] as const) {
+      await expect(jump.getByText(REPEATED_HEADING, { exact: true })).toBeVisible();
+      const context = jump.getByText(step.reasoning, { exact: true });
+      await expect(context).toBeVisible();
+      // A line-clamped element can be visible while its text is clipped.
+      const textFits = await context.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const bounds = element.getBoundingClientRect();
+        const lines = Array.from(range.getClientRects());
+        return lines.length > 0 && lines.every((line) =>
+          line.top >= bounds.top - 1 && line.bottom <= bounds.bottom + 1 &&
+          line.left >= bounds.left - 1 && line.right <= bounds.right + 1,
+        );
+      });
+      expect(textFits).toBe(true);
+    }
     const first = await removed.boundingBox();
     const second = await moved.boundingBox();
     expect(first).not.toBeNull();
@@ -87,7 +106,8 @@ test("#879 Earlier notes at 390px preserve identical objections and the open cho
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(390);
     }
-    expect(second!.y - first!.y).toBeGreaterThanOrEqual(44);
+    const [upper, lower] = [first!, second!].sort((a, b) => a.y - b.y);
+    expect(lower!.y).toBeGreaterThan(upper!.y + upper!.height);
     await expect(sourceStep(successor, 0)).toContainText(MOVED_STEP.reasoning);
     await expect(successor.locator('[data-comment-anchor^="step:"]').filter({ hasText: REMOVED_STEP.reasoning })).toHaveCount(0);
     const currentComments = sourceStep(successor, 0).getByRole("button", { name: "Add a comment", exact: true });
@@ -149,7 +169,9 @@ test("#879 Earlier notes at 390px preserve identical objections and the open cho
     const posted = page.waitForResponse((response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === "/api/comments",
     );
-    await rail.getByRole("button", { name: "Ask", exact: true }).last().tap();
+    const sendQuestion = rail.getByRole("button", { name: "Ask", exact: true })
+      .and(rail.locator("button:not([aria-pressed])"));
+    await sendQuestion.tap();
     const response = await posted;
     expect(response.ok()).toBe(true);
     expect(await response.json()).toMatchObject({
