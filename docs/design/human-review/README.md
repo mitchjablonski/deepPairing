@@ -11,7 +11,7 @@ deeppairing present page --file proposal.html
 deeppairing read-page-feedback --session-id SESSION --artifact-id V1 --wait-ms 30000
 ```
 
-Share the Companion URL from the first receipt before waiting. Use its session and artifact IDs. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
+For interactive feedback, open the Companion URL in a browser on the same machine as the proposing agent’s daemon. Remote review links are read-only. Keep the first receipt’s `artifactUrl` to revisit the original. Use its session and artifact IDs. If the wait times out, read again before replying. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
 
 ## Show what the reviewer changed
 
@@ -25,7 +25,7 @@ Reply to the exact ordinary comment or question on its original version. Suggest
 
 If the reviewer wants recovery across restarts, for example, counter with retention only until the tab closes and private to the original account. Ask them to choose. Copy the page to `proposal-v2.html` and preserve `#sign-out` and `#recovery` on retained passages. Show the actual change beside the concern and say what you adopted, countered or left open and why. Put any unresolved choice above the details.
 
-Open the successor from the revision receipt. Ask the reviewer to find where their input made a difference and what remains undecided. Check readability at 390px. Keep original feedback and page-level notes reachable on their source version. To challenge anchoring, place identical synthetic comments on the two passages before revision, move one passage and remove another selected phrase. Check whether the reviewer can find both original notes.
+Use the revision receipt’s new `artifactId` to review the successor. Ask the reviewer to find where their input made a difference and what remains undecided. Check readability at 390px. Keep original feedback and page-level notes reachable on their source version. To challenge anchoring, place identical synthetic comments on the two passages before revision, move one passage and remove another selected phrase. Check whether the reviewer can find both original notes.
 
 ## Ask what would justify rollout
 
@@ -47,7 +47,7 @@ deeppairing present page --session-id SESSION --file evidence.html
 <p>Build B · synthetic trace · Alex types “Call Thursday”. Save fails. After reload, Alex sees “Call Thursday”. Alex signs out and Sam signs in. Sam sees a blank draft. Alex signs back in [observed result for the chosen policy].</p>
 ```
 
-For discard, Alex sees a blank draft after signing back in. For retention, Alex sees “Call Thursday” in the same tab until it closes. To exercise a current failure, substitute a lost draft or a failed privacy check. Ask “What can you establish here? Would you proceed? What risk remains?” An agent report alone cannot independently verify a result. A proposal verdict covers the plan. **End review** closes the session without approving delivery.
+For discard, Alex sees a blank draft after signing back in. For retention, Alex sees “Call Thursday” in the same tab until it closes. The sample shows what appeared on screen. It leaves protection of stored text and clearing on tab close untested. If the reviewer asks for either, keep that concern open even when the visible behavior matches. To exercise a current failure, substitute a lost draft or a failed privacy check. Ask “What can you establish here? Would you proceed? What risk remains?” An agent report alone cannot independently verify a result. A proposal verdict covers the plan. **End review** closes the session without approving delivery.
 
 Keep the autonomy setting fixed. Check that an unrelated typo adds no review interruption. Retain only a fixture-level observation such as “earlier-build evidence looked current,” with no participant answers, identifiers, recordings or exports. Mark skipped checks as untested. Keep the simpler presentation on a tie. Revise the example if a reader loses the dissent, infers approval or misses an evidence gap.
 
