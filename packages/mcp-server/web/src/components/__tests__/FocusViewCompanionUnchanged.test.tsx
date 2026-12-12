@@ -14,8 +14,9 @@ import { installFakeMermaidEngine } from "./FakeMermaidEngine";
  * the normal companion must render BYTE-FOR-BYTE as before.
  *
  * The snapshot file was generated against `main` BEFORE the #838 changes
- * (shared components at 328c1e2d) and is committed unchanged: if any focus-only
- * tweak leaks into the normal companion, this diff shows exactly where.
+ * (shared components at 328c1e2d). #889 intentionally updated only the two
+ * expanded footer layout classes for narrow panes in both views. Keep all
+ * other markup stable so focus-only changes cannot leak into the companion.
  */
 
 const T = "2026-06-01T00:00:00.000Z";
