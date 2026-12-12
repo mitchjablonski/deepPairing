@@ -466,7 +466,9 @@ describe("#883 — plan step threads stay with the reviewed version", () => {
     target: { artifactId: "plan-v" + version, stepIndex },
     ...over,
   });
-  const step = (reasoning: string) => within(screen.getByText(reasoning).closest<HTMLElement>("[data-comment-anchor]")!);
+  const step = (reasoning: string) => within(
+    screen.getByText(reasoning, { selector: '[data-comment-anchor^="step:"] *' }).closest<HTMLElement>("[data-comment-anchor]")!,
+  );
 
   beforeEach(() => useArtifactStore.getState().reset());
 
@@ -589,7 +591,9 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     id, sessionId: "s1", author: "agent", content: "Answered.", acknowledged: true,
     parentCommentId: parent, createdAt: "2026-06-01T10:05:00.000Z", target: { artifactId },
   });
-  const step = (reasoning: string) => within(screen.getByText(reasoning).closest<HTMLElement>("[data-comment-anchor]")!);
+  const step = (reasoning: string) => within(
+    screen.getByText(reasoning, { selector: '[data-comment-anchor^="step:"] *' }).closest<HTMLElement>("[data-comment-anchor]")!,
+  );
   const summary = () => within(screen.getByRole("region", { name: "Earlier plan step notes" })).getByTestId("earlier-notes-summary");
 
   beforeEach(() => {
