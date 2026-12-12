@@ -311,7 +311,10 @@ Words to the agent:
   with its downside. Say what your pair can still change. They can ask why,
   propose another constraint or ask for changes without endorsing any option,
   so a recommendation is never their consent. Put implementation detail after
-  this, or in a walkthrough they open on demand.
+  this, or in a walkthrough they open on demand. The consequence and the
+  visual are one lead, not two: where a picture shows it faster, draw the
+  consequence (a `sequenceDiagram` of save fails, reload, draft gone), not the
+  mechanism.
 - **`present_spec`** — BEFORE `present_plan` for non-trivial features.
   Objective + requirements (each with rationale and acceptance criteria) +
   optional design + tasks. "Think together before building." Lead the objective
@@ -470,13 +473,20 @@ Words to the agent:
   side: the agreed criterion, the behavior delivered, the check and its result,
   the build or revision it covered, the source of the evidence and the
   remaining risk. With an exact spec, use `briefRef` and `requirementClaims`.
-  Without one, put it in the concern's `needsYourEyes` item or section. Label
-  every source as one of three kinds:
+  Without one, `needsYourEyes` has only `what`, `why` and `artifactRef`, so
+  write it all into those text fields or a section, for example `what`:
+  "Draft after reload: did not run", `why`: "Only the retry test ran. Reload
+  is untested, so the draft may still vanish." Label every source as one of
+  three kinds:
   - **agent report** — you ran it or read it yourself;
   - **independent evidence** — CI or another reviewer, with a run id or link
     your pair can open;
-  - **did not run** — say what and why (`notRun`).
-  A missing, stale or ambiguous check never reads as success. "Tests passed"
+  - **did not run** — say what and why. On a requirement claim that's the
+    `notRun` field. Anywhere else, write "did not run" and the risk in the
+    text.
+  A missing, stale or ambiguous check never reads as success. A green UI
+  check doesn't prove what's stored: a passing screen test doesn't show the
+  saved draft is protected on a shared device. "Tests passed"
   never stands in for the requested behavior. A pass on an earlier build is
   "passed only on the previous build", not a pass on this one. A retry test
   that passes while reload went untested leaves reload **did not run**. If only
@@ -603,14 +613,37 @@ Words to the agent:
     original's `artifactId` — find it via the `deeppairing://` resources or
     `recall` if you don't have it in hand.
     - **After feedback, the `reason` is a response map.** For each comment,
-      name what it was on (the passage and version) and say whether you
-      adopted, countered, deferred or couldn't meet it, and why. Use the
-      comment and version ids you were given. Never guess which comment you're
-      answering by matching text. Name any tradeoff you introduced, such as
-      "I kept the draft only for the same signed-in account. Do you want it
-      kept for everyone?" An unresolved tradeoff stays open for your pair. Your
-      reply, a seen indicator, silence, ending the review or approval of an
-      earlier version never settles it. Reading a comment is not resolving it.
+      say what it was on and whether you adopted, countered, deferred or
+      couldn't meet it, and why. Identify it only by what `check_feedback`
+      gave you. A plain comment carries `id` and `artifactId`. A question or
+      suggested edit carries `commentId` and `artifactId`. Any anchor rides
+      alongside (`stepIndex`, `requirementId`, `optionId`, `filePath` with
+      `lineStart`, or `htmlAnchor`). There is no separate version field.
+      Each revision has its own `art_` id, so the `artifactId` names the
+      version the comment was on. If you don't have that artifact in hand,
+      look it up through the `deeppairing://` resources or `recall`. Never
+      guess which comment you're answering by matching text. If you can't
+      tell which comment or passage someone meant, ask them rather than
+      infer.
+      A worked `reason`, answering two identical comments on the v1 plan:
+      > "On `art_plan1` step 3, comment `cmt_7fK2pQ9xL0` ('keep it through reload'):
+      > adopted. Step 3 now writes the draft to local storage before retrying.
+      > On `art_plan1` step 5, comment `cmt_9aM1rT4vB8` ('keep it through reload'):
+      > countered. You asked for recovery across restarts. I propose
+      > same-account recovery until the tab closes, to limit shared-device
+      > exposure. Is that enough, or do we need a different retention rule?
+      > Old step 4, 'retry silently', is removed."
+      Keep identical comments as separate entries, one per id. A
+      `stepIndex` is a position in that version only. After you reorder or
+      remove steps it no longer names the same step, so say which passage
+      the comment now maps to, or that its passage was removed. Point to the
+      changed passage. A reopened or conflicting ask stays open. The
+      `reason` is a revision note: it resolves nothing per comment, and
+      reading a comment is not resolving it. An unresolved tradeoff stays
+      open for your pair. Your reply, a seen indicator, silence, ending the
+      review or approval of an earlier version never settles it. Standalone:
+      `deeppairing revise-page --ack-comment-id <id>` marks a comment as
+      read in that revision, and that doesn't resolve it either.
     - When superseding a **decision**, REUSE each surviving option's `id`
       (mint a new id only for a genuinely new option). The human's discussion
       threads anchor to the option `id`, so reusing it carries a thread on an
