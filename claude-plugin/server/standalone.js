@@ -42489,8 +42489,15 @@ async function recordStance(store, input) {
     addedVia: input.addedVia,
     requestedBy: input.requestedBy,
     maxRows: MAX_PROJECT_STANCES,
-    ...suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {}
+    ...suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {},
+    ...input.confirmedAliases?.length ? { confirmedAliases: input.confirmedAliases } : {}
   });
+  if (result.status === "aliases_full") {
+    return {
+      status: "invalid",
+      error: `This stance already has other names: a stance can have at most ${result.max} aliases (this would make ${result.count}). Remove one first (\`deeppairing stance alias <id> remove <alias>\`), then add this again.`
+    };
+  }
   if (result.status === "cap_reached") {
     return {
       status: "invalid",

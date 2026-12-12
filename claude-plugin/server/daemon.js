@@ -31120,6 +31120,20 @@ function withAliasList(key2, raw2) {
   const list2 = cleanStanceAliases(raw2);
   return list2.length ? { [key2]: list2 } : {};
 }
+function aliasesWith(row, confirmed) {
+  return cleanStanceAliases([...row?.aliases ?? [], ...confirmed], Number.MAX_SAFE_INTEGER);
+}
+function applyConfirmedAliases(row, confirmed) {
+  if (confirmed.length === 0) return false;
+  const aliases = aliasesWith(row, confirmed);
+  const lower = new Set(aliases.map((a) => a.toLowerCase()));
+  const suggestions = (row.suggestedAliases ?? []).filter((a) => !lower.has(a.toLowerCase()));
+  const changed = !isDeepStrictEqual(row.aliases ?? [], aliases) || !isDeepStrictEqual(row.suggestedAliases ?? [], suggestions);
+  row.aliases = aliases;
+  if (suggestions.length) row.suggestedAliases = suggestions;
+  else delete row.suggestedAliases;
+  return changed;
+}
 function mergeSuggestedAliases(row, suggested) {
   if (suggested.length === 0) return false;
   const confirmed = new Set((row.aliases ?? []).map((a) => a.toLowerCase()));
@@ -33950,7 +33964,8 @@ var FileStore = class _FileStore {
       return true;
     });
     const conceptKey = concept?.trim() || description.trim();
-    if (origin === "page_rule_out") return;
+    const persisted = savedRow ?? void 0;
+    if (origin === "page_rule_out") return persisted;
     if (conceptKey && !this.isDemoSession && this.globalLedgerPublishEnabled()) {
       try {
         const rowRef = savedRow;
@@ -33965,6 +33980,7 @@ var FileStore = class _FileStore {
         _FileStore.logLedgerMirrorFailure("rejected", err);
       }
     }
+    return persisted;
   }
   /**
    * #620 — Atomic check-dedupe-collision-record under `preferences.json.lock`
@@ -34112,7 +34128,9 @@ var FileStore = class _FileStore {
    */
   addStance(params) {
     const { concept, reason, addedVia, requestedBy, maxRows } = params;
-    const suggested = cleanStanceAliases(params.suggestedAliases);
+    const confirmed = cleanStanceAliases(params.confirmedAliases, Number.MAX_SAFE_INTEGER);
+    const confirmedLower = new Set(confirmed.map((a) => a.toLowerCase()));
+    const suggested = cleanStanceAliases(params.suggestedAliases).filter((a) => !confirmedLower.has(a.toLowerCase()));
     const key2 = normalizeConceptKey2(concept);
     let result2 = null;
     this.mutatePreferences((prefs) => {
@@ -34120,10 +34138,18 @@ var FileStore = class _FileStore {
       const existing = rejected.find(
         (r) => normalizeConceptKey2(r.description) === key2 || typeof r.concept === "string" && normalizeConceptKey2(r.concept) === key2
       );
+      if (confirmed.length > 0) {
+        const would = aliasesWith(existing, confirmed);
+        if (would.length > MAX_STANCE_ALIASES && would.length > (existing?.aliases?.length ?? 0)) {
+          result2 = { status: "aliases_full", count: would.length, max: MAX_STANCE_ALIASES };
+          return false;
+        }
+      }
       if (existing) {
         if (existing.origin === "page_rule_out") {
           delete existing.origin;
           mergeSuggestedAliases(existing, suggested);
+          applyConfirmedAliases(existing, confirmed);
           existing.concept = concept;
           existing.addedVia = addedVia;
           existing.requestedBy = requestedBy;
@@ -34135,11 +34161,14 @@ var FileStore = class _FileStore {
           return true;
         }
         if (existing.reason) {
-          const changed = mergeSuggestedAliases(existing, suggested) && this.writeSuggestedAliasesRaw(prefs, existing, key2);
+          const suggestedChanged = mergeSuggestedAliases(existing, suggested);
+          const aliasesChanged = applyConfirmedAliases(existing, confirmed);
+          const changed = (suggestedChanged || aliasesChanged) && this.writeSuggestedAliasesRaw(prefs, existing, key2, aliasesChanged);
           result2 = { status: "exists", row: { ...existing } };
           return changed;
         }
         mergeSuggestedAliases(existing, suggested);
+        applyConfirmedAliases(existing, confirmed);
         existing.reason = reason;
         existing.rejectedAt = existing.rejectedAt ?? (/* @__PURE__ */ new Date()).toISOString();
         existing.instanceId = existing.instanceId ?? nanoid3(10);
@@ -34151,7 +34180,7 @@ var FileStore = class _FileStore {
         result2 = { status: "cap_reached", count: rejected.length };
         return false;
       }
-      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy, ...suggested.length ? { suggestedAliases: suggested } : {} };
+      const row = { description: concept, concept, reason, rejectedAt: (/* @__PURE__ */ new Date()).toISOString(), instanceId: nanoid3(10), addedVia, requestedBy, ...confirmed.length ? { aliases: confirmed } : {}, ...suggested.length ? { suggestedAliases: suggested } : {} };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result2 = { status: "recorded", row: { ...row } };
@@ -34507,7 +34536,7 @@ var FileStore = class _FileStore {
   /** #866 slice 2 — put `row.suggestedAliases` onto the FIRST raw entry with
    *  this concept key (the one addStance's `find` picked), leaving every other
    *  raw entry as read. */
-  writeSuggestedAliasesRaw(prefs, row, key2) {
+  writeSuggestedAliasesRaw(prefs, row, key2, withAliases = false) {
     const rawList = prefs.rejectedApproaches;
     if (!Array.isArray(rawList)) return false;
     for (let i = 0; i < rawList.length; i++) {
@@ -34516,6 +34545,10 @@ var FileStore = class _FileStore {
       if (normalizeConceptKey2(view.description) !== key2 && !(typeof view.concept === "string" && normalizeConceptKey2(view.concept) === key2)) continue;
       const entry = typeof rawList[i] === "string" ? { description: rawList[i] } : { ...rawList[i] };
       entry.suggestedAliases = row.suggestedAliases ?? [];
+      if (withAliases) {
+        if (row.aliases?.length) entry.aliases = row.aliases;
+        else delete entry.aliases;
+      }
       rawList[i] = entry;
       return true;
     }
@@ -46376,6 +46409,13 @@ function createReviewRoutes({
       }
       let retractOnConflict = null;
       let recordAfterFlush = false;
+      let aliasTarget = null;
+      const bindAliasTarget = (saved) => {
+        if (aliasAdd.length === 0) return null;
+        if (!saved || typeof saved !== "object" || typeof saved.description !== "string") return null;
+        const row = saved;
+        return { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
+      };
       if (rejection && await store.previewReviewConflict?.(artifactId, status)) {
         recordAfterFlush = true;
       } else if (rejection) {
@@ -46386,9 +46426,9 @@ function createReviewRoutes({
           const stale = stalePageVerdictSuccessor(artifacts.find((a) => a.id === artifactId), artifacts, reason);
           if (stale) return stalePageResponse(stale.id, stale.version);
           const recorded = store.recordRejectedApproach(rejection);
-          if (recorded) await recorded;
+          aliasTarget = bindAliasTarget(recorded instanceof Promise ? await recorded : recorded);
         } else {
-          await store.recordRejectedApproach(rejection);
+          aliasTarget = bindAliasTarget(await store.recordRejectedApproach(rejection));
         }
         if (!had) retractOnConflict = rejection.description;
       }
@@ -46441,26 +46481,34 @@ function createReviewRoutes({
         }
         console.error(`[deepPairing] verdict flush failed (verdict landed in memory; debounced flush will retry): ${err}`);
       }
-      if (rejection && recordAfterFlush) await store.recordRejectedApproach(rejection);
+      if (rejection && recordAfterFlush) aliasTarget = bindAliasTarget(await store.recordRejectedApproach(rejection));
       if (rejection) broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid2);
       broadcast({ type: "artifact_updated", artifactId, status }, sid2);
       let aliasesNotSaved;
       let aliasesSaved;
-      if (rejection && aliasAdd.length > 0 && store.updateStanceAliases) {
-        const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === rejection.description);
-        if (!row) {
-          aliasesNotSaved = "The stance this reject recorded is gone, so its other names weren't saved.";
-        } else {
-          const id = stanceIdOf(row);
-          const result2 = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: stanceRevisionOf(row) });
-          if (result2.status === "updated" || result2.status === "unchanged") {
-            aliasesSaved = result2.aliases;
-            if (result2.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result2.aliases }, sid2);
-          } else if (result2.status === "too_many") {
-            aliasesNotSaved = `A stance can have at most ${result2.max} other names (this would make ${result2.count}). The reject was saved; add names in Ledger > Stances.`;
-          } else {
-            aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+      if (rejection && aliasAdd.length > 0) {
+        try {
+          if (!aliasTarget) {
+            const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === rejection.description);
+            if (row) aliasTarget = { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
           }
+          if (!aliasTarget || !store.updateStanceAliases) {
+            aliasesNotSaved = "The stance this reject recorded couldn't be found, so its other names weren't saved. Add them in Ledger > Stances.";
+          } else {
+            const { id, revision } = aliasTarget;
+            const result2 = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: revision });
+            if (result2.status === "updated" || result2.status === "unchanged") {
+              aliasesSaved = result2.aliases;
+              if (result2.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result2.aliases }, sid2);
+            } else if (result2.status === "too_many") {
+              aliasesNotSaved = `A stance can have at most ${result2.max} other names (this would make ${result2.count}). The reject was saved; add names in Ledger > Stances.`;
+            } else {
+              aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+            }
+          }
+        } catch (err) {
+          log2(`[status] alias save after reject of ${artifactId} failed: ${String(err)}`);
+          aliasesNotSaved = isFileLockError(err) ? "The reject was saved, but the stance file was busy, so its other names weren't saved. Add them in Ledger > Stances." : "The reject was saved, but its other names couldn't be saved. Add them in Ledger > Stances.";
         }
       }
       return c.json({
