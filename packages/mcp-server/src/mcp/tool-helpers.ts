@@ -4,7 +4,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { IStore } from "../store/store-interface.js";
 import { commentResolutionSnapshot } from "../store/comment-resolution.js";
 import type { TeamPreference, Comment, ProseMode, ProseSeverity, StanceRef } from "@deeppairing/shared";
-import { lintArtifactContent, lintProse, bySeverity } from "@deeppairing/shared";
+import { CommentTargetSchema, lintArtifactContent, lintProse, bySeverity } from "@deeppairing/shared";
 import type { ToolResult } from "./tools/types.js";
 import { feedbackAckRefusal } from "./tools/feedback-ownership.js";
 import {
@@ -523,54 +523,31 @@ export function formatPreflightTraceSummary(trace: PreflightTracePartial): strin
   return out;
 }
 
-/**
- * #225 (N1, F1) — an obligation-bearing comment is one whose only faithful
- * delivery is check_feedback's RICH lane: a suggested edit (must-respond
- * apply/counter) or an unanswered question (answer_question). A plain comment
- * carries no such lane — its full content IS the delivery.
- */
+/** Suggested edits and unanswered questions require check_feedback's response guidance. */
 export function isObligationBearingComment(c: Comment): boolean {
   return !!c.suggestion || (c.intent === "question" && !c.answeredByCommentId);
 }
 
+function hasCommentAnchor(target: Comment["target"]): boolean {
+  return Object.entries(target).some(([key, value]) =>
+    key !== "artifactId" && value != null && Object.hasOwn(CommentTargetSchema.shape, key));
+}
+
 /**
- * Drain unacknowledged human comments and format them for the agent. Returns
- * an empty string when nothing is pending (so the caller can append it
- * unconditionally).
- *
- * #225 (N1, F1) — the drain SKIPS obligation-bearing comments (questions /
- * suggested edits). This passive drain acknowledges what it surfaces and renders
- * it as a bare context-free line — lossless for chatter (a plain comment's whole
- * content is right here, and acking it loses nothing check_feedback would have
- * re-shown), but LOSSY for an obligation: a suggested edit's must-respond lane
- * and a question's answer_question lane exist ONLY in check_feedback. If this
- * drain acked those, the obligation would silently die on the next poll (the
- * suggestion lane vanishes entirely; a question survives only via the #192
- * carryover backstop). So leave obligation-bearing comments UNACKNOWLEDGED for
- * the next check_feedback to deliver richly; drain only the plain comments. This
- * is the same swallow class the supersede fix closed, one level down: it applies
- * to EVERY tool return that appends passive feedback (present_*, withdraw,
- * revise retract/obsolete, log_reasoning) after a carry.
- *
- * N2 (#226 scope 6) — `excludeIds` suppresses specific comments from the ECHOED
- * text while STILL acknowledging them, stacked ON TOP of the N1 skip. It exists
- * because an answered question is NO LONGER obligation-bearing (answeredBy-
- * CommentId is set → isObligationBearingComment false), so it becomes a plain
- * drainable comment: answer_question passes the just-answered comment id here so
- * its own reply doesn't splice the human's question back as "[Human feedback]: -
- * <the question>" (a lie — that text is not new feedback). We still acknowledge
- * the excluded id so it doesn't linger unacknowledged and re-drain later.
+ * Echo plain chatter in tool responses. Leave obligations, anchored notes,
+ * reopens and re-anchors pending so check_feedback can deliver their context.
+ * An excluded comment such as a just-answered question can still be settled
+ * without echoing its text, unless it has an obligation, reopen or re-anchor.
  */
 export async function getPassiveFeedback(store: IStore, excludeIds: string[] = []): Promise<string> {
   const comments = await store.getUnacknowledgedComments();
   if (comments.length === 0) return "";
-  // Keep obligations and explicit reopens for check_feedback's rich lane.
-  // #727 — a re-anchored comment too: only check_feedback says it moved.
-  const drainable = comments.filter((c) => c.humanResolvedAt !== null && !isObligationBearingComment(c) &&
-    !(Array.isArray(c.reanchors) && c.reanchors.length > 0));
+  const exclude = new Set(excludeIds);
+  const drainable = comments.filter((c) =>
+    c.humanResolvedAt !== null && !isObligationBearingComment(c) &&
+    !(Array.isArray(c.reanchors) && c.reanchors.length > 0) &&
+    (exclude.has(c.id) || !hasCommentAnchor(c.target)));
   if (drainable.length === 0) return "";
-  // Acknowledge ALL drainable comments (including N2-excluded ones — they have
-  // now been seen/handled) so nothing re-surfaces on a later unrelated drain.
   try {
     await store.acknowledgeComments(drainable.map((c) => c.id), drainable.map(commentResolutionSnapshot));
   } catch (error) {
@@ -578,8 +555,6 @@ export async function getPassiveFeedback(store: IStore, excludeIds: string[] = [
     if (!refusal) throw error;
     feedbackDebug("Passive feedback ACK deferred for %s: %s", store.getSessionId(), refusal);
   }
-  // N2 (#226 scope 6) — keep excluded comments out of the visible echo.
-  const exclude = new Set(excludeIds);
   const shown = drainable.filter((c) => !exclude.has(c.id));
   if (shown.length === 0) return "";
   const formatted = shown.map((c) => `- ${c.content}`).join("\n");

@@ -18,6 +18,7 @@ import { isAtomicTmpFile } from "../../store/atomic-write.js";
 import { withGlobalStore } from "../../__tests__/global-store-fixture.js";
 import { diagnoseStanceAllowAskHook, ensurePreflightHook, ensureStanceAllowAskHook, removeStanceAllowAskHook } from "../../cli/setup-tasks.js";
 import {
+  REMOTE_INVITE_ASK_REASON,
   STANCE_ALLOW_ASK_COMMAND,
   STANCE_ALLOW_ASK_PLUGIN_COMMAND,
   STANCE_ALLOW_ASK_REASON,
@@ -52,10 +53,10 @@ function run(command: string, payload: unknown, env: Record<string, string>) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, ms: performance.now() - started };
 }
 const bash = (cmd: string) => ({ session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: cmd, description: "run it" } });
-const asks = (r: { stdout: string }) => {
+const asks = (r: { stdout: string }, reason = STANCE_ALLOW_ASK_REASON) => {
   if (!r.stdout.trim()) return false;
   const out = JSON.parse(r.stdout);
-  return out.hookSpecificOutput?.permissionDecision === "ask" && out.hookSpecificOutput?.permissionDecisionReason === STANCE_ALLOW_ASK_REASON;
+  return out.hookSpecificOutput?.permissionDecision === "ask" && out.hookSpecificOutput?.permissionDecisionReason === reason;
 };
 
 describe("both registrations exist and run the same check", () => {
@@ -127,11 +128,21 @@ describe("agent-originated `stance allow` and `stance retire` get the ask (insta
   });
 });
 
+describe("remote invite needs human review on both Bash launch paths", () => {
+  it.each(["deeppairing remote invite review_example", "deeppairing REMOTE\t'invite' review_example"])("asks for %j", (cmd) => {
+    const { root, command } = installedProject();
+    expect(asks(run(command, bash(cmd), { CLAUDE_PROJECT_DIR: root }), REMOTE_INVITE_ASK_REASON)).toBe(true);
+    const marketplace = run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash(cmd), { CLAUDE_PLUGIN_ROOT: pluginRoot });
+    expect(asks(marketplace, REMOTE_INVITE_ASK_REASON)).toBe(true);
+  });
+});
+
 describe("narrow by construction", () => {
   const base = [
     "ls -la", "git status", "git diff --stat", "pnpm test", "pnpm build", "npm run lint", "grep -ri stance .",
     "grep -rn 'allow' src", "echo allow", "echo stance", "echo retire", "deeppairing stance exceptions", "deeppairing stance exceptions revoke sx_1",
     "deeppairing stance list", "deeppairing stance list --json", "deeppairing stance add foo -- bar",
+    "deeppairing remote revoke review_example", "echo remote invitees", "echo remote-only invite",
     "deeppairing status", "deeppairing doctor", "cat README.md", "rg 'stance' docs", "sed -n 1,20p a.ts", "awk '{print $1}' f",
     "node -e 'console.log(1)'", "python3 script.py", "curl -s http://localhost/api/state", "docker ps", "make", "cargo test",
     "go test ./...", "tsc --noEmit", "eslint src", "find . -name '*.ts'", "wc -l src/*.ts", "echo 'stance' && echo 'allow'",
@@ -277,7 +288,7 @@ describe("#503 review — the installer owns only its verified entries", () => {
     expect(p.read().hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "my-audit" }] }]);
   });
 
-  it("diagnoseStanceAllowAskHook flags a stale allow-only script as legacy and doctor --fix upgrades it while preserving unrelated hooks", async () => {
+  it.each([true, false])("doctor upgrades a stale Bash ask script (allow-only: %s) and preserves unrelated hooks", async (allowOnly) => {
     const fx = withGlobalStore("dp-sx-upgrade-");
     try {
       const root = fx.dir;
@@ -292,15 +303,17 @@ describe("#503 review — the installer owns only its verified entries", () => {
       settings.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: "my-own-audit" }] });
       fs.writeFileSync(settingsPath, JSON.stringify(settings));
 
-      // Simulate an older allow-only script installed on disk before `stance retire` was added.
+      // Simulate both pre-remote builds with and without stance retire.
       const scriptPath = path.join(root, ".deeppairing", "hooks", "stance-allow-ask.sh");
-      const staleScript = STANCE_ALLOW_ASK_SCRIPT.replace("(allow|retire)", "allow");
+      const preInvite = STANCE_ALLOW_ASK_SCRIPT.split("\n").filter((line) => !line.includes(")remote[")).join("\n");
+      const staleScript = allowOnly ? preInvite.replace("(allow|retire)", "allow") : preInvite;
       expect(staleScript).not.toBe(STANCE_ALLOW_ASK_SCRIPT);
       fs.writeFileSync(scriptPath, staleScript, { mode: 0o755 });
 
       const installedCmd = STANCE_ALLOW_ASK_COMMAND;
       expect(asks(run(installedCmd, bash("deeppairing stance allow blk_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
-      expect(run(installedCmd, bash("deeppairing stance retire st_1"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
+      expect(asks(run(installedCmd, bash("deeppairing stance retire st_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(!allowOnly);
+      expect(run(installedCmd, bash("deeppairing remote invite review_example"), { CLAUDE_PROJECT_DIR: root }).stdout).toBe("");
 
       expect(diagnoseStanceAllowAskHook(root, false)).toBe("legacy");
       expect(diagnoseStanceAllowAskHook(root, true)).toBe("redundant");
@@ -322,6 +335,8 @@ describe("#503 review — the installer owns only its verified entries", () => {
       expect(asks(run(installedCmd, bash("deeppairing stance allow blk_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
       expect(asks(run(installedCmd, bash("deeppairing stance retire st_1"), { CLAUDE_PROJECT_DIR: root }))).toBe(true);
 
+      const invite = run(installedCmd, bash("deeppairing remote invite review_example"), { CLAUDE_PROJECT_DIR: root });
+      expect(asks(invite, REMOTE_INVITE_ASK_REASON)).toBe(true);
       const afterSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       expect(afterSettings.customSetting).toEqual({ keepMe: true });
       expect(afterSettings.hooks.PreToolUse.some((e: { matcher: string }) => e.matcher === "Write|Edit|MultiEdit|NotebookEdit")).toBe(true);
