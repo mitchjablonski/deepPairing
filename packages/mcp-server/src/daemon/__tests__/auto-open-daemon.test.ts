@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createDaemon, type Daemon } from "../create-daemon.js";
 import { EventEmitter } from "node:events";
-import { AUTO_OPEN_COALESCE_MS, createFileAutoOpenStateStore, readAutoOpenState } from "../auto-open.js";
+import { AUTO_OPEN_COALESCE_MS, createFileAutoOpenStateStore, decideAutoOpen, readAutoOpenState, type AutoOpenStateStore } from "../auto-open.js";
 import { createSpawnOpener, type OpenerChild } from "../browser-opener.js";
 import { projectHashOf } from "../../project-root.js";
 
@@ -177,6 +177,101 @@ describe("#871 — the companion opens on a project's first start only", () => {
     await next;
     expect(readAutoOpenState(projectHashOf(waiterRoot), stateDir).project).toMatchObject({ status: "opened" });
   });
+
+  it.each(["transient failure", "persistent failure", "newer claim"] as const)(
+    "retries only the late failure state update: %s",
+    async (scenario) => {
+      const stateDir = tmp("dp-871-state-");
+      const winnerRoot = tmp("dp-871-retry-w-");
+      const waiterRoot = tmp("dp-871-retry-x-");
+      const fileStore = createFileAutoOpenStateStore(stateDir);
+      const pendingRetries: Array<() => void> = [];
+      const opens: string[] = [];
+      const logs: string[] = [];
+      let now = Date.UTC(2026, 11, 11, 9);
+      let failuresRemaining = 0;
+      let failedWrites = 0;
+      const state: AutoOpenStateStore = {
+        update(fn) {
+          if (failuresRemaining > 0) {
+            failuresRemaining--;
+            failedWrites++;
+            throw new Error("auto-open state lock busy");
+          }
+          return fileStore.update(fn);
+        },
+      };
+      let rejectLate!: (error: Error) => void;
+      const lateExit = new Promise<void>((_, reject) => { rejectLate = reject; });
+      const make = (projectRoot: string) => {
+        const daemon = createDaemon({
+          projectRoot,
+          authToken: "t",
+          log: (m) => logs.push(m),
+          exitProcess: () => {},
+          releaseListenSocket: () => {},
+          env: FIRST,
+          openBrowser: async (url) => {
+            opens.push(url);
+            return { confirmed: false as const, lateExit };
+          },
+          autoOpenState: state,
+          autoOpenClock: () => now,
+          scheduleAutoOpenRetry: (retry) => { pendingRetries.push(retry); },
+        });
+        daemons.push(daemon);
+        return daemon;
+      };
+      const winner = () => readAutoOpenState(projectHashOf(winnerRoot), stateDir);
+      const waiter = () => readAutoOpenState(projectHashOf(waiterRoot), stateDir).project;
+
+      await make(winnerRoot).maybeAutoOpenBrowser(20411);
+      await make(waiterRoot).maybeAutoOpenBrowser(20412);
+      const handedOffClaim = winner().claim;
+      expect(winner().project).toMatchObject({ status: "opened", unconfirmed: true });
+      expect(waiter()).toMatchObject({ status: "suppressed", suppressedBy: handedOffClaim?.id });
+
+      failuresRemaining = scenario === "persistent failure" ? 3 : 1;
+      rejectLate(new Error("opener exited late"));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(failedWrites).toBe(1);
+      expect(pendingRetries).toHaveLength(1);
+      expect(winner().claim).toEqual(handedOffClaim);
+
+      let currentClaim = null;
+      if (scenario === "newer claim") {
+        const projectRoot = tmp("dp-871-retry-new-");
+        now += AUTO_OPEN_COALESCE_MS + 1;
+        const newer = decideAutoOpen({
+          env: FIRST,
+          projectRoot,
+          projectHash: projectHashOf(projectRoot),
+          store: fileStore,
+          now: () => now,
+        });
+        expect(newer).toMatchObject({ open: true });
+        currentClaim = winner().claim;
+        expect(currentClaim).toMatchObject({ projectHash: projectHashOf(projectRoot), outcome: "pending" });
+      }
+
+      pendingRetries.shift()!();
+      if (scenario === "persistent failure") {
+        expect(pendingRetries).toHaveLength(1);
+        pendingRetries.shift()!();
+        expect(failedWrites).toBe(3);
+        expect(winner().claim).toEqual(handedOffClaim);
+        expect(waiter()).toMatchObject({ status: "suppressed" });
+        expect(logs.at(-1)).toBe("Could not save the late browser opener failure after 3 attempts. Open the companion manually: http://localhost:20411");
+      } else {
+        expect(failedWrites).toBe(1);
+        expect(winner().project).toMatchObject({ status: "failed", attempts: 1 });
+        expect(waiter()).toMatchObject({ status: "released" });
+        expect(winner().claim).toEqual(currentClaim);
+      }
+      expect(pendingRetries).toHaveLength(0);
+      expect(opens).toEqual(["http://localhost:20411"]);
+    },
+  );
 
   it("first start opens; a restart and a second project inside the window don't; always opens every time", async () => {
     const stateDir = tmp("dp-871-state-");

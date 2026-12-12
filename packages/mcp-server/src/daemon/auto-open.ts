@@ -324,21 +324,22 @@ export function decideAutoOpen(input: DecideAutoOpenInput): AutoOpenDecision {
   }
 }
 
-/** Report how a `first`-mode launch went (see applyLaunchResult). Never throws. */
+/** Return false if the file store could not record this launch outcome. */
 export function recordAutoOpenResult(input: {
   store: AutoOpenStateStore;
   projectHash: string;
   decision: Extract<AutoOpenDecision, { open: true }>;
   outcome: LaunchOutcome;
   error?: string;
-}): void {
+}): boolean {
   const { store, projectHash, decision, outcome, error } = input;
-  if (!decision.attemptId) return; // `always`: no state
+  if (!decision.attemptId) return true; // `always`: no state
   const attemptId = decision.attemptId;
   try {
     store.update((s) => ({ state: applyLaunchResult(s, { projectHash, attemptId, outcome, error }), result: undefined }));
+    return true;
   } catch {
-    /* best effort: an unreported launch reads as failed once its window ends */
+    return false;
   }
 }
 

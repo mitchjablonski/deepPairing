@@ -155,7 +155,7 @@ browser:
 | Value | Behaviour |
 | --- | --- |
 | `always` (default) | Open on every daemon start, one tab per project. |
-| `first` | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times, and the projects that held back for it can open on their next start. An opener still running after 10 seconds counts as handed to the browser, not as a confirmed tab: the log line repeats the URL, and if the opener later exits with an error while the daemon is still running, the launch counts as failed after all. |
+| `first` | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times, and the projects that held back for it can open on their next start. An opener still running after 10 seconds counts as handed to the browser, not as a confirmed tab: the log line repeats the URL, and if the opener later exits with an error while the daemon is still running, the daemon tries up to three times to save that failure. These retries never open another tab. If all three writes fail, the project can remain marked as handled. Open the URL from the log manually. |
 | `never` | Never open. The URL is logged. |
 
 Set it where Claude Code passes environment to deepPairing, usually the `env`

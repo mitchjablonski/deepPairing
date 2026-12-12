@@ -162,6 +162,8 @@ export interface CreateDaemonDeps {
   autoOpenState?: AutoOpenStateStore;
   /** #871 — wall clock for the auto-open policy (tests inject one). */
   autoOpenClock?: () => number;
+  /** Schedule another attempt to save a late opener failure. */
+  scheduleAutoOpenRetry?: (retry: () => void) => void;
   /** #680 slice 3 — overrides for the page file watch (watcher factory,
    *  poll/quiet/rate timings, gate). Tests only; production uses the defaults. */
   pageWatch?: Partial<Pick<PageWatchDeps, "watch" | "pollIntervalMs" | "quietMs" | "minIntervalMs" | "gate">>;
@@ -250,6 +252,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     openBrowser = createSpawnOpener(),
     autoOpenState = createFileAutoOpenStateStore(),
     autoOpenClock = Date.now,
+    scheduleAutoOpenRetry = (retry) => { setTimeout(retry, 250).unref(); },
     watch = (dir, listener) => fs.watch(dir, listener),
     heartbeatIntervalMs = 30_000,
     hooksPollIntervalMs = 750,
@@ -1801,11 +1804,21 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
           // reported failure after all — it undoes the hand-off (bounded retry,
           // coalesced projects released). Nothing awaits this; an opener that
           // never exits leaves the launch handed off.
-          result.lateExit.then(
+          void result.lateExit.then(
             () => record("opened"),
             (err) => {
               log(`Browser opener failed after ${Math.round(OPEN_SETTLE_MS / 1000)}s: ${err}. Companion UI: ${url}`);
-              record("failed", String(err));
+              const failure = String(err);
+              // Retry only this attempt's failure record, never the opener or handoff.
+              const saveFailure = (retriesLeft: number): void => {
+                if (disposed || record("failed", failure)) return;
+                if (retriesLeft > 0) {
+                  scheduleAutoOpenRetry(() => saveFailure(retriesLeft - 1));
+                } else {
+                  log(`Could not save the late browser opener failure after 3 attempts. Open the companion manually: ${url}`);
+                }
+              };
+              saveFailure(2);
             },
           );
         },
