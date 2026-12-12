@@ -1,8 +1,12 @@
 import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import WebSocket from "ws";
+import { AUTO_OPEN_COALESCE_MS } from "../src/daemon/auto-open.js";
+import { projectHashOf } from "../src/project-root.js";
 import { attachSetupFailureOutputs, daemonLogTail, spawnDiagnosticProcess, teardownDaemon } from "./daemon-harness.js";
 import { test, expect } from "./test.js";
 
@@ -73,6 +77,8 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
   const bin = path.join(root, "bin");
   const openLog = path.join(root, "opened");
   const daemons: OwnedDaemon[] = [];
+  const observers: WebSocket[] = [];
+  const observerErrors: string[] = [];
 
   async function start(name: string): Promise<RunningDaemon> {
     const projectRoot = path.join(root, name);
@@ -130,6 +136,7 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
     await fs.writeFile(openLog, "");
     await fs.writeFile(path.join(bin, "xdg-open"), "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$DP_E2E_OPEN_LOG\"\n", { mode: 0o700 });
     const launches = async () => (await fs.readFile(openLog, "utf8")).trim().split(/\n/).filter(Boolean);
+    const startedAt = performance.now();
     const winner = await start("first-project");
     await expect.poll(launches).toEqual([winner.base]);
     await seed(winner);
@@ -143,6 +150,8 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
       await seed(daemon);
       peers.push(daemon);
     }
+    expect(performance.now() - startedAt, "all eight first starts must fit in one launch window")
+      .toBeLessThan(AUTO_OPEN_COALESCE_MS);
     const peer = peers[0]!;
     const entryUrl = await manualUrl(entry, "another project's companion");
 
@@ -197,6 +206,16 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
       const live = await start(target.name);
       // This distinguishes persisted first-open state from another coalesced start.
       await manualUrl(live, "this project's first open is already handled");
+      // Keep each restarted daemon alive throughout the phone walkthrough,
+      // even on a slow runner. An unbound socket holds the daemon without
+      // registering a worker, so the persisted review must still open in replay.
+      const url = new URL("/ws", live.base);
+      url.protocol = "ws:";
+      url.searchParams.set("projectHash", projectHashOf(live.projectRoot));
+      const observer = new WebSocket(url, { handshakeTimeout: 5_000 });
+      observer.on("error", (err) => observerErrors.push(live.name + ": " + err.message));
+      observers.push(observer);
+      await once(observer, "open");
       restarted.push(live);
     }
     await refreshUntil("peer");
@@ -225,6 +244,8 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
         await page.getByTestId("project-switcher").click();
       });
     }
+    expect(observerErrors).toEqual([]);
+    for (const observer of observers) expect(observer.readyState).toBe(WebSocket.OPEN);
     await row(entry).click();
     await expect(inbox).toBeHidden();
     await expect(page.locator('[data-dp-pane]:not([inert])')).toHaveAttribute("data-artifact-id", entry.artifactId);
@@ -233,6 +254,7 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
     await attachSetupFailureOutputs(daemons.map(({ proc }) => proc), info);
     throw error;
   } finally {
+    for (const observer of observers) observer.terminate();
     const stops = await Promise.allSettled(daemons.map(stop));
     const failedStop = stops.find((result) => result.status === "rejected");
     if (failedStop) throw failedStop.reason;
