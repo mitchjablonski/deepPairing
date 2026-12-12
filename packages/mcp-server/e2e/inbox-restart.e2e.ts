@@ -145,6 +145,11 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
 
     await page.goto(entryUrl);
     await expect(count).toHaveText("2", { timeout: 12_000 });
+    // A manual URL has no session parameter. With several projects it lands
+    // on Threads, which must be dismissed before using the inbox behind it.
+    const threads = page.getByRole("dialog", { name: "My active threads" });
+    await threads.getByRole("button", { name: "Esc", exact: true }).click();
+    await expect(threads).toBeHidden();
     await page.getByTestId("project-switcher").click();
     const inbox = page.getByRole("dialog", { name: "Needs you, across projects" });
     const row = (daemon: RunningDaemon) => inbox.locator('[data-testid="inbox-row"][data-artifact-id="' + daemon.artifactId + '"]');
@@ -154,8 +159,15 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
 
     // Verify once before stopping the peer so the still-open inbox has a link to discard.
     const peerLink = row(peer).getByRole("link", { name: "Open in " + peer.name + " ↗" });
-    await row(peer).click();
-    await expect(peerLink).toBeVisible();
+    async function verifyPeer(): Promise<void> {
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => new URL(r.url()).pathname === "/api/inbox/verify"),
+        row(peer).click(),
+      ]);
+      expect(await response.json()).toEqual({ verified: true });
+      await expect(peerLink).toBeVisible();
+    }
+    await verifyPeer();
     await stop(peer.owned);
 
     async function refreshUntil(destination: "offline" | "peer"): Promise<void> {
@@ -176,7 +188,7 @@ test("#871 a quiet restart preserves the inbox when the project that opened the 
     await expect(count).toHaveText("2");
     await expect(row(winner)).toHaveAttribute("data-dest", "offline");
     await expect(peerLink).toHaveCount(0);
-    await row(peer).click();
+    await verifyPeer();
     const [peerTab] = await Promise.all([context.waitForEvent("page", { timeout: 10_000 }), peerLink.click()]);
     await expect(peerTab).toHaveURL((url) =>
       url.origin === restarted.base && url.searchParams.get("session") === restarted.sessionId &&
