@@ -11,9 +11,12 @@ import { pageArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
 import { PageArtifact } from "../artifacts/PageArtifact";
 import { useArtifactStore } from "../../stores/artifact";
 import { useCommentNavStore } from "../../stores/commentNav";
+import { useConnectionStore } from "../../stores/connection";
 
 let width = 1800;
 let observers: ResizeObserverCallback[] = [];
+let offscreenMarkerId: string | null;
+let priorReview: Pick<ReturnType<typeof useConnectionStore.getState>, "sessionId" | "reviewEnded">;
 beforeEach(() => {
   useArtifactStore.getState().reset();
   useArtifactStore.getState().addArtifact(pageArtifact);
@@ -21,6 +24,9 @@ beforeEach(() => {
   useCommentNavStore.setState({ byArtifact: {}, replyingIn: null });
   width = 1800;
   observers = [];
+  offscreenMarkerId = null;
+  const { sessionId, reviewEnded } = useConnectionStore.getState();
+  priorReview = { sessionId, reviewEnded };
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
   vi.stubGlobal(
     "IntersectionObserver",
@@ -47,10 +53,14 @@ beforeEach(() => {
     if (this.tagName === "IFRAME") return { top: 40, bottom: 640, left: 0, right: 900, width: 900, height: 600, x: 0, y: 40, toJSON() {} } as DOMRect;
     if ((this as HTMLElement).dataset?.testid === "page-comment-stepper") return { top: 700, bottom: 768, left: 0, right: 900, width: 900, height: 68, x: 0, y: 700, toJSON() {} } as DOMRect;
     if ((this as HTMLElement).dataset?.testid === "page-margin-rail") return { top: 0, bottom: 700, left: 920, right: 1128, width: 208, height: 700, x: 920, y: 0, toJSON() {} } as DOMRect;
+    if (offscreenMarkerId && this.closest(`[data-comment-id="${offscreenMarkerId}"][data-testid="page-margin-marker"]`)) {
+      return { top: -200, bottom: -160, left: 920, right: 1128, width: 208, height: 40, x: 920, y: -200, toJSON() {} } as DOMRect;
+    }
     return real.call(this);
   });
 });
 afterEach(() => {
+  useConnectionStore.setState(priorReview);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -83,6 +93,7 @@ function pinsKeyOf(win: { postMessage: ReturnType<typeof vi.fn> }) {
 }
 const markers = () => screen.queryAllByTestId("page-margin-marker");
 const marker = (id: string) => markers().find((m) => m.getAttribute("data-comment-id") === id)!;
+const row = (id: string) => screen.getAllByTestId("page-annotation").find((r) => r.getAttribute("data-comment-id") === id)!;
 const press = (key: string) => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 
 function seed() {
@@ -315,6 +326,90 @@ describe("#870 round 3 — focus, mixed groups, nearest edge, read-only", () => 
     expect(screen.getByTestId("page-margin-open").closest('[data-testid="page-margin-marker"]')).toHaveAttribute("data-comment-id", "cmt_2");
   });
 
+  it("a keyboard-opened overflow group gets focus back when the bar is closed", async () => {
+    for (let i = 1; i <= 9; i++) useArtifactStore.getState().addComment(human(`cmt_${i}`, `Spot ${i}`));
+    vi.spyOn(HTMLIFrameElement.prototype, "clientHeight", "get").mockReturnValue(364);
+    renderWithPositions([10, 20, 30, 40, 50, 60, 70, 80, 90]);
+
+    screen.getByTestId("page-margin-more").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByTestId("page-stepper-reply")).toHaveFocus();
+    screen.getByTestId("page-stepper-close").focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(screen.getByTestId("page-margin-more")).toHaveFocus();
+  });
+
+  it("stepping before Escape returns focus to the marker that opened the bar", async () => {
+    seed();
+    renderWithPositions([60, 300, 480]);
+    const opener = within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ });
+    await userEvent.click(opener);
+    screen.getByTestId("page-margin-open").focus();
+    await userEvent.keyboard("{Enter}");
+    screen.getByTestId("page-stepper-next").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByTestId("page-stepper-position")).toHaveTextContent("Comment 3 of 3");
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+    expect(marker("cmt_3")).toHaveAttribute("data-active", "true");
+  });
+
+  it("an offscreen marker opener falls back to its visible queue row", async () => {
+    seed();
+    renderWithPositions([60, 300, 480]);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    screen.getByTestId("page-margin-open").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByTestId("page-stepper-reply")).toHaveFocus();
+
+    offscreenMarkerId = "cmt_2";
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+    expect(row("cmt_2")).toHaveFocus();
+  });
+
+  it.each(["draft composer", "re-anchor picker"] as const)(
+    "a keyboard open suppressed by the %s does not steal focus from a later queue open",
+    async (surface) => {
+      seed();
+      const win = renderWithPositions([null, 300, 480]);
+      if (surface === "draft composer") {
+        const iframe = document.querySelector("iframe")!;
+        Object.defineProperty(document, "activeElement", { get: () => iframe, configurable: true });
+        try {
+          fromFrame(win, { dp: "anchor", anchor: { kind: "text", locator: "p", quote: "Up to 60s" } });
+        } finally {
+          Reflect.deleteProperty(document, "activeElement");
+        }
+        expect(screen.getByTestId("page-anchor-composer")).toBeInTheDocument();
+      } else {
+        await userEvent.click(screen.getByTestId("page-queue-filter-all"));
+        await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
+        expect(screen.getByTestId("page-reanchor-bar")).toBeInTheDocument();
+      }
+
+      await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+      screen.getByTestId("page-margin-open").focus();
+      await userEvent.keyboard("{Enter}");
+      expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+
+      if (surface === "re-anchor picker") {
+        await userEvent.click(screen.getByTestId("page-reanchor-cancel"));
+        expect(screen.queryByTestId("page-comment-stepper")).not.toBeInTheDocument();
+      }
+      const destination = row("cmt_3");
+      await userEvent.click(destination);
+      expect(screen.getByTestId("page-stepper-text")).toHaveTextContent("note cmt_3");
+      expect(destination).toHaveFocus();
+    },
+  );
+
   it("a mouse click opens the bar without moving focus into it", async () => {
     seed();
     renderWithPositions([60, 300, 480]);
@@ -376,6 +471,34 @@ describe("#870 round 3 — focus, mixed groups, nearest edge, read-only", () => 
     fromFrame(win, { dp: "pin-positions", tops: [1400, 700, 100], heights: [24, 24, 24], vh: 600, key });
     await userEvent.click(screen.getByTestId("page-margin-below"));
     expect(useCommentNavStore.getState().byArtifact[pageArtifact.id]?.activeId).toBe("cmt_2");
+  });
+
+  it("an ended live review leaves a draft page's threads readable and removes write controls", async () => {
+    seed();
+    useArtifactStore.getState().addComment({
+      ...human("cmt_4", "TTL expiry", "Existing reply in the thread"),
+      parentCommentId: "cmt_2",
+    });
+    useConnectionStore.setState({ sessionId: pageArtifact.sessionId, reviewEnded: null });
+    renderWithPositions([60, 300, 480]);
+    await userEvent.click(within(marker("cmt_2")).getByRole("button", { name: /Comment 2/ }));
+    expect(screen.getByTestId("page-margin-open")).toHaveTextContent("Reply / Resolve");
+    expect(screen.getAllByTestId("page-annotation-resolve").length).toBeGreaterThan(0);
+
+    act(() => useConnectionStore.setState({ reviewEnded: { code: "session_ended" } }));
+
+    const open = screen.getByRole("button", { name: "View the thread of comment 2 in the comment bar" });
+    expect(open).toHaveTextContent("View thread");
+    expect(within(screen.getByTestId("page-margin-rail")).queryByRole("button", { name: /^(Reply|Resolve|Reopen)/ })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("page-annotations")).queryByRole("button", { name: /^(Reply|Resolve|Reopen)/ })).not.toBeInTheDocument();
+    open.focus();
+    await userEvent.keyboard("{Enter}");
+    const bar = within(screen.getByTestId("page-comment-stepper"));
+    expect(bar.queryByRole("button", { name: /^(Reply|Resolve|Reopen)/ })).not.toBeInTheDocument();
+    expect(bar.getByTestId("page-stepper-thread-toggle")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(bar.getByTestId("page-stepper-thread")).toHaveTextContent("Existing reply in the thread");
+    expect(bar.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
   it("read-only: the marker offers a neutral View thread, which opens the bar", async () => {

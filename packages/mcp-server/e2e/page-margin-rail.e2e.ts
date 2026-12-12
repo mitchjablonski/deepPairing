@@ -200,6 +200,19 @@ test("#870 rail: a dense page never overlaps markers (the current one kept, the 
       mkdirSync(SHOTS, { recursive: true });
       await page.screenshot({ path: `${SHOTS}/dense.png` });
     }
+    // The hidden group can repack as we step. Escape should give the
+    // keyboard back to the same visible group, even after a different
+    // comment becomes active. Exercise real layout and browser focus.
+    const more = rail.getByTestId("page-margin-more");
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(pane.getByTestId("page-comment-stepper").locator(":focus")).toHaveCount(1);
+    await pane.getByTestId("page-stepper-next").press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(pane.getByTestId("page-comment-stepper")).toHaveCount(0);
+    await expect(more).toBeInViewport();
+    await expect(more).toBeFocused();
+
     // "+n more" opens the comment bar on the first of the hidden ones.
     await pane.getByTestId("page-margin-more").click();
     await expect(pane.getByTestId("page-comment-stepper")).toBeVisible();

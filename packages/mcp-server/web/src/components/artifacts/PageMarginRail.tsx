@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { stateLabel, type QueueEntry } from "../../lib/pageReviewQueue";
 import {
   ACTIVE_MARKER_HEIGHT,
@@ -30,7 +30,16 @@ import { PinDot } from "./PageReviewQueue";
  * while the bar is open on it the marker stays compact.
  */
 
+export type PageMarginRailOpener =
+  | { kind: "marker"; id: string }
+  | { kind: "group"; ids: readonly string[] };
+
+export interface PageMarginRailControl {
+  focusOpener: (opener: PageMarginRailOpener, onScreen: (button: HTMLButtonElement) => boolean) => boolean;
+}
+
 export interface PageMarginRailProps {
+  controlRef?: RefObject<PageMarginRailControl | null>;
   entries: readonly QueueEntry[];
   activeId: string | null;
   /** The comment bar is open (on `activeId`): its marker stays compact. */
@@ -64,6 +73,7 @@ function snippet(text: string, n: number): string {
 }
 
 export function PageMarginRail({
+  controlRef,
   entries,
   activeId,
   stepperOpen = false,
@@ -78,6 +88,7 @@ export function PageMarginRail({
 }: PageMarginRailProps) {
   const act = canReply && canResolve ? "Reply / Resolve" : canResolve ? "Resolve" : canReply ? "Reply" : null;
   const rootRef = useRef<HTMLElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const positions = useSyncExternalStore(store.subscribe, store.get, store.get);
   const [box, setBox] = useState<{ offset: number; band: number }>({ offset: 0, band: 0 });
 
@@ -125,6 +136,28 @@ export function PageMarginRail({
     const known = items.filter((i) => !Number.isNaN(i.top as number));
     return layoutRail(known, Math.max(0, box.band), { keep: activeId });
   }, [entries, current, activeId, expandedId, box.band]);
+
+  useImperativeHandle(controlRef, (): PageMarginRailControl => ({
+    focusOpener(opener, onScreen) {
+      let targets: (HTMLButtonElement | null | undefined)[];
+      if (opener.kind === "group") {
+        // Opening or stepping can promote a group member into a marker. The
+        // overflow button still represents the opener if they share a member.
+        if (!layout.more?.ids.some((id) => opener.ids.includes(id))) return false;
+        targets = [moreRef.current];
+      } else {
+        const marker = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[data-testid="page-margin-marker"]') ?? [])
+          .find((el) => el.dataset.commentId === opener.id);
+        targets = [
+          marker?.querySelector<HTMLButtonElement>('[data-testid="page-margin-open"]'),
+          marker?.querySelector<HTMLButtonElement>("button"),
+        ];
+      }
+      const target = targets.find((button) => button && onScreen(button));
+      target?.focus({ preventScroll: true });
+      return !!target && document.activeElement === target;
+    },
+  }), [layout.more]);
 
   const inView = (id: string) => layout.placed.some((p) => p.id === id);
   const label = (e: QueueEntry) => `Comment ${e.index + 1}: ${snippet(e.comment.content, 80)}`;
@@ -208,6 +241,7 @@ export function PageMarginRail({
         {layout.more && (
           <button
             type="button"
+            ref={moreRef}
             onClick={(ev) => onOpenGroup(layout.more!.ids, fromKeyboard(ev))}
             style={{ top: layout.more.y, height: MORE_HEIGHT }}
             aria-label={`${layout.more.ids.length} more ${layout.more.ids.length === 1 ? "comment" : "comments"} here: open ${moreNames(layout.more.ids)} in the comment bar`}

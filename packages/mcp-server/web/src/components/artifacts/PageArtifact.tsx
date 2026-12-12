@@ -65,7 +65,7 @@ import {
 import { commentPriorVersion } from "../../stores/artifact";
 import { PageRuleOutControl } from "./PageRuleOutControl";
 import { PageCommentStepper, type PageCommentStepperControl } from "./PageCommentStepper";
-import { PageMarginRail } from "./PageMarginRail";
+import { PageMarginRail, type PageMarginRailControl, type PageMarginRailOpener } from "./PageMarginRail";
 import { MARGIN_RAIL_WIDTH, createPinPositionsStore, marginRailFits, pinVisible } from "../../lib/marginRail";
 import { frameFocusFraction, scrollParentOf, useCommentNav, useCommentNavStore } from "../../stores/commentNav";
 import { PageShortcutHelp } from "./PageShortcutHelp";
@@ -1088,6 +1088,12 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missingCount]);
 
+  // End closes the bound review for writes, even if its artifact is still draft.
+  const reviewEnded = useConnectionStore((s) => s.reviewEnded);
+  const boundSession = useConnectionStore((s) => s.sessionId);
+  const ended = reviewEnded !== null && (!owner || owner === boundSession);
+  const canRespond = !readOnly && !ended;
+
   /** #714 — Resolve / Reopen a plain comment from the queue, over the
    *  existing humanResolvedAt resolution. */
   const markQuestionResolved = useArtifactStore((s) => s.markQuestionResolved);
@@ -1095,7 +1101,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const onResolve = useCallback(
     (commentId: string, resolve: boolean) => {
       // Offline: the buttons are disabled; never post from here either.
-      if (offlineReason) return;
+      if (!canRespond || offlineReason) return;
       const n = anchored.findIndex((c) => c.id === commentId) + 1;
       const op = resolve ? markQuestionResolved(commentId) : reopenComment(commentId);
       void op.then(
@@ -1103,18 +1109,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         () => {},
       );
     },
-    [anchored, markQuestionResolved, reopenComment, announce, offlineReason],
+    [anchored, markQuestionResolved, reopenComment, announce, canRespond, offlineReason],
   );
 
   // #727 — re-anchor an orphaned comment. Never on a read-only or closed page, nor once
   // this tab's bound review has ended (#711: every write is refused then);
   // offline the button is disabled, like Resolve.
-  const reviewEnded = useConnectionStore((s) => s.reviewEnded);
-  const boundSession = useConnectionStore((s) => s.sessionId);
-  const ended = reviewEnded !== null && (!owner || owner === boundSession);
   // An approved page is late-commentable but closed for moves: the daemon
   // refuses a re-anchor onto it (page_closed), so don't offer one.
-  const canMove = !readOnly && !ended && !isClosedArtifactStatus(artifact.status);
+  const canMove = canRespond && !isClosedArtifactStatus(artifact.status);
   const reanchorComment = useArtifactStore((s) => s.reanchorComment);
   /** Leave pick mode. `focusId` gets the comment's row back into view and
    *  focus (Enter on it opens its thread). */
@@ -1388,7 +1391,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const replyToAsk = (index: number) => {
     const ask = asks[index];
     const anchor = ask ? askAnchor(ask) : null;
-    if (!ask || !anchor || readOnly) return;
+    if (!ask || !anchor || !canRespond) return;
     postToFrame({ dp: "focus-ask", index, locator: ask.locator });
     acceptingFrame.current = null;
     setDraft({ ...anchor, version: artifact.version });
@@ -1498,7 +1501,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       liveStances={liveStances}
       variant={variant}
       onStep={stepComment}
-      onResolve={readOnly ? undefined : onResolve}
+      onResolve={canRespond ? onResolve : undefined}
       askAnswerIds={askAnswerIds}
       offlineReason={offlineReason}
       onReanchor={canMove ? startPick : undefined}
@@ -1544,45 +1547,36 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       window.removeEventListener("resize", onScroll);
     };
   }, [stepperShown, measureFrame, measureDockMax, checkPinOnScreen]);
-  // After the dock closes, focus goes to the first of these rows that is on
-  // screen in the review scroller, else the first row (or filter) that is:
-  // never to a row scrolled out of view. Run once the dock is gone.
-  const pendingFocusRef = useRef<(string | null | undefined)[] | null>(null);
-  // #870 — the bar was opened from the rail by keyboard (its button went
-  // away): focus goes into the bar, and back to the rail when it closes.
-  const railReturnRef = useRef(false);
-  const pendingRailFocusRef = useRef(false);
-  const pendingStepperFocusRef = useRef(false);
+  // Keep the opener separate from the stepper's current comment. Stepping
+  // changes the latter and can replace the rail controls in the DOM.
+  const marginRailControlRef = useRef<PageMarginRailControl | null>(null);
+  const railHandoffRef = useRef<{ opener: PageMarginRailOpener; entering: boolean } | null>(null);
+  const pendingFocusRef = useRef<{
+    ids: (string | null | undefined)[];
+    opener: PageMarginRailOpener | null;
+  } | null>(null);
+  useLayoutEffect(() => () => {
+    railHandoffRef.current = null;
+    pendingFocusRef.current = null;
+  }, [artifact.id]);
   useLayoutEffect(() => {
-    if (!stepperShown) railReturnRef.current = false;
-    if (stepperShown && pendingStepperFocusRef.current) {
-      pendingStepperFocusRef.current = false;
+    const root = rootRef.current;
+    if (!stepperShown || nav.origin === "list" || !root?.isConnected || root.closest("[inert]")) {
+      railHandoffRef.current = null;
+      return;
+    }
+    const handoff = railHandoffRef.current;
+    if (handoff?.entering) {
+      handoff.entering = false;
       stepperControlRef.current?.focusEntry();
     }
-  });
+  }, [stepperShown, nav.origin, nav.nonce]);
   useLayoutEffect(() => {
-    const ids = pendingFocusRef.current;
-    if (!ids || stepperShown) return;
+    const pending = pendingFocusRef.current;
+    if (!pending || stepperShown) return;
     pendingFocusRef.current = null;
     const root = rootRef.current;
-    if (!root) return;
-    if (pendingRailFocusRef.current) {
-      pendingRailFocusRef.current = false;
-      // The current comment's marker: its "Reply / Resolve" (back where you
-      // were), else its own button; a marker scrolled out of the frame has
-      // none, and the list fallback below takes over.
-      const id = useCommentNavStore.getState().byArtifact[artifactIdRef.current]?.activeId;
-      const m = id
-        ? Array.from(root.querySelectorAll<HTMLElement>('[data-testid="page-margin-band"] [data-testid="page-margin-marker"]')).find(
-            (el) => el.getAttribute("data-comment-id") === id,
-          )
-        : undefined;
-      const target = m?.querySelector<HTMLElement>('[data-testid="page-margin-open"]') ?? m?.querySelector<HTMLElement>("button");
-      if (target) {
-        target.focus?.({ preventScroll: true });
-        return;
-      }
-    }
+    if (!root?.isConnected || root.closest("[inert]")) return;
     const scroller = reviewScroller();
     const box =
       scroller && scroller !== document.scrollingElement ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
@@ -1595,7 +1589,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       // At least part of it showing (a row taller than the view still counts).
       return r.bottom > top + 8 && r.top < bottom - 8;
     };
-    const preferred = ids.map((id) => (id ? rowElement(root, id) : null)).find((el): el is HTMLElement => !!el && onScreen(el));
+    const railOnScreen = (button: HTMLButtonElement) => {
+      if (!(bottom > top) || !button.isConnected || button.closest("[hidden], [inert]")) return false;
+      const r = button.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return true; // No layout (jsdom).
+      const visibleHeight = Math.min(r.bottom, bottom) - Math.max(r.top, top);
+      return visibleHeight >= 8 && r.right > 0 && r.left < window.innerWidth;
+    };
+    if (pending.opener && marginRailControlRef.current?.focusOpener(pending.opener, railOnScreen)) return;
+    const preferred = pending.ids.map((id) => (id ? rowElement(root, id) : null)).find((el): el is HTMLElement => !!el && onScreen(el));
     const firstOnScreen = (sel: string) => Array.from(root.querySelectorAll<HTMLElement>(sel)).find(onScreen);
     // Every list control below the view: the page frame, then the review
     // toolbar, whichever is on screen.
@@ -1613,12 +1615,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const st = store.byArtifact[artifactIdRef.current];
     const active = document.activeElement;
     const inDock = !!active && !!stepperRef.current?.contains(active);
-    store.closeStepper(artifactIdRef.current);
     if (inDock) {
-      // Closed (✕ / Esc), not "← List": back to the rail if it opened from there.
-      pendingRailFocusRef.current = railReturnRef.current && !ids;
-      pendingFocusRef.current = ids ?? [st?.activeId, st?.entryId];
+      const opener = railHandoffRef.current?.opener ?? null;
+      // The List shortcut keeps its own destination.
+      pendingFocusRef.current = {
+        ids: ids ?? [opener?.kind === "marker" ? opener.id : opener?.ids[0], st?.activeId, st?.entryId],
+        opener: ids ? null : opener,
+      };
     }
+    store.closeStepper(artifactIdRef.current);
   }, []);
   escapeDock.current = () => {
     if (!stepperShownRef.current) return false;
@@ -1648,14 +1653,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (inView) store.highlight(artifactIdRef.current, id, "rail");
     else store.jumpTo(artifactIdRef.current, id, { origin: "rail" });
   }, [showInList]);
-  const openBar = useCallback((id: string, keyboard: boolean) => {
-    railReturnRef.current = keyboard;
-    pendingStepperFocusRef.current = keyboard;
-    useCommentNavStore.getState().jumpTo(artifactIdRef.current, id, { origin: "rail", open: true });
+  const openBar = useCallback((id: string, opener: PageMarginRailOpener | null) => {
+    const open = !draftRef.current && !pickRef.current;
+    pendingFocusRef.current = null;
+    railHandoffRef.current = open && opener ? { opener, entering: true } : null;
+    useCommentNavStore.getState().jumpTo(artifactIdRef.current, id, { origin: "rail", open });
   }, []);
   const openFromRail = useCallback((id: string, keyboard: boolean) => {
     showInList(id);
-    openBar(id, keyboard);
+    openBar(id, keyboard ? { kind: "marker", id } : null);
   }, [showInList, openBar]);
   /** "+n more": the bar on the first of the group. A group of mixed states
    *  shows All, so stepping reaches every comment the button counted. */
@@ -1669,7 +1675,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       if (filterRef.current !== "all") setFilterPick("all");
       if (wideRef.current) setReveal((r) => ({ nonce: r.nonce + 1, focus: false }));
     } else showInList(first);
-    openBar(first, keyboard);
+    openBar(first, keyboard ? { kind: "group", ids: [...ids] } : null);
   }, [showInList, openBar]);
   /** "← List": back to where you were in the list, focus on the row you
    *  entered from (or a visible one). */
@@ -1687,7 +1693,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const submitComment = useArtifactStore((s) => s.submitComment);
   const stepperEl = stepperEntry ? (() => {
     const c = stepperEntry.comment;
-    const action = readOnly ? null : resolveAction(stepperEntry, { answersAsk: askAnswerIds.has(c.id) });
+    const action = canRespond ? resolveAction(stepperEntry, { answersAsk: askAnswerIds.has(c.id) }) : null;
     const position = nav.order.indexOf(c.id) + 1;
     return (
       <PageCommentStepper
@@ -1706,9 +1712,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         action={action}
         onResolve={action ? () => onResolve(c.id, action.kind === "resolve") : undefined}
         onReply={
-          readOnly || ended
-            ? undefined
-            : (text) => submitComment(artifact.id, text, { htmlAnchor: pinAnchor(c) }, { parentCommentId: c.id })
+          canRespond
+            ? (text) => submitComment(artifact.id, text, { htmlAnchor: pinAnchor(c) }, { parentCommentId: c.id })
+            : undefined
         }
         onResize={() => useCommentNavStore.getState().refocus(artifact.id)}
         onReplyingChange={(open) => useCommentNavStore.getState().setReplying(artifact.id, open)}
@@ -1984,7 +1990,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         </div>
       )}
       <PageRenderIssues diagnostics={diagnostics} />
-      <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} />
+      <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={!canRespond} onJump={jumpToAsk} onReply={replyToAsk} />
       {pick && (
         // #727 — pick mode, compact and above the frame (never over it, and
         // clear of the composer, which stays shut while picking).
@@ -2116,6 +2122,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           </div>
           {marginRail && (
             <PageMarginRail
+              controlRef={marginRailControlRef}
               entries={queue}
               activeId={highlightId}
               stepperOpen={stepperShown}
@@ -2125,8 +2132,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               onPick={pickFromRail}
               onOpen={openFromRail}
               onOpenGroup={openGroupFromRail}
-              canReply={!readOnly && !ended}
-              canResolve={!readOnly}
+              canReply={canRespond}
+              canResolve={canRespond}
             />
           )}
           <div
