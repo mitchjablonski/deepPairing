@@ -291,10 +291,12 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     rejection there and it sticks across sessions.
 - **PreToolUse, `Bash` only (`hooks/stance-allow-ask.sh`)** — a POSIX
   `sh` + `awk` script, so no `node` start per shell command. If the agent's
-  `Bash` command contains the words `stance allow`, `stance retire`, `remote invite`,
-  or a `deeppairing decide` invocation (plus the HTTP paths
-  `preflight-blocks/…/exception` or `api/decisions/…`), it returns
-  `permissionDecision: "ask"` with a matching confirmation prompt. Before
+  `Bash` command contains the words `stance allow` or `stance retire` (any
+  case, any whitespace between) or the grant route's path
+  `preflight-blocks/…/exception`, it returns `permissionDecision: "ask"` with
+  "The agent is trying to grant a stance allowance or retire a stance from the shell. Only allow this if you asked for it."
+  The same script also asks for `remote invite` and `deeppairing decide`
+  (plus `api/decisions/…`) with their matching prompts. Before
   matching it decodes JSON escapes and normalises what a shell would: quotes
   and backslashes are dropped, and `$IFS`/`${IFS}` and a backslash-newline
   count as whitespace. For every other command it prints nothing and exits 0.

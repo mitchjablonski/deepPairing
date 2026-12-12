@@ -574,7 +574,7 @@ async function reconcilePickOutcome(
   }
   if (pickedId === chosenOption.id && !resp?.requestId) {
     io.writeErr(
-      `  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was resolved without request fencing (pre-upgrade daemon or external caller); your fenced pick could not be verified.\n`,
+      `  ${c.red("✗")} Decision "${singleLineText(card.decisionId)}" was resolved to "${singleLineText(chosenOption.title)}" elsewhere without request fencing (pre-upgrade daemon or external caller); your fenced pick could not be verified.\n`,
     );
     return 1;
   }

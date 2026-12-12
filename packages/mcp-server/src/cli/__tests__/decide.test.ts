@@ -934,8 +934,9 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
 
     await store.forceFlush();
     await world.restart();
+    const wRe = await world.wrapper(w.sessionId);
 
-    const reopened = world.store(w.sessionId).getFullState();
+    const reopened = world.store(wRe.sessionId).getFullState();
     const card1After = reopened.artifacts.find((a) => a.id === d1!.artifactId)!;
     const card2After = reopened.artifacts.find((a) => a.id === d2!.artifactId)!;
     expect(card1After.status).toBe("rejected");
@@ -974,7 +975,8 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
     expect(errStatus).toBe(500);
 
     await world.restart();
-    const afterRestart = world.store(w.sessionId).getFullState();
+    const wRe1 = await world.wrapper(w.sessionId);
+    const afterRestart = world.store(wRe1.sessionId).getFullState();
     expect(afterRestart.artifacts.find((a) => a.id === d.artifactId)?.status).toBe("draft");
     expect(afterRestart.decisions[0]!.rejection).toBeUndefined();
     expect(afterRestart.comments).toHaveLength(0);
@@ -993,14 +995,15 @@ describe("deeppairing decide — R3 collision, partial-flush recovery, stance re
       author: "human", content: "Torn crash feedback", createdAt: new Date().toISOString(), verdictFeedback: true,
     }], null, 2));
     await world.restart();
+    const wRe2 = await world.wrapper(w.sessionId);
 
     const replayTorn = await world.publicRequest(`/api/decisions/${d.decisionId}/reject`, {
       method: "POST",
-      headers: { "X-Session-Id": w.sessionId },
+      headers: { "X-Session-Id": wRe2.sessionId },
       body: JSON.stringify({ feedback: "Torn crash feedback", requestId: tornId }),
     });
     expect(replayTorn.status).toBe(409);
-    expect(world.store(w.sessionId).getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
+    expect(world.store(wRe2.sessionId).getFullState().sessionMemory.rejectedApproaches).toHaveLength(0);
   });
 
   it("recovers a durable rejection whose stance write failed via interactive `deeppairing decide`", async () => {
