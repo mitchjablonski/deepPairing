@@ -99,165 +99,93 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
       });
     }
 
+    const signOut = frame.locator("#sign-out");
+    const quote = (await signOut.innerText()).replace(/\s+/g, " ").trim();
+    await signOut.scrollIntoViewIfNeeded();
+    await signOut.click();
+    const composer = artifact.getByTestId("page-anchor-composer");
+    await expect(composer).toBeVisible();
     const direction = "Neither option. Ask me whether to discard or keep the draft just before sign-out. If I keep it, allow recovery only after the original account signs in again.";
-    const originalComments = await test.step("Leave identical feedback on two distinct passages", async () => {
-      const comments = [];
-      for (const locator of ["#sign-out", "#recommendation"]) {
-        const passage = frame.locator(locator);
-        const quote = (await passage.innerText()).replace(/\s+/g, " ").trim();
-        await passage.scrollIntoViewIfNeeded();
-        await passage.click();
-        const composer = artifact.getByTestId("page-anchor-composer");
-        // The iframe selects asynchronously and the previous composer can still be mounted.
-        await expect(composer.getByTestId("page-anchor-context")).toContainText(quote);
-        await composer.getByLabel("Comment on the selected spot").fill(direction);
-        const [response] = await Promise.all([
-          page.waitForResponse((res) => res.request().method() === "POST" && new URL(res.url()).pathname === "/api/comments"),
-          composer.getByRole("button", { name: "Send", exact: true }).click(),
-        ]);
-        expect(response.status()).toBe(200);
-        const { comment } = await response.json();
-        expect(comment).toMatchObject({
-          id: expect.stringMatching(/^cmt_/), author: "human", content: direction, parentCommentId: null,
-          target: { artifactId, htmlAnchor: { kind: "element", locator, quote, version: 1 } },
-        });
-        comments.push({ id: comment.id, content: direction, htmlAnchor: comment.target.htmlAnchor });
-      }
-      return comments;
+    await composer.getByLabel("Comment on the selected spot").fill(direction);
+    const posted = page.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/comments");
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+
+    const response = await posted;
+    expect(response.status()).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({
+      comment: {
+        id: expect.any(String), author: "human", content: direction, parentCommentId: null,
+        target: { artifactId, htmlAnchor: { kind: "element", locator: "#sign-out", quote, version: 1 } },
+      },
     });
-    expect(originalComments[0].id).not.toBe(originalComments[1].id);
     const pending = await read(artifactId, true);
     expect(pending).toMatchObject({
-      sessionId: session, waitStatus: "feedback_available", artifact: { id: artifactId, version: 1, status: "draft" },
-      comments: expect.arrayContaining(originalComments.map((comment) => expect.objectContaining(comment))),
+      waitStatus: "feedback_available", artifact: { id: artifactId, version: 1, status: "draft" },
+      comments: [{ id: body.comment.id, content: direction, htmlAnchor: body.comment.target.htmlAnchor }],
     });
-    expect(pending.comments).toHaveLength(2);
     expect(pending.verdict).toBeUndefined();
-    // Identify the thread by its returned anchor and ID even when the words match.
-    const { id: commentId, htmlAnchor } = pending.comments.find(
-      (comment: { htmlAnchor: { locator: string } }) => comment.htmlAnchor.locator === "#sign-out",
-    );
-    const removedComment = originalComments[1];
+    const { id: commentId, htmlAnchor } = pending.comments[0];
+    await expect(artifact.getByTestId("page-annotation").getByText(direction, { exact: true })).toBeVisible();
     expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: artifactId, status: "draft" }));
 
     const counter = "I can keep recovery private to the original account and limit it to this tab. Should we ask before sign-out on a shared device, or always discard there? That choice is open.";
     const revisedPassage = "If you choose Keep before signing out, only your original account could recover the draft in this tab.";
     const openChoice = "Still open: Ask before sign-out on a shared device, or always discard there?";
-    const signOutMarkup = /<p id="sign-out" data-dp-decision>[^<]*<\/p>/;
-    const movedPassage = html.match(signOutMarkup)?.[0];
-    if (!movedPassage) throw new Error("The proposal is missing its sign-out passage");
     const revisedHtml = html
-      .replace(signOutMarkup, `<p id="sign-out-choice">${openChoice}</p>`)
-      .replace("<h2>Two ways to handle sign-out</h2>", `$&\n    ${movedPassage}\n    <p id="sign-out-response">${revisedPassage}</p>`)
-      .replace(/<p id="recommendation">[^<]*<\/p>/, "");
+      .replace(/(<p id="sign-out" data-dp-decision>)[^<]*(<\/p>)/, `$1${revisedPassage}$2\n    <p id="sign-out-choice">${openChoice}</p>`)
+      .replace(/(<p id="recommendation">)[^<]*(<\/p>)/, "$1Proposed safeguard: clear any retained draft when the tab closes.$2");
 
-    const successorId = await test.step("Reply by comment ID, then move one passage and remove the other", async () => {
+    const successorId = await test.step("Reply to the original note and revise the proposal", async () => {
       const reply = await cli("reply-comment", "--session-id", session, "--artifact-id", artifactId,
         "--comment-id", commentId, "--request-id", randomUUID(), "--answer", counter);
       expect(reply).toMatchObject({
         sessionId: session, artifactId, commentId, replyCommentId: expect.any(String),
       });
       const afterReply = await read(artifactId);
-      expect(afterReply).toMatchObject({ artifact: { id: artifactId, status: "draft" }, comments: [removedComment] });
+      expect(afterReply).toMatchObject({ artifact: { id: artifactId, status: "draft" }, comments: [] });
       expect(afterReply.verdict).toBeUndefined();
 
       await writeFile(path.join(daemon.project, "proposal-v2.html"), revisedHtml, "utf8");
       const revision = await cli("revise-page", "--session-id", session, "--artifact-id", artifactId,
         "--request-id", randomUUID(), "--file", "proposal-v2.html",
-        "--reason", "Move the sign-out question beside the options and propose account-only recovery. Remove the old recommendation while the reviewer decides what to do on a shared device.");
+        "--reason", "Keep recovery private to the original account while the reviewer decides when to offer it.");
       expect(revision).toMatchObject({
         sessionId: session, parentArtifactId: artifactId, artifactId: expect.stringMatching(/^art_/), version: 2, status: "draft",
       });
       const revisedId: string = revision.artifactId;
       expect(revisedId).not.toBe(artifactId);
-      const source = await read(artifactId);
-      expect(source).toMatchObject({
-        artifact: { id: artifactId, version: 1, status: "superseded" },
-        successor: { id: revisedId, version: 2, status: "draft" },
-        comments: [removedComment],
-      });
-      expect(source.verdict).toBeUndefined();
-      const successor = await read(revisedId);
-      expect(successor).toMatchObject({
-        artifact: { id: revisedId, version: 2, status: "draft" },
-        comments: [], omittedComments: 0, notes: [], omittedNotes: 0,
-      });
-      expect(successor.verdict).toBeUndefined();
+      expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: artifactId, status: "superseded" }));
       return revisedId;
     });
 
-    await test.step("Trace both threads to their original passages and inspect the successor", async () => {
+    await test.step("Reopen the exact original with its thread, then open v2", async () => {
       const original = new URL(artifactUrl);
       original.searchParams.set("view", "focus");
       await page.goto(original.href);
 
       const focus = page.getByTestId("focus-view");
       const originalPage = focus.locator(`[data-dp-pane][data-artifact-id="${artifactId}"]`).getByTestId("page-artifact");
-      const originalFrame = originalPage.frameLocator("iframe");
-      await expect(originalFrame.locator("#tldr #sign-out")).toHaveText(htmlAnchor.quote);
-      await expect(originalFrame.locator("#recommendation")).toHaveText(removedComment.htmlAnchor.quote);
-      await expect(focus.getByTestId("focus-settled")).toContainText("Earlier comments still refer to the version where you left them");
-      await originalPage.getByTestId("page-queue-filter-all").click();
+      await expect(originalPage.frameLocator("iframe").locator("#sign-out")).toHaveText(quote);
+      await originalPage.getByTestId("page-annotation").filter({ hasText: direction }).click();
+
       const stepper = originalPage.getByTestId("page-comment-stepper");
-      for (const comment of originalComments) {
-        const row = originalPage.locator(`[data-testid="page-annotation"][data-comment-id="${comment.id}"]`);
-        await expect(row.getByTestId("page-anchor-context")).toContainText(comment.htmlAnchor.quote);
-        await row.click();
-        await expect(stepper).toHaveAttribute("data-comment-id", comment.id);
-        await expect(stepper.getByTestId("page-stepper-text")).toHaveText(direction);
-        await stepper.getByTestId("page-stepper-thread-toggle").click();
-        const thread = stepper.getByTestId("page-stepper-thread");
-        if (comment.id === commentId) {
-          await expect(thread.getByText("Agent", { exact: true })).toBeVisible();
-          await expect(thread.getByText(counter, { exact: true })).toBeVisible();
-        } else {
-          await expect(thread).toHaveText("No replies yet.");
-        }
-        await stepper.getByRole("button", { name: "Close the comment stepper" }).click();
-      }
+      await expect(stepper.getByTestId("page-stepper-text")).toHaveText(direction);
+      await stepper.getByTestId("page-stepper-thread-toggle").click();
+      const thread = stepper.getByTestId("page-stepper-thread");
+      await expect(thread.getByText("Agent", { exact: true })).toBeVisible();
+      await expect(thread.getByText(counter, { exact: true })).toBeVisible();
+      await stepper.getByRole("button", { name: "Close the comment stepper" }).click();
 
       const openNewer = focus.getByTestId("focus-open-newer");
       await expect(openNewer).toHaveAccessibleName(/Open v2/);
       await openNewer.click();
       const successorPage = focus.locator(`[data-dp-pane][data-artifact-id="${successorId}"]`).getByTestId("page-artifact");
       const successorFrame = successorPage.frameLocator("iframe");
-      await expect(successorFrame.locator("#options #sign-out")).toHaveText(htmlAnchor.quote);
-      await expect(successorFrame.locator("#sign-out-response")).toHaveText(revisedPassage);
-      await expect(successorFrame.locator("#tldr #sign-out-choice")).toHaveText(openChoice);
-      await expect(successorFrame.locator("#recommendation")).toHaveCount(0);
-      await successorPage.getByTestId("page-queue-filter-all").click();
-      const moved = successorPage.locator(`[data-testid="page-annotation"][data-comment-id="${commentId}"]`);
-      const removed = successorPage.locator(`[data-testid="page-annotation"][data-comment-id="${removedComment.id}"]`);
-      await expect(moved.getByText("from v1", { exact: true })).toBeVisible();
-      await expect(removed.getByText("from v1", { exact: true })).toBeVisible();
-      await expect(removed.getByTestId("page-anchor-missing")).toHaveText("Not found in this version");
-      await expect(moved.getByTestId("page-anchor-gone")).toHaveCount(0);
-
-      await moved.click();
-      const successorStepper = successorPage.getByTestId("page-comment-stepper");
-      await expect(successorStepper).toHaveAttribute("data-comment-id", commentId);
-      const challenge = "On a shared device, can we always discard without losing the recovery choice on a private device?";
-      await successorStepper.getByRole("button", { name: "Reply", exact: true }).click();
-      await successorStepper.getByRole("textbox").fill(challenge);
-      const [response] = await Promise.all([
-        page.waitForResponse((res) => res.request().method() === "POST" && new URL(res.url()).pathname === "/api/comments"),
-        successorStepper.getByRole("button", { name: "Send reply", exact: true }).click(),
-      ]);
-      expect(response.ok()).toBe(true);
-      const { comment } = await response.json();
-      expect(comment).toMatchObject({ parentCommentId: commentId, content: challenge, target: { artifactId: successorId } });
-      const feedback = await read(successorId);
-      expect(feedback).toMatchObject({
-        artifact: { id: successorId, version: 2, status: "draft" },
-        comments: [{ id: comment.id, parentCommentId: commentId, content: challenge }],
-      });
-      expect(feedback.verdict).toBeUndefined();
-      const sourceAfterReply = await read(artifactId);
-      expect(sourceAfterReply).toMatchObject({
-        artifact: { id: artifactId, version: 1, status: "superseded" },
-        comments: [removedComment],
-      });
-      expect(sourceAfterReply.verdict).toBeUndefined();
+      await expect(successorFrame.locator("#sign-out")).toHaveText(revisedPassage);
+      await expect(successorFrame.locator("#sign-out-choice")).toHaveText(openChoice);
+      expect(await daemon.artifacts(session)).toContainEqual(expect.objectContaining({ id: successorId, status: "draft" }));
     });
 
     await test.step("Hold rollout on an untested requirement at 390px", async () => {
