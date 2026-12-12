@@ -53,7 +53,10 @@ export type HunkRange = {
   removedLineCount?: number;
 };
 
-export type WalkTarget =
+export type WalkTarget = {
+  /** The request can only be sent from the target's own session. */
+  ownerSessionId?: string;
+} & (
   | { kind: "file"; filePath: string; artifactId?: string }
   | ({
       kind: "hunk";
@@ -64,8 +67,6 @@ export type WalkTarget =
     } & HunkRange)
   | {
       kind: "needs-eyes";
-      /** The request queue belongs to the bound tab, even in a merged project view. */
-      ownerSessionId?: string;
       what: string;
       why?: string;
       /** The artifact this flagged item points at (debrief needs-your-eyes `artifactRef`). */
@@ -74,7 +75,8 @@ export type WalkTarget =
       artifactId?: string;
       /** Within-artifact anchor, e.g. "debrief:needs-your-eyes:2". */
       itemRef?: string;
-    };
+    }
+);
 
 /** Build the scoped instruction a click emits. Exported + pure so it can be
  *  unit-tested and so the changeset/debrief entry points can't drift on how they
@@ -266,7 +268,7 @@ export function WalkMeThroughButton({
   const offline = useOfflineReason(); // #487 review — act paths gate on the shared offline condition (#467)
   const submitRequest = useArtifactStore((s) => s.submitRequest);
   const replayActive = useReplayStore((s) => s.active);
-  const owner = target.kind === "needs-eyes" ? target.ownerSessionId : undefined;
+  const owner = target.ownerSessionId;
   const wrongSession = useConnectionStore((s) => owner !== undefined && (!owner || owner !== s.sessionId));
   const isStandalone = useIsStandaloneSession();
   // #393 — completion session identity and the toast store are read with
@@ -288,8 +290,8 @@ export function WalkMeThroughButton({
     };
   }, []);
 
-  // Replay cannot accept requests; standalone agents have no reader for this
-  // MCP request queue. Neither mode exposes the affordance.
+  // A scoped explanation belongs in its owner's request queue. Replay and
+  // standalone reviews do not expose that queue.
   if (replayActive || isStandalone || wrongSession) return null;
 
   const requestText = buildWalkMeThroughRequest(target);

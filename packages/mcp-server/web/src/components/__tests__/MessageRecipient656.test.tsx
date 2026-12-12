@@ -45,6 +45,60 @@ describe("#656 item 1 — the message box names its recipient", () => {
     expect(switchSession).toHaveBeenCalledWith("sess-bill-0002");
   });
 
+  it("focuses the new recipient only once an explicit Switch hydrates", () => {
+    useArtifactStore.setState({ agentFilter: "sess-bill-0002" });
+    useConnectionStore.setState({
+      hydrated: true, hydratedBinding: null,
+      switchSession: (sessionId) => useConnectionStore.setState({ sessionId, hydrated: false }),
+    });
+    const previous = render(<MessageInput />);
+    const button = screen.getByRole("button", { name: "Switch to Billing migration" });
+    button.focus();
+    fireEvent.click(button);
+    previous.unmount();
+    render(<MessageInput />);
+    const input = screen.getByRole("textbox", { name: "Message the agent in Billing migration" });
+    expect(input).not.toHaveFocus();
+    act(() => useConnectionStore.setState({ hydrated: true }));
+    expect(input).toHaveFocus();
+  });
+
+  it("does not take focus after a failed Switch or a background rebind", () => {
+    useArtifactStore.setState({ agentFilter: "sess-bill-0002" });
+    useConnectionStore.setState({ hydrated: true, hydratedBinding: null, switchSession: vi.fn() });
+    render(<MessageInput />);
+    const button = screen.getByRole("button", { name: "Switch to Billing migration" });
+    button.focus();
+    fireEvent.click(button);
+    act(() => useConnectionStore.setState({ sessionId: "sess-bill-0002" }));
+    expect(screen.getByRole("textbox", { name: "Message the agent in Billing migration" })).not.toHaveFocus();
+  });
+
+  it.each(["unfocused trigger", "focus moved", "pointer used", "input edited", "page hidden"] as const)(
+    "does not take focus on hydration after %s",
+    (interaction) => {
+      useArtifactStore.setState({ agentFilter: "sess-bill-0002" });
+      useConnectionStore.setState({
+        hydrated: true, hydratedBinding: null,
+        switchSession: (sessionId) => useConnectionStore.setState({ sessionId, hydrated: false }),
+      });
+      render(<><button type="button">Other action</button><MessageInput /></>);
+      const button = screen.getByRole("button", { name: "Switch to Billing migration" });
+      if (interaction !== "unfocused trigger") button.focus();
+      fireEvent.click(button);
+      if (interaction === "focus moved") {
+        const other = screen.getByRole("button", { name: "Other action" });
+        other.focus();
+        other.blur();
+      }
+      if (interaction === "pointer used") fireEvent.pointerDown(document.body);
+      if (interaction === "input edited") fireEvent.input(document.body);
+      if (interaction === "page hidden") fireEvent(window, new Event("pagehide"));
+      act(() => useConnectionStore.setState({ hydrated: true }));
+      expect(screen.getByRole("textbox", { name: "Message the agent in Billing migration" })).not.toHaveFocus();
+    },
+  );
+
   it("#837 names the recipient and offers a Switch when All shows another session's artifact", () => {
     const switchSession = vi.fn();
     useConnectionStore.setState({ switchSession });

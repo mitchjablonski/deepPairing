@@ -57,6 +57,11 @@ interface ConversationRailProps {
   initialFilter?: FilterMode;
 }
 
+// A bare comment ID need not be unique across workers. Don't depend on
+// buildThreads retaining the original object references, either.
+const questionKey = (comment: Comment) =>
+  JSON.stringify([comment.sessionId, comment.target.artifactId, comment.id]);
+
 interface ThreadedRow {
   comment: Comment;
   replies: Comment[];
@@ -102,7 +107,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
   // A reply on a newer artifact can settle an earlier question. Keep the
   // original artifact groups while calculating status across their versions.
   const openQuestions = useMemo(
-    () => unansweredConversationQuestions(commentsByArtifact, sessionThreadOwner),
+    () => new Set(unansweredConversationQuestions(commentsByArtifact, sessionThreadOwner).map(questionKey)),
     [commentsByArtifact, sessionThreadOwner],
   );
   const unansweredQuestions = openQuestions.size;
@@ -153,10 +158,10 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
         comment: root,
         replies,
         artifactId,
-        unanswered: openQuestions.has(root) || replies.some((reply) => openQuestions.has(reply)),
+        unanswered: openQuestions.has(questionKey(root)) || replies.some((reply) => openQuestions.has(questionKey(reply))),
       }));
       // Newest top-level first within the group.
-      threads.sort((a, b) => b.comment.createdAt.localeCompare(a.comment.createdAt));
+      threads.sort((a, b) => (b.comment.createdAt ?? "").localeCompare(a.comment.createdAt ?? ""));
 
       const latestAt = comments
         .map((c) => new Date(c.createdAt).getTime())
@@ -428,7 +433,8 @@ function ThreadEntry({
   const submitReply = async () => {
     if (offline) return; // #477 — refused offline (the control is disabled too)
     // Session-level replies use the bound session at send time.
-    if (comment.target.artifactId === "__session__" &&
+    // In replay let submitComment's read-only guard explain the refusal.
+    if (!useReplayStore.getState().active && comment.target.artifactId === "__session__" &&
         (!sessionThreadOwner || useConnectionStore.getState().sessionId !== sessionThreadOwner)) return;
     const text = replyText.trim();
     if (!text || replySubmitting) return;

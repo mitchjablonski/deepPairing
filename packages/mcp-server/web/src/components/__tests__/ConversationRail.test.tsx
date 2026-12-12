@@ -595,6 +595,34 @@ describe("#407 — a rail reply started in one session never lands in the next",
     expect(screen.getByText("Answer from the sibling session")).toBeInTheDocument();
   });
 
+  it("#837 explains a read-only replay reply when another session is live", async () => {
+    const { useConnectionStore } = await import("../../stores/connection");
+    const { useReplayStore } = await import("../../stores/replay");
+    const { useToastStore } = await import("../../stores/toast");
+    useToastStore.getState().dismissAll();
+    useConnectionStore.setState({ sessionId: "live" });
+    useReplayStore.setState({ active: true, sessionId: "s1" });
+    try {
+      const note = comment({
+        id: "past", artifactId: "__session__", author: "agent",
+        content: "Archived reply", createdAt: "2026-04-26T10:00:00.000Z",
+      });
+      useArtifactStore.getState().addComment(note);
+      render(<ConversationRail onClose={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: /reply in this thread/i }));
+      await userEvent.type(screen.getByRole("textbox"), "Do we still need this?");
+      await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+      await vi.waitFor(() => expect(useToastStore.getState().toasts).toContainEqual(
+        expect.objectContaining({ title: "Commenting is disabled during replay" }),
+      ));
+      expect(screen.getByRole("textbox")).toHaveValue("Do we still need this?");
+      expect(useArtifactStore.getState().comments.__session__).toEqual([note]);
+    } finally {
+      act(() => useReplayStore.setState({ active: false, sessionId: null }));
+      useToastStore.getState().dismissAll();
+    }
+  });
+
   it("a session-level (__session__) Reply resolved after switching A → B does not appear in B's rail, and nothing toasts", async () => {
     const { useConnectionStore } = await import("../../stores/connection");
     const { useToastStore } = await import("../../stores/toast");

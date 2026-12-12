@@ -6,6 +6,7 @@ import { ChangesetArtifact } from "../ChangesetArtifact";
 import { useArtifactStore } from "../../../stores/artifact";
 import { useOverlayStore } from "../../../stores/overlay";
 import { useReplayStore } from "../../../stores/replay";
+import { useConnectionStore } from "../../../stores/connection";
 
 /** A 3-file changeset (middleware.ts, session.ts, session.test.ts). */
 function changeset(overrides: Partial<Artifact["content"]> = {}, artifactOverrides: Partial<Artifact> = {}): Artifact {
@@ -86,6 +87,7 @@ function Harness({ id }: { id: string }) {
 }
 
 beforeEach(() => {
+  useConnectionStore.setState({ sessionId: "s1", activeSessions: [] });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 afterEach(() => {
@@ -94,6 +96,7 @@ afterEach(() => {
   useArtifactStore.getState().reset();
   useOverlayStore.setState({ count: 0 });
   useReplayStore.setState({ active: false });
+  useConnectionStore.setState({ sessionId: null, activeSessions: [] });
 });
 
 describe("ChangesetArtifact — per-file disposition (#175)", () => {
@@ -909,6 +912,37 @@ describe("ChangesetArtifact — the 'Explain this' affordance (O2 #230, P2 truth
     const calls = (fetch as any).mock.calls.filter(([u]: any[]) => String(u).includes("/api/requests"));
     return JSON.parse(calls[calls.length - 1][1].body);
   }
+
+  it("withholds file and hunk requests until the tab switches to the changeset's worker", async () => {
+    const art = changeset({}, { sessionId: "s2" });
+    seed(art);
+    vi.stubGlobal("__dpConnectionStore", useConnectionStore);
+    useConnectionStore.setState({
+      activeSessions: [
+        { sessionId: "s1", title: "Worker A", project: "project", artifactCount: 0, live: true },
+        { sessionId: "s2", title: "Worker B", project: "project", artifactCount: 1, live: true },
+      ],
+    });
+    render(<ChangesetArtifact artifact={art} />);
+    expect(screen.getByText(/Switch to this changeset’s session in the Sessions bar/)).toBeVisible();
+    expect(screen.queryByTestId("walk-me-through-file")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("walk-me-through-hunk")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Review all/i }));
+    expect(screen.queryAllByTestId("walk-me-through-file")).toHaveLength(0);
+    expect(screen.queryAllByTestId("walk-me-through-hunk")).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/api/requests"), expect.anything());
+
+    act(() => useConnectionStore.setState({ sessionId: "s2" }));
+    expect(screen.queryByText(/Switch to this changeset’s session in the Sessions bar/)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("walk-me-through-file")).toHaveLength(3);
+    await userEvent.click(screen.getAllByTestId("walk-me-through-hunk")[0]!);
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/api/requests"),
+      expect.objectContaining({ method: "POST", headers: expect.objectContaining({ "X-Session-Id": "s2" }) }),
+    );
+    expect(lastRequestBody().scope).toMatchObject({ artifactId: art.id, filePath: "auth/middleware.ts" });
+  });
 
   it("emits a well-formed scoped explain request naming the active file", async () => {
     const art = changeset({ reviewState: {} });

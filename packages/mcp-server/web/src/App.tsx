@@ -323,7 +323,7 @@ function LiveApp() {
   // a new identity on every comment event, re-rendering the whole App shell;
   // a primitive selector only re-renders when the count actually changes.
   const unansweredCount = useArtifactStore((s) =>
-    unansweredConversationQuestions(s.comments, replayOn ? replaySessionId : sessionId).size,
+    unansweredConversationQuestions(s.comments, replayOn ? replaySessionId : sessionId).length,
   );
   /**
    * THE CONTEXT BANK — "what am I doing across all my projects".
@@ -877,7 +877,12 @@ function LiveApp() {
   // W1: same decoupling for the conversation rail. Toasts (or future
   // surfaces) can open it via window.dispatchEvent(new CustomEvent("dp:open-conversation")).
   useEffect(() => {
-    const openConv = () => setShowConversation(true);
+    const openConv = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail?.filter === "unanswered") {
+        setConversationFilter("unanswered");
+      }
+      setShowConversation(true);
+    };
     window.addEventListener("dp:open-conversation", openConv);
     return () => window.removeEventListener("dp:open-conversation", openConv);
   }, []);

@@ -13,7 +13,7 @@ import { WAITING_TONE } from "../lib/waitingTone";
 import { LANE_MARKS, NOTHING_GLYPH } from "../lib/laneMarks";
 import { attentionHolds, copyFor, copyLineText, reachForItem, LANE_WORD } from "../lib/attentionCopy";
 import { DemoTag } from "./ProvenanceMarker";
-import { resumePromptFor } from "./ResumeQuestionsBanner";
+import { openWaitingTarget, resumePromptFor } from "./ResumeQuestionsBanner";
 import { RequestPips, RequestResumeButton, useRequestResumeBridge } from "./RequestComposerBanner";
 import { useIsStandaloneSession } from "../lib/standaloneSession";
 
@@ -120,7 +120,8 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
   const comments = useArtifactStore((s) => s.comments);
   const requests = useArtifactStore((s) => s.requests);
   const isStandalone = useIsStandaloneSession();
-  const selectArtifact = useArtifactStore((s) => s.openArtifact);
+  const openArtifact = useArtifactStore((s) => s.openArtifact);
+  const selectArtifact = (id: string) => openWaitingTarget(id, openArtifact);
   const sampleContent = useArtifactStore((s) => s.sampleContent);
   const sampleSessionIds = useArtifactStore((s) => s.sampleSessionIds);
   const connected = useConnectionStore((s) => s.connected);
@@ -131,6 +132,7 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
   const markBlocksSeen = usePreflightBlockStore((s) => s.markSeen);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const replayActive = useReplayStore((s) => s.active);
+  const replaySessionId = useReplayStore((s) => s.sessionId);
   const blocks = usePreflightBlockStore((s) => s.blocks);
   const lastSeenAt = usePreflightBlockStore((s) => s.lastSeenAt);
 
@@ -153,12 +155,12 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
       staleDaemon,
       snapshotUnavailable,
       sessionConflict,
-      replay: replayActive,
+      replay: replayActive, replaySessionId,
       // Unread stance holds (the same boundary the ⋯ gate log uses); a hook
       // `ask` is terminal-held (#430 slice 1 — lib/attentionCopy).
       holds: attentionHolds(blocks, lastSeenAt),
     },
-  }), [artifacts, visibleSelectedArtifactId, comments, requests, isStandalone, sessionLabels, boundSessionId, sampleContent, sampleSessionIds, tabOffline, staleDaemon, snapshotUnavailable, sessionConflict, replayActive, blocks, lastSeenAt]);
+  }), [artifacts, visibleSelectedArtifactId, comments, requests, isStandalone, sessionLabels, boundSessionId, sampleContent, sampleSessionIds, tabOffline, staleDaemon, snapshotUnavailable, sessionConflict, replayActive, replaySessionId, blocks, lastSeenAt]);
 
   const agentGone = noAgentLive(activeSessions);
   // #457 state G — the outage clock (ticks only while disconnected).
@@ -504,7 +506,7 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
               type="button"
               onClick={() => oldestQuestion?.artifactId && selectArtifact(oldestQuestion.artifactId)}
               className={`px-1.5 py-0.5 rounded ${WAITING_TONE.chip} ${WAITING_TONE.chipHover}`}
-              title="Claude exited with your questions open — jump to the oldest one"
+              title="Claude exited with your questions open — open the artifact or conversation with the oldest question"
             >
               💤 Exited · {openQuestionCount} question{openQuestionCount === 1 ? "" : "s"} still open
             </button>
