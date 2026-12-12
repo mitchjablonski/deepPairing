@@ -193,3 +193,37 @@ for (const vp of VIEWPORTS) {
     }
   });
 }
+
+// #871 (Sol) — follow the LAST target all the way: the row that was hardest to
+// reach must land on the right project, worker (session) and artifact.
+test("the last pending row opens the right project, worker and artifact", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  const dialog = await openInbox(page);
+  const lastRow = dialog.getByTestId("inbox-row").last();
+  await lastRow.scrollIntoViewIfNeeded();
+  const artifactId = (await lastRow.getAttribute("data-artifact-id"))!;
+  const name = artifactId.replace(/-\d+$/, "");
+  const n = NAMES.indexOf(name);
+  expect(n, `last row ${artifactId} belongs to a seeded project`).toBeGreaterThan(0);
+  const target = daemons[n]!;
+
+  const verified = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/inbox/verify");
+  await lastRow.click();
+  expect(await (await verified).json()).toEqual({ verified: true });
+  const openPeer = dialog.getByTestId("inbox-open-peer");
+  await expect(openPeer).toHaveText(`Open in ${name} ↗`);
+  const [peerTab] = await Promise.all([context.waitForEvent("page"), openPeer.click()]);
+  await peerTab.waitForURL(`${target.base}/?session=s_${n}&artifact=${artifactId}&view=focus`);
+  await expect(peerTab.getByTestId("focus-view")).toBeVisible({ timeout: 20_000 });
+  // The artifact...
+  await expect(peerTab.locator("[data-dp-pane]")).toHaveAttribute("data-artifact-id", artifactId);
+  await expect(peerTab.getByTestId("focus-view")).toContainText(`${name}: step`);
+  // ...in the right worker (session) of the right project.
+  await expect.poll(() => peerTab.evaluate(() => {
+    const st = (window as unknown as { __dpConnectionStore?: { getState(): { sessionId: string | null; projectRoot: string | null } } })
+      .__dpConnectionStore?.getState();
+    return { sessionId: st?.sessionId ?? null, projectRoot: st?.projectRoot ?? null };
+  }), { timeout: 15_000 }).toEqual({ sessionId: `s_${n}`, projectRoot: target.root });
+  expect(await peerTab.evaluate(() => window.opener)).toBeNull();
+  await peerTab.close();
+});

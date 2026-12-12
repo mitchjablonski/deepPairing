@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   actionableCount,
   actionableProjectCount,
+  settledKey,
   checkProjectParam,
   groupInbox,
   inboxAge,
@@ -121,13 +122,24 @@ describe("grouping and THE amber number", () => {
     ]);
     expect(actionableCount(inbox)).toBe(2);
     expect(actionableProjectCount(inbox)).toBe(2);
-    const settled = new Set(["here"]);
+    const settled = new Set([settledKey("s1", "here")]);
     expect(actionableCount(inbox, settled)).toBe(1);
     expect(actionableProjectCount(inbox, settled)).toBe(1);
     // Same age and project: the id breaks the tie.
     expect(groupInbox(inbox, settled).blocking.map((i) => i.artifactId)).toEqual(["demo", "peer"]);
     // A PEER item with the same id as a settled local artifact stays.
     expect(actionableCount(inboxOf([base({ artifactId: "here" })]), settled)).toBe(1);
+  });
+
+  it("settled is scoped to (session, artifact): another worker's same short id stays", () => {
+    const inbox = inboxOf([
+      base({ artifactId: "plan_1", sessionId: "s_worker_a", isSelf: true }),
+      base({ artifactId: "plan_1", sessionId: "s_worker_b", isSelf: true }),
+    ]);
+    const settled = new Set([settledKey("s_worker_a", "plan_1")]);
+    expect(actionableCount(inbox, settled)).toBe(1);
+    const rows = groupInbox(inbox, settled).blocking;
+    expect(rows.map((i) => i.sessionId)).toEqual(["s_worker_b"]);
   });
 
   it("items past the server's cap still count", () => {

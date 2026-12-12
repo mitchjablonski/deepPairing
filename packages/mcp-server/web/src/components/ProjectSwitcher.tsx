@@ -4,7 +4,7 @@ import { useConnectionStore } from "../stores/connection";
 import { useArtifactStore } from "../stores/artifact";
 import { useInboxStore } from "../stores/inbox";
 import { usePollingWhenVisible } from "../hooks/usePollingWhenVisible";
-import { actionableCount, actionableProjectCount, type InboxItem } from "../lib/inbox";
+import { actionableCount, actionableProjectCount, settledKey, type InboxItem } from "../lib/inbox";
 import { InboxPanel } from "./InboxPanel";
 
 /**
@@ -46,10 +46,12 @@ export function ProjectSwitcher() {
 
   // This tab's own items that its LIVE store already knows are answered: the
   // row (and the count) drops the moment you respond here, not at the next poll.
+  // #848 (Sol) — keyed by (sessionId, artifactId): another worker's pending
+  // item with the same short id is NOT settled by this one.
   const settledHere = useMemo(() => {
-    const ids = new Set<string>();
-    for (const a of artifacts) if (a.status !== "draft") ids.add(a.id);
-    return ids;
+    const keys = new Set<string>();
+    for (const a of artifacts) if (a.status !== "draft") keys.add(settledKey(a.sessionId, a.id));
+    return keys;
   }, [artifacts]);
 
   const refresh = (fresh = false) => {
@@ -120,10 +122,16 @@ export function ProjectSwitcher() {
     }
   };
 
-  /** Select a row of THIS project in place when the live store has it. */
+  /**
+   * Select a row of THIS project in place — only when that is unambiguous:
+   * the live store holds exactly one artifact with this id, and it belongs to
+   * the item's session (`dp:focus-artifact` carries the id alone). Otherwise
+   * return false and the row's own link — the exact `?session=&artifact=`
+   * deep link — does the navigation (#848, Sol).
+   */
   const openHere = (item: InboxItem): boolean => {
-    const known = useArtifactStore.getState().artifacts.some((a) => a.id === item.artifactId);
-    if (!known) return false;
+    const sameId = useArtifactStore.getState().artifacts.filter((a) => a.id === item.artifactId);
+    if (sameId.length !== 1 || sameId[0]!.sessionId !== item.sessionId) return false;
     window.dispatchEvent(new CustomEvent("dp:focus-artifact", { detail: { artifactId: item.artifactId } }));
     setOpen(false);
     return true;

@@ -49,6 +49,12 @@ interface InboxState {
   error: string | null;
   /** Client clock of the last successful read (the "updated Ns ago" line). */
   loadedAt: number | null;
+  /**
+   * Bumped every time a read lands. A click-time check is bound to the
+   * generation it started in: a completion from an older generation is
+   * discarded, never applied to rows the newer read produced (#848, Sol).
+   */
+  generation: number;
   load: (opts?: { fresh?: boolean }) => Promise<void>;
   /**
    * Ask THIS page's daemon to probe the row's port now: does it still serve
@@ -67,6 +73,7 @@ export const useInboxStore = create<InboxState>((set) => ({
   loading: false,
   error: null,
   loadedAt: null,
+  generation: 0,
 
   load: ({ fresh } = {}) => {
     // Coalesce: a poll that lands during an in-flight read rides it.
@@ -83,7 +90,7 @@ export const useInboxStore = create<InboxState>((set) => ({
         const inbox = normalizeInbox(await res.json());
         if (!inbox) throw new Error("The daemon returned an unreadable inbox");
         if (id !== requestSeq) return;
-        set({ inbox, loading: false, error: null, loadedAt: Date.now() });
+        set((st) => ({ inbox, loading: false, error: null, loadedAt: Date.now(), generation: st.generation + 1 }));
       } catch (err) {
         if (id !== requestSeq) return;
         set({ loading: false, error: err instanceof Error ? err.message : "Couldn't load the inbox" });
@@ -114,6 +121,6 @@ export const useInboxStore = create<InboxState>((set) => ({
     inFlight = null;
     requestSeq++;
     companionToken = undefined;
-    set({ inbox: null, loading: false, error: null, loadedAt: null });
+    set((st) => ({ inbox: null, loading: false, error: null, loadedAt: null, generation: st.generation + 1 }));
   },
 }));

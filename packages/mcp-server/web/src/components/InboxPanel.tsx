@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useInboxStore } from "../stores/inbox";
 import {
   askLabel,
@@ -76,26 +76,41 @@ function Row({
   onNavigate: () => void;
 }) {
   const verifyPeer = useInboxStore((s) => s.verifyPeer);
-  const loadedAt = useInboxStore((s) => s.loadedAt);
-  const [checking, setChecking] = useState(false);
-  // The click-time check said no: disabled until the next successful read.
-  const [refused, setRefused] = useState(false);
+  const generation = useInboxStore((s) => s.generation);
+  const linked = inboxDestination(item);
+  // #848 (Sol) — every click-time result is bound to the EXACT destination it
+  // checked (the href carries host, port and project hash) and to the inbox
+  // generation it started in. The React key survives a refresh that moves
+  // the same item to another port, so an outcome is only honoured while both
+  // still match; anything else is a stale completion and is ignored.
+  const binding = linked.kind === "peer" ? `${generation}|${linked.href}` : null;
+  const bindingRef = useRef(binding);
+  bindingRef.current = binding;
+  // Each outcome remembers the binding it belongs to; it applies only while
+  // that binding is current. A new read (new generation) therefore clears a
+  // refusal (refresh retries) and retires an old verified link.
+  const [checking, setChecking] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   // The click-time check said yes: an explicit link the human clicks THEMSELF
   // (a real user gesture — never a script-opened tab a popup blocker can eat).
-  const [verifiedAt, setVerifiedAt] = useState<number | null>(null);
+  const [verified, setVerified] = useState<{ binding: string; href: string } | null>(null);
+  const isChecking = binding !== null && checking === binding;
+  const isRefused = binding !== null && refused === binding;
+  const verifiedHref = binding !== null && verified?.binding === binding ? verified.href : null;
+  // Keyboard activation replaces the focused button with the link; carry
+  // focus to it so the next Enter opens the tab.
+  const focusLinkRef = useRef(false);
+  const linkRef = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
-    // A fresh inbox read is a fresh chance: refused rows recover, and an old
-    // verification is not carried over to new data.
-    setRefused(false);
-    setVerifiedAt(null);
-  }, [loadedAt]);
-  useEffect(() => {
-    if (verifiedAt === null) return;
-    const t = setTimeout(() => setVerifiedAt(null), VERIFIED_LINK_TTL_MS);
+    if (verifiedHref === null) return;
+    if (focusLinkRef.current) {
+      focusLinkRef.current = false;
+      linkRef.current?.focus();
+    }
+    const t = setTimeout(() => setVerified(null), VERIFIED_LINK_TTL_MS);
     return () => clearTimeout(t);
-  }, [verifiedAt]);
-  const linked = inboxDestination(item);
-  const dest = linked.kind === "peer" && refused ? ({ kind: "unverified" } as const) : linked;
+  }, [verifiedHref]);
+  const dest = linked.kind === "peer" && isRefused ? ({ kind: "unverified" } as const) : linked;
   const clickable = dest.kind === "here" || dest.kind === "peer";
   const age = inboxAge(item.createdAt, now);
   const hint =
@@ -104,7 +119,7 @@ function Row({
       : dest.kind === "peer"
         ? `Opens in ${item.projectName}'s companion (new tab)`
         : dest.kind === "unverified"
-          ? refused
+          ? isRefused
             ? `Couldn't confirm ${item.projectName} still runs there. Refresh to retry, or open its companion to act`
             : `Open ${item.projectName}'s companion to act; its daemon can't confirm a direct link`
           : `Offline: nothing is serving ${item.projectName} right now; act on it once its companion is running again`;
@@ -206,8 +221,7 @@ function Row({
   //     click in a NEW, isolated tab (noopener, noreferrer). The panel stays
   //     open meanwhile, so nothing is lost if they don't follow it. The
   //     destination re-checks `project=` before it binds anything.
-  const href = dest.href;
-  if (verifiedAt !== null) {
+  if (verifiedHref !== null) {
     return (
       <div
         className={`${base} bg-surface-hover/50`}
@@ -218,7 +232,8 @@ function Row({
         <span className="flex-1 min-w-0 flex flex-col gap-1">
           <span className="flex items-start gap-2">{inner}</span>
           <a
-            href={href}
+            ref={linkRef}
+            href={verifiedHref}
             target="_blank"
             rel="noopener noreferrer"
             onClick={onNavigate}
@@ -231,20 +246,32 @@ function Row({
       </div>
     );
   }
-  const check = async () => {
-    if (checking) return;
-    setChecking(true);
+  const checkedHref = dest.href;
+  const check = async (byKeyboard: boolean) => {
+    const started = binding;
+    if (started === null || checking === started) return;
+    setChecking(started);
+    // Probe exactly what this row shows now (port and hash from this item).
     const ok = await verifyPeer(item);
-    setChecking(false);
-    if (ok) setVerifiedAt(Date.now());
-    else setRefused(true);
+    // Stale completion: the row was refreshed (new generation) or moved to
+    // another destination while the probe ran. Its outcome belongs to a
+    // destination this row no longer shows, so drop it.
+    setChecking((c) => (c === started ? null : c));
+    if (bindingRef.current !== started) return;
+    if (ok) {
+      focusLinkRef.current = byKeyboard;
+      setVerified({ binding: started, href: checkedHref });
+    } else {
+      setRefused(started);
+    }
   };
   return (
     <button
       type="button"
-      onClick={() => void check()}
-      disabled={checking}
-      aria-busy={checking}
+      // detail === 0: activated by keyboard (Enter/Space), not a pointer.
+      onClick={(e) => void check(e.detail === 0)}
+      disabled={isChecking}
+      aria-busy={isChecking}
       title={hint}
       className={`${base} hover:bg-surface-hover cursor-pointer disabled:cursor-progress`}
       data-testid="inbox-row"
@@ -252,7 +279,7 @@ function Row({
       data-dest="peer"
     >
       {inner}
-      {checking && <span className="text-2xs text-text-muted self-center shrink-0" role="status">checking…</span>}
+      {isChecking && <span className="text-2xs text-text-muted self-center shrink-0" role="status">checking…</span>}
     </button>
   );
 }

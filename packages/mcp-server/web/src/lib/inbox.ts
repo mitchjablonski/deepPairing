@@ -158,16 +158,29 @@ export interface InboxGroups {
 }
 
 /**
+ * #848 (Sol) — the key for "this tab's live store already knows this item is
+ * answered": (sessionId, artifactId), never the artifact id alone. Two workers
+ * can hold the same short id, and a settled artifact in one session must not
+ * hide another session's pending item.
+ */
+export function settledKey(sessionId: string, artifactId: string): string {
+  return `${sessionId}\u0000${artifactId}`;
+}
+
+const isSettled = (i: InboxItem, settledHere: ReadonlySet<string>): boolean =>
+  i.isSelf && settledHere.has(settledKey(i.sessionId, i.artifactId));
+
+/**
  * The rows to show, grouped, with this tab's own answered items removed.
  *
- * `settledHere` is the set of this project's artifact ids the tab's LIVE store
- * already knows are no longer drafts: answering in this tab drops the row at
- * once, without waiting for the next poll.
+ * `settledHere` holds `settledKey(sessionId, artifactId)` for this project's
+ * artifacts the tab's LIVE store already knows are no longer drafts: answering
+ * in this tab drops the row at once, without waiting for the next poll.
  */
 export function groupInbox(inbox: Inbox | null, settledHere: ReadonlySet<string> = new Set()): InboxGroups {
   const groups: InboxGroups = { blocking: [], review: [], offline: [] };
   if (!inbox) return groups;
-  const rows = inbox.items.filter((i) => !(i.isSelf && settledHere.has(i.artifactId))).sort(compareInboxItems);
+  const rows = inbox.items.filter((i) => !isSettled(i, settledHere)).sort(compareInboxItems);
   for (const i of rows) {
     if (!i.live) groups.offline.push(i);
     else if (i.tier === "blocking") groups.blocking.push(i);
@@ -184,7 +197,7 @@ export function groupInbox(inbox: Inbox | null, settledHere: ReadonlySet<string>
 export function actionableCount(inbox: Inbox | null, settledHere: ReadonlySet<string> = new Set()): number {
   if (!inbox) return 0;
   const listed = inbox.items.filter((i) => i.live && !i.demo);
-  const settled = listed.filter((i) => i.isSelf && settledHere.has(i.artifactId)).length;
+  const settled = listed.filter((i) => isSettled(i, settledHere)).length;
   // Rows past the server's list cap are counted by totals.actionable but not
   // listed; keep them in the number.
   const unlisted = Math.max(0, inbox.totals.actionable - listed.length);
@@ -198,7 +211,7 @@ export function actionableProjectCount(inbox: Inbox | null, settledHere: Readonl
   for (const i of inbox.items) {
     // The server's canonical (path.resolve'd) root, compared exactly — never
     // case-folded: case-distinct Linux roots are distinct projects.
-    if (i.live && !i.demo && !(i.isSelf && settledHere.has(i.artifactId))) roots.add(i.projectRoot);
+    if (i.live && !i.demo && !isSettled(i, settledHere)) roots.add(i.projectRoot);
   }
   return roots.size;
 }

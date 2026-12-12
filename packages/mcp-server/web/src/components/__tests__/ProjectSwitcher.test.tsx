@@ -20,6 +20,11 @@ interface FakeDaemon {
   peerHashByPort: Record<number, string>;
   /** Companion credential the fake daemon expects (as the real one does). */
   companionToken: string;
+  /**
+   * When set, verify answers are HELD until the test releases them (in any
+   * order), the way a slow probe of a busy port answers late.
+   */
+  heldVerifies?: Array<{ port: number; release: (verified: boolean) => void }>;
 }
 
 function installFakeDaemon(state: FakeDaemon): void {
@@ -37,6 +42,11 @@ function installFakeDaemon(state: FakeDaemon): void {
     } else if (url.pathname === "/api/inbox/verify") {
       if (!companion) return new Response("{}", { status: 403 });
       const port = Number(url.searchParams.get("port"));
+      if (state.heldVerifies) {
+        const held = state.heldVerifies;
+        const verified = await new Promise<boolean>((resolve) => held.push({ port, release: resolve }));
+        return new Response(JSON.stringify({ verified }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
       body = { verified: state.peerHashByPort[port] === url.searchParams.get("hash") };
     }
     return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -179,7 +189,7 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
 
   it("an item answered in this tab leaves the count at once", async () => {
     daemon.inbox = inboxOf([
-      item({ artifactId: "plan_ttl", projectRoot: "/src/auth", projectName: "auth-service", isSelf: true, port: 29001 }),
+      item({ artifactId: "plan_ttl", projectRoot: "/src/auth", projectName: "auth-service", isSelf: true, port: 29001, sessionId: "s_auth" }),
       item({ artifactId: "dec_idem", type: "decision" }),
     ]);
     const plan = { id: "plan_ttl", type: "plan", status: "draft", title: "A plan", content: {}, version: 1, sessionId: "s_auth", createdAt: new Date().toISOString() } as unknown as Artifact;
@@ -257,6 +267,89 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     await waitFor(() => expect(screen.getByTestId("inbox-row").getAttribute("data-dest")).toBe("peer"));
     await userEvent.click(screen.getByTestId("inbox-row"));
     expect(await screen.findByTestId("inbox-open-peer")).toBeInTheDocument();
+  });
+
+  it("a check that completes after the row moved to another port is discarded (success or failure)", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision", port: 29002 })]);
+    daemon.heldVerifies = [];
+    render(<ProjectSwitcher />);
+    await screen.findByTestId("inbox-count");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    await userEvent.click(await screen.findByTestId("inbox-row"));
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(1));
+    expect(daemon.calls).toContain("/api/inbox/verify?port=29002&hash=bbbb0002");
+
+    // The same project/session/artifact now answers on another port.
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision", port: 29007 })]);
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    await waitFor(() => expect(daemon.calls.filter((c) => c.startsWith("/api/inbox?")).length).toBeGreaterThan(0));
+    // Check on the NEW port, then let the OLD probe (port A) succeed last.
+    await waitFor(() => expect(screen.getByTestId("inbox-row")).not.toBeDisabled());
+    await userEvent.click(screen.getByTestId("inbox-row"));
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(2));
+    expect(daemon.heldVerifies![1]!.port).toBe(29007);
+    await act(async () => daemon.heldVerifies![0]!.release(true));
+    // Port A's success does not verify the row that now points at B.
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inbox-row").getAttribute("data-dest")).toBe("peer");
+    await act(async () => daemon.heldVerifies![1]!.release(true));
+    const link = await screen.findByTestId("inbox-open-peer");
+    expect(link.getAttribute("href")).toBe("http://localhost:29007/?session=s_bill&artifact=dec_idem&view=focus&project=bbbb0002");
+
+    // And the reverse: a LATE FAILURE from an old destination never disables
+    // the current one.
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision", port: 29008 })]);
+    daemon.heldVerifies = [];
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    await waitFor(() => expect(screen.getByTestId("inbox-row").getAttribute("data-dest")).toBe("peer"));
+    await userEvent.click(screen.getByTestId("inbox-row"));
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(1));
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision", port: 29009 })]);
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    await waitFor(() => expect(screen.getByTestId("inbox-row")).not.toBeDisabled());
+    await act(async () => daemon.heldVerifies![0]!.release(false));
+    const row = screen.getByTestId("inbox-row");
+    expect(row.getAttribute("data-dest")).toBe("peer");
+    expect(row).not.toBeDisabled();
+  });
+
+  it("keyboard activation moves focus from the removed button to the verified link", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
+    render(<ProjectSwitcher />);
+    await screen.findByTestId("inbox-count");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    const row = await screen.findByTestId("inbox-row");
+    row.focus();
+    await userEvent.keyboard("{Enter}");
+    const link = await screen.findByTestId("inbox-open-peer");
+    await waitFor(() => expect(document.activeElement).toBe(link));
+  });
+
+  it("a settled local artifact neither hides nor opens another worker's item with the same short id", async () => {
+    daemon.inbox = inboxOf([
+      item({ artifactId: "plan_1", projectRoot: "/src/auth", projectName: "auth-service", projectHash: "aaaa0001", isSelf: true, port: 29001, sessionId: "s_worker_b" }),
+    ]);
+    // This tab's store holds worker A's plan_1, already approved.
+    const mine = { id: "plan_1", type: "plan", status: "approved", title: "Mine", content: {}, version: 1, sessionId: "s_worker_a", createdAt: new Date().toISOString() } as unknown as Artifact;
+    useArtifactStore.setState({ artifacts: [mine] });
+    const focused: unknown[] = [];
+    const onFocus = (e: Event) => focused.push((e as CustomEvent).detail);
+    window.addEventListener("dp:focus-artifact", onFocus);
+    try {
+      render(<ProjectSwitcher />);
+      expect((await screen.findByTestId("inbox-count")).textContent).toBe("1");
+      await userEvent.click(screen.getByTestId("project-switcher"));
+      const row = await screen.findByTestId("inbox-row");
+      // The row is worker B's, and its link is the exact session deep link.
+      expect(row.getAttribute("href")).toContain("session=s_worker_b");
+      expect(row.getAttribute("href")).toContain("artifact=plan_1");
+      // Clicking does not focus worker A's plan_1 in place.
+      row.addEventListener("click", (e) => e.preventDefault()); // jsdom: no real navigation
+      await userEvent.click(row);
+      expect(focused).toEqual([]);
+    } finally {
+      window.removeEventListener("dp:focus-artifact", onFocus);
+    }
   });
 
   it("without the companion credential (the VS Code webview): counts only, and a pointer to the browser", async () => {
