@@ -568,6 +568,49 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     }
   });
 
+  it("a middle-click (auxclick) on an expired link is refused too", async () => {
+    await openWith([item({ artifactId: "dec_idem", type: "decision" })]);
+    await userEvent.click(rowOf("dec_idem"));
+    const link = await screen.findByTestId("inbox-open-peer");
+    // Within its deadline, a middle-click is left alone.
+    const fresh = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    act(() => {
+      link.dispatchEvent(fresh);
+    });
+    expect(fresh.defaultPrevented).toBe(false);
+    expect(screen.getByTestId("inbox-open-peer")).toBe(link);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 20_001);
+    try {
+      const late = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+      act(() => {
+        link.dispatchEvent(late);
+      });
+      expect(late.defaultPrevented).toBe(true);
+      expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("a focused row that vanishes while Refresh is busy hands focus to Refresh", async () => {
+    await openWith([item({ artifactId: "dec_idem", type: "decision" }), item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" })]);
+    await focusVerifiedLink("dec_idem");
+    const snap = normalizeInbox({ scope: "full", ...inboxOf([item({ artifactId: "dec_other", type: "decision", sessionId: "s_o" })]) })!;
+    // A read is in flight (Refresh busy) when the row disappears.
+    act(() => {
+      useInboxStore.setState((st) => ({ ...acceptInboxSnapshot(st, snap), loading: true }));
+    });
+    const refresh = screen.getByTestId("inbox-refresh");
+    expect(refresh).toHaveAttribute("aria-disabled", "true");
+    expect(refresh).not.toBeDisabled();
+    expect(document.activeElement).toBe(refresh);
+    // Busy: activating it starts no second read.
+    const before = daemon.calls.filter((c) => c.startsWith("/api/inbox")).length;
+    await userEvent.keyboard("{Enter}");
+    expect(daemon.calls.filter((c) => c.startsWith("/api/inbox")).length).toBe(before);
+    act(() => useInboxStore.setState({ loading: false }));
+  });
+
   it("reads batched into one render (A → B → A) still retire the verification", async () => {
     const atA = [item({ artifactId: "dec_idem", type: "decision", port: 29002 })];
     const atB = [item({ artifactId: "dec_idem", type: "decision", port: 29007 })];

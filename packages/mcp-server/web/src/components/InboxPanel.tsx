@@ -116,6 +116,13 @@ function Row({
    * was verified for — checked again at ACTIVATION, not only by the timer (a
    * throttled or late timer must never leave an expired link working).
    */
+  /** Expired or no longer this row's destination: refuse, fall back to the check button. */
+  const refuseStaleActivation = (e: MouseEvent<HTMLAnchorElement>): boolean => {
+    if (linkStillGood()) return false;
+    e.preventDefault();
+    setVerified(null);
+    return true;
+  };
   const linkStillGood = (): boolean =>
     verified !== null && Date.now() < verified.at + VERIFIED_LINK_TTL_MS && stillCurrent(verified.epoch, verified.href);
   // FOCUS (Astra/Sol): the check button stays focusable while busy. When the
@@ -141,7 +148,10 @@ function Row({
     if (focusLinkRef.current && linkRef.current) {
       focusLinkRef.current = false;
       restoreFocusRef.current = false;
-      linkRef.current.focus();
+      // Only if nothing else took focus before this commit: the button that
+      // started the check is gone, so focus has dropped to <body>.
+      const active = document.activeElement;
+      if (!active || active === document.body || !active.isConnected) linkRef.current.focus();
       return;
     }
     if (!restoreFocusRef.current) return;
@@ -291,14 +301,12 @@ function Row({
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => {
-              if (!linkStillGood()) {
-                // Expired or no longer this row's destination: don't open;
-                // fall back to the check button (focus follows, see above).
-                e.preventDefault();
-                setVerified(null);
-                return;
-              }
+              if (refuseStaleActivation(e)) return;
               onNavigate();
+            }}
+            // Middle-click opens a tab too: same deadline/destination check.
+            onAuxClick={(e) => {
+              if (e.button === 1 && refuseStaleActivation(e)) return;
             }}
             className="self-start ml-7 px-2 py-0.5 rounded text-2xs font-medium bg-accent-blue-dim text-accent-blue hover:underline"
             data-testid="inbox-open-peer"
@@ -478,9 +486,14 @@ export function InboxPanel({
           {" · "}
           <button
             type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            className="underline hover:text-text-primary cursor-pointer disabled:opacity-50"
+            // aria-disabled + an in-flight guard, not `disabled`: Refresh is
+            // the focus fallback when a focused row vanishes, and a disabled
+            // button can't take focus while a read is in flight.
+            onClick={() => {
+              if (!loading) onRefresh();
+            }}
+            aria-disabled={loading || undefined}
+            className="underline hover:text-text-primary cursor-pointer aria-disabled:opacity-50 aria-disabled:cursor-progress"
             data-testid="inbox-refresh"
           >
             refresh
