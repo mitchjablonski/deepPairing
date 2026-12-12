@@ -4,6 +4,7 @@ import { RESPOND_COMPOSER_TYPES } from "../../lib/respondComposer";
 import { useIsPresent } from "motion/react";
 import type { Artifact } from "@deeppairing/shared";
 import { useArtifactStore, rootArtifactId } from "../../stores/artifact";
+import { focusExactArtifact } from "../../lib/plan-step-comments";
 import { useDraft, clearDraftIfUnchanged } from "../../hooks/useDraft";
 import { useToastStore } from "../../stores/toast";
 import { useConnectionStore } from "../../stores/connection";
@@ -197,6 +198,12 @@ export function ArtifactStatusActions({
   presentRef.current = isPresent;
   const updateArtifactStatus = useArtifactStore((s) => s.updateArtifactStatus);
   const submitComment = useArtifactStore((s) => s.submitComment);
+  // #885 — the newer version a superseded footer links back to.
+  // In replay, only a successor that already exists at the cursor (the one
+  // openArtifactExact will accept), never one from later in the history.
+  const replayCursor = useReplayStore((s) => (s.active ? s.cursor : ""));
+  const successor = useArtifactStore((s) => s.artifacts.find((a) =>
+    a.parentId === artifact.id && !(replayCursor && a.createdAt > replayCursor)));
   const autonomyLevel = useConnectionStore((s) => s.autonomyLevel);
   const commentRef = useRef<HTMLTextAreaElement>(null);
 
@@ -654,8 +661,18 @@ export function ArtifactStatusActions({
 
   if (artifact.status === "superseded") {
     return (
-      <div className="pt-2 border-t border-border-default">
+      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border-default">
         <span className="text-xs text-text-muted italic">Superseded by newer version</span>
+        {/* #885 — the way back from a read-only earlier version. */}
+        {successor && (
+          <button
+            type="button"
+            onClick={() => focusExactArtifact(successor.id)}
+            className="inline-flex items-center min-h-[24px] px-1.5 rounded text-xs text-accent-blue hover:underline hover:bg-surface-hover"
+          >
+            Open v{successor.version} →
+          </button>
+        )}
       </div>
     );
   }

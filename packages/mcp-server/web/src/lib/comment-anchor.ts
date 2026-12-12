@@ -90,7 +90,12 @@ export function scrollToAnchorAfterRender(artifactId: string, anchorKey: string,
   const opener = document.activeElement;
   const tryScroll = (retries: number) => {
     // Never pull the reviewer back after they moved to a different control.
-    const stillHere = document.activeElement === opener || document.activeElement === document.body;
+    // #885 — the newly selected pane taking focus from the leaving one (the
+    // ArtifactPane exit hand-off) is still this jump, not the reviewer moving.
+    const active = document.activeElement;
+    const enteringPane = active instanceof HTMLElement && active.hasAttribute("data-dp-pane") &&
+      active.getAttribute("data-artifact-id") === artifactId;
+    const stillHere = active === opener || active === document.body || enteringPane;
     if (scrollToAnchor(artifactId, anchorKey, focusNotes && stillHere)) return;
     if (retries > 0) requestAnimationFrame(() => tryScroll(retries - 1));
   };

@@ -935,21 +935,70 @@ describe("connection store — handleMessage dispatch", () => {
       expect(useConnectionStore.getState().connected).toBe(false);
     });
 
-    it("#711 gate 4 — records `review_ended` for the bound session only, and a reconnect clears it", async () => {
+    it("#711 gate 4 — only records End for the bound session and keeps durable End across reconnects", async () => {
       useConnectionStore.getState().connect("s1");
+      const ended = { endedAt: "2026-11-28T10:00:00.000Z", code: "session_ended" };
+      activeAdapter.emit({ type: "review_ended", sessionId: "s2", ...ended });
       expect(useConnectionStore.getState().reviewEnded).toBeNull();
-      activeAdapter.emit({ type: "review_ended", sessionId: "s2", endedAt: "2026-11-28T10:00:00.000Z", code: "session_ended" });
+      activeAdapter.emit({ type: "review_ended", sessionId: "s1", ...ended });
+      expect(useConnectionStore.getState().reviewEnded).toEqual(ended);
+
+      activeAdapter.disconnect();
+      activeAdapter.connect();
+      expect(useConnectionStore.getState().reviewEnded).toEqual(ended);
+      useConnectionStore.getState().switchSession("s1");
       await flush();
+      expect(activeAdapter.switchedSessions).toEqual(["s1"]);
+      expect(useConnectionStore.getState().reviewEnded).toEqual(ended);
+
+      useConnectionStore.getState().disconnect();
+      activeAdapter = new FakeAdapter();
+      useConnectionStore.getState().connect("s1");
+      expect(useConnectionStore.getState().reviewEnded).toEqual(ended);
+      useConnectionStore.getState().switchSession("s2");
       expect(useConnectionStore.getState().reviewEnded).toBeNull();
-      activeAdapter.emit({ type: "review_ended", sessionId: "s1", endedAt: "2026-11-28T10:00:00.000Z", code: "session_ended" });
-      await flush();
-      expect(useConnectionStore.getState().reviewEnded).toEqual({ endedAt: "2026-11-28T10:00:00.000Z", code: "session_ended" });
-      // The daemon re-sends End on every connect while it holds.
+      activeAdapter.emit({ type: "review_ended", sessionId: "s1", ...ended });
+      expect(useConnectionStore.getState().reviewEnded).toBeNull();
+    });
+
+    it("#711 gate 4 — clears a repairable invalid marker on reconnect", () => {
+      useConnectionStore.getState().connect("s1");
+      activeAdapter.emit({ type: "review_ended", sessionId: "s1", code: "session_marker_invalid" });
+      expect(useConnectionStore.getState().reviewEnded).toEqual({ code: "session_marker_invalid" });
+
+      activeAdapter.disconnect();
       activeAdapter.connect();
       expect(useConnectionStore.getState().reviewEnded).toBeNull();
-      activeAdapter.emit({ type: "review_ended", sessionId: "s1", code: "session_marker_invalid" });
+    });
+
+    it("clears durable End before opening a fresh adapter for a different session", () => {
+      useConnectionStore.getState().connect("s1");
+      activeAdapter.emit({ type: "review_ended", sessionId: "s1", code: "session_ended" });
+      useConnectionStore.getState().disconnect();
+      activeAdapter = new FakeAdapter();
+      useConnectionStore.getState().connect("s2");
+
+      expect(useConnectionStore.getState().sessionId).toBe("s2");
+      expect(useConnectionStore.getState().reviewEnded).toBeNull();
+    });
+
+    it.each([false, true])("scopes End to the project binding when a session id is reused (new End: %s)", async (newEnd) => {
+      useConnectionStore.getState().connect("s1");
+      const state = { sessionId: "s1", artifacts: [], comments: [], requests: [], decisions: [] };
+      activeAdapter.emit({ type: "connected", projectRoot: "/old", projectHash: "old", state });
       await flush();
-      expect(useConnectionStore.getState().reviewEnded).toEqual({ code: "session_marker_invalid" });
+      activeAdapter.emit({ type: "review_ended", sessionId: "s1", code: "session_ended" });
+
+      activeAdapter.disconnect();
+      activeAdapter.connect();
+      activeAdapter.emit({ type: "connected", projectRoot: "/new", projectHash: "new", state });
+      if (newEnd) {
+        activeAdapter.emit({ type: "review_ended", sessionId: "s1", code: "session_marker_invalid" });
+      }
+      await flush();
+
+      expect(useConnectionStore.getState().projectRoot).toBe("/new");
+      expect(useConnectionStore.getState().reviewEnded).toEqual(newEnd ? { code: "session_marker_invalid" } : null);
     });
 
     it("pushes an info toast on `feedback_received` (Q5 pair-tempo signal)", async () => {
