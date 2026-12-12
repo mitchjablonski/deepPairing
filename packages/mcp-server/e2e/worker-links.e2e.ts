@@ -7,7 +7,7 @@ import { expect, test, type Page } from "./test.js";
 
 // #837 — start at the MCP boundary. The field launcher supplies the native IDs.
 // Exercise two real wrappers in one project without contacting a model.
-async function present(daemon: AttentionDaemon, client: Client, title: string) {
+async function connectWorker(daemon: AttentionDaemon, client: Client) {
   const nativeId = randomUUID();
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -22,6 +22,10 @@ async function present(daemon: AttentionDaemon, client: Client, title: string) {
     stderr: "ignore",
   });
   await client.connect(transport, { timeout: 15_000 });
+  return nativeId;
+}
+
+async function present(daemon: AttentionDaemon, client: Client, nativeId: string, title: string) {
   const result = await client.callTool({
     name: "present_page",
     arguments: { title, html: `<!doctype html><title>${title}</title><h1>${title}</h1><p>Review this change.</p>` },
@@ -60,6 +64,7 @@ async function checkLink(page: Page, own: Receipt, other: Receipt) {
   for (const { title } of [own, other]) await expect(rows.getByText(title, { exact: true })).toBeVisible();
   await menu.selectOption(own.session);
   await verifyWorker();
+  return verifyWorker;
 }
 
 test("#837 two same-folder MCP links keep their own worker on reload and after All", async ({ page, context }, info) => {
@@ -68,16 +73,34 @@ test("#837 two same-folder MCP links keep their own worker on reload and after A
   const first = new Client({ name: "review-worker-a", version: "1" });
   const second = new Client({ name: "review-worker-b", version: "1" });
   try {
-    const a = await present(daemon, first, "Retry behavior");
-    const b = await present(daemon, second, "Account privacy");
+    const firstId = await connectWorker(daemon, first);
+    const secondId = await connectWorker(daemon, second);
+    const a = await present(daemon, first, firstId, "Retry behavior");
+    const b = await present(daemon, second, secondId, "Account privacy");
     expect(a.session).not.toBe(b.session);
     expect(a.artifactId).not.toBe(b.artifactId);
-    await checkLink(page, a, b);
+    const verifyFirst = await checkLink(page, a, b);
     await checkLink(await context.newPage(), b, a);
-    await expect(page.getByTestId("agents-filter-menu")).toHaveValue(a.session);
+    // A fresh load must still honor this link after the other tab chose B.
+    await page.reload();
+    await verifyFirst();
+
+    // With just one artifact per worker a session-only fallback could look
+    // correct. Two links in the same worker must land on different pages.
+    const another = await present(daemon, first, firstId, "Retry timing");
+    expect(another.session).toBe(a.session);
+    expect(another.artifactId).not.toBe(a.artifactId);
+    for (const link of [another, a]) {
+      await page.goto(link.artifactUrl);
+      await expect(page.getByTestId("agents-filter-menu")).toHaveValue(a.session);
+      await expect(page.getByTestId("sidebar-scroll").locator("[data-artifact-item]")).toHaveCount(2);
+      await expect(page.locator("[data-dp-pane]:not([inert])")).toHaveAttribute("data-artifact-id", link.artifactId);
+    }
   } finally {
     try {
-      await Promise.all([first.close(), second.close()]);
+      const closed = await Promise.allSettled([first.close(), second.close()]);
+      const failures = closed.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
+      if (failures.length) throw new AggregateError(failures, "MCP worker cleanup failed");
     } finally {
       await daemon.close(info);
     }
