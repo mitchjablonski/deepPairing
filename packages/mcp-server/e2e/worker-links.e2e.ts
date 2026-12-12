@@ -196,7 +196,7 @@ test("#837 native MCP, fallback MCP and standalone CLI keep separate artifact ro
     expect(await catalog.json()).toMatchObject({
       sessions: expect.arrayContaining([
         expect.objectContaining({ sessionId: native.session, live: true, artifactCount: 1 }),
-        expect.objectContaining({ sessionId: fallback.session, live: true, artifactCount: 1 }),
+        expect.objectContaining({ sessionId: fallback.session, label: "Storage", live: true, artifactCount: 1 }),
         expect.objectContaining({ sessionId: standalone.session, live: false, reviewState: "open", artifactCount: 1 }),
       ]),
     });
@@ -234,6 +234,8 @@ test("#837 native MCP, fallback MCP and standalone CLI keep separate artifact ro
     const sameSession = await connectWorker(daemon, otherFallback, undefined, "Layout");
     const other = await present(daemon, otherFallback, sameSession, "Layout details");
     await checkSharedSession(page, fallback, other);
+    await expect(page.getByTestId("agents-filter-menu").locator("option:checked"))
+      .toHaveText("Selected agent — Layout (2)");
   } finally {
     await closeWorkers(daemon, info, nativeWorker, fallbackWorker, otherFallback);
   }

@@ -94,7 +94,7 @@ If something is stuck, run `/deeppairing:doctor` (or `deeppairing doctor`) — i
 
 ### When several workers share a folder
 
-Open each worker’s returned `artifactUrl` in its own tab. In the expanded sidebar, use **Agents → All** to compare reviews, then select one session to narrow the list. The filter changes what you see. The bottom message box still sends to the session that opened the tab. Check the recipient before sending.
+Open each worker’s returned `artifactUrl` in its own tab. In the expanded sidebar, use **Agents → All** to compare reviews, then select one session to narrow the list. The filter changes what you see. The bottom message box sends to the session selected in the session bar, even when **Agents** shows a different session. Check the recipient before sending.
 
 If two workers’ items stay together, compare the links’ `session` values locally. Different `artifact` values can point into the same session. For Claude Code, check the corresponding `session-split` entries in `.deeppairing/server.log`. Two wrappers in `MODE=fallback` share one project session, even with different labels. Check that the launcher passes each session’s own `CLAUDE_CODE_SESSION_ID` to its MCP wrapper. For standalone workers, start separate reviews and reuse each worker’s own `--session-id` for follow-ups. Project rejection rules still apply across sessions.
 
