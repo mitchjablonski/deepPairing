@@ -1492,6 +1492,9 @@ ${helpInvocations}
     dp url [--open]                        Print this project's companion UI URL (--open launches it)
     dp open                                Create a standalone review session and print its ID and companion URL as JSON
     dp resume <standalone-session-id>      Print a fresh URL for an existing standalone review session in this project
+    dp remote invite <standalone-session-id>  Create a single-use read-only link from a Linux terminal
+                                             (requires a configured remote review listener)
+    dp remote revoke <standalone-session-id>  Cancel all remote links and browser access for this session
     dp serve --session-id ID               Hold that standalone review's daemon open in the foreground until it is
                                            stopped, the review ends, or you interrupt it. Run it as a background
                                            process when your agent harness kills processes left by a shell call.
@@ -1768,6 +1771,14 @@ ${helpInvocations}
     process.exitCode = await runStanceCommand(args.slice(1), processStanceIo(cwd));
   }).catch((err) => {
     console.error(`  ${red("✗")} stance failed: ${errorMessage(err)}`);
+    process.exitCode = 1;
+  });
+} else if (cmd === "remote") {
+  import("./remote-review.js").then(async ({ runRemoteReviewCommand }) => {
+    const { processStanceIo } = await import("./stance-allow.js");
+    process.exitCode = await runRemoteReviewCommand(args.slice(1), processStanceIo(cwd));
+  }).catch(() => {
+    console.error("The terminal remote review command could not complete.");
     process.exitCode = 1;
   });
 } else if (cmd === "review-posts") {

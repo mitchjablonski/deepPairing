@@ -72,6 +72,14 @@ import { matchesGlob as _matchesGlob } from "./preflight-validator.js";
 import { TOOL_INPUT_SCHEMAS, toMcpInputSchema, formatHandlerError } from "./validate-tool-input.js";
 export const matchesGlob = _matchesGlob;
 
+const REVIEW_ANCHOR_OUTPUT_PROPERTIES = {
+  lineEnd: { type: "integer", description: "Inclusive last line of a multi-line review selection." },
+  stepIndex: { type: "integer", description: "Zero-based index of the plan step or spec position." },
+  evidenceIndex: { type: "integer", description: "Zero-based evidence index within the finding." },
+  alternativeIndex: { type: "integer", description: "Zero-based index of the reasoning alternative." },
+  visualId: { type: "string", description: "Stable ID of the visual the feedback targets." },
+};
+
 /** #680 slice 2 — check_feedback's structured mirror of a page comment's anchor
  *  (see describeHtmlAnchor in check-feedback-delivery.ts). */
 const HTML_ANCHOR_OUTPUT_SCHEMA = {
@@ -275,6 +283,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
                   content: { type: "string" },
                   lineStart: { type: "number" },
                   findingIndex: { type: "number" },
+                  ...REVIEW_ANCHOR_OUTPUT_PROPERTIES,
                   // #171 — changeset file dimension + cross-file anchors.
                   filePath: { type: "string", description: "Changeset only — the file this line comment targets." },
                   anchors: { type: "array", description: "Cross-file thread — 2+ {filePath, lineStart, lineEnd?} anchors.", items: { type: "object", properties: { filePath: { type: "string" }, lineStart: { type: "number" }, lineEnd: { type: "number" } } } },
@@ -299,6 +308,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
                   filePath: { type: "string" },
                   lineStart: { type: "number" },
                   findingIndex: { type: "number" },
+                  ...REVIEW_ANCHOR_OUTPUT_PROPERTIES,
                   // #171 — cross-file thread anchors (a changeset comment binding 2+ locations).
                   anchors: { type: "array", items: { type: "object", properties: { filePath: { type: "string" }, lineStart: { type: "number" }, lineEnd: { type: "number" } } } },
                   // #140 — see questions.items.region.
