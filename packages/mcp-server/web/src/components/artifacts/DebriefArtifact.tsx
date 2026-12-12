@@ -15,6 +15,8 @@ import { useWriteLock } from "../../hooks/useWriteLock";
 import { WalkMeThroughButton } from "../WalkMeThrough";
 import { SpeechIcon } from "../icons/ArtifactIcons";
 import { DebriefClaims } from "./DebriefClaims";
+import { useReplayStore } from "../../stores/replay";
+import { focusExactArtifact } from "../../lib/plan-step-comments";
 
 /**
  * #190 — the end-of-feature DEBRIEF renderer (the comprehension surface).
@@ -48,32 +50,49 @@ interface DebriefArtifactProps {
   artifact: Artifact;
 }
 
-/** Focus/select an underlying artifact from a drill-in link. Prefers the store
- *  action (directly testable) and also dispatches the app-wide focus event
- *  App.tsx listens for, so the selection works from any surface. */
-function focusArtifact(id: string): void {
-  useArtifactStore.getState().openArtifact(id);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("dp:focus-artifact", { detail: { artifactId: id } }));
+type ArtifactReference = { target: Artifact; replaying: boolean } | { id: string; reason: string };
+
+function resolveReference(
+  artifacts: Artifact[],
+  id: string,
+  sessionId: string,
+  replayCursor: string | null,
+  expectedType?: "changeset",
+): ArtifactReference {
+  const [target, duplicate] = artifacts.filter((candidate) => candidate.id === id);
+  // Exact navigation still takes a bare ID. A sibling collision cannot be
+  // opened safely even when one matching artifact belongs to this session.
+  if (duplicate) return { id, reason: "artifact ID is ambiguous" };
+  if (!target || !sessionId || target.sessionId !== sessionId) {
+    return { id, reason: "artifact unavailable in this session" };
   }
+  if (expectedType && target.type !== expectedType) return { id, reason: "expected a changeset" };
+  if (replayCursor && target.createdAt > replayCursor) return { id, reason: "artifact appears later in replay" };
+  return { target, replaying: replayCursor !== null };
 }
 
-/** A drill-in link to an underlying artifact (changeset / other). Clicking
- *  SELECTS that artifact in the panel. */
-function ArtifactRefLink({ id, label }: { id: string; label?: string }) {
-  const artifacts = useArtifactStore((s) => s.artifacts);
-  const title = artifacts.find((a) => a.id === id)?.title;
+function ArtifactRefLink({ reference, label }: { reference: ArtifactReference; label?: string }) {
+  if ("reason" in reference) {
+    return (
+      <span data-testid="debrief-artifact-ref-unavailable" className="text-2xs text-text-muted break-all">
+        {reference.id} ({reference.reason})
+      </span>
+    );
+  }
+  const { target } = reference;
+  // Replays retain final statuses, which can disclose later decisions.
+  const description = `${target.title || target.id} · v${target.version}${reference.replaying ? "" : ` (${target.status})`}`;
   return (
     <button
       type="button"
-      onClick={() => focusArtifact(id)}
+      onClick={() => focusExactArtifact(target.id)}
       data-testid="debrief-artifact-ref"
-      className="inline-flex items-center gap-1 px-2 py-0.5 bg-surface-elevated border border-border-subtle
+      className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 bg-surface-elevated border border-border-subtle
                  rounded text-2xs text-text-secondary hover:border-accent-blue hover:text-accent-blue transition-colors"
-      title={`Open ${title ?? id}`}
+      title={`Open ${description} · ${target.id}`}
     >
       <span aria-hidden="true">↗</span>
-      {label ?? title ?? id}
+      <span className="min-w-0 break-words text-left">{label ? `${label} ${description}` : description}</span>
     </button>
   );
 }
@@ -184,6 +203,10 @@ export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
     [artifact.content],
   );
   const comments = useChainComments(artifact.id);
+  const artifacts = useArtifactStore((s) => s.artifacts);
+  const replayCursor = useReplayStore((s) => (s.active ? s.cursor : null));
+  const referenceFor = (id: string, expectedType?: "changeset") =>
+    resolveReference(artifacts, id, artifact.sessionId, replayCursor, expectedType);
   // #207 (I2) — the WRITE AXIS, via the shared useWriteLock hook. A retracted
   // (→ "closed") or replayed (→ "frozen") debrief withholds EVERY composer it
   // hosts: per-item + per-block grain (BlockGrain), the walk's evidence gutters
@@ -348,9 +371,9 @@ export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
                 {(section.changesetRef || (section.artifactRefs && section.artifactRefs.length > 0)) && (
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                     <span className="text-2xs text-text-muted">Drill in:</span>
-                    {section.changesetRef && <ArtifactRefLink id={section.changesetRef} />}
+                    {section.changesetRef && <ArtifactRefLink reference={referenceFor(section.changesetRef, "changeset")} />}
                     {section.artifactRefs?.map((ref) => (
-                      <ArtifactRefLink key={ref} id={ref} />
+                      <ArtifactRefLink key={ref} reference={referenceFor(ref)} />
                     ))}
                   </div>
                 )}
@@ -427,52 +450,53 @@ export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
         >
           <h3 className="text-xs font-semibold text-accent-blue uppercase tracking-wide">Needs your eyes</h3>
           <ol className="space-y-2 list-none">
-            {needsYourEyes.map((item, i) => (
-              <li
-                key={i}
-                data-testid="debrief-needs-eyes"
-                className="rounded-md border-l-2 border-accent-blue bg-accent-blue-dim/15 p-2.5 space-y-1"
-              >
-                <div className="flex items-start gap-2">
-                  <span className="text-2xs font-bold text-accent-blue mt-0.5 shrink-0">{i + 1}</span>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-xs font-medium text-text-primary">{item.what}</div>
-                    <div className="text-2xs text-text-secondary">
-                      <span className="text-text-muted">Why: </span>
-                      {item.why}
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {item.artifactRef && (
-                        <ArtifactRefLink id={item.artifactRef} label="Open to review →" />
-                      )}
-                      {/* P2 fix 2 (round-11 MED) — the REF TRAVELS. O2 passed a
-                          BOOLEAN `hasArtifactRef`, so the emitted text claimed
-                          "scoped to the linked artifact" while the id itself never
-                          left the browser. Pass the ref (plus the debrief and the
-                          per-item anchor) and the button puts it in both the prose
-                          and the structured scope. */}
-                      <WalkMeThroughButton
-                        target={{
-                          kind: "needs-eyes",
-                          what: item.what,
-                          why: item.why,
-                          artifactRef: item.artifactRef,
-                          artifactId: artifact.id,
-                          itemRef: `debrief:needs-your-eyes:${i}`,
-                        }}
+            {needsYourEyes.map((item, i) => {
+              const reference = item.artifactRef ? referenceFor(item.artifactRef) : undefined;
+              // Preserve the citation in prose when unavailable. The explain
+              // request then scopes to the debrief item rather than that ID.
+              const why = reference && "reason" in reference
+                ? `${item.why} This item cites ${reference.id} (${reference.reason}).`.trim()
+                : item.why;
+              return (
+                <li
+                  key={i}
+                  data-testid="debrief-needs-eyes"
+                  className="rounded-md border-l-2 border-accent-blue bg-accent-blue-dim/15 p-2.5 space-y-1"
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="text-2xs font-bold text-accent-blue mt-0.5 shrink-0">{i + 1}</span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-xs font-medium text-text-primary">{item.what}</div>
+                      <div className="text-2xs text-text-secondary">
+                        <span className="text-text-muted">Why: </span>
+                        {item.why}
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {reference && <ArtifactRefLink reference={reference} label="Open to review →" />}
+                        {!writeLocked && <WalkMeThroughButton
+                          target={{
+                            ownerSessionId: artifact.sessionId,
+                            kind: "needs-eyes",
+                            what: item.what,
+                            why,
+                            artifactRef: reference && "target" in reference ? reference.target.id : undefined,
+                            artifactId: artifact.id,
+                            itemRef: `debrief:needs-your-eyes:${i}`,
+                          }}
+                        />}
+                      </div>
+                      <BlockGrain
+                        artifactId={artifact.id}
+                        sectionId={`debrief:needs-your-eyes:${i}`}
+                        label={item.what || `needs-your-eyes item ${i + 1}`}
+                        comments={comments}
+                        readOnly={writeLocked}
                       />
                     </div>
-                    <BlockGrain
-                      artifactId={artifact.id}
-                      sectionId={`debrief:needs-your-eyes:${i}`}
-                      label={item.what || `needs-your-eyes item ${i + 1}`}
-                      comments={comments}
-                      readOnly={writeLocked}
-                    />
                   </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ol>
         </section>
       )}

@@ -733,7 +733,7 @@ function LiveApp() {
       // UX4's overlay guard applies here too: an open dialog owns the keys,
       // never the review controls behind it.
       if (focusParams) {
-        if (!overlayOpenRef.current) handleFocusViewKey(e, focusParams.artifactId);
+        if (!overlayOpenRef.current) handleFocusViewKey(e, sourcePlanJump?.artifactId ?? focusParams.artifactId);
         return;
       }
 
@@ -856,7 +856,7 @@ function LiveApp() {
 
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [focusParams]);
+  }, [focusParams, sourcePlanJump]);
 
   // O2: the PreflightBlockToast action dispatches this event to open the
   // Ledger drawer. Decoupled so the toast doesn't need a ref to App state.
