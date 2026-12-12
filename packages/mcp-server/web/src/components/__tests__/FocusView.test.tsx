@@ -204,6 +204,17 @@ describe("FocusView — settled", () => {
     expect(open).toHaveAttribute("href", "?session=s1&artifact=plan2&view=focus");
   });
 
+  it.each(["superseded", "retracted", "rejected", "obsolete"])("reads a cited %s version without offering a sibling successor", async (status) => {
+    seed(plan({ status }), plan({ id: "foreign", sessionId: "s2", parentId: "plan1", version: 2 }));
+    useArtifactStore.getState().openArtifactExact("plan1");
+    render(<FocusView artifactId="plan1" requestedSessionId="s1" hydrated exactSource />);
+    expect(await screen.findByText("Extract the token check")).toBeInTheDocument();
+    expect(screen.queryByTestId("focus-needed")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request changes" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Open v2/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open session/ })).toHaveAttribute("href", "?session=s1");
+  });
+
   it("superseded twice follows the chain to the newest version", () => {
     seed(
       plan({ status: "superseded" }),
