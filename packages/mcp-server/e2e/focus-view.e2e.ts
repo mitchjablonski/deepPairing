@@ -162,26 +162,36 @@ test("focus link — confidence auto-approval displays a neutral outcome", async
     }),
   });
   expect(seed.ok).toBe(true);
-  const prefs = await fetch(`${baseURL}/api/preferences`, {
-    method: "POST",
-    headers: { ...authorization, "X-Project-Hash": projectHashOf(projectRoot), "X-Session-Id": SID },
-    body: JSON.stringify({ autonomyLevel: "balanced" }),
-  });
-  expect(prefs.ok).toBe(true);
+  const headers = { ...authorization, "X-Project-Hash": projectHashOf(projectRoot), "X-Session-Id": SID };
+  const initial = await fetch(`${baseURL}/api/state`, { headers });
+  expect(initial.ok).toBe(true);
+  const { autonomyLevel: previous } = await initial.json() as { autonomyLevel: string };
+  expect(previous).toBeTruthy();
+  const setLevel = async (autonomyLevel: string) => {
+    const response = await fetch(`${baseURL}/api/preferences`, {
+      method: "POST", headers, body: JSON.stringify({ autonomyLevel }),
+    });
+    expect(response.ok).toBe(true);
+  };
 
-  const [approval] = await Promise.all([
-    page.waitForResponse((response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === `/api/artifacts/${artifactId}/status`, { timeout: 30_000 }),
-    openFocus(page, artifactId),
-  ]);
-  expect(approval.request().postDataJSON()).toMatchObject({ status: "approved", reason: "auto_confidence" });
-  expect(approval.ok()).toBe(true);
-  await expect(page.getByTestId("focus-settled")).toContainText("✓ Approved.");
-  await expect.poll(() => storedStatus(artifactId)).toBe("approved");
+  try {
+    await setLevel("balanced");
+    const [approval] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/artifacts/${artifactId}/status`, { timeout: 30_000 }),
+      openFocus(page, artifactId),
+    ]);
+    expect(approval.request().postDataJSON()).toMatchObject({ status: "approved", reason: "auto_confidence" });
+    expect(approval.ok()).toBe(true);
+    await expect(page.getByTestId("focus-settled")).toContainText("✓ Approved.");
+    await expect.poll(() => storedStatus(artifactId)).toBe("approved");
 
-  await page.reload();
-  await expect(page.getByTestId("focus-settled")).toContainText("✓ Approved.", { timeout: 20_000 });
+    await page.reload();
+    await expect(page.getByTestId("focus-settled")).toContainText("✓ Approved.", { timeout: 20_000 });
+  } finally {
+    await setLevel(previous);
+  }
 });
 
 /**
