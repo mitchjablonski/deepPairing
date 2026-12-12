@@ -10,6 +10,7 @@ import { SimpleMarkdown } from "./SimpleMarkdown";
 import { RepairDecisionModal } from "./RepairDecisionModal";
 import { VisualBody } from "./ArtifactVisuals";
 import { DecisionDiagramFocus } from "./DecisionDiagramFocus";
+import { focusExactArtifact } from "../lib/plan-step-comments";
 import { useReplayStore } from "../stores/replay";
 import { useCrossProjectStore } from "../stores/crossProject";
 import { useConnectionStore } from "../stores/connection";
@@ -94,6 +95,7 @@ type DecisionPhase =
 
 export function DecisionCard({ event, decisionId, artifactId, stakes, initialResolved, sessionId, writeLocked = false, retractReason, onResolved, closed }: DecisionCardProps) {
   const focusMode = useFocusMode();
+  const replaying = useReplayStore((s) => s.active);
   // #465 (state G rule 1) — Select / send-back / reject disable while disconnected.
   const offline = useOfflineReason();
   const resolveDecision = useArtifactStore((s) => s.resolveDecision);
@@ -745,11 +747,15 @@ export function DecisionCard({ event, decisionId, artifactId, stakes, initialRes
             <>This question was revised, and the newer version was {nonAnswerableVerb(closed.successorStatus)} too — there&apos;s nothing to answer here.</>
           ) : closed.status === "superseded" ? (
             <>
-              This question was revised — answer the new version.{" "}
+              {closed.supersededBy && !replaying ? "This question was revised — answer the new version." : "This version is read-only."}{" "}
               {closed.supersededBy && (
                 <button
                   type="button"
-                  onClick={() => useArtifactStore.getState().openArtifact(closed.supersededBy!.artifactId)}
+                  onClick={() => {
+                    const id = closed.supersededBy!.artifactId;
+                    if (focusMode || replaying) focusExactArtifact(id);
+                    else useArtifactStore.getState().openArtifact(id);
+                  }}
                   className="text-accent-blue underline font-medium"
                 >
                   Open the new version →
@@ -929,6 +935,7 @@ export function DecisionArtifactView({ artifact }: { artifact: Artifact }) {
   // the replay store. Subscribe to both so a cross-tab resolve reflects live.
   const replayActive = useReplayStore((s) => s.active);
   const replayDecisions = useReplayStore((s) => s.decisions);
+  const replayCursor = useReplayStore((s) => s.active ? s.cursor : "");
   const liveResolved = useArtifactStore((s) => s.resolvedDecisions[effectiveDecisionId]);
 
   // #207 (I2) — the WRITE-AXIS lock, via the shared useWriteLock hook
@@ -949,7 +956,8 @@ export function DecisionArtifactView({ artifact }: { artifact: Artifact }) {
     const seen = new Set<string>([artifact.id]);
     for (;;) {
       const next = s.artifacts.find((a) =>
-        a.sessionId === artifact.sessionId && a.parentId === latest.id && !seen.has(a.id),
+        a.sessionId === artifact.sessionId && a.parentId === latest.id && !seen.has(a.id) &&
+        (!replayCursor || a.createdAt <= replayCursor),
       );
       if (!next) break;
       seen.add(next.id);

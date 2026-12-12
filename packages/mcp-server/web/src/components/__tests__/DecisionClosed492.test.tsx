@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DecisionArtifactView } from "../DecisionCard";
 import { useArtifactStore } from "../../stores/artifact";
+import { useReplayStore } from "../../stores/replay";
 import { useConnectionStore } from "../../stores/connection";
 
 /**
@@ -77,6 +78,25 @@ describe("#493 review — the card around revisions", () => {
     expect(screen.getByTestId("decision-closed")).toHaveTextContent("This question was revised — answer the new version.");
     expect(screen.getByRole("button", { name: "Open the new version →" })).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: /^Select / })).toHaveLength(0);
+  });
+
+  it("offers the next decision only once it exists in the replay frame", () => {
+    const prior = useReplayStore.getState();
+    const v1 = decision("art_d", "dec_d", { status: "superseded" });
+    const v2 = decision("art_d2", "dec_d2", { parentId: v1.id, version: 2, createdAt: "2026-06-02T00:00:00.000Z" });
+    useArtifactStore.setState({ artifacts: [v1, v2] });
+    useReplayStore.setState({ active: true, cursor: now });
+    try {
+      render(<DecisionArtifactView artifact={v1} />);
+      expect(screen.getByTestId("decision-closed")).toHaveTextContent("This version is read-only.");
+      expect(screen.queryByRole("button", { name: /Open the new version/ })).not.toBeInTheDocument();
+      act(() => useReplayStore.setState({ cursor: v2.createdAt }));
+      expect(screen.getByTestId("decision-closed")).not.toHaveTextContent("answer the new version");
+      fireEvent.click(screen.getByRole("button", { name: /Open the new version/ }));
+      expect(useArtifactStore.getState().exactNavigationId).toBe(v2.id);
+    } finally {
+      act(() => useReplayStore.setState({ active: prior.active, cursor: prior.cursor }));
+    }
   });
 
   it("ignores a sibling session's child and links only the decision's own successor", () => {
