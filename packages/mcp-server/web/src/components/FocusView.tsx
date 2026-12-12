@@ -1,3 +1,4 @@
+import { focusExactArtifact } from "../lib/plan-step-comments";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Artifact } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
@@ -255,6 +256,8 @@ export interface FocusViewProps {
   artifactId: string;
   /** An explicit jump to a source inside this tab, distinct from following a live review URL. */
   exactSource?: boolean;
+  /** The original Focus link for an in-tab jump without a more specific anchor. */
+  sourceOriginId?: string;
   /** `?session=` from the link, if any. */
   requestedSessionId: string | null;
   /** The current binding's first snapshot has applied (selectHydratedForBinding). */
@@ -320,7 +323,7 @@ export function resolveFocus(input: {
   return { kind: "loading" };
 }
 
-export function FocusView({ artifactId, exactSource = false, requestedSessionId, hydrated, connectionFailed = false, stalled = false, banner, children }: FocusViewProps) {
+export function FocusView({ artifactId, exactSource = false, sourceOriginId, requestedSessionId, hydrated, connectionFailed = false, stalled = false, banner, children }: FocusViewProps) {
   const artifacts = useArtifactStore((s) => s.artifacts);
   const boundSessionId = useConnectionStore((s) => s.sessionId);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
@@ -378,6 +381,7 @@ export function FocusView({ artifactId, exactSource = false, requestedSessionId,
         <FocusDoc
           artifact={res.artifact}
           exactSource={exactSource}
+          sourceOriginId={sourceOriginId}
           artifacts={artifacts}
           replay={res.replay ? replayCursor : null}
           sessionLabel={sessionLabelsFrom(activeSessions)[res.artifact.sessionId] ?? null}
@@ -450,7 +454,8 @@ export function FocusView({ artifactId, exactSource = false, requestedSessionId,
   return <>{page}{children}</>;
 }
 
-function FocusDoc({ artifact, exactSource, artifacts, sessionLabel, banner, replay }: {
+function FocusDoc({ artifact, exactSource, sourceOriginId, artifacts, sessionLabel, banner, replay }: {
+  sourceOriginId?: string;
   exactSource: boolean;
   artifact: Artifact; artifacts: Artifact[]; sessionLabel: string | null; banner?: ReactNode;
   /** The confirmed replay cursor while replaying; null when live. */
@@ -463,6 +468,15 @@ function FocusDoc({ artifact, exactSource, artifacts, sessionLabel, banner, repl
     () => artifacts.filter((a) => a.sessionId === artifact.sessionId && (!replay || a.createdAt <= replay)),
     [artifacts, artifact.sessionId, replay],
   );
+  // A citation replaces the document in place. Return only to the debrief
+  // that opened this Focus tab, in its own session and visible replay frame.
+  const debrief = sourceOriginId && sourceOriginId !== artifact.id
+    ? frame.find((a) => a.id === sourceOriginId && a.type === "debrief")
+    : undefined;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (sourceOriginId) heading.current?.focus({ preventScroll: true });
+  }, [sourceOriginId, artifact.id]);
   const newer = useMemo(() => newestDescendant(frame, artifact.id), [frame, artifact.id]);
   const othersWaiting = useMemo(
     () => replaying ? 0 : orderedPendingArtifacts(artifacts.filter((a) => a.sessionId === artifact.sessionId)).filter((a) => a.id !== artifact.id).length,
@@ -572,7 +586,16 @@ function FocusDoc({ artifact, exactSource, artifacts, sessionLabel, banner, repl
                       </span>
                     </span>
                   </p>
-                  <h1 className="mt-2 text-xl sm:text-[28px] font-semibold leading-tight break-words">{artifact.title}</h1>
+                  <h1 ref={heading} tabIndex={sourceOriginId ? -1 : undefined} className="mt-2 text-xl sm:text-[28px] font-semibold leading-tight break-words">{artifact.title}</h1>
+                  {debrief && (
+                    <button
+                      type="button"
+                      className="min-h-[44px] text-sm text-accent-blue hover:underline"
+                      onClick={() => focusExactArtifact(debrief.id)}
+                    >
+                      <span aria-hidden>← </span>Back to debrief
+                    </button>
+                  )}
                   {waiting && (
                     <div data-testid="focus-needed" className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border-l-2 border-accent-amber bg-accent-amber-dim/30 px-3 py-1.5 text-xs">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-accent-amber">Needs you</span>

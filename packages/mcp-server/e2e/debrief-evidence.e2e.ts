@@ -54,6 +54,17 @@ test("#880 a debrief opens the cited evidence before offering its replacement", 
     await expect(focus.getByTestId("focus-settled")).toContainText("Replaced with v2.");
     await expect(pane("cs_before").getByTestId("changeset-summary")).toHaveText(before);
     await expect(focus.getByRole("link", { name: /Open session/ })).toHaveAttribute("href", "?session=" + session);
+    const back = focus.getByRole("button", { name: "Back to debrief", exact: true });
+    await expect(focus.getByRole("heading", { level: 1, name: title })).toBeFocused();
+    await expect(back).toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(back).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(focus.getByRole("heading", { level: 1, name: "Recovery checks" })).toBeFocused();
+    await expect(pane("deb_report")).toBeVisible();
+    await expect(back).toHaveCount(0);
+    await expect(page).toHaveURL(url + "&view=focus");
+    await eyes.click();
     await focus.getByTestId("focus-open-newer").click();
     await expect(pane("cs_after").getByTestId("changeset-summary")).toHaveText(after);
     expect(await daemon.artifacts(session)).toEqual(expect.arrayContaining([

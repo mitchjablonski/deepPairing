@@ -916,6 +916,7 @@ function LiveApp() {
         key={sourcePlanJump?.artifactId ?? focusParams.artifactId}
         artifactId={sourcePlanJump?.artifactId ?? focusParams.artifactId}
         exactSource={sourcePlanJump !== null}
+        sourceOriginId={sourcePlanJump && !sourcePlanJump.anchorKey ? focusParams.artifactId : undefined}
         requestedSessionId={focusParams.sessionId}
         hydrated={hydrated}
         // The full app's own failure points: past the hydration grace with no

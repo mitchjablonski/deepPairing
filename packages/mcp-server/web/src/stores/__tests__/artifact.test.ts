@@ -130,6 +130,31 @@ describe("artifact store — updateArtifact", () => {
   });
 });
 
+describe("artifact store — successor ownership", () => {
+  it.each([
+    { case: "only a foreign child", sameSessionChild: false, expected: "v1" },
+    { case: "a same-session child after a foreign child", sameSessionChild: true, expected: "v2" },
+  ])("stays in the artifact's session with $case", ({ sameSessionChild, expected }) => {
+    const s = useArtifactStore.getState();
+    s.addArtifact(artifact("v1"));
+    s.addArtifact(artifact("foreign", { sessionId: "s2", parentId: "v1", version: 2 }));
+    if (sameSessionChild) s.addArtifact(artifact("v2", { parentId: "v1", version: 2 }));
+
+    // The status event follows a loaded successor only within the same session.
+    s.updateArtifact("v1", "superseded");
+    expect(useArtifactStore.getState()).toMatchObject({
+      selectedArtifactId: expected, unreadIds: ["foreign"],
+    });
+
+    // Selecting the stale ID again applies the same ownership rule.
+    s.selectArtifact(null);
+    s.selectArtifact("v1");
+    expect(useArtifactStore.getState()).toMatchObject({
+      selectedArtifactId: expected, unreadIds: ["foreign"],
+    });
+  });
+});
+
 describe("artifact store — addComment", () => {
   it("groups comments by target artifact id", () => {
     const s = useArtifactStore.getState();
