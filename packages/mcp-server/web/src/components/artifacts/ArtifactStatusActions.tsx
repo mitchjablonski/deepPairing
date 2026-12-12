@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useInFocusView } from "../../lib/focusMode";
 import { RESPOND_COMPOSER_TYPES } from "../../lib/respondComposer";
 import { useIsPresent } from "motion/react";
@@ -186,6 +186,37 @@ export function splitRejectAliases(text: string): string[] {
   return text.split(/[,\n]/).map((a) => a.trim()).filter((a) => a.length > 0);
 }
 
+/** #866 slice 2 review — the daemon's alias rules that can be checked here
+ *  (POST /api/stances/:id/aliases; store/stance-add.ts validateStanceAlias):
+ *  length 3–60, at least three letters or digits, no control or invisible
+ *  characters, at most 12 distinct names. Checked BEFORE the reject posts its
+ *  reason comment, so a bad name never leaves a stray comment. The daemon
+ *  still has the final say (secret shapes, recovery paths, the stance's
+ *  existing names). */
+export const REJECT_ALIAS_MAX = 60;
+export const REJECT_ALIASES_PER_STANCE = 12;
+const REJECT_ALIAS_HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u;
+export function checkRejectAliases(names: readonly string[]): string | null {
+  const seen = new Set<string>();
+  for (const raw of names) {
+    if (REJECT_ALIAS_HIDDEN.test(raw.replace(/[\t\n\r]/g, " "))) {
+      return "An other name contains control or invisible characters. Type it again as plain text.";
+    }
+    const name = raw.replace(/\s+/g, " ").trim();
+    if (name.length < 3 || (name.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
+      return `"${name}" is too short for an other name (at least three letters or digits).`;
+    }
+    if (name.length > REJECT_ALIAS_MAX) {
+      return `An other name is ${name.length} characters; keep it to a short phrase (at most ${REJECT_ALIAS_MAX}).`;
+    }
+    seen.add(name.toLowerCase());
+  }
+  if (seen.size > REJECT_ALIASES_PER_STANCE) {
+    return `A stance can have at most ${REJECT_ALIASES_PER_STANCE} other names (this would make ${seen.size}).`;
+  }
+  return null;
+}
+
 /** Sol (#670) — the confirm ignores activation for this long after arming. */
 const DISMISS_CONFIRM_DELAY_MS = 400;
 
@@ -261,6 +292,13 @@ export function ArtifactStatusActions({
   const openSugRef = useRef(openSug);
   openSugRef.current = openSug;
   const [approveConfirm, setApproveConfirm] = useState(false);
+  // #866 slice 2 review — an "Other names" problem found before anything posts.
+  const [aliasError, setAliasError] = useState<string | null>(null);
+  // #866 slice 2 review — the reject reason already posted as a comment by a
+  // reject whose status half then failed; a retry with the same text must not
+  // post it again.
+  const postedRejectReasonRef = useRef<string | null>(null);
+  const rejectAliasesId = useId();
   // #686 P2d — the daemon refused a skeleton plan approve (stale view / open
   // line comments); shown in place next to the approve control.
   // #792 — keyed to the revision it answers, so a live revision hides it.
@@ -757,6 +795,12 @@ export function ArtifactStatusActions({
     // note POST can wait while a live plan refresh changes the store.
     const activatedRevision = artifact.updatedAt;
     const reviewedRevision = action === "approved" && artifact.type === "plan" ? activatedRevision : undefined;
+    // #866 slice 2 review — check the other names before ANYTHING posts.
+    if (action === "rejected" && !suppressRejectConcept) {
+      const aliasProblem = checkRejectAliases(splitRejectAliases(rejectAliases));
+      setAliasError(aliasProblem);
+      if (aliasProblem) return;
+    }
     setApproveConfirm(false);
     setApproveRefusal(null);
     dispatch({ type: "submitStart" });
@@ -766,10 +810,12 @@ export function ArtifactStatusActions({
       // The page status route owns this reason and binds its comment to the
       // verdict. A separate Respond would duplicate the same submission.
       const statusOwnsReason = artifact.type === "page" && action !== "approved";
-      if (trimmedComment && !statusOwnsReason) {
+      const reasonAlreadyPosted = action === "rejected" && postedRejectReasonRef.current === trimmedComment;
+      if (trimmedComment && !statusOwnsReason && !reasonAlreadyPosted) {
         const sessionAtComment = useConnectionStore.getState().sessionId;
         await submitComment(artifact.id, trimmedComment);
         commentPosted = true;
+        if (action === "rejected") postedRejectReasonRef.current = trimmedComment;
         // #407 review — the tab SWITCHED sessions while the comment was in the
         // air (it still went to this artifact's session). The status half must
         // not follow: it would post this artifact's id under the NEW binding.
@@ -822,6 +868,7 @@ export function ArtifactStatusActions({
           .getState()
           .noteStanceRecorded(useConnectionStore.getState().sessionId);
       }
+      postedRejectReasonRef.current = null;
       dispatch({ type: "actionSucceeded" }); // only on success — a failed action keeps the text to retry
       retireRespondDraft(); // Sol (#672) — the note went with the action
     } catch (err) {
@@ -1303,14 +1350,15 @@ export function ArtifactStatusActions({
               Other names for this? (optional)
             </summary>
             <div className="mt-1 space-y-1">
-              <label htmlFor="reject-aliases" className="block text-[10px] text-text-muted">
-                Other words you or the agent might use for the same approach, separated by commas or new lines. A later edit or proposal using one asks you first; it never blocks.
+              <label htmlFor={rejectAliasesId} className="block text-[10px] text-text-muted">
+                Other words you or the agent might use for the same approach, separated by commas or new lines. An other name never refuses: a matching proposal gets a note naming this stance, and a matching edit can prompt you in Claude Code. Your existing auto-approval settings still apply.
               </label>
               <textarea
-                id="reject-aliases"
+                id={rejectAliasesId}
+                aria-invalid={aliasError ? true : undefined}
                 rows={2}
                 value={rejectAliases}
-                onChange={(e) => dispatch({ type: "rejectAliasesTyped", aliases: e.target.value })}
+                onChange={(e) => { setAliasError(null); dispatch({ type: "rejectAliasesTyped", aliases: e.target.value }); }}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") { e.preventDefault(); dispatch({ type: "cancelReject" }); }
                 }}
@@ -1320,6 +1368,11 @@ export function ArtifactStatusActions({
               />
             </div>
           </details>
+          {aliasError && (
+            <div role="alert" className="text-[10px] text-accent-red">
+              {aliasError} Nothing was sent.
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <button
               onClick={() => handleAction("rejected")}

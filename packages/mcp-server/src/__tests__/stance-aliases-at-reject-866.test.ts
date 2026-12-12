@@ -14,7 +14,9 @@ import { execFileSync } from "node:child_process";
 
 import { FileStore } from "../store/file-store.js";
 import { withGlobalStore, type GlobalStoreFixture } from "./global-store-fixture.js";
-import { createRoutesTestContext, destroyRoutesTestContext, type RoutesTestContext } from "../http/__tests__/routes.harness.js";
+import { createRoutesTestContext, destroyRoutesTestContext, withHash, type RoutesTestContext } from "../http/__tests__/routes.harness.js";
+import { createHttpRoutes } from "../http/routes.js";
+import { stanceIdOf } from "../store/stance-add.js";
 import { MAX_STANCE_ALIASES, runPreflight } from "../mcp/preflight-validator.js";
 import { extractAlsoFlags, runStanceAddCommand, type StanceAddIo } from "../cli/stance-add.js";
 import { STANCE_ALLOW_ASK_SCRIPT } from "../hooks/stance-allow-ask.js";
@@ -237,5 +239,120 @@ describe("#866 slice 2 — `deeppairing stance add --also`", () => {
       expect(x.err.join(""), a.join(" ")).toMatch(re);
       expect(x.prefs().rejectedApproaches, a.join(" ")).toBeUndefined();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Round 2 review — the verdict is authoritative; aliases bind to the exact row.
+// ---------------------------------------------------------------------------
+
+/** A real FileStore seen through a Proxy whose `over` methods replace (or
+ *  wrap) the real ones — a fake, not a mock: everything else is the store. */
+function storeWith(store: FileStore, over: Record<string, (...args: any[]) => unknown>): FileStore {
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && prop in over) return over[prop];
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+describe("#866 slice 2 review — the reject stays authoritative when its other names can't be saved", () => {
+  function setupWith(over: (store: FileStore) => Record<string, (...args: any[]) => unknown>) {
+    const fx = withGlobalStore("dp-866b-r2-");
+    fixtures.push(fx);
+    const store = fx.track(new FileStore(fx.dir, "s866r2"));
+    store.createArtifact({ id: "art_cfg", type: "plan", title: TITLE, content: { steps: [] } } as never);
+    const app = withHash(createHttpRoutes(storeWith(store, over(store)), fx.dir, () => {}), fx.dir);
+    const reject = (aliases: string[]) => app.request("/api/artifacts/art_cfg/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "rejected", feedback: "keep config explicit", concept: "global mutable state for config", aliases }),
+    });
+    return { store, reject };
+  }
+
+  it("a throw from the alias save is reported as aliasesNotSaved; the 200 and the rejection survive", async () => {
+    const { store, reject } = setupWith(() => ({
+      updateStanceAliases: () => { throw new Error("disk on fire"); },
+    }));
+    const res = await reject(["config singleton"]);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ status: "updated", artifactId: "art_cfg" });
+    expect(body.aliasesNotSaved).toMatch(/reject was saved/);
+    expect(store.getArtifacts().find((a) => a.id === "art_cfg")?.status).toBe("rejected");
+    const row = store.getSessionMemory().rejectedApproaches[0]!;
+    expect(row.concept).toBe("global mutable state for config");
+    expect(row.aliases).toBeUndefined();
+  });
+
+  it("a throw from the post-verdict preferences read is reported too, never a failed response", async () => {
+    let reads = 0;
+    const { store, reject } = setupWith((real) => ({
+      // The first two reads (pre-validation, `had`) are real; afterwards the
+      // store pretends the row came back void and the read-back throws.
+      getSessionMemory: (...a: unknown[]) => { reads++; if (reads > 2) throw new Error("read failed"); return real.getSessionMemory(...(a as [])); },
+      recordRejectedApproach: (p: Parameters<FileStore["recordRejectedApproach"]>[0]) => { real.recordRejectedApproach(p); },
+    }));
+    const res = await reject(["config singleton"]);
+    expect(res.status).toBe(200);
+    expect((await res.json()).aliasesNotSaved).toMatch(/reject was saved/);
+    expect(store.getArtifacts().find((a) => a.id === "art_cfg")?.status).toBe("rejected");
+  });
+
+  it("binds to the exact row recorded: retired and re-created with the same description in the gap, the replacement gets no aliases", async () => {
+    const { store, reject } = setupWith((real) => ({
+      forceFlush: () => {
+        real.forceFlush();
+        const row = real.getSessionMemory().rejectedApproaches.find((r) => r.description === TITLE)!;
+        expect(real.retireStance(stanceIdOf(row)).status).toBe("retired");
+        real.recordRejectedApproach({ description: TITLE, concept: row.concept, reason: "someone else's reason" });
+      },
+    }));
+    const res = await reject(["config singleton"]);
+    expect(res.status).toBe(200);
+    expect((await res.json()).aliasesNotSaved).toMatch(/changed while the reject was saving/);
+    const rows = store.getSessionMemory().rejectedApproaches;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ description: TITLE, reason: "someone else's reason" });
+    expect(rows[0]!.aliases).toBeUndefined();
+  });
+});
+
+describe("#866 slice 2 review — `stance add --also` checks the cap on the matched row, in the write", () => {
+  const full = Array.from({ length: MAX_STANCE_ALIASES }, (_, i) => `config name number ${i}`);
+  const args = ["global mutable state for config", "--", "keep config explicit", "--also", "config singleton"];
+
+  it("an over-cap add on an existing row with no reason changes nothing (no reason fill)", async () => {
+    const x = addIo();
+    const file = path.join(x.root, ".deeppairing", "preferences.json");
+    fs.writeFileSync(file, JSON.stringify({ rejectedApproaches: [{ description: "global mutable state for config", concept: "global mutable state for config", aliases: full }] }));
+    const before = fs.readFileSync(file, "utf8");
+    expect(await runStanceAddCommand(args, x.io)).toBe(1);
+    expect(x.err.join("")).toMatch(/at most 12 aliases \(this would make 13\)/);
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("an over-cap add on a page rule-out row does not widen it", async () => {
+    const x = addIo();
+    const file = path.join(x.root, ".deeppairing", "preferences.json");
+    fs.writeFileSync(file, JSON.stringify({ rejectedApproaches: [{ description: "global mutable state for config", reason: "page note", origin: "page_rule_out", aliases: full }] }));
+    const before = fs.readFileSync(file, "utf8");
+    expect(await runStanceAddCommand(args, x.io)).toBe(1);
+    expect(x.err.join("")).toMatch(/this would make 13/);
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("within the cap, the reason fill and the aliases land together on the existing row", async () => {
+    const x = addIo();
+    const file = path.join(x.root, ".deeppairing", "preferences.json");
+    fs.writeFileSync(file, JSON.stringify({ rejectedApproaches: [{ description: "global mutable state for config", concept: "global mutable state for config", aliases: full.slice(0, 11), suggestedAliases: ["config singleton"] }] }));
+    expect(await runStanceAddCommand(args, x.io)).toBe(0);
+    const row = x.prefs().rejectedApproaches![0]!;
+    expect(row.reason).toBe("keep config explicit");
+    expect(row.aliases).toEqual([...full.slice(0, 11), "config singleton"]);
+    expect(row.suggestedAliases).toBeUndefined();
   });
 });

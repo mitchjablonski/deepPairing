@@ -48,7 +48,7 @@ export interface StanceAddIo {
   writeErr: (text: string) => void;
   openStore: (
     projectRoot: string,
-  ) => Promise<Required<Pick<IStore, "addStance">> & Partial<Pick<IStore, "updateStanceAliases">> & { dispose?: () => void }>;
+  ) => Promise<Required<Pick<IStore, "addStance">> & { dispose?: () => void }>;
   /** Defaults to os.homedir(); injectable for tests. */
   homeDir?: string;
   /** #866 slice 2 — needed only by `--also` (an alias is human authority:
@@ -155,7 +155,8 @@ function noProjectMessage(projectRoot: string, prefix = ""): string {
 const ADD_USAGE =
   `  Usage: stance add ${STANCE_USAGE} [--also "<other name>"]...\n` +
   `  Example: stance add "global mutable state for config" -- "keep configuration explicit" --also "config singleton"\n` +
-  "  --also names the same approach in other words (an alias: a match on it ASKS you, never refuses).\n" +
+  "  --also names the same approach in other words (an alias). An alias never refuses: a matching proposal gets a note,\n" +
+  "  and a matching edit can prompt you in Claude Code (your auto-approval settings still apply).\n" +
   "  It is interactive only, like `stance alias add`: it shows the names and asks for a typed \"alias\" confirmation.\n";
 
 export async function runStanceAddCommand(args: string[], io: StanceAddIo): Promise<number> {
@@ -219,37 +220,20 @@ export async function runStanceAddCommand(args: string[], io: StanceAddIo): Prom
   }
   const store = await io.openStore(root);
   try {
-    const outcome = await recordStance(store, { what, why, addedVia: "cli", requestedBy });
+    // #866 slice 2 review — the aliases go into the SAME transaction as the
+    // add; the store checks the cap on the matched row first, so an over-cap
+    // add changes nothing (no reason fill, no page rule-out widening).
+    const outcome = await recordStance(store, {
+      what, why, addedVia: "cli", requestedBy,
+      ...(aliasNames.length ? { confirmedAliases: aliasNames } : {}),
+    });
     const { ok, text } = formatRecordStanceOutcome(outcome, `Project ${path.basename(root)} (${root})`, { includeCliRetireHint: true });
     if (ok) io.write(`${text.split("\n").map((l) => `  ${l}`).join("\n")}\n`);
     else io.writeErr(`  ✗ ${text}\n`);
-    if (!ok || aliasNames.length === 0 || outcome.status === "invalid") return ok ? 0 : 1;
-    const row = outcome.row;
-    if (!store.updateStanceAliases) {
-      io.writeErr("  ✗ The stance was recorded, but this store can't save its other names. Add them with `deeppairing stance alias <id> add <alias>`.\n");
-      return 1;
+    if (ok && aliasNames.length > 0 && outcome.status !== "invalid" && outcome.row.aliases?.length) {
+      io.write(`  Aliases (ask): ${outcome.row.aliases.map((a) => `"${safeText(a)}"`).join(", ")}\n`);
     }
-    // A name the agent already suggested is a CONFIRM (as in `stance alias add`).
-    const suggested = new Map((row.suggestedAliases ?? []).map((a) => [a.toLowerCase(), a] as const));
-    const edit: StanceAliasEdit = {};
-    for (const a of aliasNames) {
-      const s = suggested.get(a.toLowerCase());
-      if (s) (edit.confirm ??= []).push(s);
-      else (edit.add ??= []).push(a);
-    }
-    const id = stanceIdOf(row);
-    const result: StanceAliasEditResult = await store.updateStanceAliases(id, edit, { expectedRevision: stanceRevisionOf(row) });
-    if (result.status === "updated" || result.status === "unchanged") {
-      io.write(`  Aliases (ask): ${result.aliases.map((a) => `"${safeText(a)}"`).join(", ")}\n`);
-      return 0;
-    }
-    const why2 = result.status === "too_many"
-      ? `A stance can have at most ${result.max} aliases (this would make ${result.count}).`
-      : result.status === "ambiguous"
-        ? ambiguousStanceIdMessage(safeText(id), result.count)
-        : "The stance changed while it was being saved.";
-    io.writeErr(`  ✗ The stance was recorded, but its other names were not saved. ${why2} Run \`deeppairing stance list\` and use \`stance alias <id> add <alias>\`.\n`);
-    return 1;
+    return ok ? 0 : 1;
   } finally {
     store.dispose?.();
   }

@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Artifact } from "@deeppairing/shared";
-import { ArtifactStatusActions, splitRejectAliases } from "../ArtifactStatusActions";
+import { ArtifactStatusActions, checkRejectAliases, splitRejectAliases } from "../ArtifactStatusActions";
 import { useArtifactStore } from "../../../stores/artifact";
 import { useConnectionStore } from "../../../stores/connection";
 import { useToastStore } from "../../../stores/toast";
@@ -23,15 +23,24 @@ function artifact(): Artifact {
 interface Sent { url: string; body: Record<string, unknown> | null }
 let sent: Sent[] = [];
 let statusReply: Record<string, unknown> = { status: "updated", artifactId: "art_x" };
+/** The daemon refuses names the companion can't check (recovery paths). */
+const DAEMON_ONLY_BAD = "stance retire";
 
 async function fakeDaemon(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
   sent.push({ url, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
-  if (url.includes("/status")) return new Response(JSON.stringify(statusReply), { status: 200, headers: { "Content-Type": "application/json" } });
+  if (url.includes("/status")) {
+    const aliases = (sent[sent.length - 1]!.body?.aliases ?? []) as string[];
+    if (aliases.includes(DAEMON_ONLY_BAD)) {
+      return new Response(JSON.stringify({ error: `"${DAEMON_ONLY_BAD}" would also match deepPairing's own recovery path`, code: "validation_error" }), { status: 400, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify(statusReply), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   return new Response(JSON.stringify({ id: "cmt_1" }), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
 const statusBodies = () => sent.filter((s) => s.url.includes("/status")).map((s) => s.body!);
+const commentPosts = () => sent.filter((s) => s.url.includes("/api/comments"));
 
 beforeEach(() => {
   sent = [];
@@ -86,5 +95,58 @@ describe("#866 slice 2 — other names at the reject step", () => {
     await waitFor(() =>
       expect(useToastStore.getState().toasts.some((t) => t.title === "Other names not saved")).toBe(true),
     );
+  });
+
+  it("the label keeps the CLI's distinction: a proposal gets a note, an edit can prompt, settings still apply", async () => {
+    await openReject();
+    const label = screen.getByText(/other words you or the agent might use/i).textContent ?? "";
+    expect(label).toContain("a matching proposal gets a note naming this stance");
+    expect(label).toContain("a matching edit can prompt you in Claude Code");
+    expect(label).toContain("auto-approval settings still apply");
+    expect(label).not.toMatch(/asks you first/);
+  });
+
+  it("checks the names it can before anything posts: a bad name sends no comment and no reject", async () => {
+    expect(checkRejectAliases(["config singleton"])).toBeNull();
+    expect(checkRejectAliases(["ab"])).toMatch(/too short/);
+    expect(checkRejectAliases(["x".repeat(61)])).toMatch(/at most 60/);
+    expect(checkRejectAliases(["config\u200bsingleton"])).toMatch(/invisible/);
+    expect(checkRejectAliases(Array.from({ length: 13 }, (_, i) => `config name ${i}`))).toMatch(/this would make 13/);
+    expect(checkRejectAliases(["Config Singleton", "config singleton"])).toBeNull();
+    await openReject();
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    await userEvent.type(screen.getByLabelText(/other words you or the agent might use/i), "ab");
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/too short/);
+    expect(sent).toEqual([]);
+  });
+
+  it("a daemon 400 on a name, then fix and retry: the reason comment is posted exactly once", async () => {
+    await openReject();
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    const field = screen.getByLabelText(/other words you or the agent might use/i);
+    await userEvent.type(field, DAEMON_ONLY_BAD);
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(1));
+    expect(commentPosts()).toHaveLength(1);
+    // Fix the name and retry.
+    await userEvent.clear(field);
+    await userEvent.type(field, "config singleton");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reject & remember" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(2));
+    expect(statusBodies()[1]).toMatchObject({ status: "rejected", aliases: ["config singleton"] });
+    expect(commentPosts()).toHaveLength(1);
+  });
+
+  it("each mounted footer gets its own field id (inert panes stay mounted)", async () => {
+    render(<><ArtifactStatusActions artifact={artifact()} /><ArtifactStatusActions artifact={{ ...artifact(), id: "art_y" }} /></>);
+    const boxes = screen.getAllByRole("textbox");
+    await userEvent.type(boxes[0]!, "keep config explicit");
+    await userEvent.type(boxes[1]!, "keep config explicit");
+    for (const b of screen.getAllByRole("button", { name: /^reject$/i })) await userEvent.click(b);
+    const fields = screen.getAllByLabelText(/other words you or the agent might use/i);
+    expect(fields).toHaveLength(2);
+    expect(fields[0]!.id).not.toBe(fields[1]!.id);
   });
 });

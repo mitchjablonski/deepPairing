@@ -19,7 +19,7 @@ import { ERROR_CODES } from "../error-codes.js";
 import { isFileLockError } from "../store/file-lock.js";
 import { LEDGER_EXEMPT_REJECT_TYPES, ParentSupersededError } from "../store/file-store.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
-import type { IStore } from "../store/store-interface.js";
+import type { IStore, RejectedApproach } from "../store/store-interface.js";
 import { stripLeadingPathToken } from "../store/concept-hygiene.js";
 import { isCrossTerminalVerdictFlip, stalePageVerdictSuccessor } from "../store/verdict-guard.js";
 import {
@@ -1215,6 +1215,17 @@ export function createReviewRoutes({
       // durable, as before.
       let retractOnConflict: string | null = null;
       let recordAfterFlush = false;
+      // #866 slice 2 review — the EXACT stance row this reject recorded (id +
+      // revision), captured at the record, so the later alias save can never
+      // land on a row retired and re-created in between.
+      let aliasTarget: { id: string; revision: string } | null = null;
+      // Synchronous on purpose: the page branch must not yield its turn.
+      const bindAliasTarget = (saved: unknown): { id: string; revision: string } | null => {
+        if (aliasAdd.length === 0) return null;
+        if (!saved || typeof saved !== "object" || typeof (saved as RejectedApproach).description !== "string") return null;
+        const row = saved as RejectedApproach;
+        return { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
+      };
       if (rejection && await store.previewReviewConflict?.(artifactId, status)) {
         recordAfterFlush = true; // predicted 409; if the flush unexpectedly succeeds, record then
       } else if (rejection) {
@@ -1228,9 +1239,10 @@ export function createReviewRoutes({
           const stale = stalePageVerdictSuccessor(artifacts.find((a) => a.id === artifactId), artifacts, reason);
           if (stale) return stalePageResponse(stale.id, stale.version);
           const recorded = store.recordRejectedApproach(rejection);
-          if (recorded) await recorded;
+          // Never await a plain row: that would yield this turn.
+          aliasTarget = bindAliasTarget(recorded instanceof Promise ? await recorded : recorded);
         } else {
-          await store.recordRejectedApproach(rejection);
+          aliasTarget = bindAliasTarget(await store.recordRejectedApproach(rejection));
         }
         if (!had) retractOnConflict = rejection.description;
       }
@@ -1308,32 +1320,44 @@ export function createReviewRoutes({
         console.error(`[deepPairing] verdict flush failed (verdict landed in memory; debounced flush will retry): ${err}`);
       }
 
-      if (rejection && recordAfterFlush) await store.recordRejectedApproach(rejection);
+      if (rejection && recordAfterFlush) aliasTarget = bindAliasTarget(await store.recordRejectedApproach(rejection));
       if (rejection) broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid);
       broadcast({ type: "artifact_updated", artifactId, status }, sid);
 
-      // #866 slice 2 — the verdict is committed; now save the human's other
-      // names on the stance it recorded, bound to that row's revision. A race
-      // (the row retired, changed, or filled to the cap in the meantime) keeps
-      // the reject and reports the names as not saved.
+      // #866 slice 2 — the verdict is committed and broadcast; now save the
+      // human's other names on the exact row this reject recorded. Nothing
+      // here may fail the request: the reject is real and must not be rolled
+      // back by the client. A race (the row retired, re-created, changed or
+      // filled to the cap) or a throw is reported as `aliasesNotSaved`.
       let aliasesNotSaved: string | undefined;
       let aliasesSaved: string[] | undefined;
-      if (rejection && aliasAdd.length > 0 && store.updateStanceAliases) {
-        const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches
-          .find((r) => r.description === rejection!.description);
-        if (!row) {
-          aliasesNotSaved = "The stance this reject recorded is gone, so its other names weren't saved.";
-        } else {
-          const id = stanceIdOf(row);
-          const result = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: stanceRevisionOf(row) });
-          if (result.status === "updated" || result.status === "unchanged") {
-            aliasesSaved = result.aliases;
-            if (result.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result.aliases }, sid);
-          } else if (result.status === "too_many") {
-            aliasesNotSaved = `A stance can have at most ${result.max} other names (this would make ${result.count}). The reject was saved; add names in Ledger > Stances.`;
-          } else {
-            aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+      if (rejection && aliasAdd.length > 0) {
+        try {
+          if (!aliasTarget) {
+            // A store that doesn't return the recorded row (FileStore does).
+            const row = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches
+              .find((r) => r.description === rejection!.description);
+            if (row) aliasTarget = { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
           }
+          if (!aliasTarget || !store.updateStanceAliases) {
+            aliasesNotSaved = "The stance this reject recorded couldn't be found, so its other names weren't saved. Add them in Ledger > Stances.";
+          } else {
+            const { id, revision } = aliasTarget;
+            const result = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: revision });
+            if (result.status === "updated" || result.status === "unchanged") {
+              aliasesSaved = result.aliases;
+              if (result.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result.aliases }, sid);
+            } else if (result.status === "too_many") {
+              aliasesNotSaved = `A stance can have at most ${result.max} other names (this would make ${result.count}). The reject was saved; add names in Ledger > Stances.`;
+            } else {
+              aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+            }
+          }
+        } catch (err) {
+          log(`[status] alias save after reject of ${artifactId} failed: ${String(err)}`);
+          aliasesNotSaved = isFileLockError(err)
+            ? "The reject was saved, but the stance file was busy, so its other names weren't saved. Add them in Ledger > Stances."
+            : "The reject was saved, but its other names couldn't be saved. Add them in Ledger > Stances.";
         }
       }
 
