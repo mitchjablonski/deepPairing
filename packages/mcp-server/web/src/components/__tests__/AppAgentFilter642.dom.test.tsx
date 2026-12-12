@@ -455,6 +455,77 @@ describe("#642 mounted App filter-following navigation", () => {
     choose("A"); expect(selected()).toBe("a-current"); expect(useArtifactStore.getState().exactNavigationId).toBeNull();
   });
 
+  it.each(["Comment threads", "Earlier notes"])("#883 opens the deleted source step through %s", async (entryPoint) => {
+    // jsdom has no compositor. Exercise the pane's reduced-motion path so
+    // visibility reflects the selected version instead of frame-zero opacity.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)", media: query,
+      addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    }));
+    const privacy = {
+      description: "Review save behavior", reasoning: "Keep drafts private.",
+      preview: { filePath: "draft.ts", before: "", after: "keepPrivate();" },
+    };
+    const retry = { description: "Review save behavior", reasoning: "Retry a failed save." };
+    const original = art("plan-v1", "A", {
+      title: "Save plan", type: "plan", status: "superseded",
+      content: { steps: [privacy, retry], estimatedChanges: 2 },
+    });
+    const current = art("plan-v2", "A", {
+      title: "Save plan", type: "plan", version: 2, parentId: original.id,
+      content: { steps: [retry], estimatedChanges: 1 },
+    });
+    useArtifactStore.setState({
+      artifacts: [original, current],
+      selectedArtifactId: current.id,
+      comments: {
+        [original.id]: [0, 1].map((stepIndex) => ({
+          id: "old-note-" + stepIndex,
+          sessionId: original.sessionId,
+          author: "human" as const,
+          content: "Check this",
+          acknowledged: false,
+          parentCommentId: null,
+          createdAt: "2026-06-01T10:00:00.000Z",
+          target: { artifactId: original.id, stepIndex },
+        })),
+      },
+    });
+    render(<App />);
+
+    expect(await screen.findByText(retry.reasoning)).toBeVisible();
+    expect(screen.queryByText(privacy.reasoning)).not.toBeInTheDocument();
+    const earlierNotes = screen.getByRole("region", { name: "Earlier plan step notes" });
+    expect(earlierNotes).toBeVisible();
+    expect(earlierNotes).toHaveTextContent(/Earlier notes\s*\(2\)/);
+    const privacySource = within(earlierNotes).getByRole("button", { name: "View on v1, step 1" });
+    expect(within(earlierNotes).getByRole("button", { name: "View on v1, step 2" })).toBeVisible();
+
+    if (entryPoint === "Earlier notes") {
+      privacySource.focus();
+      fireEvent.click(privacySource);
+    } else {
+      const opener = screen.getByRole("button", { name: /comment threads/i });
+      opener.focus();
+      fireEvent.click(opener);
+      const rail = await screen.findByRole("dialog", { name: /comment threads/i });
+      const jump = within(rail).getByRole("button", { name: /step 1.*jump to this comment/i });
+      jump.focus();
+      fireEvent.click(jump);
+    }
+
+    expect(screen.queryByRole("dialog", { name: /comment threads/i })).not.toBeInTheDocument();
+    const sourceStep = (await screen.findByText(privacy.reasoning)).closest<HTMLElement>("[data-comment-anchor]")!;
+    await waitFor(() => expect(sourceStep).toHaveClass("dp-anchor-highlight"));
+    const sourceThread = within(sourceStep);
+    const viewNotes = sourceThread.getByRole("button", { name: /view comments/i });
+    expect(viewNotes).toHaveFocus();
+    expect(sourceThread.queryByRole("button", { name: /on this line|about this line/i })).not.toBeInTheDocument();
+    fireEvent.click(viewNotes);
+    expect(sourceThread.getByText("Check this")).toBeVisible();
+    expect(sourceThread.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it.each([false, true])("successful real changeset POST advances only within the latest scoped queue (arrival=%s)", async (arrival) => {
     let finish!: () => void;
     const response = () => new Response(JSON.stringify({ blocks: [], sessions: [] }), { status: 200, headers: { "Content-Type": "application/json" } });

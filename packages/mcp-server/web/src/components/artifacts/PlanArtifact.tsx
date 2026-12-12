@@ -4,7 +4,7 @@ import { CommentTrigger, AskTrigger } from "../CommentThread";
 import { ArtifactVisuals } from "../ArtifactVisuals";
 import { CommentableCode } from "../CommentableCode";
 import { OpenInEditorLink } from "../OpenInEditor";
-import { useArtifactStore } from "../../stores/artifact";
+import { chainArtifactIds, useArtifactStore } from "../../stores/artifact";
 import { useChainComments } from "../../hooks/useChainComments";
 import { useReplayStore } from "../../stores/replay";
 import { useWriteLock } from "../../hooks/useWriteLock";
@@ -15,6 +15,7 @@ import { ExecutionStrip, StepStatusMarker, NON_EXECUTABLE_STATUSES, SupersededPr
 import { computeLineDiff } from "../../lib/diff";
 import { useEffect, useMemo, useState } from "react";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
+import { focusSourcePlanStep, groupPlanStepComments } from "../../lib/plan-step-comments";
 
 /** Clickable badges that link to the finding artifacts that motivated a step */
 function MotivatedByBadges({ labels }: { labels: string[] }) {
@@ -96,7 +97,7 @@ interface PlanStep {
   branches?: BranchStep[];
 }
 
-function PlanStepPreview({ step, artifactId, stepIndex }: { step: PlanStep; artifactId: string; stepIndex: number }) {
+function PlanStepPreview({ step, artifactId, stepIndex, readOnly }: { step: PlanStep; artifactId: string; stepIndex: number; readOnly: boolean }) {
   const diff = useMemo(() => {
     if (!step.preview?.before || !step.preview?.after) return null;
     return computeLineDiff(step.preview.before, step.preview.after);
@@ -150,6 +151,7 @@ function PlanStepPreview({ step, artifactId, stepIndex }: { step: PlanStep; arti
         filePath={step.preview.filePath}
         artifactId={artifactId}
         targetContext={{ stepIndex }}
+        readOnly={readOnly}
       />
     </div>
   );
@@ -163,8 +165,18 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
   const content = coercePlanContent(artifact.content);
   // Local PlanStep adds the UI-only condition/branches the coercer preserves.
   const steps = content.steps as unknown as PlanStep[];
-  // Bug2 — aggregate the version chain so v1 comments render on v2.
   const comments = useChainComments(artifact.id);
+  const artifacts = useArtifactStore((s) => s.artifacts);
+  const stepCommentsByVersion = useMemo(() => groupPlanStepComments(comments), [comments]);
+  const earlierNotes = useMemo(
+    () => chainArtifactIds(artifacts, artifact.id).slice(1).flatMap((id) => {
+      const source = artifacts.find((a) => a.id === id);
+      const steps = stepCommentsByVersion.get(id);
+      if (source?.type !== "plan" || source.status !== "superseded" || !steps) return [];
+      return Array.from(steps, ([stepIndex, notes]) => ({ source, stepIndex, count: notes.length }));
+    }),
+    [artifact.id, artifacts, stepCommentsByVersion],
+  );
   const updateArtifactStatus = useArtifactStore((s) => s.updateArtifactStatus);
 
   // Step acceptance state (only editable when draft)
@@ -281,6 +293,23 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
           terminal or replayed. */}
       <ArtifactVisuals artifactId={artifact.id} visuals={content.visuals ?? []} readOnly={writeLocked} skeletonSteps={steps} />
 
+      {earlierNotes.length > 0 && (
+        <section aria-label="Earlier plan step notes" className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-2xs text-text-secondary">
+          <span>Earlier notes ({earlierNotes.reduce((sum, note) => sum + note.count, 0)})</span>
+          {earlierNotes.map(({ source, stepIndex }) => (
+            <button
+              key={`${source.id}:${stepIndex}`}
+              type="button"
+              aria-label={`View on v${source.version}, step ${stepIndex + 1}`}
+              onClick={() => focusSourcePlanStep(source.id, stepIndex)}
+              className="text-accent-blue hover:underline"
+            >
+              View on v{source.version} · step {stepIndex + 1}
+            </button>
+          ))}
+        </section>
+      )}
+
       {steps.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -317,9 +346,8 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
           )}
 
           {steps.map((step, i) => {
-            const stepComments = comments.filter(
-              (c) => c.target.stepIndex === i && c.target.lineStart == null,
-            );
+            const stepComments = stepCommentsByVersion.get(artifact.id)?.get(i) ?? [];
+            const showReadOnlyNotes = artifact.status === "superseded" && stepComments.length > 0;
             return (
               <div
                 key={i}
@@ -410,7 +438,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
 
                       {/* Before/after preview — unified diff when both exist */}
                       {step.preview && (
-                        <PlanStepPreview step={step} artifactId={artifact.id} stepIndex={i} />
+                        <PlanStepPreview step={step} artifactId={artifact.id} stepIndex={i} readOnly={writeLocked} />
                       )}
 
                       {/* Conditional branches */}
@@ -444,16 +472,21 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
                       )}
                     </div>
                   </div>
-                  {!writeLocked && (
+                  {(!writeLocked || showReadOnlyNotes) && (
                     <div className="flex items-center gap-1 shrink-0">
-                      <AskTrigger
-                        artifactId={artifact.id}
-                        target={{ stepIndex: i }}
-                      />
+                      {!writeLocked && (
+                        <AskTrigger
+                          artifactId={artifact.id}
+                          target={{ stepIndex: i }}
+                          scopedComments={stepComments}
+                        />
+                      )}
                       <CommentTrigger
                         artifactId={artifact.id}
                         target={{ stepIndex: i }}
                         existingCount={stepComments.length}
+                        scopedComments={stepComments}
+                        readOnly={writeLocked}
                       />
                     </div>
                   )}
