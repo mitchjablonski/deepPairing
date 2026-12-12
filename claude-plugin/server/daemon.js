@@ -4453,7 +4453,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/version.ts
-var SERVER_VERSION = "0.1.84";
+var SERVER_VERSION = "0.1.85";
 
 // src/cli-invocation.ts
 var __thisFile = fileURLToPath(import.meta.url);
