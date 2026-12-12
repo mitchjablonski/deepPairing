@@ -615,7 +615,7 @@ Words to the agent:
     - **After feedback, the `reason` is a response map.** For each comment,
       say what it was on and whether you adopted, countered, deferred or
       couldn't meet it, and why. Identify it only by what `check_feedback`
-      returned. The prose lines omit the id. Use
+      returned. Ordinary comment prose omits the id. Use
       `structuredContent.comments[].id` for ordinary comments, and
       `structuredContent.questions[].commentId` or
       `structuredContent.suggestions[].commentId` for questions and suggested
