@@ -440,7 +440,7 @@ export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
         {Headline}
         {nearMiss && nearMiss.alias && !nearMiss.negated && (
           <div className="mt-1 pl-4 text-accent-amber" data-testid="preflight-alias-match">
-            ↳ Needs your review — this matches <span className="font-mono">“{nearMiss.alias}”</span>, a name you confirmed for your stance{" "}
+            ↳ Stance check — this matches <span className="font-mono">“{nearMiss.alias}”</span>, a name you confirmed for your stance{" "}
             <button
               type="button"
               onClick={() => openLedgerForConcept(nearMiss.concept)}
@@ -449,7 +449,7 @@ export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
             >
               {nearMiss.concept}
             </button>
-            . It was held for you instead of refused.
+            . It was let through with this note instead of refused.
             {nearMiss.reason && (
               <span className="text-text-muted"> ({nearMiss.reason})</span>
             )}
@@ -457,7 +457,7 @@ export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
         )}
         {nearMiss && nearMiss.negated && (
           <div className="mt-1 pl-4 text-accent-amber" data-testid="preflight-negated-match">
-            ↳ Needs your review — this names your stance{" "}
+            ↳ Stance check — this names your stance{" "}
             <button
               type="button"
               onClick={() => openLedgerForConcept(nearMiss.concept)}

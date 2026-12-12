@@ -68,6 +68,11 @@ function askJson(reason: string): string {
 
 const ASK_JSON = askJson(STANCE_ALLOW_ASK_REASON);
 const REMOTE_INVITE_ASK_JSON = askJson(REMOTE_INVITE_ASK_REASON);
+/** #866 review — one command doing both gets one ask naming both. (No
+ *  apostrophes: the text sits inside a single-quoted awk program.) */
+export const REMOTE_INVITE_AND_STANCE_ASK_REASON =
+  "The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.";
+const BOTH_ASK_JSON = askJson(REMOTE_INVITE_AND_STANCE_ASK_REASON);
 
 export const STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing — narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
@@ -119,8 +124,11 @@ END {
     gsub(/\\\\\\n/, " ", cmd)
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
+    inv = (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
+    st = (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    if (inv && st) { print ${JSON.stringify(BOTH_ASK_JSON)}; exit 0 }
+    if (inv) { print ${JSON.stringify(REMOTE_INVITE_ASK_JSON)}; exit 0 }
+    if (st) { print ${JSON.stringify(ASK_JSON)}; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'

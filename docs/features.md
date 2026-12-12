@@ -222,7 +222,10 @@ So you never have to make the same call twice:
     phrase, or all of its words in one line or sentence) but never refuses:
     a direct edit gets a permission prompt naming the stance and the alias
     (even under strict-stop), and a `present_*` proposal is admitted with a
-    note and goes to review in the companion. An alias in a removing or
+    note that the companion's preflight breadcrumb leads with (the alias and
+    the stance). That note is advice: your autonomy and auto-approval
+    settings still apply, so it doesn't promise the proposal waits for you.
+    An alias in a removing or
     replacing context asks nothing. Aliases are yours to confirm: the agent
     can only *suggest* them (`record_stance`'s `suggestedAliases`), and a
     suggestion does nothing until you confirm it in the companion.

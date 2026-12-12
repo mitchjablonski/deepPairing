@@ -23,6 +23,7 @@ import {
   STANCE_ALLOW_ASK_PLUGIN_COMMAND,
   STANCE_ALLOW_ASK_REASON,
   STANCE_ALLOW_ASK_SCRIPT,
+  REMOTE_INVITE_AND_STANCE_ASK_REASON,
 } from "../stance-allow-ask.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -140,6 +141,22 @@ describe("remote invite needs human review on both Bash launch paths", () => {
     expect(asks(run(command, bash(cmd), { CLAUDE_PROJECT_DIR: root }), REMOTE_INVITE_ASK_REASON)).toBe(true);
     const marketplace = run(STANCE_ALLOW_ASK_PLUGIN_COMMAND, bash(cmd), { CLAUDE_PLUGIN_ROOT: pluginRoot });
     expect(asks(marketplace, REMOTE_INVITE_ASK_REASON)).toBe(true);
+  });
+});
+
+describe("#866 review — one command that does both gets one ask naming both", () => {
+  it.each([
+    "deeppairing remote invite && deeppairing stance alias st_1 add x",
+    "deeppairing stance retire st_1; deeppairing remote invite",
+    "deeppairing remote invite; curl -X POST http://localhost:3999/api/stances/st_1/aliases",
+  ])("%j", (cmd) => {
+    const { root, command } = installedProject();
+    const r = run(command, bash(cmd), { CLAUDE_PROJECT_DIR: root });
+    const out = JSON.parse(r.stdout);
+    expect(out.hookSpecificOutput.permissionDecision).toBe("ask");
+    expect(out.hookSpecificOutput.permissionDecisionReason).toBe(REMOTE_INVITE_AND_STANCE_ASK_REASON);
+    expect(REMOTE_INVITE_AND_STANCE_ASK_REASON).toMatch(/remote review link/);
+    expect(REMOTE_INVITE_AND_STANCE_ASK_REASON).toMatch(/aliases of a stance/);
   });
 });
 

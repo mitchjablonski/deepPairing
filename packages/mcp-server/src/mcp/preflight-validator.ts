@@ -1317,7 +1317,7 @@ export function runPreflight(input: PreflightInput): PreflightResult {
           concept: aliasMatch.rejected.concept ?? aliasMatch.rejected.description,
           reason: aliasMatch.rejected.reason,
           alias: aliasMatch.alias,
-          why: `Matched "${aliasMatch.alias}", a name you confirmed for this stance, so it was admitted for your review instead of refused.`,
+          why: `Matched "${aliasMatch.alias}", a name you confirmed for this stance, so it was admitted with this note instead of refused.`,
         });
       } else if (aliasMatch?.negated) {
         nearMisses.push({

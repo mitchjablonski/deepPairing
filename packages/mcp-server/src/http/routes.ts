@@ -1460,7 +1460,9 @@ export function createHttpRoutes(
   // their confirmed aliases and any the agent suggested. Read-only.
   app.get("/api/stances", async (c) => {
     const store = getStore(getSessionId(c));
-    if (!store) return c.json({ stances: [] });
+    // #866 review — a missing store is the usual missing-session error, never
+    // an empty list (which would read as "no stances" and drop drafts).
+    if (!store) return c.json({ error: "No active session to list stances from.", code: ERROR_CODES.no_active_session }, 409);
     const stances = await listProjectStances(store);
     return c.json({ stances });
   });

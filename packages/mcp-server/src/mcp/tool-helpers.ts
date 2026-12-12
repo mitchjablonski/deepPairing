@@ -463,8 +463,9 @@ const MAX_NUDGES_SPELLED_OUT = 2;
  * stance in a removing/replacing context, or (slice 2) through an alias the
  * human confirmed. The inline elicitation (Accept /
  * Decline) can't show that caution, so every present_* quick-approve path
- * skips itself for such a proposal: the human reviews it in the companion,
- * where the preflight breadcrumb names the stance before any approval.
+ * skips itself for such a proposal. The match is advice: the companion's
+ * preflight breadcrumb leads with it, and the human's own autonomy and
+ * auto-approval settings still decide whether the proposal waits for them.
  */
 export function hasNegatedStanceMatch(trace: PreflightTracePartial | undefined): boolean {
   return !!trace?.nearMisses?.some((n) => n.negated || n.alias);
@@ -497,7 +498,7 @@ export function formatPreflightTraceSummary(trace: PreflightTracePartial): strin
   // #866 slice 2 — a confirmed alias matched: admitted for the human's review.
   for (const n of nm.filter((x) => x.alias && !x.negated)) {
     out += ` Stance check (not a block): this matches "${n.alias}", which your pair confirmed as another name for their rejected approach "${n.concept}"` +
-      `${n.reason ? ` (their reason: "${n.reason}")` : ""}, so it waits for their review in the companion. ` +
+      `${n.reason ? ` (their reason: "${n.reason}")` : ""}, so it was admitted with a note instead of refused. ` +
       `If it is that approach, withdraw it and propose an alternative.`;
   }
   const globals = nm.filter((n) => n.source === "global");

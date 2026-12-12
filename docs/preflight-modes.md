@@ -55,8 +55,10 @@ an ask in both modes, never a block. Its reason starts with
 `REJECTED_APPROACH_ASK` and names the stance and the alias.
 
 `present_*` proposals with such a caution skip the opt-in terminal quick-approve
-prompt (`DEEPPAIRING_TERMINAL_APPROVE`), which can't show the caution; they go
-to review in the companion, where the preflight breadcrumb names the stance.
+prompt (`DEEPPAIRING_TERMINAL_APPROVE`), which can't show the caution. The
+match is advice, not a hold: the companion's preflight breadcrumb leads with it
+(the alias or cue and the stance), and your existing autonomy and confidence
+auto-approval settings still decide whether the proposal waits for you.
 
 Strict guardrail stops neither consult nor write the 30-minute ask dedup stamp,
 including stamps left by an earlier default session. Every matching retry must

@@ -32,6 +32,7 @@ import { hasNegatedStanceMatch, formatPreflightTraceSummary } from "../mcp/tool-
 import { ambiguousStanceIdMessage, stanceIdOf, stanceRevisionOf, validateStanceAlias, validateStanceAliasEdit, listProjectStances } from "../store/stance-add.js";
 import { runStanceAliasCommand, type StanceAliasIo } from "../cli/stance-add.js";
 import { createRoutesTestContext, destroyRoutesTestContext } from "../http/__tests__/routes.harness.js";
+import { createHttpRoutes } from "../http/routes.js";
 import type { RejectedApproach } from "../store/store-interface.js";
 
 const PW: RejectedApproach = {
@@ -412,6 +413,33 @@ describe("#866 slice 2 — `deeppairing stance alias` (human terminal door)", ()
     expect((await listProjectStances(store)).find((s) => s.id === id)?.aliases).toBeUndefined();
   });
 
+  it("confirming a suggestion is a `confirm`: dismissed elsewhere while the prompt waits, it is refused, not reactivated", async () => {
+    const { fx, root, store } = project();
+    store.addStance({ concept: "plaintext password storage", reason: "hash with argon2id", addedVia: "mcp", requestedBy: "user", maxRows: 200, suggestedAliases: ["store raw passwords"] });
+    const row = store.getSessionMemory().rejectedApproaches[0]!;
+    const id = stanceIdOf(row);
+    // While the terminal waits for "alias", the companion dismisses the suggestion.
+    const a = aliasIo(root, fx, {
+      readLine: async () => {
+        const other = FileStore.openPreferencesStore(root);
+        try {
+          expect(other.updateStanceAliases(id, { dismiss: ["store raw passwords"] }, { expectedRevision: stanceRevisionOf(row) }).status).toBe("updated");
+        } finally { other.dispose(); }
+        return "alias";
+      },
+    });
+    expect(await runStanceAliasCommand([id, "add", "Store Raw Passwords"], a.io)).toBe(1);
+    expect(a.out.join("")).toContain('Confirm suggestion:      "store raw passwords"');
+    expect(a.err.join("")).toMatch(/changed while waiting/);
+    const after = JSON.parse(prefsRaw(root)).rejectedApproaches[0];
+    expect(after).not.toHaveProperty("aliases");
+    expect(after).not.toHaveProperty("suggestedAliases");
+    // A genuinely new name is still a plain add.
+    const b = aliasIo(root, fx);
+    expect(await runStanceAliasCommand([id, "add", "md5 password"], b.io)).toBe(0);
+    expect(b.out.join("")).toContain('Add:      "md5 password"');
+  });
+
   it("refuses inside Claude Code, in CI, without a TTY, with a flag for the id/verb, or unconfirmed — and writes nothing", async () => {
     const { fx, root, store } = project();
     store.recordRejectedApproach({ description: "plaintext password storage", concept: "plaintext password storage" });
@@ -438,6 +466,13 @@ describe("#866 slice 2 — `deeppairing stance alias` (human terminal door)", ()
 });
 
 describe("#866 slice 2 — companion routes", () => {
+  it("a missing bound store is the usual missing-session error, never an empty list", async () => {
+    const app = createHttpRoutes(() => undefined as never, undefined, () => {});
+    const res = await app.request("/api/stances");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "no_active_session" });
+  });
+
   it("GET /api/stances lists aliases and suggestions; POST /api/stances/:id/aliases confirms and validates", async () => {
     const ctx = createRoutesTestContext();
     try {

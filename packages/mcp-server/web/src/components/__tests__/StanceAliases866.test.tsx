@@ -196,3 +196,125 @@ describe("StanceAliases (#866 slice 2)", () => {
     await waitFor(() => expect(container.innerHTML).toBe(""));
   });
 });
+
+/** #866 review round 4 — a daemon whose every response is released by hand,
+ *  so tests can deliver reads and posts late and out of order. */
+function slowDaemon() {
+  type Pending = { url: string; init?: RequestInit; resolve: (v: unknown) => void; reject: (e: unknown) => void };
+  const pending: Pending[] = [];
+  const fetchFn = vi.fn((url: string, init?: RequestInit) => new Promise((resolve, reject) => { pending.push({ url, init, resolve, reject }); }));
+  const snap = (suggested: string[], aliases: string[], extra: Array<Record<string, unknown>> = []) => ({
+    ok: true,
+    json: async () => ({ stances: [
+      { id: "st_abc", revision: "rv_1", concept: "plaintext password storage", reason: "hash", scope: "project", aliases, suggestedAliases: suggested },
+      { id: "st_def", revision: "rv_1", concept: "moment.js for dates", reason: "deprecated", scope: "project", aliases: [], suggestedAliases: [] },
+      ...extra,
+    ] }),
+  });
+  const take = (pred: (p: Pending) => boolean) => {
+    const i = pending.findIndex(pred);
+    if (i < 0) throw new Error(`no pending request matches; pending: ${pending.map((p) => `${p.init?.method ?? "GET"} ${p.url}`).join(", ")}`);
+    return pending.splice(i, 1)[0]!;
+  };
+  const reads = () => pending.filter((p) => (p.init?.method ?? "GET") === "GET");
+  const posts = () => pending.filter((p) => p.init?.method === "POST");
+  return { fetchFn, pending, snap, take, reads, posts };
+}
+
+describe("StanceAliases — late and out-of-order responses (#866 round 4)", () => {
+  it("a late, older read released after an edit can't reinstate the suggestion or mark fresh data stale", async () => {
+    const d = slowDaemon();
+    vi.stubGlobal("fetch", d.fetchFn);
+    act(() => goOffline());
+    render(<StanceAliases />);
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    const first = d.take(() => true); // read #1, held back
+    act(() => reconnect()); // read #2
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap(["store raw passwords"], [])); });
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm alias 'store raw passwords'" }));
+    await waitFor(() => expect(d.posts()).toHaveLength(1));
+    await act(async () => { d.take((p) => p.init?.method === "POST").resolve({ ok: true, json: async () => ({ status: "updated" }) }); });
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap([], ["store raw passwords"])); });
+    await screen.findByRole("button", { name: "Remove alias 'store raw passwords'" });
+    // Now the OLD read #1 lands, with the pre-edit snapshot.
+    await act(async () => { first.resolve(d.snap(["store raw passwords"], [])); });
+    expect(screen.getByRole("button", { name: "Remove alias 'store raw passwords'" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm alias 'store raw passwords'" })).toBeNull();
+    // …and a late FAILURE of an old read doesn't mark the fresh list stale either.
+    expect(screen.queryByTestId("stance-aliases-stale")).toBeNull();
+  });
+
+  it("a late old read that FAILS after a fresh one doesn't mark the list stale", async () => {
+    const d = slowDaemon();
+    vi.stubGlobal("fetch", d.fetchFn);
+    act(() => goOffline());
+    render(<StanceAliases />);
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    const first = d.take(() => true);
+    act(() => reconnect());
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap([], [])); });
+    await screen.findByText("'plaintext password storage'");
+    await act(async () => { first.reject(new TypeError("fetch failed")); });
+    expect(screen.queryByTestId("stance-aliases-stale")).toBeNull();
+  });
+
+  it("a late read from a binding since left can't hide the new list or drop its drafts", async () => {
+    const d = slowDaemon();
+    vi.stubGlobal("fetch", d.fetchFn);
+    const before = getCurrentHost();
+    try {
+      setCurrentHost("localhost:3851");
+      const { rerender } = render(<StanceAliases />);
+      await waitFor(() => expect(d.reads()).toHaveLength(1));
+      const oldRead = d.take(() => true); // project A's read, held back
+      setCurrentHost("localhost:3852");
+      rerender(<StanceAliases />);
+      await waitFor(() => expect(d.reads()).toHaveLength(1));
+      await act(async () => {
+        d.take((p) => p.url.startsWith("http://localhost:3852")).resolve(d.snap([], [], [
+          { id: "st_b", revision: "rv_1", concept: "project B stance", reason: "r", scope: "project" },
+        ]));
+      });
+      await userEvent.click(await screen.findByRole("button", { name: "Add an alias to 'project B stance'…" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Add an alias to 'project B stance'" }), "b draft");
+      // Project A's old read finally fails (or succeeds): B's list and draft stay.
+      await act(async () => { oldRead.reject(new TypeError("fetch failed")); });
+      expect(screen.getByRole("textbox", { name: "Add an alias to 'project B stance'" })).toHaveValue("b draft");
+      expect(screen.queryByTestId("stance-aliases-stale")).toBeNull();
+    } finally {
+      setCurrentHost(before);
+    }
+  });
+
+  it("a slow post keeps newer typing, another row's draft, and a second Enter sends nothing", async () => {
+    const d = slowDaemon();
+    vi.stubGlobal("fetch", d.fetchFn);
+    render(<StanceAliases />);
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap([], [])); });
+    // Row B has a draft of its own.
+    await userEvent.click(await screen.findByRole("button", { name: "Add an alias to 'moment.js for dates'…" }));
+    const inputB = screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" });
+    await userEvent.type(inputB, "momentjs dates");
+    // Row A: submit "store raw passwords", then press Enter again while it is in flight.
+    await userEvent.click(screen.getByRole("button", { name: "Add an alias to 'plaintext password storage'…" }));
+    const inputA = screen.getByRole("textbox", { name: "Add an alias to 'plaintext password storage'" });
+    await userEvent.type(inputA, "store raw passwords{enter}");
+    await waitFor(() => expect(d.posts()).toHaveLength(1));
+    await userEvent.type(inputA, "{enter}");
+    expect(d.posts()).toHaveLength(1);
+    // Start typing the next alias before the slow post returns.
+    await userEvent.clear(inputA);
+    await userEvent.type(inputA, "md5 password");
+    await act(async () => { d.take((p) => p.init?.method === "POST").resolve({ ok: true, json: async () => ({ status: "updated" }) }); });
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap([], ["store raw passwords"])); });
+    await screen.findByRole("button", { name: "Remove alias 'store raw passwords'" });
+    expect(screen.getByRole("textbox", { name: "Add an alias to 'plaintext password storage'" })).toHaveValue("md5 password");
+    expect(screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" })).toHaveValue("momentjs dates");
+    expect(d.fetchFn.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toHaveLength(1);
+  });
+});

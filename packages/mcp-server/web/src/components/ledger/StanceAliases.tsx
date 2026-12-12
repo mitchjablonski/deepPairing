@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "@deeppairing/shared";
 import { apiBase, sessionHeaders } from "../../lib/api";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
@@ -59,34 +59,51 @@ export function StanceAliases() {
   // A failed refresh keeps it (marked stale) so other rows' drafts survive,
   // and retries on reconnect; it is never shown under another binding.
   const [list, setList] = useState<{ key: string; rows: ProjectStanceRow[]; stale: boolean } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ key: string; text: string } | null>(null);
   const offline = useOfflineReason();
   const key = bindingKey();
+  // #866 review — only the LATEST read for the CURRENT binding may change the
+  // list: a late, older read (or one from a binding since left) is dropped,
+  // so it can't reinstate an old snapshot, mark fresh data stale, or hide the
+  // new list and the drafts under it.
+  const generation = useRef(0);
   const load = useCallback(async () => {
     const at = bindingKey();
-    const keepStale = () => setList((prev) => (prev && prev.key === at ? { ...prev, stale: true } : null));
+    const mine = ++generation.current;
+    const current = () => generation.current === mine && bindingKey() === at;
+    const keepStale = () => {
+      if (!current()) return;
+      setList((prev) => (prev && prev.key === at ? { ...prev, stale: true } : null));
+    };
     try {
       const res = await fetch(`${apiBase()}/api/stances`, { headers: sessionHeaders() });
       // A supplementary list: a failed read (or an older daemon) never puts
       // an error in the Ledger; it keeps what it had, marked stale.
       if (!res.ok) { keepStale(); return; }
       const data = await res.json();
+      if (!current()) return;
       setList({ key: at, rows: Array.isArray(data?.stances) ? data.stances : [], stale: false });
     } catch {
       keepStale();
     }
   }, []);
   useEffect(() => { void load(); }, [load, key]);
-  // Retry once the tab reconnects, when the list is missing or stale.
+  // Retry when the tab RECONNECTS (offline → online) and the list is missing
+  // or stale. Not on mount: the read above already runs then.
+  const wasOffline = useRef(!!offline);
   const needsRetry = !list || list.stale;
   useEffect(() => {
-    if (!offline && needsRetry) void load();
+    const reconnected = wasOffline.current && !offline;
+    wasOffline.current = !!offline;
+    if (reconnected && needsRetry) void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offline]);
 
   const edit = async (stance: ProjectStanceRow, body: AliasEdit) => {
+    const at = bindingKey();
     const { error: failed, stale } = await postAliases(stance, body);
-    setError(failed);
+    if (bindingKey() !== at) return !failed; // left this binding meanwhile
+    setError(failed ? { key: at, text: failed } : null);
     // A stale review reloads too, so the human sees what changed.
     if (!failed || stale) await load();
     return !failed;
@@ -94,12 +111,13 @@ export function StanceAliases() {
 
   const current = list && list.key === key ? list : null;
   const rows = (current?.rows ?? []).filter((s) => s.scope !== "page_rule_out");
-  if (rows.length === 0 && !error) return null;
+  const shownError = error && error.key === key ? error.text : null;
+  if (rows.length === 0 && !shownError) return null;
   return (
     <div className="px-5 py-3 border-b border-border-default space-y-2" data-testid="stance-aliases">
       <div className="text-2xs font-semibold text-text-secondary">This project's stances</div>
       <p className="text-2xs text-text-muted">
-        Add other names for a rejected approach. A proposal or edit that matches an alias asks you first; it is never refused.
+        Add other names for a rejected approach. An alias never refuses: a matching edit asks you first in Claude Code, and a matching proposal gets a note naming the stance (your auto-approval settings still apply).
       </p>
       {current?.stale && (
         <p role="status" className="text-2xs text-accent-amber" data-testid="stance-aliases-stale">
@@ -111,7 +129,7 @@ export function StanceAliases() {
           <StanceAliasRow key={s.id} stance={s} onEdit={edit} />
         ))}
       </ul>
-      {error && <div role="alert" className="text-2xs text-accent-red">{error}</div>}
+      {shownError && <div role="alert" className="text-2xs text-accent-red">{shownError}</div>}
     </div>
   );
 }
@@ -127,14 +145,21 @@ function StanceAliasRow({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  // #866 review — the latest draft (a slow post must not clear newer typing)
+  // and a synchronous in-flight latch (Enter can resubmit before `busy` renders).
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const inFlight = useRef(false);
   const run = async (body: AliasEdit) => {
     // Disabled buttons can't fire this, but Enter in the input can: the
     // submit path is gated too, and the draft is kept for when it reconnects.
-    if (offline) return false;
+    if (offline || inFlight.current) return false;
+    inFlight.current = true;
     setBusy(true);
     try {
       return await onEdit(stance, body);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -193,7 +218,9 @@ function StanceAliasRow({
         onSubmit={async (e) => {
           e.preventDefault();
           if (!draft.trim() || offline) return;
-          if (await run({ add: [draft] })) { setDraft(""); setAdding(false); }
+          const submitted = draft;
+          // Clear only what was submitted: newer typing during a slow post stays.
+          if ((await run({ add: [submitted] })) && draftRef.current === submitted) { setDraft(""); setAdding(false); }
         }}
       >
         <input

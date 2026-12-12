@@ -48,8 +48,11 @@ END {
     gsub(/\\\n/, " ", cmd)
     gsub(/\$\{ifs\}|\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\/, "", cmd)
-    if (cmd ~ /(^|[^a-z0-9_])remote[ \t\r\n\v\f]+invite([^a-z0-9_]|$)/) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
-    if (cmd ~ /(^|[^a-z0-9_])stance[ \t\r\n\v\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\/[^ \t\r\n]*\/exception/ || cmd ~ /api\/stances\/[^ \t\r\n]*\/aliases/) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
+    inv = (cmd ~ /(^|[^a-z0-9_])remote[ \t\r\n\v\f]+invite([^a-z0-9_]|$)/)
+    st = (cmd ~ /(^|[^a-z0-9_])stance[ \t\r\n\v\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\/[^ \t\r\n]*\/exception/ || cmd ~ /api\/stances\/[^ \t\r\n]*\/aliases/)
+    if (inv && st) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link AND to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for both.\"}}"; exit 0 }
+    if (inv) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to create a read-only remote review link from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
+    if (st) { print "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The agent is trying to grant a stance allowance, retire a stance, or change the aliases of a stance from the shell. Only allow this if you asked for it.\"}}"; exit 0 }
     rest = substr(rest, RSTART + RLENGTH)
   }
 }'

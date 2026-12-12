@@ -192,6 +192,9 @@ deepPairing installs three Claude Code hooks, all local-only, network-free, and 
     match that only appears while removing or replacing the approach ("remove
     X", "don't switch to X") always asks, even under strict-stop. So does a
     match on an alias you confirmed for a stance; an alias never refuses.
+    For a `present_*` proposal either match is advice, not a hold: the
+    proposal is admitted with a note, and your existing autonomy and
+    confidence auto-approval settings still apply.
     Aliases widen the gate, so they are written only through the human doors:
     the companion's route and the interactive `deeppairing stance alias`.
     These are cooperative safeguards, not proof that a human acted. MCP has a
@@ -376,7 +379,8 @@ Invitation issuance uses a separate per-start capability stored in a private
 per-user directory on supported Linux filesystems. The ordinary daemon bearer
 cannot issue invitations. The CLI asks for typed confirmation in an
 interactive terminal. Claude Code's Bash hook also asks before commands
-containing the words `remote invite`, with the permission-mode limits above. Processes that can run as your OS user can access the
+containing the words `remote invite`, with the permission-mode limits above (a
+command that also changes a stance gets one ask naming both). Processes that can run as your OS user can access the
 operator capability. Use a separate OS account or a sandbox if you need
 isolation from code running as that user. The daemon disables issuance when it
 cannot verify private storage, including on native Windows.

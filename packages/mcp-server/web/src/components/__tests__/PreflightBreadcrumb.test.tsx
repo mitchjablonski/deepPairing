@@ -188,7 +188,7 @@ describe("PreflightBreadcrumb (Y1')", () => {
     })));
     render(<PreflightBreadcrumb artifactId="art_test" />);
     const lead = await screen.findByTestId("preflight-alias-match");
-    expect(lead).toHaveTextContent("Needs your review — this matches “store raw passwords”, a name you confirmed for your stance plaintext password storage");
+    expect(lead).toHaveTextContent("Stance check — this matches “store raw passwords”, a name you confirmed for your stance plaintext password storage");
     expect(lead).toHaveTextContent("hash with argon2id");
     expect(screen.queryByText(/Almost flagged this/)).not.toBeInTheDocument();
     expect(screen.queryByText(/is adjacent/)).not.toBeInTheDocument();

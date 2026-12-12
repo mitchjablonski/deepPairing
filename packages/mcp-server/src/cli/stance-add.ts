@@ -412,7 +412,13 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
         io.writeErr(`  ✗ No alias was changed. ${v.error}\n`);
         return 1;
       }
-      edit.add = v.add;
+      // #866 review — a name the agent suggested is a CONFIRM, so the store's
+      // membership guard applies: if the suggestion is dismissed elsewhere
+      // while this prompt waits, the confirm is refused instead of quietly
+      // reactivating it. A genuinely new name stays an `add`.
+      const suggested = (row.suggestedAliases ?? []).find((a) => a.toLowerCase() === v.add[0]!.toLowerCase());
+      if (suggested) edit.confirm = [suggested];
+      else edit.add = v.add;
     } else {
       // #866 review — removing a confirmed alias and dismissing a suggestion
       // are distinct: each touches only its own list.
@@ -424,7 +430,7 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
         return 1;
       }
     }
-    const target = edit.add?.[0] ?? text.replace(/\s+/g, " ").trim();
+    const target = edit.add?.[0] ?? edit.confirm?.[0] ?? text.replace(/\s+/g, " ").trim();
     const concept = row.concept ?? row.description;
     io.write([
       `  About to ${verb === "add" ? "ADD an alias to" : "REMOVE an alias from"} this stance in THIS project (.deeppairing/preferences.json):`,
@@ -432,7 +438,7 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
       `    Concept:  "${safeText(concept)}"`,
       `    Reason:   ${row.reason ? `"${safeText(row.reason)}"` : "(no reason recorded)"}`,
       `    Aliases:  ${current.length ? current.map((a) => `"${safeText(a)}"`).join(", ") : "(none)"}`,
-      `    ${verb === "add" ? "Add" : edit.dismiss ? "Dismiss suggestion" : "Remove"}:      "${safeText(target)}"`,
+      `    ${edit.confirm ? "Confirm suggestion" : verb === "add" ? "Add" : edit.dismiss ? "Dismiss suggestion" : "Remove"}:      "${safeText(target)}"`,
       verb === "add"
         ? "  A proposal or edit matching the alias (as a phrase, or all its words in one line or sentence) will ASK you; it never refuses."
         : "  Proposals matching only that alias will no longer ask.",
