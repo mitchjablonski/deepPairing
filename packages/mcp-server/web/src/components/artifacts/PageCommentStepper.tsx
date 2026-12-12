@@ -96,6 +96,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   // The comment a reply is being sent for (null = none in flight).
   const [sendingFor, setSendingFor] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const replyBoxRef = useRef<HTMLDivElement>(null);
   const replyBtnRef = useRef<HTMLButtonElement>(null);
   const resolveBtnRef = useRef<HTMLButtonElement>(null);
   const threadBtnRef = useRef<HTMLButtonElement>(null);
@@ -116,18 +117,14 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   const removedFocusRef = useRef<RemovedWriteFocus | null>(null);
   const attachReplyButton = useWriteControlRef("reply", removedFocusRef, replyBtnRef);
   const attachResolveButton = useWriteControlRef("resolve", removedFocusRef, resolveBtnRef);
-  const attachReplyBox = useWriteControlRef<HTMLDivElement>("reply", removedFocusRef);
+  const attachReplyBox = useWriteControlRef("reply", removedFocusRef, replyBoxRef);
   useLayoutEffect(() => {
     const removed = removedFocusRef.current;
     removedFocusRef.current = null;
 
     if (!onReply) {
       if (restoreFocus.current === "reply") restoreFocus.current = null;
-      if (replying) {
-        // An in-flight send must not close a reply again after this write lane disappears.
-        draftRev.current++;
-        setReplying(false);
-      }
+      if (replying) setReplying(false);
     }
 
     if (!removed || removed.element.isConnected) return;
@@ -145,13 +142,18 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     }
     onResize?.();
     if (replyOpen) textRef.current?.focus?.({ preventScroll: true });
-    else if (restoreFocus.current === "reply") replyBtnRef.current?.focus?.({ preventScroll: true });
+    else if (restoreFocus.current === "reply") {
+      const button = replyBtnRef.current;
+      if (button && button.ownerDocument.activeElement === button.ownerDocument.body) {
+        button.focus({ preventScroll: true });
+      }
+    }
     if (restoreFocus.current === "thread") threadBtnRef.current?.focus?.({ preventScroll: true });
     restoreFocus.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replyOpen, threadOpen]);
-  const closeReply = () => {
-    restoreFocus.current = "reply";
+  const closeReply = (restore = true) => {
+    restoreFocus.current = restore ? "reply" : null;
     setReplying(false);
   };
   const closeThread = () => {
@@ -160,7 +162,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   };
   /** One dismissal order everywhere: reply box, then thread, then the dock. */
   const dismissInner = (restore = true): boolean => {
-    if (replyOpen) closeReply();
+    if (replyOpen) closeReply(restore);
     else if (threadOpen) closeThread();
     else return false;
     if (!restore) restoreFocus.current = null;
@@ -187,12 +189,17 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     if (!body || sendingFor !== null || !onReply || offlineReason) return;
     const sentFor = commentId;
     const sentRev = draftRev.current;
+    const sentBox = replyBoxRef.current;
     setSendingFor(sentFor);
     try {
       await onReply(body);
       if (draftRev.current === sentRev) {
         setText("");
-        closeReply();
+        // Sending and dismissing are separate. The unchanged draft was sent
+        // even if End removed its editor. Only the original editor may close.
+        if (sentBox && replyBoxRef.current === sentBox) {
+          closeReply(sentBox.contains(sentBox.ownerDocument.activeElement));
+        }
       }
     } catch {
       // The store surfaced the error; keep the text for a retry.
@@ -352,7 +359,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
             className="w-full resize-y overflow-y-auto rounded border border-border-default bg-surface-primary px-2 py-1.5 text-xs text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
           />
           <div className="flex justify-end gap-1.5">
-            <button type="button" onClick={closeReply} className={BTN} data-testid="page-stepper-reply-cancel">
+            <button type="button" onClick={() => closeReply()} className={BTN} data-testid="page-stepper-reply-cancel">
               Cancel
             </button>
             <button

@@ -345,6 +345,31 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const acceptingFrame = useRef<HTMLIFrameElement | null>(null);
   const [frameFocusNonce, setFrameFocusNonce] = useState(0);
   const composerBoxRef = useRef<HTMLDivElement>(null);
+  const removedComposerRef = useRef<HTMLDivElement | null>(null);
+  const attachComposer = useCallback((node: HTMLDivElement | null) => {
+    composerBoxRef.current = node;
+    if (!node) return;
+    return () => {
+      // Capture ownership before the focused control leaves the DOM.
+      if (node.contains(node.ownerDocument.activeElement)) removedComposerRef.current = node;
+      composerBoxRef.current = null;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const removed = removedComposerRef.current;
+    removedComposerRef.current = null;
+    if (!readOnly) return;
+    // Close the target. The composer's useDraft cleanup keeps the typed text
+    // for an explicit reopen of that same spot after the review reconnects.
+    acceptingFrame.current = null;
+    if (draftAnchor) setDraft(null);
+    const frame = iframeRef.current;
+    if (!removed || removed.isConnected || !frame?.isConnected || frame.closest("[inert]")) return;
+    const doc = removed.ownerDocument;
+    if (doc.activeElement === doc.body && useArtifactStore.getState().selectedArtifactId === artifact.id) {
+      frame.focus({ preventScroll: true });
+    }
+  }, [readOnly, draftAnchor, artifact.id]);
   // #727 — pick mode: re-anchoring an orphaned comment. `pick` is the comment
   // being moved (its number and current spot); `pickTo` the new spot waiting
   // for the reviewer's confirm. While picking, the next anchor the frame posts
@@ -1440,7 +1465,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     draft ? (
       <div
         className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2"
-        ref={composerBoxRef}
+        ref={attachComposer}
         role="group"
         aria-label="Comment composer"
         onKeyDown={onComposerKeyDown}
