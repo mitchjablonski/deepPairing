@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { buildThreads } from "../lib/threading";
+import { buildThreads, sessionCommentsFor } from "../lib/threading";
 import { useConnectionStore } from "../stores/connection";
+import { useReplayStore } from "../stores/replay";
 import { timeAgo } from "../lib/time";
 import type { Comment, Artifact } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
@@ -94,6 +95,9 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
   const { dialogProps } = useModal({ onClose });
   const artifacts = useArtifactStore((s) => s.artifacts);
   const commentsByArtifact = useArtifactStore((s) => s.comments);
+  const boundSessionId = useConnectionStore((s) => s.sessionId);
+  const replaySessionId = useReplayStore((s) => s.active ? s.sessionId : undefined);
+  const sessionThreadOwner = replaySessionId === undefined ? boundSessionId : replaySessionId;
   // W2 — filter state for the unanswered-only view. Default to "all" so a
   // first-time opener sees the full feed; switching to "unanswered"
   // collapses the list to just the human questions still waiting on a
@@ -130,7 +134,8 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
     const groups: Group[] = [];
     const artifactById = new Map(artifacts.map((a) => [a.id, a]));
 
-    for (const [artifactId, comments] of Object.entries(commentsByArtifact)) {
+    for (const [artifactId, bucket] of Object.entries(commentsByArtifact)) {
+      const comments = artifactId === "__session__" ? sessionCommentsFor(bucket ?? [], sessionThreadOwner) : bucket;
       if (!comments || comments.length === 0) continue;
 
       // F7 — transitive threads (shared lib): one-level nesting made the
@@ -154,7 +159,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
     // Most-recent group wins.
     groups.sort((a, b) => b.latestAt - a.latestAt);
     return groups;
-  }, [artifacts, commentsByArtifact]);
+  }, [artifacts, commentsByArtifact, sessionThreadOwner]);
 
   const totalComments = useMemo(
     () => grouped.reduce((sum, g) => sum + g.threads.length + g.threads.reduce((s, t) => s + t.replies.length, 0), 0),
@@ -357,6 +362,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
                         key={t.comment.id}
                         thread={t}
                         artifact={g.artifact}
+                        sessionThreadOwner={sessionThreadOwner}
                         onFocus={() => focusComment(g.artifactId, t.comment.target, g.artifact)}
                         isUnread={isUnread}
                       />
@@ -375,11 +381,13 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
 function ThreadEntry({
   thread,
   artifact,
+  sessionThreadOwner,
   onFocus,
   isUnread,
 }: {
   thread: ThreadedRow;
   artifact: Artifact | undefined;
+  sessionThreadOwner: string | null;
   onFocus: () => void;
   isUnread: (c: Comment) => boolean;
 }) {
@@ -425,6 +433,9 @@ function ThreadEntry({
 
   const submitReply = async () => {
     if (offline) return; // #477 — refused offline (the control is disabled too)
+    // Session-level replies use the bound session at send time.
+    if (comment.target.artifactId === "__session__" &&
+        (!sessionThreadOwner || useConnectionStore.getState().sessionId !== sessionThreadOwner)) return;
     const text = replyText.trim();
     if (!text || replySubmitting) return;
     setReplySubmitting(true);
