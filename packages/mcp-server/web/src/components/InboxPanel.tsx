@@ -79,24 +79,26 @@ function Row({
   const generation = useInboxStore((s) => s.generation);
   const linked = inboxDestination(item);
   // #848 (Sol) — every click-time result is bound to the EXACT destination it
-  // checked (the href carries host, port and project hash) and to the inbox
-  // generation it started in. The React key survives a refresh that moves
-  // the same item to another port, so an outcome is only honoured while both
-  // still match; anything else is a stale completion and is ignored.
-  const binding = linked.kind === "peer" ? `${generation}|${linked.href}` : null;
+  // checked: the full href (host, port, project hash, session, artifact). The
+  // React key survives a refresh that moves the same item to another port, so
+  // an outcome — success or failure — is honoured only while the row still
+  // shows that exact href; a completion for any other href is discarded.
+  //  - A verified link CARRIES FORWARD across inbox reads while the href is
+  //    unchanged (a 30s poll must not take the link away before the click).
+  //  - A refusal holds only for the read it happened in, so a refresh retries.
+  const binding = linked.kind === "peer" ? linked.href : null;
   const bindingRef = useRef(binding);
   bindingRef.current = binding;
-  // Each outcome remembers the binding it belongs to; it applies only while
-  // that binding is current. A new read (new generation) therefore clears a
-  // refusal (refresh retries) and retires an old verified link.
+  const generationRef = useRef(generation);
+  generationRef.current = generation;
   const [checking, setChecking] = useState<string | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ href: string; generation: number } | null>(null);
   // The click-time check said yes: an explicit link the human clicks THEMSELF
   // (a real user gesture — never a script-opened tab a popup blocker can eat).
-  const [verified, setVerified] = useState<{ binding: string; href: string } | null>(null);
+  const [verified, setVerified] = useState<string | null>(null);
   const isChecking = binding !== null && checking === binding;
-  const isRefused = binding !== null && refused === binding;
-  const verifiedHref = binding !== null && verified?.binding === binding ? verified.href : null;
+  const isRefused = binding !== null && refused?.href === binding && refused.generation === generation;
+  const verifiedHref = binding !== null && verified === binding ? binding : null;
   // Keyboard activation replaces the focused button with the link; carry
   // focus to it so the next Enter opens the tab.
   const focusLinkRef = useRef(false);
@@ -246,23 +248,22 @@ function Row({
       </div>
     );
   }
-  const checkedHref = dest.href;
   const check = async (byKeyboard: boolean) => {
     const started = binding;
     if (started === null || checking === started) return;
     setChecking(started);
     // Probe exactly what this row shows now (port and hash from this item).
     const ok = await verifyPeer(item);
-    // Stale completion: the row was refreshed (new generation) or moved to
-    // another destination while the probe ran. Its outcome belongs to a
-    // destination this row no longer shows, so drop it.
+    // Stale completion: the row moved to another destination while the
+    // probe ran. Its outcome belongs to an href this row no longer shows, so
+    // drop it. (A row that is gone entirely is unmounted; nothing applies.)
     setChecking((c) => (c === started ? null : c));
     if (bindingRef.current !== started) return;
     if (ok) {
       focusLinkRef.current = byKeyboard;
-      setVerified({ binding: started, href: checkedHref });
+      setVerified(started);
     } else {
-      setRefused(started);
+      setRefused({ href: started, generation: generationRef.current });
     }
   };
   return (

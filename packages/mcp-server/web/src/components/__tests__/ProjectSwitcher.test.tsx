@@ -313,6 +313,30 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(row).not.toBeDisabled();
   });
 
+  it("a verified link survives a poll that keeps the same destination", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
+    render(<ProjectSwitcher />);
+    await screen.findByTestId("inbox-count");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    await userEvent.click(await screen.findByTestId("inbox-row"));
+    await screen.findByTestId("inbox-open-peer");
+    const generation = useInboxStore.getState().generation;
+    // A new read lands with the same item at the same href.
+    await act(async () => {
+      await useInboxStore.getState().load({ fresh: true });
+    });
+    expect(useInboxStore.getState().generation).toBe(generation + 1);
+    const link = screen.getByTestId("inbox-open-peer");
+    expect(link.getAttribute("href")).toBe("http://localhost:29002/?session=s_bill&artifact=dec_idem&view=focus&project=bbbb0002");
+    // A read that MOVES it retires the link.
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision", port: 29007 })]);
+    await act(async () => {
+      await useInboxStore.getState().load({ fresh: true });
+    });
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inbox-row").getAttribute("data-dest")).toBe("peer");
+  });
+
   it("keyboard activation moves focus from the removed button to the verified link", async () => {
     daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
     render(<ProjectSwitcher />);
