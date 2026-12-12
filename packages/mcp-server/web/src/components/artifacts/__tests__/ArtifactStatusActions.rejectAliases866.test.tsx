@@ -24,6 +24,8 @@ interface Sent { url: string; body: Record<string, unknown> | null }
 let sent: Sent[] = [];
 let statusReply: Record<string, unknown> = { status: "updated", artifactId: "art_x" };
 let failNextStatus = false;
+/** When set, the comment POST waits for it (the receipt is in flight). */
+let holdComment: Promise<void> | null = null;
 /** The daemon refuses names the companion can't check (recovery paths). */
 const DAEMON_ONLY_BAD = "stance retire";
 
@@ -42,6 +44,7 @@ async function fakeDaemon(input: RequestInfo | URL, init?: RequestInit): Promise
     return new Response(JSON.stringify(statusReply), { status: 200, headers: { "Content-Type": "application/json" } });
   }
   const body = sent[sent.length - 1]!.body ?? {};
+  if (holdComment) await holdComment;
   const comment = { id: "cmt_reason1", sessionId: "s1", target: body.target, parentCommentId: null, author: "human", content: body.content, acknowledged: false, createdAt: new Date().toISOString() };
   return new Response(JSON.stringify({ comment }), { status: 200, headers: { "Content-Type": "application/json" } });
 }
@@ -52,6 +55,7 @@ const commentPosts = () => sent.filter((s) => s.url.includes("/api/comments"));
 beforeEach(() => {
   sent = [];
   failNextStatus = false;
+  holdComment = null;
   statusReply = { status: "updated", artifactId: "art_x" };
   useArtifactStore.getState().reset();
   useArtifactStore.setState({ artifacts: [artifact()] });
@@ -201,5 +205,49 @@ describe("#866 slice 2 — other names at the reject step", () => {
     expect(statusBodies()[1]).toMatchObject({ feedback: "keep config explicit", reasonCommentId: "cmt_reason1" });
     expect(statusBodies()[1]).not.toHaveProperty("aliases");
     expect(commentPosts()).toHaveLength(1);
+  });
+
+  function gate() {
+    let open!: () => void;
+    const p = new Promise<void>((r) => { open = r; });
+    return { p, open };
+  }
+
+  it("round 5: a same-session reset while the reason POST is in flight (echo withheld): both status attempts send the id from the receipt", async () => {
+    useConnectionStore.setState({ sessionId: "s1" });
+    failNextStatus = true;
+    const g = gate();
+    holdComment = g.p;
+    await openReject();
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(commentPosts()).toHaveLength(1));
+    // A same-session snapshot replaces the store; the saved row isn't in it
+    // and no comment_added echo arrives.
+    useArtifactStore.getState().reset();
+    g.open();
+    await waitFor(() => expect(statusBodies()).toHaveLength(1));
+    expect(useArtifactStore.getState().comments["art_x"] ?? []).toEqual([]);
+    expect(statusBodies()[0]).toMatchObject({ status: "rejected", reasonCommentId: "cmt_reason1" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reject & remember" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(2));
+    expect(statusBodies()[1]).toMatchObject({ status: "rejected", feedback: "keep config explicit", reasonCommentId: "cmt_reason1" });
+    expect(commentPosts()).toHaveLength(1);
+  });
+
+  it("round 5: a different-session switch while the reason POST is in flight still stops the status", async () => {
+    useConnectionStore.setState({ sessionId: "s1" });
+    const g = gate();
+    holdComment = g.p;
+    await openReject();
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(commentPosts()).toHaveLength(1));
+    useConnectionStore.setState({ sessionId: "s2" });
+    useArtifactStore.getState().reset();
+    g.open();
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts.some((t) => t.title === "Rejection not applied")).toBe(true),
+    );
+    expect(statusBodies()).toHaveLength(0);
   });
 });

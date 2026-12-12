@@ -503,6 +503,10 @@ export interface ArtifactState {
       parentCommentId?: string | null;
       // #172 — a first-class suggested edit posted with the comment.
       suggestion?: CommentSuggestion;
+      // #866 round 5 — the server's id for this comment, straight from the
+      // POST receipt. Called even when a store reset fences the reconcile
+      // (the comment is durable server-side either way). Not sent.
+      onPosted?: (commentId: string) => void;
     },
   ) => Promise<void>;
 
@@ -1192,6 +1196,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       // Reconcile: swap the provisional for the real (server-id'd) comment.
       let serverComment: Comment | null = null;
       try { serverComment = (await res.json())?.comment ?? null; } catch { /* keep provisional */ }
+      if (serverComment && typeof serverComment.id === "string") options?.onPosted?.(serverComment.id);
       // #407 — the store was reset while this was in the air (a session switch,
       // or a snapshot hydration). The provisional went with everything else,
       // and the server comment belongs to the session we LEFT: reconciling it

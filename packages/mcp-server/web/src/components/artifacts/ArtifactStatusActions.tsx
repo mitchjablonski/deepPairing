@@ -850,14 +850,17 @@ export function ArtifactStatusActions({
       const reasonAlreadyPosted = action === "rejected" && postedRejectReasonRef.current?.text === trimmedComment;
       if (trimmedComment && !statusOwnsReason && !reasonAlreadyPosted) {
         const sessionAtComment = useConnectionStore.getState().sessionId;
-        await submitComment(artifact.id, trimmedComment);
+        // #866 round 5 — a reject takes the reason comment's id from the POST
+        // receipt itself (never a search of the store, which a same-session
+        // reset can empty while the POST is in flight). Other actions keep the
+        // exact two-argument call.
+        let postedId: string | undefined;
+        if (action === "rejected") {
+          await submitComment(artifact.id, trimmedComment, undefined, { onPosted: (id) => { postedId = id; } });
+        } else {
+          await submitComment(artifact.id, trimmedComment);
+        }
         commentPosted = true;
-        // The server-id'd comment submitComment just reconciled into the store
-        // (never a provisional `local_` one).
-        const postedId = action === "rejected"
-          ? [...(useArtifactStore.getState().comments[artifact.id] ?? [])].reverse()
-            .find((cm) => cm.author === "human" && cm.content === trimmedComment && !cm.parentCommentId && !cm.id.startsWith("local_"))?.id
-          : undefined;
         if (action === "rejected") postedRejectReasonRef.current = { text: trimmedComment, ...(postedId ? { id: postedId } : {}) };
         // #407 review — the tab SWITCHED sessions while the comment was in the
         // air (it still went to this artifact's session). The status half must
