@@ -318,3 +318,99 @@ describe("StanceAliases — late and out-of-order responses (#866 round 4)", () 
     expect(d.fetchFn.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toHaveLength(1);
   });
 });
+
+/** #866 round 5 — a same-port restart: the socket reconnects before the
+ *  authoritative session binding arrives, so a read sent with the OLD session
+ *  headers gets a 409. The binding arriving must start a fresh read, and the
+ *  old 409 — landing before or after that read's answer — must change nothing. */
+describe("StanceAliases — refresh on binding change (#866 round 5)", () => {
+  const bind = (sessionId: string) => useConnectionStore.setState({ sessionId, projectRoot: "/p", projectHash: "h1" } as any);
+  const old409 = { ok: false, status: 409, json: async () => ({ error: "no_active_session" }) };
+  // The setup file removes the window handle sessionHeaders() reads; restore it.
+  beforeEach(() => { (window as any).__dpConnectionStore = { getState: () => useConnectionStore.getState() }; });
+  afterEach(() => { useConnectionStore.setState({ sessionId: null, projectRoot: null, projectHash: null } as any); });
+
+  async function oldHeaderReload(d: ReturnType<typeof slowDaemon>) {
+    await userEvent.click(screen.getByRole("button", { name: "Confirm alias 'store raw passwords'" }));
+    await waitFor(() => expect(d.posts()).toHaveLength(1));
+    await act(async () => { d.take((p) => p.init?.method === "POST").resolve(old409); });
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+  }
+
+  async function setup() {
+    const d = slowDaemon();
+    vi.stubGlobal("fetch", d.fetchFn);
+    bind("s_old");
+    render(<StanceAliases />);
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap(["store raw passwords"], [])); });
+    // A draft in this project, typed before the restart.
+    await userEvent.click(await screen.findByRole("button", { name: "Add an alias to 'moment.js for dates'…" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" }), "momentjs dates");
+    // Restart: the socket reconnects before the binding arrives. An edit sent
+    // with the OLD headers is refused, and its reload goes out with them too.
+    await oldHeaderReload(d);
+    const oldRead = d.take(() => true);
+    expect((oldRead.init?.headers as Record<string, string>)["X-Session-Id"]).toBe("s_old");
+    // Then the authoritative binding arrives: a fresh read with the new headers.
+    act(() => bind("s_new"));
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    const newRead = d.take(() => true);
+    expect((newRead.init?.headers as Record<string, string>)["X-Session-Id"]).toBe("s_new");
+    return { d, oldRead, newRead };
+  }
+  const expectFresh = () => {
+    expect(screen.getByRole("button", { name: "Remove alias 'store raw passwords'" })).toBeInTheDocument();
+    expect(screen.queryByTestId("stance-aliases-stale")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" })).toHaveValue("momentjs dates");
+  };
+
+  it("the old 409 arrives BEFORE the new response: no stale mark, the new list shows, the draft stays", async () => {
+    const { d, oldRead, newRead } = await setup();
+    await act(async () => { oldRead.resolve(old409); });
+    expect(screen.queryByTestId("stance-aliases-stale")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Add an alias to 'moment.js for dates'" })).toHaveValue("momentjs dates");
+    await act(async () => { newRead.resolve(d.snap([], ["store raw passwords"])); });
+    await screen.findByRole("button", { name: "Remove alias 'store raw passwords'" });
+    expectFresh();
+  });
+
+  it("the old 409 arrives AFTER the new response: it changes nothing", async () => {
+    const { d, oldRead, newRead } = await setup();
+    await act(async () => { newRead.resolve(d.snap([], ["store raw passwords"])); });
+    await screen.findByRole("button", { name: "Remove alias 'store raw passwords'" });
+    await act(async () => { oldRead.resolve(old409); });
+    expectFresh();
+  });
+
+  it("an old 409 that lands before the binding arrives marks the list stale; the binding arriving refreshes it", async () => {
+    const d = slowDaemon();
+    vi.stubGlobal("fetch", d.fetchFn);
+    bind("s_old");
+    render(<StanceAliases />);
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap(["store raw passwords"], [])); });
+    await screen.findByText("'plaintext password storage'");
+    await oldHeaderReload(d);
+    await act(async () => { d.take(() => true).resolve(old409); });
+    await screen.findByTestId("stance-aliases-stale");
+    act(() => bind("s_new"));
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap([], ["store raw passwords"])); });
+    await screen.findByRole("button", { name: "Remove alias 'store raw passwords'" });
+    expect(screen.queryByTestId("stance-aliases-stale")).toBeNull();
+  });
+
+  it("another project's hash on the same port hides the old rows", async () => {
+    const d = slowDaemon();
+    vi.stubGlobal("fetch", d.fetchFn);
+    bind("s_old");
+    render(<StanceAliases />);
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+    await act(async () => { d.take(() => true).resolve(d.snap([], [])); });
+    await screen.findByText("'plaintext password storage'");
+    act(() => useConnectionStore.setState({ sessionId: "s_q", projectRoot: "/q", projectHash: "h2" } as any));
+    await waitFor(() => expect(screen.queryByText("'plaintext password storage'")).toBeNull());
+    await waitFor(() => expect(d.reads()).toHaveLength(1));
+  });
+});

@@ -413,6 +413,29 @@ describe("#866 slice 2 — `deeppairing stance alias` (human terminal door)", ()
     expect((await listProjectStances(store)).find((s) => s.id === id)?.aliases).toBeUndefined();
   });
 
+  it("the confirmation copy matches the Ledger: an edit prompts, a proposal gets a note, auto-approval applies; dismissing a suggestion changes no checks", async () => {
+    const { fx, root, store } = project();
+    store.addStance({ concept: "plaintext password storage", reason: "hash with argon2id", addedVia: "mcp", requestedBy: "user", maxRows: 200, suggestedAliases: ["store raw passwords", "md5 password"] });
+    const id = stanceIdOf(store.getSessionMemory().rejectedApproaches[0]!);
+    const flat = (o: string[]) => o.join("").replace(/\s+/g, " ");
+    const add = aliasIo(root, fx);
+    expect(await runStanceAliasCommand([id, "add", "store raw passwords"], add.io)).toBe(0);
+    const addText = flat(add.out);
+    expect(addText).toContain("An alias never refuses.");
+    expect(addText).toContain("prompts you in Claude Code; a matching proposal gets a note naming this stance");
+    expect(addText).toContain("auto-approval settings still apply");
+    expect(addText).not.toMatch(/will ASK you|no longer ask/);
+    const dismiss = aliasIo(root, fx);
+    expect(await runStanceAliasCommand([id, "remove", "md5 password"], dismiss.io)).toBe(0);
+    expect(flat(dismiss.out)).toContain("Dismiss suggestion");
+    expect(flat(dismiss.out)).toContain("This suggestion was never active: dismissing it changes no checks.");
+    expect(flat(dismiss.out)).not.toMatch(/no longer prompt/);
+    const remove = aliasIo(root, fx);
+    expect(await runStanceAliasCommand([id, "remove", "store raw passwords"], remove.io)).toBe(0);
+    expect(flat(remove.out)).toContain("will no longer prompt you or get a note");
+    expect(flat(remove.out)).not.toMatch(/never active/);
+  });
+
   it("confirming a suggestion is a `confirm`: dismissed elsewhere while the prompt waits, it is refused, not reactivated", async () => {
     const { fx, root, store } = project();
     store.addStance({ concept: "plaintext password storage", reason: "hash with argon2id", addedVia: "mcp", requestedBy: "user", maxRows: 200, suggestedAliases: ["store raw passwords"] });

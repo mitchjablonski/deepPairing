@@ -439,9 +439,17 @@ export async function runStanceAliasCommand(args: string[], io: StanceAliasIo): 
       `    Reason:   ${row.reason ? `"${safeText(row.reason)}"` : "(no reason recorded)"}`,
       `    Aliases:  ${current.length ? current.map((a) => `"${safeText(a)}"`).join(", ") : "(none)"}`,
       `    ${edit.confirm ? "Confirm suggestion" : verb === "add" ? "Add" : edit.dismiss ? "Dismiss suggestion" : "Remove"}:      "${safeText(target)}"`,
-      verb === "add"
-        ? "  A proposal or edit matching the alias (as a phrase, or all its words in one line or sentence) will ASK you; it never refuses."
-        : "  Proposals matching only that alias will no longer ask.",
+      // #866 round 5 — the same distinction the Ledger draws: only an edit
+      // prompts; a proposal gets advice; auto-approval settings still apply.
+      ...(verb === "add"
+        ? [
+            "  An alias never refuses. An edit matching it (as a phrase, or all its words in one line or sentence)",
+            "  prompts you in Claude Code; a matching proposal gets a note naming this stance. Your existing",
+            "  auto-approval settings still apply.",
+          ]
+        : edit.dismiss
+          ? ["  This suggestion was never active: dismissing it changes no checks."]
+          : ["  Edits and proposals matching only that alias will no longer prompt you or get a note."]),
       "",
     ].join("\n"));
     const confirm = (await io.readLine("  Type alias to confirm: "))?.trim();

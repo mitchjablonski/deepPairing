@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "@deeppairing/shared";
 import { apiBase, sessionHeaders } from "../../lib/api";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
+import { useConnectionStore } from "../../stores/connection";
 
 /**
  * #866 slice 2 — this project's stances and their aliases, in the Ledger
@@ -31,10 +32,29 @@ export interface ProjectStanceRow {
 /** #866 review — distinct operations, each touching only its own list. */
 type AliasEdit = { add?: string[]; confirm?: string[]; remove?: string[]; dismiss?: string[] };
 
-/** The daemon this list was read from. Rows are never shown under a
- *  different binding (another project's daemon). */
-function bindingKey(): string {
-  return apiBase() || (typeof window !== "undefined" ? window.location.host : "");
+/** #866 review — the daemon and project a list belongs to. Rows are never
+ *  shown under another project (another daemon, or another project's hash on
+ *  the same port after a restart). A hash not yet known on either side is
+ *  treated as the same project, so drafts survive the hash arriving. */
+type ProjectId = { host: string; hash: string | null };
+function projectId(): ProjectId {
+  return {
+    host: apiBase() || (typeof window !== "undefined" ? window.location.host : ""),
+    hash: useConnectionStore.getState().projectHash ?? null,
+  };
+}
+function sameProject(a: ProjectId, b: ProjectId): boolean {
+  return a.host === b.host && (a.hash === null || b.hash === null || a.hash === b.hash);
+}
+/** #866 round 5 — the full binding a read is sent under: the project plus the
+ *  session and project root its headers carry. On a same-port restart the
+ *  socket can reconnect before the authoritative binding arrives, so a read
+ *  sent with the old headers may 409; the binding arriving afterwards starts
+ *  a new read and makes every older one non-authoritative. */
+function fetchBinding(): string {
+  const s = useConnectionStore.getState();
+  const p = projectId();
+  return `${p.host}#${p.hash ?? ""}#${s.sessionId ?? ""}@${s.projectRoot ?? ""}`;
 }
 
 async function postAliases(stance: ProjectStanceRow, body: AliasEdit): Promise<{ error: string | null; stale: boolean }> {
@@ -58,22 +78,31 @@ export function StanceAliases() {
   // #866 review — the last good list, tagged with the daemon it came from.
   // A failed refresh keeps it (marked stale) so other rows' drafts survive,
   // and retries on reconnect; it is never shown under another binding.
-  const [list, setList] = useState<{ key: string; rows: ProjectStanceRow[]; stale: boolean } | null>(null);
-  const [error, setError] = useState<{ key: string; text: string } | null>(null);
+  const [list, setList] = useState<{ project: ProjectId; rows: ProjectStanceRow[]; stale: boolean } | null>(null);
+  const [error, setError] = useState<{ project: ProjectId; text: string } | null>(null);
   const offline = useOfflineReason();
-  const key = bindingKey();
-  // #866 review — only the LATEST read for the CURRENT binding may change the
-  // list: a late, older read (or one from a binding since left) is dropped,
-  // so it can't reinstate an old snapshot, mark fresh data stale, or hide the
-  // new list and the drafts under it.
+  // #866 round 5 — subscribe to the authoritative binding, not just the host:
+  // a session or project binding that arrives after the socket reconnects
+  // starts a fresh read.
+  const sessionId = useConnectionStore((s) => s.sessionId);
+  const projectRoot = useConnectionStore((s) => s.projectRoot);
+  const projectHash = useConnectionStore((s) => s.projectHash);
+  const here = projectId();
+  const binding = fetchBinding();
+  // #866 review — only the LATEST read under the CURRENT binding may change
+  // the list: a late, older read (or one sent under a binding since replaced,
+  // such as a 409 for old session headers) is dropped, so it can't reinstate
+  // an old snapshot, mark fresh data stale, or hide the new list and the
+  // drafts under it.
   const generation = useRef(0);
   const load = useCallback(async () => {
-    const at = bindingKey();
+    const at = fetchBinding();
+    const project = projectId();
     const mine = ++generation.current;
-    const current = () => generation.current === mine && bindingKey() === at;
+    const current = () => generation.current === mine && fetchBinding() === at;
     const keepStale = () => {
       if (!current()) return;
-      setList((prev) => (prev && prev.key === at ? { ...prev, stale: true } : null));
+      setList((prev) => (prev && sameProject(prev.project, project) ? { ...prev, stale: true } : null));
     };
     try {
       const res = await fetch(`${apiBase()}/api/stances`, { headers: sessionHeaders() });
@@ -82,12 +111,12 @@ export function StanceAliases() {
       if (!res.ok) { keepStale(); return; }
       const data = await res.json();
       if (!current()) return;
-      setList({ key: at, rows: Array.isArray(data?.stances) ? data.stances : [], stale: false });
+      setList({ project, rows: Array.isArray(data?.stances) ? data.stances : [], stale: false });
     } catch {
       keepStale();
     }
   }, []);
-  useEffect(() => { void load(); }, [load, key]);
+  useEffect(() => { void load(); }, [load, binding, sessionId, projectRoot, projectHash]);
   // Retry when the tab RECONNECTS (offline → online) and the list is missing
   // or stale. Not on mount: the read above already runs then.
   const wasOffline = useRef(!!offline);
@@ -100,18 +129,20 @@ export function StanceAliases() {
   }, [offline]);
 
   const edit = async (stance: ProjectStanceRow, body: AliasEdit) => {
-    const at = bindingKey();
+    const at = projectId();
     const { error: failed, stale } = await postAliases(stance, body);
-    if (bindingKey() !== at) return !failed; // left this binding meanwhile
-    setError(failed ? { key: at, text: failed } : null);
+    if (!sameProject(projectId(), at)) return !failed; // left this project meanwhile
+    setError(failed ? { project: at, text: failed } : null);
     // A stale review reloads too, so the human sees what changed.
     if (!failed || stale) await load();
     return !failed;
   };
 
-  const current = list && list.key === key ? list : null;
+  // Rows (and the drafts under them) stay across a session rebinding within
+  // the same project; they are never shown under another project.
+  const current = list && sameProject(list.project, here) ? list : null;
   const rows = (current?.rows ?? []).filter((s) => s.scope !== "page_rule_out");
-  const shownError = error && error.key === key ? error.text : null;
+  const shownError = error && sameProject(error.project, here) ? error.text : null;
   if (rows.length === 0 && !shownError) return null;
   return (
     <div className="px-5 py-3 border-b border-border-default space-y-2" data-testid="stance-aliases">
