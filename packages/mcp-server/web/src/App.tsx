@@ -67,8 +67,7 @@ import {
 import { shouldLandOnBank } from "./lib/bank";
 import { scrollToAnchorAfterRender } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
-import { countUnansweredQuestions } from "./lib/unanswered";
-import { sessionCommentsFor } from "./lib/threading";
+import { unansweredConversationQuestions } from "./lib/unanswered";
 import { useOverlayStore } from "./stores/overlay";
 import { usePollingWhenVisible } from "./hooks/usePollingWhenVisible";
 import { useDocumentTitleBadge } from "./hooks/useDocumentTitleBadge";
@@ -324,9 +323,7 @@ function LiveApp() {
   // a new identity on every comment event, re-rendering the whole App shell;
   // a primitive selector only re-renders when the count actually changes.
   const unansweredCount = useArtifactStore((s) =>
-    countUnansweredQuestions(Object.entries(s.comments).flatMap(([artifactId, comments]) =>
-      artifactId === "__session__" ? sessionCommentsFor(comments, replayOn ? replaySessionId : sessionId) : comments,
-    )),
+    unansweredConversationQuestions(s.comments, replayOn ? replaySessionId : sessionId).size,
   );
   /**
    * THE CONTEXT BANK — "what am I doing across all my projects".

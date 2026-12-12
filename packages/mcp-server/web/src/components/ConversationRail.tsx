@@ -8,7 +8,7 @@ import { useArtifactStore } from "../stores/artifact";
 import { useModal } from "../hooks/useModal";
 import { commentAnchorKey } from "../lib/comment-anchor";
 import { focusSourcePlanStep, planStepIndex } from "../lib/plan-step-comments";
-import { openQuestionsInThread, threadHasOpenQuestion } from "../lib/unanswered";
+import { unansweredConversationQuestions } from "../lib/unanswered";
 import { suggestionPill } from "../lib/suggestionPill";
 import { ReplyModeToggle, type ReplyMode } from "./ReplyModeToggle";
 import { WAITING_TONE } from "../lib/waitingTone";
@@ -61,6 +61,7 @@ interface ThreadedRow {
   comment: Comment;
   replies: Comment[];
   artifactId: string;
+  unanswered: boolean;
 }
 
 /** Pick a short location tag from a comment's target — line range or
@@ -98,6 +99,13 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
   const boundSessionId = useConnectionStore((s) => s.sessionId);
   const replaySessionId = useReplayStore((s) => s.active ? s.sessionId : undefined);
   const sessionThreadOwner = replaySessionId === undefined ? boundSessionId : replaySessionId;
+  // A reply on a newer artifact can settle an earlier question. Keep the
+  // original artifact groups while calculating status across their versions.
+  const openQuestions = useMemo(
+    () => unansweredConversationQuestions(commentsByArtifact, sessionThreadOwner),
+    [commentsByArtifact, sessionThreadOwner],
+  );
+  const unansweredQuestions = openQuestions.size;
   // W2 — filter state for the unanswered-only view. Default to "all" so a
   // first-time opener sees the full feed; switching to "unanswered"
   // collapses the list to just the human questions still waiting on a
@@ -145,6 +153,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
         comment: root,
         replies,
         artifactId,
+        unanswered: openQuestions.has(root) || replies.some((reply) => openQuestions.has(reply)),
       }));
       // Newest top-level first within the group.
       threads.sort((a, b) => b.comment.createdAt.localeCompare(a.comment.createdAt));
@@ -159,7 +168,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
     // Most-recent group wins.
     groups.sort((a, b) => b.latestAt - a.latestAt);
     return groups;
-  }, [artifacts, commentsByArtifact, sessionThreadOwner]);
+  }, [artifacts, commentsByArtifact, openQuestions, sessionThreadOwner]);
 
   const totalComments = useMemo(
     () => grouped.reduce((sum, g) => sum + g.threads.length + g.threads.reduce((s, t) => s + t.replies.length, 0), 0),
@@ -175,21 +184,10 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
       .map((g) => ({
         ...g,
         // #430 PR 1c — a THREAD is shown when it holds any open question.
-        threads: g.threads.filter((t) => threadHasOpenQuestion(t.comment, t.replies)),
+        threads: g.threads.filter((t) => t.unanswered),
       }))
       .filter((g) => g.threads.length > 0);
   }, [grouped, filter]);
-
-  // #430 PR 1c — a count of QUESTIONS (not threads), so it matches the
-  // Comment-threads button and the server's queue: two open questions in one
-  // thread are two.
-  const unansweredQuestions = useMemo(() => {
-    let n = 0;
-    for (const g of grouped) {
-      for (const t of g.threads) n += openQuestionsInThread(t.comment, t.replies).length;
-    }
-    return n;
-  }, [grouped]);
 
   // W2 — count comments whose createdAt is newer than the previous open.
   // Also bubble up per-group new-counts so each artifact header can show
@@ -392,7 +390,7 @@ function ThreadEntry({
   isUnread: (c: Comment) => boolean;
 }) {
   const offline = useOfflineReason(); // #477 — act paths gate on the shared offline condition (#467)
-  const { comment, replies } = thread;
+  const { comment, replies, unanswered } = thread;
   const submitComment = useArtifactStore((s) => s.submitComment);
   // F8 (M6, review-hardened) — liveness of the COMMENT's owning session,
   // not the tab's: in the merged view a dead foreign session's question
@@ -401,10 +399,6 @@ function ThreadEntry({
   const boundLive = useConnectionStore(
     (st) => st.activeSessions.find((x) => x.sessionId === comment.sessionId)?.live !== false,
   );
-  // U5 — use the SAME predicate as the pill/filter (it also drops questions the
-  // human resolved or the agent answered out-of-band), so the inline "awaiting
-  // agent answer" marker can't disagree with a "0 unanswered" header.
-  const isUnanswered = threadHasOpenQuestion(comment, replies);
   // W2 — a thread is "fresh" if the parent OR any reply is unread. The
   // parent gets the dot regardless of which row is fresh; per-reply dots
   // make the diff readable when only the agent's answer is new.
@@ -496,7 +490,7 @@ function ThreadEntry({
             ))}
           </div>
         )}
-        {isUnanswered && (
+        {unanswered && (
           <div className={`ml-4 mt-1 text-[10px] ${WAITING_TONE.text}`}>
             {/* F8 (M6) — don't promise a check-in on a dead session. */}
             {boundLive
