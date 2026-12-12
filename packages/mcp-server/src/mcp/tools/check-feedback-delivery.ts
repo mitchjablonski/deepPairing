@@ -1,7 +1,7 @@
 import type { Artifact, Comment, Request } from "@deeppairing/shared";
 import { suggestionSummary, describeRequestScope, findSpecEdgePath, decodeClaimSectionKey, effectivePageAnchor } from "@deeppairing/shared";
 import { originalAnchor, type ReanchoredFrom } from "../../store/comment-reanchor.js";
-import { describeSkeletonLine } from "../skeleton-line.js";
+import { describeSkeletonLine, isSkeletonVisualId } from "../skeleton-line.js";
 
 /**
  * #188 (PAYDOWN) — the per-comment DELIVERY loop of check_feedback, extracted
@@ -345,12 +345,18 @@ function structuredRegionFields(t: {
  * historical shape exactly. `removedLine` is threaded in from the loc build so
  * the del-side lookup runs once.
  */
-function commonTargetFields(c: Comment, removedLine: string | undefined): Record<string, unknown> {
+function commonTargetFields(c: Comment, removedLine: string | undefined, standaloneVisualId: string | undefined): Record<string, unknown> {
+  const { stepIndex, evidenceIndex, alternativeIndex } = c.target;
   return {
     lineStart: c.target.lineStart,
     findingIndex: c.target.findingIndex,
     questionIndex: c.target.questionIndex,
     requirementId: c.target.requirementId,
+    ...(c.target.lineStart != null && c.target.lineEnd != null && c.target.lineEnd > c.target.lineStart ? { lineEnd: c.target.lineEnd } : {}),
+    ...(stepIndex != null ? { stepIndex } : {}),
+    ...(evidenceIndex != null ? { evidenceIndex } : {}),
+    ...(alternativeIndex != null ? { alternativeIndex } : {}),
+    ...(standaloneVisualId ? { visualId: standaloneVisualId } : {}),
     // #171 — file dimension for a changeset line comment, and the full anchor
     // list for a cross-file thread. Spread only when present so the healthy/
     // no-file payload is byte-for-byte unchanged.
@@ -499,7 +505,10 @@ export function deliverComment(original: Comment, artsForTargets: Artifact[]): C
   // so deliver it as `art_x path/to/file.ts:12` rather than a bare
   // `art_x:12` the agent can't place across a multi-file change.
   if (c.target.filePath) loc += ` ${c.target.filePath}`;
-  if (c.target.lineStart) loc += `:${c.target.lineStart}`;
+  if (c.target.lineStart != null) {
+    loc += `:${c.target.lineStart}`;
+    if (c.target.lineEnd != null && c.target.lineEnd > c.target.lineStart) loc += `-${c.target.lineEnd}`;
+  }
   // Skeleton plans, parity PR 2 — a line comment on the plan card's skeleton
   // code names the fence (and step) it sits in, or says it is a structural
   // line outside every fence. Only for snapshot visuals: every other comment
@@ -533,6 +542,15 @@ export function deliverComment(original: Comment, artsForTargets: Artifact[]): C
     loc += ` — cross-file: ${anchors.map((a) => `${a.filePath}:${a.lineStart}`).join(" ↔ ")}`;
   }
   if (c.target.findingIndex != null) loc += ` (finding #${c.target.findingIndex + 1})`;
+  if (c.target.evidenceIndex != null) loc += ` (evidence #${c.target.evidenceIndex + 1})`;
+  if (c.target.stepIndex != null && !c.target.requirementId) {
+    const label = c.target.sectionId === "requirement" ? "requirement" : "step";
+    loc += ` (${label} #${c.target.stepIndex + 1})`;
+  }
+  if (c.target.alternativeIndex != null) loc += ` (alternative #${c.target.alternativeIndex + 1})`;
+  const visualId = c.target.visualId;
+  const standaloneVisualId = visualId && !c.target.region && !isSkeletonVisualId(visualId) ? visualId : undefined;
+  if (standaloneVisualId) loc += ` (visual ${clipProse(standaloneVisualId, 120)})`;
   // D8 review [BLOCKER] — question answers and requirement comments
   // arrived UNTAGGED: the human clicked Comment on "Which DB?", typed
   // "Postgres", and the agent got a bare artifact-level comment with no
@@ -627,7 +645,7 @@ export function deliverComment(original: Comment, artsForTargets: Artifact[]): C
         // #187 — spread ONLY when the store stamped it (posted to an approved
         // artifact via the late lane) so normal delivery is byte-unchanged.
         ...(c.followUp ? { followUp: true as const } : {}),
-        ...commonTargetFields(c, removedLine),
+        ...commonTargetFields(c, removedLine, standaloneVisualId),
         ...(reanchor?.fields ?? {}),
       },
       isFollowUp: !!c.followUp,
@@ -664,7 +682,7 @@ export function deliverComment(original: Comment, artsForTargets: Artifact[]): C
       ...(c.ruleOut ? { ruleOut: { description: c.ruleOut.description } } : {}),
       ...(c.humanResolvedAt ? { humanResolvedAt: c.humanResolvedAt } : {}),
       ...(c.humanResolvedAt === null ? { reopenedByHuman: true as const } : {}),
-      ...commonTargetFields(c, removedLine),
+      ...commonTargetFields(c, removedLine, standaloneVisualId),
       ...(reanchor?.fields ?? {}),
     },
     isFollowUp: !!c.followUp,
