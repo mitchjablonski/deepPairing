@@ -57,7 +57,9 @@ test("#880 a debrief opens the cited evidence before offering its replacement", 
     const back = focus.getByRole("button", { name: "Back to debrief", exact: true });
     await expect(focus.getByRole("heading", { level: 1, name: title })).toBeFocused();
     await expect(back).toBeInViewport();
-    await back.click();
+    await page.keyboard.press("Tab");
+    await expect(back).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(focus.getByRole("heading", { level: 1, name: "Recovery checks" })).toBeFocused();
     await expect(pane("deb_report")).toBeVisible();
     await expect(back).toHaveCount(0);

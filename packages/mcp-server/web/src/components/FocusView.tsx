@@ -557,15 +557,6 @@ function FocusDoc({ artifact, exactSource, sourceOriginId, artifacts, sessionLab
                 )}
               </span>
             </nav>
-            {debrief && (
-              <button
-                type="button"
-                className="mx-5 sm:mx-1 min-h-[44px] text-sm text-accent-blue hover:underline"
-                onClick={() => focusExactArtifact(debrief.id)}
-              >
-                <span aria-hidden>← </span>Back to debrief
-              </button>
-            )}
             <article className="dp-focus-sheet sm:rounded-xl w-full min-w-0 mx-auto max-w-[1140px]">
               {replaying && (
                 <div role="status" data-testid="focus-replay" className="mx-3 sm:mx-4 mt-3 mb-1 rounded-md border border-border-default bg-surface-elevated px-3 py-2 text-xs flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -596,6 +587,15 @@ function FocusDoc({ artifact, exactSource, sourceOriginId, artifacts, sessionLab
                     </span>
                   </p>
                   <h1 ref={heading} tabIndex={sourceOriginId ? -1 : undefined} className="mt-2 text-xl sm:text-[28px] font-semibold leading-tight break-words">{artifact.title}</h1>
+                  {debrief && (
+                    <button
+                      type="button"
+                      className="min-h-[44px] text-sm text-accent-blue hover:underline"
+                      onClick={() => focusExactArtifact(debrief.id)}
+                    >
+                      <span aria-hidden>← </span>Back to debrief
+                    </button>
+                  )}
                   {waiting && (
                     <div data-testid="focus-needed" className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border-l-2 border-accent-amber bg-accent-amber-dim/30 px-3 py-1.5 text-xs">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-accent-amber">Needs you</span>
