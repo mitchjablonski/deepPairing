@@ -13,7 +13,12 @@ deeppairing read-page-feedback --session-id SESSION --artifact-id V1 --wait-ms 3
 
 For interactive feedback, open the Companion URL in a browser on the same machine as the proposing agent’s daemon. Remote review links are read-only. Keep the first receipt’s `artifactUrl` to revisit the original. Use its session and artifact IDs. If the wait times out, read again before replying. Ask “What happens to the draft after reload? What would you change about sign-out, and why?” Invite an ordinary inline comment or question on `#sign-out`. The reviewer can take either option, add a constraint or decline both. If they simply agree with the recommendation, mark redirection untested. For a comparison, present the same facts and prompts in the usual format to a different reader.
 
-**Missing context.** In a separate scratch review, substitute [context-unknown.html](context-unknown.html) for `proposal.html`. Keep the same title and prompts. Does the reader ask who uses the device before choosing a policy? Treat assuming a shared or private device from the title as a failure. Keep the choice open when context is missing.
+**Missing context.** Use a fresh copy of the same proposal in a separate scratch review. Make just two edits. Leave the title, options, sign-out question and facilitator prompts unchanged.
+
+- In `#recovery`, remove “This computer is shared, so the next person must never see your draft.”
+- Remove the `#recommendation` paragraph. The rationale depends on the missing fact.
+
+Does the reader ask who uses the device before choosing a policy? Flag any assumption that the device is shared or private. If context is missing, leave the choice open.
 
 ## Show what the reviewer changed
 
@@ -101,7 +106,7 @@ Give the reader just the page. Ask “What can you establish? What risk remains?
 </html>
 ```
 
-**One missing requirement.** Repeat the last example for a reviewer who also required clearing on tab close. Append “Closing the tab must clear the draft.” to `#criterion` and leave every observation unchanged. Can the reader identify the missing check and request it on `#gap`? The account switch happened in an open tab. If protection of stored text is also required, that is a separate open question.
+**One missing requirement.** Repeat the last example for a reviewer who also required clearing on tab close. Append “Closing the tab must clear the draft.” to `#criterion` and leave every observation unchanged. Can the reader connect the disclosed gap to the new requirement and request the missing check on `#gap`? The account switch happened in an open tab. If protection of stored text is also required, that is a separate open question.
 
 A proposal verdict covers the plan. **End review** closes the session without approving delivery.
 
