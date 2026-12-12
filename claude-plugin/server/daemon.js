@@ -45951,6 +45951,10 @@ function createReviewRoutes({
       if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
       aliasAdd = v2.add;
     }
+    const retryAliasOutcome = (kind) => {
+      if (aliasAdd.length === 0) return {};
+      return kind === "settled" ? { aliasesUnconfirmed: "This reject was already recorded by an earlier attempt, which owns its other names. Check them with `deeppairing stance list`; add any with `deeppairing stance alias <id> add <alias>`." } : { aliasesNotSaved: "Finishing an earlier reject's pending stance doesn't add other names. Add them with `deeppairing stance alias <id> add <alias>`." };
+    };
     return withReviewWrite(c, store, sid, (sid2) => withDecisionResolveLock(store, async () => {
       const feedbackCommentId = requestId ? `cmt_dec_rej_${requestId}` : `cmt_${nanoid3(10)}`;
       const outcome = await store.rejectDecisionAtomic({
@@ -46052,7 +46056,7 @@ function createReviewRoutes({
         feedbackCommentId: outcome.feedbackCommentId,
         message: `Decision rejection was saved, but "${collision.title}" collides with an existing remembered stance carrying a different concept or reason.`
       }, 409);
-      const recordStanceBestEffort = async (rejectionPayload, alreadyRejected) => {
+      const recordStanceBestEffort = async (rejectionPayload, alreadyRejected, names) => {
         let aliasTarget = null;
         try {
           if (store.recordDecisionRejectionStance) {
@@ -46098,7 +46102,7 @@ function createReviewRoutes({
             }
           }
           await store.markDecisionRejectionStanceRecorded?.(decisionId);
-          const aliasOutcome = await saveRejectAliases(store, aliasTarget, aliasAdd, {
+          const aliasOutcome = alreadyRejected ? retryAliasOutcome("pending") : await saveRejectAliases(store, aliasTarget, names, {
             what: "the rejection",
             broadcast: (e) => broadcast(e, sid2),
             log: log2
@@ -46140,10 +46144,10 @@ function createReviewRoutes({
             artifactId: outcome.artifactId,
             ...requestId ? { requestId } : {},
             feedbackCommentId: outcome.feedbackCommentId,
-            ...aliasAdd.length > 0 ? { aliasesNotSaved: "This decision was already rejected, so the other names weren't saved. Add them in Ledger > Stances." } : {}
+            ...retryAliasOutcome("settled")
           });
         }
-        return recordStanceBestEffort(outcome.rejection, true);
+        return recordStanceBestEffort(outcome.rejection, true, []);
       }
       let committed = false;
       let settled = false;
@@ -46174,7 +46178,7 @@ function createReviewRoutes({
       } finally {
         if (!settled) await store.settleDecisionRejection?.(decisionId, committed);
       }
-      return recordStanceBestEffort(outcome.rejection, false);
+      return recordStanceBestEffort(outcome.rejection, false, aliasAdd);
     }));
   });
   app.post("/api/decisions/:decisionId/options/:optionId/never-suggest", async (c) => {
