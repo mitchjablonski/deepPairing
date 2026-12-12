@@ -233,6 +233,14 @@ test("#870 rail: a dense page never overlaps markers (the current one kept, the 
     await expect(short.getByTestId("page-margin-marker")).toHaveCount(1);
     await expect(short.getByTestId("page-margin-more")).toHaveCount(0);
     if (capture) await page.screenshot({ path: `${SHOTS}/short.png` });
+
+    // Existing pins stay interactive in the sandbox after writes close.
+    await daemon.post("rail-short", "artifacts/short-page/status", { status: "superseded", reason: "agent_supersede" });
+    await expect(short.getByTestId("page-pointing-bar")).toHaveCount(0);
+    const badge = short.frameLocator("iframe").locator("dp-annotator-pin dp-annotator-badge");
+    await badge.click();
+    await expect(short.getByTestId("page-annotation")).toHaveAttribute("aria-current", "true");
+    await expect(short.getByTestId("page-anchor-composer")).toHaveCount(0);
   } finally {
     await daemon.close(info);
   }

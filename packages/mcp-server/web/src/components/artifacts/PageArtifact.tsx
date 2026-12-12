@@ -465,15 +465,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     setPinAsks(null);
     setAskPinStatus(null);
   }, [artifact.id]);
-  const [pointing, setPointing] = useState(true);
-  const annotate = !readOnly && pointing;
+  // Pointing also handles existing pin clicks and previews on read-only pages.
+  const [annotate, setAnnotate] = useState(true);
   // #714 gap 9 — keyboard comment mode (arrow/Tab between blocks in the
   // frame, Enter to comment). Only while pointing is on.
   const [kbd, setKbd] = useState(false);
   // Off once the page's own scripts run (#725): the cursor's block names are
   // ignored then (agent script could forge them), so the mode would be silent
   // for a screen reader while still taking the arrow keys.
-  const kbdOn = kbd && annotate && !running;
+  const kbdOn = kbd && annotate && !readOnly && !running;
   const kbdOnRef = useRef(kbdOn);
   kbdOnRef.current = kbdOn;
   // #856 — comment mode: the hover outline follows the pointer. Off by
@@ -481,7 +481,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // comment ("Move here") shows the outline too, whatever the mode.
   const commentMode = usePreferencesStore((s) => s.pageCommentMode);
   const setCommentMode = usePreferencesStore((s) => s.setPageCommentMode);
-  const hoverOutline = annotate && (commentMode || pick !== null);
+  const hoverOutline = annotate && !readOnly && (commentMode || pick !== null);
   // #714 gap 13 — the expanded (full-window) review, the shortcut popover,
   // and the screen-reader live region.
   const [expanded, setExpanded] = useState(false);
@@ -623,7 +623,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         // identity and could flip it) and only while the reviewer is actually
         // in THIS page's frame. After Run the toggle and the companion-level
         // shortcut still work.
-        if (!readOnly && !runningRef.current && frameOwnsFocusRef.current(element)) setPointing((a) => !a);
+        if (!readOnly && !runningRef.current && frameOwnsFocusRef.current(element)) setAnnotate((a) => !a);
         return;
       }
       // #714 gap 9 — the reviewer left keyboard comment mode inside the page.
@@ -733,7 +733,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       if (!root || !root.isConnected || root.closest("[inert]")) return;
       if (useArtifactStore.getState().selectedArtifactId !== artifactIdRef.current) return;
       e.preventDefault();
-      setPointing((a) => !a);
+      setAnnotate((a) => !a);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -996,7 +996,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const next = !(kbd && annotate);
     setKbd(next);
     if (next) {
-      setPointing(true);
+      setAnnotate(true);
       iframeRef.current?.focus?.();
     }
     announce(
@@ -1016,7 +1016,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (readOnly) return;
     const next = !(commentMode && annotate);
     setCommentMode(next);
-    if (next) setPointing(true);
+    if (next) setAnnotate(true);
     announce(
       next
         ? "Comment mode on. An outline follows the element under the pointer; click it to comment."
@@ -1125,7 +1125,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const endPick = useCallback((focusId: string | null, said: string | null) => {
     // Pointing goes back to what it was before picking turned it on.
     const before = pickRef.current;
-    if (before) setPointing(before.pointing);
+    if (before) setAnnotate(before.pointing);
     setPick(null);
     setPickTo(null);
     movingRef.current = false;
@@ -1152,7 +1152,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         pointing: pointingRef.current,
       });
       // Pointing on: the next click or selection in the page is the new spot.
-      setPointing(true);
+      setAnnotate(true);
       setHighlightId(commentId);
       announce(
         `Re-anchoring comment ${n}. Click or select its new spot in the page, use keyboard commenting, or pick a section in the outline. Escape cancels.`,
@@ -1928,7 +1928,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-pointing-bar">
           <button
             type="button"
-            onClick={() => setPointing((a) => !a)}
+            onClick={() => setAnnotate((a) => !a)}
             aria-pressed={annotate}
             aria-describedby={hintId}
             aria-keyshortcuts="Control+I Meta+I"
