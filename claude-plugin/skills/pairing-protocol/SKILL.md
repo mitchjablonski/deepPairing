@@ -303,11 +303,30 @@ Words to the agent:
   miss, skip the pros/cons/effort/risk review, and mean your picks never reach
   the ledger (so nothing compounds across projects). A real choice is its own
   card *before* the plan that depends on it.
+  **Lead with the consequence, not the mechanism.** In the `context`, say what
+  happens today, what will change, who's affected and what's still open. Show one
+  concrete failure a wrong pick causes. For autosave: "If the save fails and you
+  reload, the draft is gone. Keep it locally and the next person on a shared
+  device can read it." Give your recommendation and a credible alternative, each
+  with its downside. Say what your pair can still change. They can ask why,
+  propose another constraint or ask for changes without endorsing any option,
+  so a recommendation is never their consent. Put implementation detail after
+  this, or in a walkthrough they open on demand. The consequence and the
+  visual are one lead, not two: where a picture shows it faster, draw the
+  consequence (a `sequenceDiagram` of save fails, reload, draft gone), not the
+  mechanism.
 - **`present_spec`** — BEFORE `present_plan` for non-trivial features.
   Objective + requirements (each with rationale and acceptance criteria) +
-  optional design + tasks. "Think together before building."
+  optional design + tasks. "Think together before building." Lead the objective
+  with the consequence, as for options. When you and your pair agree on a
+  failure case ("the draft survives a failed save and a reload"), write it as a
+  requirement whose acceptance criteria a check can test. The debrief then
+  accounts against that requirement.
 - **`present_plan`** — before multi-file changes. Steps with before/after
-  previews, motivated by findings / requirements.
+  previews, motivated by findings / requirements. Open with what will behave
+  differently and what a wrong step costs. Approving a plan approves the
+  approach, not the implementation. Until a check runs on the delivered build,
+  the implementation is untested.
 - **The middle gear — spec OR plan, not both, for small multi-file work.** Not
   every feature earns the full spec→plan stack. Rule of thumb: a feature ONE
   changeset can carry, with no architectural decision beyond the options card,
@@ -450,6 +469,29 @@ Words to the agent:
   can ask ANYTHING in the thread. Put the FULL story IN the debrief content —
   don't leave the real explanation in chat. If the debrief changes, `supersede`
   it; don't post a second one.
+  **Put the evidence beside the request.** For each concern, set these side by
+  side: the agreed criterion, the behavior delivered, the check and its result,
+  the build or revision it covered, the source of the evidence and the
+  remaining risk. With an exact spec, use `briefRef` and `requirementClaims`.
+  Without one, `needsYourEyes` has only `what`, `why` and `artifactRef`, so
+  write it all into those text fields or a section, for example `what`:
+  "Draft after reload: did not run", `why`: "Only the retry test ran. Reload
+  is untested, so the draft may still vanish." Label every source as one of
+  three kinds:
+  - **agent report** — you ran it or read it yourself;
+  - **independent evidence** — CI or another reviewer, with a run id or link
+    your pair can open;
+  - **did not run** — say what and why. On a requirement claim that's the
+    `notRun` field. Anywhere else, write "did not run" and the risk in the
+    text.
+  A missing, stale or ambiguous check never reads as success. A green UI
+  check doesn't prove what's stored: a passing screen test doesn't show the
+  saved draft is protected on a shared device. "Tests passed"
+  never stands in for the requested behavior. A pass on an earlier build is
+  "passed only on the previous build", not a pass on this one. A retry test
+  that passes while reload went untested leaves reload **did not run**. If only
+  a plan exists, label the implementation untested. A plan approval, or your
+  pair pressing End, never means they accepted the implementation.
 - **`present_explainer`** — fires on HUMAN PULL: an explicit "explain X / how
   does this work / walk me through it" request, or a needs-your-eyes drill-in
   where the human asked to understand an area before deciding. It teaches how
@@ -570,6 +612,50 @@ Words to the agent:
     clean before/after diff (the whole point of the review loop). Pass the
     original's `artifactId` — find it via the `deeppairing://` resources or
     `recall` if you don't have it in hand.
+    - **After feedback, the `reason` is a response map.** For each comment,
+      say what it was on and whether you adopted, countered, deferred or
+      couldn't meet it, and why. Identify it only by what `check_feedback`
+      returned. Ordinary comment prose omits the id. Use
+      `structuredContent.comments[].id` for ordinary comments, and
+      `structuredContent.questions[].commentId` or
+      `structuredContent.suggestions[].commentId` for questions and suggested
+      edits. Each carries an `artifactId`. Anchors ride alongside it:
+      `stepIndex`, `requirementId`, `optionId`, `htmlAnchor`, or `filePath`
+      with `lineStart` on an ordinary line comment (a suggested edit names
+      its file as `file`). There is no separate version field. Each revision
+      has its own `art_` id, so the `artifactId` names the version. On a page
+      comment the human moved, `artifactId` can name the effective target, and
+      `reanchoredFrom` describes the earlier selection. If an id was omitted,
+      read `deeppairing://session/current`, which lists the session's comments
+      and artifacts. Never guess which comment you're answering by matching
+      text. If you can't tell which comment or passage someone meant, ask
+      them rather than infer.
+      A worked `reason` for v2 of a plan (`art_plan2`, superseding
+      `art_plan1`). Your pair left the same note on two steps of v1:
+      > "Comment `cmt_7fK2pQ9xL0` on `art_plan1` step 3 ('keep it through
+      > reload'): adopted. It's now v2 step 2, 'Write the draft to local
+      > storage before retrying', and a reload restores it.
+      > Comment `cmt_9aM1rT4vB8` on `art_plan1` step 5 ('keep it through
+      > reload'): countered. I removed step 5, 'Keep the draft for every
+      > account on this device'. That would expose the draft to the next
+      > person on a shared device. I propose recovering it only for the same
+      > account until the tab closes. Is that enough, or do you need a
+      > different retention rule? This one stays open until you decide."
+      Keep identical comments as separate entries, one per id. A
+      `stepIndex` is a position in that version only. After you reorder or
+      remove steps it no longer names the same step, so name the passage
+      each comment now maps to, or say that its passage was removed. Don't
+      stretch a request past what was said. "Keep it through reload" isn't
+      "recover across restarts". For an unanchored or reopened note, name
+      the version it was left on (for example, "your v1 note"). A reopened or
+      conflicting ask stays open. The `reason` is a revision note: it
+      resolves nothing per comment, and reading a comment is not resolving
+      it. An unresolved tradeoff stays open for your pair. Your reply, a seen
+      indicator, silence, ending the review or approval of an earlier version
+      never settles it. Standalone: `deeppairing revise-page --ack-comment-id
+      <id>` marks an eligible ordinary anchored page comment **addressed in
+      vN** (`addressedIn`) for the new page version. Your pair still decides
+      whether it's resolved.
     - When superseding a **decision**, REUSE each surviving option's `id`
       (mint a new id only for a genuinely new option). The human's discussion
       threads anchor to the option `id`, so reusing it carries a thread on an
