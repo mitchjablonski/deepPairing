@@ -10,7 +10,7 @@
  * Written in second person to the agent. Claude Code-only features appear in
  * one clearly marked note at the end.
  */
-import { DECISION_NON_ANSWERABLE_STATUSES, PAGE_HTML_MAX_BYTES } from "@deeppairing/shared";
+import { DECISION_NON_ANSWERABLE_STATUSES, PAGE_HTML_MAX_BYTES, PAGE_QUESTION_ATTR } from "@deeppairing/shared";
 import { cliInvocation } from "../cli-invocation.js";
 import { MAX_COMMENTS, MAX_RESPONSE_BYTES } from "../daemon/page-feedback.js";
 import { SERVER_VERSION } from "../version.js";
@@ -44,8 +44,8 @@ export const PAGE_FEEDBACK_MAX_KIB = MAX_RESPONSE_BYTES / 1024;
 export const GUIDE_WAIT_STATUSES = ["resolved", "closed", "timed_out", "session_ended"] as const;
 
 const OPTIONS_EXAMPLE = {
-  title: "Which cache layer?",
-  context: "Reads of /profile take 400ms. We need a cache in front of the profile service.",
+  title: "How should we speed up profile pages?",
+  context: "People wait 400ms for profile data. I recommend a shared cache so every server can reuse a recent read. Can we operate another service? If neither approach fits, tell me what to change.",
   stakes: "medium",
   options: [
     {
@@ -80,15 +80,18 @@ export function renderStandaloneGuide(invocation: string = cliInvocation("", { p
   const pageCapMiB = PAGE_HTML_MAX_BYTES / (1024 * 1024);
   return `deepPairing standalone protocol (v${SERVER_VERSION})
 
-You are pairing with a human who reviews your proposals in a browser companion.
-You present a decision or a page, the human decides there, you read the result
-and carry on.
+You present a decision or page for a human to review in the companion.
+They can also answer an option card in their own terminal. Read the recorded
+result. Never choose or reject an option on their behalf.
 
 QUICK START (self-contained first page review; no --help or pre-read needed)
   In the commands below, \`deeppairing\` means:
     ${invocation}
   Minimal page.html (self-contained HTML, no external scripts/fonts, <= ${pageCapMiB} MiB):
-    <!doctype html><title>Plan</title><h1>Plan</h1><p>Summary.</p>
+    <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Recover a draft</title><header id="tldr"><h1>Recover a draft</h1><p>Restore the draft after reload while signed in.</p></header>
+    <section id="privacy"><h2>Sign-out</h2><p>Keeping the draft preserves your edits and leaves private text on this device.</p>
+    <p id="sign-out" ${PAGE_QUESTION_ATTR}>Keep it or delete it at sign-out? Tell me if neither option fits.</p></section></html>
   1. deeppairing present page --file page.html
        -> prints {"sessionId","requestId","artifactId","companionUrl","artifactUrl"}
        -> opens a fresh session automatically (--title infers from <title>, <h1>, or
@@ -132,8 +135,7 @@ WHEN TO PRESENT
   deeppairing open
     -> {"sessionId":"...","companionUrl":"http://localhost:PORT/?session=..."}
   Save the sessionId somewhere that outlives this process (a scratch file or
-  your notes); every later command needs it. Give the human the companionUrl:
-  they review there, not in your terminal.
+  your notes); every later command needs it. Give the human the companionUrl.
   From a new process, or after a restart, reuse the same session:
   deeppairing resume <sessionId>
     -> the same sessionId with a fresh companionUrl.
@@ -164,6 +166,7 @@ WHEN TO PRESENT
 2. PRESENT OPTIONS
   deeppairing present options --session-id <sessionId> [--request-id <uuid>] --file options.json
   --request-id is optional: when omitted, a UUID is generated and echoed as requestId (step 7).
+  Show who is affected, each downside and what could change the choice. A recommendation grants no approval.
   options.json is one JSON object:
     context   (required) the background the human needs to choose
     title     (optional) a short question naming the fork, max 80 chars
@@ -175,7 +178,10 @@ WHEN TO PRESENT
   Minimal example:
 ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
     -> {"sessionId","requestId","artifactId","decisionId","companionUrl","artifactUrl"}
-  Keep the decisionId: you read the human's choice with it.
+  Keep the decisionId to read the human's choice. If they prefer a terminal,
+  tell them to use their own interactive terminal in this project and append
+  "decide <decisionId>" to the CLI invocation above, using the receipt's ID.
+  Only the human may run that command to pick or reject the card.
 
 3. PRESENT A PAGE
   deeppairing present page --file page.html [--title "Title"] [--summary S] [--concept C]
@@ -202,6 +208,7 @@ ${indent(JSON.stringify(OPTIONS_EXAMPLE, null, 2), 4)}
   Don't read an empty read-page-feedback result as "no feedback" (see step 4).
 
 3a. WRITE A REVIEWABLE PAGE
+  Lead with the open choice, or report the requested behavior, result, build, evidence source and what remains untested.
 ${renderPageAuthoringGuide()}
 
 4. READ PAGE FEEDBACK
@@ -238,6 +245,7 @@ ${renderPageAuthoringGuide()}
     nearest id, so you can find the part of the page it is in), and
     optionally intent ("comment" | "question" | "suggestion"), followUp and
     ruleOut.
+    - Answer a reply with its own id and returned artifact.id, even when htmlAnchor.version names an older page.
     - ruleOut: the human ruled the anchored text out. Take it out of the
       page. The comment content is their reason.
     - reanchoredFrom: present when the human moved the comment to a new
@@ -252,13 +260,15 @@ ${renderPageAuthoringGuide()}
     with its id (successor.id) as --artifact-id. A verdict belongs to the
     version it was given on, so read the version you revised from too
     before acting.
-  An absent verdict means this payload contains no Request changes or
-  Reject verdict. If comments and notes are empty, check both omission
-  counts before deciding whether feedback is pending. The human may not
-  have reviewed yet, may have approved (check artifact.status: "approved"),
-  or you may have acknowledged everything already. Check artifact.status
-  (draft or reviewing: no verdict yet) and successor, or wait for the human
-  to tell you they are done.
+  If comments and notes are empty, check both omission counts. The human
+  may not have reviewed yet, may have approved, or you may have acknowledged
+  everything already. Check successor for a later version.
+  To confirm human approval of this page, use --wait-ms and require
+  verdict.status "approved" on this exact version. An absent verdict leaves
+  human approval unconfirmed, even when artifact.status is "approved".
+  "feedback_available" can also mean a comment or a refused save. Read the
+  fields before acting. On "companion_disconnected", share the link again
+  and wait for the reviewer to reconnect. A disconnect grants no approval.
   If a watched save (--path) was refused by the rejection gate or could not be
   read while this version is still open, fileWatchRefused reports it once:
     - cause: "gate" | "unreadable", sourcePath, at, message, summary
@@ -287,6 +297,11 @@ ${renderPageAuthoringGuide()}
   request can replay read-only after End, including after a daemon restart.
 
 5. REVISE A PAGE
+  Match feedback by artifact and comment ID, never by wording alone. Beside
+  the changed passage, explain what you adopted, countered or deferred and
+  why. If you removed a passage, name it. Keep the original feedback on its
+  source version unless the human moved it. Show unresolved choices first.
+  A reply or acknowledgment does not settle a disagreement.
   How you ship a new version depends on how you presented the page.
 
   5a. WATCHED PAGE (presented with --path)
@@ -334,7 +349,8 @@ ${renderPageAuthoringGuide()}
   choice. Reading consumes nothing, so repeat reads are safe. Branch on
   waitStatus:
   - "resolved":  selectedOptionId and selectedTitle are set, with the human's
-                 reasoning when they gave one. Proceed with that option.
+                 reasoning when they gave one. This is a saved choice.
+                 If you have seen End review, stop. Otherwise follow it.
   - "closed":    the card can no longer be answered. Stop waiting on it.
   - "timed_out": no choice yet. Run the same command again.
   - "session_ended": the review ended while this card still awaited a choice.
@@ -414,15 +430,17 @@ ${renderPageAuthoringGuide()}
   and interrupts other active reviews on this project (step 1a).
 
 THE LOOP
-  present page --file (or open / resume; plus serve in the background if your harness kills
-  leftover processes, sharing the fresh companionUrl serve prints on restart, see 1a) ->
-  give the human the companionUrl and wait for their review -> read-decision --wait-ms 30000,
-  repeated while timed_out (or read-page-feedback for a page, once they have reviewed) ->
-  act on the choice or the comments, or change the approach after a
-  rejection and present again while the review is open (or start a fresh review after End).
-  The loop ends when the human ends the review (session_ended, step 9). You do not need
-  deeppairing stop to finish one review; only run deeppairing stop --session-id <sessionId>
-  if you want to shut down this project's shared daemon (step 1a).
+  When a review is needed, present a page or option card. If your harness kills
+  background processes, use serve and share its fresh URL on restart (step 1a).
+  Then give the human the companionUrl and wait for their review.
+  - For a page, use read-page-feedback with the artifactId and --wait-ms 30000 (step 4).
+  - For an option card, use read-decision with the decisionId and --wait-ms 30000 (step 6).
+  Repeat the same wait on "timed_out". While the review is open, use the
+  recorded choice or respond to comments. Check the page verdict as in step 4.
+  If the human rejects an approach, change it before presenting again.
+  After End, stop. Don't open another review to continue the same request.
+  You do not need deeppairing stop to finish a review. It shuts down this
+  project's shared daemon (step 1a).
 
 NOTE, CLAUDE CODE ONLY (skip this unless you are Claude Code)
   The deepPairing Claude Code plugin adds MCP tools for the same loop and a
