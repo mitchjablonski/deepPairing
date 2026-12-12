@@ -237,6 +237,23 @@ test("#878–#880 the proposal fits desktop and 390px and carries direction thro
       });
 
       await expect(stricter.evidence.getByTestId("page-annotation").getByText(objection, { exact: true })).toBeVisible();
+      // Check the expanded controls, not just a collapsed bar or a clipped container.
+      const footer = stricter.evidence.locator("[data-dp-sticky-chrome]");
+      const expand = footer.getByRole("button", { name: /Respond \/ Request changes \/ Reject/ });
+      if (await expand.isVisible()) await expand.click();
+      const note = footer.getByRole("textbox");
+      await expect(note).toBeVisible();
+      for (const text of ["", "Please verify this on the current build."]) {
+        await note.fill(text);
+        const names = ["Respond", "Ask", text ? "Approve with note" : "Approve", "Request changes", "Reject"];
+        for (const name of names) {
+          const button = footer.getByRole("button", { name, exact: true });
+          await expect(button).toBeVisible();
+          await expect(button).toBeInViewport({ ratio: 1 });
+        }
+        expect(await footer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      }
+      await note.fill("");
       const feedback = await client.readStandalonePageFeedback(daemon.project, stricter.id, AbortSignal.timeout(10_000));
       expect(feedback.artifact).toEqual({ id: stricter.id, version: 1, status: "draft" });
       expect(feedback.verdict).toBeUndefined();
