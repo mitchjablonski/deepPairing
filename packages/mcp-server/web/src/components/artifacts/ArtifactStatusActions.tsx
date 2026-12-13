@@ -139,7 +139,7 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
     case "beginReject":
       return { ...cancelled(s), rejecting: true, rejectConcept: a.concept, rejectAliases: "" };
     case "cancelReject":
-      return { ...s, rejecting: false };
+      return s.submitting ? s : { ...s, rejecting: false };
     case "submitStart":
       return { ...cancelled(s), submitting: true };
     case "submitEnd":
@@ -220,9 +220,10 @@ export function checkRejectAliases(names: readonly string[]): string | null {
 /** #866 slice 2 — the "Other names" field. Its own component so its useId()
  *  runs only while the reject panel is open: the footer's hooks, and every
  *  id generated after them, stay exactly as they were (the #838 guard). */
-function RejectAliasesField({ value, invalid, onChange, onCancel }: {
+function RejectAliasesField({ value, invalid, disabled, onChange, onCancel }: {
   value: string;
   invalid: boolean;
+  disabled?: boolean;
   onChange: (value: string) => void;
   onCancel: () => void;
 }) {
@@ -235,6 +236,7 @@ function RejectAliasesField({ value, invalid, onChange, onCancel }: {
       <textarea
         id={id}
         aria-invalid={invalid ? true : undefined}
+        disabled={disabled || undefined}
         rows={2}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -812,7 +814,7 @@ export function ArtifactStatusActions({
     action: "approved" | "revised" | "rejected",
     opts?: { bypassSuggestionGate?: boolean; acknowledgeOpenComments?: boolean },
   ) => {
-    if (offline) return; // #465 — keyboard/⌘⏎ paths too, not only the buttons
+    if (submitting || offline) return; // Keyboard paths can still reach this while the buttons are disabled.
     if (!presentRef.current) return; // #623 — never act on a pane that is leaving
     // #686 P2d — the parent owns approval while it hides Approve (Plan's
     // "Approve with modifications"); no path here may approve the plan as-is.
@@ -1240,6 +1242,7 @@ export function ArtifactStatusActions({
             : `Respond to the agent on this artifact…  (⌘⏎ to send · empty ⌘⏎ = approve in ${KEYBOARD_CONFIRM_SECONDS}s)`
         }
         value={comment}
+        readOnly={rejecting && submitting}
         // B6 review — once the user engages the panel, latch it open:
         // otherwise select-all-delete while scrolled mid-artifact flipped
         // `expanded` false and unmounted the textarea UNDER their cursor.
@@ -1248,6 +1251,7 @@ export function ArtifactStatusActions({
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
+            if (submitting) return;
             if (comment.trim()) {
               handleRespond();
             } else if (!hideApprove && !rejecting) {
@@ -1260,8 +1264,8 @@ export function ArtifactStatusActions({
               // (typing or Cancel/Esc disarms it).
               // Sol P2 — the same act-eligibility guards handleAction has:
               // never arm an approval while offline (the countdown's zero tick
-              // writes via the store directly), on a leaving pane, or mid-submit.
-              if (offline || !presentRef.current || submitting) return;
+              // writes via the store directly) or on a leaving pane.
+              if (offline || !presentRef.current) return;
               if (confirmDismissRef.current) return; // Sol (#670) — Dismiss confirmation open
               if (openSugRef.current.total > 0) setApproveConfirm(true);
               else dispatch({ type: "armCountdown", seconds: KEYBOARD_CONFIRM_SECONDS });
@@ -1383,6 +1387,7 @@ export function ArtifactStatusActions({
             id="reject-concept"
             autoFocus
             value={rejectConcept}
+            readOnly={submitting}
             onChange={(e) => dispatch({ type: "rejectConceptTyped", concept: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); handleAction("rejected"); }
@@ -1405,6 +1410,7 @@ export function ArtifactStatusActions({
             </summary>
             <RejectAliasesField
               value={rejectAliases}
+              disabled={submitting}
               invalid={!!aliasError}
               onChange={(v) => { setAliasError(null); dispatch({ type: "rejectAliasesTyped", aliases: v }); }}
               onCancel={() => dispatch({ type: "cancelReject" })}
