@@ -150,6 +150,7 @@ export async function resolveDaemonStatus(
   // an old marker never adopts the original project's running daemon.
   const found = findDaemonJson(baseRoot);
   const effectiveRoot = found?.dir ?? baseRoot;
+  const canonicalEffectiveRoot = canonicalPath(effectiveRoot);
   const deterministicPort = preferredPortFor(effectiveRoot);
 
   // The bound port we KNOW about: an active session's port (authoritative) or a
@@ -191,8 +192,9 @@ export async function resolveDaemonStatus(
         const probedRoot = typeof data?.projectRoot === "string" ? data.projectRoot : undefined;
         const isOurs =
           probedRoot !== undefined &&
-          (probedRoot === effectiveRoot ||
-            canonicalPath(probedRoot) === canonicalPath(effectiveRoot));
+          probedRoot.length > 0 &&
+          path.isAbsolute(probedRoot) &&
+          (probedRoot === effectiveRoot || probedRoot === canonicalEffectiveRoot);
         if (typeof data?.pid === "number" && isOurs) {
           alive = true;
           pid = data.pid;

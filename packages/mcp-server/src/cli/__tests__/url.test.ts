@@ -247,4 +247,42 @@ describe("runUrlCommand (#871)", () => {
 
     expect(seenRedirects).toEqual(["manual", "manual"]);
   });
+
+  it("rejects empty or relative projectRoot values from /api/daemon-info without resolving them against cwd", async () => {
+    const malformedRoots = ["", ".", "..", "relative/project"];
+    let probedCount = 0;
+
+    for (const malformedRoot of malformedRoots) {
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      const opened: string[] = [];
+
+      const status = await runUrlCommand({
+        env: {},
+        fetchImpl: (async (url: string | URL) => {
+          if (/^http:\/\/localhost:\d+\/api\/daemon-info$/.test(String(url))) {
+            probedCount += 1;
+            return {
+              ok: true,
+              json: async () => ({ pid: 101, version: "0.1.85", projectRoot: malformedRoot }),
+            } as Response;
+          }
+          throw new Error("ECONNREFUSED");
+        }) as unknown as typeof fetch,
+        open: true,
+        openUrl: (u) => opened.push(u),
+        write: (l) => stdout.push(l),
+        writeErr: (l) => stderr.push(l),
+      });
+
+      expect(status.alive).toBe(false);
+      expect(stdout).toEqual([`http://localhost:${preferredPortFor(status.projectRoot)}`]);
+      expect(stderr).toEqual([
+        "  (not opening browser — no verified deepPairing daemon for this project is running on that port; start a session first)",
+      ]);
+      expect(opened).toEqual([]);
+    }
+
+    expect(probedCount).toBe(4);
+  });
 });
