@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_PORT, probeDaemonIdentity } from "../daemon/lifecycle.js";
 import { resolveDaemonStatus } from "../daemon/status.js";
+import { runUrlCommand } from "./url.js";
 import { SERVER_VERSION } from "../version.js";
 import {
   ensureDeepPairingDir,
@@ -28,7 +29,7 @@ import {
 } from "./setup-tasks.js";
 import readline from "node:readline";
 import { spawn } from "node:child_process";
-import { preferredPortFor, BASE_PORT, PORT_SPAN, resolveProjectRoot } from "../project-root.js";
+import { BASE_PORT, PORT_SPAN, resolveProjectRoot } from "../project-root.js";
 import { cliInvocation, mcpServerConfigFor, migrateLegacyMcpServerConfig, isInstalledPackage } from "../cli-invocation.js";
 import { standaloneCommandHelp, wantsHelp } from "./standalone-command-help.js";
 import { writeJsonAtomic } from "../store/atomic-write.js";
@@ -1332,34 +1333,16 @@ function openUrl(url: string): void {
   child.unref();
 }
 
-/** Print the companion UI URL for THIS project. With a running daemon it
- *  prints the actual bound port from daemon.json; otherwise the deterministic
- *  preferred port the daemon will bind next time it starts. URL → stdout
- *  (pipeable: `xdg-open $(deeppairing url)`); diagnostic notes → stderr. */
+/** Print the companion UI URL for THIS project. Reuses resolveDaemonStatus so
+ *  subdirectories walk up cleanly and only our project's live daemon wins;
+ *  URL → stdout (pipeable: `xdg-open $(deeppairing url)`); notes → stderr. */
 async function urlCmd(opts: { open?: boolean } = {}): Promise<void> {
-  const projectRoot = cwd;
-  const preferred = preferredPortFor(projectRoot);
-
-  const infoPath = path.join(projectRoot, ".deeppairing", "daemon.json");
-  let actualPort: number | null = null;
-  if (fs.existsSync(infoPath)) {
-    try {
-      const info = JSON.parse(fs.readFileSync(infoPath, "utf-8"));
-      if (typeof info?.port === "number") {
-        const probed = await probeDaemonIdentity(info.port, 500);
-        if (probed && probed.projectRoot === projectRoot) {
-          actualPort = info.port;
-        }
-      }
-    } catch { /* fall through to preferred */ }
-  }
-
-  const url = `http://localhost:${actualPort ?? preferred}`;
-  console.log(url);
-  if (actualPort === null) {
-    console.error(`  ${dim("(preferred port — daemon not running yet; next startup binds it if free)")}`);
-  }
-  if (opts.open) openUrl(url);
+  await runUrlCommand({
+    open: opts.open,
+    startDir: cwd,
+    openUrl,
+    writeErr: (line) => console.error(dim(line)),
+  });
 }
 
 /**
@@ -1402,7 +1385,7 @@ async function statusCmd(): Promise<void> {
   console.log(`    ${dim("projectRoot:")}  ${status.projectRoot}`);
   console.log(`    ${dim("projectHash:")}  ${status.projectHash}`);
   console.log();
-  console.log(`  ${dim("Tip: run")} ${bold("deeppairing port")} ${dim("(or")} ${bold("!deeppairing port")} ${dim("in Claude Code) for the bare port,")}`);
+  console.log(`  ${dim("Tip: run")} ${bold("deeppairing url --open")} ${dim("to print/open the URL,")} ${bold("deeppairing port")} ${dim("(or")} ${bold("!deeppairing port")} ${dim("in Claude Code) for the bare port,")}`);
   console.log(`  ${dim("or")} ${bold("deeppairing open")} ${dim("to start a standalone review (in Claude Code, ask Claude for the URL).")}`);
   console.log();
 }

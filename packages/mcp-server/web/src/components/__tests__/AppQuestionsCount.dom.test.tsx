@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
 import App from "../../App";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
@@ -49,6 +49,48 @@ describe("#430 PR 1c — the one unanswered-question count", () => {
     const unansweredPill = rail.getByRole("button", { name: /^Unanswered/ });
     expect(unansweredPill.className).toContain("bg-accent-blue-dim");
     expect(rail.getByText("q q1")).toBeInTheDocument();
+  });
+
+  it("#879 updates the header and rail together when a later page version answers an earlier question", () => {
+    const page = { ...art("v1"), type: "page", status: "superseded", content: { html: "<p>Retry</p>" } };
+    const revision = { ...page, id: "v2", title: "v2", parentId: page.id, version: 2, status: "draft" };
+    const earlier = question("earlier", { target: { artifactId: page.id } });
+    const followUp = question("follow-up", {
+      target: { artifactId: revision.id }, parentCommentId: earlier.id, intent: "comment",
+      createdAt: "2026-07-01T00:02:00.000Z",
+    });
+    const stillWaiting = question("still waiting", {
+      target: { artifactId: revision.id }, createdAt: "2026-07-01T00:03:00.000Z",
+    });
+    const sibling = { ...art("sibling"), sessionId: "s2" };
+    const foreignReply = question("foreign reply", {
+      sessionId: sibling.sessionId, target: { artifactId: sibling.id }, parentCommentId: stillWaiting.id,
+      author: "agent", intent: undefined, createdAt: "2026-07-01T00:04:00.000Z",
+    });
+    useArtifactStore.setState({
+      artifacts: [page, revision, sibling], selectedArtifactId: revision.id,
+      comments: { v1: [earlier], v2: [followUp, stillWaiting], sibling: [foreignReply] },
+    });
+    useConnectionStore.setState({ connected: true, hydrated: true, sessionId: "s1" });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Open comment threads rail — 2 unanswered questions/ }));
+    const rail = within(screen.getByRole("dialog"));
+    expect(rail.getByText("q earlier")).toBeVisible();
+    expect(rail.getByText("q still waiting")).toBeVisible();
+
+    act(() => useArtifactStore.getState().addComment(question("answer", {
+      target: { artifactId: revision.id }, parentCommentId: followUp.id, author: "agent",
+      intent: undefined, createdAt: "2026-07-01T00:05:00.000Z",
+    })));
+
+    expect(screen.getByRole("button", { name: /Open comment threads rail — 1 unanswered question$/ })).toBeInTheDocument();
+    expect(rail.getByRole("button", { name: /^Unanswered/ })).toHaveTextContent(/Unanswered\s*1/);
+    expect(rail.queryByText("q earlier")).toBeNull();
+    expect(rail.getByText("q still waiting")).toBeVisible();
+    fireEvent.click(rail.getByRole("button", { name: /^All/ }));
+    expect(rail.getByText("q earlier")).toBeVisible();
+    expect(rail.getByText("q answer")).toBeVisible();
+    expect(rail.getAllByText(/awaiting the agent's answer/i)).toHaveLength(1);
   });
 
   it("is still there when the header pill renders nothing (disconnected)", () => {

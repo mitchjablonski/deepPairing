@@ -393,6 +393,42 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
       sessionId: resumed.sessionId, artifact: successor, notes: [], omittedNotes: 0, comments: [], omittedComments: 0,
     });
 
+    await test.step("Answer a follow-up about removed text without acknowledging the original objection", async () => {
+      const original = pageFeedback.comments[0];
+      await page.locator(`button[data-artifact-item="${successor.id}"]`).click();
+      const current = page.locator(`[data-dp-pane][data-artifact-id="${successor.id}"]:not([inert])`);
+      await current.getByTestId("page-queue-filter-all").click();
+      const row = current.locator(`[data-testid="page-annotation"][data-comment-id="${original.id}"]`);
+      await expect(row.getByTestId("page-anchor-missing")).toBeVisible();
+      await row.click();
+      const stepper = current.getByTestId("page-comment-stepper");
+      await expect(stepper).toHaveAttribute("data-comment-id", original.id);
+      const followUp = "Does streaming still write anything to disk?";
+      await stepper.getByRole("button", { name: "Reply", exact: true }).click();
+      await stepper.getByRole("textbox").fill(followUp);
+      const [posted] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/comments"),
+        stepper.getByRole("button", { name: "Send reply", exact: true }).click(),
+      ]);
+      expect(posted.ok()).toBe(true);
+      const { comment } = await posted.json();
+      const pending = await readPage(successor.id);
+      expect(pending).toMatchObject({
+        artifact: successor,
+        comments: [{ id: comment.id, content: followUp, parentCommentId: original.id, htmlAnchor: original.htmlAnchor }],
+      });
+      const response = "The proposed stream reads the archive without creating a local copy.";
+      const result = JSON.parse((await run(project, "reply-comment", "--session-id", resumed.sessionId,
+        "--artifact-id", pending.artifact.id, "--comment-id", pending.comments[0].id,
+        "--request-id", randomUUID(), "--answer", response)).stdout);
+      expect(result).toMatchObject({ artifactId: successor.id, commentId: comment.id });
+      await stepper.getByTestId("page-stepper-thread-toggle").click();
+      await expect(stepper.getByText(response, { exact: true })).toBeVisible();
+      await expect(row.getByTestId("page-annotation-ruled-out")).toContainText(rejectedText);
+      expect(await readPage(successor.id)).toMatchObject({ artifact: successor, comments: [], notes: [] });
+      expect(await readPage()).toEqual({ ...pageFeedback, artifact: { ...pageFeedback.artifact, status: "superseded" }, successor });
+    });
+
     const inlineFile = path.join(root, "inline-page.html");
     await fs.writeFile(inlineFile, "<h1>Inline page</h1><p>Read the archived events.</p>");
     const inline = JSON.parse((await run(project, "present", "page", "--session-id", resumed.sessionId,

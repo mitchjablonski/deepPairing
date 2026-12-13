@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DebriefArtifact } from "../artifacts/DebriefArtifact";
-import { debriefArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
+import { changesetArtifact, debriefArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
 import { useArtifactStore } from "../../stores/artifact";
+import { useConnectionStore } from "../../stores/connection";
+import { useReplayStore } from "../../stores/replay";
 
 // The verb triad (ArtifactStatusActions) only renders its full Approve /
 // Request changes / Reject row when the user is at the artifact's end. Stub
@@ -32,6 +34,10 @@ function lastCommentPost(): any {
 }
 
 beforeEach(() => {
+  // The shared DOM harness resets the bridge sessionHeaders reads.
+  vi.stubGlobal("__dpConnectionStore", { getState: useConnectionStore.getState });
+  const previous = useConnectionStore.getState().sessionId;
+  useConnectionStore.setState({ sessionId: debriefArtifact.sessionId });
   useArtifactStore.getState().reset();
   useArtifactStore.getState().addArtifact(debriefArtifact);
   stubIO(true);
@@ -39,6 +45,7 @@ beforeEach(() => {
     "fetch",
     vi.fn().mockResolvedValue({ ok: true, json: async () => ({ comment: null }) }),
   );
+  return () => useConnectionStore.setState({ sessionId: previous });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -81,15 +88,113 @@ describe("DebriefArtifact — renders every block", () => {
   });
 });
 
-describe("DebriefArtifact — needsYourEyes drill-in", () => {
-  it("clicking a review item's link SELECTS the referenced artifact", async () => {
-    const user = userEvent.setup();
+describe("DebriefArtifact — drill-in evidence references", () => {
+  it("opens the cited changeset even after a successor supersedes it", async () => {
+    const original = { ...changesetArtifact, title: "Cited implementation", status: "superseded" as const, version: 1, parentId: null };
+    const successor = { ...changesetArtifact, id: "changeset-v2", title: "Current implementation", parentId: original.id, version: 2 };
+    useArtifactStore.setState({ artifacts: [debriefArtifact, original, successor] });
     render(<DebriefArtifact artifact={debriefArtifact} />);
-    // Pre-fix (link not wired to selectArtifact) selectedArtifactId would stay
-    // on the debrief itself, never advancing to the referenced changeset.
-    const link = screen.getByRole("button", { name: /Open to review/i });
-    await user.click(link);
-    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_changeset_001");
+
+    const walkLinks = screen.getAllByRole("button", { name: /^Cited implementation · v1 \(superseded\)$/ });
+    const eyesLink = screen.getByRole("button", { name: /^Open to review.*Cited implementation · v1 \(superseded\)$/ });
+    expect(walkLinks).toHaveLength(2);
+    for (const link of [...walkLinks, eyesLink]) {
+      await userEvent.click(link);
+      expect(useArtifactStore.getState()).toMatchObject({
+        selectedArtifactId: original.id,
+        exactNavigationId: original.id,
+      });
+      act(() => useArtifactStore.getState().openArtifactExact(debriefArtifact.id));
+    }
+  });
+
+  it.each([
+    { label: "missing", targets: [], reason: "artifact unavailable in this session" },
+    { label: "sibling only", targets: [{ ...changesetArtifact, sessionId: "sibling" }], reason: "artifact unavailable in this session" },
+    { label: "duplicate in this session", targets: [changesetArtifact, { ...changesetArtifact, title: "Duplicate" }], reason: "artifact ID is ambiguous" },
+    { label: "duplicate across sessions", targets: [changesetArtifact, { ...changesetArtifact, sessionId: "sibling" }], reason: "artifact ID is ambiguous" },
+  ])("keeps the raw citation and withholds any drill-in when $label", ({ targets, reason }) => {
+    useArtifactStore.setState({ artifacts: [debriefArtifact, ...targets] });
+    render(<DebriefArtifact artifact={debriefArtifact} />);
+    expect(screen.queryByTestId("debrief-artifact-ref")).not.toBeInTheDocument();
+    const references = screen.getAllByTestId("debrief-artifact-ref-unavailable");
+    expect(references).toHaveLength(3);
+    for (const reference of references) expect(reference).toHaveTextContent(`${changesetArtifact.id} (${reason})`);
+  });
+
+  it("requires a changeset for a changeset citation while keeping an untyped reference to that artifact usable", async () => {
+    useArtifactStore.getState().addArtifact({ ...changesetArtifact, type: "page", title: "Cited page" });
+    render(<DebriefArtifact artifact={debriefArtifact} />);
+    expect(screen.getByTestId("debrief-artifact-ref-unavailable")).toHaveTextContent(
+      `${changesetArtifact.id} (expected a changeset)`,
+    );
+    expect(screen.getAllByTestId("debrief-artifact-ref")).toHaveLength(2);
+    const link = within(screen.getByTestId("debrief-needs-eyes")).getByTestId("debrief-artifact-ref");
+    expect(link).toHaveTextContent("Open to review → Cited page");
+    await userEvent.click(link);
+    expect(useArtifactStore.getState().selectedArtifactId).toBe(changesetArtifact.id);
+  });
+
+  it("keeps the citation readable before its replay point and opens it exactly once available", async () => {
+    const before = useReplayStore.getState();
+    const target = { ...changesetArtifact, status: "approved" as const, createdAt: "2026-06-01T12:00:00.000Z" };
+    useArtifactStore.getState().addArtifact(target);
+    useReplayStore.setState({ active: true, cursor: "2026-06-01T11:00:00.000Z" });
+    try {
+      render(<DebriefArtifact artifact={debriefArtifact} />);
+      expect(screen.queryByTestId("debrief-artifact-ref")).not.toBeInTheDocument();
+      expect(screen.getAllByTestId("debrief-artifact-ref-unavailable")[0]).toHaveTextContent("artifact appears later in replay");
+
+      act(() => useReplayStore.setState({ cursor: target.createdAt }));
+      const link = screen.getByRole("button", { name: /Open to review/i });
+      expect(link).toHaveTextContent(`v${target.version}`);
+      expect(link).not.toHaveTextContent("approved");
+      expect(link.title).not.toContain("approved");
+      await userEvent.click(link);
+      expect(useArtifactStore.getState()).toMatchObject({ selectedArtifactId: target.id, exactNavigationId: target.id });
+    } finally {
+      act(() => useReplayStore.setState({ active: before.active, cursor: before.cursor }));
+    }
+  });
+
+  it("keeps sibling evidence readable without sending its explanation to the bound agent", () => {
+    useArtifactStore.getState().addArtifact(changesetArtifact);
+    render(<DebriefArtifact artifact={debriefArtifact} />);
+    const ask = screen.getByTestId("walk-me-through-needs-eyes");
+    act(() => {
+      useConnectionStore.setState({ sessionId: "different-session" });
+      // Simulate an already-dispatched click before React commits the switch.
+      ask.click();
+    });
+    expect(screen.queryByTestId("walk-me-through-needs-eyes")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open to review/i })).toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/requests"))).toBe(false);
+  });
+
+  it.each([
+    {
+      label: "the exact cited artifact",
+      targetSession: debriefArtifact.sessionId,
+      scope: { artifactId: changesetArtifact.id, sourceArtifactId: debriefArtifact.id, itemRef: "debrief:needs-your-eyes:0" },
+      text: `the linked artifact ${changesetArtifact.id}`,
+    },
+    {
+      label: "the debrief item when its citation is unavailable",
+      targetSession: "sibling",
+      scope: { artifactId: debriefArtifact.id, itemRef: "debrief:needs-your-eyes:0" },
+      text: `cites ${changesetArtifact.id} (artifact unavailable in this session)`,
+    },
+  ])("scopes Explain this to $label", async ({ targetSession, scope, text }) => {
+    useArtifactStore.getState().addArtifact({ ...changesetArtifact, sessionId: targetSession });
+    render(<DebriefArtifact artifact={debriefArtifact} />);
+    await userEvent.click(screen.getByTestId("walk-me-through-needs-eyes"));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/requests"), expect.objectContaining({ method: "POST" })));
+    const [, init] = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes("/api/requests"))!;
+    const request = JSON.parse(String(init?.body));
+    expect(init?.headers).toMatchObject({ "X-Session-Id": debriefArtifact.sessionId });
+    expect(request.scope).toEqual(scope);
+    expect(request.text).toContain(text);
+    if (targetSession === "sibling") expect(request.text).not.toContain("the linked artifact");
   });
 });
 
@@ -375,6 +480,7 @@ describe("DebriefArtifact — 'Walk me through this' on a needs-your-eyes item (
    * was told a link existed without being told what it pointed at.
    */
   it("the item's artifactRef TRAVELS — in the prose and in the structured scope", async () => {
+    useArtifactStore.getState().addArtifact(changesetArtifact);
     render(<DebriefArtifact artifact={debriefArtifact} />);
     const item = screen.getByTestId("debrief-needs-eyes");
     await userEvent.click(within(item).getByTestId("walk-me-through-needs-eyes"));

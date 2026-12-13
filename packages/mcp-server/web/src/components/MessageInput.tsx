@@ -12,6 +12,7 @@ import { useOfflineReason } from "../hooks/useOfflineReason";
 import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
 import { isStandaloneState, useIsStandaloneSession } from "../lib/standaloneSession";
 import { useCommentNavStore } from "../stores/commentNav";
+import { sessionCommentsFor } from "../lib/threading";
 
 // Stable empty-array reference so Zustand's store selector doesn't produce
 // a fresh `[]` on every render (which would trigger an infinite loop via
@@ -83,9 +84,10 @@ export function MessageInput() {
   // Thread history — last 3 session messages, newest at the bottom to read
   // naturally from older to newer as the eye travels down toward the input.
   const history = useMemo(() => {
-    const list = [...sessionComments].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const list = sessionCommentsFor(sessionComments, sessionId);
+    list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return list.slice(-3);
-  }, [sessionComments]);
+  }, [sessionComments, sessionId]);
 
   // @mention autocomplete state
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);

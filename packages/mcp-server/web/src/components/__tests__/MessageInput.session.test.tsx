@@ -162,7 +162,7 @@ describe("standalone global message boundary", () => {
     useConnectionStore.setState(state as any);
     sessionStorage.setItem(DRAFT(state.sessionId), "keep this draft");
     useArtifactStore.setState({ comments: { __session__: [{
-      id: "old-message", author: "human", content: "Previously stored message",
+      id: "old-message", sessionId: state.sessionId, author: "human", content: "Previously stored message",
       createdAt: "2026-12-05T00:00:00Z",
     }] } } as any);
     render(<MessageInput />);

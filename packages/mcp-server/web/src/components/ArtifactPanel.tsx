@@ -1345,6 +1345,9 @@ export function MultiAgentSync() {
           for (const artifact of artifacts) store.addArtifact(artifact, historical ? { historical: true } : undefined);
           const held = useArtifactStore.getState().comments;
           for (const comment of (state.comments ?? []) as Comment[]) {
+            // The message box and session-thread replies use the bound session.
+            if (comment.target?.artifactId === "__session__" &&
+                (id !== frame.sessionId || comment.sessionId !== frame.sessionId)) continue;
             const bucket = held[comment.target?.artifactId ?? ""] ?? [];
             if (bucket.some((c) => c.id === comment.id)) store.updateComment(comment);
             else store.addComment(comment);

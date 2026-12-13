@@ -280,7 +280,7 @@ export function ArtifactStatusActions({
   // openArtifactExact will accept), never one from later in the history.
   const replayCursor = useReplayStore((s) => (s.active ? s.cursor : ""));
   const successor = useArtifactStore((s) => s.artifacts.find((a) =>
-    a.parentId === artifact.id && !(replayCursor && a.createdAt > replayCursor)));
+    a.parentId === artifact.id && a.sessionId === artifact.sessionId && !(replayCursor && a.createdAt > replayCursor)));
   const autonomyLevel = useConnectionStore((s) => s.autonomyLevel);
   const commentRef = useRef<HTMLTextAreaElement>(null);
 
@@ -1286,8 +1286,8 @@ export function ArtifactStatusActions({
         </div>
       )}
 
-      {/* Primary action: Respond (pair programming default) */}
-      <div className="flex items-center gap-2">
+      {/* Let the actions wrap to the available pane width, even beside a sidebar. */}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => void handleRespond()}
           disabled={(submitting || !comment.trim()) || !!offline}
@@ -1314,7 +1314,7 @@ export function ArtifactStatusActions({
         <span className="text-2xs text-text-muted">or</span>
 
         {/* Secondary terminal actions as outline pills */}
-        <div className="flex gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap gap-1.5">
           {!hideApprove && (
             <button
               onClick={() => handleAction("approved")}

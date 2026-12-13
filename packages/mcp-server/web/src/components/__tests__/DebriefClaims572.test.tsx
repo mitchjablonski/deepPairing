@@ -228,7 +228,7 @@ describe("clause 3 — pin availability is unique and session-local", () => {
     /** What ArtifactPanel opens for the current selection: the first global id match. */
     const opened = () => useArtifactStore.getState().artifacts.find((a) => a.id === selected());
     const ARTIFACT_CLAIM = { requirementClaims: [{ requirementId: "REQ-1", claim: "met", evidence: [{ kind: "artifact", artifactId: "cs1" }] }] };
-    const localCs = art({ id: "cs1", type: "changeset", title: "Auth changeset" });
+    const localCs = art({ id: "cs1", type: "changeset", title: "Auth changeset", status: "superseded" });
     const foreignCs = art({ id: "cs1", type: "changeset", title: "Foreign changeset", sessionId: "s2" });
     const foreignBrief = brief("b1", { sessionId: "s2", title: "Foreign brief" });
 
@@ -267,10 +267,13 @@ describe("clause 3 — pin availability is unique and session-local", () => {
       expect(opened()).toMatchObject({ id: "b1", sessionId: "s1", title: "Auth brief" });
     });
 
-    it("globally unique evidence opens that exact local artifact; a shared pin id doesn't withhold it", () => {
-      show(debrief({ content: ARTIFACT_CLAIM }), [foreignBrief, brief("b1"), localCs]);
+    it("globally unique evidence names and opens the cited version even when a successor has the same title", () => {
+      const successor = { ...localCs, id: "cs2", version: 2, parentId: localCs.id, status: "draft" as const };
+      show(debrief({ content: ARTIFACT_CLAIM }), [foreignBrief, brief("b1"), localCs, successor]);
       expect(screen.getByTestId("debrief-claims-pin-title")).toBeInTheDocument();
-      fireEvent.click(screen.getByTestId("debrief-claim-artifact"));
+      const evidence = screen.getByTestId("debrief-claim-evidence");
+      expect(evidence).toHaveTextContent(CLAIM_COPY.sourceUnknown);
+      fireEvent.click(within(evidence).getByRole("button", { name: "Auth changeset · v1 (superseded)" }));
       expect(selected()).toBe("cs1");
       expect(opened()).toMatchObject({ id: "cs1", sessionId: "s1", title: "Auth changeset" });
     });
