@@ -117,7 +117,21 @@ export interface ResolveDaemonStatusOptions {
 
 /**
  * Resolve daemon status for a project. See the module header for the full
- * contract. Never throws — an unreachable/absent daemon degrades to the
+function canonicalPath(p: string): string {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/**
+ * Resolve daemon status for a project root. Single shared source of truth
+ * behind `deeppairing status`, `deeppairing url`, `deeppairing port`, and
+ * `get_companion_url`.
+ *
+ * Never throws — an unreachable/absent daemon degrades to the
  * deterministic-port fallback.
  */
 export async function resolveDaemonStatus(
@@ -133,15 +147,11 @@ export async function resolveDaemonStatus(
   const baseRoot = resolveProjectRoot({ env, cwd: () => startDir }).projectRoot;
 
   // Walk UP to the nearest daemon.json (robust to `!`-run-from-a-subdir).
-  // #186 review Fix 1 — every field read off daemon.json is type-guarded: a
-  // hostile shape (`{"projectRoot":42}`, string ports, …) must degrade to the
-  // deterministic fallback, never crash the CLI/tool (a thrown TypeError here
-  // exits `deeppairing status` with 1 and breaks `$(deeppairing port)`).
+  // Bind identity to the directory holding `.deeppairing/daemon.json` rather
+  // than trusting `info.projectRoot`, so a copied project directory carrying
+  // an old marker never adopts the original project's running daemon.
   const found = findDaemonJson(baseRoot);
-  const effectiveRoot =
-    (typeof found?.info.projectRoot === "string" ? found.info.projectRoot : undefined) ??
-    found?.dir ??
-    baseRoot;
+  const effectiveRoot = found?.dir ?? baseRoot;
   const deterministicPort = preferredPortFor(effectiveRoot);
 
   // The bound port we KNOW about: an active session's port (authoritative) or a
@@ -162,8 +172,13 @@ export async function resolveDaemonStatus(
     try {
       const res = await doFetch(`http://localhost:${candidate}/api/daemon-info`, {
         signal: controller.signal,
+        redirect: "manual",
       });
-      if (res.ok) {
+      if (
+        res.ok &&
+        res.type !== "opaqueredirect" &&
+        !(typeof res.status === "number" && res.status >= 300 && res.status < 400)
+      ) {
         const data = (await res.json()) as {
           pid?: unknown;
           version?: unknown;
@@ -173,16 +188,13 @@ export async function resolveDaemonStatus(
         // our stale daemon.json's port may now be held by a DIFFERENT project's
         // daemon (its own preferred slot, or a bind-loop overflow). Adopting it
         // would report the foreign projectRoot/hash as this project's status and
-        // print the foreign port with clean stdout. Codebase norm: verify
-        // identity before trusting a port (evictDaemon pid-checks;
-        // isDaemonRunning's sweep matches projectRoot; AA4 exists for this
-        // threat class). Require a string projectRoot that matches OURS —
-        // mismatch (or missing) ⇒ not our daemon ⇒ alive stays false and the
-        // deterministic fallback applies. The knownPort path is unaffected in
-        // practice: the wrapper's register() already did the Y3'
-        // expectedProjectRoot binding against that daemon.
+        // print the foreign port with clean stdout. Require a string projectRoot
+        // matching our marker dir (or its canonical realpath).
         const probedRoot = typeof data?.projectRoot === "string" ? data.projectRoot : undefined;
-        const isOurs = probedRoot !== undefined && probedRoot === effectiveRoot;
+        const isOurs =
+          probedRoot !== undefined &&
+          (probedRoot === effectiveRoot ||
+            canonicalPath(probedRoot) === canonicalPath(effectiveRoot));
         if (typeof data?.pid === "number" && isOurs) {
           alive = true;
           pid = data.pid;

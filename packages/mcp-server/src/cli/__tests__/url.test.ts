@@ -160,4 +160,88 @@ describe("runUrlCommand (#871)", () => {
     ]);
     expect(opened).toEqual([]);
   });
+
+  it("ignores a copied daemon.json whose projectRoot names another directory, even from a nested subdir", async () => {
+    const realTmp = fs.realpathSync(tmp);
+    const origRoot = path.join(realTmp, "orig");
+    const copyRoot = path.join(realTmp, "copy");
+    const copySubdir = path.join(copyRoot, "packages", "nested");
+    fs.mkdirSync(origRoot, { recursive: true });
+    fs.mkdirSync(copySubdir, { recursive: true });
+    writeDaemonJson(copyRoot, { pid: 101, port: 3912, projectRoot: origRoot });
+    const expectedCopyFallbackUrl = `http://localhost:${preferredPortFor(copyRoot)}`;
+
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const opened: string[] = [];
+
+    const status = await runUrlCommand({
+      startDir: copySubdir,
+      env: {},
+      fetchImpl: fakeFetch(3912, { pid: 101, version: "0.1.85", projectRoot: origRoot }),
+      open: true,
+      openUrl: (u) => opened.push(u),
+      write: (l) => stdout.push(l),
+      writeErr: (l) => stderr.push(l),
+    });
+
+    expect(status.alive).toBe(false);
+    expect(status.projectRoot).toBe(copyRoot);
+    expect(stdout).toEqual([expectedCopyFallbackUrl]);
+    expect(stderr).toEqual([
+      "  (not opening browser — no verified deepPairing daemon for this project is running on that port; start a session first)",
+    ]);
+    expect(opened).toEqual([]);
+  });
+
+  it("sends redirect: 'manual' and refuses redirected /api/daemon-info responses", async () => {
+    const realRoot = fs.realpathSync(tmp);
+    writeDaemonJson(realRoot, { pid: 101, port: 3912, projectRoot: realRoot });
+    const expectedFallbackUrl = `http://localhost:${preferredPortFor(realRoot)}`;
+
+    const seenRedirects: Array<RequestRedirect | undefined> = [];
+    const responses: Partial<Response>[] = [
+      {
+        ok: true,
+        status: 302,
+        json: async () => ({ pid: 101, version: "0.1.85", projectRoot: realRoot }),
+      },
+      {
+        ok: true,
+        type: "opaqueredirect",
+        status: 0,
+        json: async () => ({ pid: 101, version: "0.1.85", projectRoot: realRoot }),
+      },
+    ];
+
+    const redirectFetch = (async (_url: string | URL, init?: RequestInit) => {
+      seenRedirects.push(init?.redirect);
+      return (responses.shift() ?? { ok: false, status: 404 }) as Response;
+    }) as unknown as typeof fetch;
+
+    for (let i = 0; i < 2; i++) {
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      const opened: string[] = [];
+
+      const status = await runUrlCommand({
+        startDir: realRoot,
+        env: {},
+        fetchImpl: redirectFetch,
+        open: true,
+        openUrl: (u) => opened.push(u),
+        write: (l) => stdout.push(l),
+        writeErr: (l) => stderr.push(l),
+      });
+
+      expect(status.alive).toBe(false);
+      expect(stdout).toEqual([expectedFallbackUrl]);
+      expect(stderr).toEqual([
+        "  (not opening browser — no verified deepPairing daemon for this project is running on that port; start a session first)",
+      ]);
+      expect(opened).toEqual([]);
+    }
+
+    expect(seenRedirects).toEqual(["manual", "manual"]);
+  });
 });
