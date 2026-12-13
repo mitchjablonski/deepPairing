@@ -3,6 +3,7 @@ import { claimSectionKey, type Artifact } from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore, selectHydratedForBinding } from "../../stores/connection";
 import { useReplayStore } from "../../stores/replay";
+import { focusExactArtifact } from "../../lib/plan-step-comments";
 import {
   CLAIM_COPY,
   classifyDebriefClaims,
@@ -72,7 +73,6 @@ export function DebriefClaims({
 }
 
 function PinLine({ view }: { view: DebriefClaimsView }) {
-  const selectExact = useArtifactStore((s) => s.openArtifactExact);
   const pin = view.pin;
   if (pin.kind === "ready") {
     return (
@@ -81,7 +81,7 @@ function PinLine({ view }: { view: DebriefClaimsView }) {
         {pin.openable ? (
           <button
             type="button"
-            onClick={() => selectExact(pin.artifactId)}
+            onClick={() => focusExactArtifact(pin.artifactId)}
             className="underline cursor-pointer text-accent-violet"
             title={`Open this exact brief version (${pin.artifactId})`}
             data-testid="debrief-claims-open-pin"
@@ -122,7 +122,6 @@ function OriginLine({ artifact, view }: { artifact: Artifact; view: DebriefClaim
 }
 
 function EvidenceItem({ e }: { e: EvidenceView }) {
-  const selectExact = useArtifactStore((s) => s.openArtifactExact);
   const item = e.item;
   let body: ReactNode;
   if (item.kind === "check") {
@@ -149,16 +148,17 @@ function EvidenceItem({ e }: { e: EvidenceView }) {
       );
   } else {
     const target = e.target;
+    const description = target ? `${target.title || target.id} · v${target.version} (${target.status})` : "";
     body = target
       ? (
         <span className="break-words">
           artifact:{" "}
           {target.openable ? (
-            <button type="button" className="underline cursor-pointer" onClick={() => selectExact(target.id)} data-testid="debrief-claim-artifact" title={`Open ${target.id}`}>
-              {target.title}
+            <button type="button" className="underline cursor-pointer" onClick={() => focusExactArtifact(target.id)} data-testid="debrief-claim-artifact" title={`Open ${description} · ${target.id}`}>
+              {description}
             </button>
           ) : (
-            <span title={CLAIM_COPY.openWithheld} data-testid="debrief-claim-artifact-title">{target.title}</span>
+            <span title={CLAIM_COPY.openWithheld} data-testid="debrief-claim-artifact-title">{description}</span>
           )}
           {item.note !== undefined ? ` — ${item.note}` : ""}
         </span>

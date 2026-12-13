@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { Artifact, Comment } from "@deeppairing/shared";
 import { MessageInput } from "../MessageInput";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
@@ -42,6 +43,49 @@ describe("#656 item 1 — the message box names its recipient", () => {
     expect(switchSession).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Switch to Billing migration" }));
     expect(switchSession).toHaveBeenCalledWith("sess-bill-0002");
+  });
+
+  it("#837 names the recipient and offers a Switch when All shows another session's artifact", () => {
+    const switchSession = vi.fn();
+    useConnectionStore.setState({ switchSession });
+    const billing: Artifact = {
+      id: "billing-page", sessionId: "sess-bill-0002", type: "page", title: "Billing plan",
+      status: "draft", version: 1, parentId: null, content: {}, agentReasoning: null,
+      createdAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z",
+    };
+    useArtifactStore.setState({ artifacts: [billing] });
+    render(<MessageInput />);
+    expect(screen.queryByTestId("message-recipient-mismatch")).toBeNull();
+
+    act(() => useArtifactStore.getState().openArtifact(billing.id));
+    const mismatch = screen.getByTestId("message-recipient-mismatch");
+    expect(mismatch).toHaveTextContent("Viewing Billing migration · messages go to Auth refactor");
+    expect(screen.getByRole("textbox", { name: "Message the agent in Auth refactor" })).toBeInTheDocument();
+    expect(useArtifactStore.getState().agentFilter).toBe("all");
+    expect(switchSession).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Billing migration" }));
+    expect(switchSession).toHaveBeenCalledWith("sess-bill-0002");
+  });
+
+  it("#837 selects recent message history for the bound recipient before taking the last three", () => {
+    const message = (id: string, sessionId: string, hour: number): Comment => ({
+      id, sessionId, target: { artifactId: "__session__" }, parentCommentId: null, author: "agent",
+      content: id, acknowledged: true, createdAt: `2026-06-01T0${hour}:00:00.000Z`,
+    });
+    useArtifactStore.setState({ comments: { __session__: [
+      message("Auth message", "sess-auth-0001", 1),
+      message("Billing one", "sess-bill-0002", 2),
+      message("Billing two", "sess-bill-0002", 3),
+      message("Billing three", "sess-bill-0002", 4),
+    ] } });
+    render(<MessageInput />);
+
+    expect(screen.getByText("Auth message")).toBeInTheDocument();
+    expect(screen.queryAllByText(/^Billing (one|two|three)$/)).toHaveLength(0);
+    act(() => useConnectionStore.setState({ sessionId: "sess-bill-0002" }));
+    expect(screen.queryByText("Auth message")).toBeNull();
+    expect(screen.getAllByText(/^Billing (one|two|three)$/)).toHaveLength(3);
   });
 
   it("no mismatch line when the filter is on the tab's own agent", () => {
