@@ -199,7 +199,7 @@ describe("runUrlCommand (#871)", () => {
     writeDaemonJson(realRoot, { pid: 101, port: 3912, projectRoot: realRoot });
     const expectedFallbackUrl = `http://localhost:${preferredPortFor(realRoot)}`;
 
-    const seenRedirects: Array<RequestRedirect | undefined> = [];
+    const seenRedirects: Array<string | undefined> = [];
     const responses: Partial<Response>[] = [
       {
         ok: true,
@@ -214,7 +214,10 @@ describe("runUrlCommand (#871)", () => {
       },
     ];
 
-    const redirectFetch = (async (_url: string | URL, init?: RequestInit) => {
+    const redirectFetch = (async (url: string | URL, init?: Parameters<typeof fetch>[1]) => {
+      if (String(url) !== "http://localhost:3912/api/daemon-info") {
+        throw new Error("ECONNREFUSED");
+      }
       seenRedirects.push(init?.redirect);
       return (responses.shift() ?? { ok: false, status: 404 }) as Response;
     }) as unknown as typeof fetch;

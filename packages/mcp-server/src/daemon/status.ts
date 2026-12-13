@@ -115,8 +115,6 @@ export interface ResolveDaemonStatusOptions {
   fetchImpl?: typeof fetch;
 }
 
-/**
- * Resolve daemon status for a project. See the module header for the full
 function canonicalPath(p: string): string {
   const resolved = path.resolve(p);
   try {
