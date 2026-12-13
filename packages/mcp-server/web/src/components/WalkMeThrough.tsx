@@ -64,6 +64,8 @@ export type WalkTarget =
     } & HunkRange)
   | {
       kind: "needs-eyes";
+      /** The request queue belongs to the bound tab, even in a merged project view. */
+      ownerSessionId?: string;
       what: string;
       why?: string;
       /** The artifact this flagged item points at (debrief needs-your-eyes `artifactRef`). */
@@ -264,6 +266,8 @@ export function WalkMeThroughButton({
   const offline = useOfflineReason(); // #487 review — act paths gate on the shared offline condition (#467)
   const submitRequest = useArtifactStore((s) => s.submitRequest);
   const replayActive = useReplayStore((s) => s.active);
+  const owner = target.kind === "needs-eyes" ? target.ownerSessionId : undefined;
+  const wrongSession = useConnectionStore((s) => owner !== undefined && (!owner || owner !== s.sessionId));
   const isStandalone = useIsStandaloneSession();
   // #393 — completion session identity and the toast store are read with
   // `getState()`: a confirmation that outlives the component must not be
@@ -286,7 +290,7 @@ export function WalkMeThroughButton({
 
   // Replay cannot accept requests; standalone agents have no reader for this
   // MCP request queue. Neither mode exposes the affordance.
-  if (replayActive || isStandalone) return null;
+  if (replayActive || isStandalone || wrongSession) return null;
 
   const requestText = buildWalkMeThroughRequest(target);
   const scope = buildWalkMeThroughScope(target);
@@ -294,7 +298,10 @@ export function WalkMeThroughButton({
   const ariaLabel = walkMeThroughAria(target);
 
   const onClick = async () => {
-    if (isStandaloneState(useConnectionStore.getState())) return;
+    const connection = useConnectionStore.getState();
+    if (isStandaloneState(connection)) return;
+    // Recheck the live binding in case the tab switched since render.
+    if (owner !== undefined && (!owner || owner !== connection.sessionId)) return;
     if (offline) return; // #487 review — refused offline (the control is disabled too)
     if (sending) return;
     setSending(true);

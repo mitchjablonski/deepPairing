@@ -567,6 +567,34 @@ describe("#407 — a rail reply started in one session never lands in the next",
     useConnectionStore.setState({ adapter: null, sessionId: null } as any);
   });
 
+  it("#837 keeps sibling artifact notes without offering replies to sibling session messages", async () => {
+    const { useConnectionStore } = await import("../../stores/connection");
+    useConnectionStore.setState({ sessionId: "s1" });
+    const store = useArtifactStore.getState();
+    store.addArtifact(artifact("bArt", { sessionId: "s2" }));
+    const own = comment({
+      id: "own", artifactId: "__session__", author: "agent",
+      content: "Answer from this session", createdAt: "2026-04-26T10:00:00.000Z",
+    });
+    store.addComment(own);
+    store.addComment({ ...own, id: "unknown", sessionId: undefined, content: "Unattributed session message" } as unknown as Comment);
+    store.addComment({ ...own, id: "foreign", sessionId: "s2", content: "Answer from the sibling session" });
+    store.addComment({
+      ...own, id: "foreign-note", sessionId: "s2", target: { artifactId: "bArt" }, content: "Sibling artifact note",
+    });
+
+    render(<ConversationRail onClose={() => {}} />);
+    expect(screen.getByText("Answer from this session")).toBeInTheDocument();
+    expect(screen.getByText("Sibling artifact note")).toBeInTheDocument();
+    expect(screen.queryByText("Answer from the sibling session")).toBeNull();
+    expect(screen.queryByText("Unattributed session message")).toBeNull();
+    expect(screen.getAllByRole("button", { name: /reply in this thread/i })).toHaveLength(2);
+
+    act(() => useConnectionStore.setState({ sessionId: "s2" }));
+    expect(screen.queryByText("Answer from this session")).toBeNull();
+    expect(screen.getByText("Answer from the sibling session")).toBeInTheDocument();
+  });
+
   it("a session-level (__session__) Reply resolved after switching A → B does not appear in B's rail, and nothing toasts", async () => {
     const { useConnectionStore } = await import("../../stores/connection");
     const { useToastStore } = await import("../../stores/toast");

@@ -67,7 +67,7 @@ import {
 import { shouldLandOnBank } from "./lib/bank";
 import { scrollToAnchorAfterRender } from "./lib/comment-anchor";
 import { reviewLifecycle } from "./lib/reviewLifecycle";
-import { countUnansweredQuestions } from "./lib/unanswered";
+import { unansweredConversationQuestions } from "./lib/unanswered";
 import { useOverlayStore } from "./stores/overlay";
 import { usePollingWhenVisible } from "./hooks/usePollingWhenVisible";
 import { useDocumentTitleBadge } from "./hooks/useDocumentTitleBadge";
@@ -207,6 +207,7 @@ function LiveApp() {
   );
 
   const replayOn = useReplayStore((s) => s.active);
+  const replaySessionId = useReplayStore((s) => s.sessionId);
 
   // C2 review — auto-bind an unbound tab when there's EXACTLY ONE active
   // session: an unbound composer posts to the daemon's default store (map
@@ -322,7 +323,7 @@ function LiveApp() {
   // a new identity on every comment event, re-rendering the whole App shell;
   // a primitive selector only re-renders when the count actually changes.
   const unansweredCount = useArtifactStore((s) =>
-    countUnansweredQuestions(Object.values(s.comments).flat()),
+    unansweredConversationQuestions(s.comments, replayOn ? replaySessionId : sessionId).size,
   );
   /**
    * THE CONTEXT BANK — "what am I doing across all my projects".
@@ -355,7 +356,6 @@ function LiveApp() {
     artifactId: string;
     navigationEpoch: number;
   } | null>(null);
-  const replaySessionId = useReplayStore((s) => s.sessionId);
 
   const automaticReplayStarted = useRef(false);
   const stopWatchingAutomaticReplay = useRef<(() => void) | null>(null);
@@ -733,7 +733,7 @@ function LiveApp() {
       // UX4's overlay guard applies here too: an open dialog owns the keys,
       // never the review controls behind it.
       if (focusParams) {
-        if (!overlayOpenRef.current) handleFocusViewKey(e, focusParams.artifactId);
+        if (!overlayOpenRef.current) handleFocusViewKey(e, sourcePlanJump?.artifactId ?? focusParams.artifactId);
         return;
       }
 
@@ -856,7 +856,7 @@ function LiveApp() {
 
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [focusParams]);
+  }, [focusParams, sourcePlanJump]);
 
   // O2: the PreflightBlockToast action dispatches this event to open the
   // Ledger drawer. Decoupled so the toast doesn't need a ref to App state.
@@ -915,6 +915,8 @@ function LiveApp() {
       <FocusView
         key={sourcePlanJump?.artifactId ?? focusParams.artifactId}
         artifactId={sourcePlanJump?.artifactId ?? focusParams.artifactId}
+        exactSource={sourcePlanJump !== null}
+        sourceOriginId={sourcePlanJump && !sourcePlanJump.anchorKey ? focusParams.artifactId : undefined}
         requestedSessionId={focusParams.sessionId}
         hydrated={hydrated}
         // The full app's own failure points: past the hydration grace with no
