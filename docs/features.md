@@ -231,6 +231,11 @@ So you never have to make the same call twice:
     replacing context asks nothing. Aliases are yours to confirm: the agent
     can only *suggest* them (`record_stance`'s `suggestedAliases`), and a
     suggestion does nothing until you confirm it in the companion.
+    You can also name them when you reject: the companion's reject step has
+    a collapsed *Other names for this? (optional)* field (commas or new
+    lines), and `deeppairing stance add <what> -- <why> --also "<alias>"`
+    (repeatable, interactive only, typed confirmation) does the same from
+    your terminal. Both use the same checks as adding an alias later.
   - **False positives: allow once, or retire.** For any other wrong refusal,
     you have two ways out:
     - **Allow this proposal once** (the block card's main button, or

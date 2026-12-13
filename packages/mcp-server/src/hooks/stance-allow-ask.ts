@@ -6,7 +6,9 @@
  * to a stance allowance or permanent retirement; #866 slice 2 adds
  * `deeppairing stance alias` (confirming an alias widens what the gate
  * catches, so it is human authority too) and its route
- * (`/api/stances/<id>/aliases`). Their TTY, flag and
+ * (`/api/stances/<id>/aliases`), plus the other doors to an alias:
+ * `stance add … --also` and a reject on `/api/artifacts/<id>/status` that
+ * names `aliases`. Their TTY, flag and
  * environment checks are one shell line away from the agent (a scripted pty),
  * so the real protection is a channel the agent can't answer: when the
  * AGENT's Bash tool runs a command containing `stance allow` or
@@ -89,7 +91,7 @@ export const STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing — narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
-# whitespace between, after decoding JSON escapes), ask the human first.
+# whitespace between, after decoding JSON escapes), or "stance add" with "--also", ask the human first.
 # It also asks before a shell command containing "remote invite" or "deeppairing decide".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -136,7 +138,7 @@ END {
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
     inv = inv || (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
-    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/ || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+add([^a-z0-9_]|$)/ && cmd ~ /--also/) || (cmd ~ /api\\/artifacts\\/[^ \\t\\r\\n]*\\/status/ && cmd ~ /aliases/))
     dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_./@-]*)?|@deeppairing\\/mcp-server(@[0-9a-z._-]+)?|init\\.js|standalone\\.js)[ \\t\\r\\n\\v\\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\\/decisions\\/[^ \\t\\r\\n]*/)
     rest = substr(rest, RSTART + RLENGTH)
   }

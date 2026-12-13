@@ -368,6 +368,11 @@ export interface AddStanceParams {
   /** #866 slice 2 — agent-suggested aliases, stored inert in
    *  `suggestedAliases` (merged into an existing row's suggestions). */
   suggestedAliases?: string[];
+  /** #866 slice 2 review — HUMAN-confirmed aliases (`deeppairing stance add
+   *  --also`, TTY + typed confirmation; never an MCP door). Applied in the
+   *  same transaction as the add; the per-stance cap is checked on the
+   *  matched row first, so an over-cap add changes nothing (`aliases_full`). */
+  confirmedAliases?: string[];
 }
 
 /** #866 slice 2 — what a human-door alias edit asks for. */
@@ -410,7 +415,10 @@ export type AddStanceResult =
   /** #680 slice 4 — the add landed on a page rule-out row and widened it to
    *  an ordinary stance (its page-only scoping dropped). */
   | { status: "widened"; row: RejectedApproach }
-  | { status: "cap_reached"; count: number };
+  | { status: "cap_reached"; count: number }
+  /** #866 slice 2 review — the matched row's aliases plus `confirmedAliases`
+   *  would exceed MAX_STANCE_ALIASES; nothing was written. */
+  | { status: "aliases_full"; count: number; max: number };
 export interface StanceRetirePreview {
   normalized: RejectedApproach[];
   raw: unknown[];
@@ -825,7 +833,9 @@ export interface IStore {
     sourceAnchor?: HtmlAnchor;
     /** #680 slice 4 — `page_rule_out` keeps the stance project-local. */
     origin?: RejectedApproachOrigin;
-  }): MaybePromise<void>;
+    /** #866 slice 2 — stores that can return the row actually persisted (so a
+     *  caller can bind a follow-up edit to exactly that row) do; void otherwise. */
+  }): MaybePromise<RejectedApproach | void>;
   /**
    * #620/#625 — add a terminal stance (store/stance-add.ts) as ONE preferences
    * transaction: the normalized-key dedupe (case/whitespace-insensitive, on

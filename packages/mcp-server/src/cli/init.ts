@@ -1530,7 +1530,8 @@ ${helpInvocations}
                                           \`node <plugin>/server/review-posts.mjs --help\`; a
                                           marketplace install has no \`dp\` binary.)
     dp stance add <what> -- <why>          Record a stance in THIS project from the terminal (add-only;
-                                           the reason is required and quoted back when it fires)
+                                           the reason is required and quoted back when it fires;
+                                           repeatable --also "<other name>" adds aliases, interactive only)
     dp stance list [--json]                List stances in THIS project with IDs (omits team.json rules)
     dp stance retire <id>                  Retire a stance in THIS project by ID (interactive only:
                                            shows the stance and asks for a typed "retire")
@@ -1739,7 +1740,7 @@ ${helpInvocations}
       openStore: openPreferencesStore,
     };
     process.exitCode = await (sub === "add"
-      ? runStanceAddCommand(args.slice(2), { ...baseIo, openStore: openSeedStore })
+      ? runStanceAddCommand(args.slice(2), { ...baseIo, stdoutIsTTY: interactiveIo.stdoutIsTTY, readLine: interactiveIo.readLine, openStore: openSeedStore })
       : sub === "list"
         ? runStanceListCommand(args.slice(2), { ...baseIo, openStore: openPreferencesStore })
         : sub === "alias"

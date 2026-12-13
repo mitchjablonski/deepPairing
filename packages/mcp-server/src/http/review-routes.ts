@@ -19,7 +19,7 @@ import { ERROR_CODES } from "../error-codes.js";
 import { isFileLockError } from "../store/file-lock.js";
 import { LEDGER_EXEMPT_REJECT_TYPES, ParentSupersededError } from "../store/file-store.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
-import type { IStore } from "../store/store-interface.js";
+import type { IStore, RejectedApproach } from "../store/store-interface.js";
 import { stripLeadingPathToken } from "../store/concept-hygiene.js";
 import { isCrossTerminalVerdictFlip, stalePageVerdictSuccessor } from "../store/verdict-guard.js";
 import {
@@ -36,6 +36,7 @@ import { artifactProposal } from "../mcp/artifact-preflight.js";
 import { findRejectedApproachMatch } from "../mcp/preflight-validator.js";
 import { isSkeletonPlanContent } from "../export/skeleton-export-drift.js";
 import { openLineComments } from "./skeleton-approval-guard.js";
+import { stanceIdOf, stanceRevisionOf, validateStanceAliasOps } from "../store/stance-add.js";
 
 /** The persistence surface required by current-session review mutations. */
 export type ReviewStore = Pick<
@@ -66,6 +67,7 @@ export type ReviewStore = Pick<
   | "retractRejectedApproach"
   | "setChangesetFileReview"
   | "updateArtifactStatus"
+  | "updateStanceAliases"
 >;
 
 type StoreGetter = (sessionId?: string) => ReviewStore | null;
@@ -951,7 +953,13 @@ export function createReviewRoutes({
       log(`[status] REJECTED — body schema invalid for ${artifactId} (header.sid=${sid ?? "(none)"}, store.sid=${storeSid}): ${parsed.error.issues[0]?.message}`);
       return c.json(formatZodIssues(parsed.error), 400);
     }
-    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments } = parsed.data;
+    const { status, feedback, concept: humanConcept, reason: autoReason, reviewedRevision, acknowledgeOpenComments, reasonCommentId } = parsed.data;
+    // #866 slice 2 — "Other names for this?" from the companion's reject step.
+    // Blank entries are dropped; an all-blank list is the same as none.
+    const rejectAliases = (parsed.data.aliases ?? []).filter((a) => a.trim().length > 0);
+    if (rejectAliases.length > 0 && status !== "rejected") {
+      return c.json({ error: "aliases can only be named when rejecting", code: ERROR_CODES.validation_error }, 400);
+    }
 
     // U0.6 diagnostic — log the routing decision so we can confirm whether
     // the UI's X-Session-Id matches the store the artifact actually lives
@@ -1177,6 +1185,28 @@ export function createReviewRoutes({
           rejection = { description: artifact.title, reason: feedback?.trim() || undefined, sourceArtifactId: artifactId, concept };
         }
       }
+      // #866 slice 2 — other names the human typed at the reject step become
+      // confirmed aliases on the resulting stance. HUMAN authority: this route
+      // is bearer-gated like every mutation and no MCP tool reaches it. They
+      // are validated HERE, before anything is recorded, with the same
+      // validator as POST /api/stances/:id/aliases (length, hidden chars,
+      // secrets, recovery paths, duplicates, the per-stance cap against the
+      // row's current aliases), so a bad name refuses the whole reject and
+      // nothing changes. They are written after the verdict commits (below).
+      let aliasAdd: string[] = [];
+      if (rejectAliases.length > 0) {
+        if (!rejection) {
+          return c.json({ error: "This reject records no stance, so it can't take other names.", code: ERROR_CODES.validation_error }, 400);
+        }
+        const existingRow = (await store.getSessionMemory({ readOnly: true })).rejectedApproaches
+          .find((r) => r.description === rejection!.description);
+        if (!store.updateStanceAliases) {
+          return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
+        }
+        const v = validateStanceAliasOps(existingRow?.aliases ?? [], { add: rejectAliases });
+        if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
+        aliasAdd = v.edit.add;
+      }
       // #408 review (M1) — the conflict check comes BEFORE recording: a verdict
       // that will 409 session_review_conflict must leave preferences untouched,
       // exactly as on main (which returned before recording). A predicted
@@ -1185,6 +1215,17 @@ export function createReviewRoutes({
       // durable, as before.
       let retractOnConflict: string | null = null;
       let recordAfterFlush = false;
+      // #866 slice 2 review — the EXACT stance row this reject recorded (id +
+      // revision), captured at the record, so the later alias save can never
+      // land on a row retired and re-created in between.
+      let aliasTarget: { id: string; revision: string } | null = null;
+      // Synchronous on purpose: the page branch must not yield its turn.
+      const bindAliasTarget = (saved: unknown): { id: string; revision: string } | null => {
+        if (aliasAdd.length === 0) return null;
+        if (!saved || typeof saved !== "object" || typeof (saved as RejectedApproach).description !== "string") return null;
+        const row = saved as RejectedApproach;
+        return { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
+      };
       if (rejection && await store.previewReviewConflict?.(artifactId, status)) {
         recordAfterFlush = true; // predicted 409; if the flush unexpectedly succeeds, record then
       } else if (rejection) {
@@ -1198,9 +1239,10 @@ export function createReviewRoutes({
           const stale = stalePageVerdictSuccessor(artifacts.find((a) => a.id === artifactId), artifacts, reason);
           if (stale) return stalePageResponse(stale.id, stale.version);
           const recorded = store.recordRejectedApproach(rejection);
-          if (recorded) await recorded;
+          // Never await a plain row: that would yield this turn.
+          aliasTarget = bindAliasTarget(recorded instanceof Promise ? await recorded : recorded);
         } else {
-          await store.recordRejectedApproach(rejection);
+          aliasTarget = bindAliasTarget(await store.recordRejectedApproach(rejection));
         }
         if (!had) retractOnConflict = rejection.description;
       }
@@ -1243,7 +1285,15 @@ export function createReviewRoutes({
       // concurrent proposal rewrite. flush() keeps comments durable while it
       // rejects the unsafe artifact merge below, so the 409 is truthful about
       // the verdict without silently discarding the user's words.
-      if (feedback) {
+      // #866 slice 2 review — ONE writer for the reason: a retried reject
+      // whose reason comment an earlier attempt already posted names it, and
+      // that exact comment stands for this verdict (no second copy, however
+      // long after the dedupe window). The ledger still records `feedback`.
+      const reasonAlreadyStored = !!feedback && !!reasonCommentId && status === "rejected" && target.type !== "page" &&
+        (await store.getCommentsForArtifact(artifactId)).some((cm) =>
+          cm.id === reasonCommentId && cm.author === "human" && cm.target.artifactId === artifactId &&
+          !cm.parentCommentId && cm.content.trim() === feedback.trim());
+      if (feedback && !reasonAlreadyStored) {
         const comment = pageFeedbackComment ?? await addFeedbackComment(feedback);
         broadcast({ type: "comment_added", comment }, sid);
       }
@@ -1278,11 +1328,49 @@ export function createReviewRoutes({
         console.error(`[deepPairing] verdict flush failed (verdict landed in memory; debounced flush will retry): ${err}`);
       }
 
-      if (rejection && recordAfterFlush) await store.recordRejectedApproach(rejection);
+      if (rejection && recordAfterFlush) aliasTarget = bindAliasTarget(await store.recordRejectedApproach(rejection));
       if (rejection) broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid);
       broadcast({ type: "artifact_updated", artifactId, status }, sid);
 
-      return c.json({ status: "updated", artifactId });
+      // #866 slice 2 — the verdict is committed and broadcast; now save the
+      // human's other names on the exact row this reject recorded. Nothing
+      // here may fail the request: the reject is real and must not be rolled
+      // back by the client. A race (the row retired, re-created, changed or
+      // filled to the cap) or a throw is reported as `aliasesNotSaved`.
+      let aliasesNotSaved: string | undefined;
+      let aliasesSaved: string[] | undefined;
+      if (rejection && aliasAdd.length > 0) {
+        try {
+          // No exact row (a store whose recorder returns nothing): never guess
+          // by description, which could be someone else's row by now.
+          if (!aliasTarget || !store.updateStanceAliases) {
+            aliasesNotSaved = "The reject was saved, but the exact stance it recorded couldn't be identified, so its other names weren't saved. Add them in Ledger > Stances.";
+          } else {
+            const { id, revision } = aliasTarget;
+            const result = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: revision });
+            if (result.status === "updated" || result.status === "unchanged") {
+              aliasesSaved = result.aliases;
+              if (result.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result.aliases }, sid);
+            } else if (result.status === "too_many") {
+              aliasesNotSaved = `A stance can have at most ${result.max} other names (this would make ${result.count}). The reject was saved; add names in Ledger > Stances.`;
+            } else {
+              aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+            }
+          }
+        } catch (err) {
+          log(`[status] alias save after reject of ${artifactId} failed: ${String(err)}`);
+          aliasesNotSaved = isFileLockError(err)
+            ? "The reject was saved, but the stance file was busy, so its other names weren't saved. Add them in Ledger > Stances."
+            : "The reject was saved, but its other names couldn't be saved. Add them in Ledger > Stances.";
+        }
+      }
+
+      return c.json({
+        status: "updated",
+        artifactId,
+        ...(aliasesSaved ? { aliases: aliasesSaved } : {}),
+        ...(aliasesNotSaved ? { aliasesNotSaved } : {}),
+      });
     });
   });
 
