@@ -242,6 +242,7 @@ export function NeverSuggestControl({
         rows={2}
         autoFocus
         value={reason}
+        readOnly={submitting}
         onChange={(e) => setReason(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {

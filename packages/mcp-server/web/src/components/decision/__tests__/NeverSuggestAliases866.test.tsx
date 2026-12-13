@@ -94,17 +94,22 @@ describe("#866 — other names on Never suggest this", () => {
     return { p, open };
   }
 
-  it("while the request is in flight the names are read-only and Escape/Cancel can't close the panel", async () => {
+  it("while saving, the reason and names are read-only and Escape/Cancel can't close the panel", async () => {
     const g = gate();
     hold = g.p;
     await openPanel();
     await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    const reason = screen.getByPlaceholderText("Reason (remembered across sessions)…");
+    await userEvent.type(reason, "Requires another account");
     const field = screen.getByLabelText(/other words you or the agent might use/i);
     await userEvent.type(field, "edge functions host");
     await userEvent.click(screen.getByRole("button", { name: "Remember as rejected" }));
     await waitFor(() => expect(field).toBeDisabled());
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    await userEvent.type(screen.getByPlaceholderText("Reason (remembered across sessions)…"), "{Escape}");
+    expect(reason).toHaveAttribute("readonly");
+    await userEvent.type(reason, " edit{Escape}");
+    expect(reason).toHaveValue("Requires another account");
+    expect(posts()).toEqual([{ reason: "Requires another account", aliases: ["edge functions host"] }]);
     expect(screen.getByRole("group", { name: "Never suggest Fly.io" })).toBeInTheDocument();
     expect((field as HTMLTextAreaElement).value).toBe("edge functions host");
     g.open();

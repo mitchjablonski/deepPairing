@@ -18,6 +18,7 @@ import { setupServerTest, makeCallTool } from "../mcp/__tests__/server-test-harn
 import { MAX_STANCE_ALIASES, runPreflight } from "../mcp/preflight-validator.js";
 import { FAKE_PORT, StanceWorld } from "../daemon/__tests__/stance-exceptions.harness.js";
 import { runDecideCommand, type DecideIo } from "../cli/decide.js";
+import { stanceIdOf, stanceRevisionOf } from "../store/stance-add.js";
 import type { RejectedApproach } from "../store/store-interface.js";
 
 const ctx = setupServerTest();
@@ -203,6 +204,38 @@ describe("#866 review — a retry of a recorded reject never adds names", () => 
     expect(b2).not.toHaveProperty("aliasesNotSaved");
     expect(b2.aliasesUnconfirmed).toMatch(/earlier attempt/);
     expect(cardRow()!.aliases).toEqual(["hosting platform pick"]);
+  });
+
+  it("replays the exact settled rejection receipt after the stance's aliases are replaced at capacity", async () => {
+    const { decisionId, artifactId } = await present();
+    const route = `/api/decisions/${decisionId}/reject`;
+    const originalAlias = "hosting platform pick";
+    const request = body(randomUUID(), [originalAlias]);
+    const first = await post(app, route, request);
+    expect(first.status).toBe(200);
+    const receipt = await first.json();
+    expect(receipt).toMatchObject({
+      status: "rejected", decisionId, artifactId, requestId: request.requestId,
+      feedbackCommentId: expect.any(String), aliases: [originalAlias],
+    });
+
+    const row = cardRow()!;
+    const replacementAliases = Array.from({ length: MAX_STANCE_ALIASES }, (_, index) => `hosting alternative ${index + 1}`);
+    const edited = await post(app, `/api/stances/${stanceIdOf(row)}/aliases`, {
+      revision: stanceRevisionOf(row), remove: [originalAlias], add: replacementAliases,
+    });
+    expect(edited.status).toBe(200);
+    expect(await edited.json()).toMatchObject({ status: "updated", aliases: replacementAliases });
+
+    const retry = await post(app, route, request);
+    expect(retry.status).toBe(200);
+    const replay = await retry.json();
+    expect(replay).toMatchObject({
+      status: "rejected", alreadyRejected: true, decisionId, artifactId, requestId: request.requestId,
+      feedbackCommentId: receipt.feedbackCommentId, aliasesUnconfirmed: expect.any(String),
+    });
+    expect(replay).not.toHaveProperty("aliases");
+    expect(cardRow()!.aliases).toEqual(replacementAliases);
   });
 });
 

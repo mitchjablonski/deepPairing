@@ -522,35 +522,38 @@ export function createReviewRoutes({
       }, 501);
     }
 
-    // #866 slice 2 — `deeppairing decide … --also`: the same checks as the
-    // companion's reject, before anything is recorded. The stance this reject
-    // records is keyed on the card's title; the cap counts its current names.
-    let aliasAdd: string[] = [];
-    if ((rawAliases ?? []).some((a) => a.trim().length > 0)) {
-      if (!store.updateStanceAliases) {
-        return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
-      }
-      const card = (await store.getArtifacts()).find((a) =>
-        a.type === "decision" && ((a.content as { decisionId?: string } | null)?.decisionId === decisionId || a.id === decisionId));
-      const existing = card
-        ? (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === card.title)
-        : undefined;
-      const v = prevalidateRejectAliases(rawAliases, existing?.aliases ?? []);
-      if (!v.ok) return c.json({ error: v.error, code: ERROR_CODES.validation_error }, 400);
-      aliasAdd = v.add;
-    }
+    const hasAliases = rawAliases?.some((name) => name.trim().length > 0) ?? false;
     // #866 slice 2 review — names on a RETRY of an already-recorded reject
     // (same request id) are never written. A settled retry can't tell whether
     // the first request saved its names, so it says the outcome is unknown;
     // finishing a pending stance says plainly that no names were added.
     const retryAliasOutcome = (kind: "settled" | "pending"): { aliasesNotSaved?: string; aliasesUnconfirmed?: string } => {
-      if (aliasAdd.length === 0) return {};
+      if (!hasAliases) return {};
       return kind === "settled"
         ? { aliasesUnconfirmed: "This reject was already recorded by an earlier attempt, which owns its other names. Check them with `deeppairing stance list`; add any with `deeppairing stance alias <id> add <alias>`." }
         : { aliasesNotSaved: "Finishing an earlier reject's pending stance doesn't add other names. Add them with `deeppairing stance alias <id> add <alias>`." };
     };
 
     return withReviewWrite(c, store, sid, (sid) => withDecisionResolveLock(store, async () => {
+      let aliasAdd: string[] = [];
+      if (hasAliases) {
+        const decision = await store.getDecision(decisionId);
+        const verified = findVerifiedDecisionBacking(await store.getArtifacts(), decisionId, decision);
+        // A recorded reject goes straight to the request fence. Its receipt
+        // must still work after someone edits the stance's aliases.
+        if (verified.ok && verified.backing.status !== "rejected") {
+          if (!store.updateStanceAliases) {
+            return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
+          }
+          const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+          const existing = rejectedApproaches.find((row) => row.description === verified.backing.title);
+          const validation = prevalidateRejectAliases(rawAliases, existing?.aliases ?? []);
+          if (!validation.ok) {
+            return c.json({ error: validation.error, code: ERROR_CODES.validation_error }, 400);
+          }
+          aliasAdd = validation.add;
+        }
+      }
       const feedbackCommentId = requestId ? `cmt_dec_rej_${requestId}` : `cmt_${nanoid(10)}`;
       const outcome = await store.rejectDecisionAtomic!({
         decisionId,
