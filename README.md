@@ -85,7 +85,7 @@ The [feature tour](docs/features.md) has screenshots, and the FAQ explains [how 
 
 You need Claude Code and Node on your `PATH`. Node 22 or 24 is recommended. Node 20.11+ still works and is deprecated, per the [Node.js support policy](INSTALL.md#nodejs-support-policy). The plugin ships a prebuilt server, so you need no clone, pnpm or build.
 
-1. **Start Claude Code in your project.** On its first start, the local daemon opens the Companion in your browser on a per-project port in `3847-3974`, recorded in `.deeppairing/daemon.json`. If no tab opens, run `/deeppairing:start` and Claude gives you the URL.
+1. **Start Claude Code in your project.** On its first start, the local daemon opens the Companion in your browser on a per-project port in `3847-3974`, recorded in `.deeppairing/daemon.json`. Later restarts stay quiet by default (`DEEPPAIRING_AUTO_OPEN=first`). Run `deeppairing url --open` (or `deeppairing port`) or `/deeppairing:start` anytime to find or open the URL.
 2. **Ask for real work,** for example *"Analyze the auth module and propose options."* The Companion shows *Waiting for Claude* until Claude presents something.
 3. **Review in the Companion.**
 4. **Claude reads your feedback with `check_feedback`.** If Claude hasn't responded, tell it to *"check feedback"*.

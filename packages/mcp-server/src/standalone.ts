@@ -182,7 +182,12 @@ async function main() {
   }
 
   // Notify user
-  process.stderr.write(`\n  deepPairing is running.\n  Companion UI: http://localhost:${port}\n  Session: ${sessionId}\n\n`);
+  process.stderr.write(
+    `\n  deepPairing is running.\n` +
+    `  Companion UI: http://localhost:${port}\n` +
+    `  Run \`deeppairing url --open\` (or \`deeppairing port\`) anytime to find or open it.\n` +
+    `  Session: ${sessionId}\n\n`,
+  );
 
   // Create MCP server with the daemon client as the store
   // broadcast is a no-op — the daemon broadcasts when mutations happen via daemon-routes

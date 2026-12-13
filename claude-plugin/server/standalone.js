@@ -45078,6 +45078,14 @@ function findDaemonJson(startDir) {
     dir = parent;
   }
 }
+function canonicalPath(p) {
+  const resolved = path18.resolve(p);
+  try {
+    return fs16.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
 async function resolveDaemonStatus(opts = {}) {
   const env = opts.env ?? process.env;
   const startDir = opts.startDir ?? process.cwd();
@@ -45085,7 +45093,8 @@ async function resolveDaemonStatus(opts = {}) {
   const doFetch = opts.fetchImpl ?? fetch;
   const baseRoot = resolveProjectRoot({ env, cwd: () => startDir }).projectRoot;
   const found = findDaemonJson(baseRoot);
-  const effectiveRoot = (typeof found?.info.projectRoot === "string" ? found.info.projectRoot : void 0) ?? found?.dir ?? baseRoot;
+  const effectiveRoot = found?.dir ?? baseRoot;
+  const canonicalEffectiveRoot = canonicalPath(effectiveRoot);
   const deterministicPort = preferredPortFor(effectiveRoot);
   const boundPort = opts.knownPort ?? (typeof found?.info.port === "number" ? found.info.port : void 0);
   const running = boundPort !== void 0;
@@ -45099,12 +45108,13 @@ async function resolveDaemonStatus(opts = {}) {
     const timer = setTimeout(() => controller.abort(), probeTimeoutMs);
     try {
       const res = await doFetch(`http://localhost:${candidate}/api/daemon-info`, {
-        signal: controller.signal
+        signal: controller.signal,
+        redirect: "manual"
       });
-      if (res.ok) {
+      if (res.ok && res.type !== "opaqueredirect" && !(typeof res.status === "number" && res.status >= 300 && res.status < 400)) {
         const data = await res.json();
         const probedRoot = typeof data?.projectRoot === "string" ? data.projectRoot : void 0;
-        const isOurs = probedRoot !== void 0 && probedRoot === effectiveRoot;
+        const isOurs = probedRoot !== void 0 && probedRoot.length > 0 && path18.isAbsolute(probedRoot) && (probedRoot === effectiveRoot || probedRoot === canonicalEffectiveRoot);
         if (typeof data?.pid === "number" && isOurs) {
           alive = true;
           pid = data.pid;
@@ -47898,12 +47908,15 @@ async function main() {
       log(`Checkpoint hook warning (non-fatal): ${err}`);
     }
   }
-  process.stderr.write(`
+  process.stderr.write(
+    `
   deepPairing is running.
   Companion UI: http://localhost:${port}
+  Run \`deeppairing url --open\` (or \`deeppairing port\`) anytime to find or open it.
   Session: ${sessionId}
 
-`);
+`
+  );
   const noop = () => {
   };
   const mcp = createMcpServer(client, noop, port, { projectRoot });

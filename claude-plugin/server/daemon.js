@@ -50684,7 +50684,7 @@ function shouldAutoOpenBrowser(env) {
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
 var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
-var DEFAULT_AUTO_OPEN_MODE = "always";
+var DEFAULT_AUTO_OPEN_MODE = "first";
 var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
 var MAX_LAUNCH_ATTEMPTS = 3;
 function resolveAutoOpenMode(raw2) {
@@ -50802,7 +50802,7 @@ function describeNoOpen(decision, url2) {
     "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`
   };
   const invalid = decision.invalidMode ? ` (${AUTO_OPEN_ENV} has an unrecognised value; using ${DEFAULT_AUTO_OPEN_MODE})` : "";
-  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}`;
+  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}. Run \`deeppairing url --open\` (or \`deeppairing port\`) to find or open it.`;
 }
 function realHomeAutoOpenDir() {
   return path36.join(os6.homedir(), ".deeppairing", "auto-open");

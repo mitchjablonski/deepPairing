@@ -2930,17 +2930,17 @@ describe("cleanup failure isolation", () => {
 });
 
 describe("#152 / R4 — the auto-open and install-health-ping guard call sites", () => {
-  it("DEEPPAIRING_NO_OPEN=1 suppresses the browser open; default env opens", () => {
+  it("DEEPPAIRING_NO_OPEN=1 suppresses the browser open; default env opens", async () => {
     const opened: string[] = [];
     const openBrowser = async (url: string) => {
       opened.push(url);
     };
     const suppressed = makeDaemon({ env: { DEEPPAIRING_NO_OPEN: "1" }, openBrowser });
-    suppressed.daemon.maybeAutoOpenBrowser(4001);
+    await suppressed.daemon.maybeAutoOpenBrowser(4001);
     expect(opened).toEqual([]);
 
     const open = makeDaemon({ env: {}, openBrowser });
-    open.daemon.maybeAutoOpenBrowser(4002);
+    await open.daemon.maybeAutoOpenBrowser(4002);
     expect(opened).toEqual(["http://localhost:4002"]);
   });
 

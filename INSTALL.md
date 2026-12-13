@@ -159,6 +159,7 @@ deeppairing revise-page | reply-comment ...         # revise an inline page or a
 deeppairing serve --session-id <id>       # hold the review daemon open (run in the background if your harness reaps child processes)
 deeppairing stop [--session-id <id>]      # shut the daemon down cleanly when the review is done (idempotent)
 deeppairing stance add <what> -- <why>    # record a project stance (or allow/exceptions)
+deeppairing url [--open]                  # print (and optionally open) this project's companion URL
 deeppairing port                          # bare daemon port to stdout (scriptable; !-friendly in Claude Code)
 deeppairing status                        # friendly daemon picture: port, URL, pid, version, running/alive
 deeppairing team init                     # scaffold .deeppairing/team.json

@@ -154,15 +154,15 @@ browser:
 
 | Value | Behaviour |
 | --- | --- |
-| `always` (default) | Open on every daemon start, one tab per project. |
-| `first` | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times, and the projects that held back for it can open on their next start. An opener still running after 10 seconds counts as handed to the browser, not as a confirmed tab: the log line repeats the URL, and if the opener later exits with an error while the daemon is still running, the daemon tries up to three times to save that failure. These retries never open another tab. If all three writes fail, the project can remain marked as handled. Open the URL from the log manually. |
+| `first` (default) | Open only on a project's first daemon start on this machine, and at most once every 2 minutes across all projects. Reopening many sessions at once opens one tab, not one per project. A start that doesn't open logs the companion URL instead. A launch that fails (no browser available) is retried on the next start, up to 3 times, and the projects that held back for it can open on their next start. An opener still running after 10 seconds counts as handed to the browser, not as a confirmed tab: the log line repeats the URL, and if the opener later exits with an error while the daemon is still running, the daemon tries up to three times to save that failure. These retries never open another tab. If all three writes fail, the project can remain marked as handled. Open the URL from the log manually. |
+| `always` | Open on every daemon start, one tab per project. |
 | `never` | Never open. The URL is logged. |
 
-Set it where Claude Code passes environment to deepPairing, usually the `env`
+Set it where Claude Code passes environment to deepPairing (for example, to restore opening a tab on every start), usually the `env`
 block of `~/.claude/settings.json`:
 
 ```json
-{ "env": { "DEEPPAIRING_AUTO_OPEN": "first" } }
+{ "env": { "DEEPPAIRING_AUTO_OPEN": "always" } }
 ```
 
 `first` keeps its record in `~/.deeppairing/auto-open/state.json`. Deleting that
@@ -174,8 +174,9 @@ Both are hard opt-outs: they win over any `DEEPPAIRING_AUTO_OPEN` value.
 
 ### Find a pending review when no tab opens
 
-1. In a running project, ask the agent for the companion URL
-   (`get_companion_url`) or look for the `Companion UI:` URL from the current
+1. In a running project, run `deeppairing url --open` (or `deeppairing port` /
+   `deeppairing status`), ask the agent for the companion URL
+   (`get_companion_url`), or look for the `Companion UI:` URL from the current
    startup in `.deeppairing/daemon.log`. If the project that opened the first tab has
    stopped, use another running project's URL. `deeppairing open` starts a
    fresh standalone review.
