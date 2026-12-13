@@ -83,7 +83,7 @@ export interface EvidenceView {
   source: string;
   item: ClaimEvidence;
   /** For artifact evidence: exactly one same-session artifact, else null. */
-  target?: { id: string; title: string; openable: boolean } | null;
+  target?: (Pick<Artifact, "id" | "title" | "version" | "status"> & { openable: boolean }) | null;
 }
 
 export interface ClaimRow {
@@ -210,9 +210,10 @@ export function classifyDebriefClaims(debrief: Artifact, artifacts: readonly Art
       kind: "rows",
       rows: read.claims.map((cl) => {
         const evidence = (cl.evidence ?? []).map((e): EvidenceView => {
-          const target = e.kind === "artifact"
-            ? (() => { const t = uniqueSessionArtifact(artifacts, e.artifactId, sessionId); return t ? { id: t.id, title: t.title, openable: opensExactly(artifacts, t.id) } : null; })()
-            : undefined;
+          const cited = e.kind === "artifact" ? uniqueSessionArtifact(artifacts, e.artifactId, sessionId) : undefined;
+          const target = cited
+            ? { id: cited.id, title: cited.title, version: cited.version, status: cited.status, openable: opensExactly(artifacts, cited.id) }
+            : e.kind === "artifact" ? null : undefined;
           return { kind: e.kind, tag: CLAIM_COPY.agentReported, source: evidenceSource(e), item: e, ...(target !== undefined ? { target } : {}) };
         });
         return {

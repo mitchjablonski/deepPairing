@@ -81,6 +81,21 @@ describe("revision selection — land on the live version, not the dead one", ()
     expect(useArtifactStore.getState().selectedArtifactId).toBe("v2");
   });
 
+  it("keeps a cited revision pinned and its new successor unread until explicitly opened", () => {
+    const s = useArtifactStore.getState();
+    s.addArtifact(mkV("v1"));
+    s.openArtifactExact("v1");
+    s.addArtifact(mkV("v2", { parentId: "v1", version: 2 }));
+    s.updateArtifact("v1", "superseded");
+    expect(useArtifactStore.getState()).toMatchObject({
+      selectedArtifactId: "v1", exactNavigationId: "v1", unreadIds: ["v2"],
+    });
+    s.openArtifact("v1");
+    expect(useArtifactStore.getState()).toMatchObject({
+      selectedArtifactId: "v2", exactNavigationId: null, unreadIds: [],
+    });
+  });
+
   // U8 — selectArtifact() resolves stale ids from a related-artifact row,
   // command palette or dp:focus-artifact event to the live successor, so
   // no caller lands on a dead read-only version.

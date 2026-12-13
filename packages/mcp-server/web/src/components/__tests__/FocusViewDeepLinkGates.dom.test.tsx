@@ -187,6 +187,40 @@ describe("#838 x #841 — focus links skip the companion's deep-link side effect
     expect(sidebarScrolls()).toEqual([]);
   });
 
+  it("returns to the original debrief from a citation without leaving replay or moving its cursor", async () => {
+    window.history.replaceState(null, "", "/?view=focus&session=s_stale&artifact=report");
+    const report = {
+      ...art("report", "s_stale", T2), type: "debrief",
+      content: { summary: "What changed", sections: [], needsYourEyes: [
+        { what: "Check the result", why: "Only retry was tested.", artifactRef: "source" },
+      ] },
+    };
+    fakeDaemon({
+      activeSessions: [{ sessionId: "s_live" }],
+      sessions: { s_stale: {
+        sessionId: "s_stale", artifacts: [art("source", "s_stale", T1), report],
+        comments: [], decisions: [], planReviews: [], requests: [],
+      } },
+    });
+    useConnectionStore.setState({
+      connected: true, hydrated: true, hydratedBinding: null, sessionId: "s_live", reviewEnded: null, activeSessions: [],
+    } as never);
+    useArtifactStore.setState({ artifacts: [], selectedArtifactId: null } as never);
+
+    render(<App />);
+    const link = await screen.findByTestId("debrief-artifact-ref");
+    await act(async () => { link.click(); });
+    expect(screen.getByRole("heading", { level: 1, name: "Title source" })).toHaveFocus();
+    expect(useReplayStore.getState().cursor).toBe(T2);
+    const back = screen.getByRole("button", { name: "Back to debrief" });
+    await act(async () => { back.click(); });
+    expect(screen.getByRole("heading", { level: 1, name: "Title report" })).toHaveFocus();
+    expect(screen.getByTestId("focus-replay")).toBeInTheDocument();
+    expect(useReplayStore.getState()).toMatchObject({ active: true, sessionId: "s_stale", cursor: T2 });
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("report");
+    expect(screen.queryByRole("button", { name: "Back to debrief" })).toBeNull();
+  });
+
   it("cold replay survives a navigationEpoch bump before commit and lands read-only on the target", async () => {
     // FocusView pins the selection with openArtifact (which bumps
     // navigationEpoch). #841's automatic replay cancels on any epoch change in

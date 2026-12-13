@@ -121,11 +121,11 @@ describe("#656 item 2 — accepted sibling baseline", () => {
       new Promise<Response>((resolve) => requests.push({ signal: init?.signal ?? undefined, resolve }))));
     return {
       requests,
-      async deliver(index: number, artifacts: unknown, status = 200, envelope?: unknown) {
+      async deliver(index: number, artifacts: unknown, status = 200, envelope?: unknown, comments: unknown[] = []) {
         const request = requests[index];
         if (!request) throw new Error("Expected deferred sibling request");
         await act(async () => {
-          request.resolve(new Response(JSON.stringify({ artifacts, comments: [], decisions: [], ...(envelope === undefined ? {} : { sessionId: envelope }) }), { status }));
+          request.resolve(new Response(JSON.stringify({ artifacts, comments, decisions: [], ...(envelope === undefined ? {} : { sessionId: envelope }) }), { status }));
           await Promise.resolve();
         });
       },
@@ -150,6 +150,23 @@ describe("#656 item 2 — accepted sibling baseline", () => {
     await network.deliver(1, [artifact("b-history", "sess_B"), artifact("b-live", "sess_B"), artifact("b-new", "sess_B")]);
     expect(useArtifactStore.getState().unreadIds).toEqual(["b-live", "b-new"]);
     expect(useArtifactStore.getState().selectedArtifactId).toBe("a");
+  });
+  it.each(["sess_tab", "sess_B"])("#837 imports session messages only when bound to their session (%s)", async (binding) => {
+    const network = transport();
+    useConnectionStore.setState({ sessionId: binding });
+    render(<MultiAgentSync />);
+    await waitFor(() => expect(network.requests).toHaveLength(1));
+    const legacyMessage = {
+      id: "legacy-message", target: { artifactId: "__session__" }, parentCommentId: null, author: "human",
+      content: "Earlier session message.", acknowledged: false, createdAt: "2026-06-01T00:00:00.000Z",
+    };
+    const message = { ...legacyMessage, id: "message", sessionId: "sess_B", content: "Current session message." };
+    const note = { ...message, id: "note", target: { artifactId: "b" }, content: "Note on the artifact." };
+    await network.deliver(0, [artifact("b", "sess_B")], 200, "sess_B", [legacyMessage, message, note]);
+
+    const comments = useArtifactStore.getState().comments;
+    expect(comments.b).toEqual([note]);
+    expect(comments.__session__ ?? []).toEqual(binding === "sess_B" ? [message] : []);
   });
   it("accepts empty history without stopping empty-session polling; its first later artifact is live", async () => {
     const network = transport();

@@ -14,8 +14,9 @@ import { installFakeMermaidEngine } from "./FakeMermaidEngine";
  * the normal companion must render BYTE-FOR-BYTE as before.
  *
  * The snapshot file was generated against `main` BEFORE the #838 changes
- * (shared components at 328c1e2d) and is committed unchanged: if any focus-only
- * tweak leaks into the normal companion, this diff shows exactly where.
+ * (shared components at 328c1e2d). #889 intentionally updated only the two
+ * expanded footer layout classes for narrow panes in both views. Keep all
+ * other markup stable so focus-only changes cannot leak into the companion.
  */
 
 const T = "2026-06-01T00:00:00.000Z";
@@ -84,7 +85,12 @@ describe("#838 — the normal companion renders exactly as before (no FocusModeC
 
   it("draft plan, full footer at the end", async () => {
     sentinel(true);
-    expect(await html(plan, () => screen.findByPlaceholderText(/Respond to the agent on this artifact/))).toMatchSnapshot();
+    const markup = await html(plan, () => screen.findByPlaceholderText(/Respond to the agent on this artifact/));
+    const responseActions = screen.getByRole("button", { name: "Respond" }).parentElement;
+    const verdictActions = screen.getByRole("button", { name: "Approve" }).parentElement;
+    expect(responseActions).toHaveClass("flex-wrap");
+    expect(verdictActions).toHaveClass("min-w-0", "max-w-full", "flex-wrap");
+    expect(markup).toMatchSnapshot();
   });
 
   it("draft decision: header, Discuss, question heading, options", async () => {
