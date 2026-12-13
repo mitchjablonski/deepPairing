@@ -56,7 +56,7 @@ export function shouldAutoOpenBrowser(env: NodeJS.ProcessEnv): boolean {
 //     no state.
 //   - `never`: never open.
 // Whatever the mode, a start that doesn't open logs the companion URL, and
-// `get_companion_url` / `deeppairing open` stay the explicit path.
+// `get_companion_url` / `deeppairing url --open` stay the explicit path.
 //
 // The setting is the `DEEPPAIRING_AUTO_OPEN` env var: the same mechanism as
 // the other daemon knobs (DEEPPAIRING_NO_OPEN, DEEPPAIRING_PREFLIGHT_MODE),
@@ -68,7 +68,7 @@ export type AutoOpenMode = "first" | "always" | "never";
 export const AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
 
 /** The mode when DEEPPAIRING_AUTO_OPEN is unset, empty or unrecognised. */
-export const DEFAULT_AUTO_OPEN_MODE: AutoOpenMode = "always";
+export const DEFAULT_AUTO_OPEN_MODE: AutoOpenMode = "first";
 
 /** Machine-wide coalescing window: at most one launch per window. */
 export const AUTO_OPEN_COALESCE_MS = 2 * 60_000;
@@ -360,7 +360,7 @@ export function describeNoOpen(decision: Extract<AutoOpenDecision, { open: false
     "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`,
   };
   const invalid = decision.invalidMode ? ` (${AUTO_OPEN_ENV} has an unrecognised value; using ${DEFAULT_AUTO_OPEN_MODE})` : "";
-  return `Companion UI: ${url} (not auto-opened: ${why[decision.reason]})${invalid}`;
+  return `Companion UI: ${url} (not auto-opened: ${why[decision.reason]})${invalid}. Run \`deeppairing url --open\` (or \`deeppairing port\`) to find or open it.`;
 }
 
 // ---------------------------------------------------------------------------

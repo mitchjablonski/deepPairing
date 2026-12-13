@@ -21567,18 +21567,10 @@ var DecisionRejectBodySchema = external_exports.object({
   feedback: external_exports.string().trim().min(3).max(2e3),
   concept: external_exports.string().trim().max(200).optional(),
   reviewedRevision: external_exports.string().max(64).optional(),
-  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional(),
-  /** #866 slice 2 — `deeppairing decide … --also`: other names the human
-   *  typed for the rejected framing, saved as confirmed aliases on the stance
-   *  this reject records (validated like POST /api/stances/:id/aliases). */
-  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
+  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional()
 });
 var DecisionOptionNeverSuggestBodySchema = external_exports.object({
-  reason: external_exports.string().max(2e3).optional(),
-  /** #866 slice 2 — other names the human typed for this option, saved as
-   *  confirmed aliases on the stance it records (validated like
-   *  POST /api/stances/:id/aliases). */
-  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
+  reason: external_exports.string().max(2e3).optional()
 });
 var StatusUpdateBodySchema = external_exports.object({
   status: external_exports.enum(["approved", "revised", "rejected", "obsolete"]),
@@ -44483,9 +44475,8 @@ async function recordRejectedOption(store, broadcast, params) {
   const { context, option, reason, sourceArtifactId } = params;
   const description = `${context}: ${option.title}`;
   const concept = option.concept?.name ?? option.description ?? void 0;
-  const saved = await store.recordRejectedApproach({ description, reason, sourceArtifactId, concept });
+  await store.recordRejectedApproach({ description, reason, sourceArtifactId, concept });
   broadcast({ type: "ledger_write", kind: "rejected", description, concept, reason, sourceArtifactId });
-  return saved;
 }
 function optionConceptKey(option) {
   for (const c of [option.concept?.name, option.description, option.title]) {
@@ -45668,40 +45659,6 @@ function openLineComments(planId, comments, artifacts) {
 }
 
 // src/http/review-routes.ts
-function prevalidateRejectAliases(raw2, currentAliases) {
-  const names = (raw2 ?? []).filter((a) => a.trim().length > 0);
-  if (names.length === 0) return { ok: true, add: [] };
-  const v2 = validateStanceAliasOps(currentAliases, { add: names });
-  return v2.ok ? { ok: true, add: v2.edit.add } : v2;
-}
-function rejectAliasTarget(saved) {
-  if (!saved || typeof saved !== "object" || typeof saved.description !== "string") return null;
-  const row = saved;
-  return { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
-}
-async function saveRejectAliases(store, target, add, opts) {
-  if (add.length === 0) return {};
-  const What = opts.what.charAt(0).toUpperCase() + opts.what.slice(1);
-  try {
-    if (!target || !store.updateStanceAliases) {
-      return { aliasesNotSaved: `${What} was saved, but the exact stance it recorded couldn't be identified, so its other names weren't saved. Add them in Ledger > Stances.` };
-    }
-    const result2 = await store.updateStanceAliases(target.id, { add: [...add] }, { expectedRevision: target.revision });
-    if (result2.status === "updated" || result2.status === "unchanged") {
-      if (result2.status === "updated") opts.broadcast({ type: "stance_aliases_updated", id: target.id, aliases: result2.aliases });
-      return { aliases: result2.aliases };
-    }
-    if (result2.status === "too_many") {
-      return { aliasesNotSaved: `A stance can have at most ${result2.max} other names (this would make ${result2.count}). ${What} was saved; add names in Ledger > Stances.` };
-    }
-    return { aliasesNotSaved: `The stance changed while ${opts.what} was saving, so its other names weren't saved. Add them in Ledger > Stances.` };
-  } catch (err) {
-    opts.log(`[aliases] saving other names after ${opts.what} failed: ${String(err)}`);
-    return {
-      aliasesNotSaved: isFileLockError(err) ? `${What} was saved, but the stance file was busy, so its other names weren't saved. Add them in Ledger > Stances.` : `${What} was saved, but its other names couldn't be saved. Add them in Ledger > Stances.`
-    };
-  }
-}
 function findBackingDecisionArtifact(artifacts, decisionId, decision) {
   return (decision?.artifactId ? artifacts.find((a) => a.id === decision.artifactId) : void 0) ?? artifacts.find(
     (a) => a.type === "decision" && (a.content?.decisionId === decisionId || a.id === decisionId)
@@ -45933,28 +45890,13 @@ function createReviewRoutes({
     if (!bodyVal.ok) return bodyVal.res;
     const parsed = DecisionRejectBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
-    const { feedback, concept: humanConcept, reviewedRevision, requestId, aliases: rawAliases } = parsed.data;
+    const { feedback, concept: humanConcept, reviewedRevision, requestId } = parsed.data;
     if (!store.rejectDecisionAtomic) {
       return c.json({
         error: "Decision rejection requires a writable local session store.",
         code: ERROR_CODES.unsupported
       }, 501);
     }
-    let aliasAdd = [];
-    if ((rawAliases ?? []).some((a) => a.trim().length > 0)) {
-      if (!store.updateStanceAliases) {
-        return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
-      }
-      const card = (await store.getArtifacts()).find((a) => a.type === "decision" && (a.content?.decisionId === decisionId || a.id === decisionId));
-      const existing = card ? (await store.getSessionMemory({ readOnly: true })).rejectedApproaches.find((r) => r.description === card.title) : void 0;
-      const v2 = prevalidateRejectAliases(rawAliases, existing?.aliases ?? []);
-      if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
-      aliasAdd = v2.add;
-    }
-    const retryAliasOutcome = (kind) => {
-      if (aliasAdd.length === 0) return {};
-      return kind === "settled" ? { aliasesUnconfirmed: "This reject was already recorded by an earlier attempt, which owns its other names. Check them with `deeppairing stance list`; add any with `deeppairing stance alias <id> add <alias>`." } : { aliasesNotSaved: "Finishing an earlier reject's pending stance doesn't add other names. Add them with `deeppairing stance alias <id> add <alias>`." };
-    };
     return withReviewWrite(c, store, sid, (sid2) => withDecisionResolveLock(store, async () => {
       const feedbackCommentId = requestId ? `cmt_dec_rej_${requestId}` : `cmt_${nanoid3(10)}`;
       const outcome = await store.rejectDecisionAtomic({
@@ -46056,8 +45998,7 @@ function createReviewRoutes({
         feedbackCommentId: outcome.feedbackCommentId,
         message: `Decision rejection was saved, but "${collision.title}" collides with an existing remembered stance carrying a different concept or reason.`
       }, 409);
-      const recordStanceBestEffort = async (rejectionPayload, alreadyRejected, names) => {
-        let aliasTarget = null;
+      const recordStanceBestEffort = async (rejectionPayload, alreadyRejected) => {
         try {
           if (store.recordDecisionRejectionStance) {
             const stanceReceiptKey = JSON.stringify([
@@ -46077,7 +46018,6 @@ function createReviewRoutes({
               await store.markDecisionRejectionStanceCollision?.(decisionId, stanceOut.collision);
               return stanceCollisionResponse(stanceOut.collision);
             }
-            if (stanceOut.kind === "recorded") aliasTarget = rejectAliasTarget(stanceOut.row);
             if (stanceOut.kind === "recorded" && stanceOut.wroteRow) {
               broadcast({ type: "ledger_write", kind: "rejected", ...rejectionPayload }, sid2);
             }
@@ -46089,9 +46029,8 @@ function createReviewRoutes({
               return stanceCollisionResponse(preCollision);
             }
             const shouldWrite = !before || before.origin === "page_rule_out" || before.sourceArtifactId !== outcome.artifactId && (!before.concept || !before.reason);
-            if (!shouldWrite) aliasTarget = rejectAliasTarget(before);
             if (shouldWrite) {
-              aliasTarget = rejectAliasTarget(await store.recordRejectedApproach(rejectionPayload));
+              await store.recordRejectedApproach(rejectionPayload);
               const after = (await store.getSessionMemory()).rejectedApproaches.find((r) => r.description === rejectionPayload.description);
               const postCollision = detectStanceCollision(after, rejectionPayload);
               if (postCollision) {
@@ -46102,19 +46041,13 @@ function createReviewRoutes({
             }
           }
           await store.markDecisionRejectionStanceRecorded?.(decisionId);
-          const aliasOutcome = alreadyRejected ? retryAliasOutcome("pending") : await saveRejectAliases(store, aliasTarget, names, {
-            what: "the rejection",
-            broadcast: (e) => broadcast(e, sid2),
-            log: log2
-          });
           return c.json({
             status: "rejected",
             ...alreadyRejected ? { alreadyRejected: true } : {},
             decisionId,
             artifactId: outcome.artifactId,
             ...requestId ? { requestId } : {},
-            feedbackCommentId: outcome.feedbackCommentId,
-            ...aliasOutcome
+            feedbackCommentId: outcome.feedbackCommentId
           });
         } catch (err) {
           const lockBusy = isFileLockError(err);
@@ -46143,11 +46076,10 @@ function createReviewRoutes({
             decisionId,
             artifactId: outcome.artifactId,
             ...requestId ? { requestId } : {},
-            feedbackCommentId: outcome.feedbackCommentId,
-            ...retryAliasOutcome("settled")
+            feedbackCommentId: outcome.feedbackCommentId
           });
         }
-        return recordStanceBestEffort(outcome.rejection, true, []);
+        return recordStanceBestEffort(outcome.rejection, true);
       }
       let committed = false;
       let settled = false;
@@ -46178,7 +46110,7 @@ function createReviewRoutes({
       } finally {
         if (!settled) await store.settleDecisionRejection?.(decisionId, committed);
       }
-      return recordStanceBestEffort(outcome.rejection, false, aliasAdd);
+      return recordStanceBestEffort(outcome.rejection, false);
     }));
   });
   app.post("/api/decisions/:decisionId/options/:optionId/never-suggest", async (c) => {
@@ -46240,27 +46172,12 @@ function createReviewRoutes({
       const humanReason = parsed.data.reason?.trim();
       const reason = humanReason || composeOptionRejectReason(option, "");
       const description = `${label}: ${option.title}`;
-      const memoryBefore = (await store.getSessionMemory()).rejectedApproaches;
-      const alreadyRecorded = memoryBefore.some((r) => r.description === description);
-      let aliasAdd = [];
-      if ((parsed.data.aliases ?? []).some((a) => a.trim().length > 0)) {
-        if (!store.updateStanceAliases) {
-          return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
-        }
-        const v2 = prevalidateRejectAliases(parsed.data.aliases, memoryBefore.find((r) => r.description === description)?.aliases ?? []);
-        if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
-        aliasAdd = v2.add;
-      }
-      const saved = await recordRejectedOption(store, (event) => broadcast(event, sid2), {
+      const alreadyRecorded = (await store.getSessionMemory()).rejectedApproaches.some((r) => r.description === description);
+      await recordRejectedOption(store, (event) => broadcast(event, sid2), {
         context: label,
         option,
         reason,
         sourceArtifactId: artifact.id
-      });
-      const aliasOutcome = await saveRejectAliases(store, rejectAliasTarget(saved), aliasAdd, {
-        what: "the rejected option",
-        broadcast: (e) => broadcast(e, sid2),
-        log: log2
       });
       const stored = (await store.getSessionMemory()).rejectedApproaches.find((r) => r.description === description);
       log2(`[decision] never-suggest ${decisionId}/${optionId}${alreadyRecorded ? " (already recorded)" : ""}`);
@@ -46268,8 +46185,7 @@ function createReviewRoutes({
         status: "recorded",
         description,
         alreadyRecorded,
-        ...stored?.reason ? { reason: stored.reason } : {},
-        ...aliasOutcome
+        ...stored?.reason ? { reason: stored.reason } : {}
       });
     }));
   });
@@ -46495,14 +46411,19 @@ function createReviewRoutes({
         if (!store.updateStanceAliases) {
           return c.json({ error: "This session can't save other names for a stance.", code: ERROR_CODES.validation_error }, 400);
         }
-        const v2 = prevalidateRejectAliases(rejectAliases, existingRow?.aliases ?? []);
+        const v2 = validateStanceAliasOps(existingRow?.aliases ?? [], { add: rejectAliases });
         if (!v2.ok) return c.json({ error: v2.error, code: ERROR_CODES.validation_error }, 400);
-        aliasAdd = v2.add;
+        aliasAdd = v2.edit.add;
       }
       let retractOnConflict = null;
       let recordAfterFlush = false;
       let aliasTarget = null;
-      const bindAliasTarget = (saved) => aliasAdd.length === 0 ? null : rejectAliasTarget(saved);
+      const bindAliasTarget = (saved) => {
+        if (aliasAdd.length === 0) return null;
+        if (!saved || typeof saved !== "object" || typeof saved.description !== "string") return null;
+        const row = saved;
+        return { id: stanceIdOf(row), revision: stanceRevisionOf(row) };
+      };
       if (rejection && await store.previewReviewConflict?.(artifactId, status)) {
         recordAfterFlush = true;
       } else if (rejection) {
@@ -46572,11 +46493,34 @@ function createReviewRoutes({
       if (rejection && recordAfterFlush) aliasTarget = bindAliasTarget(await store.recordRejectedApproach(rejection));
       if (rejection) broadcast({ type: "ledger_write", kind: "rejected", ...rejection }, sid2);
       broadcast({ type: "artifact_updated", artifactId, status }, sid2);
-      const aliasOutcome = rejection ? await saveRejectAliases(store, aliasTarget, aliasAdd, { what: "the reject", broadcast: (e) => broadcast(e, sid2), log: log2 }) : {};
+      let aliasesNotSaved;
+      let aliasesSaved;
+      if (rejection && aliasAdd.length > 0) {
+        try {
+          if (!aliasTarget || !store.updateStanceAliases) {
+            aliasesNotSaved = "The reject was saved, but the exact stance it recorded couldn't be identified, so its other names weren't saved. Add them in Ledger > Stances.";
+          } else {
+            const { id, revision } = aliasTarget;
+            const result2 = await store.updateStanceAliases(id, { add: aliasAdd }, { expectedRevision: revision });
+            if (result2.status === "updated" || result2.status === "unchanged") {
+              aliasesSaved = result2.aliases;
+              if (result2.status === "updated") broadcast({ type: "stance_aliases_updated", id, aliases: result2.aliases }, sid2);
+            } else if (result2.status === "too_many") {
+              aliasesNotSaved = `A stance can have at most ${result2.max} other names (this would make ${result2.count}). The reject was saved; add names in Ledger > Stances.`;
+            } else {
+              aliasesNotSaved = "The stance changed while the reject was saving, so its other names weren't saved. Add them in Ledger > Stances.";
+            }
+          }
+        } catch (err) {
+          log2(`[status] alias save after reject of ${artifactId} failed: ${String(err)}`);
+          aliasesNotSaved = isFileLockError(err) ? "The reject was saved, but the stance file was busy, so its other names weren't saved. Add them in Ledger > Stances." : "The reject was saved, but its other names couldn't be saved. Add them in Ledger > Stances.";
+        }
+      }
       return c.json({
         status: "updated",
         artifactId,
-        ...aliasOutcome
+        ...aliasesSaved ? { aliases: aliasesSaved } : {},
+        ...aliasesNotSaved ? { aliasesNotSaved } : {}
       });
     });
   });
@@ -50842,7 +50786,7 @@ function shouldAutoOpenBrowser(env) {
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
 var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
-var DEFAULT_AUTO_OPEN_MODE = "always";
+var DEFAULT_AUTO_OPEN_MODE = "first";
 var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
 var MAX_LAUNCH_ATTEMPTS = 3;
 function resolveAutoOpenMode(raw2) {
@@ -50960,7 +50904,7 @@ function describeNoOpen(decision, url2) {
     "state-error": `could not use the auto-open state${decision.detail ? ` (${decision.detail})` : ""}`
   };
   const invalid = decision.invalidMode ? ` (${AUTO_OPEN_ENV} has an unrecognised value; using ${DEFAULT_AUTO_OPEN_MODE})` : "";
-  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}`;
+  return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}. Run \`deeppairing url --open\` (or \`deeppairing port\`) to find or open it.`;
 }
 function realHomeAutoOpenDir() {
   return path36.join(os6.homedir(), ".deeppairing", "auto-open");

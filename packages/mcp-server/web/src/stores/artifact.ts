@@ -670,6 +670,10 @@ function persistLiveSelection(state: Pick<ArtifactState, "artifacts" | "sampleCo
   sessionVisits.select(id, owner);
 }
 
+function findArtifactSuccessor(artifacts: Artifact[], source: Artifact): Artifact | undefined {
+  return artifacts.find((artifact) => artifact.parentId === source.id && artifact.sessionId === source.sessionId);
+}
+
 /**
  * Follow the supersede chain from `id` to the live (non-superseded) version.
  * Many callers select an artifact by a possibly-stale id — related-artifact
@@ -684,7 +688,7 @@ export function resolveToLiveId(artifacts: Artifact[], id: string): string {
   const seen = new Set<string>();
   while (current && current.status === "superseded" && !seen.has(current.id)) {
     seen.add(current.id);
-    const successor = artifacts.find((a) => a.parentId === current!.id);
+    const successor = findArtifactSuccessor(artifacts, current);
     if (!successor) break;
     current = successor;
   }
@@ -909,8 +913,10 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       // new version + its "what changed" diff, not a dimmed dead one.
       let selectedArtifactId = state.selectedArtifactId;
       let unreadIds = state.unreadIds;
-      if (status === "superseded" && selectedArtifactId === id) {
-        const successor = artifacts.find((a) => a.parentId === id);
+      // An explicit historical citation stays pinned until the reader navigates.
+      if (status === "superseded" && selectedArtifactId === id && state.exactNavigationId !== id) {
+        const source = artifacts.find((a) => a.id === id);
+        const successor = source && findArtifactSuccessor(artifacts, source);
         if (successor) {
           selectedArtifactId = successor.id;
           unreadIds = unreadIds.filter((u) => u !== successor.id);

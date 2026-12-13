@@ -16497,18 +16497,10 @@ var DecisionRejectBodySchema = external_exports.object({
   feedback: external_exports.string().trim().min(3).max(2e3),
   concept: external_exports.string().trim().max(200).optional(),
   reviewedRevision: external_exports.string().max(64).optional(),
-  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional(),
-  /** #866 slice 2 — `deeppairing decide … --also`: other names the human
-   *  typed for the rejected framing, saved as confirmed aliases on the stance
-   *  this reject records (validated like POST /api/stances/:id/aliases). */
-  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
+  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional()
 });
 var DecisionOptionNeverSuggestBodySchema = external_exports.object({
-  reason: external_exports.string().max(2e3).optional(),
-  /** #866 slice 2 — other names the human typed for this option, saved as
-   *  confirmed aliases on the stance it records (validated like
-   *  POST /api/stances/:id/aliases). */
-  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
+  reason: external_exports.string().max(2e3).optional()
 });
 var StatusUpdateBodySchema = external_exports.object({
   status: external_exports.enum(["approved", "revised", "rejected", "obsolete"]),
@@ -19115,7 +19107,7 @@ function shouldAutoOpenBrowser(env) {
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
 var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
-var DEFAULT_AUTO_OPEN_MODE = "always";
+var DEFAULT_AUTO_OPEN_MODE = "first";
 var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
 var MAX_LAUNCH_ATTEMPTS = 3;
 function resolveAutoOpenMode(raw) {
@@ -19276,7 +19268,7 @@ function autoOpenDoctorLines(cwd, opts = {}) {
     lockWarn = lock.warn;
     details.push(...lock.lines);
   }
-  details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL.");
+  details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL. Run `deeppairing url --open` (or `deeppairing port`) to find or open it.");
   return [{
     mark: anyInvalid || lockWarn ? "warn" : "info",
     text: `Companion auto-open (${AUTO_OPEN_ENV}) as visible to doctor${anyInvalid ? ": an INVALID value is set" : ""}`,

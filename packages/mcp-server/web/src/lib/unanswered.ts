@@ -10,6 +10,7 @@
  * QUESTIONS; `threadHasOpenQuestion` is the one, explicitly thread-level, view.
  */
 import { collectUnansweredQuestions, type Comment } from "@deeppairing/shared";
+import { sessionCommentsFor } from "./threading";
 export { countUnansweredQuestions, threadHasOpenQuestion, openQuestionsInThread } from "@deeppairing/shared";
 
 /** Ids of the questions still OPEN across `comments` (pass the whole thread set,
@@ -17,4 +18,24 @@ export { countUnansweredQuestions, threadHasOpenQuestion, openQuestionsInThread 
  *  LineComments, OpenQuestionSection and computeAttention read this. */
 export function unansweredQuestionIds(comments: Comment[]): Set<string> {
   return new Set(collectUnansweredQuestions(comments).map((q) => q.question.id));
+}
+
+/** Classify questions across artifact versions within each worker's session. */
+export function unansweredConversationQuestions(
+  commentsByArtifact: Record<string, Comment[]>,
+  sessionThreadOwner: string | null,
+): Set<Comment> {
+  const artifactCommentsBySession = new Map<string, Comment[]>();
+  for (const [artifactId, comments] of Object.entries(commentsByArtifact)) {
+    if (artifactId === "__session__") continue;
+    for (const comment of comments) {
+      const owned = artifactCommentsBySession.get(comment.sessionId) ?? [];
+      owned.push(comment);
+      artifactCommentsBySession.set(comment.sessionId, owned);
+    }
+  }
+  const sessionMessages = sessionCommentsFor(commentsByArtifact.__session__ ?? [], sessionThreadOwner);
+  return new Set([...artifactCommentsBySession.values(), sessionMessages].flatMap((comments) =>
+    collectUnansweredQuestions(comments).map(({ question }) => question),
+  ));
 }

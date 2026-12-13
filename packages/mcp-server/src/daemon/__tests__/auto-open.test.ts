@@ -118,6 +118,7 @@ describe("resolveAutoOpenMode (#871)", () => {
   });
 
   it("unset, empty and unknown values use the default; unknown is flagged", () => {
+    expect(DEFAULT_AUTO_OPEN_MODE).toBe("first");
     expect(resolveAutoOpenMode(undefined)).toEqual({ mode: DEFAULT_AUTO_OPEN_MODE, invalid: false });
     expect(resolveAutoOpenMode("")).toEqual({ mode: DEFAULT_AUTO_OPEN_MODE, invalid: false });
     expect(resolveAutoOpenMode("sometimes")).toEqual({ mode: DEFAULT_AUTO_OPEN_MODE, invalid: true });
@@ -125,6 +126,18 @@ describe("resolveAutoOpenMode (#871)", () => {
 });
 
 describe("decideAutoOpen policy matrix (#871)", () => {
+  it("unset env defaults to first: opens on first start, stays quiet on restart, and surfaces deeppairing url --open", () => {
+    const store = new FakeAutoOpenState();
+    expect(start(store, "aaaa0001", T0, true, {})).toMatchObject({ open: true, reason: "first-start", mode: "first" });
+    const restart = start(store, "aaaa0001", T0 + 10 * AUTO_OPEN_COALESCE_MS, true, {});
+    expect(restart).toMatchObject({ open: false, reason: "not-first-start", mode: "first" });
+    if (!restart.open) {
+      const line = describeNoOpen(restart, "http://localhost:4100");
+      expect(line).toContain("http://localhost:4100");
+      expect(line).toContain("deeppairing url --open");
+    }
+  });
+
   it("first: opens on a project's first start, not on its restart", () => {
     const store = new FakeAutoOpenState();
     expect(start(store, "aaaa0001", T0)).toMatchObject({ open: true, reason: "first-start", mode: "first" });
