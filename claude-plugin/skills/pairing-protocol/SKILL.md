@@ -469,6 +469,9 @@ Words to the agent:
   can ask ANYTHING in the thread. Put the FULL story IN the debrief content —
   don't leave the real explanation in chat. If the debrief changes, `supersede`
   it; don't post a second one.
+  When a section compares a plan with a changeset, cite both exact versions from
+  this session in that section, e.g. `"artifactRefs": ["<plan-id>"], "changesetRef": "<changeset-id>"`.
+  Use the actual artifact IDs. Explain what changed even when the file paths match.
   **Put the evidence beside the request.** For each concern, set these side by
   side: the agreed criterion, the behavior delivered, the check and its result,
   the build or revision it covered, the source of the evidence and the

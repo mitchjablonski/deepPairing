@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DebriefArtifact } from "../artifacts/DebriefArtifact";
-import { changesetArtifact, debriefArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
+import { changesetArtifact, debriefArtifact, planArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useReplayStore } from "../../stores/replay";
@@ -195,6 +195,108 @@ describe("DebriefArtifact — drill-in evidence references", () => {
     expect(request.scope).toEqual(scope);
     expect(request.text).toContain(text);
     if (targetSession === "sibling") expect(request.text).not.toContain("the linked artifact");
+  });
+});
+
+describe("DebriefArtifact — plan steps and matching file paths", () => {
+  const disclosureLabel = "Plan steps and matching file paths";
+  const sectionTitle = "Session TTL implementation";
+  const citedPlan = {
+    ...planArtifact,
+    status: "superseded" as const,
+    content: {
+      ...planArtifact.content,
+      steps: [
+        { description: "Move TTL refresh into middleware", reasoning: "Share the refresh", files: ["auth/middleware.ts", "archive/middleware.ts"] },
+        { description: "Update the session type", reasoning: "Store expiry", files: [{ filePath: "auth/session.ts" }, { filePath: "./auth/session.ts" }] },
+        {
+          description: "Review refresh behavior", reasoning: "Check the session flow",
+          preview: { filePath: "auth/session.ts", before: "", after: "" },
+          status: "done", statusNote: "Agent progress note",
+        },
+      ],
+    },
+  };
+  const newerPlan = {
+    ...planArtifact,
+    id: "plan-v2",
+    parentId: citedPlan.id,
+    version: 2,
+    content: { ...planArtifact.content, steps: [{ description: "Replacement plan step", reasoning: "Changed approach" }] },
+  };
+
+  const debriefWithReferences = (artifactRefs: string[]) => ({
+    ...debriefArtifact,
+    content: {
+      ...debriefArtifact.content,
+      sections: [{ title: sectionTitle, body: "Refresh the session on each authenticated request.", changesetRef: changesetArtifact.id, artifactRefs }],
+    },
+  });
+
+  it("shows the exact cited steps and pairs each explicit path with its changeset membership", async () => {
+    const debrief = debriefWithReferences([citedPlan.id, changesetArtifact.id, citedPlan.id]);
+    useArtifactStore.setState({ artifacts: [debrief, changesetArtifact, citedPlan, newerPlan] });
+    render(<DebriefArtifact artifact={debrief} />);
+
+    const section = screen.getByText(sectionTitle).closest("section")!;
+    const summary = within(section).getByText(disclosureLabel, { selector: "summary" });
+    const details = summary.closest("details")!;
+    const planLink = within(section).getByRole("button", { name: /Auth Refactoring Plan · v1/ });
+    expect(planLink.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(details).not.toHaveAttribute("open");
+    await userEvent.click(summary);
+    expect(details).toHaveAttribute("open");
+
+    const stepDetails = within(details);
+    for (const { description } of citedPlan.content.steps) {
+      expect(stepDetails.getByText(description)).toBeInTheDocument();
+    }
+    for (const [path, label] of [
+      ["auth/middleware.ts", "In changeset"],
+      ["archive/middleware.ts", "Not listed in changeset"],
+      ["auth/session.ts", "In changeset"],
+      ["./auth/session.ts", "Not listed in changeset"],
+    ] as const) {
+      const file = stepDetails.getByText(path);
+      expect(within(file.parentElement!).getByText(label)).toBeInTheDocument();
+    }
+    expect(details).toHaveTextContent(/Review refresh behavior\s*No files named/);
+    expect(details).not.toHaveTextContent(/Replacement plan step|Agent progress note|\bdone\b/i);
+  });
+
+  it.each([
+    { label: "no cited plan is available", planRefs: [citedPlan.id], targets: [changesetArtifact, newerPlan] },
+    { label: "the plan belongs to a sibling session", planRefs: [citedPlan.id], targets: [changesetArtifact, { ...citedPlan, sessionId: "sibling" }] },
+    { label: "the plan ID resolves ambiguously", planRefs: [citedPlan.id], targets: [changesetArtifact, citedPlan, { ...citedPlan, sessionId: "sibling" }] },
+    { label: "two plans are cited", planRefs: [citedPlan.id, newerPlan.id], targets: [changesetArtifact, citedPlan, newerPlan] },
+    { label: "the changeset is unavailable", planRefs: [citedPlan.id], targets: [citedPlan] },
+  ])("withholds the disclosure when $label", ({ planRefs, targets }) => {
+    const debrief = debriefWithReferences(planRefs);
+    useArtifactStore.setState({ artifacts: [debrief, ...targets] });
+    render(<DebriefArtifact artifact={debrief} />);
+
+    expect(screen.queryByText(disclosureLabel)).not.toBeInTheDocument();
+  });
+
+  it("only offers the disclosure once both exact citations are available in replay", () => {
+    const { active, cursor } = useReplayStore.getState();
+    const changeset = { ...changesetArtifact, createdAt: "2026-06-01T11:00:00.000Z" };
+    const plan = { ...citedPlan, createdAt: "2026-06-01T12:00:00.000Z" };
+    const debrief = debriefWithReferences([plan.id]);
+    useArtifactStore.setState({ artifacts: [debrief, changeset, plan] });
+    useReplayStore.setState({ active: true, cursor: changeset.createdAt });
+    try {
+      render(<DebriefArtifact artifact={debrief} />);
+      expect(screen.queryByText(disclosureLabel)).not.toBeInTheDocument();
+
+      act(() => useReplayStore.setState({ cursor: plan.createdAt }));
+      expect(screen.getByText(disclosureLabel)).toBeInTheDocument();
+
+      act(() => useReplayStore.setState({ cursor: changeset.createdAt }));
+      expect(screen.queryByText(disclosureLabel)).not.toBeInTheDocument();
+    } finally {
+      act(() => useReplayStore.setState({ active, cursor }));
+    }
   });
 });
 

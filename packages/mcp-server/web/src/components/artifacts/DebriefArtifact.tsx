@@ -1,7 +1,7 @@
 import { AllowedOnceSection } from "../AllowedOnce";
 import { useMemo, useState, type ReactNode } from "react";
 import type { Artifact, Comment, DebriefContent } from "@deeppairing/shared";
-import { coerceDebriefContent } from "@deeppairing/shared";
+import { coerceDebriefContent, coercePlanContent } from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { useChainComments } from "../../hooks/useChainComments";
 import { SimpleMarkdown } from "../SimpleMarkdown";
@@ -69,6 +69,49 @@ function resolveReference(
   if (expectedType && target.type !== expectedType) return { id, reason: "expected a changeset" };
   if (replayCursor && target.createdAt > replayCursor) return { id, reason: "artifact appears later in replay" };
   return { target, replaying: replayCursor !== null };
+}
+
+/** A shared path is a place to inspect, never a claim about step completion. */
+function PlanPathComparison({ plan, changeset }: { plan: Artifact; changeset: Artifact }) {
+  const { steps } = coercePlanContent(plan.content);
+  const files = changeset.content?.files;
+  if (!steps.length || !Array.isArray(files)) return null;
+
+  // Only project paths. A changeset may contain a large diff or a deletion.
+  const changed = new Set<string>();
+  for (const file of files) {
+    if (typeof file?.path === "string" && file.path.trim()) changed.add(file.path);
+  }
+  if (files.length && !changed.size) return null;
+
+  return (
+    <details className="text-xs text-text-secondary">
+      <summary className="cursor-pointer font-medium text-text-primary">Plan steps and matching file paths</summary>
+      <p className="mt-2">
+        Plan v{plan.version} · Changeset v{changeset.version}. A matching path can include a deletion.
+        Open the changeset above to check the work.
+      </p>
+      <ol className="mt-2 list-decimal space-y-2 pl-5">
+        {steps.map((step, i) => {
+          const paths = new Set((step.files ?? [])
+            .map((file) => typeof file === "string" ? file : file.filePath)
+            .filter((path) => typeof path === "string" && path.trim()));
+          return (
+            <li key={i} className="break-words">
+              <span className="text-text-primary">{step.description || `Step ${i + 1}`}</span>
+              {paths.size === 0 && <div className="text-text-muted">No files named directly on this step</div>}
+              {[...paths].map((path) => (
+                <div key={path} className="flex flex-wrap items-baseline gap-x-2">
+                  <code className="break-all whitespace-pre-wrap">{path}</code>
+                  <span>{changed.has(path) ? "In changeset" : "Not listed in changeset"}</span>
+                </div>
+              ))}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
 }
 
 function ArtifactRefLink({ reference, label }: { reference: ArtifactReference; label?: string }) {
@@ -341,6 +384,11 @@ export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
           {walkExpanded && sections.map((section, i) => {
             const sectionId = `debrief:${i}`;
             const grain = comments.filter((c) => c.target.sectionId === sectionId);
+            const changeset = section.changesetRef ? referenceFor(section.changesetRef, "changeset") : null;
+            const refs = [...new Set(section.artifactRefs)].map((id) => ({ id, ref: referenceFor(id) }));
+            const [plan, secondPlan] = refs.flatMap(({ ref }) =>
+              "target" in ref && ref.target.type === "plan" ? [ref.target] : [],
+            );
             return (
               <section
                 key={i}
@@ -368,14 +416,15 @@ export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
                   renderEvidence(section.evidence, artifact.id, i, comments, writeLocked)}
 
                 {/* Drill-in links to the underlying artifacts. */}
-                {(section.changesetRef || (section.artifactRefs && section.artifactRefs.length > 0)) && (
+                {(changeset || refs.length > 0) && (
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                     <span className="text-2xs text-text-muted">Drill in:</span>
-                    {section.changesetRef && <ArtifactRefLink reference={referenceFor(section.changesetRef, "changeset")} />}
-                    {section.artifactRefs?.map((ref) => (
-                      <ArtifactRefLink key={ref} reference={referenceFor(ref)} />
-                    ))}
+                    {changeset && <ArtifactRefLink reference={changeset} />}
+                    {refs.map(({ id, ref }) => <ArtifactRefLink key={id} reference={ref} />)}
                   </div>
+                )}
+                {changeset && "target" in changeset && plan && !secondPlan && (
+                  <PlanPathComparison plan={plan} changeset={changeset.target} />
                 )}
 
                 <BlockGrain
