@@ -226,6 +226,17 @@ MCP_TIMEOUT=60000 claude
 As with the timeout above, a native-ext4 checkout (e.g. under `~`) erases the
 latency class entirely and is the durable fix.
 
+## WSL Claude Code reports `node: command not found`
+
+On Windows with Claude Code installed inside WSL, `/plugin marketplace add` and
+`/plugin install deeppairing@deeppairing` can succeed even when Node.js is only
+installed on the Windows side (`node.exe`). When the plugin starts its MCP
+server or hooks inside WSL, Linux spawns `"command": "node"` and fails with
+`env: 'node': No such file or directory` / `node: command not found` (exit
+`127`).
+
+Install Node 22 or 24 inside WSL so `which node` resolves from your WSL shell.
+
 ## session_review_conflict
 
 Two session writers raced: one changed reviewed artifact identity while another
