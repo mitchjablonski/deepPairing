@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { teardownDaemon, portOf, spawnDiagnosticProcess, withSetupDiagnostics } from "./daemon-harness.js";
 import { DaemonClient } from "../src/daemon/client.js";
 import { evictDaemon, probeDaemonIdentity, readDaemonInfo, waitForPortRelease } from "../src/daemon/lifecycle.js";
+import { projectHashOf } from "../src/project-root.js";
 
 /**
  * #838 — the focus view in a real browser: open a focus link
@@ -120,7 +121,7 @@ for (const w of WIDTHS) {
     await expect(page.getByTestId("focus-open-full")).toHaveAttribute("href", `?session=${SID}&artifact=plan_${w.name}`);
 
     await page.getByRole("button", { name: "Approve", exact: true }).click();
-    await expect(page.getByTestId("focus-settled")).toContainText("You approved this.", { timeout: 15_000 });
+    await expect(page.getByTestId("focus-settled")).toContainText("✓ Approved.", { timeout: 15_000 });
     await expect.poll(() => storedStatus(`plan_${w.name}`), { timeout: 10_000 }).toBe("approved");
   });
 
@@ -144,6 +145,54 @@ for (const w of WIDTHS) {
     await expect.poll(() => storedStatus(`dec_${w.name}`), { timeout: 10_000 }).toBe("approved");
   });
 }
+
+test("focus link — confidence auto-approval displays a neutral outcome", async ({ page }) => {
+  test.setTimeout(60_000);
+  const artifactId = "code_auto";
+  const authorization = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+  const seed = await fetch(`${baseURL}/api/internal/sessions/${SID}/artifacts`, {
+    method: "POST",
+    headers: authorization,
+    body: JSON.stringify({
+      id: artifactId, type: "code_change", title: "Update the batch limit",
+      content: {
+        filePath: "config.ts", changeType: "modify", before: "export const limit = 5;",
+        after: "export const limit = 10;", reasoning: "Raise the batch limit.", confidence: "high",
+      },
+    }),
+  });
+  expect(seed.ok).toBe(true);
+  const headers = { ...authorization, "X-Project-Hash": projectHashOf(projectRoot), "X-Session-Id": SID };
+  const initial = await fetch(`${baseURL}/api/state`, { headers });
+  expect(initial.ok).toBe(true);
+  const { autonomyLevel: previous } = await initial.json() as { autonomyLevel: string };
+  expect(previous).toBeTruthy();
+  const setLevel = async (autonomyLevel: string) => {
+    const response = await fetch(`${baseURL}/api/preferences`, {
+      method: "POST", headers, body: JSON.stringify({ autonomyLevel }),
+    });
+    expect(response.ok).toBe(true);
+  };
+
+  try {
+    await setLevel("balanced");
+    const [approval] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/artifacts/${artifactId}/status`, { timeout: 30_000 }),
+      openFocus(page, artifactId),
+    ]);
+    expect(approval.request().postDataJSON()).toMatchObject({ status: "approved", reason: "auto_confidence" });
+    expect(approval.ok()).toBe(true);
+    await expect(page.getByTestId("focus-settled")).toContainText("✓ Approved.");
+    await expect.poll(() => storedStatus(artifactId)).toBe("approved");
+
+    await page.reload();
+    await expect(page.getByTestId("focus-settled")).toContainText("✓ Approved.", { timeout: 20_000 });
+  } finally {
+    await setLevel(previous);
+  }
+});
 
 /**
  * #838 x #711 (Sol, PR #843) — a focus link onto a REAL standalone review that

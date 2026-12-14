@@ -1,6 +1,6 @@
 # deepPairing
 
-deepPairing puts the consequential choices a coding agent makes in front of a human before the agent implements them. The agent presents what it found, the options it weighed and its plan in a local review UI called the Companion. Review the evidence, comment inline, choose an option, or approve or reject a proposal.
+deepPairing helps you steer a coding agent before it commits to an approach. Pick an option or reject the whole decision from your terminal. Open the Companion, a local review UI, to inspect evidence, comment on a specific passage and check how the agent revised its plan.
 
 ![An HTML autosave rollout plan in the Companion. The revised recovery check is highlighted beside the reviewer's question about when to pause expansion and the agent's reply.](docs/assets/html-review.png)
 
@@ -37,12 +37,25 @@ Requirements for each path are in the sections below and in [INSTALL.md](INSTALL
 
 ## How a review works
 
-1. **The agent opens a session.** Open its Companion link to review in your browser.
-2. **The agent presents its work.** That can be findings with file and line evidence, a plan, or a set of 2 to 4 options with pros, cons, effort and risk. The agent can mark its recommended option.
-3. **You review in the Companion.** Comment on a line or passage, ask why, pick an option, approve, or reject with a reason.
-4. **The agent reads your feedback.** The pairing protocol tells the agent to read your choice before acting on it. Comments can arrive during other work and stay available for the next feedback check.
-5. **The agent answers and revises.** The agent can reply under your comment and present a revision.
-6. **The run ends with a debrief** of what changed and what still needs your eyes.
+Ask your agent to present a deepPairing decision card before it starts implementing. For example, *“Show me two ways to recover an unsaved draft after sign-in. What could another user see on a shared device?”*
+
+**Decide in your terminal.** Once the agent presents an option card, run this from the project root in your own interactive terminal, outside Claude Code and CI. Use deepPairing v0.1.86 or later with the project's daemon running.
+
+```bash
+npx -y deeppairing decide
+```
+
+If several cards are open, select one first. Check the session and options. Pick a number or press `r` to reject the whole card. A rejection asks for your reason and a label to remember as a project stance. Press Enter at the label prompt to use the card title or context. Review the preview and type `decide` or `reject` to confirm. Use `q` at the option prompt to leave the decision open.
+
+**Record a constraint before a proposal.** To tell the agent what to avoid in this project, save a stance with your reason. Once deepPairing has started in your project (or after `npx -y deeppairing init`), run this example from the project root if drafts must stay private on shared devices.
+
+```bash
+npx -y deeppairing stance add "restore drafts across accounts" -- "Only the original author should see an unsaved draft"
+```
+
+In Claude Code, use `/deeppairing:reject restore drafts across accounts -- Only the original author should see an unsaved draft` instead. Both commands save a project preference. They leave any open card undecided. Matching uses words and can miss a paraphrase.
+
+**Review in the Companion.** Open the session link to compare options, inspect a diff or ask about a specific line. You can also decide there. The agent reads your feedback and can reply or revise. Check the revision and the closing debrief against your constraint. In this example, look for a test that switches accounts on the same device.
 
 [See a structured decision with two selectable options.](docs/assets/decision-review.png)
 
