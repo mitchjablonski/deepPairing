@@ -1,0 +1,105 @@
+name: v0.1.86 standalone harness acceptance
+on:
+  push:
+    branches: [codex/v0186-harness-acceptance]
+    paths: [.github/workflows/v0186-harness-acceptance.yml]
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 6c41601690a720f5df7e7a3f9a4670afa029a944
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify pinned release and isolate this job
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$(git rev-parse HEAD)" = 6c41601690a720f5df7e7a3f9a4670afa029a944
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 24
+          test "$(pnpm --version)" = 10.33.0
+          test "$(node -p 'require("./package.json").packageManager')" = pnpm@10.33.0
+          node --version && npm --version && pnpm --version
+          root="$(mktemp -d "$RUNNER_TEMP/dp-acceptance.XXXXXX")"
+          mkdir "$root"/{home,tmp,cache,consumer}
+          printf 'ROOT=%s\nHOME=%s/home\nTMPDIR=%s/tmp\nnpm_config_cache=%s/cache\n' "$root" "$root" "$root" "$root" >> "$GITHUB_ENV"
+      - name: Check each instruction target in a new Git project
+        run: |
+          set -euo pipefail
+          unset NODE_AUTH_TOKEN NPM_TOKEN
+          export npm_config_registry=https://registry.npmjs.org/
+          cd "$ROOT/consumer"
+          npm init -y >/dev/null
+          npm install --ignore-scripts --no-fund --no-audit --save-exact deeppairing@0.1.86
+          node -e 'for (const name of ["deeppairing","@deeppairing/mcp-server","@deeppairing/shared"]) {const p=require("./node_modules/"+name+"/package.json"); if (p.version!=="0.1.86") throw Error("version mismatch"); console.log(p.name+"@"+p.version)}'
+          printf 'DP_REGISTRY_CLI_ENTRY=%s/node_modules/deeppairing/bin/deeppairing.js\n' "$PWD" >> "$GITHUB_ENV"
+          for agent in codex cursor copilot opencode generic; do
+            (
+              project="$ROOT/$agent"
+              mkdir -p "$project/sub" "$ROOT/$agent-home" "$ROOT/$agent-cache" "$ROOT/$agent-tmp"
+              export HOME="$ROOT/$agent-home" npm_config_cache="$ROOT/$agent-cache" TMPDIR="$ROOT/$agent-tmp"
+              cd "$project"
+              git init -q
+              case "$agent" in
+                cursor) target=.cursor/rules/deeppairing.mdc ;;
+                copilot) target=.github/copilot-instructions.md ;;
+                *) target=AGENTS.md ;;
+              esac
+              if [[ "$agent" != cursor ]]; then
+                mkdir -p "$(dirname "$target")"
+                echo 'Existing project guidance.' > "$target"
+              fi
+              git status --porcelain --untracked-files=all > "$HOME/before"
+              setup() { (cd sub && timeout 90 npx -y deeppairing@0.1.86 setup-agent --agent "$agent" "$@"); }
+              export npm_config_ignore_scripts=true
+              setup --dry-run > "$HOME/preview"
+              grep -qF "Dry run: would" "$HOME/preview"
+              grep -qF "+++ b/$target" "$HOME/preview"
+              git status --porcelain --untracked-files=all | cmp "$HOME/before" -
+              if [[ "$agent" != cursor ]]; then cmp "$target" <(echo 'Existing project guidance.'); fi
+              setup > "$HOME/setup"
+              test -f "$target"
+              if [[ "$agent" = cursor ]]; then
+                grep -qx 'alwaysApply: true' "$target"
+              else
+                grep -qx 'Existing project guidance.' "$target"
+              fi
+              test "$(grep -cF '<!-- deeppairing:start -->' "$target")" = 1
+              test "$(grep -cF '<!-- deeppairing:end -->' "$target")" = 1
+              grep -qF 'npx -y -p @deeppairing/mcp-server@0.1.86 deeppairing guide' "$target"
+              cp "$target" "$HOME/first"
+              setup > "$HOME/repeat"
+              grep -qF "already has the current deepPairing block" "$HOME/repeat"
+              cmp "$target" "$HOME/first"
+              timeout 90 npx -y -p @deeppairing/mcp-server@0.1.86 deeppairing guide > "$HOME/guide"
+              for word in 'QUICK START' 'read-decision' 'read-page-feedback' 'reply-comment' 'revise-page'; do
+                grep -qF "$word" "$HOME/guide"
+              done
+              echo "$agent PASS — $target, preview, pinned guide, repeat"
+            )
+          done
+      - name: Check the shared installed CLI in Chromium against the release test
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm --filter @deeppairing/shared build
+          pnpm --filter @deeppairing/mcp-server exec playwright install --with-deps chromium
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("packages/mcp-server/e2e/standalone-session.e2e.ts")
+          source = path.read_text()
+          old_entry = 'const entry = path.resolve(process.platform === "win32" ? packageRoot : installed, manifest.bin.deeppairing);'
+          old_pack = '\n    if (process.platform !== "win32") {\n'
+          assert source.count(old_entry) == source.count(old_pack) == 1
+          path.write_text(source.replace(old_entry, 'const entry = process.env.DP_REGISTRY_CLI_ENTRY; if (!entry) throw new Error("Missing published CLI entry");').replace(old_pack, '\n    if (!process.env.DP_REGISTRY_CLI_ENTRY && process.platform !== "win32") {\n'))
+          PY
+          pnpm --filter @deeppairing/mcp-server exec playwright test standalone-session.e2e.ts --grep 'standalone CLI resumes the exact session and reads browser feedback without consuming it off --reporter=line
+ --trace off --reporter=line
