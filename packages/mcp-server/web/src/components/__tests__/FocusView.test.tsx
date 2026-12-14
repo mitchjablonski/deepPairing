@@ -189,9 +189,26 @@ describe("FocusView — settled", () => {
   it("approved plan names the approval and the named worker's check-in", () => {
     seed(plan({ status: "approved" }));
     renderFocus("plan1");
-    expect(screen.getByTestId("focus-settled")).toHaveTextContent("✓ You approved this.");
+    expect(screen.getByTestId("focus-settled")).toHaveTextContent("✓ Approved.");
     expect(screen.getByTestId("focus-settled")).toHaveTextContent("api-agent picks this up at its next check-in.");
     expect(document.body.textContent).not.toMatch(/Claude/);
+  });
+
+  it("shows an approved high-confidence code change without assuming who approved it", () => {
+    seed({
+      id: "code1", sessionId: "s1", type: "code_change", title: "Update the config",
+      status: "draft", version: 1, parentId: null, createdAt: T, updatedAt: T,
+      content: {
+        filePath: "config.ts", changeType: "modify", before: "export const limit = 5;",
+        after: "export const limit = 10;", reasoning: "Raise the batch limit.", confidence: "high",
+      },
+    });
+    renderFocus("code1");
+    expect(screen.queryByTestId("focus-settled")).not.toBeInTheDocument();
+
+    act(() => { useArtifactStore.getState().updateArtifact("code1", "approved"); });
+
+    expect(screen.getByTestId("focus-settled")).toHaveTextContent("✓ Approved.");
   });
 
   it("superseded: replaced with v2, and Open v2 → opens v2 in focus view", () => {
@@ -394,7 +411,7 @@ describe("FocusView — replay (Sol P2 3)", () => {
     replayOf("s1", "2026-12-01T00:00:00.000Z");
     renderFocus("plan1");
     const banner = screen.getByTestId("focus-settled");
-    expect(banner).toHaveTextContent("✓ You approved this.");
+    expect(banner).toHaveTextContent("✓ Approved.");
     expect(banner).not.toHaveTextContent(/check-in|waiting/);
   });
 
