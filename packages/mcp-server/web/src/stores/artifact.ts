@@ -1164,10 +1164,13 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     // removes only this provisional from the *current* state, so a comment or
     // artifact that arrived over the WS while the POST was in flight isn't wiped
     // by restoring a stale whole-collection snapshot.
+    // Reply anchors can carry a stale or undefined ID. Use the same bucket for
+    // optimistic display, the POST, and reconciliation or rollback.
+    const commentTarget = { ...target, artifactId };
     const provisional: Comment = {
       id: `local_${Date.now().toString(36)}_${++localCommentSeq}`,
       sessionId: routeTo ?? "",
-      target: { artifactId, ...target },
+      target: commentTarget,
       parentCommentId: options?.parentCommentId ?? null,
       author: "human",
       content,
@@ -1192,7 +1195,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
         body: JSON.stringify({
           artifactId,
           content,
-          target: { artifactId, ...target },
+          target: commentTarget,
           intent: options?.intent,
           parentCommentId: options?.parentCommentId ?? null,
           suggestion: options?.suggestion,

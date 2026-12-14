@@ -453,10 +453,8 @@ function ThreadEntry({
       await submitComment(
         comment.target.artifactId,
         text,
-        // Inherit the target so the reply lands at the same anchor as
-        // the conversation it's continuing. Strip artifactId from
-        // target since submitComment re-applies it.
-        { ...(replyTarget.target ?? {}), artifactId: undefined } as any,
+        // Keep the reply anchor. The store pins the artifact ID to this thread.
+        { ...replyTarget.target },
         // parentCommentId keeps it threaded; intent:"question" (opt-in) makes
         // it re-open the thread as awaiting the agent.
         { parentCommentId: replyTarget.id, ...(replyMode === "question" ? { intent: "question" as const } : {}) },
