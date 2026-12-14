@@ -173,6 +173,9 @@ export function afterFor(item: AttentionItem, artifacts: Artifact[], reach: Agen
     case "question":
     case "request":
     case "revision":
+      if (item.kind === "question" && item.artifactId === "__session__") {
+        return agentGone ? "Claude exited — resume this session to follow up" : "Follow up with Claude in this session";
+      }
       return agentGone
         ? "Claude exited — it's answered when the session resumes"
         : "Claude answers on its next check";
@@ -221,7 +224,16 @@ export function copyLineText(title: string, c: ItemCopy): string {
   return [c.lane ? `${c.lane} ${title}` : title, ...c.tags, c.ifIgnored, c.after].filter(Boolean).join(" · ");
 }
 
-/** Use the artifact owner's reach when the session catalog knows it. */
+/** Use the owner's liveness when the session catalog knows it. */
+export function agentGoneForOwner(
+  ownerSessionId: string | null | undefined,
+  activeSessions: Array<{ sessionId: string; live?: boolean }>,
+): boolean {
+  const owner = activeSessions.find((session) => session.sessionId === ownerSessionId);
+  return owner ? owner.live === false : noAgentLive(activeSessions);
+}
+
+/** Use the question or artifact owner's reach. */
 export function reachForItem(
   item: AttentionItem,
   artifacts: Artifact[],
@@ -233,8 +245,6 @@ export function reachForItem(
 ): AgentReach {
   if (replay) return "replay";
   if (tabOffline) return "disconnected";
-  const ownerId = artifactOf(item, artifacts)?.sessionId;
-  const owner = ownerId ? activeSessions.find((s) => s.sessionId === ownerId) : undefined;
-  const agentGone = owner ? owner.live === false : noAgentLive(activeSessions);
-  return agentGone ? "gone" : "live";
+  const ownerId = item.ownerSessionId ?? artifactOf(item, artifacts)?.sessionId;
+  return agentGoneForOwner(ownerId, activeSessions) ? "gone" : "live";
 }
