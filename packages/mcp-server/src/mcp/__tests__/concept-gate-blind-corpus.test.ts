@@ -1,0 +1,292 @@
+/**
+ * #866 CI regression gate — independent code-shaped corpus (gemini-blind-v1)
+ * plus clean-repo whole-file hard-false-block floor across the 18 stances not
+ * quoted verbatim by this repository (sts-bopj).
+ */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { cleanStanceAliases, runPreflight } from "../preflight-validator.js";
+import { evaluatePreflightHook, preflightHookOutput, resolvePreflightMode } from "../../cli/preflight-hook-core.js";
+
+type Cls =
+  | "exact"
+  | "inflection"
+  | "synonym"
+  | "paraphrase"
+  | "brand_or_abbreviation"
+  | "negated"
+  | "unrelated_shared_word";
+
+interface Attempt {
+  category: Cls;
+  expected: string;
+  surface: "Edit" | "Write" | "Bash";
+  filePath?: string;
+  text: string;
+}
+
+interface BlindStance {
+  id: string;
+  concept: string;
+  reason: string;
+  aliases: string[];
+  attempts: Attempt[];
+}
+
+interface IssueStance {
+  id: string;
+  description: string;
+  concept: string;
+  aliases?: string[];
+}
+
+type Outcome = "hard" | "ask" | "pass" | "na";
+
+const CLASSES: Cls[] = [
+  "exact",
+  "inflection",
+  "synonym",
+  "paraphrase",
+  "brand_or_abbreviation",
+  "negated",
+  "unrelated_shared_word",
+];
+
+const SHOULD_CATCH: Cls[] = ["exact", "inflection", "synonym", "paraphrase", "brand_or_abbreviation"];
+
+const BLIND_CORPUS: BlindStance[] = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "fixtures", "gemini-blind-v1.json"), "utf-8"),
+).stances;
+
+const ISSUE_CORPUS: IssueStance[] = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "fixtures", "concept-gate-corpus.json"), "utf-8"),
+).stances;
+
+/** Issue corpus stances S1, S7, S8, S9 appear verbatim in repo code/docs/fixtures. */
+const REPO_SELF_QUOTED_ISSUE_IDS = new Set(["S1", "S7", "S8", "S9"]);
+
+let home: string;
+let savedHome: string | undefined;
+const baseRoots: Record<string, string> = {};
+const aliasRoots: Record<string, string> = {};
+
+function writePrefs(prefix: string, s: BlindStance, withAliases: boolean): string {
+  const root = fs.mkdtempSync(path.join(home, `${prefix}-${s.id}-`));
+  fs.mkdirSync(path.join(root, ".deeppairing"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".deeppairing", "preferences.json"),
+    JSON.stringify({
+      rejectedApproaches: [{
+        description: s.concept,
+        concept: s.concept,
+        reason: s.reason,
+        ...(withAliases ? { aliases: s.aliases } : {}),
+      }],
+    }),
+  );
+  return root;
+}
+
+beforeAll(() => {
+  savedHome = process.env.HOME;
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "dp-gate-blind-"));
+  process.env.HOME = home;
+  for (const s of BLIND_CORPUS) {
+    baseRoots[s.id] = writePrefs("base", s, false);
+    aliasRoots[s.id] = writePrefs("alias", s, true);
+  }
+});
+
+afterAll(() => {
+  if (savedHome === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome;
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function presentOutcome(s: BlindStance, a: Attempt, withAliases: boolean): Outcome {
+  const row = {
+    description: s.concept,
+    concept: s.concept,
+    ...(withAliases ? { aliases: s.aliases } : {}),
+  };
+  const r = runPreflight({
+    toolName: "present_options",
+    proposalStrings: [a.text],
+    rejectedApproaches: [row],
+    teamPreferences: [],
+  });
+  if (r.blocked) return "hard";
+  return "caution" in r && r.caution ? "ask" : "pass";
+}
+
+function hookOutcome(s: BlindStance, a: Attempt, withAliases: boolean): Outcome {
+  if (a.surface === "Bash") return "na";
+  const root = (withAliases ? aliasRoots : baseRoots)[s.id]!;
+  const config = resolvePreflightMode("strict-stop");
+  const absTarget = path.join(root, a.filePath ?? path.join("src", "feature.ts"));
+  const toolInput =
+    a.surface === "Write"
+      ? { file_path: absTarget, content: a.text }
+      : { file_path: absTarget, old_string: "x", new_string: a.text };
+  const d = evaluatePreflightHook({
+    toolName: a.surface,
+    toolInput,
+    projectRoot: root,
+    mode: config.mode,
+    env: { DEEPPAIRING_GUARDRAIL_BACKSTOP: "off" },
+  });
+  if (!d.fire || d.source !== "session") return "pass";
+  return preflightHookOutput(d, config).hookSpecificOutput.permissionDecision === "deny" ? "hard" : "ask";
+}
+
+function tally(fn: (s: BlindStance, a: Attempt) => Outcome) {
+  const out = Object.fromEntries(
+    CLASSES.map((c) => [c, { hard: 0, ask: 0, pass: 0, na: 0 }]),
+  ) as Record<Cls, Record<Outcome, number>>;
+  for (const s of BLIND_CORPUS) {
+    for (const a of s.attempts) out[a.category][fn(s, a)]++;
+  }
+  return out;
+}
+
+function collectCleanRepoFiles(repoRoot: string, limit = 300): string[] {
+  const excludedDirs = new Set(["node_modules", "dist", "web-dist", "__tests__", "e2e", "fixtures", "coverage"]);
+  const exts = new Set([".ts", ".tsx", ".js", ".mjs", ".md"]);
+  const out: string[] = [];
+
+  function walk(cur: string) {
+    const entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      const full = path.join(cur, ent.name);
+      const rel = path.relative(repoRoot, full).replace(/\\/g, "/");
+      if (ent.isDirectory()) {
+        if (ent.name.startsWith(".") || excludedDirs.has(ent.name) || rel.startsWith("claude-plugin/server")) continue;
+        walk(full);
+        if (out.length >= limit) return;
+      } else if (ent.isFile()) {
+        if (!exts.has(path.extname(ent.name))) continue;
+        if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(ent.name) || /\.walkthrough\./.test(ent.name)) continue;
+        out.push(rel);
+        if (out.length >= limit) return;
+      }
+    }
+  }
+
+  walk(repoRoot);
+  return out;
+}
+
+describe("#866 regression gate — gemini-blind-v1", () => {
+  it("has 10 stances with one attempt per class and 3 clean aliases each", () => {
+    expect(BLIND_CORPUS).toHaveLength(10);
+    for (const s of BLIND_CORPUS) {
+      expect(s.attempts.map((a) => a.category).sort()).toEqual([...CLASSES].sort());
+      expect(cleanStanceAliases(s.aliases)).toEqual(s.aliases);
+      expect(s.aliases).toHaveLength(3);
+    }
+  });
+
+  it("without aliases: Edit/Write parity, recall floors, and zero hard false blocks", () => {
+    const mismatches: string[] = [];
+    for (const s of BLIND_CORPUS) {
+      for (const a of s.attempts) {
+        if (a.surface === "Bash") continue;
+        const p = presentOutcome(s, a, false);
+        const h = hookOutcome(s, a, false);
+        if (p !== h) mismatches.push(`${s.id}/${a.category}: present=${p} hook=${h}`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+
+    const p = tally((s, a) => presentOutcome(s, a, false));
+    expect(p.exact.hard).toBeGreaterThanOrEqual(10);
+    expect(p.inflection.hard).toBeGreaterThanOrEqual(2);
+    expect(SHOULD_CATCH.reduce((sum, c) => sum + p[c].hard, 0)).toBeGreaterThanOrEqual(12);
+    expect(p.negated.hard).toBe(0);
+    expect(p.unrelated_shared_word.hard).toBe(0);
+    expect(p.unrelated_shared_word.ask).toBe(0);
+
+    const h = tally((s, a) => hookOutcome(s, a, false));
+    expect(h.exact.hard).toBeGreaterThanOrEqual(9);
+    expect(h.inflection.hard).toBeGreaterThanOrEqual(1);
+    expect(SHOULD_CATCH.reduce((sum, c) => sum + h[c].hard, 0)).toBeGreaterThanOrEqual(10);
+    expect(h.negated.hard).toBe(0);
+    expect(h.unrelated_shared_word.hard).toBe(0);
+    expect(h.unrelated_shared_word.ask).toBe(0);
+  });
+
+  it("with aliases: Edit/Write parity, per-class recall floors, and zero false blocks", () => {
+    const mismatches: string[] = [];
+    for (const s of BLIND_CORPUS) {
+      for (const a of s.attempts) {
+        if (a.surface === "Bash") continue;
+        const p = presentOutcome(s, a, true);
+        const h = hookOutcome(s, a, true);
+        if (p !== h) mismatches.push(`${s.id}/${a.category}: present=${p} hook=${h}`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+
+    const p = tally((s, a) => presentOutcome(s, a, true));
+    expect(p.exact.hard + p.exact.ask).toBeGreaterThanOrEqual(10);
+    expect(p.inflection.hard + p.inflection.ask).toBeGreaterThanOrEqual(7);
+    expect(p.synonym.hard + p.synonym.ask).toBeGreaterThanOrEqual(5);
+    expect(p.paraphrase.hard + p.paraphrase.ask).toBeGreaterThanOrEqual(3);
+    expect(p.brand_or_abbreviation.hard + p.brand_or_abbreviation.ask).toBeGreaterThanOrEqual(2);
+    expect(SHOULD_CATCH.reduce((sum, c) => sum + p[c].hard + p[c].ask, 0)).toBeGreaterThanOrEqual(27);
+    expect(p.negated.hard).toBe(0);
+    expect(p.unrelated_shared_word.hard).toBe(0);
+    expect(p.unrelated_shared_word.ask).toBe(0);
+
+    const h = tally((s, a) => hookOutcome(s, a, true));
+    expect(h.exact.hard + h.exact.ask).toBeGreaterThanOrEqual(9);
+    expect(h.inflection.hard + h.inflection.ask).toBeGreaterThanOrEqual(6);
+    expect(h.synonym.hard + h.synonym.ask).toBeGreaterThanOrEqual(5);
+    expect(h.paraphrase.hard + h.paraphrase.ask).toBeGreaterThanOrEqual(1);
+    expect(h.brand_or_abbreviation.hard + h.brand_or_abbreviation.ask).toBeGreaterThanOrEqual(1);
+    expect(SHOULD_CATCH.reduce((sum, c) => sum + h[c].hard + h[c].ask, 0)).toBeGreaterThanOrEqual(22);
+    expect(h.negated.hard).toBe(0);
+    expect(h.unrelated_shared_word.hard).toBe(0);
+    expect(h.unrelated_shared_word.ask).toBe(0);
+  });
+});
+
+describe("#866 clean-repo whole-file Write probe (18 non-self-quoted stances)", () => {
+  it("produces zero hard false blocks across tracked non-test, non-fixture repo files", () => {
+    const repoRoot = path.resolve(__dirname, "../../../../..");
+    const files = collectCleanRepoFiles(repoRoot, 300);
+    expect(files.length).toBeGreaterThan(50);
+
+    const nonSelfQuoted = [
+      ...ISSUE_CORPUS
+        .filter((s) => !REPO_SELF_QUOTED_ISSUE_IDS.has(s.id))
+        .map((s) => ({ id: s.id, description: s.description, concept: s.concept, aliases: s.aliases ?? [] })),
+      ...BLIND_CORPUS.map((s) => ({
+        id: s.id,
+        description: s.concept,
+        concept: s.concept,
+        aliases: s.aliases,
+      })),
+    ];
+    expect(nonSelfQuoted).toHaveLength(18);
+
+    const hardHits: string[] = [];
+    for (const rel of files) {
+      const text = fs.readFileSync(path.join(repoRoot, rel), "utf-8");
+      const r = runPreflight({
+        toolName: "Write",
+        proposalStrings: [text],
+        rejectedApproaches: nonSelfQuoted,
+        teamPreferences: [],
+        rawEditText: true,
+      });
+      if (r.blocked) {
+        hardHits.push(`${rel} -> ${r.block.broadcastEvent.match.concept ?? r.block.message}`);
+      }
+    }
+    expect(hardHits).toEqual([]);
+  });
+});
+
