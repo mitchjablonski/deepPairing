@@ -15,16 +15,17 @@ export { countUnansweredQuestions, threadHasOpenQuestion, openQuestionsInThread 
 
 /** Ids of the questions still OPEN across `comments` (pass the whole thread set,
  *  not a pre-filtered slice, so replies are seen) — AskTrigger, the receipt,
- *  LineComments, OpenQuestionSection and computeAttention read this. */
+ *  LineComments and OpenQuestionSection read this. */
 export function unansweredQuestionIds(comments: Comment[]): Set<string> {
   return new Set(collectUnansweredQuestions(comments).map((q) => q.question.id));
 }
 
-/** Classify questions across artifact versions within each worker's session. */
+/** Open questions, oldest first across workers. Follow replies across versions
+ *  within a worker, keeping general messages separate from artifact threads. */
 export function unansweredConversationQuestions(
   commentsByArtifact: Record<string, Comment[]>,
   sessionThreadOwner: string | null,
-): Set<Comment> {
+): Comment[] {
   const artifactCommentsBySession = new Map<string, Comment[]>();
   for (const [artifactId, comments] of Object.entries(commentsByArtifact)) {
     if (artifactId === "__session__") continue;
@@ -35,7 +36,7 @@ export function unansweredConversationQuestions(
     }
   }
   const sessionMessages = sessionCommentsFor(commentsByArtifact.__session__ ?? [], sessionThreadOwner);
-  return new Set([...artifactCommentsBySession.values(), sessionMessages].flatMap((comments) =>
+  return [...artifactCommentsBySession.values(), sessionMessages].flatMap((comments) =>
     collectUnansweredQuestions(comments).map(({ question }) => question),
-  ));
+  ).sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
 }

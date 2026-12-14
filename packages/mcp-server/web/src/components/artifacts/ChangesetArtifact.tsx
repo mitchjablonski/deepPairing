@@ -10,6 +10,8 @@ import {
 } from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { useReplayStore } from "../../stores/replay";
+import { useConnectionStore } from "../../stores/connection";
+import { isStandaloneSessionId } from "../../lib/standaloneSession";
 import { useOverlayStore } from "../../stores/overlay";
 import { useChainComments } from "../../hooks/useChainComments";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
@@ -468,6 +470,11 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
   const offline = useOfflineReason();
   const selectedArtifactId = useArtifactStore((s) => s.selectedArtifactId);
   const replayActive = useReplayStore((s) => s.active);
+  const canSwitchForExplanation = useConnectionStore((s) =>
+    s.sessionId !== artifact.sessionId &&
+    !isStandaloneSessionId(artifact.sessionId) &&
+    s.activeSessions.some((session) => session.sessionId === artifact.sessionId && !session.reviewState),
+  );
   // #187 — the single `interactive` gate split in two, so late COMMENTING can be
   // unlocked on a closed changeset WITHOUT reopening its review.
   //   reviewActive     — the OPEN review: per-file Looks-right/Needs-changes, the
@@ -922,6 +929,7 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
                     kind: "hunk",
                     filePath: file.path,
                     artifactId: artifact.id,
+                    ownerSessionId: artifact.sessionId,
                     // P2 review F1 — a DELETED file's path is gone from the
                     // working tree entirely; the ask has to say so.
                     ...(file.changeType === "deleted" ? { fileRemoved: true } : {}),
@@ -1179,6 +1187,11 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
           </span>
         </div>
       )}
+      {!replayActive && files.length > 0 && canSwitchForExplanation && (
+        <p className="text-xs text-text-secondary px-1">
+          Switch to this changeset’s session in the Sessions bar to request an explanation.
+        </p>
+      )}
       {/* Summary strip */}
       <div
         className="flex items-center gap-4 flex-wrap px-3 py-2 bg-surface-secondary border border-border-subtle rounded text-xs text-text-secondary"
@@ -1288,7 +1301,7 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
                   {findingOverlayByFile[f.path] && (
                     <FileFindingBadge overlay={findingOverlayByFile[f.path]!} onJump={jumpToFinding} />
                   )}
-                  <WalkMeThroughButton target={{ kind: "file", filePath: f.path, artifactId: artifact.id }} />
+                  <WalkMeThroughButton target={{ kind: "file", filePath: f.path, artifactId: artifact.id, ownerSessionId: artifact.sessionId }} />
                   {renderDispositionControls(f)}
                 </span>
               </div>
@@ -1443,7 +1456,7 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
                     })()}
                     {/* X3 — the "New file" pill next to the per-file stats. */}
                     {isAllAdded(activeFile) && <NewFilePill additions={fileStats(activeFile).additions} />}
-                    <WalkMeThroughButton target={{ kind: "file", filePath: activeFile.path, artifactId: artifact.id }} />
+                    <WalkMeThroughButton target={{ kind: "file", filePath: activeFile.path, artifactId: artifact.id, ownerSessionId: artifact.sessionId }} />
                     {renderDispositionControls(activeFile)}
                   </span>
                 </div>

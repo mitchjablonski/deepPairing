@@ -246,6 +246,25 @@ describe("#452 review — resume flow, agent-state announcements", () => {
     expect(useArtifactStore.getState().selectedArtifactId).toBe("qa");
   });
 
+  it("offers the exited bound session's prompt while retaining sibling questions for browsing", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    useConnectionStore.setState({ activeSessions: [{ sessionId: "s1", live: false }, { sessionId: "s2", live: true }] } as any);
+    useArtifactStore.setState({
+      artifacts: [art("sibling", "research", "Sibling finding", { status: "approved", sessionId: "s2" })],
+      comments: {
+        __session__: [question("general", "__session__")],
+        sibling: [{ ...question("foreign", "sibling"), sessionId: "s2" }],
+      },
+    });
+    render(<NextUpBarAbsorbProbe />);
+    const bar = within(screen.getByTestId("next-up-bar"));
+    expect(bar.getByText(/Claude exited — resume this session to follow up/)).toBeInTheDocument();
+    expect(bar.getByRole("button", { name: "2 questions still open" })).toBeInTheDocument();
+    await act(async () => { fireEvent.click(bar.getByRole("button", { name: /Copy resume prompt/ })); });
+    expect(writeText).toHaveBeenCalledWith(resumePromptFor(1));
+  });
+
   it("an agent EXIT (no next change) is announced once, by TurnIndicator; the bar stays silent", async () => {
     useArtifactStore.setState({ artifacts: [art("r1", "research", "A finding")] });
     useConnectionStore.setState({ agentActivityAt: Date.now(), agentActiveSince: Date.now() } as any);

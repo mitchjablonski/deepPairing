@@ -67,6 +67,41 @@ afterEach(() => {
 });
 
 describe("#407 review — routing is pinned before the foreign-owner guard's await", () => {
+  it.each([undefined, "stale"])("pins a session reply despite an inherited %s target ID", async (artifactId) => {
+    bind();
+    let finish!: (value: Response) => void;
+    const fetchSpy = vi.fn().mockImplementation(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const submitted = useArtifactStore.getState().submitComment(
+      "__session__", "Why?", { artifactId }, { parentCommentId: "parent", intent: "question" },
+    );
+    expect(JSON.parse(fetchSpy.mock.calls[0]![1].body).target.artifactId).toBe("__session__");
+    expect(Object.keys(useArtifactStore.getState().comments)).toEqual(["__session__"]);
+    expect(useArtifactStore.getState().comments.__session__?.[0]?.target.artifactId).toBe("__session__");
+    const saved = comment("saved", "__session__", { parentCommentId: "parent", intent: "question", content: "Why?" });
+    finish(ok({ comment: saved }));
+    await submitted;
+    expect(useArtifactStore.getState().comments).toEqual({ __session__: [saved] });
+  });
+
+  it("keeps a pending question with the same worker as the POST and its receipt", async () => {
+    const { releaseGuard, lag } = bind();
+    releaseGuard();
+    useArtifactStore.setState({ artifacts: [artifact("a_lag", lag)] });
+    let finish!: (value: Response) => void;
+    const fetchSpy = vi.fn().mockImplementation(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const submitted = useArtifactStore.getState().submitComment("a_lag", "Why?", undefined, { intent: "question" });
+    expect(headerOf(fetchSpy.mock.calls[0]!)).toBe(lag);
+    expect(useArtifactStore.getState().comments.a_lag).toEqual([
+      expect.objectContaining({ intent: "question", sessionId: lag }),
+    ]);
+    const saved = comment("saved", "a_lag", { sessionId: lag, intent: "question", content: "Why?" });
+    finish(ok({ comment: saved }));
+    await submitted;
+    expect(useArtifactStore.getState().comments.a_lag).toEqual([saved]);
+  });
+
   it("submitComment: a switch during the guard still routes to the OWNER captured at the call", async () => {
     const { switchTo, releaseGuard, lag } = bind();
     useArtifactStore.setState({ artifacts: [artifact("a_lag", lag)] });
