@@ -474,8 +474,7 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
     if (s.sessionId === artifact.sessionId) return null;
     const canSwitch = !isStandaloneSessionId(artifact.sessionId) &&
       s.activeSessions.some((session) => session.sessionId === artifact.sessionId && !session.reviewState);
-    if (canSwitch) return "switch";
-    return s.sessionId ? "unavailable" : null;
+    return canSwitch ? "switch" : "unavailable";
   });
   // #187 — the single `interactive` gate split in two, so late COMMENTING can be
   // unlocked on a closed changeset WITHOUT reopening its review.

@@ -925,11 +925,12 @@ describe("ChangesetArtifact — the 'Explain this' affordance (O2 #230, P2 truth
     expect(lastRequestBody().scope).toMatchObject({ artifactId: art.id, filePath: "auth/middleware.ts" });
   });
 
-  it.each(["retained", "standalone review"] as const)(
+  it.each(["retained", "standalone review", "unbound"] as const)(
     "#907 explains unavailable requests for a %s changeset from another session",
     (sessionKind) => {
       const art = changeset({}, { sessionId: "s2", status: "retracted" });
       seed(art);
+      if (sessionKind === "unbound") useConnectionStore.setState({ sessionId: null });
       if (sessionKind === "standalone review") {
         useConnectionStore.setState({
           activeSessions: [{ sessionId: "s2", title: "Review", project: "project", artifactCount: 1, reviewState: "open" }],
@@ -944,11 +945,10 @@ describe("ChangesetArtifact — the 'Explain this' affordance (O2 #230, P2 truth
     },
   );
 
-  it.each(["unbound", "replay"] as const)("omits the unavailable explanation hint while %s", (mode) => {
+  it("omits the unavailable explanation hint in replay", () => {
     const art = changeset({}, { sessionId: "s2" });
     seed(art);
-    if (mode === "unbound") useConnectionStore.setState({ sessionId: null });
-    else useReplayStore.setState({ active: true });
+    useReplayStore.setState({ active: true });
     render(<ChangesetArtifact artifact={art} />);
 
     expect(screen.queryByText("This tab can’t request explanations for this changeset’s session.")).not.toBeInTheDocument();

@@ -50,12 +50,10 @@ function saveLastOpenedAt(ms: number): void {
  * scrolls into view.
  */
 
-interface ConversationRailProps {
-  onClose: () => void;
-  filter?: FilterMode;
-  onFilterChange?: (filter: FilterMode) => void;
-  initialFilter?: FilterMode;
-}
+type ConversationRailProps = { onClose: () => void } & (
+  | { filter: FilterMode; onFilterChange: (filter: FilterMode) => void; initialFilter?: never }
+  | { filter?: never; onFilterChange?: never; initialFilter?: FilterMode }
+);
 
 // A bare comment ID need not be unique across workers. Don't depend on
 // buildThreads retaining the original object references, either.
