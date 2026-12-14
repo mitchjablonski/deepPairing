@@ -4,6 +4,9 @@ import { apiBase, safeFetch, sessionHeaders } from "../../lib/api";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { useUnsavedText } from "../../lib/unsavedText";
 import { useLedgerStore } from "../../stores/ledger";
+import { useToastStore } from "../../stores/toast";
+import { bindingKey, useConnectionStore } from "../../stores/connection";
+import { RejectAliasesField, checkRejectAliases, splitRejectAliases } from "../artifacts/RejectAliasesField";
 
 /**
  * #549 — the explicit per-option "Never suggest this".
@@ -119,6 +122,9 @@ export function NeverSuggestControl({
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   useUnsavedText(`never-suggest:${decisionId}:${optionId}`, reason);
+  // #866 slice 2 — "Other names for this?" (comma- or line-separated).
+  const [aliases, setAliases] = useState("");
+  useUnsavedText(`never-suggest-aliases:${decisionId}:${optionId}`, aliases);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -134,28 +140,55 @@ export function NeverSuggestControl({
   }, [open]);
 
   const cancel = () => {
+    // #866 review — a request in flight can't be cancelled out from under.
+    if (submitting) return;
     refocus.current = true;
     setOpen(false);
     setReason("");
+    setAliases("");
     setError(null);
   };
 
   const confirm = async () => {
     if (offline || submitting) return; // refused offline (the button is disabled too)
+    // #866 slice 2 — check the other names before anything is sent.
+    const names = splitRejectAliases(aliases);
+    const aliasProblem = checkRejectAliases(names);
+    if (aliasProblem) {
+      setError(`${aliasProblem} Nothing was saved.`);
+      return;
+    }
     setSubmitting(true);
     setError(null);
+    // #866 review — the view this request belongs to: a late "names not
+    // saved" warning is dropped once the tab has moved to another project or
+    // session, rather than appearing there unattributed.
+    const bindingAtCall = bindingKey(useConnectionStore.getState());
     try {
-      await safeFetch(
+      const res = await safeFetch(
         `${apiBase()}/api/decisions/${encodeURIComponent(decisionId)}/options/${encodeURIComponent(optionId)}/never-suggest`,
         {
           method: "POST",
           headers: sessionHeaders(sessionId),
-          body: JSON.stringify(reason.trim() ? { reason: reason.trim() } : {}),
+          body: JSON.stringify({
+            ...(reason.trim() ? { reason: reason.trim() } : {}),
+            ...(names.length > 0 ? { aliases: names } : {}),
+          }),
         },
       );
+      if (names.length > 0) {
+        // The option is remembered either way; say so if its names weren't.
+        let body: { aliasesNotSaved?: unknown } | null = null;
+        try { body = await res.clone().json(); } catch { /* no body: nothing to report */ }
+        const notSaved = body?.aliasesNotSaved;
+        if (typeof notSaved === "string" && bindingKey(useConnectionStore.getState()) === bindingAtCall) {
+          useToastStore.getState().push({ kind: "error", title: `Other names for “${optionTitle}” not saved`, body: notSaved });
+        }
+      }
       onRecorded();
       setOpen(false);
       setReason("");
+      setAliases("");
     } catch (err) {
       // Keep the panel (and the typed reason) so the human can retry.
       setError(err instanceof Error ? err.message : "Couldn't save that. Try again.");
@@ -209,6 +242,7 @@ export function NeverSuggestControl({
         rows={2}
         autoFocus
         value={reason}
+        readOnly={submitting}
         onChange={(e) => setReason(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -223,6 +257,20 @@ export function NeverSuggestControl({
         placeholder="Reason (remembered across sessions)…"
         className="w-full px-2 py-1.5 bg-surface-secondary border border-border-default rounded text-2xs text-text-primary placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-violet resize-none"
       />
+      {/* #866 slice 2 — other names, collapsed by default; the field (and its
+          useId) mounts only with this open panel. */}
+      <details className="mt-1.5 text-2xs" data-testid="never-suggest-aliases">
+        <summary className="cursor-pointer select-none text-text-muted hover:text-text-secondary w-fit">
+          Other names for this? (optional)
+        </summary>
+        <RejectAliasesField
+          value={aliases}
+          disabled={submitting}
+          invalid={!!error}
+          onChange={(v) => { setError(null); setAliases(v); }}
+          onCancel={cancel}
+        />
+      </details>
       {error && (
         <p className="mt-1 text-2xs text-accent-red" role="alert">
           {error}
@@ -232,7 +280,8 @@ export function NeverSuggestControl({
         <button
           type="button"
           onClick={cancel}
-          className="px-2 py-1 text-2xs text-text-muted hover:text-text-secondary cursor-pointer"
+          disabled={submitting}
+          className="px-2 py-1 text-2xs text-text-muted hover:text-text-secondary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Cancel
         </button>

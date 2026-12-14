@@ -1,5 +1,5 @@
 import type { DecisionOption } from "@deeppairing/shared";
-import type { IStore } from "./store-interface.js";
+import type { IStore, RejectedApproach } from "./store-interface.js";
 
 /**
  * #169 — single-source the "record a rejected decision option into the ledger"
@@ -74,15 +74,18 @@ export async function recordRejectedOption(
     reason?: string;
     sourceArtifactId?: string;
   },
-): Promise<void> {
+): Promise<RejectedApproach | void> {
   const { context, option, reason, sourceArtifactId } = params;
   const description = `${context}: ${option.title}`;
   // AA1 — concept.name is the cross-project ledger key; fall back to the
   // option's prose description, then (inside recordRejectedApproach) the
   // description itself. Mirrors the winning/losing-option reads elsewhere.
   const concept: string | undefined = option.concept?.name ?? option.description ?? undefined;
-  await store.recordRejectedApproach({ description, reason, sourceArtifactId, concept });
+  // #866 slice 2 — the row the store persisted (when it returns one), so a
+  // caller can bind a follow-up alias save to exactly that row.
+  const saved = await store.recordRejectedApproach({ description, reason, sourceArtifactId, concept });
   broadcast({ type: "ledger_write", kind: "rejected", description, concept, reason, sourceArtifactId });
+  return saved;
 }
 
 /** The concept key for a decision option: its named concept, else its prose

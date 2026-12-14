@@ -236,6 +236,10 @@ So you never have to make the same call twice:
     lines), and `deeppairing stance add <what> -- <why> --also "<alias>"`
     (repeatable, interactive only, typed confirmation) does the same from
     your terminal. Both use the same checks as adding an alias later.
+    `deeppairing decide` takes the same repeatable `--also "<alias>"` when
+    you reject a card (`r`), saving the names on that card's stance.
+    A decision option's *Never suggest this* panel has the same collapsed
+    *Other names for this? (optional)* field for the option's stance.
   - **False positives: allow once, or retire.** For any other wrong refusal,
     you have two ways out:
     - **Allow this proposal once** (the block card's main button, or
