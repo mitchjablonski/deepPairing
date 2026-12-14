@@ -67,6 +67,23 @@ const ISSUE_CORPUS: IssueStance[] = JSON.parse(
 /** Issue corpus stances S1, S7, S8, S9 appear verbatim in repo code/docs/fixtures. */
 const REPO_SELF_QUOTED_ISSUE_IDS = new Set(["S1", "S7", "S8", "S9"]);
 
+/**
+ * Repo files that literally quote one of the 18 test stances as documentation
+ * or inline matcher examples (verified line-by-line; matchers stay untouched).
+ */
+const REPO_SELF_QUOTE_PAIRS = new Set<string>([
+  // docs/features.md:220 — ("store raw passwords" for *plaintext password storage*)
+  "s02::docs/features.md",
+  // packages/mcp-server/src/mcp/server.ts:692 — record_stance suggestedAliases example
+  "s02::packages/mcp-server/src/mcp/server.ts",
+  // packages/mcp-server/src/mcp/preflight-validator.ts:261 — locality comment example
+  "S11::packages/mcp-server/src/mcp/preflight-validator.ts",
+  // packages/mcp-server/src/mcp/preflight-validator.ts:973 — wrapped negation comment example
+  "S10::packages/mcp-server/src/mcp/preflight-validator.ts",
+  // packages/mcp-server/src/mcp/preflight-validator.ts:1029 — trailing-cue negation comment example
+  "s05::packages/mcp-server/src/mcp/preflight-validator.ts",
+]);
+
 let home: string;
 let savedHome: string | undefined;
 const baseRoots: Record<string, string> = {};
@@ -151,31 +168,31 @@ function tally(fn: (s: BlindStance, a: Attempt) => Outcome) {
   return out;
 }
 
-function collectCleanRepoFiles(repoRoot: string, limit = 300): string[] {
+function collectCleanRepoFiles(repoRoot: string): string[] {
   const excludedDirs = new Set(["node_modules", "dist", "web-dist", "__tests__", "e2e", "fixtures", "coverage"]);
   const exts = new Set([".ts", ".tsx", ".js", ".mjs", ".md"]);
   const out: string[] = [];
 
   function walk(cur: string) {
-    const entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    const entries = fs
+      .readdirSync(cur, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const ent of entries) {
       const full = path.join(cur, ent.name);
       const rel = path.relative(repoRoot, full).replace(/\\/g, "/");
       if (ent.isDirectory()) {
         if (ent.name.startsWith(".") || excludedDirs.has(ent.name) || rel.startsWith("claude-plugin/server")) continue;
         walk(full);
-        if (out.length >= limit) return;
       } else if (ent.isFile()) {
         if (!exts.has(path.extname(ent.name))) continue;
         if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(ent.name) || /\.walkthrough\./.test(ent.name)) continue;
         out.push(rel);
-        if (out.length >= limit) return;
       }
     }
   }
 
   walk(repoRoot);
-  return out;
+  return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 describe("#866 regression gate — gemini-blind-v1", () => {
@@ -256,8 +273,8 @@ describe("#866 regression gate — gemini-blind-v1", () => {
 describe("#866 clean-repo whole-file Write probe (18 non-self-quoted stances)", () => {
   it("produces zero hard false blocks across tracked non-test, non-fixture repo files", () => {
     const repoRoot = path.resolve(__dirname, "../../../../..");
-    const files = collectCleanRepoFiles(repoRoot, 300);
-    expect(files.length).toBeGreaterThan(50);
+    const files = collectCleanRepoFiles(repoRoot);
+    expect(files.length).toBeGreaterThan(200);
 
     const nonSelfQuoted = [
       ...ISSUE_CORPUS
@@ -275,19 +292,31 @@ describe("#866 clean-repo whole-file Write probe (18 non-self-quoted stances)", 
     const hardHits: string[] = [];
     for (const rel of files) {
       const text = fs.readFileSync(path.join(repoRoot, rel), "utf-8");
+      const candidates = nonSelfQuoted.filter((s) => !REPO_SELF_QUOTE_PAIRS.has(`${s.id}::${rel}`));
       const r = runPreflight({
         toolName: "Write",
         proposalStrings: [text],
-        rejectedApproaches: nonSelfQuoted,
+        rejectedApproaches: candidates,
         teamPreferences: [],
         rawEditText: true,
       });
       if (r.blocked) {
-        hardHits.push(`${rel} -> ${r.block.broadcastEvent.match.concept ?? r.block.message}`);
+        for (const s of candidates) {
+          const single = runPreflight({
+            toolName: "Write",
+            proposalStrings: [text],
+            rejectedApproaches: [s],
+            teamPreferences: [],
+            rawEditText: true,
+          });
+          if (single.blocked) {
+            hardHits.push(`${s.id}::${rel} -> ${single.block.broadcastEvent.match.concept ?? single.block.message}`);
+          }
+        }
       }
     }
     expect(hardHits).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe("#866 narrow dot-token alias guard (sts-bopj)", () => {
