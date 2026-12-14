@@ -679,25 +679,6 @@ describe("ChangesetArtifact — late follow-up comment lane (#187)", () => {
     }
   });
 
-  it.each([
-    ["draft", 1, 3],
-    ["approved", 1, 3],
-    ["retracted", 0, 0],
-  ] as const)("shows Walk Me Through according to the %s changeset's write access in both file layouts", (status, singleCount, allCount) => {
-    const art = changeset({}, { status });
-    seed(art);
-    render(<Harness id="art_cs" />);
-
-    expect(screen.getByText(/getAndTouch/)).toBeInTheDocument();
-    expect(screen.queryAllByTestId("walk-me-through-file")).toHaveLength(singleCount);
-    expect(screen.queryAllByTestId("walk-me-through-hunk")).toHaveLength(singleCount);
-
-    fireEvent.click(screen.getByRole("button", { name: /Review all/ }));
-    expect(screen.getByText(/expiresAt: number;/)).toBeInTheDocument();
-    expect(screen.queryAllByTestId("walk-me-through-file")).toHaveLength(allCount);
-    expect(screen.queryAllByTestId("walk-me-through-hunk")).toHaveLength(allCount);
-  });
-
   it("REPLAY locks EVERYTHING — an approved changeset under replay has no comment gutters and no review actions", () => {
     useReplayStore.setState({ active: true });
     const art = changeset({ reviewState: {} }, { status: "approved" });
@@ -913,8 +894,8 @@ describe("ChangesetArtifact — the 'Explain this' affordance (O2 #230, P2 truth
     return JSON.parse(calls[calls.length - 1][1].body);
   }
 
-  it("withholds file and hunk requests until the tab switches to the changeset's worker", async () => {
-    const art = changeset({}, { sessionId: "s2" });
+  it.each(["draft", "retracted"] as const)("withholds %s file and hunk requests until the tab switches to the changeset's worker", async (status) => {
+    const art = changeset({}, { sessionId: "s2", status });
     seed(art);
     vi.stubGlobal("__dpConnectionStore", useConnectionStore);
     useConnectionStore.setState({

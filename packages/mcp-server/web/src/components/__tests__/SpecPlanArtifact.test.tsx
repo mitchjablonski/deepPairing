@@ -708,15 +708,21 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     expect(screen.getByRole("button", { name: "View on v1, step 1" })).not.toHaveAccessibleDescription(/unanswered|replied|resolved/);
   });
 
-  it("Earlier notes targets have a phone-sized minimum and describe their source", () => {
-    const original = plan([privateDrafts], 1);
+  it("Earlier notes keep a 44px target and distinct source steps for repeated headings", () => {
+    const original = plan([privateDrafts, retrySave], 1);
     const successor = plan([retrySave], 2);
-    useArtifactStore.setState({ artifacts: [original, successor], comments: { [original.id]: [note("n", 1, 0)] } });
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: { [original.id]: [note("privacy", 1, 0), note("retry", 1, 1)] },
+    });
     render(<PlanArtifact artifact={successor} />);
-    const jump = screen.getByRole("button", { name: "View on v1, step 1" });
-    // Playwright measures the actual target; jsdom only checks the intended size.
-    expect(jump).toHaveClass("min-h-[44px]");
-    expect(jump).toHaveAccessibleDescription(/Review save behavior.*1 unanswered/);
+    const earlierNotes = within(screen.getByRole("region", { name: "Earlier plan step notes" }));
+    for (const index of [1, 2]) {
+      const jump = earlierNotes.getByRole("button", { name: "View on v1, step " + index });
+      expect(jump).toHaveClass("min-h-[44px]");
+      expect(jump).toHaveAccessibleDescription("Review save behavior");
+    }
+    expect(summary()).toHaveTextContent(/^Earlier notes: 2 unanswered$/);
   });
 
   it("resolves the person's open question from the source view, only that comment", async () => {

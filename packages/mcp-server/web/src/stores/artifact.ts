@@ -503,6 +503,10 @@ export interface ArtifactState {
       parentCommentId?: string | null;
       // #172 — a first-class suggested edit posted with the comment.
       suggestion?: CommentSuggestion;
+      // #866 round 5 — the server's id for this comment, straight from the
+      // POST receipt. Called even when a store reset fences the reconcile
+      // (the comment is durable server-side either way). Not sent.
+      onPosted?: (commentId: string) => void;
     },
   ) => Promise<void>;
 
@@ -572,7 +576,11 @@ export interface ArtifactState {
     // place (ApproveRefusalNote), so the store doesn't also toast them.
     // `reviewedRevision`: the plan revision rendered when the human activated
     // approval, preserved across a preceding comment submission or owner guard.
-    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean; reviewedRevision?: string },
+    // #866 slice 2 — `aliases`: on reject only, the other names the human
+    // typed at the reject step, saved as confirmed aliases on the stance.
+    // `reasonCommentId`: on reject only, the reason comment an earlier attempt
+    // of this reject already posted (the route then writes no second copy).
+    opts?: { acknowledgeOpenComments?: boolean; inlineRefusal?: boolean; reviewedRevision?: string; aliases?: string[]; reasonCommentId?: string },
   ) => Promise<void>;
 
   resolveDecision: (
@@ -1156,11 +1164,13 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     // removes only this provisional from the *current* state, so a comment or
     // artifact that arrived over the WS while the POST was in flight isn't wiped
     // by restoring a stale whole-collection snapshot.
-    const sid = tabSession ?? "";
+    // Reply anchors can carry a stale or undefined ID. Use the same bucket for
+    // optimistic display, the POST, and reconciliation or rollback.
+    const commentTarget = { ...target, artifactId };
     const provisional: Comment = {
       id: `local_${Date.now().toString(36)}_${++localCommentSeq}`,
-      sessionId: sid,
-      target: { artifactId, ...target },
+      sessionId: routeTo ?? "",
+      target: commentTarget,
       parentCommentId: options?.parentCommentId ?? null,
       author: "human",
       content,
@@ -1185,7 +1195,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
         body: JSON.stringify({
           artifactId,
           content,
-          target: { artifactId, ...target },
+          target: commentTarget,
           intent: options?.intent,
           parentCommentId: options?.parentCommentId ?? null,
           suggestion: options?.suggestion,
@@ -1194,6 +1204,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       // Reconcile: swap the provisional for the real (server-id'd) comment.
       let serverComment: Comment | null = null;
       try { serverComment = (await res.json())?.comment ?? null; } catch { /* keep provisional */ }
+      if (serverComment && typeof serverComment.id === "string") options?.onPosted?.(serverComment.id);
       // #407 — the store was reset while this was in the air (a session switch,
       // or a snapshot hydration). The provisional went with everything else,
       // and the server comment belongs to the session we LEFT: reconciling it
@@ -1360,19 +1371,35 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     const binding = {
       ...(reviewedRevision ? { reviewedRevision } : {}),
       ...(status === "approved" && opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
+      ...(status === "rejected" && opts?.aliases?.length ? { aliases: opts.aliases } : {}),
+      ...(status === "rejected" && opts?.reasonCommentId ? { reasonCommentId: opts.reasonCommentId } : {}),
     };
     try {
       await optimisticArtifactPatch(
         (a) => a.id === artifactId,
         "status",
         status,
-        () =>
-          safeFetch(`${apiBase()}/api/artifacts/${artifactId}/status`, {
+        async () => {
+          const res = await safeFetch(`${apiBase()}/api/artifacts/${artifactId}/status`, {
             method: "POST",
             headers: sessionHeaders(get().owningSession(artifactId)),
             // `concept` is sent on reject only — the human-named ledger key.
             body: JSON.stringify(reason ? { status, feedback, concept, reason, ...binding } : { status, feedback, concept, ...binding }),
-          }),
+          });
+          // #866 slice 2 — the reject landed but a race kept its other names
+          // from saving: say so (the names can be added in Ledger > Stances).
+          if (binding.aliases) {
+            let body: { aliasesNotSaved?: unknown } | null = null;
+            try { body = await res.clone().json(); } catch { /* a reply without a body: nothing to report */ }
+            const notSaved = body?.aliasesNotSaved;
+            if (typeof notSaved === "string") {
+              void import("./toast").then(({ useToastStore }) =>
+                useToastStore.getState().push({ kind: "error", title: "Other names not saved", body: notSaved }),
+              );
+            }
+          }
+          return res;
+        },
         status === "approved" ? "Approve" : status === "rejected" ? "Reject" : "Revise",
         opts?.inlineRefusal ? ["stale_review", "open_line_comments"] : [],
       );

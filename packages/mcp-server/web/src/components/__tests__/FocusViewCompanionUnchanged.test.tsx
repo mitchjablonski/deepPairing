@@ -85,7 +85,12 @@ describe("#838 — the normal companion renders exactly as before (no FocusModeC
 
   it("draft plan, full footer at the end", async () => {
     sentinel(true);
-    expect(await html(plan, () => screen.findByPlaceholderText(/Respond to the agent on this artifact/))).toMatchSnapshot();
+    const markup = await html(plan, () => screen.findByPlaceholderText(/Respond to the agent on this artifact/));
+    const responseActions = screen.getByRole("button", { name: "Respond" }).parentElement;
+    const verdictActions = screen.getByRole("button", { name: "Approve" }).parentElement;
+    expect(responseActions).toHaveClass("flex-wrap");
+    expect(verdictActions).toHaveClass("min-w-0", "max-w-full", "flex-wrap");
+    expect(markup).toMatchSnapshot();
   });
 
   it("draft decision: header, Discuss, question heading, options", async () => {

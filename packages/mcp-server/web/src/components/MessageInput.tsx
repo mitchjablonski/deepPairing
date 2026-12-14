@@ -79,7 +79,7 @@ export function MessageInput() {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const standaloneFeedbackRef = useRef<HTMLDivElement>(null);
-  const focusAfterSwitch = useRecipientSwitchFocus("messages", standalone ? standaloneFeedbackRef : textareaRef);
+  const focusAfterSwitch = useRecipientSwitchFocus("messages", standalone ? standaloneFeedbackRef : textareaRef, sending);
   const artifacts = useArtifactStore((s) => s.artifacts);
   const sessionComments = useArtifactStore((s) => s.comments["__session__"] ?? EMPTY_COMMENTS);
 

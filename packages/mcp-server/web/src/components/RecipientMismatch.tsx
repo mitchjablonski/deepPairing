@@ -63,7 +63,7 @@ let pendingFocus: {
   dispose: () => void;
 } | null = null;
 
-export function useRecipientSwitchFocus(composer: Composer, target: RefObject<HTMLElement | null>) {
+export function useRecipientSwitchFocus(composer: Composer, target: RefObject<HTMLElement | null>, sending: boolean) {
   const sessionId = useConnectionStore((s) => s.sessionId);
   const ready = useConnectionStore((s) => s.connected && selectHydratedForBinding(s));
   useEffect(() => {
@@ -74,12 +74,12 @@ export function useRecipientSwitchFocus(composer: Composer, target: RefObject<HT
       intent.dispose();
       return;
     }
-    if (!ready) return;
+    if (!ready || sending) return;
     intent.dispose();
     if (document.activeElement === intent.trigger || document.activeElement === document.body) {
       target.current?.focus();
     }
-  }, [composer, ready, sessionId, target]);
+  }, [composer, ready, sending, sessionId, target]);
 
   return (switchedTo: string, trigger: HTMLButtonElement) => {
     if (useConnectionStore.getState().sessionId !== switchedTo) return;

@@ -29,7 +29,7 @@ function seedQuestion(artifactId = "art_1", partial: any = {}): void {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
-  useConnectionStore.setState({ connected: true, activeSessions: [] } as any);
+  useConnectionStore.setState({ connected: true, sessionId: "s1", activeSessions: [] });
 });
 
 describe("#192 — ResumeQuestionsBanner (questions waiting for Claude)", () => {
@@ -70,6 +70,28 @@ describe("#192 — ResumeQuestionsBanner (questions waiting for Claude)", () => 
     expect(writeText.mock.calls[0]![0]).toMatch(/check_feedback/);
     expect(writeText.mock.calls[0]![0]).toMatch(/answer_question/);
     expect(await screen.findByRole("button", { name: /copied/i })).toBeInTheDocument();
+  });
+
+  it("counts sibling artifact questions but copies only the exited bound session's questions", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    useConnectionStore.setState({ activeSessions: [{ sessionId: "s1", live: false }, { sessionId: "s2", live: true }] } as any);
+    seedQuestion("__session__", { acknowledged: true, content: "Private question from this session" });
+    seedQuestion("sibling_artifact", { sessionId: "s2" });
+    render(<ResumeQuestionsBanner />);
+    expect(screen.getByText("2 questions waiting for Claude")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /copy resume prompt/i }));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("1 question that is still unanswered in this session"));
+    expect(writeText.mock.calls[0]![0]).toContain("Ask me to restate any question you cannot find");
+    expect(writeText.mock.calls[0]![0]).not.toContain("Private question from this session");
+  });
+
+  it("keeps the browsing count when the tab has no session to resume", () => {
+    useConnectionStore.setState({ sessionId: null });
+    seedQuestion("art_1");
+    render(<ResumeQuestionsBanner />);
+    expect(screen.getByText("1 question waiting for Claude")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /copy resume prompt/i })).not.toBeInTheDocument();
   });
 
   // Fix 3 — in the VS Code webview navigator.clipboard is undefined; the button

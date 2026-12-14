@@ -51,6 +51,8 @@ export interface AttentionItem {
   title: string;
   /** Artifact id the item opens (a question's anchor artifact; a request has none). */
   artifactId?: string;
+  /** Questions carry their owner even when they have no artifact pane. */
+  ownerSessionId?: string;
   createdAt: string;
   kind: DecideKind | WaitingKind | "read" | "flag" | "held";
   /** Decisions only: the decision content's optional `stakes`. */
@@ -234,6 +236,7 @@ export function computeAttention(input: AttentionInput): Attention {
       id: c.id,
       title: c.content,
       artifactId: c.target?.artifactId || undefined,
+      ownerSessionId: c.sessionId,
       createdAt: c.createdAt,
       kind: "question",
     }));
@@ -296,7 +299,7 @@ export function computeAttention(input: AttentionInput): Attention {
   if (multi || bound) {
     const sessionOf = new Map(artifacts.map((a) => [a.id, a.sessionId] as const));
     for (const it of [...decide, ...read, ...flags, ...waiting]) {
-      const sid = it.artifactId ? sessionOf.get(it.artifactId) : undefined;
+      const sid = it.ownerSessionId ?? (it.artifactId ? sessionOf.get(it.artifactId) : undefined);
       if (sid && (multi || sid !== bound)) it.sessionLabel = input.sessionLabels?.[sid] ?? sid;
     }
   }

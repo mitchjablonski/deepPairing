@@ -104,6 +104,41 @@ describe("Sol (#671) — mounted routing: recipient, draft and X-Session-Id agre
     ]);
   });
 
+  it("focuses B after switching while A is sending and keeps A locked on return", async () => {
+    let resolve!: (r: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((r) => { resolve = r; }));
+    vi.stubGlobal("fetch", fetchMock);
+    useArtifactStore.setState({ agentFilter: "sess-bill-0002" });
+    const originalSwitch = useConnectionStore.getState().switchSession;
+    useConnectionStore.setState({
+      hydrated: true, hydratedBinding: null,
+      switchSession: (sessionId) => useConnectionStore.setState({ sessionId, hydrated: false }),
+    });
+    try {
+      render(<RequestComposerBanner />);
+      open();
+      fireEvent.change(box(), { target: { value: "slow for auth" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+      expect(box()).toBeDisabled();
+      const trigger = screen.getByRole("button", { name: "Switch to Billing migration" });
+      trigger.focus();
+      fireEvent.click(trigger);
+      expect(box()).toBeEnabled();
+      expect(box()).not.toHaveFocus();
+      act(() => useConnectionStore.setState({ hydrated: true }));
+      expect(box()).toHaveFocus();
+      expect(box()).toHaveValue("");
+
+      bind("sess-auth-0001");
+      expect(box()).toBeDisabled();
+      fireEvent.keyDown(box(), { key: "Enter" });
+      expect(posts(fetchMock)).toHaveLength(1);
+    } finally {
+      act(() => useConnectionStore.setState({ switchSession: originalSwitch }));
+      await act(async () => { resolve(okRequest("slow for auth")); });
+    }
+  });
+
   it("an in-flight send that completes after a Switch keeps its origin and leaves B's draft alone", async () => {
     let resolve!: (r: Response) => void;
     const fetchMock = vi.fn(() => new Promise<Response>((r) => { resolve = r; }));

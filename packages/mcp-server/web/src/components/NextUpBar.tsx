@@ -11,7 +11,7 @@ import { useSiblingSyncStore } from "../lib/siblingSync";
 import { sessionLabelsFrom } from "../lib/sessionLabel";
 import { WAITING_TONE } from "../lib/waitingTone";
 import { LANE_MARKS, NOTHING_GLYPH } from "../lib/laneMarks";
-import { attentionHolds, copyFor, copyLineText, reachForItem, LANE_WORD } from "../lib/attentionCopy";
+import { agentGoneForOwner, attentionHolds, copyFor, copyLineText, reachForItem, LANE_WORD } from "../lib/attentionCopy";
 import { DemoTag } from "./ProvenanceMarker";
 import { openWaitingTarget, resumePromptFor } from "./ResumeQuestionsBanner";
 import { RequestPips, RequestResumeButton, useRequestResumeBridge } from "./RequestComposerBanner";
@@ -231,17 +231,20 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
   const heldShown = attention.lanes.held.length > 0 ? attention.lanes.held : whyHolds;
   const primary = attention.line.primary;
   const item = primary.item;
-  // #430 PR 3 — absorbing ResumeQuestionsBanner: when the agent exited with
-  // your questions open, the bar carries the banner's count ("Exited · N
-  // questions still open", #668 item 7), its jump (Open → the oldest question's artifact) and
-  // its Copy-resume-prompt action.
+  // #430 PR 3 — the bar absorbs ResumeQuestionsBanner. The count and jump
+  // cover the merged queue. A copied prompt covers only the bound session.
   //
   // #452 review — this is a SUMMARY action, shown whenever the agent is gone
   // and questions are open, whatever holds the primary slot: the common exit
   // leaves drafts in Decide, and the resume flow must not hide behind them.
   const openQuestions = attention.lanes.waiting.filter((w) => w.kind === "question");
   const openQuestionCount = openQuestions.length;
-  const resumeCase = agentGone && openQuestionCount > 0;
+  const canResumeSession = connected && boundSessionId && !replayActive && !isStandalone &&
+    agentGoneForOwner(boundSessionId, activeSessions);
+  const resumeCount = canResumeSession
+    ? openQuestions.filter((question) => question.ownerSessionId === boundSessionId).length
+    : 0;
+  const resumeCase = openQuestionCount > 0 && (agentGone || resumeCount > 0);
   const oldestQuestion = openQuestions[0]; // waiting is oldest-first
   // #430 slice 1 — the SAME copy PendingBanner shows for its lead item.
   const copy = item ? copyFor(item, artifacts, reachForItem(item, artifacts, {
@@ -267,7 +270,7 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
     const writeText = navigator.clipboard?.writeText?.bind(navigator.clipboard);
     if (!writeText) return;
     try {
-      await writeText(resumePromptFor(openQuestionCount));
+      await writeText(resumePromptFor(resumeCount));
       // #457 D5 — the banner's live region spoke "Copied ✓"; so does the bar.
       setAnnouncement("Copied ✓ — resume prompt");
       setCopied(true);
@@ -506,18 +509,20 @@ export function NextUpBar({ quietCards = {}, visibleSelectedArtifactId }: {
               type="button"
               onClick={() => oldestQuestion?.artifactId && selectArtifact(oldestQuestion.artifactId)}
               className={`px-1.5 py-0.5 rounded ${WAITING_TONE.chip} ${WAITING_TONE.chipHover}`}
-              title="Claude exited with your questions open — open the artifact or conversation with the oldest question"
+              title="Open the artifact or conversation with the oldest question"
             >
-              💤 Exited · {openQuestionCount} question{openQuestionCount === 1 ? "" : "s"} still open
+              {agentGone && "💤 Exited · "}{openQuestionCount} question{openQuestionCount === 1 ? "" : "s"} still open
             </button>
-            <button
-              type="button"
-              onClick={() => void copyResumePrompt()}
-              className={`px-1.5 py-0.5 rounded ${WAITING_TONE.chip} ${WAITING_TONE.chipHover}`}
-              title="Copy a paste-able resume prompt for Claude Code"
-            >
-              {copied ? "Copied ✓" : "Copy resume prompt"}
-            </button>
+            {resumeCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void copyResumePrompt()}
+                className={`px-1.5 py-0.5 rounded ${WAITING_TONE.chip} ${WAITING_TONE.chipHover}`}
+                title="Copy a prompt for unanswered questions in this session"
+              >
+                {copied ? "Copied ✓" : "Copy resume prompt"}
+              </button>
+            )}
           </span>
         )}
         <RequestResumeButton bridge={requestBridge} className="" label="Copy request resume prompt" />
