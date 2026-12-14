@@ -1164,10 +1164,9 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     // removes only this provisional from the *current* state, so a comment or
     // artifact that arrived over the WS while the POST was in flight isn't wiped
     // by restoring a stale whole-collection snapshot.
-    const sid = tabSession ?? "";
     const provisional: Comment = {
       id: `local_${Date.now().toString(36)}_${++localCommentSeq}`,
-      sessionId: sid,
+      sessionId: routeTo ?? "",
       target: { artifactId, ...target },
       parentCommentId: options?.parentCommentId ?? null,
       author: "human",
