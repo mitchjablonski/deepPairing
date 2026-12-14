@@ -116,7 +116,13 @@ describe("Sol (#671) — mounted routing: recipient, draft and X-Session-Id agre
 
     bind("sess-bill-0002");
     if (!screen.queryByRole("textbox")) open();
+    expect(box()).toBeEnabled();
     fireEvent.change(box(), { target: { value: "billing draft" } });
+    bind("sess-auth-0001");
+    expect(box()).toBeDisabled();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(posts(fetchMock)).toHaveLength(1);
+    bind("sess-bill-0002");
     await act(async () => { resolve(okRequest("slow for auth")); await new Promise((r) => setTimeout(r, 0)); });
 
     expect(screen.getByTestId("request-recipient")).toHaveTextContent("Billing migration");

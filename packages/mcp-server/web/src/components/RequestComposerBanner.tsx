@@ -5,7 +5,7 @@ import { useConnectionStore } from "../stores/connection";
 import { useToastStore } from "../stores/toast";
 import { useAgentRecentlyActive } from "../hooks/useAgentRecentlyActive";
 import { noAgentLive } from "../lib/liveness";
-import { useDraft, clearDraftIfUnchanged } from "../hooks/useDraft";
+import { useDraft, clearDraftIfUnchanged, isDraftSending, markDraftSending, useDraftSending } from "../hooks/useDraft";
 import { useConnectionGraceStore } from "../lib/connectionGrace";
 import { useOfflineReason } from "../hooks/useOfflineReason";
 import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
@@ -188,9 +188,11 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
   });
   const [intent, setIntent] = useState<RequestIntent>("explain");
   // #487 review — the typed request survives a reload (useDraft, per session).
-  const draftSession = useConnectionStore((s) => s.sessionId) ?? "global";
-  const [text, setText] = useDraft(`request:${draftSession}`);
-  const [submitting, setSubmitting] = useState(false);
+  const draftSession = useConnectionStore((s) => s.sessionId);
+  const draftKey = `request:${draftSession ?? "global"}`;
+  const [text, setText] = useDraft(draftKey);
+  // Keep a pending send with its original draft across switches and remounts.
+  const submitting = useDraftSending(draftKey);
   // #487 review — the CURRENT draft, for the completion fence in send().
   const textRef = useRef(text);
   textRef.current = text;
@@ -247,13 +249,13 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
     // no bound recipient; the draft stays put until you pick an agent's tab.
     if (ambiguousRef.current || !useConnectionStore.getState().sessionId && useConnectionStore.getState().activeSessions.length > 1) return;
     const t = text.trim();
-    if (!t || submitting) return;
-    setSubmitting(true);
+    if (!t || draftSession !== useConnectionStore.getState().sessionId || isDraftSending(draftKey)) return;
+    const release = markDraftSending(draftKey);
     // #487 review (Sol + lifecycle) — the completion fence. The success retires
     // the draft it was sent from (and only that); a composer now showing ANOTHER
     // session, or text edited since, is left as it is with no announcement.
     // Capture the session and the draft identity now.
-    const sessionAtSend = useConnectionStore.getState().sessionId;
+    const sessionAtSend = draftSession;
     const textAtSend = text;
     try {
       await submitRequest(t, intent);
@@ -262,7 +264,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
       // typed under) if that draft is still exactly what was sent — otherwise a
       // trip A→B→A brought the saved text back with Send enabled: a duplicate.
       // A live composer on that key holding the same text clears too.
-      clearDraftIfUnchanged(`request:${sessionAtSend ?? "global"}`, textAtSend);
+      clearDraftIfUnchanged(draftKey, textAtSend);
       const nowSession = useConnectionStore.getState().sessionId;
       if (nowSession !== sessionAtSend) return; // another session's composer: leave it alone, no toast
       if (textRef.current !== textAtSend) {
@@ -294,7 +296,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
     } catch {
       /* store toasted + rolled back — keep the composer open for retry */
     } finally {
-      setSubmitting(false);
+      release();
     }
   };
 

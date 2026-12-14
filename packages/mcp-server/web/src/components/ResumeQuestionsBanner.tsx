@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
-import type { Comment } from "@deeppairing/shared";
-import { collectUnansweredQuestions } from "@deeppairing/shared";
+import { unansweredConversationQuestions } from "../lib/unanswered";
+import { useReplayStore } from "../stores/replay";
 import { useArtifactStore } from "../stores/artifact";
 import { useConnectionStore } from "../stores/connection";
+import { agentGoneForOwner } from "../lib/attentionCopy";
 import { noAgentLive } from "../lib/liveness";
+import { useIsStandaloneSession } from "../lib/standaloneSession";
 import { WAITING_TONE } from "../lib/waitingTone";
 
 // Re-exported so existing importers (App.tsx) keep their import site; the
@@ -18,30 +20,24 @@ export { noAgentLive };
  * currently live (it exited — the debrief/explainer ask-anything threads invite
  * questions at exactly the moment the agent stops polling), those questions
  * would otherwise sit silently until the human re-raises them. This quiet strip
- * makes them visible and hands the human a one-click resume prompt to paste back
- * into Claude Code — the agent's first-call hint + check_feedback carryover then
- * deliver the questions on the next run without re-typing them.
+ * makes them visible and offers a resume prompt for the bound session.
  *
- * Lives in the banner row (below the header), NOT in an artifact footer — the
- * E2 batch owns those. Renders ONLY when the daemon is connected, questions are
- * open, and no agent session is live; otherwise the TurnIndicator's "waiting on
- * the agent" badge already covers the agent's-turn case.
+ * The strip appears when connected with open questions and either all agents
+ * exited or the bound session has questions to resume.
  */
-/** The count of questions the ResumeQuestionsBanner would surface — exported so
- *  the TurnIndicator dedup (F2 #196 M4) can suppress the header questions badge
- *  when this banner is visible WITHOUT re-deriving the predicate (drift = a
- *  hidden badge with no banner to replace it). */
-export function countResumeQuestions(comments: Record<string, Comment[]>): number {
-  const all = Object.values(comments).flat() as Comment[];
-  return collectUnansweredQuestions(all).length;
+/** A general question has no artifact pane. Open its conversation instead
+ *  of treating the session bucket name as a real artifact ID. */
+export function openWaitingTarget(id: string, openArtifact: (id: string) => void): void {
+  if (id === "__session__") window.dispatchEvent(new CustomEvent("dp:open-conversation", { detail: { filter: "unanswered" } }));
+  else openArtifact(id);
 }
 
 /** The paste-able resume prompt for `n` open questions — shared with the
  *  Next-up bar, which carries this banner's action when it absorbs it (#430 PR 3). */
 export function resumePromptFor(n: number): string {
   return (
-    `Resume our deepPairing session: I left ${n} question${n === 1 ? "" : "s"} on your artifacts that ${n === 1 ? "is" : "are"} still unanswered. ` +
-    `Call check_feedback to see them (they arrive as an "unanswered questions carried over" block), then reply to each with answer_question so the answer links to my question in the companion UI.`
+    `Resume this deepPairing session. I left ${n} question${n === 1 ? "" : "s"} that ${n === 1 ? "is" : "are"} still unanswered in this session. ` +
+    `Call check_feedback and review our conversation. Use answer_question when you have the comment ID so your reply is linked. Ask me to restate any question you cannot find.`
   );
 }
 
@@ -50,21 +46,24 @@ export function ResumeQuestionsBanner() {
   const selectArtifact = useArtifactStore((s) => s.openArtifact);
   const connected = useConnectionStore((s) => s.connected);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
+  const standalone = useIsStandaloneSession();
   const [copied, setCopied] = useState(false);
 
-  // Reuse the SAME shared queue definition the server carryover uses, so the
-  // banner's count + jump target agree with what the agent will receive. The
-  // collector targets the ACTUAL open-question comment (Fix 1 — for a reply
-  // follow-up that's the tail, not the thread root) and its artifact.
-  const unanswered = useMemo(() => {
-    const all = Object.values(comments).flat() as Comment[];
-    return collectUnansweredQuestions(all);
-  }, [comments]);
+  // Browse artifact questions across workers, with general questions from the
+  // displayed session. Only the bound session can use the copied prompt.
+  const bound = useConnectionStore((s) => s.sessionId);
+  const replay = useReplayStore((s) => s.active ? s.sessionId : undefined);
+  const unanswered = useMemo(
+    () => unansweredConversationQuestions(comments, replay === undefined ? bound : replay),
+    [comments, bound, replay],
+  );
 
-  if (!connected || !noAgentLive(activeSessions) || unanswered.length === 0) return null;
+  const resumeCount = bound && replay === undefined && !standalone && agentGoneForOwner(bound, activeSessions)
+    ? unanswered.filter((question) => question.sessionId === bound).length
+    : 0;
+  if (!connected || (!noAgentLive(activeSessions) && resumeCount === 0) || unanswered.length === 0) return null;
 
   const n = unanswered.length;
-  const resumePrompt = resumePromptFor(n);
 
   const copy = async () => {
     // Fix 3 — only claim success after an ACTUAL resolve. In the VS Code webview
@@ -74,7 +73,7 @@ export function ResumeQuestionsBanner() {
     const writeText = navigator.clipboard?.writeText?.bind(navigator.clipboard);
     if (!writeText) return;
     try {
-      await writeText(resumePrompt);
+      await writeText(resumePromptFor(resumeCount));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -93,20 +92,22 @@ export function ResumeQuestionsBanner() {
       <span className="text-2xs shrink-0" aria-hidden="true">💤</span>
       <button
         type="button"
-        onClick={() => { const first = unanswered[0]; if (first) selectArtifact(first.artifactId); }}
+        onClick={() => { const first = unanswered[0]; if (first) openWaitingTarget(first.target.artifactId, selectArtifact); }}
         className={`text-2xs ${WAITING_TONE.text} font-medium shrink-0 hover:underline`}
-        title={`${n} question${n === 1 ? "" : "s"} the agent never answered — it exited; resume it to answer ${n === 1 ? "it" : "them"}. Click to jump to the oldest.`}
+        title="Open the artifact or conversation with the oldest question"
       >
         {n} question{n === 1 ? "" : "s"} waiting for Claude
       </button>
-      <button
-        type="button"
-        onClick={copy}
-        className={`ml-auto shrink-0 px-2 py-0.5 rounded text-2xs font-medium ${WAITING_TONE.chip} ${WAITING_TONE.chipHover} transition-colors`}
-        title="Copy a paste-able resume prompt for Claude Code"
-      >
-        {copied ? "Copied ✓" : "Copy resume prompt"}
-      </button>
+      {resumeCount > 0 && (
+        <button
+          type="button"
+          onClick={copy}
+          className={`ml-auto shrink-0 px-2 py-0.5 rounded text-2xs font-medium ${WAITING_TONE.chip} ${WAITING_TONE.chipHover} transition-colors`}
+          title="Copy a prompt for unanswered questions in this session"
+        >
+          {copied ? "Copied ✓" : "Copy resume prompt"}
+        </button>
+      )}
     </div>
   );
 }

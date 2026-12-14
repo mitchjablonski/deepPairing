@@ -93,6 +93,27 @@ describe("#430 PR 1c — the one unanswered-question count", () => {
     expect(rail.getAllByText(/awaiting the agent's answer/i)).toHaveLength(1);
   });
 
+  it("#837 keeps the resume banner and rail on the same worker, including when unbound", () => {
+    const target = { artifactId: "__session__" };
+    useArtifactStore.setState({ comments: { __session__: [
+      question("mine", { target }),
+      question("other", { sessionId: "s2", target }),
+    ] } });
+    useConnectionStore.setState({ connected: true, hydrated: true, sessionId: null, activeSessions: [] });
+    render(<App />);
+    expect(screen.queryByText(/questions? waiting for Claude/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Open comment threads rail" })).toBeInTheDocument();
+
+    act(() => useConnectionStore.setState({ sessionId: "s1" }));
+    expect(screen.getByRole("button", { name: /Open comment threads rail — 1 unanswered question$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("1 question waiting for Claude"));
+    const rail = within(screen.getByRole("dialog", { name: "Comment threads" }));
+    expect(rail.getByRole("button", { name: /^Unanswered/ })).toHaveAttribute("aria-pressed", "true");
+    expect(rail.getByText("q mine")).toBeInTheDocument();
+    expect(rail.queryByText("q other")).toBeNull();
+    expect(useArtifactStore.getState().selectedArtifactId).toBe("a1");
+  });
+
   it("is still there when the header pill renders nothing (disconnected)", () => {
     useConnectionStore.setState({ connected: false, hydrated: true } as any);
     render(<App />);

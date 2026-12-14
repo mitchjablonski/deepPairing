@@ -30,6 +30,27 @@ const TYPES = [...REVIEWABLE_TYPES, "explainer", "debrief", "reasoning"];
 const STATUSES = ["draft", "reviewing", "approved", "revised", "rejected", "superseded", "retracted", "obsolete"];
 
 describe("parity with today's counters (no counting rule changes in PR 1a)", () => {
+  it("#837 tolerates open questions with no timestamp in older sessions", () => {
+    const comments = { v1: [question("recent", "v1"), question("legacy", "v1", { createdAt: undefined })] };
+    const attention = computeAttention({ artifacts: [], comments });
+    expect(attention.lanes.waiting.map((item) => item.id)).toEqual(["legacy", "recent"]);
+  });
+
+  it("#837 scopes general questions to the displayed session and follows answers across versions only within one worker", () => {
+    const comments = {
+      __session__: [question("mine", "__session__"), question("other", "__session__", { sessionId: "s2" })],
+      v1: [question("old", "v1"), question("still-open", "v1")],
+      v2: [question("answer", "v2", { parentCommentId: "old", author: "agent", intent: undefined })],
+      sibling: [question("foreign", "sibling", { parentCommentId: "still-open", sessionId: "s2", author: "agent", intent: undefined })],
+    };
+    const waiting = (input: Partial<AttentionInput>) =>
+      computeAttention({ artifacts: [], comments, ...input }).lanes.waiting.map((q) => q.id);
+    expect(waiting({ boundSessionId: null })).toEqual(["still-open"]);
+    expect(waiting({ boundSessionId: "s1" })).toEqual(["mine", "still-open"]);
+    expect(waiting({ boundSessionId: "s1", system: { replay: true, replaySessionId: "s2" } }))
+      .toEqual(["other", "still-open"]);
+  });
+
   it("informational debriefs remain Read across snapshot/offline projection while questions remain Waiting", () => {
     const report = art("debrief", "draft", { id: "report" });
     const comments = { report: [question("report_q", "report")] };
@@ -76,7 +97,7 @@ describe("parity with today's counters (no counting rule changes in PR 1a)", () 
       ],
       __session__: [question("q4", "__session__")],
     };
-    const a = computeAttention({ artifacts: [], comments });
+    const a = computeAttention({ artifacts: [], comments, boundSessionId: "s1" });
     const questions = a.lanes.waiting.filter((w) => w.kind === "question");
     expect(questions.length).toBe(countUnansweredQuestions(Object.values(comments).flat()));
     expect(questions.map((q) => q.id).sort()).toEqual(["q1", "q4"]);

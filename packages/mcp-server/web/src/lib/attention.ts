@@ -1,7 +1,7 @@
 import type { Artifact, Comment, Request } from "@deeppairing/shared";
 import { isDemoSessionId } from "@deeppairing/shared";
 import { isDraftAwaitingReview } from "./pending";
-import { unansweredQuestionIds } from "./unanswered";
+import { unansweredConversationQuestions } from "./unanswered";
 import { parseReviewMode } from "./governingBrief";
 
 /**
@@ -15,7 +15,7 @@ import { parseReviewMode } from "./governingBrief";
  * named at the spot:
  *   - Decide == `isDraftAwaitingReview` == computePending's drafts (and the
  *     server's computeDaemonPendingCount type set) — parity-tested.
- *   - Waiting questions are PER QUESTION (PR 1c): `unansweredQuestionIds` —
+ *   - Waiting questions are PER QUESTION (PR 1c): `unansweredConversationQuestions` —
  *     answered only by `answeredByCommentId` or an agent reply after it in its
  *     thread; cleared by `humanResolvedAt`. Two consecutive open questions in
  *     one thread are two items (the retired thread tail-walk said one).
@@ -51,6 +51,8 @@ export interface AttentionItem {
   title: string;
   /** Artifact id the item opens (a question's anchor artifact; a request has none). */
   artifactId?: string;
+  /** Questions carry their owner even when they have no artifact pane. */
+  ownerSessionId?: string;
   createdAt: string;
   kind: DecideKind | WaitingKind | "read" | "flag" | "held";
   /** Decisions only: the decision content's optional `stakes`. */
@@ -92,6 +94,7 @@ export interface AttentionInput {
     disconnected?: boolean;
     staleDaemon?: boolean;
     replay?: boolean;
+    replaySessionId?: string | null;
     snapshotUnavailable?: boolean;
     sessionConflict?: boolean;
     /** Unread stance holds (preflight blocks) to keep as a read-only record. */
@@ -226,14 +229,14 @@ export function computeAttention(input: AttentionInput): Attention {
   read.sort(byOldest);
   flags.sort(byOldest);
 
-  const allComments = Object.values(input.comments ?? {}).flat();
-  const openQuestions = unansweredQuestionIds(allComments);
-  const questions: AttentionItem[] = allComments
-    .filter((c) => openQuestions.has(c.id))
+  const questions: AttentionItem[] = unansweredConversationQuestions(
+    input.comments ?? {}, (system.replay ? system.replaySessionId : input.boundSessionId) ?? null,
+  )
     .map((c) => ({
       id: c.id,
       title: c.content,
       artifactId: c.target?.artifactId || undefined,
+      ownerSessionId: c.sessionId,
       createdAt: c.createdAt,
       kind: "question",
     }));
@@ -296,7 +299,7 @@ export function computeAttention(input: AttentionInput): Attention {
   if (multi || bound) {
     const sessionOf = new Map(artifacts.map((a) => [a.id, a.sessionId] as const));
     for (const it of [...decide, ...read, ...flags, ...waiting]) {
-      const sid = it.artifactId ? sessionOf.get(it.artifactId) : undefined;
+      const sid = it.ownerSessionId ?? (it.artifactId ? sessionOf.get(it.artifactId) : undefined);
       if (sid && (multi || sid !== bound)) it.sessionLabel = input.sessionLabels?.[sid] ?? sid;
     }
   }

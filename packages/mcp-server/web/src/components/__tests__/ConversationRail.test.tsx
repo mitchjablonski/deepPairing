@@ -567,6 +567,51 @@ describe("#407 — a rail reply started in one session never lands in the next",
     useConnectionStore.setState({ adapter: null, sessionId: null } as any);
   });
 
+  it("keeps the selected artifact while reading a waiting session question", async () => {
+    const { useConnectionStore } = await import("../../stores/connection");
+    useConnectionStore.setState({ sessionId: "s1" });
+    const store = useArtifactStore.getState();
+    store.addArtifact(artifact("selected"));
+    store.addArtifact(artifact("other", { title: "Other artifact" }));
+    store.openArtifact("selected");
+    store.addComment(comment({
+      id: "agent-note", artifactId: "__session__", author: "agent",
+      content: "Everything is ready for review", createdAt: "2026-04-26T10:00:00.000Z",
+    }));
+    store.addComment(comment({
+      id: "session-question", artifactId: "__session__", author: "human", intent: "question",
+      parentCommentId: "agent-note", content: "Which check should I run?", createdAt: "2026-04-26T10:01:00.000Z",
+    }));
+    store.addComment(comment({
+      id: "artifact-comment", artifactId: "other", author: "human",
+      content: "Review this change", createdAt: "2026-04-26T10:02:00.000Z",
+    }));
+
+    const openFocusedArtifact = (event: Event) => {
+      store.openArtifact((event as CustomEvent<{ artifactId: string }>).detail.artifactId);
+    };
+    window.addEventListener("dp:focus-artifact", openFocusedArtifact);
+    try {
+      render(<ConversationRail onClose={() => {}} initialFilter="unanswered" />);
+
+      expect(screen.getByText("3 comments across 1 artifact and the session conversation")).toBeInTheDocument();
+      expect(screen.getByText(/1 unanswered question/)).toBeInTheDocument();
+      expect(screen.getByText("1 thread")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /session conversation|jump to this comment/i })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByText("Session conversation"));
+      await userEvent.click(screen.getByText("Which check should I run?"));
+      await userEvent.click(screen.getByRole("button", { name: /reply in this thread/i }));
+      expect(screen.getByRole("textbox")).toBeInTheDocument();
+      expect(useArtifactStore.getState().selectedArtifactId).toBe("selected");
+
+      await userEvent.click(screen.getByRole("button", { name: /^All\b/i }));
+      await userEvent.click(screen.getByRole("button", { name: /other artifact/i }));
+      expect(useArtifactStore.getState().selectedArtifactId).toBe("other");
+    } finally {
+      window.removeEventListener("dp:focus-artifact", openFocusedArtifact);
+    }
+  });
+
   it("#837 keeps sibling artifact notes without offering replies to sibling session messages", async () => {
     const { useConnectionStore } = await import("../../stores/connection");
     useConnectionStore.setState({ sessionId: "s1" });
@@ -593,6 +638,34 @@ describe("#407 — a rail reply started in one session never lands in the next",
     act(() => useConnectionStore.setState({ sessionId: "s2" }));
     expect(screen.queryByText("Answer from this session")).toBeNull();
     expect(screen.getByText("Answer from the sibling session")).toBeInTheDocument();
+  });
+
+  it("#837 explains a read-only replay reply when another session is live", async () => {
+    const { useConnectionStore } = await import("../../stores/connection");
+    const { useReplayStore } = await import("../../stores/replay");
+    const { useToastStore } = await import("../../stores/toast");
+    useToastStore.getState().dismissAll();
+    useConnectionStore.setState({ sessionId: "live" });
+    useReplayStore.setState({ active: true, sessionId: "s1" });
+    try {
+      const note = comment({
+        id: "past", artifactId: "__session__", author: "agent",
+        content: "Archived reply", createdAt: "2026-04-26T10:00:00.000Z",
+      });
+      useArtifactStore.getState().addComment(note);
+      render(<ConversationRail onClose={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: /reply in this thread/i }));
+      await userEvent.type(screen.getByRole("textbox"), "Do we still need this?");
+      await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+      await vi.waitFor(() => expect(useToastStore.getState().toasts).toContainEqual(
+        expect.objectContaining({ title: "Commenting is disabled during replay" }),
+      ));
+      expect(screen.getByRole("textbox")).toHaveValue("Do we still need this?");
+      expect(useArtifactStore.getState().comments.__session__).toEqual([note]);
+    } finally {
+      act(() => useReplayStore.setState({ active: false, sessionId: null }));
+      useToastStore.getState().dismissAll();
+    }
   });
 
   it("a session-level (__session__) Reply resolved after switching A → B does not appear in B's rail, and nothing toasts", async () => {

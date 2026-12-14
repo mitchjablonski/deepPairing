@@ -49,7 +49,8 @@ test("#837 selecting another worker's artifact in All keeps general messages wit
     await expect(box).not.toContainText("Checking the narrow layout.");
     await send("Storage", "worker_a", "Keep the existing cache.");
 
-    await warning.getByRole("button", { name: "Switch to Layout" }).click();
+    await warning.getByRole("button", { name: "Switch to Layout" }).press("Enter");
+    await expect(box.getByRole("textbox", { name: "Message the agent in Layout", exact: true })).toBeVisible();
     await expect(box).toContainText("Checking the narrow layout.");
     // Wait for the previous worker's artifacts to rejoin the sidebar before
     // checking that its general messages did not also rejoin the history.
