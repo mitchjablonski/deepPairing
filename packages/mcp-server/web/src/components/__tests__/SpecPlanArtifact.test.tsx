@@ -466,7 +466,9 @@ describe("#883 — plan step threads stay with the reviewed version", () => {
     target: { artifactId: "plan-v" + version, stepIndex },
     ...over,
   });
-  const step = (reasoning: string) => within(screen.getByText(reasoning).closest<HTMLElement>("[data-comment-anchor]")!);
+  const step = (reasoning: string) => within(
+    screen.getByText(reasoning, { selector: '[data-comment-anchor^="step:"] *' }).closest<HTMLElement>("[data-comment-anchor]")!,
+  );
 
   beforeEach(() => useArtifactStore.getState().reset());
 
@@ -589,7 +591,9 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     id, sessionId: "s1", author: "agent", content: "Answered.", acknowledged: true,
     parentCommentId: parent, createdAt: "2026-06-01T10:05:00.000Z", target: { artifactId },
   });
-  const step = (reasoning: string) => within(screen.getByText(reasoning).closest<HTMLElement>("[data-comment-anchor]")!);
+  const step = (reasoning: string) => within(
+    screen.getByText(reasoning, { selector: '[data-comment-anchor^="step:"] *' }).closest<HTMLElement>("[data-comment-anchor]")!,
+  );
   const summary = () => within(screen.getByRole("region", { name: "Earlier plan step notes" })).getByTestId("earlier-notes-summary");
 
   beforeEach(() => {
@@ -701,17 +705,24 @@ describe("#885 — earlier plan notes: open vs settled, resolve on the source", 
     useReplayStore.setState({ active: true, cursor: "" });
     render(<PlanArtifact artifact={successor} />);
     expect(summary()).toHaveTextContent(/^Earlier notes \(2\)$/);
+    expect(screen.getByRole("button", { name: "View on v1, step 1" })).not.toHaveAccessibleDescription(/unanswered|replied|resolved/);
   });
 
-  it("View on vN buttons are at least 24px tall", () => {
-    const original = plan([privateDrafts], 1);
+  it("Earlier notes keep a 44px target and distinct source steps for repeated headings", () => {
+    const original = plan([privateDrafts, retrySave], 1);
     const successor = plan([retrySave], 2);
-    useArtifactStore.setState({ artifacts: [original, successor], comments: { [original.id]: [note("n", 1, 0)] } });
+    useArtifactStore.setState({
+      artifacts: [original, successor],
+      comments: { [original.id]: [note("privacy", 1, 0), note("retry", 1, 1)] },
+    });
     render(<PlanArtifact artifact={successor} />);
-    const jump = screen.getByRole("button", { name: "View on v1, step 1" });
-    // jsdom has no layout: assert the 24px minimum the class guarantees.
-    expect(jump.className).toMatch(/(^|\s)min-h-\[24px\](\s|$)/);
-    expect(jump.className).toMatch(/inline-flex/);
+    const earlierNotes = within(screen.getByRole("region", { name: "Earlier plan step notes" }));
+    for (const index of [1, 2]) {
+      const jump = earlierNotes.getByRole("button", { name: "View on v1, step " + index });
+      expect(jump).toHaveClass("min-h-[44px]");
+      expect(jump).toHaveAccessibleDescription("Review save behavior");
+    }
+    expect(summary()).toHaveTextContent(/^Earlier notes: 2 unanswered$/);
   });
 
   it("resolves the person's open question from the source view, only that comment", async () => {

@@ -310,7 +310,12 @@ export function suggestedAliasesOf(raw: unknown): { accepted: string[]; dropped:
 
 export async function recordStance(
   store: Required<Pick<IStore, "addStance">>,
-  input: { what: unknown; why: unknown; addedVia: StanceAddedVia; requestedBy: StanceRequestedBy; suggestedAliases?: unknown },
+  input: {
+    what: unknown; why: unknown; addedVia: StanceAddedVia; requestedBy: StanceRequestedBy; suggestedAliases?: unknown;
+    /** #866 slice 2 review — HUMAN-confirmed aliases, already validated
+     *  (validateStanceAliasEdit). Only `stance add --also` passes these. */
+    confirmedAliases?: string[];
+  },
 ): Promise<RecordStanceOutcome> {
   const v = validateStanceInput(input);
   if (!v.ok) return { status: "invalid", error: v.error };
@@ -324,7 +329,14 @@ export async function recordStance(
     requestedBy: input.requestedBy,
     maxRows: MAX_PROJECT_STANCES,
     ...(suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {}),
+    ...(input.confirmedAliases?.length ? { confirmedAliases: input.confirmedAliases } : {}),
   });
+  if (result.status === "aliases_full") {
+    return {
+      status: "invalid",
+      error: `This stance already has other names: a stance can have at most ${result.max} aliases (this would make ${result.count}). Remove one first (\`deeppairing stance alias <id> remove <alias>\`), then add this again.`,
+    };
+  }
   if (result.status === "cap_reached") {
     return {
       status: "invalid",

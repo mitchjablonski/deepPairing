@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { RejectAliasesField, checkRejectAliases, splitRejectAliases } from "./RejectAliasesField";
 import { useInFocusView } from "../../lib/focusMode";
 import { RESPOND_COMPOSER_TYPES } from "../../lib/respondComposer";
 import { useIsPresent } from "motion/react";
@@ -60,6 +61,8 @@ interface FooterState {
   submitting: boolean;
   rejecting: boolean;
   rejectConcept: string;
+  /** #866 slice 2 — "Other names for this?" (comma- or line-separated). */
+  rejectAliases: string;
   /** Armed auto/keyboard-approve countdown; null = disarmed. */
   countdown: number | null;
   countdownMax: number;
@@ -81,6 +84,7 @@ export const INITIAL_FOOTER_STATE: FooterState = {
   submitting: false,
   rejecting: false,
   rejectConcept: "",
+  rejectAliases: "",
   countdown: null,
   countdownMax: COUNTDOWN_SECONDS,
   countdownPaused: false,
@@ -102,6 +106,7 @@ type FooterAction =
   | { type: "actionSucceeded" }
   | { type: "respondSucceeded"; sent?: string }
   | { type: "rejectConceptTyped"; concept: string }
+  | { type: "rejectAliasesTyped"; aliases: string }
   | { type: "sentinel"; atEnd: boolean }
   | { type: "expand" }
   | { type: "minimize" };
@@ -133,9 +138,9 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
     case "tick":
       return s.countdown === null ? s : { ...s, countdown: s.countdown - 1 };
     case "beginReject":
-      return { ...cancelled(s), rejecting: true, rejectConcept: a.concept };
+      return { ...cancelled(s), rejecting: true, rejectConcept: a.concept, rejectAliases: "" };
     case "cancelReject":
-      return { ...s, rejecting: false };
+      return s.submitting ? s : { ...s, rejecting: false };
     case "submitStart":
       return { ...cancelled(s), submitting: true };
     case "submitEnd":
@@ -144,7 +149,7 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
       // Only on success — a failed action keeps the text to retry. (Terminal
       // actions unmount the interactive footer anyway; the clearing matters
       // for state hygiene, not visibly.)
-      return { ...s, comment: "", rejecting: false, rejectConcept: "" };
+      return { ...s, comment: "", rejecting: false, rejectConcept: "", rejectAliases: "" };
     case "respondSucceeded":
       // E6 review — Respond keeps an open reject panel AND the user's edited
       // concept (main's behavior): a clarifying comment mid-reject must not
@@ -157,6 +162,8 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
       // only). Routing it through beginReject re-ran the cancel semantics —
       // convergent, but the machine should say what it does.
       return { ...s, rejectConcept: a.concept };
+    case "rejectAliasesTyped":
+      return { ...s, rejectAliases: a.aliases };
     case "sentinel":
       // B7' — reaching the end re-opens a minimized panel (rising edge only:
       // minimizing while AT the end sticks until you scroll away and return).
@@ -173,6 +180,10 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
       return { ...s, userCollapsed: true, forceExpanded: false };
   }
 }
+
+// #866 slice 2 — the "Other names" field and its checks live in their own
+// module (also used by "Never suggest this"); re-exported for existing imports.
+export { splitRejectAliases, checkRejectAliases, REJECT_ALIAS_MAX, REJECT_ALIASES_PER_STANCE } from "./RejectAliasesField";
 
 /** Sol (#670) — the confirm ignores activation for this long after arming. */
 const DISMISS_CONFIRM_DELAY_MS = 400;
@@ -203,7 +214,7 @@ export function ArtifactStatusActions({
   // openArtifactExact will accept), never one from later in the history.
   const replayCursor = useReplayStore((s) => (s.active ? s.cursor : ""));
   const successor = useArtifactStore((s) => s.artifacts.find((a) =>
-    a.parentId === artifact.id && !(replayCursor && a.createdAt > replayCursor)));
+    a.parentId === artifact.id && a.sessionId === artifact.sessionId && !(replayCursor && a.createdAt > replayCursor)));
   const autonomyLevel = useConnectionStore((s) => s.autonomyLevel);
   const commentRef = useRef<HTMLTextAreaElement>(null);
 
@@ -228,7 +239,7 @@ export function ArtifactStatusActions({
   // #465 (state G rule 1) — act buttons disable while this tab is disconnected.
   const offline = useOfflineReason();
   const {
-    comment, submitting, rejecting, rejectConcept,
+    comment, submitting, rejecting, rejectConcept, rejectAliases,
     countdown, countdownMax, countdownPaused, countdownAuto,
     atEnd, forceExpanded, userCollapsed,
   } = state;
@@ -249,6 +260,14 @@ export function ArtifactStatusActions({
   const openSugRef = useRef(openSug);
   openSugRef.current = openSug;
   const [approveConfirm, setApproveConfirm] = useState(false);
+  // #866 slice 2 review — an "Other names" problem found before anything posts.
+  const [aliasError, setAliasError] = useState<string | null>(null);
+  // #866 slice 2 review — the reject reason already posted as a comment by a
+  // reject whose status half then failed; a retry with the same text must not
+  // post it again.
+  // `id` is the server's comment id: the status call names it so the route
+  // writes no second copy (one writer for the reason, #866 round 4).
+  const postedRejectReasonRef = useRef<{ text: string; id?: string } | null>(null);
   // #686 P2d — the daemon refused a skeleton plan approve (stale view / open
   // line comments); shown in place next to the approve control.
   // #792 — keyed to the revision it answers, so a live revision hides it.
@@ -729,7 +748,7 @@ export function ArtifactStatusActions({
     action: "approved" | "revised" | "rejected",
     opts?: { bypassSuggestionGate?: boolean; acknowledgeOpenComments?: boolean },
   ) => {
-    if (offline) return; // #465 — keyboard/⌘⏎ paths too, not only the buttons
+    if (submitting || offline) return; // Keyboard paths can still reach this while the buttons are disabled.
     if (!presentRef.current) return; // #623 — never act on a pane that is leaving
     // #686 P2d — the parent owns approval while it hides Approve (Plan's
     // "Approve with modifications"); no path here may approve the plan as-is.
@@ -745,6 +764,12 @@ export function ArtifactStatusActions({
     // note POST can wait while a live plan refresh changes the store.
     const activatedRevision = artifact.updatedAt;
     const reviewedRevision = action === "approved" && artifact.type === "plan" ? activatedRevision : undefined;
+    // #866 slice 2 review — check the other names before ANYTHING posts.
+    if (action === "rejected" && !suppressRejectConcept) {
+      const aliasProblem = checkRejectAliases(splitRejectAliases(rejectAliases));
+      setAliasError(aliasProblem);
+      if (aliasProblem) return;
+    }
     setApproveConfirm(false);
     setApproveRefusal(null);
     dispatch({ type: "submitStart" });
@@ -753,11 +778,26 @@ export function ArtifactStatusActions({
       const trimmedComment = comment.trim();
       // The page status route owns this reason and binds its comment to the
       // verdict. A separate Respond would duplicate the same submission.
-      const statusOwnsReason = artifact.type === "page" && action !== "approved";
-      if (trimmedComment && !statusOwnsReason) {
+      // #866 slice 2 review — a reject carrying other names: the status route
+      // owns the reason too, so a refused name stores no comment at all (it
+      // refuses before writing anything) and a corrected retry stores one.
+      const rejectNames = action === "rejected" && !suppressRejectConcept ? splitRejectAliases(rejectAliases) : [];
+      const statusOwnsReason = (artifact.type === "page" && action !== "approved") || rejectNames.length > 0;
+      const reasonAlreadyPosted = action === "rejected" && postedRejectReasonRef.current?.text === trimmedComment;
+      if (trimmedComment && !statusOwnsReason && !reasonAlreadyPosted) {
         const sessionAtComment = useConnectionStore.getState().sessionId;
-        await submitComment(artifact.id, trimmedComment);
+        // #866 round 5 — a reject takes the reason comment's id from the POST
+        // receipt itself (never a search of the store, which a same-session
+        // reset can empty while the POST is in flight). Other actions keep the
+        // exact two-argument call.
+        let postedId: string | undefined;
+        if (action === "rejected") {
+          await submitComment(artifact.id, trimmedComment, undefined, { onPosted: (id) => { postedId = id; } });
+        } else {
+          await submitComment(artifact.id, trimmedComment);
+        }
         commentPosted = true;
+        if (action === "rejected") postedRejectReasonRef.current = { text: trimmedComment, ...(postedId ? { id: postedId } : {}) };
         // #407 review — the tab SWITCHED sessions while the comment was in the
         // air (it still went to this artifact's session). The status half must
         // not follow: it would post this artifact's id under the NEW binding.
@@ -786,7 +826,23 @@ export function ArtifactStatusActions({
           ...(opts?.acknowledgeOpenComments ? { acknowledgeOpenComments: true } : {}),
         });
       } else {
-        await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
+        // #866 slice 2 — the other names the human typed at the reject step
+        // (never on a debrief reject, which records no stance).
+        const aliases = rejectNames;
+        // #866 round 4 — the reason comment this reject already posted (this
+        // attempt or an earlier one whose status half failed): named, so the
+        // route records the reason without storing a second copy.
+        const posted = action === "rejected" && trimmedComment && postedRejectReasonRef.current?.text === trimmedComment
+          ? postedRejectReasonRef.current.id : undefined;
+        // Callers without names or a posted reason keep the exact four-argument call shape.
+        if (aliases.length > 0 || posted) {
+          await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept, undefined, {
+            ...(aliases.length > 0 ? { aliases } : {}),
+            ...(posted ? { reasonCommentId: posted } : {}),
+          });
+        } else {
+          await updateArtifactStatus(artifact.id, action, trimmedComment || undefined, concept);
+        }
       }
       // Q2 — a reject that CARRIED A CONCEPT is the moment a cross-project
       // memory key was just created (and the human was just told so by the
@@ -802,6 +858,7 @@ export function ArtifactStatusActions({
           .getState()
           .noteStanceRecorded(useConnectionStore.getState().sessionId);
       }
+      postedRejectReasonRef.current = null;
       dispatch({ type: "actionSucceeded" }); // only on success — a failed action keeps the text to retry
       retireRespondDraft(); // Sol (#672) — the note went with the action
     } catch (err) {
@@ -1119,6 +1176,7 @@ export function ArtifactStatusActions({
             : `Respond to the agent on this artifact…  (⌘⏎ to send · empty ⌘⏎ = approve in ${KEYBOARD_CONFIRM_SECONDS}s)`
         }
         value={comment}
+        readOnly={rejecting && submitting}
         // B6 review — once the user engages the panel, latch it open:
         // otherwise select-all-delete while scrolled mid-artifact flipped
         // `expanded` false and unmounted the textarea UNDER their cursor.
@@ -1127,6 +1185,7 @@ export function ArtifactStatusActions({
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
+            if (submitting) return;
             if (comment.trim()) {
               handleRespond();
             } else if (!hideApprove && !rejecting) {
@@ -1139,8 +1198,8 @@ export function ArtifactStatusActions({
               // (typing or Cancel/Esc disarms it).
               // Sol P2 — the same act-eligibility guards handleAction has:
               // never arm an approval while offline (the countdown's zero tick
-              // writes via the store directly), on a leaving pane, or mid-submit.
-              if (offline || !presentRef.current || submitting) return;
+              // writes via the store directly) or on a leaving pane.
+              if (offline || !presentRef.current) return;
               if (confirmDismissRef.current) return; // Sol (#670) — Dismiss confirmation open
               if (openSugRef.current.total > 0) setApproveConfirm(true);
               else dispatch({ type: "armCountdown", seconds: KEYBOARD_CONFIRM_SECONDS });
@@ -1161,8 +1220,8 @@ export function ArtifactStatusActions({
         </div>
       )}
 
-      {/* Primary action: Respond (pair programming default) */}
-      <div className="flex items-center gap-2">
+      {/* Let the actions wrap to the available pane width, even beside a sidebar. */}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => void handleRespond()}
           disabled={(submitting || !comment.trim()) || !!offline}
@@ -1189,7 +1248,7 @@ export function ArtifactStatusActions({
         <span className="text-2xs text-text-muted">or</span>
 
         {/* Secondary terminal actions as outline pills */}
-        <div className="flex gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap gap-1.5">
           {!hideApprove && (
             <button
               onClick={() => handleAction("approved")}
@@ -1262,6 +1321,7 @@ export function ArtifactStatusActions({
             id="reject-concept"
             autoFocus
             value={rejectConcept}
+            readOnly={submitting}
             onChange={(e) => dispatch({ type: "rejectConceptTyped", concept: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); handleAction("rejected"); }
@@ -1274,6 +1334,25 @@ export function ArtifactStatusActions({
           {agentConcept && (
             <div className="text-[10px] text-text-muted">
               Pre-filled from the agent’s named concept — edit it to match how <em>you’d</em> phrase the rule.
+            </div>
+          )}
+          {/* #866 slice 2 — other names for the same approach, in the human's
+              own words. Collapsed by default; a match on one asks, never blocks. */}
+          <details className="text-2xs" data-testid="reject-aliases">
+            <summary className="cursor-pointer select-none text-text-muted hover:text-text-secondary w-fit">
+              Other names for this? (optional)
+            </summary>
+            <RejectAliasesField
+              value={rejectAliases}
+              disabled={submitting}
+              invalid={!!aliasError}
+              onChange={(v) => { setAliasError(null); dispatch({ type: "rejectAliasesTyped", aliases: v }); }}
+              onCancel={() => dispatch({ type: "cancelReject" })}
+            />
+          </details>
+          {aliasError && (
+            <div role="alert" className="text-[10px] text-accent-red">
+              {aliasError} Nothing was sent.
             </div>
           )}
           <div className="flex items-center gap-2">
