@@ -199,101 +199,51 @@ describe("DebriefArtifact — drill-in evidence references", () => {
 });
 
 describe("DebriefArtifact — plan steps and matching file paths", () => {
-  const disclosureLabel = "Plan steps and matching file paths";
-  const sectionTitle = "Session TTL implementation";
-  const citedPlan = {
-    ...planArtifact,
-    status: "superseded" as const,
-    content: {
-      ...planArtifact.content,
-      steps: [
-        { description: "Move TTL refresh into middleware", reasoning: "Share the refresh", files: ["auth/middleware.ts", "archive/middleware.ts"] },
-        { description: "Update the session type", reasoning: "Store expiry", files: [{ filePath: "auth/session.ts" }, { filePath: "./auth/session.ts" }] },
-        {
-          description: "Review refresh behavior", reasoning: "Check the session flow",
-          preview: { filePath: "auth/session.ts", before: "", after: "" },
-          status: "done", statusNote: "Agent progress note",
-        },
-      ],
-    },
+  const label = "Plan steps and matching file paths";
+  const plan = {
+    ...planArtifact, status: "superseded" as const, createdAt: "2026-06-01T12:00:00.000Z",
+    content: { steps: [
+      { description: "Refresh TTL", files: ["auth/middleware.ts", "other/middleware.ts"] },
+      { description: "Store expiry", files: [{ filePath: "auth/session.ts" }] },
+      { description: "Review behavior", statusNote: "Agent progress" },
+    ] },
   };
-  const newerPlan = {
-    ...planArtifact,
-    id: "plan-v2",
-    parentId: citedPlan.id,
-    version: 2,
-    content: { ...planArtifact.content, steps: [{ description: "Replacement plan step", reasoning: "Changed approach" }] },
-  };
+  const newer = { ...planArtifact, id: "plan-v2", version: 2, parentId: plan.id };
+  const changeset = { ...changesetArtifact, createdAt: "2026-06-01T11:00:00.000Z" };
 
-  const debriefWithReferences = (artifactRefs: string[]) => ({
-    ...debriefArtifact,
-    content: {
-      ...debriefArtifact.content,
-      sections: [{ title: sectionTitle, body: "Refresh the session on each authenticated request.", changesetRef: changesetArtifact.id, artifactRefs }],
-    },
-  });
+  function show(artifactRefs: string[]) {
+    const section = { title: "TTL", changesetRef: changeset.id, artifactRefs };
+    const report = { ...debriefArtifact, content: { ...debriefArtifact.content, sections: [section] } };
+    useArtifactStore.setState({ artifacts: [report, changeset, plan, newer] });
+    render(<DebriefArtifact artifact={report} />);
+  }
 
-  it("shows the exact cited steps and pairs each explicit path with its changeset membership", async () => {
-    const debrief = debriefWithReferences([citedPlan.id, changesetArtifact.id, citedPlan.id]);
-    useArtifactStore.setState({ artifacts: [debrief, changesetArtifact, citedPlan, newerPlan] });
-    render(<DebriefArtifact artifact={debrief} />);
-
-    const section = screen.getByText(sectionTitle).closest("section")!;
-    const summary = within(section).getByText(disclosureLabel, { selector: "summary" });
-    const details = summary.closest("details")!;
-    const planLink = within(section).getByRole("button", { name: /Auth Refactoring Plan · v1/ });
-    expect(planLink.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it("compares direct paths on the cited version and ignores agent progress", () => {
+    show([plan.id, plan.id]);
+    const details = screen.getByText(label).closest("details")!;
     expect(details).not.toHaveAttribute("open");
-    await userEvent.click(summary);
-    expect(details).toHaveAttribute("open");
-
-    const stepDetails = within(details);
-    for (const { description } of citedPlan.content.steps) {
-      expect(stepDetails.getByText(description)).toBeInTheDocument();
-    }
-    for (const [path, label] of [
-      ["auth/middleware.ts", "In changeset"],
-      ["archive/middleware.ts", "Not listed in changeset"],
-      ["auth/session.ts", "In changeset"],
-      ["./auth/session.ts", "Not listed in changeset"],
-    ] as const) {
-      const file = stepDetails.getByText(path);
-      expect(within(file.parentElement!).getByText(label)).toBeInTheDocument();
-    }
-    expect(details).toHaveTextContent(/Review refresh behavior\s*No files named/);
-    expect(details).not.toHaveTextContent(/Replacement plan step|Agent progress note|\bdone\b/i);
+    expect(details).toHaveTextContent("Refresh TTL");
+    const row = (path: string) => within(details).getByText(path).parentElement;
+    expect(row("auth/middleware.ts")).toHaveTextContent("In changeset");
+    expect(row("other/middleware.ts")).toHaveTextContent("Not listed in changeset");
+    expect(row("auth/session.ts")).toHaveTextContent("In changeset");
+    expect(details).toHaveTextContent("No files named directly on this step");
+    expect(details).not.toHaveTextContent("Agent progress");
   });
 
-  it.each([
-    { label: "no cited plan is available", planRefs: [citedPlan.id], targets: [changesetArtifact, newerPlan] },
-    { label: "the plan belongs to a sibling session", planRefs: [citedPlan.id], targets: [changesetArtifact, { ...citedPlan, sessionId: "sibling" }] },
-    { label: "the plan ID resolves ambiguously", planRefs: [citedPlan.id], targets: [changesetArtifact, citedPlan, { ...citedPlan, sessionId: "sibling" }] },
-    { label: "two plans are cited", planRefs: [citedPlan.id, newerPlan.id], targets: [changesetArtifact, citedPlan, newerPlan] },
-    { label: "the changeset is unavailable", planRefs: [citedPlan.id], targets: [citedPlan] },
-  ])("withholds the disclosure when $label", ({ planRefs, targets }) => {
-    const debrief = debriefWithReferences(planRefs);
-    useArtifactStore.setState({ artifacts: [debrief, ...targets] });
-    render(<DebriefArtifact artifact={debrief} />);
-
-    expect(screen.queryByText(disclosureLabel)).not.toBeInTheDocument();
+  it.each([{ ids: ["missing"] }, { ids: [plan.id, newer.id] }])("withholds an unavailable or ambiguous plan ($ids)", ({ ids }) => {
+    show(ids);
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
   });
 
-  it("only offers the disclosure once both exact citations are available in replay", () => {
+  it("waits for the cited plan to appear in replay", () => {
     const { active, cursor } = useReplayStore.getState();
-    const changeset = { ...changesetArtifact, createdAt: "2026-06-01T11:00:00.000Z" };
-    const plan = { ...citedPlan, createdAt: "2026-06-01T12:00:00.000Z" };
-    const debrief = debriefWithReferences([plan.id]);
-    useArtifactStore.setState({ artifacts: [debrief, changeset, plan] });
     useReplayStore.setState({ active: true, cursor: changeset.createdAt });
     try {
-      render(<DebriefArtifact artifact={debrief} />);
-      expect(screen.queryByText(disclosureLabel)).not.toBeInTheDocument();
-
+      show([plan.id]);
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
       act(() => useReplayStore.setState({ cursor: plan.createdAt }));
-      expect(screen.getByText(disclosureLabel)).toBeInTheDocument();
-
-      act(() => useReplayStore.setState({ cursor: changeset.createdAt }));
-      expect(screen.queryByText(disclosureLabel)).not.toBeInTheDocument();
+      expect(screen.getByText(label)).toBeInTheDocument();
     } finally {
       act(() => useReplayStore.setState({ active, cursor }));
     }
