@@ -101,5 +101,4 @@ jobs:
           assert source.count(old_entry) == source.count(old_pack) == 1
           path.write_text(source.replace(old_entry, 'const entry = process.env.DP_REGISTRY_CLI_ENTRY; if (!entry) throw new Error("Missing published CLI entry");').replace(old_pack, '\n    if (!process.env.DP_REGISTRY_CLI_ENTRY && process.platform !== "win32") {\n'))
           PY
-          pnpm --filter @deeppairing/mcp-server exec playwright test standalone-session.e2e.ts --grep 'standalone CLI resumes the exact session and reads browser feedback without consuming it off --reporter=line
- --trace off --reporter=line
+          pnpm --filter @deeppairing/mcp-server exec playwright test standalone-session.e2e.ts --grep 'standalone CLI resumes the exact session and reads browser feedback without consuming it$' --trace off --reporter=line
