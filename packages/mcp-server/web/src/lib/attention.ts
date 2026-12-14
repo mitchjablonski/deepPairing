@@ -229,9 +229,8 @@ export function computeAttention(input: AttentionInput): Attention {
   read.sort(byOldest);
   flags.sort(byOldest);
 
-  const questions: AttentionItem[] = unansweredConversationQuestions(
-    input.comments ?? {}, (system.replay ? system.replaySessionId : input.boundSessionId) ?? null,
-  )
+  const displayedSessionId = (system.replay ? system.replaySessionId : input.boundSessionId) ?? null;
+  const questions: AttentionItem[] = unansweredConversationQuestions(input.comments ?? {}, displayedSessionId)
     .map((c) => ({
       id: c.id,
       title: c.content,
@@ -291,16 +290,15 @@ export function computeAttention(input: AttentionInput): Attention {
   }
 
   // #457 D2 — name the session on every item when more than one is merged.
-  // #465 N1 — …and on any item NOT from the tab's bound session, even when that
+  // #465 N1 — …and on any item outside the displayed session, even when that
   // sibling is the only session contributing.
   const sessionIds = new Set(artifacts.map((a) => a.sessionId).filter(Boolean));
   const multi = sessionIds.size > 1;
-  const bound = input.boundSessionId ?? null;
-  if (multi || bound) {
+  if (multi || displayedSessionId) {
     const sessionOf = new Map(artifacts.map((a) => [a.id, a.sessionId] as const));
     for (const it of [...decide, ...read, ...flags, ...waiting]) {
       const sid = it.ownerSessionId ?? (it.artifactId ? sessionOf.get(it.artifactId) : undefined);
-      if (sid && (multi || sid !== bound)) it.sessionLabel = input.sessionLabels?.[sid] ?? sid;
+      if (sid && (multi || sid !== displayedSessionId)) it.sessionLabel = input.sessionLabels?.[sid] ?? sid;
     }
   }
 

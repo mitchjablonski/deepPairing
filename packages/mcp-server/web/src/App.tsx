@@ -1462,7 +1462,9 @@ function LiveApp() {
           onClose={closeTaste}
         />
       )}
-      {showConversation && <ConversationRail initialFilter={conversationFilter} onClose={() => setShowConversation(false)} />}
+      {showConversation && (
+        <ConversationRail filter={conversationFilter} onFilterChange={setConversationFilter} onClose={() => setShowConversation(false)} />
+      )}
 
       {/* U3 — themed "ask the agent about this artifact" composer (q shortcut) */}
       {askArtifact && (
