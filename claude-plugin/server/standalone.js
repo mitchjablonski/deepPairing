@@ -47851,6 +47851,18 @@ function watchTranscriptLabel(opts) {
   };
 }
 
+// src/standalone-banner.ts
+function formatStartupBanner(args) {
+  const findHint = args.pluginManaged ? "Ask Claude for the companion URL (`get_companion_url`), or check `.deeppairing/daemon.json` anytime to find it." : "Run `deeppairing url --open` (or `deeppairing port`) anytime to find or open it.";
+  return `
+  deepPairing is running.
+  Companion UI: http://localhost:${args.port}
+  ${findHint}
+  Session: ${args.sessionId}
+
+`;
+}
+
 // src/standalone.ts
 import fs21 from "node:fs";
 import path24 from "node:path";
@@ -47931,7 +47943,8 @@ async function main() {
       }
     });
   }
-  if (isPluginManaged()) {
+  const pluginManaged = isPluginManaged();
+  if (pluginManaged) {
     try {
       const result = ensureCheckpointHook(projectWorktree?.workspaceRoot ?? projectRoot);
       log(`Checkpoint hook${result.ok ? "" : " warning (non-fatal)"}: ${result.message}`);
@@ -47939,15 +47952,7 @@ async function main() {
       log(`Checkpoint hook warning (non-fatal): ${err}`);
     }
   }
-  process.stderr.write(
-    `
-  deepPairing is running.
-  Companion UI: http://localhost:${port}
-  Run \`deeppairing url --open\` (or \`deeppairing port\`) anytime to find or open it.
-  Session: ${sessionId}
-
-`
-  );
+  process.stderr.write(formatStartupBanner({ port, sessionId, pluginManaged }));
   const noop = () => {
   };
   const mcp = createMcpServer(client, noop, port, { projectRoot });
