@@ -16497,10 +16497,18 @@ var DecisionRejectBodySchema = external_exports.object({
   feedback: external_exports.string().trim().min(3).max(2e3),
   concept: external_exports.string().trim().max(200).optional(),
   reviewedRevision: external_exports.string().max(64).optional(),
-  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional()
+  requestId: external_exports.string().uuid().transform((id) => id.toLowerCase()).optional(),
+  /** #866 slice 2 — `deeppairing decide … --also`: other names the human
+   *  typed for the rejected framing, saved as confirmed aliases on the stance
+   *  this reject records (validated like POST /api/stances/:id/aliases). */
+  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
 });
 var DecisionOptionNeverSuggestBodySchema = external_exports.object({
-  reason: external_exports.string().max(2e3).optional()
+  reason: external_exports.string().max(2e3).optional(),
+  /** #866 slice 2 — other names the human typed for this option, saved as
+   *  confirmed aliases on the stance it records (validated like
+   *  POST /api/stances/:id/aliases). */
+  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional()
 });
 var StatusUpdateBodySchema = external_exports.object({
   status: external_exports.enum(["approved", "revised", "rejected", "obsolete"]),
@@ -16512,6 +16520,22 @@ var StatusUpdateBodySchema = external_exports.object({
    * explicitly is what lets a future paraphrase get caught across projects.
    */
   concept: external_exports.string().optional(),
+  /**
+   * #866 slice 2 — on reject only: other names for the rejected approach,
+   * typed by the human in the companion's reject step ("Other names for
+   * this?"). Saved as confirmed aliases on the resulting stance (a match on
+   * one ASKS, never blocks), validated server-side exactly like
+   * POST /api/stances/:id/aliases. Absent or empty = no change.
+   */
+  aliases: external_exports.array(external_exports.string().max(500)).max(64).optional(),
+  /**
+   * #866 slice 2 review — on reject only: the id of the human comment that
+   * already carries this reason (posted by an earlier attempt of the same
+   * reject whose status half failed). When it names a human comment on this
+   * artifact with exactly this text, the route records the reason in the
+   * ledger but writes no second comment. Anything else is ignored.
+   */
+  reasonCommentId: external_exports.string().max(64).optional(),
   /**
    * #521 — marks an approval as the confidence auto-approve countdown (not a
    * human click). The server re-checks, at commit, that the current autonomy
@@ -18056,7 +18080,7 @@ var STANCE_ALLOW_ASK_SCRIPT = `#!/bin/sh
 # deepPairing \u2014 narrow Bash check for \`stance allow\` / \`retire\` / \`alias\` (#470, #620, #866). GENERATED, do not
 # edit: source is packages/mcp-server/src/hooks/stance-allow-ask.ts.
 # If the agent's Bash command contains "stance allow", "stance retire" or "stance alias" (case-insensitive, any
-# whitespace between, after decoding JSON escapes), ask the human first.
+# whitespace between, after decoding JSON escapes), or "stance add" with "--also", ask the human first.
 # It also asks before a shell command containing "remote invite" or "deeppairing decide".
 # Every other command: no output, exit 0. A substring check, not a parser.
 LC_ALL=C awk -v sq="'" '
@@ -18103,7 +18127,7 @@ END {
     gsub(/\\$\\{ifs\\}|\\$ifs/, " ", cmd)
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
     inv = inv || (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
-    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/)
+    st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/ || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+add([^a-z0-9_]|$)/ && cmd ~ /--also/) || (cmd ~ /api\\/artifacts\\/[^ \\t\\r\\n]*\\/status/ && cmd ~ /aliases/))
     dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_./@-]*)?|@deeppairing\\/mcp-server(@[0-9a-z._-]+)?|init\\.js|standalone\\.js)[ \\t\\r\\n\\v\\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\\/decisions\\/[^ \\t\\r\\n]*/)
     rest = substr(rest, RSTART + RLENGTH)
   }
@@ -19091,7 +19115,7 @@ function shouldAutoOpenBrowser(env) {
   return openFlag !== "0" && openFlag !== "false" && openFlag !== "no";
 }
 var AUTO_OPEN_ENV = "DEEPPAIRING_AUTO_OPEN";
-var DEFAULT_AUTO_OPEN_MODE = "always";
+var DEFAULT_AUTO_OPEN_MODE = "first";
 var AUTO_OPEN_COALESCE_MS = 2 * 6e4;
 var MAX_LAUNCH_ATTEMPTS = 3;
 function resolveAutoOpenMode(raw) {
@@ -19252,7 +19276,7 @@ function autoOpenDoctorLines(cwd, opts = {}) {
     lockWarn = lock.warn;
     details.push(...lock.lines);
   }
-  details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL.");
+  details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL. Run `deeppairing url --open` (or `deeppairing port`) to find or open it.");
   return [{
     mark: anyInvalid || lockWarn ? "warn" : "info",
     text: `Companion auto-open (${AUTO_OPEN_ENV}) as visible to doctor${anyInvalid ? ": an INVALID value is set" : ""}`,

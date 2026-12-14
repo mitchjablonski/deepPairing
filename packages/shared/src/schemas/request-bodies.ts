@@ -140,6 +140,10 @@ export const DecisionRejectBodySchema = z.object({
   concept: z.string().trim().max(200).optional(),
   reviewedRevision: z.string().max(64).optional(),
   requestId: z.string().uuid().transform((id) => id.toLowerCase()).optional(),
+  /** #866 slice 2 — `deeppairing decide … --also`: other names the human
+   *  typed for the rejected framing, saved as confirmed aliases on the stance
+   *  this reject records (validated like POST /api/stances/:id/aliases). */
+  aliases: z.array(z.string().max(500)).max(64).optional(),
 });
 export type DecisionRejectBody = z.infer<typeof DecisionRejectBodySchema>;
 
@@ -148,6 +152,10 @@ export type DecisionRejectBody = z.infer<typeof DecisionRejectBodySchema>;
 // rejected stance. Picking a different option no longer does this implicitly.
 export const DecisionOptionNeverSuggestBodySchema = z.object({
   reason: z.string().max(2000).optional(),
+  /** #866 slice 2 — other names the human typed for this option, saved as
+   *  confirmed aliases on the stance it records (validated like
+   *  POST /api/stances/:id/aliases). */
+  aliases: z.array(z.string().max(500)).max(64).optional(),
 });
 export type DecisionOptionNeverSuggestBody = z.infer<typeof DecisionOptionNeverSuggestBodySchema>;
 
@@ -163,6 +171,22 @@ export const StatusUpdateBodySchema = z.object({
    * explicitly is what lets a future paraphrase get caught across projects.
    */
   concept: z.string().optional(),
+  /**
+   * #866 slice 2 — on reject only: other names for the rejected approach,
+   * typed by the human in the companion's reject step ("Other names for
+   * this?"). Saved as confirmed aliases on the resulting stance (a match on
+   * one ASKS, never blocks), validated server-side exactly like
+   * POST /api/stances/:id/aliases. Absent or empty = no change.
+   */
+  aliases: z.array(z.string().max(500)).max(64).optional(),
+  /**
+   * #866 slice 2 review — on reject only: the id of the human comment that
+   * already carries this reason (posted by an earlier attempt of the same
+   * reject whose status half failed). When it names a human comment on this
+   * artifact with exactly this text, the route records the reason in the
+   * ledger but writes no second comment. Anything else is ignored.
+   */
+  reasonCommentId: z.string().max(64).optional(),
   /**
    * #521 — marks an approval as the confidence auto-approve countdown (not a
    * human click). The server re-checks, at commit, that the current autonomy

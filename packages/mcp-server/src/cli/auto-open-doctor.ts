@@ -104,7 +104,7 @@ export function autoOpenDoctorLines(
     lockWarn = lock.warn;
     details.push(...lock.lines);
   }
-  details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL.");
+  details.push("The daemon reads its own environment; doctor is a separate process and cannot see the daemon's effective value. When the companion isn't opened, daemon.log names its URL. Run `deeppairing url --open` (or `deeppairing port`) to find or open it.");
   return [{
     mark: anyInvalid || lockWarn ? "warn" : "info",
     text: `Companion auto-open (${AUTO_OPEN_ENV}) as visible to doctor${anyInvalid ? ": an INVALID value is set" : ""}`,

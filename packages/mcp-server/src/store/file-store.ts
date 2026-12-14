@@ -192,6 +192,25 @@ function withAliasList<K extends "aliases" | "suggestedAliases">(key: K, raw: un
   return list.length ? ({ [key]: list } as Partial<Record<K, string[]>>) : {};
 }
 
+/** #866 slice 2 review — the aliases a row would have with `confirmed` added
+ *  (case-insensitive, first spelling kept), uncapped so the caller can refuse. */
+function aliasesWith(row: RejectedApproach | undefined, confirmed: readonly string[]): string[] {
+  return cleanStanceAliases([...(row?.aliases ?? []), ...confirmed], Number.MAX_SAFE_INTEGER);
+}
+
+/** #866 slice 2 review — put human-confirmed aliases on a row; a confirmed
+ *  name leaves the inert suggestion list. True when the row changed. */
+function applyConfirmedAliases(row: RejectedApproach, confirmed: readonly string[]): boolean {
+  if (confirmed.length === 0) return false;
+  const aliases = aliasesWith(row, confirmed);
+  const lower = new Set(aliases.map((a) => a.toLowerCase()));
+  const suggestions = (row.suggestedAliases ?? []).filter((a) => !lower.has(a.toLowerCase()));
+  const changed = !isDeepStrictEqual(row.aliases ?? [], aliases) || !isDeepStrictEqual(row.suggestedAliases ?? [], suggestions);
+  row.aliases = aliases;
+  if (suggestions.length) row.suggestedAliases = suggestions; else delete row.suggestedAliases;
+  return changed;
+}
+
 /** #866 slice 2 — merge agent suggestions into a row's inert suggestion list,
  *  skipping ones already confirmed. True when the row changed. */
 function mergeSuggestedAliases(row: RejectedApproach, suggested: readonly string[]): boolean {
@@ -3566,7 +3585,7 @@ export class FileStore implements IStore {
     concept?: string;
     sourceAnchor?: HtmlAnchor;
     origin?: RejectedApproachOrigin;
-  }): void {
+  }): RejectedApproach | undefined {
     const { description, reason, sourceArtifactId, concept } = params;
     const origin = isRejectedApproachOrigin(params.origin) ? params.origin : undefined;
     // #680 slice 4 — provenance only; kept in its parsed (capped) form or dropped.
@@ -3693,7 +3712,10 @@ export class FileStore implements IStore {
     // #680 slice 4 — a page rule-out is project-local ALWAYS: its phrase is
     // agent-written page text that may be private, so it never reaches the
     // shared ledger, even in a project that opted in to publishing.
-    if (origin === "page_rule_out") return;
+    // #866 slice 2 — the row actually persisted, so a caller can bind a
+    // follow-up edit to exactly this row (stanceIdOf + stanceRevisionOf).
+    const persisted = (savedRow as RejectedApproach | null) ?? undefined;
+    if (origin === "page_rule_out") return persisted;
     if (conceptKey && !this.isDemoSession && this.globalLedgerPublishEnabled()) {
       try {
         // Q2 review H2 — publish the MINIMUM that makes the stance usable
@@ -3726,6 +3748,7 @@ export class FileStore implements IStore {
         FileStore.logLedgerMirrorFailure("rejected", err);
       }
     }
+    return persisted;
   }
 
   /**
@@ -3879,7 +3902,10 @@ export class FileStore implements IStore {
    */
   addStance(params: AddStanceParams): AddStanceResult {
     const { concept, reason, addedVia, requestedBy, maxRows } = params;
-    const suggested = cleanStanceAliases(params.suggestedAliases);
+    const confirmed = cleanStanceAliases(params.confirmedAliases, Number.MAX_SAFE_INTEGER);
+    // A human-confirmed name is not also kept as an inert suggestion.
+    const confirmedLower = new Set(confirmed.map((a) => a.toLowerCase()));
+    const suggested = cleanStanceAliases(params.suggestedAliases).filter((a) => !confirmedLower.has(a.toLowerCase()));
     const key = normalizeConceptKey(concept);
     let result: AddStanceResult | null = null;
     this.mutatePreferences((prefs) => {
@@ -3887,6 +3913,16 @@ export class FileStore implements IStore {
       const existing = rejected.find(
         (r) => normalizeConceptKey(r.description) === key || (typeof r.concept === "string" && normalizeConceptKey(r.concept) === key),
       );
+      // #866 slice 2 review — the alias cap is checked on the MATCHED row
+      // before anything changes, so an over-cap add writes nothing (no reason
+      // fill, no page rule-out widening).
+      if (confirmed.length > 0) {
+        const would = aliasesWith(existing, confirmed);
+        if (would.length > MAX_STANCE_ALIASES && would.length > (existing?.aliases?.length ?? 0)) {
+          result = { status: "aliases_full", count: would.length, max: MAX_STANCE_ALIASES };
+          return false;
+        }
+      }
       if (existing) {
         // #680 slice 4 review — a terminal stance add on a page rule-out row
         // widens it to an ordinary stance (see recordRejectedApproach) instead
@@ -3898,6 +3934,7 @@ export class FileStore implements IStore {
           // existing reason is kept (an existing reason is never replaced).
           delete existing.origin;
           mergeSuggestedAliases(existing, suggested);
+          applyConfirmedAliases(existing, confirmed);
           existing.concept = concept;
           existing.addedVia = addedVia;
           existing.requestedBy = requestedBy;
@@ -3912,11 +3949,14 @@ export class FileStore implements IStore {
           // #866 slice 2 — suggestions are inert (never matched), so merging
           // them into an existing row changes nothing it gates. Written
           // losslessly: only that row's raw entry changes.
-          const changed = mergeSuggestedAliases(existing, suggested) && this.writeSuggestedAliasesRaw(prefs, existing, key);
+          const suggestedChanged = mergeSuggestedAliases(existing, suggested);
+          const aliasesChanged = applyConfirmedAliases(existing, confirmed);
+          const changed = (suggestedChanged || aliasesChanged) && this.writeSuggestedAliasesRaw(prefs, existing, key, aliasesChanged);
           result = { status: "exists", row: { ...existing } };
           return changed;
         }
         mergeSuggestedAliases(existing, suggested);
+        applyConfirmedAliases(existing, confirmed);
         // Same rule as recordRejectedApproach's dedupe: fill a missing reason,
         // never replace one. The reason is display-only, so what the row
         // matches doesn't change; its concept and provenance stay as they were.
@@ -3928,7 +3968,7 @@ export class FileStore implements IStore {
         return true;
       }
       if (rejected.length >= maxRows) { result = { status: "cap_reached", count: rejected.length }; return false; }
-      const row: RejectedApproach = { description: concept, concept, reason, rejectedAt: new Date().toISOString(), instanceId: nanoid(10), addedVia, requestedBy, ...(suggested.length ? { suggestedAliases: suggested } : {}) };
+      const row: RejectedApproach = { description: concept, concept, reason, rejectedAt: new Date().toISOString(), instanceId: nanoid(10), addedVia, requestedBy, ...(confirmed.length ? { aliases: confirmed } : {}), ...(suggested.length ? { suggestedAliases: suggested } : {}) };
       rejected.push(row);
       prefs.rejectedApproaches = rejected;
       result = { status: "recorded", row: { ...row } };
@@ -4360,7 +4400,7 @@ export class FileStore implements IStore {
   /** #866 slice 2 — put `row.suggestedAliases` onto the FIRST raw entry with
    *  this concept key (the one addStance's `find` picked), leaving every other
    *  raw entry as read. */
-  private writeSuggestedAliasesRaw(prefs: Record<string, any>, row: RejectedApproach, key: string): boolean {
+  private writeSuggestedAliasesRaw(prefs: Record<string, any>, row: RejectedApproach, key: string, withAliases = false): boolean {
     const rawList: unknown = prefs.rejectedApproaches;
     if (!Array.isArray(rawList)) return false;
     for (let i = 0; i < rawList.length; i++) {
@@ -4369,6 +4409,10 @@ export class FileStore implements IStore {
       if (normalizeConceptKey(view.description) !== key && !(typeof view.concept === "string" && normalizeConceptKey(view.concept) === key)) continue;
       const entry: Record<string, unknown> = typeof rawList[i] === "string" ? { description: rawList[i] } : { ...(rawList[i] as Record<string, unknown>) };
       entry.suggestedAliases = row.suggestedAliases ?? [];
+      // #866 slice 2 review — `stance add --also` on an existing stance.
+      if (withAliases) {
+        if (row.aliases?.length) entry.aliases = row.aliases; else delete entry.aliases;
+      }
       rawList[i] = entry;
       return true;
     }
