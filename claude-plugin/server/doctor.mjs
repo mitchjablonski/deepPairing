@@ -258,7 +258,7 @@ function readTokenSidecar(projectRoot) {
 }
 
 // src/version.ts
-var SERVER_VERSION = "0.1.85";
+var SERVER_VERSION = "0.1.86";
 function parseSemver(v) {
   const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v);
   if (!m) return null;
