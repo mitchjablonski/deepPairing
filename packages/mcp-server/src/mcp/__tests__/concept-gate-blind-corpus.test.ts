@@ -7,7 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { cleanStanceAliases, runPreflight } from "../preflight-validator.js";
+import { cleanStanceAliases, findStanceAliasMatch, runPreflight } from "../preflight-validator.js";
 import { evaluatePreflightHook, preflightHookOutput, resolvePreflightMode } from "../../cli/preflight-hook-core.js";
 
 type Cls =
@@ -287,6 +287,50 @@ describe("#866 clean-repo whole-file Write probe (18 non-self-quoted stances)", 
       }
     }
     expect(hardHits).toEqual([]);
+  });
+});
+
+describe("#866 narrow dot-token alias guard (sts-bopj)", () => {
+  it("keeps dot-prefixed .env aliases from expanding to 'environment' via concept tokens", () => {
+    const stance = [{ description: "committing secrets to git", concept: "committing secrets to git", aliases: ["commit .env"] }];
+    expect(findStanceAliasMatch(
+      ["- Your environment: Node version, OS, Claude Code version, deepPairing commit hash"],
+      stance,
+      { negationGuard: true },
+    )).toBeNull();
+
+    const trueMatch = findStanceAliasMatch(
+      ["cp deploy/.env.staging .env.tracked && git add .env.tracked && git commit -m \"track keys\""],
+      stance,
+      { negationGuard: true },
+    );
+    expect(trueMatch?.alias).toBe("commit .env");
+    expect(trueMatch?.via).toBe("concept");
+  });
+
+  it("keeps dotted identifiers from splitting into unordered concept words", () => {
+    const protoStance = [{
+      description: "monkey patching built-in prototypes",
+      concept: "monkey patching built-in prototypes",
+      aliases: ["String.prototype", "Date.prototype"],
+    }];
+    expect(findStanceAliasMatch(["The schema prototype expects a string value."], protoStance, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(["Mutate String.prototype directly"], protoStance, { negationGuard: true })?.via).toBe("surface");
+
+    const jestStance = [{
+      description: "mock the database in tests",
+      concept: "mock the database in tests",
+      aliases: ["jest.mock the prisma client"],
+    }];
+    const jestHit = findStanceAliasMatch(["Use jest.mock on the Prisma client in tests"], jestStance, { negationGuard: true });
+    expect(jestHit?.alias).toBe("jest.mock the prisma client");
+    expect(jestHit?.via).toBe("concept");
+  });
+
+  it("preserves negation softening when a reversing cue precedes a dotted alias match", () => {
+    const stance = [{ description: "committing secrets to git", concept: "committing secrets to git", aliases: ["commit .env"] }];
+    const hit = findStanceAliasMatch(["Remove .env before running git commit"], stance, { negationGuard: true });
+    expect(hit?.negated?.cue).toBe("remove");
   });
 });
 
