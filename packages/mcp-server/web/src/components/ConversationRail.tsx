@@ -45,7 +45,7 @@ function saveLastOpenedAt(ms: number): void {
  * comment + reply in the session, grouped by artifact and visually
  * threaded by parentCommentId.
  *
- * Click a row → dispatches `dp:focus-artifact` (the same event the
+ * Click an artifact row → dispatches `dp:focus-artifact` (the same event the
  * `Jump to answer` toast uses) so the artifact panel selects it and
  * scrolls into view.
  */
@@ -179,6 +179,11 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
     () => grouped.reduce((sum, g) => sum + g.threads.length + g.threads.reduce((s, t) => s + t.replies.length, 0), 0),
     [grouped],
   );
+  const hasSessionConversation = grouped.some((g) => g.artifactId === "__session__");
+  const artifactGroupCount = grouped.length - Number(hasSessionConversation);
+  const commentLocation = artifactGroupCount === 0
+    ? "in the session conversation"
+    : `across ${artifactGroupCount} artifact${artifactGroupCount === 1 ? "" : "s"}${hasSessionConversation ? " and the session conversation" : ""}`;
 
   // Apply the current filter to the threads inside each group, keeping
   // group order intact. A group with zero threads after filtering drops
@@ -268,7 +273,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
               <div className="text-2xs text-text-muted mt-0.5">
                 {totalComments === 0
                   ? "No comment threads yet"
-                  : `${totalComments} comment${totalComments === 1 ? "" : "s"} across ${grouped.length} artifact${grouped.length === 1 ? "" : "s"}`}
+                  : `${totalComments} comment${totalComments === 1 ? "" : "s"} ${commentLocation}`}
                 {unansweredQuestions > 0 && (
                   <span className={`ml-2 ${WAITING_TONE.text}`}>
                     · {unansweredQuestions} unanswered question{unansweredQuestions === 1 ? "" : "s"}
@@ -329,17 +334,22 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
           <div className="px-3 py-3 space-y-4">
             {visibleGrouped.map((g) => {
               const groupUnread = unreadByGroup.get(g.artifactId) ?? 0;
+              const sessionGroup = g.artifactId === "__session__";
+              const GroupHeader = sessionGroup ? "div" : "button";
               return (
                 <div key={g.artifactId} className="rounded border border-border-default overflow-hidden">
-                  {/* Artifact group header */}
-                  <button
-                    onClick={() => focusArtifact(g.artifactId)}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-surface-secondary hover:bg-surface-hover transition-colors text-left"
-                    title="Open this artifact"
+                  <GroupHeader
+                    onClick={sessionGroup ? undefined : () => focusArtifact(g.artifactId)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 bg-surface-secondary text-left ${
+                      sessionGroup ? "" : "hover:bg-surface-hover transition-colors"
+                    }`}
+                    title={sessionGroup ? undefined : "Open this artifact"}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 text-2xs uppercase tracking-wide text-text-muted">
-                        {g.artifact?.type ?? "artifact"}
+                        {sessionGroup
+                          ? `${g.threads.length} ${g.threads.length === 1 ? "thread" : "threads"}`
+                          : g.artifact?.type ?? "artifact"}
                         {groupUnread > 0 && (
                           <span
                             className="inline-flex items-center justify-center min-w-[1rem] h-3.5 px-1 rounded-full bg-accent-blue-strong text-white text-[9px] font-semibold normal-case tracking-normal"
@@ -350,13 +360,13 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
                         )}
                       </div>
                       <div className="text-xs text-text-primary truncate">
-                        {g.artifact?.title ?? g.artifactId}
+                        {sessionGroup ? "Session conversation" : g.artifact?.title ?? g.artifactId}
                       </div>
                     </div>
                     <span className="text-[10px] text-text-muted shrink-0">
                       {timeAgo(new Date(g.latestAt).toISOString())}
                     </span>
-                  </button>
+                  </GroupHeader>
 
                   {/* Threads in this group */}
                   <div className="divide-y divide-border-subtle">
@@ -366,7 +376,7 @@ export function ConversationRail({ onClose, initialFilter = "all" }: Conversatio
                         thread={t}
                         artifact={g.artifact}
                         sessionThreadOwner={sessionThreadOwner}
-                        onFocus={() => focusComment(g.artifactId, t.comment.target, g.artifact)}
+                        onFocus={sessionGroup ? undefined : () => focusComment(g.artifactId, t.comment.target, g.artifact)}
                         isUnread={isUnread}
                       />
                     ))}
@@ -391,7 +401,7 @@ function ThreadEntry({
   thread: ThreadedRow;
   artifact: Artifact | undefined;
   sessionThreadOwner: string | null;
-  onFocus: () => void;
+  onFocus?: () => void;
   isUnread: (c: Comment) => boolean;
 }) {
   const offline = useOfflineReason(); // #477 — act paths gate on the shared offline condition (#467)
@@ -467,20 +477,20 @@ function ThreadEntry({
       }`}
     >
       <div
-        role="button"
-        tabIndex={0}
+        role={onFocus ? "button" : undefined}
+        tabIndex={onFocus ? 0 : undefined}
         onClick={onFocus}
-        onKeyDown={(e) => {
+        onKeyDown={onFocus && ((e) => {
           // W1 a11y — the precise-anchor jump was mouse-only (bare onClick div).
           // Make it keyboard-operable: Enter/Space activates like a button.
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             onFocus();
           }
-        }}
-        aria-label={`Open ${targetLabel(comment, artifact)} — jump to this comment`}
-        className="cursor-pointer hover:bg-surface-hover -mx-3 -my-2 px-3 py-2 rounded focus:outline-none focus:ring-1 focus:ring-accent-blue"
-        title="Click to open this artifact"
+        })}
+        aria-label={onFocus ? `Open ${targetLabel(comment, artifact)} — jump to this comment` : undefined}
+        className={onFocus ? "cursor-pointer hover:bg-surface-hover -mx-3 -my-2 px-3 py-2 rounded focus:outline-none focus:ring-1 focus:ring-accent-blue" : undefined}
+        title={onFocus ? "Click to open this artifact" : undefined}
       >
         <CommentRow comment={comment} location={targetLabel(comment, artifact)} unread={isUnread(comment)} />
         {replies.length > 0 && (
