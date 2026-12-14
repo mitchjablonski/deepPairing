@@ -9,7 +9,7 @@ import { useDraft, clearDraftIfUnchanged, isDraftSending, markDraftSending, useD
 import { useAgentRecentlyActive } from "../hooks/useAgentRecentlyActive";
 import { useSentFlash } from "../hooks/useSentFlash";
 import { useOfflineReason } from "../hooks/useOfflineReason";
-import { RecipientMismatch, useMessageRecipient, useRecipientSwitchFocus } from "./RecipientMismatch";
+import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
 import { isStandaloneState, useIsStandaloneSession } from "../lib/standaloneSession";
 import { useCommentNavStore } from "../stores/commentNav";
 import { sessionCommentsFor } from "../lib/threading";
@@ -78,8 +78,6 @@ export function MessageInput() {
   const { sent, flash } = useSentFlash();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const standaloneFeedbackRef = useRef<HTMLDivElement>(null);
-  const focusAfterSwitch = useRecipientSwitchFocus("messages", standalone ? standaloneFeedbackRef : textareaRef, sending);
   const artifacts = useArtifactStore((s) => s.artifacts);
   const sessionComments = useArtifactStore((s) => s.comments["__session__"] ?? EMPTY_COMMENTS);
 
@@ -277,8 +275,6 @@ export function MessageInput() {
       <div
         role="region"
         aria-label="Standalone review feedback"
-        ref={standaloneFeedbackRef}
-        tabIndex={-1}
         className="px-3 py-2 border-t border-border-default bg-surface-secondary text-xs text-text-muted"
       >
         {history.length > 0 && <p className="mb-1">Saved message history</p>}
@@ -332,7 +328,7 @@ export function MessageInput() {
         </p>
       )}
       {!stepBack && recentMessages}
-      <RecipientMismatch noun="messages" testId="message-recipient-mismatch" className="mb-1.5" onSwitch={focusAfterSwitch} />
+      <RecipientMismatch noun="messages" testId="message-recipient-mismatch" className="mb-1.5" />
       <div className="relative">
         <textarea
           ref={textareaRef}

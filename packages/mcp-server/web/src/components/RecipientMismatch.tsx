@@ -1,8 +1,6 @@
-import { useEffect, useMemo, type RefObject } from "react";
+import { useMemo } from "react";
 import { useArtifactStore } from "../stores/artifact";
-import { selectHydratedForBinding, useConnectionStore } from "../stores/connection";
-import { HYDRATION_STALL_MS } from "../lib/connectionGrace";
-import { captureSessionTransition, isCurrentSessionTransition } from "../lib/session-transition";
+import { useConnectionStore } from "../stores/connection";
 import { sessionLabelsFrom } from "../lib/sessionLabel";
 
 /**
@@ -41,75 +39,15 @@ export function useMessageRecipient() {
     viewingLabel: viewingOther ? labelOf(viewedSessionId) : null,
     // Switch only to a target the catalog actually knows; never invent one.
     switchable: viewingOther && activeSessions.some((x) => x.sessionId === viewedSessionId),
-    switchToViewed: () => {
-      if (!viewedSessionId) return;
-      switchSession(viewedSessionId);
-      return viewedSessionId;
-    },
+    switchToViewed: () => { if (viewedSessionId) switchSession(viewedSessionId); },
     // Sol (#671) — no bound session while several agents are around: a write
     // would carry no X-Session-Id, so there is no honest recipient to name.
     ambiguous: !sessionId && activeSessions.length > 1,
   };
 }
 
-type Composer = "messages" | "requests";
-
-// A switch can unmount the composer while the new session loads.
-let pendingFocus: {
-  composer: Composer;
-  transition: ReturnType<typeof captureSessionTransition>;
-  trigger: HTMLButtonElement;
-  deadline: number;
-  dispose: () => void;
-} | null = null;
-
-export function useRecipientSwitchFocus(composer: Composer, target: RefObject<HTMLElement | null>, sending: boolean) {
-  const sessionId = useConnectionStore((s) => s.sessionId);
-  const ready = useConnectionStore((s) => s.connected && selectHydratedForBinding(s));
-  useEffect(() => {
-    const intent = pendingFocus;
-    if (!intent || intent.composer !== composer) return;
-    if (!isCurrentSessionTransition(intent.transition) || sessionId !== intent.transition.sessionId ||
-        performance.now() >= intent.deadline) {
-      intent.dispose();
-      return;
-    }
-    if (!ready || sending) return;
-    intent.dispose();
-    if (document.activeElement === intent.trigger || document.activeElement === document.body) {
-      target.current?.focus();
-    }
-  }, [composer, ready, sending, sessionId, target]);
-
-  return (switchedTo: string, trigger: HTMLButtonElement) => {
-    if (useConnectionStore.getState().sessionId !== switchedTo) return;
-    pendingFocus?.dispose();
-    const listeners = new window.AbortController();
-    const options = { capture: true, signal: listeners.signal };
-    const dispose = () => {
-      if (pendingFocus?.dispose === dispose) pendingFocus = null;
-      clearTimeout(expiry);
-      listeners.abort();
-    };
-    const expiry = setTimeout(dispose, HYDRATION_STALL_MS);
-    pendingFocus = {
-      composer, transition: captureSessionTransition(switchedTo), trigger,
-      deadline: performance.now() + HYDRATION_STALL_MS, dispose,
-    };
-    document.addEventListener("focusin", (event) => { if (event.target !== trigger) dispose(); }, options);
-    document.addEventListener("pointerdown", dispose, options);
-    document.addEventListener("keydown", dispose, options);
-    document.addEventListener("input", dispose, options);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) dispose(); }, options);
-    window.addEventListener("pagehide", dispose, options);
-  };
-}
-
 /** Names the viewed session and the recipient when they differ. */
-export function RecipientMismatch({ noun, testId, className = "", onSwitch }: {
-  noun: Composer; testId: string; className?: string;
-  onSwitch?: (sessionId: string, trigger: HTMLButtonElement) => void;
-}) {
+export function RecipientMismatch({ noun, testId, className = "" }: { noun: string; testId: string; className?: string }) {
   const { viewingOther, viewingLabel, recipient, switchable, switchToViewed } = useMessageRecipient();
   if (!viewingOther) return null;
   return (
@@ -121,12 +59,7 @@ export function RecipientMismatch({ noun, testId, className = "", onSwitch }: {
         type="button"
         disabled={!switchable}
         title={switchable ? undefined : "That agent isn't available to switch to yet"}
-        onClick={({ currentTarget }) => {
-          if (!switchable) return;
-          const wasFocused = document.activeElement === currentTarget;
-          const switchedTo = switchToViewed();
-          if (wasFocused && switchedTo) onSwitch?.(switchedTo, currentTarget);
-        }}
+        onClick={() => { if (switchable) switchToViewed(); }}
         className="min-w-0 max-w-full break-words px-1.5 py-0.5 rounded border border-accent-amber/40 hover:bg-accent-amber-dim disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         Switch to {viewingLabel}

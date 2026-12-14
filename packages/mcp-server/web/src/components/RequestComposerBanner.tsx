@@ -8,7 +8,7 @@ import { noAgentLive } from "../lib/liveness";
 import { useDraft, clearDraftIfUnchanged, isDraftSending, markDraftSending, useDraftSending } from "../hooks/useDraft";
 import { useConnectionGraceStore } from "../lib/connectionGrace";
 import { useOfflineReason } from "../hooks/useOfflineReason";
-import { RecipientMismatch, useMessageRecipient, useRecipientSwitchFocus } from "./RecipientMismatch";
+import { RecipientMismatch, useMessageRecipient } from "./RecipientMismatch";
 import { isStandaloneState, useIsStandaloneSession } from "../lib/standaloneSession";
 
 /**
@@ -193,8 +193,6 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
   const [text, setText] = useDraft(draftKey);
   // Keep a pending send with its original draft across switches and remounts.
   const submitting = useDraftSending(draftKey);
-  const requestInput = useRef<HTMLInputElement>(null);
-  const focusAfterSwitch = useRecipientSwitchFocus("requests", requestInput, submitting);
   // #487 review — the CURRENT draft, for the completion fence in send().
   const textRef = useRef(text);
   textRef.current = text;
@@ -375,16 +373,7 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
       {!compact && <RequestResumeButton bridge={bridge} />}
 
       {/* The expanded composer input + a persistent example (UX L3). */}
-      {open && (
-        <RecipientMismatch
-          noun="requests"
-          testId="request-recipient-mismatch"
-          className="basis-full mt-1"
-          onSwitch={(sessionId, trigger) => {
-            if (!isStandaloneState(useConnectionStore.getState())) focusAfterSwitch(sessionId, trigger);
-          }}
-        />
-      )}
+      {open && <RecipientMismatch noun="requests" testId="request-recipient-mismatch" className="basis-full mt-1" />}
       {open && ambiguous && (
         <p role="status" data-testid="request-recipient-ambiguous" className="basis-full mt-1 text-2xs text-accent-amber">
           No agent selected for this tab — pick an agent&apos;s session to send this request. Your text is kept.
@@ -393,7 +382,6 @@ export function RequestComposerBanner({ compact = false, headerTrigger = false }
       {open && (
         <div className="basis-full flex items-center gap-2 mt-1.5 flex-wrap">
           <input
-            ref={requestInput}
             type="text"
             autoFocus
             value={text}
