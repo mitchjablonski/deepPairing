@@ -20,6 +20,7 @@ import { cliInvocation } from "./cli-invocation.js";
 import { deriveSessionId, normalizeSessionLabel } from "./session-id.js";
 import { claudeConfigDir, watchTranscriptLabel } from "./session-transcript-name.js";
 import { ensureCheckpointHook, isPluginManaged } from "./cli/setup-tasks.js";
+import { formatStartupBanner } from "./standalone-banner.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -172,7 +173,8 @@ async function main() {
   // A plugin wrapper may adopt a daemon originally started by a neutral CLI.
   // Only after authenticated registration, install the project-local checkpoint
   // companion; the plugin's native hooks remain plugin-managed.
-  if (isPluginManaged()) {
+  const pluginManaged = isPluginManaged();
+  if (pluginManaged) {
     try {
       const result = ensureCheckpointHook(projectWorktree?.workspaceRoot ?? projectRoot);
       log(`Checkpoint hook${result.ok ? "" : " warning (non-fatal)"}: ${result.message}`);
@@ -182,12 +184,7 @@ async function main() {
   }
 
   // Notify user
-  process.stderr.write(
-    `\n  deepPairing is running.\n` +
-    `  Companion UI: http://localhost:${port}\n` +
-    `  Run \`deeppairing url --open\` (or \`deeppairing port\`) anytime to find or open it.\n` +
-    `  Session: ${sessionId}\n\n`,
-  );
+  process.stderr.write(formatStartupBanner({ port, sessionId, pluginManaged }));
 
   // Create MCP server with the daemon client as the store
   // broadcast is a no-op — the daemon broadcasts when mutations happen via daemon-routes
