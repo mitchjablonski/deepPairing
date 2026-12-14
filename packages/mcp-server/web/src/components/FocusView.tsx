@@ -177,7 +177,7 @@ function SettledBanner({ artifact, newer, othersWaiting, checkIn, replay }: {
       ? <>✓ You picked {chosen ? <>“{chosen}”</> : "an option"}.</>
       : artifact.type === "explainer" || artifact.type === "debrief"
         ? <>✓ You marked this read.</>
-        : <>✓ You approved this.</>;
+        : <>✓ Approved.</>;
     sub = replay ? null : `${checkIn}.`;
   } else if (artifact.status === "revised") {
     headline = <>You asked for changes.</>;
