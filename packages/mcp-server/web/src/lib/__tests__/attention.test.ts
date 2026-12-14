@@ -47,8 +47,11 @@ describe("parity with today's counters (no counting rule changes in PR 1a)", () 
       computeAttention({ artifacts: [], comments, ...input }).lanes.waiting.map((q) => q.id);
     expect(waiting({ boundSessionId: null })).toEqual(["still-open"]);
     expect(waiting({ boundSessionId: "s1" })).toEqual(["mine", "still-open"]);
-    expect(waiting({ boundSessionId: "s1", system: { replay: true, replaySessionId: "s2" } }))
-      .toEqual(["other", "still-open"]);
+    const replay = computeAttention({
+      artifacts: [], comments, boundSessionId: "s1", system: { replay: true, replaySessionId: "s2" },
+    });
+    expect(replay.lanes.waiting.map((q) => [q.id, q.sessionLabel]))
+      .toEqual([["other", undefined], ["still-open", "s1"]]);
   });
 
   it("informational debriefs remain Read across snapshot/offline projection while questions remain Waiting", () => {

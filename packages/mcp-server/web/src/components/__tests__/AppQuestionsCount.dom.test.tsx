@@ -4,6 +4,7 @@ import App from "../../App";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { WAITING_TONE } from "../../lib/waitingTone";
+import { openWaitingTarget } from "../ResumeQuestionsBanner";
 
 /**
  * #430 PR 1c (design §5, §2.7 item 2) — ONE unanswered-question count: the
@@ -49,6 +50,42 @@ describe("#430 PR 1c — the one unanswered-question count", () => {
     const unansweredPill = rail.getByRole("button", { name: /^Unanswered/ });
     expect(unansweredPill.className).toContain("bg-accent-blue-dim");
     expect(rail.getByText("q q1")).toBeInTheDocument();
+  });
+
+  it("reapplies an explicit Unanswered action to the open rail without losing a visible reply draft", () => {
+    const target = { artifactId: "__session__" };
+    useArtifactStore.setState({ comments: {
+      __session__: [
+        question("agent", { target, author: "agent", intent: undefined }),
+        question("waiting", { target, parentCommentId: "agent", createdAt: "2026-07-01T00:02:00.000Z" }),
+      ],
+      a1: [question("note", { intent: undefined })],
+    } });
+    useConnectionStore.setState({ connected: true, hydrated: true, sessionId: "s1" });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Open comment threads rail — 1 unanswered question$/ }));
+    const rail = within(screen.getByRole("dialog", { name: "Comment threads" }));
+    const all = rail.getByRole("button", { name: /^All/ });
+    const unanswered = rail.getByRole("button", { name: /^Unanswered/ });
+
+    fireEvent.click(all);
+    fireEvent.click(rail.getByRole("button", { name: "Reply in this thread" }));
+    fireEvent.change(rail.getByRole("textbox"), { target: { value: "Keep this draft" } });
+    act(() => useArtifactStore.getState().addComment(question("new note", { intent: undefined })));
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    expect(rail.getByText("q new note")).toBeVisible();
+
+    const reopenUnanswered = () => act(() => openWaitingTarget(target.artifactId, useArtifactStore.getState().openArtifact));
+    reopenUnanswered();
+    expect(unanswered).toHaveAttribute("aria-pressed", "true");
+    expect(rail.queryByText("q note")).toBeNull();
+    expect(rail.getByRole("textbox")).toHaveValue("Keep this draft");
+
+    fireEvent.click(all);
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    reopenUnanswered();
+    expect(unanswered).toHaveAttribute("aria-pressed", "true");
+    expect(rail.getByRole("textbox")).toHaveValue("Keep this draft");
   });
 
   it("#879 updates the header and rail together when a later page version answers an earlier question", () => {

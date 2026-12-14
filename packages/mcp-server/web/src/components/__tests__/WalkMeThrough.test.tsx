@@ -282,6 +282,24 @@ describe("WalkMeThroughButton", () => {
     expect(screen.queryByTestId("walk-me-through-hunk")).not.toBeInTheDocument();
   });
 
+  it("#907 refuses a click rendered for a different worker before the control updates", () => {
+    render(<WalkMeThroughButton target={{ kind: "file", filePath: "a.ts", artifactId: "cs_1", ownerSessionId: "s1" }} />);
+    const button = screen.getByTestId("walk-me-through-file");
+    expect(button).toBeEnabled();
+
+    act(() => {
+      useConnectionStore.setState({ sessionId: "s2" });
+      expect(button).toBeInTheDocument();
+      button.click();
+    });
+
+    expect(fetch).not.toHaveBeenCalledWith(
+      expect.stringContaining("/api/requests"),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(screen.queryByTestId("walk-me-through-file")).not.toBeInTheDocument();
+  });
+
   it("POSTs a well-formed scoped explain request — prose AND data — on click", async () => {
     render(<WalkMeThroughButton target={{ kind: "file", filePath: "auth/middleware.ts", artifactId: "cs_1" }} />);
     await userEvent.click(screen.getByTestId("walk-me-through-file"));
