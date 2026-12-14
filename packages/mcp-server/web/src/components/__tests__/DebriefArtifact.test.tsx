@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DebriefArtifact } from "../artifacts/DebriefArtifact";
-import { changesetArtifact, debriefArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
+import { changesetArtifact, debriefArtifact, planArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
 import { useReplayStore } from "../../stores/replay";
@@ -195,6 +195,58 @@ describe("DebriefArtifact — drill-in evidence references", () => {
     expect(request.scope).toEqual(scope);
     expect(request.text).toContain(text);
     if (targetSession === "sibling") expect(request.text).not.toContain("the linked artifact");
+  });
+});
+
+describe("DebriefArtifact — plan steps and matching file paths", () => {
+  const label = "Plan steps and matching file paths";
+  const plan = {
+    ...planArtifact, status: "superseded" as const, createdAt: "2026-06-01T12:00:00.000Z",
+    content: { steps: [
+      { description: "Refresh TTL", files: ["auth/middleware.ts", "other/middleware.ts"] },
+      { description: "Store expiry", files: [{ filePath: "auth/session.ts" }] },
+      { description: "Review behavior", statusNote: "Agent progress" },
+    ] },
+  };
+  const newer = { ...planArtifact, id: "plan-v2", version: 2, parentId: plan.id };
+  const changeset = { ...changesetArtifact, createdAt: "2026-06-01T11:00:00.000Z" };
+
+  function show(artifactRefs: string[]) {
+    const section = { title: "TTL", changesetRef: changeset.id, artifactRefs };
+    const report = { ...debriefArtifact, content: { ...debriefArtifact.content, sections: [section] } };
+    useArtifactStore.setState({ artifacts: [report, changeset, plan, newer] });
+    render(<DebriefArtifact artifact={report} />);
+  }
+
+  it("compares direct paths on the cited version and ignores agent progress", () => {
+    show([plan.id, plan.id]);
+    const details = screen.getByText(label).closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toHaveTextContent("Refresh TTL");
+    const row = (path: string) => within(details).getByText(path).parentElement;
+    expect(row("auth/middleware.ts")).toHaveTextContent("In changeset");
+    expect(row("other/middleware.ts")).toHaveTextContent("Not listed in changeset");
+    expect(row("auth/session.ts")).toHaveTextContent("In changeset");
+    expect(details).toHaveTextContent("No files named directly on this step");
+    expect(details).not.toHaveTextContent("Agent progress");
+  });
+
+  it.each([{ ids: ["missing"] }, { ids: [plan.id, newer.id] }])("withholds an unavailable or ambiguous plan ($ids)", ({ ids }) => {
+    show(ids);
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
+  });
+
+  it("waits for the cited plan to appear in replay", () => {
+    const { active, cursor } = useReplayStore.getState();
+    useReplayStore.setState({ active: true, cursor: changeset.createdAt });
+    try {
+      show([plan.id]);
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+      act(() => useReplayStore.setState({ cursor: plan.createdAt }));
+      expect(screen.getByText(label)).toBeInTheDocument();
+    } finally {
+      act(() => useReplayStore.setState({ active, cursor }));
+    }
   });
 });
 

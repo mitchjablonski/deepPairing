@@ -470,11 +470,12 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
   const offline = useOfflineReason();
   const selectedArtifactId = useArtifactStore((s) => s.selectedArtifactId);
   const replayActive = useReplayStore((s) => s.active);
-  const canSwitchForExplanation = useConnectionStore((s) =>
-    s.sessionId !== artifact.sessionId &&
-    !isStandaloneSessionId(artifact.sessionId) &&
-    s.activeSessions.some((session) => session.sessionId === artifact.sessionId && !session.reviewState),
-  );
+  const explanationHint = useConnectionStore((s) => {
+    if (s.sessionId === artifact.sessionId) return null;
+    const canSwitch = !isStandaloneSessionId(artifact.sessionId) &&
+      s.activeSessions.some((session) => session.sessionId === artifact.sessionId && !session.reviewState);
+    return canSwitch ? "switch" : "unavailable";
+  });
   // #187 — the single `interactive` gate split in two, so late COMMENTING can be
   // unlocked on a closed changeset WITHOUT reopening its review.
   //   reviewActive     — the OPEN review: per-file Looks-right/Needs-changes, the
@@ -1187,9 +1188,11 @@ export function ChangesetArtifact({ artifact }: { artifact: Artifact }) {
           </span>
         </div>
       )}
-      {!replayActive && files.length > 0 && canSwitchForExplanation && (
+      {!replayActive && files.length > 0 && explanationHint && (
         <p className="text-xs text-text-secondary px-1">
-          Switch to this changeset’s session in the Sessions bar to request an explanation.
+          {explanationHint === "switch"
+            ? "Switch to this changeset’s session in the Sessions bar to request an explanation."
+            : "This tab can’t request explanations for this changeset’s session."}
         </p>
       )}
       {/* Summary strip */}
