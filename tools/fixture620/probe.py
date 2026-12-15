@@ -29,7 +29,9 @@ class Mock(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        use_edit = any(t.get('name')=='apply_patch' for t in payload.get('tools',[]))
+        tools=payload.get('tools',[])
+        print('advertised tools',[(t.get('type'),t.get('name'),[v.get('name') for v in t.get('tools',[])]) for t in tools][:22])
+        use_edit = any(t.get('name')=='apply_patch' for t in tools)
         if use_edit: requests += 1
         print('patch capable',use_edit,'turn request',requests,'prior output types',[x.get('type') for x in payload.get('input',[]) if isinstance(x,dict) and x.get('call_id')=='patch1'])
         if requests > 2:
