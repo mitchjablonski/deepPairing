@@ -235,6 +235,12 @@ describe("#838 slice 1 companionUrl and artifactUrl receipts", () => {
       });
       expect(res.content[0].text, tc.name).toContain("localhost:4520");
       expect(res.content[0].text, tc.name).not.toContain("localhost:4510");
+      if (tc.name === "present_options") {
+        // #620 terminal-first: the reply names the terminal route with the exact card id.
+        expect(res.content[0].text).toContain(
+          `localhost:4520, or run \`npx -y deeppairing decide ${res.structuredContent.decisionId}\` in their own terminal`,
+        );
+      }
 
       const duplicatePort = tc.name === "present_options" ? 4530 : 4520;
       if (tc.name === "present_options") {
