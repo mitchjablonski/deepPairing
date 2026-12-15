@@ -845,18 +845,34 @@ export interface StanceAliasMatch extends RejectedApproachMatch {
   alias: string;
 }
 
-/** Split an alias into dot-bearing code tokens (`.env`, `String.prototype`) and plain remainder. */
+/** Explicit prose abbreviations (e.g., i.e., a.k.a.) stay plain tokens; short dotted ids (x.y, x.y., a.b.c) stay dotted. */
+const PROSE_ABBREVIATION_RE = /^(?:e\.g|i\.e|a\.k\.a)\.?$/;
+const DOTFILE_TOKEN_RE = /^\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/;
+const DOTTED_IDENTIFIER_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/;
+
+/** Split an alias into dot-bearing code tokens (`.env`, `String.prototype`, `config/.env`, `jest.mock('./storage')`) and plain remainder. */
 function splitDottedAlias(lowerAlias: string): { dotted: string[]; plain: string } {
   if (!lowerAlias.includes(".")) return { dotted: [], plain: lowerAlias };
   const dotted: string[] = [];
   const seen = new Set<string>();
   const plainParts: string[] = [];
   for (const rawWord of lowerAlias.split(/\s+/)) {
+    const outerStripped = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9.]+$/g, "");
     const cleaned = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9]+$/g, "");
-    if (cleaned.includes(".") && /[a-z0-9]/.test(cleaned)) {
-      if (!seen.has(cleaned)) {
-        seen.add(cleaned);
-        dotted.push(cleaned);
+    const literal = rawWord.replace(/^[,;:"'`]+|[,;:.:"'`]+$/g, "");
+    let token: string | null = null;
+    if (!PROSE_ABBREVIATION_RE.test(outerStripped)) {
+      if (DOTFILE_TOKEN_RE.test(cleaned) || DOTTED_IDENTIFIER_RE.test(cleaned)) {
+        token = cleaned;
+      } else if (literal.includes(".") && /[a-z0-9]/.test(literal)) {
+        // Conservative literal fallback so punctuated code (`config/.env`, `jest.mock('./storage')`) never splits into plain synonyms.
+        token = literal;
+      }
+    }
+    if (token) {
+      if (!seen.has(token)) {
+        seen.add(token);
+        dotted.push(token);
       }
     } else if (rawWord) {
       plainParts.push(rawWord);
@@ -865,11 +881,18 @@ function splitDottedAlias(lowerAlias: string): { dotted: string[]; plain: string
   return { dotted, plain: plainParts.join(" ") };
 }
 
-/** Stateless whole-token boundary matcher for a lowercase dotted token (e.g. `.env`, `jest.mock`). */
+/** Stateless whole-token boundary matcher for a lowercase dotted token (e.g. `.env`, `jest.mock`, `config/.env`). */
 function dottedTokenRegex(token: string): RegExp {
   const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const lead = token.startsWith(".") ? "(?<![a-z0-9_])" : "(?<![a-z0-9_.])";
-  return new RegExp(`${lead}${esc}(?![a-z0-9_])`);
+  const lead = /^[a-z0-9_]/.test(token) ? "(?<![a-z0-9_.])" : "(?<![a-z0-9_])";
+  // Dotfiles (`.env`, `config/.env`, `config\.env`) keep prefix matches like `.env.local` while ordinary identifiers reject `.v2.0.1` appends.
+  const endsWithDotfile = /(?:^|[\\/])\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/.test(token);
+  const trail = endsWithDotfile
+    ? "(?![a-z0-9_])"
+    : /[a-z0-9_]$/.test(token)
+      ? "(?![a-z0-9_])(?!\\.[a-z0-9_])"
+      : "";
+  return new RegExp(`${lead}${esc}${trail}`);
 }
 
 function conceptContextWithDotted(
@@ -934,7 +957,9 @@ export function findStanceAliasMatch(
         ? (plain ? cache.distinct(plain) : [])
         : cache.distinct(alias);
       const dottedRegexes = dotted.map(dottedTokenRegex);
-      const allowConcept = dotted.length + tokens.length >= 2;
+      const allowConcept =
+        dotted.length + tokens.length >= 2 ||
+        (dotted.length > 0 && cache.distinct(alias).length >= 2);
       for (const pp of prepared) {
         if (!pp.lower) continue;
         if (containsAsPhrase(pp.lower, lower)) {

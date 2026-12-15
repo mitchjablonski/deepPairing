@@ -71,6 +71,8 @@ export interface FileLockOwner {
   hostname: string;
   /** Linux: /proc/sys/kernel/random/boot_id. Elsewhere: boot time from os.uptime(), minute-rounded. */
   bootId: string;
+  /** Unrounded boot estimate on non-Linux daemon startup claims only. */
+  startupBootMs?: number;
   /** Linux: the /proc/self/ns/pid link ("pid:[inode]"). Elsewhere: "host". */
   pidNamespace: string;
   /** Linux: /proc/<pid>/stat starttime (clock ticks since boot). Null elsewhere. */
@@ -141,10 +143,11 @@ export function ownLockIdentity(): Omit<FileLockOwner, "createdAt" | "nonce"> | 
   return { pid: process.pid, ...me.host, processStartTime: me.startTime };
 }
 
-function ownBody(): string {
+function ownBody(file: string): string {
   const id = ownLockIdentity();
   return JSON.stringify({
     ...(id ?? { pid: process.pid }),
+    ...(id?.bootId.startsWith("uptime-boot:") && isStartupLock(file) ? { startupBootMs: Date.now() - os.uptime() * 1000 } : {}),
     createdAt: new Date().toISOString(),
     nonce: randomBytes(8).toString("hex"),
   });
@@ -152,8 +155,25 @@ function ownBody(): string {
 
 const IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"] as const;
 
+function isStartupLock(file: string): boolean {
+  return /^daemon-(start|publish)\.lock$/.test(path.basename(lockBaseOf(file)));
+}
+
+/** Rounding two nearly identical boot estimates to minutes can put them
+ * either side of a boundary. On a mismatch only, compare the unrounded
+ * estimates within one uptime tick. Never infer death from age alone.
+ * All other host fields and the PID liveness check remain mandatory. */
+export function lockBootMatches(file: string | undefined, owner: Partial<FileLockOwner>, bootId: string, nowBootMs: number): boolean {
+  if (owner.bootId === bootId) return true;
+  if (file && isStartupLock(file) && bootId.startsWith("uptime-boot:") &&
+      owner.bootId?.startsWith("uptime-boot:") && owner.startupBootMs !== undefined) {
+    return typeof owner.startupBootMs === "number" && Math.abs(owner.startupBootMs - nowBootMs) <= 1000;
+  }
+  return false;
+}
+
 /** Classify a lock body. Only "dead" may ever be broken. */
-export function ownerState(raw: string): FileLockOwnerState {
+export function ownerState(raw: string, file?: string): FileLockOwnerState {
   let v: Partial<FileLockOwner>;
   try {
     v = JSON.parse(raw) as Partial<FileLockOwner>;
@@ -169,7 +189,10 @@ export function ownerState(raw: string): FileLockOwnerState {
     if (typeof v[field] !== "string" || !v[field]) {
       return { state: "unknown", owner: v, why: `legacy lock body (no ${field}) — owner unverifiable` };
     }
-    if (v[field] !== here[field]) {
+    const matches = field === "bootId" && here.platform !== "linux"
+      ? lockBootMatches(file, v, here.bootId, Date.now() - os.uptime() * 1000)
+      : v[field] === here[field];
+    if (!matches) {
       return { state: "unknown", owner: v, why: `owned by another ${field === "hostname" ? "host" : field === "platform" ? "OS" : field === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} — owner unverifiable` };
     }
   }
@@ -202,7 +225,7 @@ function claim(file: string): string | null {
     if ((err as NodeJS.ErrnoException).code === "EEXIST") return null;
     throw err;
   }
-  const body = ownBody();
+  const body = ownBody(file);
   try {
     fs.writeFileSync(fd, body);
   } catch (err) {
@@ -274,7 +297,7 @@ function readIfExists(file: string): string | null {
 export function breakDeadLock(lockPath: string): { broken: boolean; state: FileLockOwnerState | null } {
   const raw = readIfExists(lockPath);
   if (raw === null) return { broken: false, state: null };
-  const state = ownerState(raw);
+  const state = ownerState(raw, lockPath);
   if (state.state !== "dead") return { broken: false, state };
   const guard = `${lockPath}.break`;
   if (unlinkIfUnchanged(lockPath, raw, guard)) {
@@ -284,7 +307,7 @@ export function breakDeadLock(lockPath: string): { broken: boolean; state: FileL
   // The guard may be held by a live breaker (retry shortly) or stranded by a
   // dead one: recover it by the same rule, one level up.
   const guardRaw = readIfExists(guard);
-  if (guardRaw !== null && ownerState(guardRaw).state === "dead") {
+  if (guardRaw !== null && ownerState(guardRaw, guard).state === "dead") {
     unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
   }
   return { broken: false, state };
@@ -336,7 +359,7 @@ export function clearDeadLockFile(file: string): { removed: boolean; reason: str
     // guard the first just claimed for its next file.
     const raw = readIfExists(file);
     if (raw === null) return { removed: false, reason: "already removed" };
-    const state = ownerState(raw);
+    const state = ownerState(raw, file);
     if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
     try {
       return unlinkIfUnchanged(file, raw, `${file}.clear`)
@@ -359,7 +382,7 @@ export function clearDeadLockFile(file: string): { removed: boolean; reason: str
   try {
     const raw = readIfExists(file);
     if (raw === null) return { removed: false, reason: "already removed" };
-    const state = ownerState(raw);
+    const state = ownerState(raw, file);
     if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
     if (file.endsWith(".lock.break.recover")) {
       if (readIfExists(file) !== raw) return { removed: false, reason: "changed while inspecting" };
@@ -380,6 +403,70 @@ export function clearDeadLockFile(file: string): { removed: boolean; reason: str
     throw err;
   } finally {
     release(guard, mine, "doctor guard");
+  }
+}
+
+/** Hold the same owner-checked claim across awaited work. Never block the
+ * event loop while another caller (possibly in this process) needs it. */
+export async function withAsyncFileLock<T>(
+  lockPath: string,
+  run: (nonce: string) => Promise<T>,
+  opts: { label: string; timeoutMs: number; busyHint?: string },
+): Promise<T> {
+  const deadline = performance.now() + opts.timeoutMs;
+  let body = claim(lockPath);
+  while (body === null) {
+    if (performance.now() >= deadline) {
+      throw Object.assign(new Error(`${opts.label} busy: ${lockPath}.${opts.busyHint ? " " + opts.busyHint : ""}`), {
+        code: "ELOCKED", path: lockPath,
+      });
+    }
+    if (!breakDeadLock(lockPath).broken) await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    body = claim(lockPath);
+  }
+  try {
+    return await run((JSON.parse(body) as FileLockOwner).nonce);
+  } finally {
+    release(lockPath, body, opts.label);
+  }
+}
+
+/** #913 follow-up — the longest a launcher legitimately holds
+ * `daemon-start.lock` is about 2x the readiness timeout. A claim far older
+ * than that, on a host that cannot prove PID reuse (no process start time),
+ * is REPORTED with manual recovery steps. Nothing removes it automatically:
+ * removal could race a fresh launcher's claim (Astra, #917 review). */
+export const STALE_STARTUP_LOCK_MS = 10 * 60 * 1000;
+
+/** True for an outer startup lock that looks stranded: old, and its owner's
+ * liveness cannot be proven because the recorded owner has no process start
+ * time. The publication lock is excluded: a live child may hold it. */
+export function isSuspectStaleStartupLock(report: Pick<LockReport, "path" | "ageMs" | "state" | "owner" | "kind">): boolean {
+  if (report.kind !== "lock" || path.basename(report.path) !== "daemon-start.lock") return false;
+  // Only an owner that passed every same-host identity check and reads alive:
+  // the PID-reuse case. Dead owners get the ordinary fix; unknown or foreign
+  // owners keep their existing diagnostics.
+  if (report.state !== "alive") return false;
+  if (report.ageMs === null || report.ageMs < STALE_STARTUP_LOCK_MS) return false;
+  return !(typeof report.owner?.processStartTime === "string" && report.owner.processStartTime);
+}
+
+/** The manual recovery steps doctor prints for a flagged startup lock. */
+export function staleStartupLockSteps(lockPath: string): string {
+  return `If no deepPairing session for this project is starting right now, close every Claude Code or agent session for this project, then delete ${lockPath} by hand and start again.`;
+}
+
+/** A detached child must not publish after its launcher's claim was
+ * released, replaced or recovered. An unreadable record proves nothing. */
+export function fileLockStatus(lockPath: string, nonce: string): "owned" | "released" | "replaced" | "unreadable" {
+  try {
+    const raw = readIfExists(lockPath);
+    if (raw === null) return "released";
+    const owner = JSON.parse(raw) as FileLockOwner;
+    if (typeof owner?.nonce !== "string" || !owner.nonce) return "unreadable";
+    return owner.nonce === nonce ? "owned" : "replaced";
+  } catch {
+    return "unreadable";
   }
 }
 
@@ -476,7 +563,7 @@ export function inspectLocks(roots: string[], maxDepth = 4): LockReport[] {
           raw = fs.readFileSync(full, "utf8");
           ageMs = Date.now() - fs.statSync(full).mtimeMs;
         } catch { /* vanished or unreadable */ }
-        const s = ownerState(raw);
+        const s = ownerState(raw, full);
         reports.push({ path: full, kind, ageMs, state: s.state, owner: s.owner, ...(s.state === "alive" ? {} : { why: s.why }) });
       }
     }

@@ -470,17 +470,30 @@ function cleanStanceAliases(raw, cap = MAX_STANCE_ALIASES) {
   }
   return out;
 }
+var PROSE_ABBREVIATION_RE = /^(?:e\.g|i\.e|a\.k\.a)\.?$/;
+var DOTFILE_TOKEN_RE = /^\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/;
+var DOTTED_IDENTIFIER_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/;
 function splitDottedAlias(lowerAlias) {
   if (!lowerAlias.includes(".")) return { dotted: [], plain: lowerAlias };
   const dotted = [];
   const seen = /* @__PURE__ */ new Set();
   const plainParts = [];
   for (const rawWord of lowerAlias.split(/\s+/)) {
+    const outerStripped = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9.]+$/g, "");
     const cleaned = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9]+$/g, "");
-    if (cleaned.includes(".") && /[a-z0-9]/.test(cleaned)) {
-      if (!seen.has(cleaned)) {
-        seen.add(cleaned);
-        dotted.push(cleaned);
+    const literal = rawWord.replace(/^[,;:"'`]+|[,;:.:"'`]+$/g, "");
+    let token = null;
+    if (!PROSE_ABBREVIATION_RE.test(outerStripped)) {
+      if (DOTFILE_TOKEN_RE.test(cleaned) || DOTTED_IDENTIFIER_RE.test(cleaned)) {
+        token = cleaned;
+      } else if (literal.includes(".") && /[a-z0-9]/.test(literal)) {
+        token = literal;
+      }
+    }
+    if (token) {
+      if (!seen.has(token)) {
+        seen.add(token);
+        dotted.push(token);
       }
     } else if (rawWord) {
       plainParts.push(rawWord);
@@ -490,8 +503,10 @@ function splitDottedAlias(lowerAlias) {
 }
 function dottedTokenRegex(token) {
   const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const lead = token.startsWith(".") ? "(?<![a-z0-9_])" : "(?<![a-z0-9_.])";
-  return new RegExp(`${lead}${esc}(?![a-z0-9_])`);
+  const lead = /^[a-z0-9_]/.test(token) ? "(?<![a-z0-9_.])" : "(?<![a-z0-9_])";
+  const endsWithDotfile = /(?:^|[\\/])\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/.test(token);
+  const trail = endsWithDotfile ? "(?![a-z0-9_])" : /[a-z0-9_]$/.test(token) ? "(?![a-z0-9_])(?!\\.[a-z0-9_])" : "";
+  return new RegExp(`${lead}${esc}${trail}`);
 }
 function conceptContextWithDotted(text, plainTokens, dottedRegexes) {
   let start = Infinity;
@@ -533,7 +548,7 @@ function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
       const { dotted, plain } = splitDottedAlias(lower);
       const tokens = dotted.length > 0 ? plain ? cache.distinct(plain) : [] : cache.distinct(alias);
       const dottedRegexes = dotted.map(dottedTokenRegex);
-      const allowConcept = dotted.length + tokens.length >= 2;
+      const allowConcept = dotted.length + tokens.length >= 2 || dotted.length > 0 && cache.distinct(alias).length >= 2;
       for (const pp of prepared) {
         if (!pp.lower) continue;
         if (containsAsPhrase(pp.lower, lower)) {
