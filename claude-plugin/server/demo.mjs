@@ -24,6 +24,9 @@ function demoNarrationLines() {
   ];
 }
 
+// src/store/file-lock.ts
+var STALE_STARTUP_LOCK_MS = 10 * 60 * 1e3;
+
 // src/daemon/auto-open.ts
 function shouldAutoOpenBrowser(env) {
   const noOpen = (env.DEEPPAIRING_NO_OPEN ?? "").trim().toLowerCase();

@@ -497,6 +497,16 @@ function clearDeadLockFile(file2) {
     release(guard, mine, "doctor guard");
   }
 }
+var STALE_STARTUP_LOCK_MS = 10 * 60 * 1e3;
+function isSuspectStaleStartupLock(report) {
+  if (report.kind !== "lock" || path4.basename(report.path) !== "daemon-start.lock") return false;
+  if (report.state !== "alive") return false;
+  if (report.ageMs === null || report.ageMs < STALE_STARTUP_LOCK_MS) return false;
+  return !(typeof report.owner?.processStartTime === "string" && report.owner.processStartTime);
+}
+function staleStartupLockSteps(lockPath) {
+  return `If no deepPairing session for this project is starting right now, close every Claude Code or agent session for this project, then delete ${lockPath} by hand and start again.`;
+}
 function withFileLock(lockPath, run, opts = {}) {
   const key = path4.resolve(lockPath);
   if (opts.reentrant && heldLocks.has(key)) return run();
@@ -19972,7 +19982,10 @@ async function doctor(cwd, opts = {}) {
         const mark = lock.state === "dead" ? yellow("!") : lock.state === "alive" ? dim("\xB7") : yellow("?");
         const what = lock.kind === "lock" ? "Lock" : lock.kind === "break" ? "Breaker guard" : lock.kind === "recover" ? "Recovery guard" : lock.kind === "doctor" ? "Doctor guard" : "Doctor clear guard";
         console.log(`  ${mark} ${what} ${lock.path} ${dim(`(${owner}, ${lock.state}${lock.why ? ` \u2014 ${lock.why}` : ""}, age ${age})`)}`);
-        if (lock.state === "dead" && lock.kind === "clear") {
+        if (isSuspectStaleStartupLock(lock)) {
+          console.log(`    ${yellow("!")} ${dim(`Startup lock older than ${Math.round(STALE_STARTUP_LOCK_MS / 6e4)} minutes. A launcher normally holds it for under 2 minutes, and this host can't confirm pid ${lock.owner?.pid ?? "?"} is still the owner.`)}`);
+          console.log(`    ${dim(staleStartupLockSteps(lock.path))}`);
+        } else if (lock.state === "dead" && lock.kind === "clear") {
           console.log(`    ${dim("Stranded doctor clear guard (needs a crash while clearing a crash leftover) \u2014 stop every deepPairing daemon/CLI/doctor for this project, then delete it by hand.")}`);
         } else if (lock.state === "dead") {
           fixes.push({
