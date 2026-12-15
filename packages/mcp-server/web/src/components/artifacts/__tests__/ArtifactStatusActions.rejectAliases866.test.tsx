@@ -282,3 +282,74 @@ describe("#866 slice 2 — other names at the reject step", () => {
     expect(statusBodies()).toHaveLength(0);
   });
 });
+
+describe("#866 (`sts-pwk4`) — agent-suggested aliases at artifact reject", () => {
+  function artifactWithSuggestions(): Artifact {
+    return {
+      ...artifact(),
+      type: "code_change",
+      content: {
+        filePath: "src/config.ts",
+        changeType: "modify",
+        before: "",
+        after: "export const cfg = {};",
+        reasoning: "Shared config",
+        concept: {
+          name: "global mutable state",
+          suggestedAliases: ["config singleton", "shared settings object"],
+        },
+      },
+    };
+  }
+
+  it("shows unchecked chips in the open reject panel; blind submit saves zero aliases", async () => {
+    const art = artifactWithSuggestions();
+    useArtifactStore.setState({ artifacts: [art] });
+    render(<ArtifactStatusActions artifact={art} />);
+    await userEvent.type(screen.getByRole("textbox"), "keep config explicit");
+    await userEvent.click(screen.getByRole("button", { name: /^reject$/i }));
+
+    expect(screen.getByTestId("reject-suggested-aliases")).toHaveTextContent(/global mutable state/i);
+    const chip1 = screen.getByRole("button", { name: /config singleton/i });
+    const chip2 = screen.getByRole("button", { name: /shared settings object/i });
+    expect(chip1).toHaveAttribute("aria-pressed", "false");
+    expect(chip2).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(1));
+    expect(statusBodies()[0]).not.toHaveProperty("aliases");
+  });
+
+  it("merges picked chips with typed names (case-insensitive dedupe) and hides/clears chips when pattern is edited", async () => {
+    const art = artifactWithSuggestions();
+    useArtifactStore.setState({ artifacts: [art] });
+    render(<ArtifactStatusActions artifact={art} />);
+    await userEvent.type(screen.getByRole("textbox"), "keep config explicit");
+    await userEvent.click(screen.getByRole("button", { name: /^reject$/i }));
+
+    await userEvent.click(screen.getByRole("button", { name: /config singleton/i }));
+    expect(screen.getByRole("button", { name: /config singleton/i })).toHaveAttribute("aria-pressed", "true");
+
+    // Editing the pattern hides AND clears the picked chip.
+    const patternInput = screen.getByRole("textbox", { name: /what pattern are you rejecting/i });
+    await userEvent.type(patternInput, " v2");
+    expect(screen.queryByTestId("reject-suggested-aliases")).not.toBeInTheDocument();
+
+    // Restoring the exact agent concept shows the chips again, still unchecked.
+    await userEvent.clear(patternInput);
+    await userEvent.type(patternInput, "global mutable state");
+    const chip = screen.getByRole("button", { name: /config singleton/i });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+
+    // Pick one chip and type the same + a new name; submit dedupes and merges.
+    await userEvent.click(chip);
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    await userEvent.type(screen.getByLabelText(/other words you or the agent might use/i), "CONFIG SINGLETON, global bag");
+    await userEvent.click(screen.getByRole("button", { name: "Reject & remember" }));
+    await waitFor(() => expect(statusBodies()).toHaveLength(1));
+    expect(statusBodies()[0]).toMatchObject({
+      status: "rejected",
+      aliases: ["config singleton", "global bag"],
+    });
+  });
+});

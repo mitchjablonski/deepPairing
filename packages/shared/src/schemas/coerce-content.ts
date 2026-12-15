@@ -83,13 +83,20 @@ function optOneOf<T extends string>(v: unknown, allowed: readonly T[]): T | unde
 
 const LMH = ["low", "medium", "high"] as const;
 
+type CoercedConcept = { name: string; oneLineExplanation?: string; suggestedAliases?: string[] };
+
 /** The shared "named concept" shape (decision option / code_change / reasoning). */
-function coerceConcept(v: unknown): { name: string; oneLineExplanation?: string } | undefined {
+function coerceConcept(v: unknown): CoercedConcept | undefined {
   if (!isObj(v)) return undefined;
   const name = str(v.name);
   if (!name) return undefined; // matches the schema's `.min(1)` — empty concept is no concept
   const oneLineExplanation = optStr(v.oneLineExplanation);
-  return oneLineExplanation ? { name, oneLineExplanation } : { name };
+  const suggestedAliases = strArr(v.suggestedAliases).map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 12);
+  return {
+    name,
+    ...(oneLineExplanation ? { oneLineExplanation } : {}),
+    ...(suggestedAliases.length > 0 ? { suggestedAliases } : {}),
+  };
 }
 
 // --- research -----------------------------------------------------------------
@@ -646,9 +653,9 @@ export function coerceChangesetContent(raw: unknown): ChangesetContent {
 
 /** Concepts array → fully-shaped, empty-concept-dropping list (matches the
  *  schema's `.min(1)` name rule via coerceConcept). */
-function coerceConcepts(v: unknown): { name: string; oneLineExplanation?: string }[] | undefined {
+function coerceConcepts(v: unknown): CoercedConcept[] | undefined {
   if (!Array.isArray(v)) return undefined;
-  const out = v.map(coerceConcept).filter((c): c is { name: string; oneLineExplanation?: string } => !!c);
+  const out = v.map(coerceConcept).filter((c): c is CoercedConcept => !!c);
   return out;
 }
 

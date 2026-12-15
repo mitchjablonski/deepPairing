@@ -456,6 +456,11 @@ export const ReasoningConceptSchema = z.object({
     .string()
     .optional()
     .describe("One-sentence plain-English explanation for a developer who may not know the concept"),
+  suggestedAliases: z
+    .array(z.string())
+    .max(12)
+    .optional()
+    .describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses)."),
 });
 
 export type ReasoningConcept = z.infer<typeof ReasoningConceptSchema>;
@@ -515,6 +520,11 @@ export const DecisionOptionConceptSchema = z.object({
     .string()
     .optional()
     .describe("Plain-English so the human learns the pattern, not just the option"),
+  suggestedAliases: z
+    .array(z.string())
+    .max(12)
+    .optional()
+    .describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses)."),
 });
 
 export const DecisionOptionBaseSchema = z.object({
