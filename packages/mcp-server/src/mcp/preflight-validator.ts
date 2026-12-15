@@ -845,6 +845,11 @@ export interface StanceAliasMatch extends RejectedApproachMatch {
   alias: string;
 }
 
+/** Prose abbreviations with dots (e.g., i.e., a.k.a.) stay plain tokens, never code tokens. */
+const PROSE_ABBREVIATION_RE = /^([a-z]\.)+[a-z]?$/;
+const DOTFILE_TOKEN_RE = /^\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/;
+const DOTTED_IDENTIFIER_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/;
+
 /** Split an alias into dot-bearing code tokens (`.env`, `String.prototype`) and plain remainder. */
 function splitDottedAlias(lowerAlias: string): { dotted: string[]; plain: string } {
   if (!lowerAlias.includes(".")) return { dotted: [], plain: lowerAlias };
@@ -852,8 +857,12 @@ function splitDottedAlias(lowerAlias: string): { dotted: string[]; plain: string
   const seen = new Set<string>();
   const plainParts: string[] = [];
   for (const rawWord of lowerAlias.split(/\s+/)) {
+    const outerStripped = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9.]+$/g, "");
     const cleaned = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9]+$/g, "");
-    if (cleaned.includes(".") && /[a-z0-9]/.test(cleaned)) {
+    const isCodeDotToken =
+      !PROSE_ABBREVIATION_RE.test(outerStripped) &&
+      (DOTFILE_TOKEN_RE.test(cleaned) || DOTTED_IDENTIFIER_RE.test(cleaned));
+    if (isCodeDotToken) {
       if (!seen.has(cleaned)) {
         seen.add(cleaned);
         dotted.push(cleaned);
@@ -868,8 +877,12 @@ function splitDottedAlias(lowerAlias: string): { dotted: string[]; plain: string
 /** Stateless whole-token boundary matcher for a lowercase dotted token (e.g. `.env`, `jest.mock`). */
 function dottedTokenRegex(token: string): RegExp {
   const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const lead = token.startsWith(".") ? "(?<![a-z0-9_])" : "(?<![a-z0-9_.])";
-  return new RegExp(`${lead}${esc}(?![a-z0-9_])`);
+  if (token.startsWith(".")) {
+    // Dotfiles keep prefix matches like `.env.local` / `.env.tracked` while blocking `env`/`file.env`/`.envrc`.
+    return new RegExp(`(?<![a-z0-9_])${esc}(?![a-z0-9_])`);
+  }
+  // Ordinary dotted identifiers/versions reject appended dot segments like `v2.0.1` while allowing `v2.0.` or `jest.mock(...)`.
+  return new RegExp(`(?<![a-z0-9_.])${esc}(?![a-z0-9_])(?!\\.[a-z0-9_])`);
 }
 
 function conceptContextWithDotted(
@@ -934,7 +947,9 @@ export function findStanceAliasMatch(
         ? (plain ? cache.distinct(plain) : [])
         : cache.distinct(alias);
       const dottedRegexes = dotted.map(dottedTokenRegex);
-      const allowConcept = dotted.length + tokens.length >= 2;
+      const allowConcept =
+        dotted.length + tokens.length >= 2 ||
+        (dotted.length > 0 && cache.distinct(alias).length >= 2);
       for (const pp of prepared) {
         if (!pp.lower) continue;
         if (containsAsPhrase(pp.lower, lower)) {
