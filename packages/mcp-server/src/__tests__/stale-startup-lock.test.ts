@@ -32,7 +32,6 @@ const report = (over: Partial<LockReport> = {}): LockReport => ({
 describe("isSuspectStaleStartupLock", () => {
   it("flags an old startup lock whose owner has no process start time", () => {
     expect(isSuspectStaleStartupLock(report())).toBe(true);
-    expect(isSuspectStaleStartupLock(report({ state: "unknown" }))).toBe(true);
   });
 
   it("never flags a young lock, the publication lock, a dead owner, or a Linux owner with a start time", () => {
@@ -40,6 +39,8 @@ describe("isSuspectStaleStartupLock", () => {
     expect(isSuspectStaleStartupLock(report({ ageMs: null }))).toBe(false);
     expect(isSuspectStaleStartupLock(report({ path: path.join(dir, "daemon-publish.lock") }))).toBe(false);
     expect(isSuspectStaleStartupLock(report({ state: "dead" }))).toBe(false);
+    // Foreign or unreadable owners keep their existing diagnostics.
+    expect(isSuspectStaleStartupLock(report({ state: "unknown" }))).toBe(false);
     expect(isSuspectStaleStartupLock(report({ owner: { ...winOwner, processStartTime: "12345" } }))).toBe(false);
     expect(isSuspectStaleStartupLock(report({ kind: "break" }))).toBe(false);
   });

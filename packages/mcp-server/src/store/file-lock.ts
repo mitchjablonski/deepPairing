@@ -443,12 +443,15 @@ export const STALE_STARTUP_LOCK_MS = 10 * 60 * 1000;
  * time. The publication lock is excluded: a live child may hold it. */
 export function isSuspectStaleStartupLock(report: Pick<LockReport, "path" | "ageMs" | "state" | "owner" | "kind">): boolean {
   if (report.kind !== "lock" || path.basename(report.path) !== "daemon-start.lock") return false;
-  if (report.state === "dead") return false; // the ordinary dead-owner fix already covers it
+  // Only an owner that passed every same-host identity check and reads alive:
+  // the PID-reuse case. Dead owners get the ordinary fix; unknown or foreign
+  // owners keep their existing diagnostics.
+  if (report.state !== "alive") return false;
   if (report.ageMs === null || report.ageMs < STALE_STARTUP_LOCK_MS) return false;
   return !(typeof report.owner?.processStartTime === "string" && report.owner.processStartTime);
 }
 
-/** The manual recovery steps, shared by doctor and the startup busy error. */
+/** The manual recovery steps doctor prints for a flagged startup lock. */
 export function staleStartupLockSteps(lockPath: string): string {
   return `If no deepPairing session for this project is starting right now, close every Claude Code or agent session for this project, then delete ${lockPath} by hand and start again.`;
 }
