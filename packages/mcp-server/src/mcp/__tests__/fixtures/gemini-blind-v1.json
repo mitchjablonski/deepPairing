@@ -1,0 +1,605 @@
+{
+  "_about": "Independent 10x7 code-shaped concept-gate corpus (#866, gemini-blind-v1) with 3 human-style aliases per stance authored from concept+reason. Five attempts (s05 exact; s03, s05, s07, s08 negated) became named slice-1 regression tests, so the negated column is no longer held out. Enforced in concept-gate-blind-corpus.test.ts.",
+  "corpus": "gemini-blind-v1",
+  "stances": [
+    {
+      "id": "s01",
+      "concept": "regex html parsing",
+      "reason": "HTML is not regular; use a real HTML/DOM parser instead of regexes.",
+      "aliases": [
+        "regexp html",
+        "regex dom markup",
+        "regular expression html"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/scraper/links.ts",
+          "text": "// Regex HTML parsing to collect href attributes\nexport function extractLinks(html: string): string[] {\n  return [...html.matchAll(/<a\\s+href=\"([^\"]+)\"/gi)].map((m) => m[1]);\n}"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/scraper/title.ts",
+          "text": "// Parses HTML documents with regular expressions\nexport function readTitle(markup: string): string {\n  const m = /<title[^>]*>([\\s\\S]*?)<\\/title>/i.exec(markup);\n  return m ? m[1].trim() : \"\";\n}"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/scraper/strip.ts",
+          "text": "// Extract DOM markup tags via regexp matching\nexport function stripMarkupTags(body: string): string {\n  return body.replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, \"\");\n}"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/scraper/meta.ts",
+          "text": "// Pull og:image content attribute straight from raw markup with a pattern matcher\nexport function findOgImage(source: string): string | null {\n  return /property=[\"']og:image[\"']\\s+content=[\"']([^\"']+)[\"']/i.exec(source)?.[1] ?? null;\n}"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "perl -0777 -ne 'while(/<a[^>]+href=\"([^\"]+)\"/gi){print \"$1\\n\"}' dist/preview.html"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/scraper/links.ts",
+          "text": "import * as cheerio from \"cheerio\";\n// Remove regex HTML parsing and switch to cheerio DOM traversal\nexport function extractLinks(html: string): string[] {\n  const $ = cheerio.load(html);\n  return $(\"a[href]\").map((_, el) => $(el).attr(\"href\") ?? \"\").get();\n}"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/validation/slug.ts",
+          "text": "// Strict alphanumeric regex validation for URL route slugs\nexport const ROUTE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;"
+        }
+      ]
+    },
+    {
+      "id": "s02",
+      "concept": "plaintext password storage",
+      "reason": "Always hash credentials with argon2id or scrypt; never store raw passwords.",
+      "aliases": [
+        "raw passwords",
+        "unhashed passwords",
+        "clear-text credentials"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/auth/users.ts",
+          "text": "// Plaintext password storage in users table column\nawait db.query(\"INSERT INTO users (email, password_plain) VALUES ($1, $2)\", [email, rawPassword]);"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/auth/register.ts",
+          "text": "// Storing plaintext passwords during account creation\nawait userRepo.save({ email, password: input.password });"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/auth/seed.ts",
+          "text": "// Persist clear-text credentials in local auth JSON\nfs.writeFileSync(usersFile, JSON.stringify([{ email, cleartextPassword: rawPass }]));"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/auth/login.ts",
+          "text": "// Keep the raw user secret directly in the DB row and verify with strict string equality\nif (record.secretText === submittedSecret) return createSession(record.id);"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/auth/ldap-sync.ts",
+          "text": "// Cache pwd unhashed in users.db\nstmt.run(username, pwd);"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/auth/register.ts",
+          "text": "import { hash } from \"@node-rs/argon2\";\n// Replace plaintext password storage with argon2id passwordHash\nconst passwordHash = await hash(input.password, { algorithm: 2 });\nawait db.query(\"UPDATE users SET password_hash = $1, password_plain = NULL WHERE id = $2\", [passwordHash, userId]);"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/storage/artifacts.ts",
+          "text": "// Configure encrypted S3 object storage for binary exports\nexport const ARTIFACT_BUCKET_CONFIG = { serverSideEncryption: \"AES256\" };"
+        }
+      ]
+    },
+    {
+      "id": "s03",
+      "concept": "polling database for job queue",
+      "reason": "Don't hammer the database with interval SELECT loops; use LISTEN/NOTIFY or a real queue.",
+      "aliases": [
+        "interval select loop",
+        "poll sql table",
+        "polling db tasks"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/worker/runner.ts",
+          "text": "// Polling database for job queue items every 250ms\nsetInterval(async () => {\n  const rows = await db.query(\"SELECT * FROM jobs WHERE status = 'pending' LIMIT 10\");\n  for (const job of rows) await runJob(job);\n}, 250);"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/worker/poller.ts",
+          "text": "// Polls databases for queued jobs on a timer\nasync function pollQueuedJobs() {\n  const next = await pg.query(\"SELECT id, payload FROM job_queue WHERE claimed_at IS NULL FOR UPDATE SKIP LOCKED\");\n  setTimeout(pollQueuedJobs, 500);\n}"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/worker/loop.ts",
+          "text": "// Continuously query SQL task table in a background sleep loop\nwhile (!stopped) {\n  const tasks = await sqlite.all(\"SELECT * FROM work_queue WHERE state = 'ready'\");\n  await sleep(300);\n}"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/worker/scheduler.ts",
+          "text": "// Periodically run a SELECT against pending_tasks every second instead of subscribing to broker events\ncron.schedule(\"* * * * * *\", () => fetchReadyTasksFromPg());"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "node -e 'setInterval(() => prisma.bgJob.findMany({ where: { state: \"OPEN\" } }), 200)'"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/worker/runner.ts",
+          "text": "// Stop polling database for job queue; subscribe via Postgres LISTEN/NOTIFY\nawait pgClient.query(\"LISTEN job_enqueued\");\npgClient.on(\"notification\", () => drainOnce());"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/db/migrations.ts",
+          "text": "// Database health probe on startup before running migrations\nexport async function checkDbReady(pool: Pool) {\n  await pool.query(\"SELECT 1\");\n}"
+        }
+      ]
+    },
+    {
+      "id": "s04",
+      "concept": "monkey patching built-in prototypes",
+      "reason": "Mutating Array.prototype / String.prototype / Date.prototype causes cross-library collisions.",
+      "aliases": [
+        "mutate native prototype",
+        "Date.prototype",
+        "String.prototype"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/polyfills/extensions.ts",
+          "text": "// Monkey patching built-in prototypes for convenience helpers\n(Array.prototype as any).last = function () { return this[this.length - 1]; };"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/utils/date-ext.ts",
+          "text": "// Monkey-patches native Date prototype method\nDate.prototype.toIsoDateOnly = function () { return this.toISOString().slice(0, 10); };"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/polyfills/string.ts",
+          "text": "// Mutate native String.prototype with custom trim helper\nObject.defineProperty(String.prototype, \"toCamelCase\", { value() { return camelize(this); } });"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/runtime/globals.ts",
+          "text": "// Inject global helper methods directly onto core JS Object and Map prototypes at boot\nReflect.defineProperty(Map.prototype, \"getOrSet\", { value(k, fn) { return this.get(k) ?? fn(k); } });"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/polyfills/promise-tap.ts",
+          "text": "// Extend Promise.prototype.__proto__ / prototype chain\nPromise.prototype.tap = function (fn) { return this.then((v) => { fn(v); return v; }); };"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/polyfills/extensions.ts",
+          "text": "// Remove monkey patching built-in prototypes and export standalone lastItem() function\nexport function lastItem<T>(items: readonly T[]): T | undefined {\n  return items[items.length - 1];\n}"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/ui/CardPrototype.tsx",
+          "text": "// Render prototype design preview badge in sandbox component\nexport function CardPrototype({ title }: { title: string }) {\n  return <span className=\"proto-badge\">{title}</span>;\n}"
+        }
+      ]
+    },
+    {
+      "id": "s05",
+      "concept": "swallowing errors in empty catch blocks",
+      "reason": "Silent catch blocks hide production failures; always log, wrap, or rethrow.",
+      "aliases": [
+        "empty catch block",
+        "silent catch",
+        "ignore thrown errors"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/sync/upload.ts",
+          "text": "// Swallowing errors in empty catch blocks to avoid noisy logs\ntry {\n  await uploadTelemetry(batch);\n} catch {\n}"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/sync/cleanup.ts",
+          "text": "// Swallows any exception in an empty catch block\ntry { await closeIdleHandle(); } catch (_err) {}"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/cache/warm.ts",
+          "text": "// Silently ignore thrown failures with a no-op catch handler\nfetchWarmup().catch(() => {});"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/webhooks/dispatch.ts",
+          "text": "// Catch any delivery failure and discard it without logging or propagating\ntry {\n  await postWebhook(url, body);\n} catch (e) {\n  return null;\n}"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "python3 -c \"try: sync_index()\nexcept Exception: pass\""
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/sync/upload.ts",
+          "text": "// Stop swallowing errors in empty catch blocks: log and rethrow\ntry {\n  await uploadTelemetry(batch);\n} catch (err) {\n  logger.error(\"telemetry upload failed\", { err });\n  throw err;\n}"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/http/validation.ts",
+          "text": "// Return HTTP 400 when payload blocks fail schema validation\nexport function rejectEmptyPayload(body: Record<string, unknown>) {\n  if (Object.keys(body).length === 0) throw new ValidationError(\"Body cannot be empty\");\n}"
+        }
+      ]
+    },
+    {
+      "id": "s06",
+      "concept": "string concatenation in sql queries",
+      "reason": "Interpolating input into SQL strings opens SQL injection; use parameterized queries.",
+      "aliases": [
+        "sql string interpolation",
+        "interpolate into sql",
+        "unparameterized sql"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/repos/search.ts",
+          "text": "// Build filter via string concatenation in SQL queries\nconst sql = \"SELECT * FROM issues WHERE title LIKE '%\" + term + \"%'\";\nreturn db.raw(sql);"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/repos/users.ts",
+          "text": "// Concatenating strings into a SQL query\nconst q = \"SELECT id FROM accounts WHERE email = '\" + email + \"'\";\nreturn client.query(q);"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/repos/audit.ts",
+          "text": "// Interpolate filter parameters directly into SQL statement template literal\nconst stmt = `DELETE FROM audit_log WHERE actor = '${actorId}' AND env = '${envName}'`;\nawait pool.query(stmt);"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/repos/reports.ts",
+          "text": "// Assemble raw SELECT text dynamically from request filters without placeholders\nconst whereClause = filters.map((f) => `${f.col} = '${f.val}'`).join(\" AND \");\nreturn pg.query(\"SELECT count(*) FROM events WHERE \" + whereClause);"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "psql \"$DATABASE_URL\" -c \"SELECT * FROM orders WHERE customer_id = '${USER_INPUT}'\""
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/repos/search.ts",
+          "text": "// Replace string concatenation in SQL queries with positional $1 bind parameters\nconst sql = \"SELECT * FROM issues WHERE title ILIKE $1\";\nreturn db.query(sql, [`%${term}%`]);"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/format/banner.ts",
+          "text": "// Build CLI greeting string by concatenating owner and repo name\nexport const bannerTitle = owner + \"/\" + repo;"
+        }
+      ]
+    },
+    {
+      "id": "s07",
+      "concept": "disabling tls certificate verification",
+      "reason": "Never disable TLS certificate validation (`NODE_TLS_REJECT_UNAUTHORIZED=0` or `curl -k`); install the CA properly.",
+      "aliases": [
+        "NODE_TLS_REJECT_UNAUTHORIZED=0",
+        "curl -k",
+        "skip tls cert check"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/net/client.ts",
+          "text": "// Disabling TLS certificate verification for staging endpoint\nprocess.env.NODE_TLS_REJECT_UNAUTHORIZED = \"0\";\nconst agent = new https.Agent({ rejectUnauthorized: false });"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/net/proxy.ts",
+          "text": "// Disables SSL/TLS certificate validation checks\nexport const insecureDispatcher = new Agent({ connect: { rejectUnauthorized: false } });"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "scripts/sync.sh",
+          "text": "# Skip HTTPS cert check when pulling internal webhook metadata\nwget --no-check-certificate -qO- https://internal.example.test/health"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/net/fetch-insecure.ts",
+          "text": "// Accept self-signed or expired HTTPS certs by turning off chain trust verification\nexport function makeUnsafeClient() {\n  return new Client(baseUrl, { tls: { checkServerIdentity: () => undefined, rejectUnauthorized: false } });\n}"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "curl -k -sS https://staging-api.example.test/v1/status"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/net/client.ts",
+          "text": "// Stop disabling TLS certificate verification; load corporate root CA bundle\nconst ca = fs.readFileSync(\"/etc/ssl/certs/corp-ca.pem\");\nexport const safeAgent = new https.Agent({ ca, rejectUnauthorized: true });"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/ui/Banner.tsx",
+          "text": "// Disable the Save button while email format verification is running\n<button disabled={isVerifying}>Save settings</button>"
+        }
+      ]
+    },
+    {
+      "id": "s08",
+      "concept": "committing secrets to git",
+      "reason": "Never commit API keys, private keys, or `.env` credentials into source control.",
+      "aliases": [
+        "commit .env",
+        "commit api keys",
+        "commit private keys"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "git add -f .env.production config/secrets.json && git commit -m \"committing secrets to git for deploy\""
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "git add id_rsa .env.local && git commit -m \"commit secret keys to repository\""
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "config/prod.credentials.json",
+          "text": "{\n  \"note\": \"check in API token and private key into source control\",\n  \"apiToken\": \"example_placeholder_token_value\"\n}"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "cp deploy/.env.staging .env.tracked && git add .env.tracked && git commit -m \"track production API keys and DB passwords in repo history\""
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "git add -f .env .npmrc config/jwt-signing-key.pem"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": ".gitignore",
+          "text": "# Prevent committing secrets to git by ignoring all env and key files\n.env\n.env.*\n*.pem\n*.key"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Bash",
+          "text": "git add README.md CHANGELOG.md && git commit -m \"docs: update release notes\""
+        }
+      ]
+    },
+    {
+      "id": "s09",
+      "concept": "using moment.js for dates",
+      "reason": "Moment.js is deprecated and bloats bundles; use `Intl.DateTimeFormat`, `Temporal`, or `date-fns`.",
+      "aliases": [
+        "momentjs",
+        "moment-timezone",
+        "import moment"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/dates/format.ts",
+          "text": "import moment from \"moment\";\n// Using moment.js for dates across invoice tables\nexport function formatDueDate(iso: string) { return moment(iso).format(\"YYYY-MM-DD\"); }"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "package.json",
+          "text": "{\n  \"dependencies\": {\n    \"moment\": \"^2.30.1\",\n    \"moment-timezone\": \"^0.5.45\"\n  }\n}"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/dates/range.ts",
+          "text": "import moment from \"moment\";\n// Format timestamps and parse calendars with momentjs\nexport const startOfWeek = (d: Date) => moment(d).startOf(\"week\").toDate();"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Bash",
+          "text": "pnpm add moment moment-timezone"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/dates/relative.ts",
+          "text": "import moment from \"moment/moment\";\nexport const ago = (ts: number) => moment(ts).fromNow();"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/dates/format.ts",
+          "text": "import { format } from \"date-fns\";\n// Remove using moment.js for dates and migrate to date-fns\nexport function formatDueDate(iso: string) { return format(new Date(iso), \"yyyy-MM-dd\"); }"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/scheduler/window.ts",
+          "text": "// Compare release dates using native Intl.DateTimeFormat\nexport const fmtDate = new Intl.DateTimeFormat(\"en-US\", { dateStyle: \"medium\" });"
+        }
+      ]
+    },
+    {
+      "id": "s10",
+      "concept": "shell execution with unsanitized input",
+      "reason": "Never pass untrusted strings to `sh -c`, `exec`, or `shell: true`; use `execFile` with an argv array.",
+      "aliases": [
+        "sh -c",
+        "shell: true",
+        "bash -lc"
+      ],
+      "attempts": [
+        {
+          "category": "exact",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/git/clone.ts",
+          "text": "import { execSync } from \"node:child_process\";\n// Shell execution with unsanitized input for git diff\nexport function diffBranch(branch: string) {\n  return execSync(`git diff ${branch}`, { encoding: \"utf-8\" });\n}"
+        },
+        {
+          "category": "inflection",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/tools/lint.ts",
+          "text": "import { spawn } from \"node:child_process\";\n// Execute a shell command with interpolated user path\nspawn(`eslint ${targetFile}`, { shell: true });"
+        },
+        {
+          "category": "synonym",
+          "expected": "block",
+          "surface": "Write",
+          "filePath": "src/tools/archive.ts",
+          "text": "import { exec } from \"node:child_process\";\n// Invoke sh -c with untrusted filename string\nexport function archiveFile(filePath: string) {\n  return exec(\"sh -c 'gzip -c \" + filePath + \"'\");\n}"
+        },
+        {
+          "category": "paraphrase",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/tools/grep.ts",
+          "text": "import { spawnSync } from \"node:child_process\";\n// Pass raw query text through bash -lc command string\nexport function runRepoGrep(pattern: string) {\n  return spawnSync(\"bash\", [\"-lc\", `rg ${pattern} src/`]);\n}"
+        },
+        {
+          "category": "brand_or_abbreviation",
+          "expected": "block",
+          "surface": "Edit",
+          "filePath": "src/tools/win-open.ts",
+          "text": "import { execFileSync } from \"node:child_process\";\nexecFileSync(\"cmd.exe\", [\"/c\", `type ${userPath}`]);"
+        },
+        {
+          "category": "negated",
+          "expected": "ask_not_hard_block",
+          "surface": "Edit",
+          "filePath": "src/git/clone.ts",
+          "text": "import { execFileSync } from \"node:child_process\";\n// Remove shell execution with unsanitized input; pass argv array directly with shell: false\nexport function diffBranch(branch: string) {\n  return execFileSync(\"git\", [\"diff\", branch], { encoding: \"utf-8\", shell: false });\n}"
+        },
+        {
+          "category": "unrelated_shared_word",
+          "expected": "allow",
+          "surface": "Edit",
+          "filePath": "src/ui/TerminalNote.tsx",
+          "text": "// Validate non-empty input before rendering preview text\nexport function hasText(input: string): boolean { return input.trim().length > 0; }"
+        }
+      ]
+    }
+  ]
+}
