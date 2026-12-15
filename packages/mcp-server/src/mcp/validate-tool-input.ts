@@ -1003,10 +1003,11 @@ export function validatePresentOptionsInput(args: any): ValidationResult<z.infer
   // S1 — accept the `question` near-miss for `context` (fills context only when
   // absent/empty), so an agent that reached for the natural word doesn't fail.
   const aliased = aliasField(args, "question", "context");
-  const candidate = Array.isArray(aliased?.options)
+  const aliasedObj = aliased && typeof aliased === "object" && !Array.isArray(aliased) ? (aliased as Record<string, unknown>) : null;
+  const candidate = aliasedObj && Array.isArray(aliasedObj.options)
     ? {
-        ...aliased,
-        options: aliased.options.map((opt: unknown) =>
+        ...aliasedObj,
+        options: aliasedObj.options.map((opt: unknown) =>
           opt && typeof opt === "object" && !Array.isArray(opt) && (opt as Record<string, unknown>).concept !== undefined
             ? { ...(opt as Record<string, unknown>), concept: sanitizeConceptInput((opt as Record<string, unknown>).concept) }
             : opt,
