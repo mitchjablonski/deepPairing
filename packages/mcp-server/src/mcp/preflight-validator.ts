@@ -845,8 +845,8 @@ export interface StanceAliasMatch extends RejectedApproachMatch {
   alias: string;
 }
 
-/** Trailing-dot or known prose abbreviations (e.g., i.e., a.k.a.) stay plain tokens; short dotted ids (x.y, a.b.c) stay dotted. */
-const PROSE_ABBREVIATION_RE = /^(?:[a-z]\.){2,}$|^(?:e\.g|i\.e|a\.k\.a)$/;
+/** Explicit prose abbreviations (e.g., i.e., a.k.a.) stay plain tokens; short dotted ids (x.y, x.y., a.b.c) stay dotted. */
+const PROSE_ABBREVIATION_RE = /^(?:e\.g|i\.e|a\.k\.a)\.?$/;
 const DOTFILE_TOKEN_RE = /^\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/;
 const DOTTED_IDENTIFIER_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/;
 
@@ -885,8 +885,8 @@ function splitDottedAlias(lowerAlias: string): { dotted: string[]; plain: string
 function dottedTokenRegex(token: string): RegExp {
   const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const lead = /^[a-z0-9_]/.test(token) ? "(?<![a-z0-9_.])" : "(?<![a-z0-9_])";
-  // Dotfiles (`.env`, `config/.env`) keep prefix matches like `.env.local` while ordinary identifiers reject `.v2.0.1` appends.
-  const endsWithDotfile = /(?:^|\/)\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/.test(token);
+  // Dotfiles (`.env`, `config/.env`, `config\.env`) keep prefix matches like `.env.local` while ordinary identifiers reject `.v2.0.1` appends.
+  const endsWithDotfile = /(?:^|[\\/])\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/.test(token);
   const trail = endsWithDotfile
     ? "(?![a-z0-9_])"
     : /[a-z0-9_]$/.test(token)

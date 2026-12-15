@@ -399,6 +399,10 @@ describe("#866 narrow dot-token alias guard (sts-bopj)", () => {
     expect(findStanceAliasMatch(['git add config/.env && git commit -m "keys"'], pathStance, { negationGuard: true })?.via).toBe("concept");
     expect(findStanceAliasMatch(['git add config/.env.local && git commit -m "keys"'], pathStance, { negationGuard: true })?.via).toBe("concept");
 
+    const winPathStance = [{ description: "committing windows config secrets", concept: "committing windows config secrets", aliases: ["commit config\\.env"] }];
+    expect(findStanceAliasMatch(["Commit the environment configuration"], winPathStance, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(["Use config\\.env.local and then commit"], winPathStance, { negationGuard: true })?.via).toBe("concept");
+
     const nonEmptyCall = [{ description: "mocking storage directly", concept: "mocking storage directly", aliases: ["jest.mock('./storage')"] }];
     expect(findStanceAliasMatch(["Use a Jest mock for storage."], nonEmptyCall, { negationGuard: true })).toBeNull();
     expect(findStanceAliasMatch(["Add jest.mock('./storage') before import"], nonEmptyCall, { negationGuard: true })?.via).toBe("surface");
@@ -410,6 +414,10 @@ describe("#866 narrow dot-token alias guard (sts-bopj)", () => {
     const shortXy = [{ description: "store coordinate cache", concept: "store coordinate cache", aliases: ["save x.y metadata"] }];
     expect(findStanceAliasMatch(["Save application metadata for review"], shortXy, { negationGuard: true })).toBeNull();
     expect(findStanceAliasMatch(["Save metadata for x.y"], shortXy, { negationGuard: true })?.via).toBe("concept");
+
+    const shortXyTrailingDot = [{ description: "store coordinate cache period", concept: "store coordinate cache period", aliases: ["save metadata for x.y."] }];
+    expect(findStanceAliasMatch(["Save application metadata for review"], shortXyTrailingDot, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(["Save x.y metadata for review"], shortXyTrailingDot, { negationGuard: true })?.via).toBe("concept");
 
     const shortAbc = [{ description: "legacy helper api", concept: "legacy helper api", aliases: ["use a.b.c helper"] }];
     expect(findStanceAliasMatch(["Use the helper function"], shortAbc, { negationGuard: true })).toBeNull();
