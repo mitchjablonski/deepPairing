@@ -30,7 +30,7 @@ class Mock(BaseHTTPRequestHandler):
             return
         payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         tools=payload.get('tools',[])
-        print('advertised tools',[(t.get('type'),t.get('name'),[v.get('name') for v in t.get('tools',[])]) for t in tools][:22])
+        print('edit spec',[(t.get('type'),t.get('name')) for t in tools if t.get('name')=='apply_patch'])
         use_edit = any(t.get('name')=='apply_patch' for t in tools)
         if use_edit: requests += 1
         print('patch capable',use_edit,'turn request',requests,'prior output types',[x.get('type') for x in payload.get('input',[]) if isinstance(x,dict) and x.get('call_id')=='patch1'])
@@ -56,7 +56,7 @@ class Mock(BaseHTTPRequestHandler):
 mock=ThreadingHTTPServer(('127.0.0.1',0),Mock)
 threading.Thread(target=mock.serve_forever,daemon=True).start()
 HOME.joinpath('config.toml').write_text(f"""
-model = "gpt-5.4"
+model = "gpt-6.2-sol"
 model_provider = "fixture"
 approval_policy = "on-request"
 sandbox_mode = "read-only"
@@ -86,7 +86,7 @@ def wait_for(predicate):
     raise SystemExit(1)
 
 try:
-    initial=wait_for(lambda v: ('❯' in v or '›' in v) and ('gpt-5.4' in v or 'shortcuts' in v))
+    initial=wait_for(lambda v: ('❯' in v or '›' in v) and ('gpt-6.2-sol' in v or 'shortcuts' in v))
     assert not any(s in initial.lower() for s in ['sign in','sign-in','api key','log in'])
     tm('send-keys','-l','Run the single synthetic fixture.')
     time.sleep(.4)
