@@ -71,6 +71,8 @@ export interface FileLockOwner {
   hostname: string;
   /** Linux: /proc/sys/kernel/random/boot_id. Elsewhere: boot time from os.uptime(), minute-rounded. */
   bootId: string;
+  /** Unrounded boot estimate on non-Linux daemon startup claims only. */
+  startupBootMs?: number;
   /** Linux: the /proc/self/ns/pid link ("pid:[inode]"). Elsewhere: "host". */
   pidNamespace: string;
   /** Linux: /proc/<pid>/stat starttime (clock ticks since boot). Null elsewhere. */
@@ -141,10 +143,11 @@ export function ownLockIdentity(): Omit<FileLockOwner, "createdAt" | "nonce"> | 
   return { pid: process.pid, ...me.host, processStartTime: me.startTime };
 }
 
-function ownBody(): string {
+function ownBody(file: string): string {
   const id = ownLockIdentity();
   return JSON.stringify({
     ...(id ?? { pid: process.pid }),
+    ...(id?.bootId.startsWith("uptime-boot:") && isStartupLock(file) ? { startupBootMs: Date.now() - os.uptime() * 1000 } : {}),
     createdAt: new Date().toISOString(),
     nonce: randomBytes(8).toString("hex"),
   });
@@ -152,15 +155,20 @@ function ownBody(): string {
 
 const IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"] as const;
 
-/** Off Linux the boot time estimate can round to adjacent minutes. Only
- * startup claims (including their guards) tolerate this discrepancy. All
- * other host fields must still match and the PID must still be proven dead. */
-export function adjacentStartupBoot(file: string, recorded: string, current: string): boolean {
-  if (!/^daemon-(start|publish)\.lock$/.test(path.basename(lockBaseOf(file)))) return false;
-  const stamp = /^uptime-boot:(\d+)$/;
-  const oldMinute = stamp.exec(recorded)?.[1];
-  const thisMinute = stamp.exec(current)?.[1];
-  return !!oldMinute && !!thisMinute && Math.abs(Number(oldMinute) - Number(thisMinute)) === 1;
+function isStartupLock(file: string): boolean {
+  return /^daemon-(start|publish)\.lock$/.test(path.basename(lockBaseOf(file)));
+}
+
+/** Rounding two nearly identical boot estimates to minutes can put them
+ * either side of a boundary. Compare the unrounded estimates to within
+ * one uptime tick instead. Never infer death from age or a nearby minute.
+ * All other host fields and the PID liveness check remain mandatory. */
+export function lockBootMatches(file: string | undefined, owner: Partial<FileLockOwner>, bootId: string, nowBootMs: number): boolean {
+  if (file && isStartupLock(file) && bootId.startsWith("uptime-boot:") &&
+      owner.bootId?.startsWith("uptime-boot:") && owner.startupBootMs !== undefined) {
+    return typeof owner.startupBootMs === "number" && Math.abs(owner.startupBootMs - nowBootMs) <= 1000;
+  }
+  return owner.bootId === bootId;
 }
 
 /** Classify a lock body. Only "dead" may ever be broken. */
@@ -180,8 +188,10 @@ export function ownerState(raw: string, file?: string): FileLockOwnerState {
     if (typeof v[field] !== "string" || !v[field]) {
       return { state: "unknown", owner: v, why: `legacy lock body (no ${field}) — owner unverifiable` };
     }
-    if (v[field] !== here[field]) {
-      if (field === "bootId" && file && adjacentStartupBoot(file, v[field], here[field])) continue;
+    const matches = field === "bootId" && here.platform !== "linux"
+      ? lockBootMatches(file, v, here.bootId, Date.now() - os.uptime() * 1000)
+      : v[field] === here[field];
+    if (!matches) {
       return { state: "unknown", owner: v, why: `owned by another ${field === "hostname" ? "host" : field === "platform" ? "OS" : field === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} — owner unverifiable` };
     }
   }
@@ -214,7 +224,7 @@ function claim(file: string): string | null {
     if ((err as NodeJS.ErrnoException).code === "EEXIST") return null;
     throw err;
   }
-  const body = ownBody();
+  const body = ownBody(file);
   try {
     fs.writeFileSync(fd, body);
   } catch (err) {

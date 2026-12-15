@@ -25,17 +25,19 @@ import {
   type DaemonInfo,
 } from "../daemon/lifecycle.js";
 import { preferredPortFor } from "../project-root.js";
-import { adjacentStartupBoot, fileLockStatus, withAsyncFileLock } from "../store/file-lock.js";
+import { lockBootMatches, fileLockStatus, withAsyncFileLock } from "../store/file-lock.js";
 import { SERVER_VERSION } from "../version.js";
 
 describe("#913 daemon startup claims", () => {
-  it("allows only adjacent uptime-minute estimates for startup locks and their guards", () => {
-    const adjacent = (file: string) => adjacentStartupBoot(file, "uptime-boot:120", "uptime-boot:121");
+  it("checks the unrounded boot estimate for startup locks and their guards", () => {
+    const owner = { bootId: "uptime-boot:120", startupBootMs: 7_229_900 };
+    const adjacent = (file: string) => lockBootMatches(file, owner, "uptime-boot:121", 7_230_100);
     expect(adjacent("daemon-start.lock")).toBe(true);
     expect(adjacent("daemon-publish.lock.break")).toBe(true);
     expect(adjacent("preferences.json.lock")).toBe(false);
-    expect(adjacentStartupBoot("daemon-start.lock", "uptime-boot:120", "uptime-boot:122")).toBe(false);
-    expect(adjacentStartupBoot("daemon-start.lock", "abc", "def")).toBe(false);
+    expect(lockBootMatches("daemon-start.lock", owner, "uptime-boot:121", 7_280_000)).toBe(false);
+    expect(lockBootMatches("daemon-start.lock", { bootId: owner.bootId }, "uptime-boot:121", 7_230_100)).toBe(false);
+    expect(lockBootMatches("daemon-start.lock", owner, "linux-uuid", 7_230_100)).toBe(false);
   });
 
   it("adopts only a current, stable, authenticated listener on the final read-only probe", async () => {
@@ -49,6 +51,7 @@ describe("#913 daemon startup claims", () => {
       let status = 200;
       vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
         if (url.endsWith("/api/daemon-info")) return Response.json(info);
+        if (!url.endsWith("/api/internal/sessions")) return new Response(null, { status: 404 });
         return new Response(null, { status: new Headers(init.headers).get("Authorization") === "Bearer fixture" ? status : 401 });
       });
       expect(await probeAfterStartupTimeout(root)).toEqual(info);

@@ -110,14 +110,13 @@ export function daemonAuthHeaders(projectRoot: string): Record<string, string> {
  *  III9 — `/api/state` is gated by the AA4 X-Project-Hash middleware, so the
  *  probe must send the project-hash header; otherwise a healthy secured
  *  daemon answers 403 and we'd wrongly conclude it's dead. */
-async function probeDaemon(port: number, projectRoot: string, timeoutMs = 1500, token?: string): Promise<boolean> {
+async function probeDaemon(port: number, projectRoot: string, timeoutMs = 1500): Promise<boolean> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const res = await fetch(`http://localhost:${port}/api/state`, {
       signal: controller.signal,
-      redirect: "error",
-      headers: token ? { "X-Project-Hash": projectHashOf(projectRoot), Authorization: `Bearer ${token}` } : daemonAuthHeaders(projectRoot),
+      headers: daemonAuthHeaders(projectRoot),
     });
     clearTimeout(timer);
     return res.ok;
@@ -1081,9 +1080,20 @@ export async function probeAfterStartupTimeout(projectRoot: string): Promise<Dae
   const peer = await probeDaemonIdentity(info.port);
   if (!peer || peer.projectRoot !== projectRoot || peer.pid !== info.pid || peer.startedAt !== info.startedAt ||
       verdictIsStale(classifyDaemonVersion(peer.version, SERVER_VERSION))) return null;
-  if (!await probeDaemon(info.port, projectRoot, 1500, info.authToken)) return null;
+  // Public GET /api/state checks the project hash but accepts a stale
+  // bearer. The internal session list requires it even with no sessions.
+  try {
+    const res = await fetch(`http://localhost:${info.port}/api/internal/sessions`, {
+      signal: AbortSignal.timeout(1500), redirect: "error",
+      headers: { "X-Project-Hash": projectHashOf(projectRoot), Authorization: `Bearer ${info.authToken}` },
+    });
+    await res.body?.cancel();
+    if (!res.ok) return null;
+  } catch {
+    return null;
+  }
   const fresh = readDaemonInfo(projectRoot);
-  if (!fresh || fresh.pid !== info.pid || fresh.port !== info.port || fresh.startedAt !== info.startedAt ||
+  if (!fresh || fresh.projectRoot !== projectRoot || fresh.pid !== info.pid || fresh.port !== info.port || fresh.startedAt !== info.startedAt ||
       fresh.instanceId !== info.instanceId || fresh.authToken !== info.authToken ||
       fs.existsSync(startupLockPath(projectRoot))) return null;
   return info;
