@@ -8,6 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readTokenSidecar } from "./token.js";
+import { fileLockStatus, isFileLockError, withAsyncFileLock } from "../store/file-lock.js";
 import { projectHashOf, preferredPortFor, BASE_PORT } from "../project-root.js";
 import { SERVER_VERSION, compareServerVersions } from "../version.js";
 import { cliInvocation } from "../cli-invocation.js";
@@ -414,7 +415,9 @@ export async function waitForDaemon(
   opts.childExit?.then((e) => { exited = e; }, () => { /* never rejects */ });
   while (now() - start < timeoutMs) {
     const info = await isRunning(projectRoot);
-    if (info) return info;
+    // The listener can answer before the daemon finishes publishing the
+    // matching credentials. Registering in this window fails with a 401.
+    if (info?.authToken) return info;
     // #426 — our child is gone: one last check above (another wrapper's
     // daemon may have come up meanwhile), then fail NOW with the reason
     // instead of polling a dead process until the ceiling.
@@ -553,7 +556,7 @@ export type DaemonSpawner = (command: string, args: string[], options: SpawnOpti
 /** Spawn the daemon as a detached background process. Exported for tests (#807). */
 export function spawnDaemon(
   projectRoot: string,
-  opts: { standalone?: boolean } = {},
+  opts: { standalone?: boolean; startupNonce?: string } = {},
   spawner: DaemonSpawner = spawn,
 ): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
   // F4 — this file lives in src/daemon/ (or dist/daemon/) now: the tsc-built
@@ -564,7 +567,10 @@ export function spawnDaemon(
     ? daemonScript
     : path.join(__thisDir, "daemon.js");
 
-  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot, process.env, { standalone: opts.standalone }));
+  const env = { ...process.env };
+  if (opts.startupNonce) env.DEEPPAIRING_STARTUP_NONCE = opts.startupNonce;
+  else delete env.DEEPPAIRING_STARTUP_NONCE;
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot, env, { standalone: opts.standalone }));
 
   let stderrBuf = "";
   const onData = (chunk: Buffer) => {
@@ -894,7 +900,7 @@ export async function waitForPortRelease(
 }
 
 /**
- * M3 (#221) — why NO project-scoped daemon.lock / pidfile.
+ * M3 (#221) — why a startup lock cannot establish daemon identity.
  *
  * The batch brief asked whether a `.deeppairing/daemon.lock` (pid+port) would
  * let a spawner tell "my project's daemon" from "a squatter on my slot" WITHOUT
@@ -920,9 +926,8 @@ export async function waitForPortRelease(
  *     above with logging + a process-START-TIME anti-recycle guard (kernel
  *     /proc, not a network probe), not a lock.
  *
- * A lock's only real use is deduping two wrappers of the SAME project racing to
- * spawn — a different, non-safety concern the port bind-loop's EADDRINUSE +
- * adopt-on-next-probe already handles. So: not built, by design.
+ * #913 uses a separate short-lived startup lock for this project's wrappers.
+ * It grants no authority to signal a process or adopt a foreign listener.
  */
 
 /**
@@ -1040,19 +1045,98 @@ export async function resolveStaleDaemon(
   return "restarted";
 }
 
+function startupLockPath(projectRoot: string): string {
+  return path.join(projectRoot, ".deeppairing", "daemon-start.lock");
+}
+
 /**
- * Ensure the daemon is running. If not, spawn it and wait for readiness.
- * Returns the daemon's port number.
+ * A detached child can outlive its launcher. Hold a child-owned claim from
+ * the nonce check through publication, so a replacement launcher either
+ * sees the old child's completed startup or supersedes it before it binds.
+ * Only the launcher takes the outer startup lock. The child never waits
+ * for it, and discovery releases this inner lock before spawning.
+ */
+export function withDaemonPublication<T>(
+  projectRoot: string,
+  startupNonce: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  return withAsyncFileLock(
+    path.join(projectRoot, ".deeppairing", "daemon-publish.lock"),
+    async () => {
+      const status = fileLockStatus(startupLockPath(projectRoot), startupNonce);
+      if (status !== "owned") throw new Error(`Daemon startup lock ${status} before publication.`);
+      return run();
+    },
+    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` },
+  );
+}
+
+/** Last chance after lock contention. Never signal, spawn or delete a
+ * discovery record outside the lock. Verify one consistent snapshot. */
+export async function probeAfterStartupTimeout(projectRoot: string): Promise<DaemonInfo | null> {
+  const info = readDaemonInfo(projectRoot);
+  if (!info?.authToken || info.projectRoot !== projectRoot) return null;
+  const peer = await probeDaemonIdentity(info.port);
+  if (!peer || peer.projectRoot !== projectRoot || peer.pid !== info.pid || peer.startedAt !== info.startedAt ||
+      verdictIsStale(classifyDaemonVersion(peer.version, SERVER_VERSION))) return null;
+  // Public GET /api/state checks the project hash but accepts a stale
+  // bearer. The internal session list requires it even with no sessions.
+  try {
+    const res = await fetch(`http://localhost:${info.port}/api/internal/sessions`, {
+      signal: AbortSignal.timeout(1500), redirect: "error",
+      headers: { "X-Project-Hash": projectHashOf(projectRoot), Authorization: `Bearer ${info.authToken}` },
+    });
+    await res.body?.cancel();
+    if (!res.ok) return null;
+  } catch {
+    return null;
+  }
+  const fresh = readDaemonInfo(projectRoot);
+  if (!fresh || fresh.projectRoot !== projectRoot || fresh.pid !== info.pid || fresh.port !== info.port || fresh.startedAt !== info.startedAt ||
+      fresh.instanceId !== info.instanceId || fresh.authToken !== info.authToken ||
+      fs.existsSync(startupLockPath(projectRoot))) return null;
+  return info;
+}
+
+/**
+ * #913 — serialize discovery, version resolution and startup per project.
+ * Two concurrent misses otherwise spawn two daemons: the second binds a
+ * neighbouring port and both overwrite the same discovery and token files.
+ * Every waiter probes again after ownership changes.
  */
 export async function ensureDaemon(
   projectRoot: string,
   opts: { onProgress?: (msg: string) => void; standalone?: boolean } = {},
 ): Promise<DaemonInfo> {
+  const dir = path.dirname(daemonInfoPath(projectRoot));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    return await withAsyncFileLock(
+      startupLockPath(projectRoot),
+      (nonce) => ensureDaemonUnderLock(projectRoot, opts, nonce),
+      // Budget for discovery and stale-daemon retirement before readiness.
+      { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` },
+    );
+  } catch (error) {
+    if (isFileLockError(error)) {
+      const ready = await probeAfterStartupTimeout(projectRoot);
+      if (ready) return ready;
+    }
+    throw error;
+  }
+}
+
+async function ensureDaemonUnderLock(
+  projectRoot: string,
+  opts: { onProgress?: (msg: string) => void; standalone?: boolean },
+  startupNonce: string,
+): Promise<DaemonInfo> {
   // A1: probe before spawn — adopts a live daemon even if daemon.json is missing.
   // II1 — returns DaemonInfo (not just port) so the caller can pick up
   // the authToken needed to talk to /api/internal/*. Old `: number` return
   // shape was a strict subset of what wrappers need now.
-  const existing = await isDaemonRunning(projectRoot);
+  const existing = await withDaemonPublication(projectRoot, startupNonce, () => isDaemonRunning(projectRoot));
   if (existing) {
     // #136 — version-gate the adoption. A plugin update leaves a NEW MCP
     // subprocess reattaching to the OLD daemon still on the port; without this
@@ -1060,13 +1144,15 @@ export async function ensureDaemon(
     // adopts same/newer (fast path), and SIGTERM-restarts older/absent after
     // confirming the daemon is really ours.
     const outcome = await resolveStaleDaemon(existing, SERVER_VERSION, projectRoot, { log: logStale });
-    if (outcome === "adopt") return existing;
+    if (outcome === "adopt") {
+      return existing.authToken ? existing : waitForDaemon(projectRoot, { onProgress: opts.onProgress });
+    }
     // "restarted" — the stale daemon is down + its port is free; fall through
     // to spawn a fresh one below.
   }
 
   // Spawn daemon
-  const { stderrTail, release, exited } = spawnDaemon(projectRoot, { standalone: opts.standalone });
+  const { stderrTail, release, exited } = spawnDaemon(projectRoot, { standalone: opts.standalone, startupNonce });
 
   // Wait for it to be ready — or for our child to die (#426).
   try {
