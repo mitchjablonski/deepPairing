@@ -29717,14 +29717,19 @@ function cleanStanceAliases(raw2, cap = MAX_STANCE_ALIASES) {
   }
   return out;
 }
+var PROSE_ABBREVIATION_RE = /^([a-z]\.)+[a-z]?$/;
+var DOTFILE_TOKEN_RE = /^\.[a-z0-9_]+(?:\.[a-z0-9_-]+)*$/;
+var DOTTED_IDENTIFIER_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/;
 function splitDottedAlias(lowerAlias) {
   if (!lowerAlias.includes(".")) return { dotted: [], plain: lowerAlias };
   const dotted = [];
   const seen = /* @__PURE__ */ new Set();
   const plainParts = [];
   for (const rawWord of lowerAlias.split(/\s+/)) {
+    const outerStripped = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9.]+$/g, "");
     const cleaned = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9]+$/g, "");
-    if (cleaned.includes(".") && /[a-z0-9]/.test(cleaned)) {
+    const isCodeDotToken = !PROSE_ABBREVIATION_RE.test(outerStripped) && (DOTFILE_TOKEN_RE.test(cleaned) || DOTTED_IDENTIFIER_RE.test(cleaned));
+    if (isCodeDotToken) {
       if (!seen.has(cleaned)) {
         seen.add(cleaned);
         dotted.push(cleaned);
@@ -29737,8 +29742,10 @@ function splitDottedAlias(lowerAlias) {
 }
 function dottedTokenRegex(token) {
   const esc4 = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const lead = token.startsWith(".") ? "(?<![a-z0-9_])" : "(?<![a-z0-9_.])";
-  return new RegExp(`${lead}${esc4}(?![a-z0-9_])`);
+  if (token.startsWith(".")) {
+    return new RegExp(`(?<![a-z0-9_])${esc4}(?![a-z0-9_])`);
+  }
+  return new RegExp(`(?<![a-z0-9_.])${esc4}(?![a-z0-9_])(?!\\.[a-z0-9_])`);
 }
 function conceptContextWithDotted(text, plainTokens, dottedRegexes) {
   let start = Infinity;
@@ -29780,7 +29787,7 @@ function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
       const { dotted, plain } = splitDottedAlias(lower);
       const tokens = dotted.length > 0 ? plain ? cache2.distinct(plain) : [] : cache2.distinct(alias);
       const dottedRegexes = dotted.map(dottedTokenRegex);
-      const allowConcept = dotted.length + tokens.length >= 2;
+      const allowConcept = dotted.length + tokens.length >= 2 || dotted.length > 0 && cache2.distinct(alias).length >= 2;
       for (const pp of prepared) {
         if (!pp.lower) continue;
         if (containsAsPhrase(pp.lower, lower)) {
