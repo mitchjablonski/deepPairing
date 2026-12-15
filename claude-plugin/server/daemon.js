@@ -24676,16 +24676,27 @@ function ownLockIdentity() {
   if (!me.host) return null;
   return { pid: process.pid, ...me.host, processStartTime: me.startTime };
 }
-function ownBody() {
+function ownBody(file2) {
   const id = ownLockIdentity();
   return JSON.stringify({
     ...id ?? { pid: process.pid },
+    ...id?.bootId.startsWith("uptime-boot:") && isStartupLock(file2) ? { startupBootMs: Date.now() - os4.uptime() * 1e3 } : {},
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     nonce: randomBytes2(8).toString("hex")
   });
 }
 var IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"];
-function ownerState(raw2) {
+function isStartupLock(file2) {
+  return /^daemon-(start|publish)\.lock$/.test(path7.basename(lockBaseOf(file2)));
+}
+function lockBootMatches(file2, owner, bootId, nowBootMs) {
+  if (owner.bootId === bootId) return true;
+  if (file2 && isStartupLock(file2) && bootId.startsWith("uptime-boot:") && owner.bootId?.startsWith("uptime-boot:") && owner.startupBootMs !== void 0) {
+    return typeof owner.startupBootMs === "number" && Math.abs(owner.startupBootMs - nowBootMs) <= 1e3;
+  }
+  return false;
+}
+function ownerState(raw2, file2) {
   let v2;
   try {
     v2 = JSON.parse(raw2);
@@ -24701,7 +24712,8 @@ function ownerState(raw2) {
     if (typeof v2[field2] !== "string" || !v2[field2]) {
       return { state: "unknown", owner: v2, why: `legacy lock body (no ${field2}) \u2014 owner unverifiable` };
     }
-    if (v2[field2] !== here[field2]) {
+    const matches = field2 === "bootId" && here.platform !== "linux" ? lockBootMatches(file2, v2, here.bootId, Date.now() - os4.uptime() * 1e3) : v2[field2] === here[field2];
+    if (!matches) {
       return { state: "unknown", owner: v2, why: `owned by another ${field2 === "hostname" ? "host" : field2 === "platform" ? "OS" : field2 === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} \u2014 owner unverifiable` };
     }
   }
@@ -24730,7 +24742,7 @@ function claim(file2) {
     if (err.code === "EEXIST") return null;
     throw err;
   }
-  const body = ownBody();
+  const body = ownBody(file2);
   try {
     fs8.writeFileSync(fd, body);
   } catch (err) {
@@ -24790,7 +24802,7 @@ function readIfExists(file2) {
 function breakDeadLock(lockPath) {
   const raw2 = readIfExists(lockPath);
   if (raw2 === null) return { broken: false, state: null };
-  const state = ownerState(raw2);
+  const state = ownerState(raw2, lockPath);
   if (state.state !== "dead") return { broken: false, state };
   const guard = `${lockPath}.break`;
   if (unlinkIfUnchanged(lockPath, raw2, guard)) {
@@ -24798,17 +24810,20 @@ function breakDeadLock(lockPath) {
     return { broken: true, state };
   }
   const guardRaw = readIfExists(guard);
-  if (guardRaw !== null && ownerState(guardRaw).state === "dead") {
+  if (guardRaw !== null && ownerState(guardRaw, guard).state === "dead") {
     unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
   }
   return { broken: false, state };
+}
+function lockBaseOf(file2) {
+  return file2.replace(/\.(break\.recover|break|doctor\.clear|doctor)$/, "");
 }
 async function withAsyncFileLock(lockPath, run, opts) {
   const deadline = performance2.now() + opts.timeoutMs;
   let body = claim(lockPath);
   while (body === null) {
     if (performance2.now() >= deadline) {
-      throw Object.assign(new Error(`${opts.label} busy: ${lockPath}. Run deeppairing doctor to inspect it.`), {
+      throw Object.assign(new Error(`${opts.label} busy: ${lockPath}.${opts.busyHint ? " " + opts.busyHint : ""}`), {
         code: "ELOCKED",
         path: lockPath
       });
@@ -24822,11 +24837,15 @@ async function withAsyncFileLock(lockPath, run, opts) {
     release(lockPath, body, opts.label);
   }
 }
-function matchesFileLock(lockPath, nonce) {
+function fileLockStatus(lockPath, nonce) {
   try {
-    return JSON.parse(fs8.readFileSync(lockPath, "utf8")).nonce === nonce;
+    const raw2 = readIfExists(lockPath);
+    if (raw2 === null) return "released";
+    const owner = JSON.parse(raw2);
+    if (typeof owner?.nonce !== "string" || !owner.nonce) return "unreadable";
+    return owner.nonce === nonce ? "owned" : "replaced";
   } catch {
-    return false;
+    return "unreadable";
   }
 }
 function withFileLock(lockPath, run, opts = {}) {
@@ -24932,12 +24951,11 @@ function withDaemonPublication(projectRoot2, startupNonce2, run) {
   return withAsyncFileLock(
     path8.join(projectRoot2, ".deeppairing", "daemon-publish.lock"),
     async () => {
-      if (!matchesFileLock(startupLockPath(projectRoot2), startupNonce2)) {
-        throw new Error("Daemon startup superseded before discovery was published.");
-      }
+      const status = fileLockStatus(startupLockPath(projectRoot2), startupNonce2);
+      if (status !== "owned") throw new Error(`Daemon startup lock ${status} before publication.`);
       return run();
     },
-    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS }
+    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` }
   );
 }
 
