@@ -305,16 +305,27 @@ function ownLockIdentity() {
   if (!me.host) return null;
   return { pid: process.pid, ...me.host, processStartTime: me.startTime };
 }
-function ownBody() {
+function ownBody(file2) {
   const id = ownLockIdentity();
   return JSON.stringify({
     ...id ?? { pid: process.pid },
+    ...id?.bootId.startsWith("uptime-boot:") && isStartupLock(file2) ? { startupBootMs: Date.now() - os2.uptime() * 1e3 } : {},
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     nonce: randomBytes2(8).toString("hex")
   });
 }
 var IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"];
-function ownerState(raw) {
+function isStartupLock(file2) {
+  return /^daemon-(start|publish)\.lock$/.test(path4.basename(lockBaseOf(file2)));
+}
+function lockBootMatches(file2, owner, bootId, nowBootMs) {
+  if (owner.bootId === bootId) return true;
+  if (file2 && isStartupLock(file2) && bootId.startsWith("uptime-boot:") && owner.bootId?.startsWith("uptime-boot:") && owner.startupBootMs !== void 0) {
+    return typeof owner.startupBootMs === "number" && Math.abs(owner.startupBootMs - nowBootMs) <= 1e3;
+  }
+  return false;
+}
+function ownerState(raw, file2) {
   let v;
   try {
     v = JSON.parse(raw);
@@ -330,7 +341,8 @@ function ownerState(raw) {
     if (typeof v[field] !== "string" || !v[field]) {
       return { state: "unknown", owner: v, why: `legacy lock body (no ${field}) \u2014 owner unverifiable` };
     }
-    if (v[field] !== here[field]) {
+    const matches = field === "bootId" && here.platform !== "linux" ? lockBootMatches(file2, v, here.bootId, Date.now() - os2.uptime() * 1e3) : v[field] === here[field];
+    if (!matches) {
       return { state: "unknown", owner: v, why: `owned by another ${field === "hostname" ? "host" : field === "platform" ? "OS" : field === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} \u2014 owner unverifiable` };
     }
   }
@@ -359,7 +371,7 @@ function claim(file2) {
     if (err.code === "EEXIST") return null;
     throw err;
   }
-  const body = ownBody();
+  const body = ownBody(file2);
   try {
     fs5.writeFileSync(fd, body);
   } catch (err) {
@@ -419,7 +431,7 @@ function readIfExists(file2) {
 function breakDeadLock(lockPath) {
   const raw = readIfExists(lockPath);
   if (raw === null) return { broken: false, state: null };
-  const state = ownerState(raw);
+  const state = ownerState(raw, lockPath);
   if (state.state !== "dead") return { broken: false, state };
   const guard = `${lockPath}.break`;
   if (unlinkIfUnchanged(lockPath, raw, guard)) {
@@ -427,7 +439,7 @@ function breakDeadLock(lockPath) {
     return { broken: true, state };
   }
   const guardRaw = readIfExists(guard);
-  if (guardRaw !== null && ownerState(guardRaw).state === "dead") {
+  if (guardRaw !== null && ownerState(guardRaw, guard).state === "dead") {
     unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
   }
   return { broken: false, state };
@@ -445,7 +457,7 @@ function clearDeadLockFile(file2) {
   if (file2.endsWith(".lock.doctor")) {
     const raw = readIfExists(file2);
     if (raw === null) return { removed: false, reason: "already removed" };
-    const state = ownerState(raw);
+    const state = ownerState(raw, file2);
     if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
     try {
       return unlinkIfUnchanged(file2, raw, `${file2}.clear`) ? { removed: true, reason: state.why } : { removed: false, reason: readIfExists(file2) === null ? "already removed" : "busy or changed; re-run doctor" };
@@ -466,7 +478,7 @@ function clearDeadLockFile(file2) {
   try {
     const raw = readIfExists(file2);
     if (raw === null) return { removed: false, reason: "already removed" };
-    const state = ownerState(raw);
+    const state = ownerState(raw, file2);
     if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
     if (file2.endsWith(".lock.break.recover")) {
       if (readIfExists(file2) !== raw) return { removed: false, reason: "changed while inspecting" };
@@ -555,7 +567,7 @@ function inspectLocks(roots, maxDepth = 4) {
           ageMs = Date.now() - fs5.statSync(full).mtimeMs;
         } catch {
         }
-        const s = ownerState(raw);
+        const s = ownerState(raw, full);
         reports.push({ path: full, kind, ageMs, state: s.state, owner: s.owner, ...s.state === "alive" ? {} : { why: s.why } });
       }
     }
