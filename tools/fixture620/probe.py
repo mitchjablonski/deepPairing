@@ -29,13 +29,16 @@ class Mock(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        requests += 1
-        print('response request', requests)
-        assert requests <= 2
+        use_edit = any(t.get('name')=='apply_patch' for t in payload.get('tools',[]))
+        if use_edit: requests += 1
+        print('patch capable',use_edit,'turn request',requests,'prior output types',[x.get('type') for x in payload.get('input',[]) if isinstance(x,dict) and x.get('call_id')=='patch1'])
+        if requests > 2:
+            self.send_error(400)
+            return
         item = dict(id='edit_1', type='custom_tool_call', name='apply_patch', call_id='patch1', input=patch, status='completed')
-        if requests == 2:
-            item = dict(id='msg_2', type='message', role='assistant', status='completed', content=[dict(type='output_text',text='CONTROL_DONE',annotations=[])])
-        response = dict(id=f'rsp_{requests}', object='response', status='in_progress', output=[])
+        if not use_edit or requests == 2:
+            item = dict(id='msg_2', type='message', role='assistant', status='completed', content=[dict(type='output_text',text='CONTROL_DONE' if use_edit else 'Fixture',annotations=[])])
+        response = dict(id=f'rsp_{time.monotonic_ns()}', object='response', status='in_progress', output=[])
         self.send_response(200)
         self.send_header('Content-Type','text/event-stream')
         self.end_headers()
@@ -44,7 +47,7 @@ class Mock(BaseHTTPRequestHandler):
             self.wfile.write(f'event: response.{t}\ndata: {data}\n\n'.encode())
             self.wfile.flush()
         send(0,'created',response=response)
-        send(1,'output_item.added',output_index=0,item=item)
+        send(1,'output_item.added',output_index=0,item={**item,'input':'','status':'in_progress'} if item['type']=='custom_tool_call' else {**item,'content':[],'status':'in_progress'})
         send(2,'output_item.done',output_index=0,item=item)
         send(3,'completed',response={**response,'status':'completed','output':[item]})
 
@@ -76,6 +79,7 @@ def wait_for(predicate):
         view=screen()
         if predicate(view): return view
         time.sleep(.25)
+    print('fixture file exists',Path('sample.txt').exists())
     print('control incomplete', [line.strip()[:140] for line in view.splitlines() if line.strip()][-12:])
     raise SystemExit(1)
 
