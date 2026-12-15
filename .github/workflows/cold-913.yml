@@ -1,0 +1,56 @@
+name: Cold wrapper reproduction 913
+on:
+  push:
+    branches: [codex/913-linux-evidence]
+permissions:
+  contents: read
+jobs:
+  cold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Probe bundled wrappers in an isolated project
+        run: |
+          node --input-type=module <<'JS'
+          import { spawn } from 'node:child_process';
+          import { mkdtempSync, mkdirSync, cpSync, readFileSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+          import { setTimeout as wait } from 'node:timers/promises';
+          const dir=mkdtempSync(join(tmpdir(),'dp-913-')), root=join(dir,'project');
+          mkdirSync(root);
+          cpSync('claude-plugin',join(dir,'plugin'),{recursive:true});
+          const base=35600, span=32;
+          const env={HOME:dir,USERPROFILE:dir,PATH:process.env.PATH,CLAUDE_PROJECT_DIR:root,DEEPPAIRING_PROJECT_ROOT:root,DEEPPAIRING_NO_OPEN:'1',DEEPPAIRING_OPEN_BROWSER:'0',DEEPPAIRING_PORT_BASE:String(base),DEEPPAIRING_PORT_SPAN:String(span)};
+          const workers=['firstworker','secondworker'].map(id=>{
+            const w=spawn(process.execPath,[join(dir,'plugin/server.mjs')],{cwd:root,env:{...env,CLAUDE_CODE_SESSION_ID:id}});
+            let initialized=false,unauthorized=false;
+            w.stdout.on('data',b=>{initialized ||= b.toString().includes('serverInfo')});
+            w.stderr.on('data',b=>{unauthorized ||= b.toString().includes('401')});
+            w.stdin.on('error',()=>{});
+            w.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'probe',version:'1'}}})+'\n');
+            return {w,status:()=>({initialized,unauthorized,exit:w.exitCode})};
+          });
+          await wait(6500);
+          const found=(await Promise.all(Array.from({length:span*2},async(_,slot)=>{
+            try{
+              const port=base+slot;
+              const d=await (await fetch('http://127.0.0.1:'+port+'/api/daemon-info',{signal:AbortSignal.timeout(700)})).json();
+              if(d.projectRoot===root && Number.isSafeInteger(d.pid) && readFileSync('/proc/'+d.pid+'/cmdline','utf8').split('\0').includes(join(dir,'plugin/server/daemon.js')))return {pid:d.pid,slot};
+            }catch{}
+          }))).filter(Boolean);
+          console.log('Node',process.version,'cold wrappers',workers.map(x=>x.status()),'owned daemon listeners',found);
+          for (const x of workers) x.w.stdin.end();
+          await wait(700);
+          for(const {pid} of found) {
+           try {if(readFileSync('/proc/'+pid+'/cmdline','utf8').split('\0').includes(join(dir,'plugin/server/daemon.js')))process.kill(pid,'SIGTERM')}catch{}
+          }
+          for (const x of workers) if(x.w.exitCode===null)x.w.kill();
+          process.exitCode=found.length===1 && workers.every(x=>x.status().initialized && !x.status().unauthorized)?0:1;
+          JS
