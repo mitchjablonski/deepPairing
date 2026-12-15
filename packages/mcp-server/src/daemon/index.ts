@@ -25,6 +25,7 @@ import path from "node:path";
 
 import { runDaemonStartupSetup } from "../cli/setup-tasks.js";
 import { upsertProject } from "../store/project-registry.js";
+import { matchesFileLock } from "../store/file-lock.js";
 import { flushAllMetrics } from "../store/metrics-store.js";
 import { canonicalProjectDir } from "../git-worktree.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
@@ -409,6 +410,15 @@ async function main() {
     // inside daemon.startHeartbeat are wrapped in safeHeartbeatTick (log +
     // continue + H2-3 escalation) so a transient ENOSPC at a 30s tick can't
     // kill a healthy daemon.
+    // #913 — this child is detached. A cancelled/timed-out launcher can
+    // lose its claim while we load. Check AFTER binding (a new launcher
+    // can now discover us) and before writing any discovery credentials.
+    // A direct foreground daemon has no wrapper claim.
+    const startupNonce = process.env.DEEPPAIRING_STARTUP_NONCE;
+    if (startupNonce !== undefined && !matchesFileLock(path.join(dpDir, "daemon-start.lock"), startupNonce)) {
+      releaseListenSocket();
+      throw new Error("Daemon startup superseded before discovery was published.");
+    }
     daemon.writeDaemonInfo(port);
     daemon.remoteReview?.enableOperator(port);
     daemon.startHeartbeat(port);

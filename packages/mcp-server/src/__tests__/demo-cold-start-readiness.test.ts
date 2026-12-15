@@ -23,6 +23,33 @@ import {
   type DaemonInfo,
 } from "../daemon/lifecycle.js";
 import { preferredPortFor } from "../project-root.js";
+import { matchesFileLock, withAsyncFileLock } from "../store/file-lock.js";
+
+describe("#913 daemon startup claims", () => {
+  it("keeps ownership across awaits, then fences late children even after a failed launch", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dp-startup-lock-"));
+    const file = path.join(tmp, "daemon-start.lock");
+    const opts = { label: "Startup", timeoutMs: 1_000 };
+    let previous = "";
+    try {
+      await expect(withAsyncFileLock(file, async (nonce) => {
+        previous = nonce;
+        await expect(withAsyncFileLock(file, async () => "unexpected", { ...opts, timeoutMs: 0 }))
+          .rejects.toMatchObject({ code: "ELOCKED" });
+        expect(matchesFileLock(file, nonce)).toBe(true);
+        throw new Error("failed launch");
+      }, opts)).rejects.toThrow("failed launch");
+      expect(fs.existsSync(file)).toBe(false);
+      await withAsyncFileLock(file, async (nonce) => {
+        expect(matchesFileLock(file, previous)).toBe(false);
+        expect(matchesFileLock(file, nonce)).toBe(true);
+      }, opts);
+      expect(fs.existsSync(file)).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
 
 /** A fake clock whose sleep() advances virtual time — deterministic, instant. */
 function fakeClock() {

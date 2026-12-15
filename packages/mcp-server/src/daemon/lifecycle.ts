@@ -556,7 +556,7 @@ export type DaemonSpawner = (command: string, args: string[], options: SpawnOpti
 /** Spawn the daemon as a detached background process. Exported for tests (#807). */
 export function spawnDaemon(
   projectRoot: string,
-  opts: { standalone?: boolean } = {},
+  opts: { standalone?: boolean; startupNonce?: string } = {},
   spawner: DaemonSpawner = spawn,
 ): { stderrTail: () => string; release: () => void; exited: Promise<ChildExit> } {
   // F4 — this file lives in src/daemon/ (or dist/daemon/) now: the tsc-built
@@ -567,7 +567,10 @@ export function spawnDaemon(
     ? daemonScript
     : path.join(__thisDir, "daemon.js");
 
-  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot, process.env, { standalone: opts.standalone }));
+  const env = { ...process.env };
+  if (opts.startupNonce) env.DEEPPAIRING_STARTUP_NONCE = opts.startupNonce;
+  else delete env.DEEPPAIRING_STARTUP_NONCE;
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot, env, { standalone: opts.standalone }));
 
   let stderrBuf = "";
   const onData = (chunk: Buffer) => {
@@ -1056,14 +1059,17 @@ export async function ensureDaemon(
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return withAsyncFileLock(
     path.join(dir, "daemon-start.lock"),
-    () => ensureDaemonUnderLock(projectRoot, opts),
-    { label: "Daemon startup", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS },
+    (nonce) => ensureDaemonUnderLock(projectRoot, opts, nonce),
+    // The owner can spend time probing occupied slots and retiring a stale
+    // daemon before the child's own readiness clock starts.
+    { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS },
   );
 }
 
 async function ensureDaemonUnderLock(
   projectRoot: string,
   opts: { onProgress?: (msg: string) => void; standalone?: boolean },
+  startupNonce: string,
 ): Promise<DaemonInfo> {
   // A1: probe before spawn — adopts a live daemon even if daemon.json is missing.
   // II1 — returns DaemonInfo (not just port) so the caller can pick up
@@ -1085,7 +1091,7 @@ async function ensureDaemonUnderLock(
   }
 
   // Spawn daemon
-  const { stderrTail, release, exited } = spawnDaemon(projectRoot, { standalone: opts.standalone });
+  const { stderrTail, release, exited } = spawnDaemon(projectRoot, { standalone: opts.standalone, startupNonce });
 
   // Wait for it to be ready — or for our child to die (#426).
   try {

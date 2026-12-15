@@ -387,7 +387,7 @@ export function clearDeadLockFile(file: string): { removed: boolean; reason: str
  * event loop while another caller (possibly in this process) needs it. */
 export async function withAsyncFileLock<T>(
   lockPath: string,
-  run: () => Promise<T>,
+  run: (nonce: string) => Promise<T>,
   opts: { label: string; timeoutMs: number },
 ): Promise<T> {
   const deadline = performance.now() + opts.timeoutMs;
@@ -402,9 +402,19 @@ export async function withAsyncFileLock<T>(
     body = claim(lockPath);
   }
   try {
-    return await run();
+    return await run((JSON.parse(body) as FileLockOwner).nonce);
   } finally {
     release(lockPath, body, opts.label);
+  }
+}
+
+/** A detached child must not publish after its launcher's claim was
+ * released, replaced or recovered. An unreadable record proves nothing. */
+export function matchesFileLock(lockPath: string, nonce: string): boolean {
+  try {
+    return (JSON.parse(fs.readFileSync(lockPath, "utf8")) as FileLockOwner).nonce === nonce;
+  } catch {
+    return false;
   }
 }
 
