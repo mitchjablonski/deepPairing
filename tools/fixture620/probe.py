@@ -7,6 +7,8 @@ ROOT = Path('/tmp/editor')
 HOME = Path('/tmp/home/.codex')
 assert os.environ['CODEX_HOME'] == str(HOME) and not ROOT.exists()
 ROOT.mkdir()
+Path('/tmp/scratch').mkdir()
+os.environ['TMPDIR'] = '/tmp/scratch'
 HOME.mkdir(parents=True)
 os.chdir(ROOT)
 def call(*args):
@@ -65,7 +67,7 @@ trust_level = "trusted"
 
 def tm(*args):
     return call('tmux',*args)
-tm('new-session','-d','-x','140','-y','46','-s','test','/probe/codex --no-alt-screen; sleep 32')
+tm('new-session','-d','-x','140','-y','46','-s','test','/probe/codex --no-daemon --no-alt-screen; sleep 32')
 def screen():
     return tm('capture-pane','-p','-t','test')
 def wait_for(predicate):
