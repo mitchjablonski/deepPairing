@@ -24,6 +24,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { withAsyncFileLock } from "../store/file-lock.js";
 import { expandReleasedRuntime, UpgradeProject } from "./plugin-upgrade.harness.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -323,6 +324,31 @@ describe("parallel cold startup of the shipped plugin", () => {
         NODE_OPTIONS: "--import=" + pathToFileURL(preload).href,
         DP_TEST_DAEMON_ENTRY: path.join(plugin, "server", "daemon.js"),
       });
+      // Stop one real launcher after it claims startup, before it can spawn.
+      // The four contenders must recover its dead claim and launch only once.
+      const dpDir = path.join(project, ".deeppairing");
+      fs.mkdirSync(dpDir);
+      const startup = path.join(dpDir, "daemon-start.lock");
+      await withAsyncFileLock(path.join(dpDir, "daemon-publish.lock"), async () => {
+        const launcher = spawn(process.execPath, [path.join(plugin, "server.mjs")], {
+          cwd: project, env, stdio: ["pipe", "ignore", "ignore"],
+        });
+        const stopped = new Promise<void>((resolve, reject) => {
+          launcher.once("error", reject);
+          launcher.once("exit", () => resolve());
+        });
+        try {
+          await expect.poll(() => {
+            try { return JSON.parse(fs.readFileSync(startup, "utf8")).pid; }
+            catch { return null; }
+          }, { timeout: 10_000 }).toBe(launcher.pid);
+        } finally {
+          launcher.kill("SIGKILL");
+          await stopped;
+        }
+        expect(fs.existsSync(startup)).toBe(true);
+      }, { label: "Test publication barrier", timeoutMs: 1_000 });
+
       const connections = await Promise.allSettled(clients.map(async (client, index) => {
         const sessionId = sessionIds[index];
         const transport = new StdioClientTransport({
@@ -343,11 +369,18 @@ describe("parallel cold startup of the shipped plugin", () => {
       // wrapper stderr. Count the daemon-side refusals, even on retry.
       const log = fs.readFileSync(path.join(project, ".deeppairing", "daemon.log"), "utf8");
       expect(log.includes("[internal-auth] 401")).toBe(false);
-      const { origin, projectHash, pid } = running[0];
+      const { origin, projectHash, pid, port } = running[0];
+      const discovery = JSON.parse(fs.readFileSync(path.join(dpDir, "daemon.json"), "utf8"));
+      expect({ pid: discovery.pid, port: discovery.port, root: discovery.projectRoot }).toEqual({ pid, port, root: project });
+      const authorization = await bearer(origin);
+      // On non-POSIX filesystems the token lives in a separate sidecar.
+      // Never print the credential in assertion failures.
+      if (discovery.authToken) expect("Bearer " + discovery.authToken === authorization).toBe(true);
+      expect(fs.existsSync(startup)).toBe(false);
       expect(fs.readdirSync(tmp).filter((file) => file.startsWith("delay-daemon.mjs.")))
         .toEqual(["delay-daemon.mjs." + pid]);
       const response = await fetch(origin + "/api/active-sessions", {
-        headers: { "X-Project-Hash": projectHash, Authorization: await bearer(origin) },
+        headers: { "X-Project-Hash": projectHash, Authorization: authorization },
         signal: AbortSignal.timeout(5_000), redirect: "error",
       });
       expect(response.ok).toBe(true);
