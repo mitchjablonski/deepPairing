@@ -1,0 +1,99 @@
+name: "#837 released worker link field check"
+
+on:
+  push:
+    branches: [codex/837-worker-evidence]
+
+permissions:
+  contents: read
+
+jobs:
+  field-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RELEASE_SHA: 6c41601690a720f5df7e7a3f9a4670afa029a944
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        with:
+          ref: 6c41601690a720f5df7e7a3f9a4670afa029a944
+          path: release-837
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Exercise the shipped plugin in two worker sessions
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          phase=verify-checkouts
+          result_line=
+          probe_dir=
+          finish() {
+            status=$?
+            if [[ -n "$probe_dir" ]]; then
+              if ! rm -rf -- "$probe_dir" >/dev/null 2>&1 && [[ "$status" -eq 0 ]]; then
+                status=1
+                phase=remove-job-sandbox
+                result_line=
+              fi
+            fi
+            if [[ -n "$result_line" ]]; then
+              printf '%s\n' "$result_line"
+            else
+              printf 'v0.1.86 FAIL %s\n' "$phase"
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+
+          release="$GITHUB_WORKSPACE/release-837"
+          [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD 2>/dev/null)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C "$release" rev-parse HEAD 2>/dev/null)" == "$RELEASE_SHA" ]]
+          [[ "$(cat "$release/.nvmrc")" == "22" && "$(node -p 'process.versions.node.split(".")[0]')" == "22" ]]
+          pin="$(node -p 'require(process.argv[1]).packageManager' "$release/package.json" 2>/dev/null)"
+          [[ "$pin" == "pnpm@10.33.0" ]]
+
+          phase=create-job-sandbox
+          umask 077
+          probe_dir="$(mktemp -d "$RUNNER_TEMP/dp-837.XXXXXXXX" 2>/dev/null)"
+          export HOME="$probe_dir/home" TMPDIR="$probe_dir/tmp" TEMP="$probe_dir/tmp" TMP="$probe_dir/tmp"
+          export XDG_CACHE_HOME="$probe_dir/cache" XDG_CONFIG_HOME="$probe_dir/config"
+          export npm_config_cache="$probe_dir/npm-cache"
+          export PLAYWRIGHT_BROWSERS_PATH="$probe_dir/browsers"
+          mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$PLAYWRIGHT_BROWSERS_PATH" 2>/dev/null
+
+          phase=install-pinned-pnpm
+          npm install --prefix "$probe_dir/pnpm" --ignore-scripts --no-package-lock --no-audit --no-fund "$pin" >/dev/null 2>&1
+          pnpm_bin="$probe_dir/pnpm/node_modules/.bin/pnpm"
+          [[ "$("$pnpm_bin" --version 2>/dev/null)" == "10.33.0" ]]
+
+          cd "$release"
+          phase=install-locked-dependencies
+          "$pnpm_bin" --filter @deeppairing/mcp-server... install --frozen-lockfile --ignore-scripts --store-dir "$probe_dir/pnpm-store" >/dev/null 2>&1
+
+          phase=install-locked-chromium
+          "$pnpm_bin" --filter @deeppairing/mcp-server exec playwright install --with-deps chromium >/dev/null 2>&1
+
+          phase=stage-probe
+          cp "$GITHUB_WORKSPACE/tools/probe837.mjs" packages/mcp-server/probe837.mjs 2>/dev/null
+
+          phase=probe-runtime
+          result="$probe_dir/result"
+          probe_status=0
+          timeout --kill-after=15s 4m node packages/mcp-server/probe837.mjs >"$result" 2>/dev/null || probe_status=$?
+          [[ "$(wc -l < "$result")" -eq 1 ]]
+          if [[ "$probe_status" -eq 0 ]]; then
+            grep -qx 'v0\.1\.86 PASS' "$result"
+          else
+            grep -Eq '^v0\.1\.86 FAIL [a-z][a-z0-9-]*$' "$result"
+          fi
+          result_line="$(<"$result")"
+          exit "$probe_status"
