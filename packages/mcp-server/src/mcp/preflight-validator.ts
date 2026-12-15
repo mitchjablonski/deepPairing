@@ -845,6 +845,57 @@ export interface StanceAliasMatch extends RejectedApproachMatch {
   alias: string;
 }
 
+/** Split an alias into dot-bearing code tokens (`.env`, `String.prototype`) and plain remainder. */
+function splitDottedAlias(lowerAlias: string): { dotted: string[]; plain: string } {
+  if (!lowerAlias.includes(".")) return { dotted: [], plain: lowerAlias };
+  const dotted: string[] = [];
+  const seen = new Set<string>();
+  const plainParts: string[] = [];
+  for (const rawWord of lowerAlias.split(/\s+/)) {
+    const cleaned = rawWord.replace(/^[^a-z0-9.]+|[^a-z0-9]+$/g, "");
+    if (cleaned.includes(".") && /[a-z0-9]/.test(cleaned)) {
+      if (!seen.has(cleaned)) {
+        seen.add(cleaned);
+        dotted.push(cleaned);
+      }
+    } else if (rawWord) {
+      plainParts.push(rawWord);
+    }
+  }
+  return { dotted, plain: plainParts.join(" ") };
+}
+
+/** Stateless whole-token boundary matcher for a lowercase dotted token (e.g. `.env`, `jest.mock`). */
+function dottedTokenRegex(token: string): RegExp {
+  const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const lead = token.startsWith(".") ? "(?<![a-z0-9_])" : "(?<![a-z0-9_.])";
+  return new RegExp(`${lead}${esc}(?![a-z0-9_])`);
+}
+
+function conceptContextWithDotted(
+  text: string,
+  plainTokens: readonly string[],
+  dottedRegexes: readonly RegExp[],
+): MatchContext | null {
+  let start = Infinity;
+  let end = -Infinity;
+  if (plainTokens.length > 0) {
+    const base = conceptContext(text, plainTokens);
+    if (!base) return null;
+    start = base.start;
+    end = base.end;
+  }
+  const lower = text.toLowerCase();
+  for (const re of dottedRegexes) {
+    const m = re.exec(lower);
+    if (!m) return null;
+    if (m.index < start) start = m.index;
+    const mEnd = m.index + m[0].length;
+    if (mEnd > end) end = mEnd;
+  }
+  return Number.isFinite(start) ? { text, start, end } : null;
+}
+
 /**
  * #866 slice 2 — the first stance whose confirmed alias the proposal names
  * (see HUMAN-CONFIRMED ALIASES). A match found only in negated contexts is
@@ -878,18 +929,29 @@ export function findStanceAliasMatch(
         return null;
       };
       const lower = alias.toLowerCase();
-      const tokens = cache.distinct(alias);
+      const { dotted, plain } = splitDottedAlias(lower);
+      const tokens = dotted.length > 0
+        ? (plain ? cache.distinct(plain) : [])
+        : cache.distinct(alias);
+      const dottedRegexes = dotted.map(dottedTokenRegex);
+      const allowConcept = dotted.length + tokens.length >= 2;
       for (const pp of prepared) {
         if (!pp.lower) continue;
         if (containsAsPhrase(pp.lower, lower)) {
           const m = take({ proposal: pp.raw, rejected: rej, via: "surface", alias }, opts.negationGuard ? phraseContexts(pp, lower) : []);
           if (m) return m;
         }
-        if (tokens.length >= 2) {
-          const seg = conceptSegmentMatch(tokens, pp);
+        if (allowConcept) {
+          const seg = dotted.length === 0
+            ? conceptSegmentMatch(tokens, pp)
+            : (tokens.every((t) => pp.tokens.has(t)) && dottedRegexes.every((re) => re.test(pp.lower))
+              ? pp.segments.find((g) => tokens.every((t) => g.tokens.has(t)) && dottedRegexes.every((re) => re.test(g.text.toLowerCase()))) ?? null
+              : null);
           if (seg) {
             const located = opts.negationGuard
-              ? pp.segments.filter((g) => tokens.every((t) => g.tokens.has(t))).map((g) => conceptContext(g.text, tokens))
+              ? pp.segments
+                .filter((g) => tokens.every((t) => g.tokens.has(t)) && dottedRegexes.every((re) => re.test(g.text.toLowerCase())))
+                .map((g) => dotted.length === 0 ? conceptContext(g.text, tokens) : conceptContextWithDotted(g.text, tokens, dottedRegexes))
               : [];
             const contexts = located.every((c): c is MatchContext => c !== null) ? located : [];
             const m = take({ proposal: pp.raw, rejected: rej, via: "concept", segment: seg.text, alias }, contexts);
