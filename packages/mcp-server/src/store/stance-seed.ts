@@ -1,0 +1,759 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { findRejectedApproachMatch, meaningfulTokens, normalizeConceptKey } from "../mcp/preflight-validator.js";
+import { scanForSecrets } from "../secret-scan.js";
+import type { RejectedApproach } from "./store-interface.js";
+import {
+  STANCE_CONCEPT_MAX,
+  STANCE_CONCEPT_MIN,
+  STANCE_REASON_MAX,
+  STANCE_REASON_MIN,
+  validateStanceInput,
+} from "./stance-add.js";
+
+/** Maximum file size scanned for seed candidates (spec #620 Phase 1). */
+export const STANCE_SEED_MAX_BYTES = 256 * 1024;
+
+/** Maximum candidates returned/offered per run (spec #620 Phase 1). */
+export const STANCE_SEED_MAX_CANDIDATES = 25;
+
+/** Default guidance markdown files under the project root. */
+export const DEFAULT_GUIDANCE_FILES: readonly string[] = [
+  "CLAUDE.md",
+  "CLAUDE.local.md",
+  ".claude/CLAUDE.md",
+  "AGENTS.md",
+];
+
+/** Default ADR directories under the project root. */
+export const DEFAULT_ADR_DIRS: readonly string[] = [
+  "docs/adr",
+  "docs/decisions",
+  "doc/adr",
+];
+
+export type StanceSeedSourceType = "guidance" | "adr";
+
+export interface StanceSeedCandidate {
+  sourceType: StanceSeedSourceType;
+  relPath: string;
+  line: number;
+  excerpt: string;
+  what: string;
+  why: string;
+  reasonWithAttribution: string;
+  skipKey: string;
+}
+
+export interface StanceSeedDryRunResult {
+  candidates: StanceSeedCandidate[];
+  filesScanned: Array<{ relPath: string; sourceType: StanceSeedSourceType }>;
+  totalExtractedBeforeCap: number;
+  skippedExistingCount: number;
+  skippedSuppressedCount: number;
+  omittedUnsafeCount: number;
+  truncatedByCapCount: number;
+}
+
+export interface DiscoverStanceSeedOptions {
+  explicitPaths?: readonly string[];
+  existingStances?: readonly Pick<RejectedApproach, "concept" | "description" | "aliases">[];
+  additionalNormalizedKeys?: readonly string[];
+}
+
+const SKIP_FILE_NAMES = new Set(["readme.md", "template.md", "adr-template.md", "index.md"]);
+
+const UNSAFE_CREDENTIAL_ASSIGN_RE =
+  /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
+const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
+const UNSAFE_HOST_PATH_RE =
+  /(?:^|[\s(`"'])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:\\|~\/|file:\/\/)/i;
+const UNSAFE_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+const UNSAFE_HIDDEN_RE =
+  /[^\P{Cc}\t\n\r]|\p{Cf}|\p{Cs}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}|\u2800/u;
+
+/** Stable opaque skip hash for `.deeppairing/seed-skips.json` (never stores raw rule text). */
+export function seedSkipKey(relPosixPath: string, normalizedWhat: string): string {
+  return crypto.createHash("sha256").update(`${relPosixPath}\0${normalizedWhat}`).digest("hex");
+}
+
+function toPosixRelPath(realRoot: string, realFile: string): string {
+  return path.relative(realRoot, realFile).split(path.sep).join("/");
+}
+
+function isContainedInsideRoot(realRoot: string, realTarget: string): boolean {
+  const compareRoot = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
+  const compareTarget = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
+  const rel = path.relative(compareRoot, compareTarget);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function resolveContainedMarkdownFile(
+  realRoot: string,
+  candidatePath: string,
+): { realPath: string; relPath: string } | null {
+  if (!candidatePath.toLowerCase().endsWith(".md")) return null;
+  let realFile: string;
+  let realParent: string;
+  try {
+    const abs = path.isAbsolute(candidatePath) ? candidatePath : path.join(realRoot, candidatePath);
+    realParent = fs.realpathSync(path.dirname(abs));
+    const baseCheck = process.platform === "win32" ? realParent.toLowerCase() : realParent;
+    const rootCheck = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
+    if (baseCheck !== rootCheck && !isContainedInsideRoot(realRoot, realParent)) {
+      return null;
+    }
+    realFile = fs.realpathSync(abs);
+    if (!isContainedInsideRoot(realRoot, realFile)) return null;
+    const stat = fs.statSync(realFile);
+    if (!stat.isFile() || stat.size > STANCE_SEED_MAX_BYTES) return null;
+  } catch {
+    return null;
+  }
+  return { realPath: realFile, relPath: toPosixRelPath(realRoot, realFile) };
+}
+
+function isAdrRelPath(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  return DEFAULT_ADR_DIRS.some((dir) => lower.startsWith(`${dir}/`));
+}
+
+interface DiscoveredFile {
+  sourceType: StanceSeedSourceType;
+  realPath: string;
+  relPath: string;
+}
+
+function discoverSeedFiles(projectRoot: string, explicitPaths?: readonly string[]): DiscoveredFile[] {
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(projectRoot);
+  } catch {
+    return [];
+  }
+
+  const out: DiscoveredFile[] = [];
+  const seenReal = new Set<string>();
+
+  if (explicitPaths && explicitPaths.length > 0) {
+    for (const p of explicitPaths) {
+      const resolved = resolveContainedMarkdownFile(realRoot, p);
+      if (!resolved) continue;
+      const key = process.platform === "win32" ? resolved.realPath.toLowerCase() : resolved.realPath;
+      if (seenReal.has(key)) continue;
+      seenReal.add(key);
+      out.push({
+        sourceType: isAdrRelPath(resolved.relPath) ? "adr" : "guidance",
+        realPath: resolved.realPath,
+        relPath: resolved.relPath,
+      });
+    }
+    return out;
+  }
+
+  for (const rel of DEFAULT_GUIDANCE_FILES) {
+    const resolved = resolveContainedMarkdownFile(realRoot, rel);
+    if (!resolved) continue;
+    const key = process.platform === "win32" ? resolved.realPath.toLowerCase() : resolved.realPath;
+    if (seenReal.has(key)) continue;
+    seenReal.add(key);
+    out.push({ sourceType: "guidance", realPath: resolved.realPath, relPath: resolved.relPath });
+  }
+
+  for (const dirRel of DEFAULT_ADR_DIRS) {
+    const absDir = path.join(realRoot, dirRel);
+    let realDir: string;
+    let entries: string[];
+    try {
+      realDir = fs.realpathSync(absDir);
+      if (!isContainedInsideRoot(realRoot, realDir)) continue;
+      if (!fs.statSync(realDir).isDirectory()) continue;
+      entries = fs.readdirSync(realDir).sort((a, b) => a.localeCompare(b));
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      if (!name.toLowerCase().endsWith(".md") || SKIP_FILE_NAMES.has(name.toLowerCase())) continue;
+      const resolved = resolveContainedMarkdownFile(realRoot, path.join(realDir, name));
+      if (!resolved) continue;
+      const key = process.platform === "win32" ? resolved.realPath.toLowerCase() : resolved.realPath;
+      if (seenReal.has(key)) continue;
+      seenReal.add(key);
+      out.push({ sourceType: "adr", realPath: resolved.realPath, relPath: resolved.relPath });
+    }
+  }
+
+  return out;
+}
+
+/** Return true if text carries secrets, host paths, IPs, or control/bidi chars. */
+export function hasUnsafeSeedText(text: string): boolean {
+  if (!text) return false;
+  if (scanForSecrets(text).length > 0) return true;
+  if (UNSAFE_CREDENTIAL_ASSIGN_RE.test(text)) return true;
+  if (UNSAFE_URI_CREDENTIAL_RE.test(text)) return true;
+  if (UNSAFE_HOST_PATH_RE.test(text)) return true;
+  if (UNSAFE_IPV4_RE.test(text)) return true;
+  if (UNSAFE_HIDDEN_RE.test(text)) return true;
+  return false;
+}
+
+function readSkipHashesReadOnly(projectRoot: string): Set<string> {
+  const hashes = new Set<string>();
+  try {
+    const file = path.join(projectRoot, ".deeppairing", "seed-skips.json");
+    if (!fs.existsSync(file)) return hashes;
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" && Array.isArray((raw as { hashes?: unknown }).hashes)
+        ? (raw as { hashes: unknown[] }).hashes
+        : raw && typeof raw === "object" && Array.isArray((raw as { skips?: unknown }).skips)
+          ? (raw as { skips: unknown[] }).skips
+          : [];
+    for (const entry of list) {
+      if (typeof entry === "string" && /^[a-f0-9]{64}$/i.test(entry)) {
+        hashes.add(entry.toLowerCase());
+      } else if (entry && typeof entry === "object" && typeof (entry as { hash?: unknown }).hash === "string") {
+        const h = (entry as { hash: string }).hash;
+        if (/^[a-f0-9]{64}$/i.test(h)) hashes.add(h.toLowerCase());
+      }
+    }
+  } catch {
+    // Malformed skip files never fail or trigger a repair write during dry-run.
+  }
+  return hashes;
+}
+
+function stripMarkdownMarkup(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/_([^_\n]+)_/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function trimEdgePunctuation(raw: string): string {
+  return raw
+    .replace(/^[\s"'`“”‘’(\[{:,;–—-]+/, "")
+    .replace(/[\s"'`”’)\]}.,;:–—-]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function clipClauseWhat(raw: string): string {
+  const cleaned = stripMarkdownMarkup(raw);
+  // Stop at rationale markers or clause separators before length clipping.
+  const cutRe =
+    /\s+(?:because|since|so that|in order to|as this|as it|or else|otherwise)\b|[.;?!]|\s+[—–-]{1,2}\s+|\s*\(/i;
+  const match = cutRe.exec(cleaned);
+  let phrase = match ? cleaned.slice(0, match.index) : cleaned;
+  // Also clip before comma-separated trailing condition ("..., even when ..." or "..., which ...").
+  const commaCut = /,\s+(?:because|since|which|as|even|unless|when|if|or)\b/i.exec(phrase);
+  if (commaCut) phrase = phrase.slice(0, commaCut.index);
+  phrase = trimEdgePunctuation(phrase);
+  if (phrase.length > STANCE_CONCEPT_MAX) {
+    const cut = phrase.slice(0, STANCE_CONCEPT_MAX);
+    const space = cut.lastIndexOf(" ");
+    phrase = trimEdgePunctuation(space > STANCE_CONCEPT_MAX * 0.5 ? cut.slice(0, space) : cut);
+  }
+  return phrase;
+}
+
+function clipTextWithEllipsis(raw: string, maxLen: number): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  if (maxLen <= 1) return clean.slice(0, maxLen);
+  const cut = clean.slice(0, maxLen - 1);
+  const space = cut.lastIndexOf(" ");
+  const base = space > maxLen * 0.5 ? cut.slice(0, space) : cut;
+  return `${base.trimEnd()}…`;
+}
+
+function buildAttributedReason(rawWhy: string, excerpt: string, relPath: string, line: number): {
+  why: string;
+  reasonWithAttribution: string;
+} | null {
+  const suffix = ` (from ${relPath}:${line})`;
+  const maxBody = STANCE_REASON_MAX - suffix.length;
+  if (maxBody < STANCE_REASON_MIN) return null;
+  const fallback = `"${clipTextWithEllipsis(stripMarkdownMarkup(excerpt), Math.max(STANCE_REASON_MIN, maxBody - 2))}"`;
+  const source = trimEdgePunctuation(stripMarkdownMarkup(rawWhy));
+  const body = source.length >= STANCE_REASON_MIN ? clipTextWithEllipsis(source, maxBody) : fallback;
+  if (body.length < STANCE_REASON_MIN) return null;
+  const reasonWithAttribution = `${body}${suffix}`;
+  if (reasonWithAttribution.length > STANCE_REASON_MAX) return null;
+  return { why: body, reasonWithAttribution };
+}
+
+interface NonFencedLine {
+  line: number;
+  text: string;
+}
+
+function stripFencesAndComments(markdown: string): NonFencedLine[] {
+  const rawLines = markdown.split(/\r?\n/);
+  const out: NonFencedLine[] = [];
+  let activeFence: { char: string; len: number } | null = null;
+  let inHtmlComment = false;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const rawLine = rawLines[i]!;
+    const trimmed = rawLine.trim();
+
+    if (activeFence) {
+      const closeMatch = new RegExp(`^${activeFence.char}{${activeFence.len},}\\s*$`).exec(trimmed);
+      if (closeMatch) activeFence = null;
+      continue;
+    }
+
+    const openMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (openMatch) {
+      const marker = openMatch[1]!;
+      const rest = trimmed.slice(marker.length);
+      if (!(marker[0] === "`" && rest.includes("`"))) {
+        activeFence = { char: marker[0]!, len: marker.length };
+        continue;
+      }
+    }
+
+    let text = rawLine;
+    if (inHtmlComment) {
+      const endIdx = text.indexOf("-->");
+      if (endIdx < 0) continue;
+      inHtmlComment = false;
+      text = text.slice(endIdx + 3);
+    }
+    text = text.replace(/<!--[\s\S]*?-->/g, "");
+    const openComment = text.indexOf("<!--");
+    if (openComment >= 0) {
+      inHtmlComment = true;
+      text = text.slice(0, openComment);
+    }
+
+    out.push({ line: i + 1, text });
+  }
+  return out;
+}
+
+function groupGuidanceUnits(lines: readonly NonFencedLine[]): NonFencedLine[] {
+  const units: NonFencedLine[] = [];
+  let current: NonFencedLine | null = null;
+
+  const flush = () => {
+    if (current && current.text.trim()) units.push(current);
+    current = null;
+  };
+
+  for (const entry of lines) {
+    const t = entry.text.trim();
+    if (!t || /^#{1,6}\s/.test(t) || /^\|/.test(t) || /^>/.test(t) || /^[-*_]{3,}$/.test(t)) {
+      flush();
+      continue;
+    }
+    const bulletMatch = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(t);
+    if (bulletMatch) {
+      flush();
+      current = { line: entry.line, text: bulletMatch[1]!.trim() };
+      continue;
+    }
+    if (current) {
+      current.text = `${current.text} ${t}`;
+    } else {
+      current = { line: entry.line, text: t };
+    }
+  }
+  flush();
+  return units;
+}
+
+function splitSentences(unit: string): string[] {
+  // Split at sentence-ending punctuation followed by whitespace + new clause,
+  // avoiding common abbreviations like e.g. / i.e. / etc.
+  const protectedText = unit
+    .replace(/\b(e\.g|i\.e|vs|etc)\./gi, "$1<DOT>")
+    .replace(/`[^`]*`/g, (m) => m.replace(/\./g, "<DOT>"));
+  const parts = protectedText.split(/(?<=[.!;])\s+(?=[A-Z`"']|prefer\b|avoid\b|never\b|don['’]t\b|do not\b|must not\b|no longer\b|instead of\b)/i);
+  return parts.map((p) => p.replace(/<DOT>/g, ".").trim()).filter(Boolean);
+}
+
+const REVERSED_OR_AMBIGUOUS_RE =
+  /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip)\b/i;
+const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
+const CONDITIONAL_OPEN_RE = /^(?:if|unless|except when)\b/i;
+
+function extractFromSentence(sentence: string): { what: string; why: string } | null {
+  const plain = stripMarkdownMarkup(sentence);
+  if (!plain || plain.includes("?")) return null;
+  if (REVERSED_OR_AMBIGUOUS_RE.test(plain) || INSTEAD_KEEP_RE.test(plain)) return null;
+
+  // 1. "prefer X over Y" -> candidate is Y
+  const preferMatch = /\bprefer\s+(.+?)\s+over\s+(.+)$/i.exec(plain);
+  if (preferMatch) {
+    const preferred = trimEdgePunctuation(preferMatch[1]!);
+    const what = clipClauseWhat(preferMatch[2]!);
+    if (preferred && what) {
+      const tailMatch = /(?:because|since|so that)\s+(.+)$/i.exec(plain);
+      const why = tailMatch ? tailMatch[1]! : `Prefer ${preferred} over ${what}`;
+      return { what, why };
+    }
+  }
+
+  // 2. "instead of X, ..." -> candidate is X
+  const insteadLeadMatch = /^instead of\s+([^,.;–—]+?)\s*(?:,|\u2014|--)\s*(.+)$/i.exec(plain);
+  if (insteadLeadMatch) {
+    const what = clipClauseWhat(insteadLeadMatch[1]!);
+    const tail = trimEdgePunctuation(insteadLeadMatch[2]!);
+    if (what && tail && !/^keep\b/i.test(tail)) {
+      return { what, why: tail };
+    }
+  }
+  const insteadTrailMatch = /^([^.;]+?)\s+instead of\s+(.+)$/i.exec(plain);
+  if (insteadTrailMatch) {
+    const alternative = trimEdgePunctuation(insteadTrailMatch[1]!);
+    const what = clipClauseWhat(insteadTrailMatch[2]!);
+    if (what && alternative && !CONDITIONAL_OPEN_RE.test(alternative)) {
+      return { what, why: `${alternative} instead of ${what}` };
+    }
+  }
+
+  // 3. Clause opening prohibition marker
+  if (CONDITIONAL_OPEN_RE.test(plain)) return null;
+  const openerMatch =
+    /^(?:(?:you\s+must|always|please)\s+)?\b(never|don['’]t|do not|avoid|must not|no longer use)\s+(.+)$/i.exec(plain);
+  if (!openerMatch) return null;
+
+  const rest = openerMatch[2]!;
+  const what = clipClauseWhat(rest);
+  if (!what) return null;
+
+  const afterWhatIdx = rest.toLowerCase().indexOf(what.toLowerCase());
+  const remainder = afterWhatIdx >= 0 ? rest.slice(afterWhatIdx + what.length) : "";
+  const cleanedTail = remainder
+    .replace(/^\s*(?:,|;|\.|—|–|--|-|because|since|so that|in order to|as this|as it)?\s*/i, "")
+    .trim();
+  const why = cleanedTail.length >= STANCE_REASON_MIN ? cleanedTail : `"${plain}"`;
+  return { what, why };
+}
+
+interface RawCandidate {
+  sourceType: StanceSeedSourceType;
+  relPath: string;
+  line: number;
+  rawSafetyText: string;
+  excerpt: string;
+  what: string;
+  why: string;
+}
+
+function extractGuidanceCandidates(relPath: string, content: string): RawCandidate[] {
+  const nonFenced = stripFencesAndComments(content);
+  const units = groupGuidanceUnits(nonFenced);
+  const out: RawCandidate[] = [];
+
+  for (const unit of units) {
+    for (const sentence of splitSentences(unit.text)) {
+      const extracted = extractFromSentence(sentence);
+      if (!extracted) continue;
+      out.push({
+        sourceType: "guidance",
+        relPath,
+        line: unit.line,
+        rawSafetyText: `${unit.text}\n${sentence}`,
+        excerpt: stripMarkdownMarkup(sentence),
+        what: extracted.what,
+        why: extracted.why,
+      });
+    }
+  }
+  return out;
+}
+
+function parseAdrStatus(lines: readonly NonFencedLine[]): string | null {
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i]!.text.trim();
+    const inline = /^(?:-\s*)?status:\s*(.+)$/i.exec(trimmed);
+    if (inline) return inline[1]!.trim();
+    if (/^#{2,3}\s+status\b/i.test(trimmed)) {
+      for (let j = i + 1; j < lines.length; j++) {
+        const next = lines[j]!.text.trim();
+        if (!next) continue;
+        if (/^#{1,6}\s/.test(next)) break;
+        return next;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeAdrOptionName(raw: string): string {
+  const withoutLink = stripMarkdownMarkup(raw);
+  return trimEdgePunctuation(withoutLink.replace(/^Option\s+\d+\s*[:.-]\s*/i, ""));
+}
+
+interface AdrOption {
+  line: number;
+  name: string;
+  normKey: string;
+  cons: string[];
+  rawLines: string[];
+}
+
+function extractAdrCandidates(relPath: string, content: string): RawCandidate[] {
+  const lines = stripFencesAndComments(content);
+  const status = parseAdrStatus(lines);
+  if (!status || !/^accepted\b/i.test(status) || /\b(?:superseded|deprecated|rejected)\b/i.test(status)) {
+    return [];
+  }
+
+  let section: "none" | "options" | "proscons" | "outcome" = "none";
+  const options: AdrOption[] = [];
+  let activeOption: AdrOption | null = null;
+  let chosenRaw: string | null = null;
+  let outcomeReason: string | null = null;
+  let outcomeSawMultipleChosen = false;
+
+  for (const entry of lines) {
+    const t = entry.text.trim();
+    const heading = /^(#{2,4})\s+(.+)$/.exec(t);
+    if (heading) {
+      const level = heading[1]!.length;
+      const title = heading[2]!.trim().toLowerCase();
+      if (level <= 3 && (title === "considered options" || title === "alternatives considered")) {
+        section = "options";
+        activeOption = null;
+        continue;
+      }
+      if (level <= 3 && title === "decision outcome") {
+        section = "outcome";
+        activeOption = null;
+        continue;
+      }
+      if (level <= 3 && (title === "pros and cons of the options" || title === "options analysis")) {
+        section = "proscons";
+        activeOption = null;
+        continue;
+      }
+      if (section === "proscons" && level >= 3) {
+        const optName = normalizeAdrOptionName(heading[2]!);
+        activeOption = options.find((o) => normalizeConceptKey(o.name) === normalizeConceptKey(optName)) ?? null;
+        if (activeOption) activeOption.rawLines.push(t);
+        continue;
+      }
+      if (level <= 2) {
+        section = "none";
+        activeOption = null;
+      }
+      continue;
+    }
+
+    if (section === "options") {
+      const item = /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(t);
+      if (item) {
+        const optText = item[1]!.split(/\s+[—–:]\s+/)[0]!;
+        const name = clipClauseWhat(normalizeAdrOptionName(optText));
+        if (name) {
+          activeOption = {
+            line: entry.line,
+            name,
+            normKey: normalizeConceptKey(name),
+            cons: [],
+            rawLines: [t],
+          };
+          options.push(activeOption);
+        }
+      } else if (activeOption && t) {
+        activeOption.rawLines.push(t);
+      }
+      continue;
+    }
+
+    if (section === "proscons" && activeOption) {
+      if (t) activeOption.rawLines.push(t);
+      const conMatch = /^(?:[-*+]\s*)?(?:bad,\s*because|con(?:s)?:)\s*(.+)$/i.exec(t);
+      if (conMatch) activeOption.cons.push(trimEdgePunctuation(conMatch[1]!));
+      continue;
+    }
+
+    if (section === "outcome" && t) {
+      const chosenMatch = /^(?:[-*+]\s*)?chosen option:\s*(.+)$/i.exec(t);
+      if (chosenMatch) {
+        if (chosenRaw !== null) outcomeSawMultipleChosen = true;
+        const body = chosenMatch[1]!;
+        const quoted = /^["“']([^"”']+)["”']\s*(?:,?\s*because\s+(.+))?$/i.exec(body);
+        if (quoted) {
+          chosenRaw = quoted[1]!;
+          if (quoted[2]) outcomeReason = quoted[2]!;
+        } else {
+          const splitBecause = /^(.+?)\s*,?\s*because\s+(.+)$/i.exec(body);
+          if (splitBecause) {
+            chosenRaw = splitBecause[1]!;
+            outcomeReason = splitBecause[2]!;
+          } else {
+            chosenRaw = body;
+          }
+        }
+      } else if (!outcomeReason && !/^[-*+]\s/.test(t)) {
+        outcomeReason = t;
+      }
+    }
+  }
+
+  if (options.length < 2 || !chosenRaw || outcomeSawMultipleChosen) return [];
+
+  const chosenKey = normalizeConceptKey(normalizeAdrOptionName(chosenRaw));
+  const matchingChosen = options.filter((o) => o.normKey && o.normKey === chosenKey);
+  // Amendment 3: require unambiguous single match to a considered option.
+  if (matchingChosen.length !== 1) return [];
+
+  const chosen = matchingChosen[0]!;
+  const out: RawCandidate[] = [];
+  for (const opt of options) {
+    if (opt === chosen) continue;
+    const why =
+      opt.cons.length > 0
+        ? opt.cons.join("; ")
+        : outcomeReason
+          ? outcomeReason
+          : `Rejected in favor of ${chosen.name}`;
+    out.push({
+      sourceType: "adr",
+      relPath,
+      line: opt.line,
+      rawSafetyText: `${opt.rawLines.join("\n")}\n${why}`,
+      excerpt: `${opt.name} (not chosen; selected ${chosen.name})`,
+      what: opt.name,
+      why,
+    });
+  }
+  return out;
+}
+
+/**
+ * Extract deterministic, safety-filtered seed candidates from project Markdown guidance and ADRs.
+ * Strictly read-only: never writes preferences, skip files, or session directories.
+ */
+export function discoverStanceSeedCandidates(
+  projectRoot: string,
+  options: DiscoverStanceSeedOptions = {},
+): StanceSeedDryRunResult {
+  const files = discoverSeedFiles(projectRoot, options.explicitPaths);
+  const existingKeys = new Set<string>();
+  const existingRows = options.existingStances ?? [];
+  for (const row of existingRows) {
+    const k1 = normalizeConceptKey(row.concept ?? row.description ?? "");
+    const k2 = normalizeConceptKey(row.description ?? "");
+    if (k1) existingKeys.add(k1);
+    if (k2) existingKeys.add(k2);
+    for (const a of row.aliases ?? []) {
+      const ak = normalizeConceptKey(a);
+      if (ak) existingKeys.add(ak);
+    }
+  }
+  for (const extra of options.additionalNormalizedKeys ?? []) {
+    const k = normalizeConceptKey(extra);
+    if (k) existingKeys.add(k);
+  }
+
+  const skipHashes = readSkipHashesReadOnly(projectRoot);
+  const seenCandidateKeys = new Set<string>();
+
+  const filesScanned: Array<{ relPath: string; sourceType: StanceSeedSourceType }> = [];
+  const accepted: StanceSeedCandidate[] = [];
+  let omittedUnsafeCount = 0;
+  let skippedExistingCount = 0;
+  let skippedSuppressedCount = 0;
+
+  for (const file of files) {
+    let content: string;
+    try {
+      content = fs.readFileSync(file.realPath, "utf8");
+    } catch {
+      continue;
+    }
+    filesScanned.push({ relPath: file.relPath, sourceType: file.sourceType });
+    const rawList =
+      file.sourceType === "adr"
+        ? extractAdrCandidates(file.relPath, content)
+        : extractGuidanceCandidates(file.relPath, content);
+
+    for (const raw of rawList) {
+      // Amendment 1: safety filter whole context, excerpt, what, and why BEFORE clipping/output.
+      if (
+        hasUnsafeSeedText(raw.rawSafetyText) ||
+        hasUnsafeSeedText(raw.excerpt) ||
+        hasUnsafeSeedText(raw.what) ||
+        hasUnsafeSeedText(raw.why)
+      ) {
+        omittedUnsafeCount++;
+        continue;
+      }
+
+      if (raw.what.length < STANCE_CONCEPT_MIN || raw.what.length > STANCE_CONCEPT_MAX) continue;
+      if (meaningfulTokens(raw.what).length < 2) continue;
+
+      const built = buildAttributedReason(raw.why, raw.excerpt, raw.relPath, raw.line);
+      if (!built) continue;
+
+      if (hasUnsafeSeedText(built.reasonWithAttribution) || hasUnsafeSeedText(built.why)) {
+        omittedUnsafeCount++;
+        continue;
+      }
+
+      const validated = validateStanceInput({ what: raw.what, why: built.reasonWithAttribution });
+      if (!validated.ok) continue;
+
+      const normWhat = normalizeConceptKey(validated.concept);
+      if (!normWhat) continue;
+
+      // Also check existing stances via existing alias/concept containment against RECOVERY_PROBES already in validateStanceInput;
+      // match exact normalized key OR exact normalized existing stance match before the 25-item cap.
+      const sKey = seedSkipKey(raw.relPath, normWhat);
+      if (skipHashes.has(sKey)) {
+        skippedSuppressedCount++;
+        continue;
+      }
+      if (existingKeys.has(normWhat) || seenCandidateKeys.has(normWhat)) {
+        skippedExistingCount++;
+        continue;
+      }
+      const existingHit = findRejectedApproachMatch([validated.concept], existingRows);
+      if (existingHit && normalizeConceptKey(existingHit.concept ?? existingHit.description) === normWhat) {
+        skippedExistingCount++;
+        continue;
+      }
+
+      seenCandidateKeys.add(normWhat);
+      accepted.push({
+        sourceType: raw.sourceType,
+        relPath: raw.relPath,
+        line: raw.line,
+        excerpt: raw.excerpt,
+        what: validated.concept,
+        why: built.why,
+        reasonWithAttribution: validated.reason,
+        skipKey: sKey,
+      });
+    }
+  }
+
+  const totalExtractedBeforeCap = accepted.length;
+  const candidates = accepted.slice(0, STANCE_SEED_MAX_CANDIDATES);
+  const truncatedByCapCount = Math.max(0, totalExtractedBeforeCap - candidates.length);
+
+  return {
+    candidates,
+    filesScanned,
+    totalExtractedBeforeCap,
+    skippedExistingCount,
+    skippedSuppressedCount,
+    omittedUnsafeCount,
+    truncatedByCapCount,
+  };
+}

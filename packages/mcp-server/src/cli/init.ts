@@ -1538,6 +1538,7 @@ ${helpInvocations}
     dp stance alias <id> add|remove <alias>
                                            Confirm or remove another name for a stance in THIS project
                                            (interactive only; an alias match asks, it never refuses)
+    dp stance seed [<path>...] --dry-run   Preview candidate stances from CLAUDE.md, AGENTS.md, and ADRs
     dp stance allow <blockId>              Allow ONE blocked proposal past your stance, once (interactive
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
@@ -1717,6 +1718,20 @@ ${helpInvocations}
   listCmd().catch((err) => {
     console.error(`  ${red("✗")} list failed: ${errorMessage(err)}`);
     process.exit(1);
+  });
+} else if (cmd === "stance" && args[1] === "seed") {
+  // #620 Phase 1 — read-only deterministic stance candidate extraction (--dry-run).
+  import("./stance-seed.js").then(async ({ runStanceSeedCommand }) => {
+    process.exitCode = await runStanceSeedCommand(args.slice(2), {
+      projectRoot: cwd,
+      env: process.env,
+      write: (t: string) => { process.stdout.write(t); },
+      writeErr: (t: string) => { process.stderr.write(t); },
+      openStore: openPreferencesStore,
+    });
+  }).catch((err) => {
+    console.error(`  ${red("✗")} stance seed failed: ${errorMessage(err)}`);
+    process.exitCode = 1;
   });
 } else if (cmd === "stance" && (args[1] === "add" || args[1] === "list" || args[1] === "retire" || args[1] === "alias")) {
   // #620 — project-local stance commands; shares store/stance-add.ts with the
