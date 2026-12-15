@@ -26,6 +26,8 @@ jobs:
           echo 'ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c  /tmp/codex.tgz' | sha256sum -c -
           tar -xzf /tmp/codex.tgz codex-x86_64-unknown-linux-musl
           mv codex-x86_64-unknown-linux-musl codex
+          curl -fsSL --retry 2 --max-time 30 https://raw.githubusercontent.com/openai/codex/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/models-manager/models.json -o models.json
+          echo '46a084eb29fd60c0c70794695f30cf0a427f02622e5c5888001bd010de64d8cb  models.json' | sha256sum -c -
           docker build -t fixture620 - <<'DOCKER'
           FROM node:24-bookworm
           RUN apt-get update -qq && apt-get install -y -qq tmux python3 git

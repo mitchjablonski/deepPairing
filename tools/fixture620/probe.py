@@ -58,6 +58,7 @@ threading.Thread(target=mock.serve_forever,daemon=True).start()
 HOME.joinpath('config.toml').write_text(f"""
 model = "gpt-6.2-sol"
 model_provider = "fixture"
+model_catalog_json = "/probe/models.json"
 approval_policy = "on-request"
 sandbox_mode = "read-only"
 check_for_update_on_startup = false
