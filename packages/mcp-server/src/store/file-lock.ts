@@ -160,15 +160,16 @@ function isStartupLock(file: string): boolean {
 }
 
 /** Rounding two nearly identical boot estimates to minutes can put them
- * either side of a boundary. Compare the unrounded estimates to within
- * one uptime tick instead. Never infer death from age or a nearby minute.
+ * either side of a boundary. On a mismatch only, compare the unrounded
+ * estimates within one uptime tick. Never infer death from age alone.
  * All other host fields and the PID liveness check remain mandatory. */
 export function lockBootMatches(file: string | undefined, owner: Partial<FileLockOwner>, bootId: string, nowBootMs: number): boolean {
+  if (owner.bootId === bootId) return true;
   if (file && isStartupLock(file) && bootId.startsWith("uptime-boot:") &&
       owner.bootId?.startsWith("uptime-boot:") && owner.startupBootMs !== undefined) {
     return typeof owner.startupBootMs === "number" && Math.abs(owner.startupBootMs - nowBootMs) <= 1000;
   }
-  return owner.bootId === bootId;
+  return false;
 }
 
 /** Classify a lock body. Only "dead" may ever be broken. */

@@ -35,6 +35,8 @@ describe("#913 daemon startup claims", () => {
     expect(adjacent("daemon-start.lock")).toBe(true);
     expect(adjacent("daemon-publish.lock.break")).toBe(true);
     expect(adjacent("preferences.json.lock")).toBe(false);
+    // A small wall-clock correction must not invalidate an exact match.
+    expect(lockBootMatches("daemon-start.lock", owner, owner.bootId, 7_225_000)).toBe(true);
     expect(lockBootMatches("daemon-start.lock", owner, "uptime-boot:121", 7_280_000)).toBe(false);
     expect(lockBootMatches("daemon-start.lock", { bootId: owner.bootId }, "uptime-boot:121", 7_230_100)).toBe(false);
     expect(lockBootMatches("daemon-start.lock", owner, "linux-uuid", 7_230_100)).toBe(false);
