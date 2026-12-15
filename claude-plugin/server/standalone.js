@@ -29381,6 +29381,7 @@ async function withAsyncFileLock(lockPath, run2, opts) {
     release(lockPath, body, opts.label);
   }
 }
+var STALE_STARTUP_LOCK_MS = 10 * 60 * 1e3;
 function fileLockStatus(lockPath, nonce) {
   try {
     const raw = readIfExists(lockPath);

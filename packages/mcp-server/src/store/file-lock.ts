@@ -431,6 +431,31 @@ export async function withAsyncFileLock<T>(
   }
 }
 
+/** #913 follow-up — the longest a launcher legitimately holds
+ * `daemon-start.lock` is about 2x the readiness timeout. A claim far older
+ * than that, on a host that cannot prove PID reuse (no process start time),
+ * is REPORTED with manual recovery steps. Nothing removes it automatically:
+ * removal could race a fresh launcher's claim (Astra, #917 review). */
+export const STALE_STARTUP_LOCK_MS = 10 * 60 * 1000;
+
+/** True for an outer startup lock that looks stranded: old, and its owner's
+ * liveness cannot be proven because the recorded owner has no process start
+ * time. The publication lock is excluded: a live child may hold it. */
+export function isSuspectStaleStartupLock(report: Pick<LockReport, "path" | "ageMs" | "state" | "owner" | "kind">): boolean {
+  if (report.kind !== "lock" || path.basename(report.path) !== "daemon-start.lock") return false;
+  // Only an owner that passed every same-host identity check and reads alive:
+  // the PID-reuse case. Dead owners get the ordinary fix; unknown or foreign
+  // owners keep their existing diagnostics.
+  if (report.state !== "alive") return false;
+  if (report.ageMs === null || report.ageMs < STALE_STARTUP_LOCK_MS) return false;
+  return !(typeof report.owner?.processStartTime === "string" && report.owner.processStartTime);
+}
+
+/** The manual recovery steps doctor prints for a flagged startup lock. */
+export function staleStartupLockSteps(lockPath: string): string {
+  return `If no deepPairing session for this project is starting right now, close every Claude Code or agent session for this project, then delete ${lockPath} by hand and start again.`;
+}
+
 /** A detached child must not publish after its launcher's claim was
  * released, replaced or recovered. An unreadable record proves nothing. */
 export function fileLockStatus(lockPath: string, nonce: string): "owned" | "released" | "replaced" | "unreadable" {
