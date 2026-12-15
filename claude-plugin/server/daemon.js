@@ -37332,7 +37332,7 @@ async function savedAdvisoryFor(ctx, artifactId, args) {
 }
 function decisionChannelsLine(port, decisionId) {
   const decide = decisionId ? `npx -y deeppairing decide ${decisionId}` : "npx -y deeppairing decide";
-  return ` They can select at localhost:${port}, or in their own terminal with \`${decide}\` (tell them; it refuses to run from an agent session).`;
+  return ` They can select at localhost:${port}, or run \`${decide}\` in their own terminal from this project's directory. Tell them both options; never run decide for them.`;
 }
 async function handlePresentOptions(ctx, args, standalone) {
   const validated = validatePresentOptionsInput(args);
