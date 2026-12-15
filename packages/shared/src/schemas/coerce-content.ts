@@ -651,12 +651,19 @@ export function coerceChangesetContent(raw: unknown): ChangesetContent {
 
 // --- debrief (#190) -----------------------------------------------------------
 
+type DebriefConcept = { name: string; oneLineExplanation?: string };
+
 /** Concepts array → fully-shaped, empty-concept-dropping list (matches the
- *  schema's `.min(1)` name rule via coerceConcept). */
-function coerceConcepts(v: unknown): CoercedConcept[] | undefined {
+ *  schema's `.min(1)` name rule, keeping debrief sections suggestion-free). */
+function coerceConcepts(v: unknown): DebriefConcept[] | undefined {
   if (!Array.isArray(v)) return undefined;
-  const out = v.map(coerceConcept).filter((c): c is CoercedConcept => !!c);
-  return out;
+  return v
+    .map((item) => {
+      const c = coerceConcept(item);
+      if (!c) return undefined;
+      return c.oneLineExplanation ? { name: c.name, oneLineExplanation: c.oneLineExplanation } : { name: c.name };
+    })
+    .filter((c): c is DebriefConcept => !!c);
 }
 
 /** Evidence array → keep strings AND objects (EvidenceInputSchema is a union;
@@ -756,12 +763,9 @@ export function coercePageContent(raw: unknown): PageContent {
   const out: PageContent = { title: str(c.title), html: str(c.html) };
   if (typeof c.summary === "string" && c.summary.trim()) out.summary = c.summary;
   if (typeof c.sourcePath === "string" && c.sourcePath.trim()) out.sourcePath = c.sourcePath;
-  const concept = obj(c.concept);
-  if (typeof concept.name === "string" && concept.name.trim()) {
-    out.concept = {
-      name: concept.name,
-      ...(typeof concept.oneLineExplanation === "string" ? { oneLineExplanation: concept.oneLineExplanation } : {}),
-    };
+  const concept = coerceConcept(c.concept);
+  if (concept && concept.name.trim()) {
+    out.concept = concept;
   }
   return out;
 }

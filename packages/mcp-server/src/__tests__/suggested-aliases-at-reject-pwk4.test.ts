@@ -1,16 +1,18 @@
 /**
  * #866 (`sts-pwk4`) — proposal-carried `concept.suggestedAliases` stay inert on
  * ingest, drop bad items without failing proposals, round-trip through coercion,
- * and never enter `preferences.json` or preflight until human-picked at reject.
+ * are stripped cleanly on debrief sections, and never enter `preferences.json` or
+ * preflight until human-picked at reject.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { coerceArtifactContent } from "@deeppairing/shared";
-import { createRoutesTestContext, destroyRoutesTestContext, withHash } from "../http/__tests__/routes.harness.js";
+import { coerceArtifactContent, coercePageContent } from "@deeppairing/shared";
+import { createRoutesTestContext, destroyRoutesTestContext } from "../http/__tests__/routes.harness.js";
 import { runPreflight } from "../mcp/preflight-validator.js";
 import {
   sanitizeConceptInput,
   validateLogReasoningInput,
   validatePresentCodeChangeInput,
+  validatePresentDebriefInput,
   validatePresentOptionsInput,
   validatePresentPageInput,
 } from "../mcp/validate-tool-input.js";
@@ -95,21 +97,73 @@ describe("#866 (`sts-pwk4`) — proposal-carried concept.suggestedAliases", () =
     if (reasonRes.ok) expect(reasonRes.data.concept?.suggestedAliases).toEqual(["elasticache store"]);
   });
 
-  it("round-trips suggestedAliases cleanly via coerceArtifactContent and stays inert until picked", async () => {
-    const coerced = coerceArtifactContent("decision", {
-      context: "Which cache?",
-      options: [{
-        id: "a",
-        title: "Redis",
-        description: "Session cache",
-        pros: [],
-        cons: [],
-        effort: "low",
-        risk: "low",
-        concept: { name: "redis session cache", suggestedAliases: ["  elasticache store  ", 42] },
-      }],
+  it("keeps debrief.sections[].concepts[] suggestion-free on create and revise even with >12 or malformed values", () => {
+    const oversized = Array.from({ length: 15 }, (_, i) => (i === 0 ? 99 : `alias ${i}`));
+    for (const stage of ["create", "revise"] as const) {
+      const debriefRes = validatePresentDebriefInput({
+        title: `Debrief (${stage})`,
+        summary: "Walked the cache refactor",
+        sections: [
+          {
+            title: "Cache choices",
+            body: "Kept DB sessions",
+            concepts: [
+              {
+                name: "redis session cache",
+                oneLineExplanation: "Dedicated in-memory session store",
+                suggestedAliases: oversized,
+              },
+            ],
+          },
+        ],
+      });
+      expect(debriefRes.ok).toBe(true);
+      if (debriefRes.ok) {
+        expect(debriefRes.data.sections?.[0]?.concepts?.[0]).toEqual({
+          name: "redis session cache",
+          oneLineExplanation: "Dedicated in-memory session store",
+        });
+      }
+    }
+
+    const coercedDebrief = coerceArtifactContent({
+      type: "debrief",
+      content: {
+        summary: "Walked the cache refactor",
+        sections: [{ title: "s", body: "b", concepts: [{ name: "redis session cache", suggestedAliases: ["in-memory store"] }] }],
+      },
+    }) as { sections?: Array<{ concepts?: Array<Record<string, unknown>> }> } | null;
+    expect(coercedDebrief?.sections?.[0]?.concepts?.[0]).toEqual({ name: "redis session cache" });
+  });
+
+  it("round-trips suggestedAliases via coerceArtifactContent/coercePageContent and stays inert until picked", async () => {
+    const coercedDecision = coerceArtifactContent({
+      type: "decision",
+      content: {
+        context: "Which cache?",
+        options: [{
+          id: "a",
+          title: "Redis",
+          description: "Session cache",
+          pros: [],
+          cons: [],
+          effort: "low",
+          risk: "low",
+          concept: { name: "redis session cache", suggestedAliases: ["  elasticache store  ", 42] },
+        }],
+      },
+    }) as { options: Array<{ concept?: Record<string, unknown> }> } | null;
+    expect(coercedDecision?.options[0]?.concept).toEqual({
+      name: "redis session cache",
+      suggestedAliases: ["elasticache store"],
     });
-    expect(coerced.options[0]?.concept).toEqual({
+
+    const coercedPage = coercePageContent({
+      title: "Cache study",
+      html: "<h1>Cache study</h1>",
+      concept: { name: "redis session cache", suggestedAliases: ["  elasticache store  ", 99] },
+    });
+    expect(coercedPage.concept).toEqual({
       name: "redis session cache",
       suggestedAliases: ["elasticache store"],
     });
@@ -141,12 +195,12 @@ describe("#866 (`sts-pwk4`) — proposal-carried concept.suggestedAliases", () =
     const r = await ctx.app.request("/api/artifacts/art_cc/status", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(withHash("art_cc", {
+      body: JSON.stringify({
         status: "rejected",
         feedback: "Keep DB",
         concept: "redis session cache",
         aliases: ["elasticache store"],
-      })),
+      }),
     });
     expect(r.status).toBe(200);
     const rows = ctx.store.getSessionMemory().rejectedApproaches;

@@ -158,7 +158,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
         name: "present_options",
         annotations: { title: "Present options", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
         description:
-          "Present 2–4 options to choose from. Lead with the consequence: today vs after, who's affected, what a wrong pick costs (one concrete failure), what's open. Give a recommendation and a credible alternative, each with its downside; implementation detail last. Each option SHOULD name a `concept` ({name, oneLineExplanation?, suggestedAliases?}) so rejections compound via the philosophy ledger (`suggestedAliases` are inert suggestions shown to the human only if they open *Never suggest this*)." +
+          "Present 2–4 options to choose from. Lead with the consequence: today vs after, who's affected, what a wrong pick costs (one concrete failure), what's open. Give a recommendation and a credible alternative, each with its downside; implementation detail last. Each option SHOULD name a `concept` ({name, oneLineExplanation?, suggestedAliases?}) so rejections compound." +
           "\n\nSchema note: `options` is an array of 2–4 objects. INPUT_VALIDATION_FAILED on mismatch." +
           "\n\nWorkflow: SINGLE REVIEW SURFACE — your pair picks, asks why or sends a new constraint in the companion UI, not chat; a recommendation is never consent. Call check_feedback. stakes='high' for hard-to-reverse calls (schema/auth/infra).",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
@@ -192,7 +192,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
         annotations: { title: "Log reasoning", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
         description:
           "Log a STANDALONE piece of reasoning worth interrupting for (a surprising tradeoff, a non-obvious constraint) before you act. Use SPARINGLY — do NOT stream a card per step; for a feature, concept-naming now lives in present_debrief's sections[].concepts." +
-          "\n\nSchema note: required: `action`, `reasoning`. Name the underlying concept in `concept` ({name, oneLineExplanation?, suggestedAliases?}) whenever one applies — that's the human's learning lever (`suggestedAliases` are inert until picked at reject time). INPUT_VALIDATION_FAILED on mismatch." +
+          "\n\nSchema note: required: `action`, `reasoning`. Name the underlying concept in `concept` ({name, oneLineExplanation?, suggestedAliases?}) whenever one applies — that's the human's learning lever. INPUT_VALIDATION_FAILED on mismatch." +
           "\n\nWorkflow: sparingly, for genuinely standalone reasoning — NOT a per-edit default. Kept functional for back-compat; end features with present_debrief instead. Don't just chat-explain.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
@@ -368,7 +368,7 @@ export function createMcpServer(store: IStore, broadcast: BroadcastFn, port = BA
         name: "present_code_change",
         annotations: { title: "Present code change", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
         description:
-          "Present a SINGLE-file code change as a before/after diff with reasoning. Y5: include `concept` ({name, oneLineExplanation?, suggestedAliases?}) — name the pattern so cross-project preflight matches it (`suggestedAliases` stay inert unless picked at reject time)." +
+          "Present a SINGLE-file code change as a before/after diff with reasoning. Y5: include `concept` ({name, oneLineExplanation?, suggestedAliases?}) — name the pattern so cross-project preflight matches it." +
           "\n\nSchema note: required: `filePath`, `changeType`, `after`, `reasoning`. `concept` strongly preferred. INPUT_VALIDATION_FAILED on mismatch." +
           "\n\nWorkflow: the EXCEPTION, not the default. Use it only for a genuinely single-file, surgical change, or when the human asks to see an edit first. For a change spanning 2+ FILES, batch into present_changeset instead (then end with present_debrief). SINGLE REVIEW SURFACE — companion UI only, don't paste in chat. Call check_feedback for the verdict.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);

@@ -165,8 +165,10 @@ export function NeverSuggestControl({
 
   const confirm = async () => {
     if (offline || submitting) return; // refused offline (the button is disabled too)
-    // #866 slice 2 + sts-pwk4 — merge picked suggestions with typed names, then check before sending.
-    const names = mergeRejectAliases(pickedAliases, aliases);
+    // #866 slice 2 + sts-pwk4 — intersect picked chips with currently visible suggestions, merge with typed names, then check before sending.
+    const visibleKeys = new Set(cleanSuggestions.map((a) => a.toLowerCase()));
+    const visiblePicked = pickedAliases.filter((a) => visibleKeys.has(a.toLowerCase()));
+    const names = mergeRejectAliases(visiblePicked, aliases);
     const aliasProblem = checkRejectAliases(names);
     if (aliasProblem) {
       setError(`${aliasProblem} Nothing was saved.`);

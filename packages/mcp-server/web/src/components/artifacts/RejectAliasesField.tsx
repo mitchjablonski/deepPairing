@@ -7,15 +7,19 @@ export function splitRejectAliases(text: string): string[] {
 }
 
 /** #866 (`sts-pwk4`) — normalize agent-supplied suggestedAliases for display:
- *  strings only, whitespace-collapsed, case-insensitively deduped, capped at 12. */
+ *  apply the same per-item client safety bounds as checkRejectAliases
+ *  (length 3–60, >=3 alnum, no control/invisible chars, deduped, capped at 12)
+ *  so arbitrary or corrupt internal strings never render in the panel. */
 export function normalizeSuggestedAliases(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of raw) {
     if (typeof item !== "string") continue;
+    if (REJECT_ALIAS_HIDDEN.test(item.replace(/[\t\n\r]/g, " "))) continue;
     const s = item.replace(/\s+/g, " ").trim();
-    if (!s) continue;
+    if (s.length < 3 || (s.match(/[a-z0-9]/gi)?.length ?? 0) < 3) continue;
+    if (s.length > REJECT_ALIAS_MAX) continue;
     const key = s.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -60,8 +64,8 @@ export function SuggestedAliasChips({
   const pickedSet = new Set(selected.map((s) => s.toLowerCase()));
   return (
     <div className="space-y-1 text-2xs" data-testid="reject-suggested-aliases">
-      <div className="text-[10px] text-text-muted">
-        Other names for <em>{conceptLabel}</em>, suggested by the agent (inactive unless you pick them):
+      <div className="text-[10px] text-text-muted break-words">
+        Other names for <em>{conceptLabel}</em>, suggested by the agent (off unless you pick them — a match asks for review, never blocks):
       </div>
       <div className="flex flex-wrap gap-1.5">
         {suggestions.map((alias) => {
@@ -73,7 +77,7 @@ export function SuggestedAliasChips({
               aria-pressed={isSelected}
               disabled={disabled || undefined}
               onClick={() => onToggle(alias)}
-              className={`px-2 py-0.5 rounded border text-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`max-w-full text-left break-words [overflow-wrap:anywhere] px-2 py-0.5 rounded border text-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 isSelected
                   ? "border-accent-red bg-accent-red-dim/30 text-text-primary font-medium"
                   : "border-border-default bg-surface-secondary text-text-muted hover:text-text-primary"

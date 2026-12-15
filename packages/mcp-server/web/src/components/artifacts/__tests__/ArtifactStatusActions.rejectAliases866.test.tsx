@@ -304,12 +304,20 @@ describe("#866 (`sts-pwk4`) — agent-suggested aliases at artifact reject", () 
 
   it("shows unchecked chips in the open reject panel; blind submit saves zero aliases", async () => {
     const art = artifactWithSuggestions();
+    (art.content as { concept: { suggestedAliases: unknown[] } }).concept.suggestedAliases = [
+      "x",
+      "bad\u200Bname",
+      123,
+      "config singleton",
+      "shared settings object",
+    ];
     useArtifactStore.setState({ artifacts: [art] });
     render(<ArtifactStatusActions artifact={art} />);
     await userEvent.type(screen.getByRole("textbox"), "keep config explicit");
     await userEvent.click(screen.getByRole("button", { name: /^reject$/i }));
 
-    expect(screen.getByTestId("reject-suggested-aliases")).toHaveTextContent(/global mutable state/i);
+    expect(screen.getByTestId("reject-suggested-aliases")).toHaveTextContent(/global mutable state.*asks for review, never blocks/i);
+    expect(screen.queryByRole("button", { name: /bad\u200Bname/i })).not.toBeInTheDocument();
     const chip1 = screen.getByRole("button", { name: /config singleton/i });
     const chip2 = screen.getByRole("button", { name: /shared settings object/i });
     expect(chip1).toHaveAttribute("aria-pressed", "false");

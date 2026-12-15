@@ -247,8 +247,8 @@ export function ArtifactStatusActions({
   // we name the PATTERN being rejected (the cross-project ledger key) instead
   // of letting the moat key on the artifact title. Clicking Reject reveals a
   // field pre-filled with the agent's own concept (when it named one), editable.
-  const artifactConcept = (artifact.content as { concept?: { name?: string; suggestedAliases?: unknown } } | null)?.concept;
-  const agentConcept = artifactConcept?.name;
+  const artifactConcept = (artifact.content as { concept?: { name?: unknown; suggestedAliases?: unknown } } | null)?.concept;
+  const agentConcept = typeof artifactConcept?.name === "string" ? artifactConcept.name : undefined;
   const agentSuggestedAliases = useMemo(() => normalizeSuggestedAliases(artifactConcept?.suggestedAliases), [artifactConcept?.suggestedAliases]);
 
   // E6 — the footer machine is a REDUCER (was 10 useState + 8 effects, three
@@ -793,7 +793,8 @@ export function ArtifactStatusActions({
     const activatedRevision = artifact.updatedAt;
     const reviewedRevision = action === "approved" && artifact.type === "plan" ? activatedRevision : undefined;
     // #866 slice 2 review — check the other names before ANYTHING posts.
-    const activePickedAliases = showSuggestedChips ? pickedSuggestedAliases : [];
+    const visibleKeys = new Set(agentSuggestedAliases.map((a) => a.toLowerCase()));
+    const activePickedAliases = showSuggestedChips ? pickedSuggestedAliases.filter((a) => visibleKeys.has(a.toLowerCase())) : [];
     const candidateRejectAliases = action === "rejected" && !suppressRejectConcept
       ? mergeRejectAliases(activePickedAliases, rejectAliases)
       : [];

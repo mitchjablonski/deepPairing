@@ -449,13 +449,17 @@ export type SpecContent = z.infer<typeof SpecContentSchema>;
 
 // --- Reasoning (the "show your work" artifact) ---
 
-/** A named concept the agent is applying — the pairing-learning hook. */
-export const ReasoningConceptSchema = z.object({
+/** Suggestion-free concept shape for debrief sections (never stores agent alias suggestions). */
+export const DebriefConceptSchema = z.object({
   name: z.string().describe("The concept name (e.g. 'dependency inversion', 'optimistic UI', 'debounce vs throttle')"),
   oneLineExplanation: z
     .string()
     .optional()
     .describe("One-sentence plain-English explanation for a developer who may not know the concept"),
+});
+
+/** A named concept the agent is applying — the pairing-learning hook. */
+export const ReasoningConceptSchema = DebriefConceptSchema.extend({
   suggestedAliases: z
     .array(z.string())
     .max(12)
@@ -719,7 +723,7 @@ export const DebriefSectionSchema = z.object({
   /** Named concepts applied here — same shape as reasoning/decision concepts so
    *  the UI reuses ConceptCallout. THE learning lever: name the pattern, not just
    *  the fix. */
-  concepts: z.array(ReasoningConceptSchema).optional(),
+  concepts: z.array(DebriefConceptSchema).optional(),
   /** Code evidence for this section (file:line + snippet + explanation), rendered
    *  through the shared Evidence/CommentableCode stack. Accepts a legacy string
    *  reference or a rich Evidence object (EvidenceInputSchema). */
