@@ -431,6 +431,36 @@ export async function withAsyncFileLock<T>(
   }
 }
 
+/** #913 follow-up — the longest a launcher legitimately holds
+ * `daemon-start.lock` is about 2x the readiness timeout. A claim far older
+ * than that, on a host that cannot prove PID reuse (no process start time),
+ * is offered to the human for removal. Never removed automatically. */
+export const STALE_STARTUP_LOCK_MS = 10 * 60 * 1000;
+
+/** True for an outer startup lock that `doctor --fix` may OFFER to remove
+ * with explicit human confirmation: old, and its owner's liveness cannot be
+ * proven because the recorded owner has no process start time. The
+ * publication lock is excluded: a live child may legitimately hold it. */
+export function isOfferableStaleStartupLock(report: Pick<LockReport, "path" | "ageMs" | "state" | "owner" | "kind">): boolean {
+  if (report.kind !== "lock" || path.basename(report.path) !== "daemon-start.lock") return false;
+  if (report.state === "dead") return false; // the ordinary dead-owner fix already covers it
+  if (report.ageMs === null || report.ageMs < STALE_STARTUP_LOCK_MS) return false;
+  return !(typeof report.owner?.processStartTime === "string" && report.owner.processStartTime);
+}
+
+/** Remove a stale startup lock the human confirmed, only if its contents are
+ * byte-identical to what they were shown (a fresh launcher's claim survives). */
+export function clearConfirmedStaleStartupLock(file: string, shown: string): { removed: boolean; reason: string } {
+  if (path.basename(file) !== "daemon-start.lock") return { removed: false, reason: "not a startup lock" };
+  try {
+    return unlinkIfUnchanged(file, shown, `${file}.clear`)
+      ? { removed: true, reason: "removed" }
+      : { removed: false, reason: "changed or already removed since inspection" };
+  } catch (err) {
+    return { removed: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /** A detached child must not publish after its launcher's claim was
  * released, replaced or recovered. An unreadable record proves nothing. */
 export function fileLockStatus(lockPath: string, nonce: string): "owned" | "released" | "replaced" | "unreadable" {

@@ -12,7 +12,7 @@ import { errorMessage } from "@deeppairing/shared";
 import { checkClock } from "./clock-check.js";
 import { detectWorktreeMissingHooks, worktreeMissingHooksMessage } from "../worktree-hooks.js";
 import { ensureGitignoreEntry, ensureStopHook, ensureCheckpointHook, ensurePreflightHook, ensureStanceAllowAskHook, HOOK_MARKERS, detectCrossScopeDpEntries, cleanDpEntriesFromScope, isPluginManaged, diagnoseLocalHooks, diagnoseStanceAllowAskHook, removeStanceAllowAskHook } from "./setup-tasks.js";
-import { inspectLocks, clearDeadLockFile } from "../store/file-lock.js";
+import { inspectLocks, clearDeadLockFile, isOfferableStaleStartupLock, clearConfirmedStaleStartupLock, STALE_STARTUP_LOCK_MS } from "../store/file-lock.js";
 import { buildPreflightDoctorReport, preflightDoctorLines } from "./preflight-doctor.js";
 import { autoOpenDoctorLines } from "./auto-open-doctor.js";
 import { sessionCatalogDoctorLines } from "./session-catalog-doctor.js";
@@ -723,7 +723,26 @@ export async function doctor(cwd: string, opts: { fix?: boolean; yes?: boolean; 
           : lock.kind === "recover" ? "Recovery guard"
           : lock.kind === "doctor" ? "Doctor guard" : "Doctor clear guard";
         console.log(`  ${mark} ${what} ${lock.path} ${dim(`(${owner}, ${lock.state}${lock.why ? ` — ${lock.why}` : ""}, age ${age})`)}`);
-        if (lock.state === "dead" && lock.kind === "clear") {
+        if (isOfferableStaleStartupLock(lock)) {
+          // #913 follow-up — a launcher killed mid-startup on a host without
+          // process start times (Windows, macOS) can leave a startup lock whose
+          // PID was later reused, so it reads "alive" and every start waits it
+          // out. Offer removal; never apply it under --yes.
+          let shown: string | null = null;
+          try { shown = fs.readFileSync(lock.path, "utf8"); } catch { /* vanished */ }
+          console.log(`    ${dim(`Startup lock older than ${Math.round(STALE_STARTUP_LOCK_MS / 60000)} minutes. A launcher normally holds it for under 2 minutes, and this host can't tell whether pid ${lock.owner?.pid ?? "?"} is the original owner. If no deepPairing session for this project is starting right now, --fix can remove it after you confirm.`)}`);
+          if (shown !== null) {
+            const body = shown;
+            fixes.push({
+              label: `Remove stale daemon startup lock ${lock.path} (owner unverifiable, age ${age})`,
+              requiresExplicitConfirmation: true,
+              apply: () => {
+                const r = clearConfirmedStaleStartupLock(lock.path, body);
+                return { ok: r.removed, message: r.removed ? "Removed" : `Not removed (${r.reason})` };
+              },
+            });
+          }
+        } else if (lock.state === "dead" && lock.kind === "clear") {
           console.log(`    ${dim("Stranded doctor clear guard (needs a crash while clearing a crash leftover) — stop every deepPairing daemon/CLI/doctor for this project, then delete it by hand.")}`);
         } else if (lock.state === "dead") {
           fixes.push({

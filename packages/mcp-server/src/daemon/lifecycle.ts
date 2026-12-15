@@ -1116,7 +1116,7 @@ export async function ensureDaemon(
       startupLockPath(projectRoot),
       (nonce) => ensureDaemonUnderLock(projectRoot, opts, nonce),
       // Budget for discovery and stale-daemon retirement before readiness.
-      { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` },
+      { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it. If no session for this project is starting and the lock is stale, ${cliInvocation("doctor --fix")} offers to remove it after you confirm.` },
     );
   } catch (error) {
     if (isFileLockError(error)) {
