@@ -9,13 +9,14 @@
  * timeout message the old code lied on (wrong port range, phantom daemon.log,
  * the dead-end npm-bin `doctor` invocation).
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   waitForDaemon,
   withDaemonPublication,
+  probeAfterStartupTimeout,
   buildReadinessTimeoutMessage,
   DEFAULT_READINESS_TIMEOUT_MS,
   READINESS_PROGRESS_MESSAGE,
@@ -24,9 +25,45 @@ import {
   type DaemonInfo,
 } from "../daemon/lifecycle.js";
 import { preferredPortFor } from "../project-root.js";
-import { matchesFileLock, withAsyncFileLock } from "../store/file-lock.js";
+import { adjacentStartupBoot, fileLockStatus, withAsyncFileLock } from "../store/file-lock.js";
+import { SERVER_VERSION } from "../version.js";
 
 describe("#913 daemon startup claims", () => {
+  it("allows only adjacent uptime-minute estimates for startup locks and their guards", () => {
+    const adjacent = (file: string) => adjacentStartupBoot(file, "uptime-boot:120", "uptime-boot:121");
+    expect(adjacent("daemon-start.lock")).toBe(true);
+    expect(adjacent("daemon-publish.lock.break")).toBe(true);
+    expect(adjacent("preferences.json.lock")).toBe(false);
+    expect(adjacentStartupBoot("daemon-start.lock", "uptime-boot:120", "uptime-boot:122")).toBe(false);
+    expect(adjacentStartupBoot("daemon-start.lock", "abc", "def")).toBe(false);
+  });
+
+  it("adopts only a current, stable, authenticated listener on the final read-only probe", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dp-final-probe-"));
+    const dir = path.join(root, ".deeppairing");
+    fs.mkdirSync(dir);
+    const file = path.join(dir, "daemon.json");
+    const info = { ...infoAt(29123), version: SERVER_VERSION, projectRoot: root };
+    fs.writeFileSync(file, JSON.stringify(info));
+    try {
+      let status = 200;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (url.endsWith("/api/daemon-info")) return Response.json(info);
+        return new Response(null, { status: new Headers(init.headers).get("Authorization") === "Bearer fixture" ? status : 401 });
+      });
+      expect(await probeAfterStartupTimeout(root)).toEqual(info);
+      status = 401;
+      expect(await probeAfterStartupTimeout(root)).toBeNull();
+      status = 200;
+      fs.writeFileSync(path.join(dir, "daemon-start.lock"), "busy");
+      expect(await probeAfterStartupTimeout(root)).toBeNull();
+      expect(fs.existsSync(file)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps ownership across awaits, then fences late children even after a failed launch", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dp-startup-lock-"));
     const file = path.join(tmp, "daemon-start.lock");
@@ -37,13 +74,13 @@ describe("#913 daemon startup claims", () => {
         previous = nonce;
         await expect(withAsyncFileLock(file, async () => "unexpected", { ...opts, timeoutMs: 0 }))
           .rejects.toMatchObject({ code: "ELOCKED" });
-        expect(matchesFileLock(file, nonce)).toBe(true);
+        expect(fileLockStatus(file, nonce)).toBe("owned");
         throw new Error("failed launch");
       }, opts)).rejects.toThrow("failed launch");
-      expect(fs.existsSync(file)).toBe(false);
+      expect(fileLockStatus(file, previous)).toBe("released");
       await withAsyncFileLock(file, async (nonce) => {
-        expect(matchesFileLock(file, previous)).toBe(false);
-        expect(matchesFileLock(file, nonce)).toBe(true);
+        expect(fileLockStatus(file, previous)).toBe("replaced");
+        expect(fileLockStatus(file, nonce)).toBe("owned");
       }, opts);
       expect(fs.existsSync(file)).toBe(false);
     } finally {
@@ -78,7 +115,7 @@ describe("#913 daemon startup claims", () => {
         await Promise.all([child, probe]);
         expect(events).toEqual(["binding", "published", "probe"]);
         await expect(withDaemonPublication(root, firstNonce, async () => "late"))
-          .rejects.toThrow("superseded");
+          .rejects.toThrow("startup lock replaced");
       }, opts);
     } finally {
       finish();

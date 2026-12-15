@@ -8,7 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readTokenSidecar } from "./token.js";
-import { matchesFileLock, withAsyncFileLock } from "../store/file-lock.js";
+import { fileLockStatus, isFileLockError, withAsyncFileLock } from "../store/file-lock.js";
 import { projectHashOf, preferredPortFor, BASE_PORT } from "../project-root.js";
 import { SERVER_VERSION, compareServerVersions } from "../version.js";
 import { cliInvocation } from "../cli-invocation.js";
@@ -110,13 +110,14 @@ export function daemonAuthHeaders(projectRoot: string): Record<string, string> {
  *  III9 — `/api/state` is gated by the AA4 X-Project-Hash middleware, so the
  *  probe must send the project-hash header; otherwise a healthy secured
  *  daemon answers 403 and we'd wrongly conclude it's dead. */
-async function probeDaemon(port: number, projectRoot: string, timeoutMs = 1500): Promise<boolean> {
+async function probeDaemon(port: number, projectRoot: string, timeoutMs = 1500, token?: string): Promise<boolean> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const res = await fetch(`http://localhost:${port}/api/state`, {
       signal: controller.signal,
-      headers: daemonAuthHeaders(projectRoot),
+      redirect: "error",
+      headers: token ? { "X-Project-Hash": projectHashOf(projectRoot), Authorization: `Bearer ${token}` } : daemonAuthHeaders(projectRoot),
     });
     clearTimeout(timer);
     return res.ok;
@@ -1064,13 +1065,28 @@ export function withDaemonPublication<T>(
   return withAsyncFileLock(
     path.join(projectRoot, ".deeppairing", "daemon-publish.lock"),
     async () => {
-      if (!matchesFileLock(startupLockPath(projectRoot), startupNonce)) {
-        throw new Error("Daemon startup superseded before discovery was published.");
-      }
+      const status = fileLockStatus(startupLockPath(projectRoot), startupNonce);
+      if (status !== "owned") throw new Error(`Daemon startup lock ${status} before publication.`);
       return run();
     },
-    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS },
+    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` },
   );
+}
+
+/** Last chance after lock contention. Never signal, spawn or delete a
+ * discovery record outside the lock. Verify one consistent snapshot. */
+export async function probeAfterStartupTimeout(projectRoot: string): Promise<DaemonInfo | null> {
+  const info = readDaemonInfo(projectRoot);
+  if (!info?.authToken || info.projectRoot !== projectRoot) return null;
+  const peer = await probeDaemonIdentity(info.port);
+  if (!peer || peer.projectRoot !== projectRoot || peer.pid !== info.pid || peer.startedAt !== info.startedAt ||
+      verdictIsStale(classifyDaemonVersion(peer.version, SERVER_VERSION))) return null;
+  if (!await probeDaemon(info.port, projectRoot, 1500, info.authToken)) return null;
+  const fresh = readDaemonInfo(projectRoot);
+  if (!fresh || fresh.pid !== info.pid || fresh.port !== info.port || fresh.startedAt !== info.startedAt ||
+      fresh.instanceId !== info.instanceId || fresh.authToken !== info.authToken ||
+      fs.existsSync(startupLockPath(projectRoot))) return null;
+  return info;
 }
 
 /**
@@ -1085,13 +1101,20 @@ export async function ensureDaemon(
 ): Promise<DaemonInfo> {
   const dir = path.dirname(daemonInfoPath(projectRoot));
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return withAsyncFileLock(
-    startupLockPath(projectRoot),
-    (nonce) => ensureDaemonUnderLock(projectRoot, opts, nonce),
-    // The owner can spend time probing occupied slots and retiring a stale
-    // daemon before the child's own readiness clock starts.
-    { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS },
-  );
+  try {
+    return await withAsyncFileLock(
+      startupLockPath(projectRoot),
+      (nonce) => ensureDaemonUnderLock(projectRoot, opts, nonce),
+      // Budget for discovery and stale-daemon retirement before readiness.
+      { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` },
+    );
+  } catch (error) {
+    if (isFileLockError(error)) {
+      const ready = await probeAfterStartupTimeout(projectRoot);
+      if (ready) return ready;
+    }
+    throw error;
+  }
 }
 
 async function ensureDaemonUnderLock(
