@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   waitForDaemon,
+  withDaemonPublication,
   buildReadinessTimeoutMessage,
   DEFAULT_READINESS_TIMEOUT_MS,
   READINESS_PROGRESS_MESSAGE,
@@ -47,6 +48,41 @@ describe("#913 daemon startup claims", () => {
       expect(fs.existsSync(file)).toBe(false);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("waits for an orphan's in-flight publication before a new launcher probes", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dp-publish-"));
+    const dir = path.join(root, ".deeppairing");
+    fs.mkdirSync(dir);
+    const file = path.join(dir, "daemon-start.lock");
+    const opts = { label: "Startup", timeoutMs: 1_000 };
+    let finish!: () => void;
+    const blocked = new Promise<void>((resolve) => { finish = resolve; });
+    const events: string[] = [];
+    let child!: Promise<void>;
+    let firstNonce = "";
+    try {
+      await withAsyncFileLock(file, async (nonce) => {
+        firstNonce = nonce;
+        child = withDaemonPublication(root, nonce, async () => {
+          events.push("binding");
+          await blocked;
+          events.push("published");
+        });
+      }, opts);
+      await withAsyncFileLock(file, async (nonce) => {
+        const probe = withDaemonPublication(root, nonce, async () => { events.push("probe"); });
+        expect(events).toEqual(["binding"]);
+        finish();
+        await Promise.all([child, probe]);
+        expect(events).toEqual(["binding", "published", "probe"]);
+        await expect(withDaemonPublication(root, firstNonce, async () => "late"))
+          .rejects.toThrow("superseded");
+      }, opts);
+    } finally {
+      finish();
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });

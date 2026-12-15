@@ -8,7 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readTokenSidecar } from "./token.js";
-import { withAsyncFileLock } from "../store/file-lock.js";
+import { matchesFileLock, withAsyncFileLock } from "../store/file-lock.js";
 import { projectHashOf, preferredPortFor, BASE_PORT } from "../project-root.js";
 import { SERVER_VERSION, compareServerVersions } from "../version.js";
 import { cliInvocation } from "../cli-invocation.js";
@@ -1045,6 +1045,34 @@ export async function resolveStaleDaemon(
   return "restarted";
 }
 
+function startupLockPath(projectRoot: string): string {
+  return path.join(projectRoot, ".deeppairing", "daemon-start.lock");
+}
+
+/**
+ * A detached child can outlive its launcher. Hold a child-owned claim from
+ * the nonce check through publication, so a replacement launcher either
+ * sees the old child's completed startup or supersedes it before it binds.
+ * Only the launcher takes the outer startup lock. The child never waits
+ * for it, and discovery releases this inner lock before spawning.
+ */
+export function withDaemonPublication<T>(
+  projectRoot: string,
+  startupNonce: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  return withAsyncFileLock(
+    path.join(projectRoot, ".deeppairing", "daemon-publish.lock"),
+    async () => {
+      if (!matchesFileLock(startupLockPath(projectRoot), startupNonce)) {
+        throw new Error("Daemon startup superseded before discovery was published.");
+      }
+      return run();
+    },
+    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS },
+  );
+}
+
 /**
  * #913 — serialize discovery, version resolution and startup per project.
  * Two concurrent misses otherwise spawn two daemons: the second binds a
@@ -1058,7 +1086,7 @@ export async function ensureDaemon(
   const dir = path.dirname(daemonInfoPath(projectRoot));
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return withAsyncFileLock(
-    path.join(dir, "daemon-start.lock"),
+    startupLockPath(projectRoot),
     (nonce) => ensureDaemonUnderLock(projectRoot, opts, nonce),
     // The owner can spend time probing occupied slots and retiring a stale
     // daemon before the child's own readiness clock starts.
@@ -1075,7 +1103,7 @@ async function ensureDaemonUnderLock(
   // II1 — returns DaemonInfo (not just port) so the caller can pick up
   // the authToken needed to talk to /api/internal/*. Old `: number` return
   // shape was a strict subset of what wrappers need now.
-  const existing = await isDaemonRunning(projectRoot);
+  const existing = await withDaemonPublication(projectRoot, startupNonce, () => isDaemonRunning(projectRoot));
   if (existing) {
     // #136 — version-gate the adoption. A plugin update leaves a NEW MCP
     // subprocess reattaching to the OLD daemon still on the port; without this

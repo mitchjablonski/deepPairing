@@ -25,7 +25,7 @@ import path from "node:path";
 
 import { runDaemonStartupSetup } from "../cli/setup-tasks.js";
 import { upsertProject } from "../store/project-registry.js";
-import { matchesFileLock } from "../store/file-lock.js";
+import { withDaemonPublication } from "./lifecycle.js";
 import { flushAllMetrics } from "../store/metrics-store.js";
 import { canonicalProjectDir } from "../git-worktree.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
@@ -384,17 +384,6 @@ async function main() {
       process.exit(2);
     }
 
-    // #913 — this child is detached. A cancelled/timed-out launcher can
-    // lose its claim while we load. Check immediately after binding, before
-    // yielding to requests or awaiting the optional remote listener. A
-    // superseded child must never advertise itself to the next wrapper.
-    // Direct launches have no wrapper claim.
-    const startupNonce = process.env.DEEPPAIRING_STARTUP_NONCE;
-    if (startupNonce !== undefined && !matchesFileLock(path.join(dpDir, "daemon-start.lock"), startupNonce)) {
-      releaseListenSocket();
-      throw new Error("Daemon startup superseded before discovery was published.");
-    }
-
     // GG2 — the authed WS upgrade path (Origin + fail-closed X-Project-Hash)
     // rides the accept socket's "upgrade" event; the checks themselves live in
     // the factory so they're testable against a real socket.
@@ -441,7 +430,11 @@ async function main() {
 
 }
 
-main().catch((err) => {
+const startupNonce = process.env.DEEPPAIRING_STARTUP_NONCE;
+const startup = startupNonce === undefined
+  ? main()
+  : withDaemonPublication(projectRoot, startupNonce, main);
+startup.catch((err) => {
   if (remoteReviewOrigin) {
     releaseListenSocket();
     process.stderr.write(`deepPairing daemon: ${err instanceof Error ? err.message : String(err)}\n`);
