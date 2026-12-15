@@ -24335,9 +24335,615 @@ function existsSafe(p) {
   }
 }
 
-// src/store/metrics-store.ts
+// src/daemon/lifecycle.ts
+import path8 from "node:path";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/daemon/token.ts
+import fs7 from "node:fs";
+import os3 from "node:os";
+import path6 from "node:path";
+
+// src/project-root.ts
+import path5 from "node:path";
+import fs6 from "node:fs";
+import crypto3 from "node:crypto";
+
+// src/git-worktree.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
+function samePath(a, b) {
+  try {
+    return fs5.realpathSync.native(a) === fs5.realpathSync.native(b);
+  } catch {
+    return path4.resolve(a) === path4.resolve(b);
+  }
+}
+function isGitDir(dir) {
+  try {
+    return fs5.statSync(path4.join(dir, "HEAD")).isFile() && fs5.statSync(path4.join(dir, "objects")).isDirectory() && fs5.statSync(path4.join(dir, "refs")).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function readGitdirPointer(top, dotGitFile) {
+  const raw2 = fs5.readFileSync(dotGitFile, "utf8");
+  const m = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(raw2);
+  return m ? path4.resolve(top, m[1]) : null;
+}
+function inspectDotGitFile(top, dotGitFile) {
+  try {
+    const gitdir = readGitdirPointer(top, dotGitFile);
+    if (!gitdir) return { worktree: null, rejected: `${dotGitFile} has no "gitdir:" line` };
+    let common;
+    try {
+      common = fs5.readFileSync(path4.join(gitdir, "commondir"), "utf8").trim();
+    } catch {
+      return { worktree: null };
+    }
+    if (!common) return { worktree: null, rejected: `${gitdir}/commondir is empty` };
+    const commonDir = path4.resolve(gitdir, common);
+    if (path4.basename(commonDir) !== ".git") return { worktree: null };
+    if (!isGitDir(commonDir)) return { worktree: null, rejected: `${commonDir} is not a git directory` };
+    try {
+      const config2 = fs5.readFileSync(path4.join(commonDir, "config"), "utf8");
+      if (/^[ \t]*bare[ \t]*=[ \t]*true[ \t]*$/im.test(config2)) return { worktree: null };
+    } catch {
+      return { worktree: null, rejected: `${commonDir} has no config` };
+    }
+    let back;
+    try {
+      back = fs5.readFileSync(path4.join(gitdir, "gitdir"), "utf8").trim();
+    } catch {
+      return { worktree: null, rejected: `${gitdir} has no gitdir back-reference` };
+    }
+    if (!back || !samePath(path4.resolve(gitdir, back), dotGitFile)) {
+      return { worktree: null, rejected: `${gitdir}/gitdir does not point back at ${dotGitFile}` };
+    }
+    if (!samePath(path4.dirname(gitdir), path4.join(commonDir, "worktrees"))) {
+      return { worktree: null, rejected: `${gitdir} is not under ${commonDir}/worktrees` };
+    }
+    const mainTop = path4.dirname(commonDir);
+    const mainDotGit = path4.join(mainTop, ".git");
+    if (!fs5.statSync(mainDotGit).isDirectory() || !samePath(mainDotGit, commonDir)) {
+      return { worktree: null, rejected: `${mainDotGit} is not the common dir ${commonDir}` };
+    }
+    if (samePath(mainTop, top)) return { worktree: null };
+    return { worktree: { worktreeTop: top, mainTop } };
+  } catch (err) {
+    return { worktree: null, rejected: `${dotGitFile} unreadable: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+function inspect(p) {
+  try {
+    let cur = path4.resolve(p);
+    for (let i = 0; i < 256; i++) {
+      const dotGit = path4.join(cur, ".git");
+      let st;
+      try {
+        st = fs5.statSync(dotGit);
+      } catch {
+        st = void 0;
+      }
+      if (st) return st.isFile() ? inspectDotGitFile(cur, dotGit) : { worktree: null };
+      const parent = path4.dirname(cur);
+      if (parent === cur) return { worktree: null };
+      cur = parent;
+    }
+    return { worktree: null };
+  } catch {
+    return { worktree: null };
+  }
+}
+function findLinkedWorktree(p) {
+  return inspect(p).worktree;
+}
+function canonicalizeWorktreePath(p) {
+  const abs = path4.resolve(p);
+  const worktree = findLinkedWorktree(abs);
+  if (!worktree) return { path: abs, worktree: null };
+  return mapInto(abs, worktree);
+}
+function mapInto(abs, worktree) {
+  const rel = path4.relative(worktree.worktreeTop, abs);
+  return { path: rel ? path4.join(worktree.mainTop, rel) : worktree.mainTop, worktree };
+}
+function canonicalProjectDir(dir) {
+  const abs = path4.resolve(dir);
+  const found = inspect(abs);
+  if (!found.worktree) return found.rejected ? { projectRoot: abs, worktree: null, rejected: found.rejected } : { projectRoot: abs, worktree: null };
+  const mapped = mapInto(abs, found.worktree);
+  let projectRoot2 = mapped.path;
+  try {
+    if (!fs5.statSync(projectRoot2).isDirectory()) projectRoot2 = mapped.worktree.mainTop;
+  } catch {
+    projectRoot2 = mapped.worktree.mainTop;
+  }
+  return { projectRoot: projectRoot2, worktree: mapped.worktree };
+}
+
+// src/project-root.ts
+function projectHashOf(projectRoot2) {
+  return crypto3.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
+}
+var DEFAULT_BASE_PORT = 3847;
+var DEFAULT_PORT_SPAN = 128;
+function resolvePortWindow(env = process.env, warn = (msg) => {
+  try {
+    process.stderr.write(`${msg}
+`);
+  } catch {
+  }
+}) {
+  const readInt = (name, fallback, min, max) => {
+    const raw2 = env[name];
+    if (raw2 === void 0 || raw2.trim() === "") return fallback;
+    const n = Number(raw2.trim());
+    if (!Number.isInteger(n) || n < min || n > max) {
+      warn(`[deepPairing] ignoring ${name}="${raw2}" \u2014 expected an integer in ${min}..${max}; using default ${fallback}.`);
+      return fallback;
+    }
+    return n;
+  };
+  const base = readInt("DEEPPAIRING_PORT_BASE", DEFAULT_BASE_PORT, 1024, 65e3);
+  let span = readInt("DEEPPAIRING_PORT_SPAN", DEFAULT_PORT_SPAN, 1, 4096);
+  if (base + span - 1 > 65535) {
+    const clamped = 65535 - base + 1;
+    warn(`[deepPairing] DEEPPAIRING_PORT_BASE=${base} + DEEPPAIRING_PORT_SPAN=${span} runs past port 65535 \u2014 clamping span to ${clamped}.`);
+    span = clamped;
+  }
+  return { base, span };
+}
+var portWindow = resolvePortWindow();
+var BASE_PORT = portWindow.base;
+var PORT_SPAN = portWindow.span;
+function preferredPortFor(projectRoot2) {
+  return BASE_PORT + parseInt(projectHashOf(projectRoot2), 16) % PORT_SPAN;
+}
+function canonical(root, source) {
+  const { projectRoot: projectRoot2, worktree, rejected } = canonicalProjectDir(root);
+  if (!worktree) return rejected ? { projectRoot: root, source, worktreeRejected: rejected } : { projectRoot: root, source };
+  return { projectRoot: projectRoot2, source, worktree: { ...worktree, workspaceRoot: root } };
+}
+function resolveProjectRoot(opts = {}) {
+  const env = opts.env ?? process.env;
+  const cwd = opts.cwd ?? (() => process.cwd());
+  const candidates = [
+    { value: env.CLAUDE_PROJECT_DIR, source: "CLAUDE_PROJECT_DIR" },
+    { value: env.DEEPPAIRING_PROJECT_ROOT, source: "DEEPPAIRING_PROJECT_ROOT" }
+  ];
+  for (const c of candidates) {
+    const v2 = c.value?.trim();
+    if (!v2) continue;
+    if (!path5.isAbsolute(v2)) continue;
+    try {
+      if (!fs6.statSync(v2).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    if (c.source === "DEEPPAIRING_PROJECT_ROOT") return { projectRoot: path5.resolve(v2), source: c.source };
+    return canonical(path5.resolve(v2), c.source);
+  }
+  return canonical(path5.resolve(cwd()), "cwd");
+}
+
+// src/daemon/token.ts
+function fsHonorsPosixMode(dir) {
+  let probe = null;
+  try {
+    fs7.mkdirSync(dir, { recursive: true });
+    probe = path6.join(dir, `.dp-mode-probe-${process.pid}-${Date.now()}`);
+    const fd = fs7.openSync(probe, "w", 384);
+    fs7.closeSync(fd);
+    try {
+      fs7.chmodSync(probe, 384);
+    } catch {
+      return false;
+    }
+    const mode = fs7.statSync(probe).mode & 511;
+    return (mode & 63) === 0;
+  } catch {
+    return false;
+  } finally {
+    if (probe) {
+      try {
+        fs7.unlinkSync(probe);
+      } catch {
+      }
+    }
+  }
+}
+function tokenPlacement(opts) {
+  if (opts.platform === "win32") return "in-repo";
+  return opts.dirHonorsMode ? "in-repo" : "sidecar";
+}
+function runtimeBaseDir() {
+  const xdg = process.env.XDG_RUNTIME_DIR?.trim();
+  if (xdg && path6.isAbsolute(xdg)) {
+    try {
+      if (fs7.statSync(xdg).isDirectory()) return path6.join(xdg, "deeppairing");
+    } catch {
+    }
+  }
+  return path6.join(os3.tmpdir(), "deeppairing");
+}
+function tokenSidecarPath(projectRoot2) {
+  return path6.join(runtimeBaseDir(), `${projectHashOf(projectRoot2)}.json`);
+}
+function writeTokenSidecar(projectRoot2, payload) {
+  const file2 = tokenSidecarPath(projectRoot2);
+  const dir = path6.dirname(file2);
+  fs7.mkdirSync(dir, { recursive: true, mode: 448 });
+  try {
+    fs7.chmodSync(dir, 448);
+  } catch {
+  }
+  const uid = typeof process.getuid === "function" ? process.getuid() : void 0;
+  try {
+    const dstat = fs7.lstatSync(dir);
+    if (dstat.isSymbolicLink() || uid !== void 0 && dstat.uid !== uid) {
+      return { path: file2, mode: dstat.mode & 511, honored: false, refused: true };
+    }
+  } catch {
+    return { path: file2, mode: 511, honored: false, refused: true };
+  }
+  try {
+    const fst = fs7.lstatSync(file2);
+    if (!fst.isFile() || uid !== void 0 && fst.uid !== uid) {
+      return { path: file2, mode: fst.mode & 511, honored: false, refused: true };
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      return { path: file2, mode: 511, honored: false, refused: true };
+    }
+  }
+  writeStringAtomic(file2, JSON.stringify({ ...payload, projectRoot: projectRoot2 }, null, 2), { mode: 384 });
+  try {
+    fs7.chmodSync(file2, 384);
+  } catch {
+  }
+  let mode = 511;
+  try {
+    mode = fs7.statSync(file2).mode & 511;
+  } catch {
+  }
+  return { path: file2, mode, honored: (mode & 63) === 0 };
+}
+function readTokenSidecar(projectRoot2) {
+  try {
+    const file2 = tokenSidecarPath(projectRoot2);
+    if (!fs7.existsSync(file2)) return null;
+    return JSON.parse(fs7.readFileSync(file2, "utf-8"));
+  } catch {
+    return null;
+  }
+}
+function unlinkTokenSidecar(projectRoot2) {
+  try {
+    fs7.unlinkSync(tokenSidecarPath(projectRoot2));
+  } catch {
+  }
+}
+
+// src/store/file-lock.ts
+import fs8 from "node:fs";
+import os4 from "node:os";
+import path7 from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { performance as performance2 } from "node:perf_hooks";
+var DEFAULT_FILE_LOCK_TIMEOUT_MS = 250;
+var heldLocks = /* @__PURE__ */ new Set();
+function isFileLockError(err) {
+  return err?.code === "ELOCKED";
+}
+function readStartTime(pid) {
+  if (process.platform !== "linux") return null;
+  try {
+    const stat = fs8.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return fields[22 - 3] ?? null;
+  } catch {
+    return null;
+  }
+}
+function currentHostIdentity() {
+  try {
+    if (process.platform === "linux") {
+      return {
+        platform: "linux",
+        hostname: os4.hostname(),
+        bootId: fs8.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
+        pidNamespace: fs8.readlinkSync("/proc/self/ns/pid")
+      };
+    }
+    return {
+      platform: process.platform,
+      hostname: os4.hostname(),
+      bootId: `uptime-boot:${Math.round((Date.now() / 1e3 - os4.uptime()) / 60)}`,
+      pidNamespace: "host"
+    };
+  } catch {
+    return null;
+  }
+}
+var selfIdentity;
+function self() {
+  if (!selfIdentity) selfIdentity = { host: currentHostIdentity(), startTime: readStartTime(process.pid) };
+  return selfIdentity;
+}
+function ownLockIdentity() {
+  const me = self();
+  if (!me.host) return null;
+  return { pid: process.pid, ...me.host, processStartTime: me.startTime };
+}
+function ownBody() {
+  const id = ownLockIdentity();
+  return JSON.stringify({
+    ...id ?? { pid: process.pid },
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    nonce: randomBytes2(8).toString("hex")
+  });
+}
+var IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"];
+function ownerState(raw2) {
+  let v2;
+  try {
+    v2 = JSON.parse(raw2);
+  } catch {
+    return { state: "unknown", owner: null, why: "unreadable lock body" };
+  }
+  if (!v2 || typeof v2 !== "object" || !Number.isInteger(v2.pid) || v2.pid <= 0) {
+    return { state: "unknown", owner: null, why: "unreadable lock body (no pid)" };
+  }
+  const here = self().host;
+  if (!here) return { state: "unknown", owner: v2, why: "this process cannot determine its own host identity" };
+  for (const field2 of IDENTITY_FIELDS) {
+    if (typeof v2[field2] !== "string" || !v2[field2]) {
+      return { state: "unknown", owner: v2, why: `legacy lock body (no ${field2}) \u2014 owner unverifiable` };
+    }
+    if (v2[field2] !== here[field2]) {
+      return { state: "unknown", owner: v2, why: `owned by another ${field2 === "hostname" ? "host" : field2 === "platform" ? "OS" : field2 === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} \u2014 owner unverifiable` };
+    }
+  }
+  const owner = v2;
+  try {
+    process.kill(owner.pid, 0);
+  } catch (err) {
+    const code = err.code;
+    if (code === "ESRCH") return { state: "dead", owner, why: `pid ${owner.pid} is not running` };
+    if (code === "EPERM") return { state: "alive", owner };
+    return { state: "unknown", owner, why: `liveness probe failed (${code ?? String(err)})` };
+  }
+  if (typeof owner.processStartTime === "string" && owner.processStartTime) {
+    const current = readStartTime(owner.pid);
+    if (current && current !== owner.processStartTime) {
+      return { state: "dead", owner, why: `pid ${owner.pid} was reused by a newer process` };
+    }
+  }
+  return { state: "alive", owner };
+}
+function claim(file2) {
+  let fd;
+  try {
+    fd = fs8.openSync(file2, "wx", 384);
+  } catch (err) {
+    if (err.code === "EEXIST") return null;
+    throw err;
+  }
+  const body = ownBody();
+  try {
+    fs8.writeFileSync(fd, body);
+  } catch (err) {
+    fs8.closeSync(fd);
+    try {
+      fs8.unlinkSync(file2);
+    } catch {
+    }
+    throw err;
+  }
+  fs8.closeSync(fd);
+  return body;
+}
+function release(file2, body, label) {
+  let current;
+  try {
+    current = fs8.readFileSync(file2, "utf8");
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    current = null;
+  }
+  if (current !== body) {
+    console.error(
+      `[deepPairing] WARNING: ${label} at ${file2} was ${current === null ? "removed" : "replaced"} while this process held it. The write under it completed; another writer may have overlapped it. Stop all writers and check the protected file if this repeats.`
+    );
+    return false;
+  }
+  fs8.unlinkSync(file2);
+  return true;
+}
+function unlinkIfUnchanged(file2, judged, guard) {
+  const mine = claim(guard);
+  if (mine === null) return false;
+  try {
+    let now;
+    try {
+      now = fs8.readFileSync(file2, "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") return false;
+      throw err;
+    }
+    if (now !== judged) return false;
+    fs8.unlinkSync(file2);
+    return true;
+  } finally {
+    release(guard, mine, "lock-break guard");
+  }
+}
+function readIfExists(file2) {
+  try {
+    return fs8.readFileSync(file2, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+function breakDeadLock(lockPath) {
+  const raw2 = readIfExists(lockPath);
+  if (raw2 === null) return { broken: false, state: null };
+  const state = ownerState(raw2);
+  if (state.state !== "dead") return { broken: false, state };
+  const guard = `${lockPath}.break`;
+  if (unlinkIfUnchanged(lockPath, raw2, guard)) {
+    console.error(`[deepPairing] recovered lock ${lockPath}: ${state.why} (created ${state.owner.createdAt || "?"}).`);
+    return { broken: true, state };
+  }
+  const guardRaw = readIfExists(guard);
+  if (guardRaw !== null && ownerState(guardRaw).state === "dead") {
+    unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
+  }
+  return { broken: false, state };
+}
+async function withAsyncFileLock(lockPath, run, opts) {
+  const deadline = performance2.now() + opts.timeoutMs;
+  let body = claim(lockPath);
+  while (body === null) {
+    if (performance2.now() >= deadline) {
+      throw Object.assign(new Error(`${opts.label} busy: ${lockPath}. Run deeppairing doctor to inspect it.`), {
+        code: "ELOCKED",
+        path: lockPath
+      });
+    }
+    if (!breakDeadLock(lockPath).broken) await new Promise((resolve) => setTimeout(resolve, 50));
+    body = claim(lockPath);
+  }
+  try {
+    return await run(JSON.parse(body).nonce);
+  } finally {
+    release(lockPath, body, opts.label);
+  }
+}
+function matchesFileLock(lockPath, nonce) {
+  try {
+    return JSON.parse(fs8.readFileSync(lockPath, "utf8")).nonce === nonce;
+  } catch {
+    return false;
+  }
+}
+function withFileLock(lockPath, run, opts = {}) {
+  const key2 = path7.resolve(lockPath);
+  if (opts.reentrant && heldLocks.has(key2)) return run();
+  const label = opts.label ?? "File lock";
+  const deadline = performance2.now() + (opts.timeoutMs ?? DEFAULT_FILE_LOCK_TIMEOUT_MS);
+  const waitArray = new Int32Array(new SharedArrayBuffer(4));
+  let body;
+  let lastState = null;
+  for (; ; ) {
+    body = claim(lockPath);
+    if (body !== null) break;
+    const attempt = breakDeadLock(lockPath);
+    if (attempt.broken) continue;
+    lastState = attempt.state ?? lastState;
+    if (performance2.now() >= deadline) {
+      const owner = lastState?.owner;
+      const who = owner?.pid ? ` Held by pid ${owner.pid}${owner.hostname ? ` on ${owner.hostname}` : ""} since ${owner.createdAt || "?"}.` : "";
+      throw Object.assign(
+        new Error(
+          `${label} busy: ${lockPath}.${who} If no deepPairing daemon or CLI is running, run \`deeppairing doctor\` to inspect it; remove an abandoned lock only after stopping all writers.`
+        ),
+        { code: "ELOCKED", path: lockPath }
+      );
+    }
+    Atomics.wait(waitArray, 0, 0, 10);
+  }
+  heldLocks.add(key2);
+  let result2;
+  let failed = false;
+  let failure;
+  try {
+    result2 = run();
+  } catch (err) {
+    failed = true;
+    failure = err;
+  }
+  heldLocks.delete(key2);
+  try {
+    release(lockPath, body, label);
+  } catch (err) {
+    if (!failed) {
+      failed = true;
+      failure = err;
+    }
+  }
+  if (failed) throw failure;
+  return result2;
+}
+function lockBusyBody(err) {
+  return {
+    error: "lock_busy",
+    code: "lock_busy",
+    message: `${err.message} This write did not complete; retry in a moment.`,
+    ...err.path ? { lockPath: err.path } : {}
+  };
+}
+
+// src/daemon/lifecycle.ts
+var __thisDir2 = path8.dirname(fileURLToPath3(import.meta.url));
+var MAX_PEER_COUNT = 1e6;
+function parsePeerCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
+}
+function isGuardedDeepLinkTarget(identity, expectedHash) {
+  if (!identity || identity.deepLinkProjectGuard !== true || !identity.projectHash) return false;
+  if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
+  return expectedHash === void 0 || identity.projectHash === expectedHash;
+}
+async function probeDaemonIdentity(port, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
+    const identity = {
+      pid: data.pid,
+      projectRoot: data.projectRoot,
+      startedAt: data.startedAt,
+      version: typeof data.version === "string" ? data.version : void 0
+    };
+    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
+    const pendingCount = parsePeerCount(data.pendingCount);
+    if (pendingCount !== void 0) identity.pendingCount = pendingCount;
+    const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
+    if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
+    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
+    return identity;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+var DEFAULT_READINESS_TIMEOUT_MS = 4e4;
+function startupLockPath(projectRoot2) {
+  return path8.join(projectRoot2, ".deeppairing", "daemon-start.lock");
+}
+function withDaemonPublication(projectRoot2, startupNonce2, run) {
+  return withAsyncFileLock(
+    path8.join(projectRoot2, ".deeppairing", "daemon-publish.lock"),
+    async () => {
+      if (!matchesFileLock(startupLockPath(projectRoot2), startupNonce2)) {
+        throw new Error("Daemon startup superseded before discovery was published.");
+      }
+      return run();
+    },
+    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS }
+  );
+}
+
+// src/store/metrics-store.ts
+import fs9 from "node:fs";
+import path9 from "node:path";
 var VERSION = 1;
 function emptyCounts() {
   return {
@@ -24353,16 +24959,16 @@ function emptyCounts() {
   };
 }
 function metricsPath(projectRoot2) {
-  return path4.join(projectRoot2, ".deeppairing", "metrics.json");
+  return path9.join(projectRoot2, ".deeppairing", "metrics.json");
 }
 function readMetricsFromDisk(projectRoot2) {
   const file2 = metricsPath(projectRoot2);
   try {
-    if (!fs5.existsSync(file2)) {
+    if (!fs9.existsSync(file2)) {
       const now = (/* @__PURE__ */ new Date()).toISOString();
       return { version: VERSION, firstSeenAt: now, lastActivityAt: now, sessions: 0, counts: emptyCounts() };
     }
-    const parsed = JSON.parse(fs5.readFileSync(file2, "utf-8"));
+    const parsed = JSON.parse(fs9.readFileSync(file2, "utf-8"));
     if (parsed.version !== VERSION || !parsed.counts) {
       const now = (/* @__PURE__ */ new Date()).toISOString();
       return { version: VERSION, firstSeenAt: now, lastActivityAt: now, sessions: 0, counts: emptyCounts() };
@@ -24394,7 +25000,7 @@ function readMetricsFromDisk(projectRoot2) {
 function writeMetrics(projectRoot2, data) {
   const file2 = metricsPath(projectRoot2);
   try {
-    fs5.mkdirSync(path4.dirname(file2), { recursive: true });
+    fs9.mkdirSync(path9.dirname(file2), { recursive: true });
     writeJsonAtomic(file2, data);
   } catch {
   }
@@ -24477,187 +25083,6 @@ function recordMetricEvent(projectRoot2, event) {
   }
   entry.dirty = true;
   scheduleFlush(projectRoot2, entry);
-}
-
-// src/git-worktree.ts
-import fs6 from "node:fs";
-import path5 from "node:path";
-function samePath(a, b) {
-  try {
-    return fs6.realpathSync.native(a) === fs6.realpathSync.native(b);
-  } catch {
-    return path5.resolve(a) === path5.resolve(b);
-  }
-}
-function isGitDir(dir) {
-  try {
-    return fs6.statSync(path5.join(dir, "HEAD")).isFile() && fs6.statSync(path5.join(dir, "objects")).isDirectory() && fs6.statSync(path5.join(dir, "refs")).isDirectory();
-  } catch {
-    return false;
-  }
-}
-function readGitdirPointer(top, dotGitFile) {
-  const raw2 = fs6.readFileSync(dotGitFile, "utf8");
-  const m = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(raw2);
-  return m ? path5.resolve(top, m[1]) : null;
-}
-function inspectDotGitFile(top, dotGitFile) {
-  try {
-    const gitdir = readGitdirPointer(top, dotGitFile);
-    if (!gitdir) return { worktree: null, rejected: `${dotGitFile} has no "gitdir:" line` };
-    let common;
-    try {
-      common = fs6.readFileSync(path5.join(gitdir, "commondir"), "utf8").trim();
-    } catch {
-      return { worktree: null };
-    }
-    if (!common) return { worktree: null, rejected: `${gitdir}/commondir is empty` };
-    const commonDir = path5.resolve(gitdir, common);
-    if (path5.basename(commonDir) !== ".git") return { worktree: null };
-    if (!isGitDir(commonDir)) return { worktree: null, rejected: `${commonDir} is not a git directory` };
-    try {
-      const config2 = fs6.readFileSync(path5.join(commonDir, "config"), "utf8");
-      if (/^[ \t]*bare[ \t]*=[ \t]*true[ \t]*$/im.test(config2)) return { worktree: null };
-    } catch {
-      return { worktree: null, rejected: `${commonDir} has no config` };
-    }
-    let back;
-    try {
-      back = fs6.readFileSync(path5.join(gitdir, "gitdir"), "utf8").trim();
-    } catch {
-      return { worktree: null, rejected: `${gitdir} has no gitdir back-reference` };
-    }
-    if (!back || !samePath(path5.resolve(gitdir, back), dotGitFile)) {
-      return { worktree: null, rejected: `${gitdir}/gitdir does not point back at ${dotGitFile}` };
-    }
-    if (!samePath(path5.dirname(gitdir), path5.join(commonDir, "worktrees"))) {
-      return { worktree: null, rejected: `${gitdir} is not under ${commonDir}/worktrees` };
-    }
-    const mainTop = path5.dirname(commonDir);
-    const mainDotGit = path5.join(mainTop, ".git");
-    if (!fs6.statSync(mainDotGit).isDirectory() || !samePath(mainDotGit, commonDir)) {
-      return { worktree: null, rejected: `${mainDotGit} is not the common dir ${commonDir}` };
-    }
-    if (samePath(mainTop, top)) return { worktree: null };
-    return { worktree: { worktreeTop: top, mainTop } };
-  } catch (err) {
-    return { worktree: null, rejected: `${dotGitFile} unreadable: ${err instanceof Error ? err.message : String(err)}` };
-  }
-}
-function inspect(p) {
-  try {
-    let cur = path5.resolve(p);
-    for (let i = 0; i < 256; i++) {
-      const dotGit = path5.join(cur, ".git");
-      let st;
-      try {
-        st = fs6.statSync(dotGit);
-      } catch {
-        st = void 0;
-      }
-      if (st) return st.isFile() ? inspectDotGitFile(cur, dotGit) : { worktree: null };
-      const parent = path5.dirname(cur);
-      if (parent === cur) return { worktree: null };
-      cur = parent;
-    }
-    return { worktree: null };
-  } catch {
-    return { worktree: null };
-  }
-}
-function findLinkedWorktree(p) {
-  return inspect(p).worktree;
-}
-function canonicalizeWorktreePath(p) {
-  const abs = path5.resolve(p);
-  const worktree = findLinkedWorktree(abs);
-  if (!worktree) return { path: abs, worktree: null };
-  return mapInto(abs, worktree);
-}
-function mapInto(abs, worktree) {
-  const rel = path5.relative(worktree.worktreeTop, abs);
-  return { path: rel ? path5.join(worktree.mainTop, rel) : worktree.mainTop, worktree };
-}
-function canonicalProjectDir(dir) {
-  const abs = path5.resolve(dir);
-  const found = inspect(abs);
-  if (!found.worktree) return found.rejected ? { projectRoot: abs, worktree: null, rejected: found.rejected } : { projectRoot: abs, worktree: null };
-  const mapped = mapInto(abs, found.worktree);
-  let projectRoot2 = mapped.path;
-  try {
-    if (!fs6.statSync(projectRoot2).isDirectory()) projectRoot2 = mapped.worktree.mainTop;
-  } catch {
-    projectRoot2 = mapped.worktree.mainTop;
-  }
-  return { projectRoot: projectRoot2, worktree: mapped.worktree };
-}
-
-// src/project-root.ts
-import path6 from "node:path";
-import fs7 from "node:fs";
-import crypto3 from "node:crypto";
-function projectHashOf(projectRoot2) {
-  return crypto3.createHash("sha256").update(projectRoot2).digest("hex").slice(0, 8);
-}
-var DEFAULT_BASE_PORT = 3847;
-var DEFAULT_PORT_SPAN = 128;
-function resolvePortWindow(env = process.env, warn = (msg) => {
-  try {
-    process.stderr.write(`${msg}
-`);
-  } catch {
-  }
-}) {
-  const readInt = (name, fallback, min, max) => {
-    const raw2 = env[name];
-    if (raw2 === void 0 || raw2.trim() === "") return fallback;
-    const n = Number(raw2.trim());
-    if (!Number.isInteger(n) || n < min || n > max) {
-      warn(`[deepPairing] ignoring ${name}="${raw2}" \u2014 expected an integer in ${min}..${max}; using default ${fallback}.`);
-      return fallback;
-    }
-    return n;
-  };
-  const base = readInt("DEEPPAIRING_PORT_BASE", DEFAULT_BASE_PORT, 1024, 65e3);
-  let span = readInt("DEEPPAIRING_PORT_SPAN", DEFAULT_PORT_SPAN, 1, 4096);
-  if (base + span - 1 > 65535) {
-    const clamped = 65535 - base + 1;
-    warn(`[deepPairing] DEEPPAIRING_PORT_BASE=${base} + DEEPPAIRING_PORT_SPAN=${span} runs past port 65535 \u2014 clamping span to ${clamped}.`);
-    span = clamped;
-  }
-  return { base, span };
-}
-var portWindow = resolvePortWindow();
-var BASE_PORT = portWindow.base;
-var PORT_SPAN = portWindow.span;
-function preferredPortFor(projectRoot2) {
-  return BASE_PORT + parseInt(projectHashOf(projectRoot2), 16) % PORT_SPAN;
-}
-function canonical(root, source) {
-  const { projectRoot: projectRoot2, worktree, rejected } = canonicalProjectDir(root);
-  if (!worktree) return rejected ? { projectRoot: root, source, worktreeRejected: rejected } : { projectRoot: root, source };
-  return { projectRoot: projectRoot2, source, worktree: { ...worktree, workspaceRoot: root } };
-}
-function resolveProjectRoot(opts = {}) {
-  const env = opts.env ?? process.env;
-  const cwd = opts.cwd ?? (() => process.cwd());
-  const candidates = [
-    { value: env.CLAUDE_PROJECT_DIR, source: "CLAUDE_PROJECT_DIR" },
-    { value: env.DEEPPAIRING_PROJECT_ROOT, source: "DEEPPAIRING_PROJECT_ROOT" }
-  ];
-  for (const c of candidates) {
-    const v2 = c.value?.trim();
-    if (!v2) continue;
-    if (!path6.isAbsolute(v2)) continue;
-    try {
-      if (!fs7.statSync(v2).isDirectory()) continue;
-    } catch {
-      continue;
-    }
-    if (c.source === "DEEPPAIRING_PROJECT_ROOT") return { projectRoot: path6.resolve(v2), source: c.source };
-    return canonical(path6.resolve(v2), c.source);
-  }
-  return canonical(path6.resolve(cwd()), "cwd");
 }
 
 // ../../node_modules/.pnpm/hono@4.12.27/node_modules/hono/dist/compose.js
@@ -27082,7 +27507,7 @@ var TOOL_ERROR_RETRYABLE = {
 };
 
 // src/store/file-store.ts
-import fs18 from "node:fs";
+import fs19 from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
 // src/store/retirement.ts
@@ -27260,7 +27685,7 @@ function closedResolveBody(outcome, decisionId) {
 }
 
 // src/store/file-store.ts
-import path18 from "node:path";
+import path20 from "node:path";
 import crypto7 from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
@@ -27294,251 +27719,14 @@ function nanoid3(size = 21) {
 }
 
 // src/store/global-store.ts
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 import { createHash } from "node:crypto";
-import os4 from "node:os";
-import path8 from "node:path";
-
-// src/store/file-lock.ts
-import fs8 from "node:fs";
-import os3 from "node:os";
-import path7 from "node:path";
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { performance as performance2 } from "node:perf_hooks";
-var DEFAULT_FILE_LOCK_TIMEOUT_MS = 250;
-var heldLocks = /* @__PURE__ */ new Set();
-function isFileLockError(err) {
-  return err?.code === "ELOCKED";
-}
-function readStartTime(pid) {
-  if (process.platform !== "linux") return null;
-  try {
-    const stat = fs8.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    return fields[22 - 3] ?? null;
-  } catch {
-    return null;
-  }
-}
-function currentHostIdentity() {
-  try {
-    if (process.platform === "linux") {
-      return {
-        platform: "linux",
-        hostname: os3.hostname(),
-        bootId: fs8.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
-        pidNamespace: fs8.readlinkSync("/proc/self/ns/pid")
-      };
-    }
-    return {
-      platform: process.platform,
-      hostname: os3.hostname(),
-      bootId: `uptime-boot:${Math.round((Date.now() / 1e3 - os3.uptime()) / 60)}`,
-      pidNamespace: "host"
-    };
-  } catch {
-    return null;
-  }
-}
-var selfIdentity;
-function self() {
-  if (!selfIdentity) selfIdentity = { host: currentHostIdentity(), startTime: readStartTime(process.pid) };
-  return selfIdentity;
-}
-function ownLockIdentity() {
-  const me = self();
-  if (!me.host) return null;
-  return { pid: process.pid, ...me.host, processStartTime: me.startTime };
-}
-function ownBody() {
-  const id = ownLockIdentity();
-  return JSON.stringify({
-    ...id ?? { pid: process.pid },
-    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-    nonce: randomBytes2(8).toString("hex")
-  });
-}
-var IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"];
-function ownerState(raw2) {
-  let v2;
-  try {
-    v2 = JSON.parse(raw2);
-  } catch {
-    return { state: "unknown", owner: null, why: "unreadable lock body" };
-  }
-  if (!v2 || typeof v2 !== "object" || !Number.isInteger(v2.pid) || v2.pid <= 0) {
-    return { state: "unknown", owner: null, why: "unreadable lock body (no pid)" };
-  }
-  const here = self().host;
-  if (!here) return { state: "unknown", owner: v2, why: "this process cannot determine its own host identity" };
-  for (const field2 of IDENTITY_FIELDS) {
-    if (typeof v2[field2] !== "string" || !v2[field2]) {
-      return { state: "unknown", owner: v2, why: `legacy lock body (no ${field2}) \u2014 owner unverifiable` };
-    }
-    if (v2[field2] !== here[field2]) {
-      return { state: "unknown", owner: v2, why: `owned by another ${field2 === "hostname" ? "host" : field2 === "platform" ? "OS" : field2 === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} \u2014 owner unverifiable` };
-    }
-  }
-  const owner = v2;
-  try {
-    process.kill(owner.pid, 0);
-  } catch (err) {
-    const code = err.code;
-    if (code === "ESRCH") return { state: "dead", owner, why: `pid ${owner.pid} is not running` };
-    if (code === "EPERM") return { state: "alive", owner };
-    return { state: "unknown", owner, why: `liveness probe failed (${code ?? String(err)})` };
-  }
-  if (typeof owner.processStartTime === "string" && owner.processStartTime) {
-    const current = readStartTime(owner.pid);
-    if (current && current !== owner.processStartTime) {
-      return { state: "dead", owner, why: `pid ${owner.pid} was reused by a newer process` };
-    }
-  }
-  return { state: "alive", owner };
-}
-function claim(file2) {
-  let fd;
-  try {
-    fd = fs8.openSync(file2, "wx", 384);
-  } catch (err) {
-    if (err.code === "EEXIST") return null;
-    throw err;
-  }
-  const body = ownBody();
-  try {
-    fs8.writeFileSync(fd, body);
-  } catch (err) {
-    fs8.closeSync(fd);
-    try {
-      fs8.unlinkSync(file2);
-    } catch {
-    }
-    throw err;
-  }
-  fs8.closeSync(fd);
-  return body;
-}
-function release(file2, body, label) {
-  let current;
-  try {
-    current = fs8.readFileSync(file2, "utf8");
-  } catch (err) {
-    if (err.code !== "ENOENT") throw err;
-    current = null;
-  }
-  if (current !== body) {
-    console.error(
-      `[deepPairing] WARNING: ${label} at ${file2} was ${current === null ? "removed" : "replaced"} while this process held it. The write under it completed; another writer may have overlapped it. Stop all writers and check the protected file if this repeats.`
-    );
-    return false;
-  }
-  fs8.unlinkSync(file2);
-  return true;
-}
-function unlinkIfUnchanged(file2, judged, guard) {
-  const mine = claim(guard);
-  if (mine === null) return false;
-  try {
-    let now;
-    try {
-      now = fs8.readFileSync(file2, "utf8");
-    } catch (err) {
-      if (err.code === "ENOENT") return false;
-      throw err;
-    }
-    if (now !== judged) return false;
-    fs8.unlinkSync(file2);
-    return true;
-  } finally {
-    release(guard, mine, "lock-break guard");
-  }
-}
-function readIfExists(file2) {
-  try {
-    return fs8.readFileSync(file2, "utf8");
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  }
-}
-function breakDeadLock(lockPath) {
-  const raw2 = readIfExists(lockPath);
-  if (raw2 === null) return { broken: false, state: null };
-  const state = ownerState(raw2);
-  if (state.state !== "dead") return { broken: false, state };
-  const guard = `${lockPath}.break`;
-  if (unlinkIfUnchanged(lockPath, raw2, guard)) {
-    console.error(`[deepPairing] recovered lock ${lockPath}: ${state.why} (created ${state.owner.createdAt || "?"}).`);
-    return { broken: true, state };
-  }
-  const guardRaw = readIfExists(guard);
-  if (guardRaw !== null && ownerState(guardRaw).state === "dead") {
-    unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
-  }
-  return { broken: false, state };
-}
-function withFileLock(lockPath, run, opts = {}) {
-  const key2 = path7.resolve(lockPath);
-  if (opts.reentrant && heldLocks.has(key2)) return run();
-  const label = opts.label ?? "File lock";
-  const deadline = performance2.now() + (opts.timeoutMs ?? DEFAULT_FILE_LOCK_TIMEOUT_MS);
-  const waitArray = new Int32Array(new SharedArrayBuffer(4));
-  let body;
-  let lastState = null;
-  for (; ; ) {
-    body = claim(lockPath);
-    if (body !== null) break;
-    const attempt = breakDeadLock(lockPath);
-    if (attempt.broken) continue;
-    lastState = attempt.state ?? lastState;
-    if (performance2.now() >= deadline) {
-      const owner = lastState?.owner;
-      const who = owner?.pid ? ` Held by pid ${owner.pid}${owner.hostname ? ` on ${owner.hostname}` : ""} since ${owner.createdAt || "?"}.` : "";
-      throw Object.assign(
-        new Error(
-          `${label} busy: ${lockPath}.${who} If no deepPairing daemon or CLI is running, run \`deeppairing doctor\` to inspect it; remove an abandoned lock only after stopping all writers.`
-        ),
-        { code: "ELOCKED", path: lockPath }
-      );
-    }
-    Atomics.wait(waitArray, 0, 0, 10);
-  }
-  heldLocks.add(key2);
-  let result2;
-  let failed = false;
-  let failure;
-  try {
-    result2 = run();
-  } catch (err) {
-    failed = true;
-    failure = err;
-  }
-  heldLocks.delete(key2);
-  try {
-    release(lockPath, body, label);
-  } catch (err) {
-    if (!failed) {
-      failed = true;
-      failure = err;
-    }
-  }
-  if (failed) throw failure;
-  return result2;
-}
-function lockBusyBody(err) {
-  return {
-    error: "lock_busy",
-    code: "lock_busy",
-    message: `${err.message} This write did not complete; retry in a moment.`,
-    ...err.path ? { lockPath: err.path } : {}
-  };
-}
-
-// src/store/global-store.ts
+import os5 from "node:os";
+import path10 from "node:path";
 var LEDGER_VERSION = 1;
 var LEDGER_LOCK_TIMEOUT_MS = 1e3;
 function realHomeLedgerPath() {
-  return path8.join(os4.homedir(), ".deeppairing", "philosophy", `v${LEDGER_VERSION}.json`);
+  return path10.join(os5.homedir(), ".deeppairing", "philosophy", `v${LEDGER_VERSION}.json`);
 }
 function defaultLedgerPath() {
   if (process.env.VITEST || process.env.NODE_ENV === "test") {
@@ -27618,7 +27806,7 @@ var GlobalStore = class _GlobalStore {
   snapshotLedger(prefix = "corrupt") {
     const backup = `${this.ledgerPath}.${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
-      fs9.copyFileSync(this.ledgerPath, backup);
+      fs10.copyFileSync(this.ledgerPath, backup);
       return backup;
     } catch {
       return null;
@@ -27682,13 +27870,13 @@ var GlobalStore = class _GlobalStore {
     this.lastReadCorrupt = false;
     this.lastReadCorruptReason = void 0;
     this.lastReadDroppedEntries = false;
-    if (!fs9.existsSync(this.ledgerPath)) {
+    if (!fs10.existsSync(this.ledgerPath)) {
       corruptSnapshots.delete(this.ledgerPath);
       return { version: LEDGER_VERSION, concepts: emptyConcepts() };
     }
     let raw2;
     try {
-      raw2 = fs9.readFileSync(this.ledgerPath, "utf-8");
+      raw2 = fs10.readFileSync(this.ledgerPath, "utf-8");
     } catch (err) {
       this.markCorrupt(err, snapshotCorrupt);
       return { version: LEDGER_VERSION, concepts: emptyConcepts() };
@@ -27741,7 +27929,7 @@ var GlobalStore = class _GlobalStore {
    * throws ELOCKED; it is never broken by age (see file-lock.ts).
    */
   transact(mutate) {
-    fs9.mkdirSync(path8.dirname(this.ledgerPath), { recursive: true });
+    fs10.mkdirSync(path10.dirname(this.ledgerPath), { recursive: true });
     return withFileLock(`${this.ledgerPath}.lock`, mutate, {
       label: "Philosophy ledger lock",
       timeoutMs: LEDGER_LOCK_TIMEOUT_MS,
@@ -27764,7 +27952,7 @@ var GlobalStore = class _GlobalStore {
   readRemovals() {
     let raw2;
     try {
-      raw2 = fs9.readFileSync(this.removalsPath(), "utf-8");
+      raw2 = fs10.readFileSync(this.removalsPath(), "utf-8");
     } catch (err) {
       if (err.code === "ENOENT") return { seq: 0, removals: {} };
       throw err;
@@ -27797,9 +27985,9 @@ var GlobalStore = class _GlobalStore {
     const seqMatch = raw2.match(/"seq"\s*:\s*(\d+)/);
     const seq = Math.max(0, seqMatch ? Number(seqMatch[1]) : 0, ...Object.values(removals));
     const backup = `${this.removalsPath()}.corrupt-${createHash("sha256").update(raw2).digest("hex").slice(0, 12)}`;
-    if (!fs9.existsSync(backup)) {
+    if (!fs10.existsSync(backup)) {
       try {
-        fs9.copyFileSync(this.removalsPath(), backup);
+        fs10.copyFileSync(this.removalsPath(), backup);
       } catch {
       }
       console.error(
@@ -27824,7 +28012,7 @@ var GlobalStore = class _GlobalStore {
     const current = this.readRemovals();
     const seq = current.seq + 1;
     try {
-      fs9.mkdirSync(path8.dirname(this.removalsPath()), { recursive: true });
+      fs10.mkdirSync(path10.dirname(this.removalsPath()), { recursive: true });
       writeJsonAtomic(this.removalsPath(), { seq, removals: { ...current.removals, [key2]: seq } });
     } catch (err) {
       throw new Error(
@@ -27846,7 +28034,7 @@ var GlobalStore = class _GlobalStore {
       this.snapshotLedger();
     }
     try {
-      fs9.mkdirSync(path8.dirname(this.ledgerPath), { recursive: true });
+      fs10.mkdirSync(path10.dirname(this.ledgerPath), { recursive: true });
       writeJsonAtomic(this.ledgerPath, ledger);
       corruptSnapshots.delete(this.ledgerPath);
       return true;
@@ -28128,19 +28316,19 @@ function capConceptLength(concept) {
 }
 
 // src/store/preflight-block-log.ts
-import fs10 from "node:fs";
-import path9 from "node:path";
+import fs11 from "node:fs";
+import path11 from "node:path";
 var MAX_BLOCKS = 50;
 var VERSION2 = 1;
 function logPath(projectRoot2) {
-  return path9.join(projectRoot2, ".deeppairing", "preflight-blocks.json");
+  return path11.join(projectRoot2, ".deeppairing", "preflight-blocks.json");
 }
 function readPreflightBlocks(projectRoot2, { readOnly = false } = {}) {
   const file2 = logPath(projectRoot2);
   let raw2;
   try {
-    if (!fs10.existsSync(file2)) return [];
-    raw2 = fs10.readFileSync(file2, "utf-8");
+    if (!fs11.existsSync(file2)) return [];
+    raw2 = fs11.readFileSync(file2, "utf-8");
   } catch {
     return [];
   }
@@ -28156,7 +28344,7 @@ function readPreflightBlocks(projectRoot2, { readOnly = false } = {}) {
   if (!readOnly && raw2.trim().length > 0) {
     try {
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-      fs10.writeFileSync(`${file2}.corrupt-${stamp}`, raw2);
+      fs11.writeFileSync(`${file2}.corrupt-${stamp}`, raw2);
     } catch {
     }
   }
@@ -28206,7 +28394,7 @@ function recordPreflightBlock(projectRoot2, sessionId, event) {
   try {
     const blocks = [entry, ...readPreflightBlocks(projectRoot2)].slice(0, MAX_BLOCKS);
     const file2 = logPath(projectRoot2);
-    fs10.mkdirSync(path9.dirname(file2), { recursive: true });
+    fs11.mkdirSync(path11.dirname(file2), { recursive: true });
     writeJsonAtomic(file2, { version: VERSION2, blocks });
     return entry;
   } catch {
@@ -28225,7 +28413,7 @@ function updatePreflightBlocks(projectRoot2, mutate) {
     });
     if (!changed) return false;
     const file2 = logPath(projectRoot2);
-    fs10.mkdirSync(path9.dirname(file2), { recursive: true });
+    fs11.mkdirSync(path11.dirname(file2), { recursive: true });
     writeJsonAtomic(file2, { version: VERSION2, blocks });
     return true;
   } catch {
@@ -28282,7 +28470,7 @@ function recordHookGateBlock(projectRoot2, fire, resolveSession) {
     if (existing.some((b) => b.id === entry.id)) return null;
     const blocks = [entry, ...existing].slice(0, MAX_BLOCKS);
     const file2 = logPath(projectRoot2);
-    fs10.mkdirSync(path9.dirname(file2), { recursive: true });
+    fs11.mkdirSync(path11.dirname(file2), { recursive: true });
     writeJsonAtomic(file2, { version: VERSION2, blocks });
     return entry;
   } catch {
@@ -28291,8 +28479,8 @@ function recordHookGateBlock(projectRoot2, fire, resolveSession) {
 }
 
 // src/store/worker-stop-notices.ts
-import fs11 from "node:fs";
-import path10 from "node:path";
+import fs12 from "node:fs";
+import path12 from "node:path";
 var MAX_SEEN_WORKER_STOPS = Math.max(100, MAX_BLOCKS);
 var FILE = "worker-stops-delivered.json";
 var VERSION3 = 1;
@@ -28318,14 +28506,14 @@ function workerStopsFor(entries, sessionId, seenIds) {
   return out.reverse();
 }
 function seenPath(sessionDir) {
-  return path10.join(sessionDir, FILE);
+  return path12.join(sessionDir, FILE);
 }
 function readSeen(sessionDir) {
   const file2 = seenPath(sessionDir);
   let raw2;
   try {
-    if (!fs11.existsSync(file2)) return { kind: "missing" };
-    raw2 = fs11.readFileSync(file2, "utf-8");
+    if (!fs12.existsSync(file2)) return { kind: "missing" };
+    raw2 = fs12.readFileSync(file2, "utf-8");
   } catch {
     return { kind: "missing" };
   }
@@ -28343,14 +28531,14 @@ function backUpCorrupt(sessionDir, raw2) {
   try {
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
     const backup = `${seenPath(sessionDir)}.corrupt-${stamp}`;
-    fs11.writeFileSync(backup, raw2);
-    return path10.basename(backup);
+    fs12.writeFileSync(backup, raw2);
+    return path12.basename(backup);
   } catch {
     return void 0;
   }
 }
 function writeSeen(sessionDir, ids) {
-  fs11.mkdirSync(sessionDir, { recursive: true });
+  fs12.mkdirSync(sessionDir, { recursive: true });
   writeJsonAtomic(seenPath(sessionDir), { version: VERSION3, ids: ids.slice(-MAX_SEEN_WORKER_STOPS) });
 }
 function loadDeliveredWorkerStops(sessionDir, currentIds, { readOnly = false } = {}) {
@@ -28513,8 +28701,8 @@ function withSessionFlushLock(filePath, run) {
 }
 
 // src/store/project-signals.ts
-import fs12 from "node:fs";
-import path11 from "node:path";
+import fs13 from "node:fs";
+import path13 from "node:path";
 
 // src/guardrail-rules.ts
 var GUARDRAIL_RULES = [
@@ -28582,7 +28770,7 @@ var FILE_SCAN_DIRS = ["", "config"];
 function senseProjectGuardrails(projectRoot2) {
   const isDir = (rel) => {
     try {
-      return fs12.statSync(path11.join(projectRoot2, rel)).isDirectory();
+      return fs13.statSync(path13.join(projectRoot2, rel)).isDirectory();
     } catch {
       return false;
     }
@@ -28590,7 +28778,7 @@ function senseProjectGuardrails(projectRoot2) {
   const candidates = [];
   for (const dir of FILE_SCAN_DIRS) {
     try {
-      for (const name of fs12.readdirSync(path11.join(projectRoot2, dir) || projectRoot2)) {
+      for (const name of fs13.readdirSync(path13.join(projectRoot2, dir) || projectRoot2)) {
         candidates.push(dir ? `${dir}/${name}` : name);
       }
     } catch {
@@ -28612,10 +28800,10 @@ function stripJsoncComments(src) {
   return src.split("\n").map((line) => /^\s*\/\//.test(line) ? "" : line).join("\n");
 }
 function readTeamPreferences(basePath) {
-  const filePath = path11.join(basePath, "team.json");
+  const filePath = path13.join(basePath, "team.json");
   let text;
   try {
-    text = fs12.readFileSync(filePath, "utf-8");
+    text = fs13.readFileSync(filePath, "utf-8");
   } catch (err) {
     const missing = typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT";
     return { status: missing ? "missing" : "unreadable", preferences: [] };
@@ -28751,27 +28939,27 @@ function scanContentForSecrets(content, maxDepth = DEFAULT_SCAN_DEPTH) {
 }
 
 // src/store/session-scan.ts
-import fs13 from "node:fs";
-import path12 from "node:path";
+import fs14 from "node:fs";
+import path14 from "node:path";
 function listSessions(projectRoot2) {
-  const sessionsDir = path12.join(projectRoot2, ".deeppairing", "sessions");
-  if (!fs13.existsSync(sessionsDir)) return [];
-  const entries = fs13.readdirSync(sessionsDir, { withFileTypes: true });
+  const sessionsDir = path14.join(projectRoot2, ".deeppairing", "sessions");
+  if (!fs14.existsSync(sessionsDir)) return [];
+  const entries = fs14.readdirSync(sessionsDir, { withFileTypes: true });
   const sessions = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const sessionDir = path12.join(sessionsDir, entry.name);
+    const sessionDir = path14.join(sessionsDir, entry.name);
     try {
-      const artFile = path12.join(sessionDir, "artifacts.json");
-      if (!fs13.existsSync(artFile)) continue;
+      const artFile = path14.join(sessionDir, "artifacts.json");
+      if (!fs14.existsSync(artFile)) continue;
       const artifacts = salvageArray(
         `${entry.name}/artifacts.json`,
-        JSON.parse(fs13.readFileSync(artFile, "utf-8")),
+        JSON.parse(fs14.readFileSync(artFile, "utf-8")),
         "id"
       );
       if (artifacts.length === 0) continue;
-      const decFile = path12.join(sessionDir, "decisions.json");
-      const decRaw = fs13.existsSync(decFile) ? JSON.parse(fs13.readFileSync(decFile, "utf-8")) : [];
+      const decFile = path14.join(sessionDir, "decisions.json");
+      const decRaw = fs14.existsSync(decFile) ? JSON.parse(fs14.readFileSync(decFile, "utf-8")) : [];
       const hasDecisions = Array.isArray(decRaw) && decRaw.length > 0;
       const sorted = [...artifacts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       const firstArtifact = sorted[0];
@@ -28796,20 +28984,20 @@ function searchAll(projectRoot2, query, limit = 50) {
   const results = [];
   const sessions = listSessions(projectRoot2);
   for (const session of sessions) {
-    const sessionDir = path12.join(projectRoot2, ".deeppairing", "sessions", session.id);
-    const artFile = path12.join(sessionDir, "artifacts.json");
-    if (!fs13.existsSync(artFile)) continue;
+    const sessionDir = path14.join(projectRoot2, ".deeppairing", "sessions", session.id);
+    const artFile = path14.join(sessionDir, "artifacts.json");
+    if (!fs14.existsSync(artFile)) continue;
     let artifacts;
     try {
-      artifacts = salvageArray(`${session.id}/artifacts.json`, JSON.parse(fs13.readFileSync(artFile, "utf-8")), "id");
+      artifacts = salvageArray(`${session.id}/artifacts.json`, JSON.parse(fs14.readFileSync(artFile, "utf-8")), "id");
     } catch {
       continue;
     }
-    const prefsFile = path12.join(projectRoot2, ".deeppairing", "preferences.json");
+    const prefsFile = path14.join(projectRoot2, ".deeppairing", "preferences.json");
     let rejected = [];
     try {
-      if (fs13.existsSync(prefsFile)) {
-        const prefs = JSON.parse(fs13.readFileSync(prefsFile, "utf-8"));
+      if (fs14.existsSync(prefsFile)) {
+        const prefs = JSON.parse(fs14.readFileSync(prefsFile, "utf-8"));
         const raw2 = prefs.rejectedApproaches ?? [];
         rejected = Array.isArray(raw2) ? raw2.map((r) => typeof r === "string" ? { description: r } : r) : [];
       }
@@ -28877,7 +29065,7 @@ function resolveLiveArtifact(artifacts, id) {
   return current;
 }
 function listAllDecisions(projectRoot2, liveSessions = []) {
-  const sessionsDir = path12.join(projectRoot2, ".deeppairing", "sessions");
+  const sessionsDir = path14.join(projectRoot2, ".deeppairing", "sessions");
   const decisions = [];
   const failedSessions = [];
   const pushSession = (sessionId, decRecords, artifacts) => {
@@ -28917,9 +29105,9 @@ function listAllDecisions(projectRoot2, liveSessions = []) {
   const consumedLive = /* @__PURE__ */ new Set();
   const sidecarSessions = [];
   let entries = [];
-  if (fs13.existsSync(sessionsDir)) {
+  if (fs14.existsSync(sessionsDir)) {
     try {
-      entries = fs13.readdirSync(sessionsDir, { withFileTypes: true });
+      entries = fs14.readdirSync(sessionsDir, { withFileTypes: true });
     } catch {
       entries = [];
     }
@@ -28927,10 +29115,10 @@ function listAllDecisions(projectRoot2, liveSessions = []) {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const sessionId = entry.name;
-    const sessionDir = path12.join(sessionsDir, sessionId);
-    const decFile = path12.join(sessionDir, "decisions.json");
+    const sessionDir = path14.join(sessionsDir, sessionId);
+    const decFile = path14.join(sessionDir, "decisions.json");
     try {
-      if (fs13.existsSync(decFile + ".corrupt")) sidecarSessions.push(sessionId);
+      if (fs14.existsSync(decFile + ".corrupt")) sidecarSessions.push(sessionId);
     } catch {
     }
     const liveSrc = liveById.get(sessionId);
@@ -28939,13 +29127,13 @@ function listAllDecisions(projectRoot2, liveSessions = []) {
       pushSession(sessionId, liveSrc.decisions, liveSrc.artifacts);
       continue;
     }
-    if (!fs13.existsSync(decFile)) continue;
+    if (!fs14.existsSync(decFile)) continue;
     let raw2;
     try {
-      raw2 = JSON.parse(fs13.readFileSync(decFile, "utf-8"));
+      raw2 = JSON.parse(fs14.readFileSync(decFile, "utf-8"));
     } catch (err) {
       try {
-        fs13.copyFileSync(decFile, decFile + ".corrupt");
+        fs14.copyFileSync(decFile, decFile + ".corrupt");
       } catch {
       }
       failedSessions.push({ sessionId, reason: errorMessage(err, "unreadable decisions.json"), kind: "unreadable" });
@@ -28970,12 +29158,12 @@ function listAllDecisions(projectRoot2, liveSessions = []) {
       continue;
     }
     let artifacts = [];
-    const artFile = path12.join(sessionDir, "artifacts.json");
-    if (fs13.existsSync(artFile)) {
+    const artFile = path14.join(sessionDir, "artifacts.json");
+    if (fs14.existsSync(artFile)) {
       try {
         artifacts = salvageArray(
           `${sessionId}/artifacts.json`,
-          JSON.parse(fs13.readFileSync(artFile, "utf-8")),
+          JSON.parse(fs14.readFileSync(artFile, "utf-8")),
           "id"
         );
       } catch {
@@ -29080,13 +29268,13 @@ function fileTouchesOf(artifact) {
 function groupByFeature(projectRoot2, overrides = {}) {
   const artifactAssignments = overrides.artifactAssignments ?? {};
   const groupTitles = overrides.groupTitles ?? {};
-  const sessionsDir = path12.join(projectRoot2, ".deeppairing", "sessions");
+  const sessionsDir = path14.join(projectRoot2, ".deeppairing", "sessions");
   const failedSessions = [];
   const scans = [];
   let entries = [];
-  if (fs13.existsSync(sessionsDir)) {
+  if (fs14.existsSync(sessionsDir)) {
     try {
-      entries = fs13.readdirSync(sessionsDir, { withFileTypes: true });
+      entries = fs14.readdirSync(sessionsDir, { withFileTypes: true });
     } catch {
       entries = [];
     }
@@ -29094,14 +29282,14 @@ function groupByFeature(projectRoot2, overrides = {}) {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const sessionId = entry.name;
-    const sessionDir = path12.join(sessionsDir, sessionId);
-    const artFile = path12.join(sessionDir, "artifacts.json");
-    if (!fs13.existsSync(artFile)) continue;
+    const sessionDir = path14.join(sessionsDir, sessionId);
+    const artFile = path14.join(sessionDir, "artifacts.json");
+    if (!fs14.existsSync(artFile)) continue;
     let artifacts;
     try {
       artifacts = salvageArray(
         `${sessionId}/artifacts.json`,
-        JSON.parse(fs13.readFileSync(artFile, "utf-8")),
+        JSON.parse(fs14.readFileSync(artFile, "utf-8")),
         "id"
       );
     } catch (err) {
@@ -29110,10 +29298,10 @@ function groupByFeature(projectRoot2, overrides = {}) {
     }
     if (artifacts.length === 0) continue;
     let decisions = [];
-    const decFile = path12.join(sessionDir, "decisions.json");
-    if (fs13.existsSync(decFile)) {
+    const decFile = path14.join(sessionDir, "decisions.json");
+    if (fs14.existsSync(decFile)) {
       try {
-        const raw2 = JSON.parse(fs13.readFileSync(decFile, "utf-8"));
+        const raw2 = JSON.parse(fs14.readFileSync(decFile, "utf-8"));
         if (Array.isArray(raw2)) {
           decisions = salvageArray(`${sessionId}/decisions.json`, raw2, "decisionId");
         }
@@ -29121,10 +29309,10 @@ function groupByFeature(projectRoot2, overrides = {}) {
       }
     }
     let comments = [];
-    const cmtFile = path12.join(sessionDir, "comments.json");
-    if (fs13.existsSync(cmtFile)) {
+    const cmtFile = path14.join(sessionDir, "comments.json");
+    if (fs14.existsSync(cmtFile)) {
       try {
-        const raw2 = JSON.parse(fs13.readFileSync(cmtFile, "utf-8"));
+        const raw2 = JSON.parse(fs14.readFileSync(cmtFile, "utf-8"));
         if (Array.isArray(raw2)) {
           comments = salvageArray(`${sessionId}/comments.json`, raw2, "id");
         }
@@ -29304,8 +29492,8 @@ function groupByFeature(projectRoot2, overrides = {}) {
 }
 
 // src/store/ledger-digest.ts
-import fs14 from "node:fs";
-import path13 from "node:path";
+import fs15 from "node:fs";
+import path15 from "node:path";
 var ledgerDigestCache = /* @__PURE__ */ new Map();
 var DIGEST_CACHE_TTL_MS = 2e3;
 function invalidateLedgerDigestCache(projectRoot2) {
@@ -29316,8 +29504,8 @@ function ledgerDigest(projectRoot2) {
   if (cached2 && Date.now() - cached2.computedAt < DIGEST_CACHE_TTL_MS) {
     return cached2.result;
   }
-  const sessionsDir = path13.join(projectRoot2, ".deeppairing", "sessions");
-  if (!fs14.existsSync(sessionsDir)) {
+  const sessionsDir = path15.join(projectRoot2, ".deeppairing", "sessions");
+  if (!fs15.existsSync(sessionsDir)) {
     const empty = {
       shapedThisProject: 0,
       nearMissesThisProject: 0,
@@ -29333,13 +29521,13 @@ function ledgerDigest(projectRoot2) {
   let blockedThisProject = 0;
   let sessionsTouched = 0;
   const cites = /* @__PURE__ */ new Map();
-  for (const entry of fs14.readdirSync(sessionsDir, { withFileTypes: true })) {
+  for (const entry of fs15.readdirSync(sessionsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const tracesPath = path13.join(sessionsDir, entry.name, "preflight-traces.json");
-    if (!fs14.existsSync(tracesPath)) continue;
+    const tracesPath = path15.join(sessionsDir, entry.name, "preflight-traces.json");
+    if (!fs15.existsSync(tracesPath)) continue;
     let map2;
     try {
-      map2 = salvageRecord("preflight-traces.json", JSON.parse(fs14.readFileSync(tracesPath, "utf-8")), {});
+      map2 = salvageRecord("preflight-traces.json", JSON.parse(fs15.readFileSync(tracesPath, "utf-8")), {});
     } catch {
       continue;
     }
@@ -29387,8 +29575,8 @@ function ledgerDigest(projectRoot2) {
 }
 
 // src/store/preflight-residual.ts
-import fs15 from "node:fs";
-import path14 from "node:path";
+import fs16 from "node:fs";
+import path16 from "node:path";
 
 // src/mcp/preflight-validator.ts
 function normalizeConceptKey2(name) {
@@ -30190,20 +30378,20 @@ function runPreflightGuarded(input, indexOf = (i) => i) {
 // src/store/preflight-residual.ts
 var RESIDUAL_CAP = 100;
 function residualPath(projectRoot2) {
-  return path14.join(projectRoot2, ".deeppairing", "preflight-residual.json");
+  return path16.join(projectRoot2, ".deeppairing", "preflight-residual.json");
 }
 function appendResidual(projectRoot2, entry) {
   const p = residualPath(projectRoot2);
   let file2 = { version: 1, escapes: [] };
   try {
-    const raw2 = JSON.parse(fs15.readFileSync(p, "utf-8"));
+    const raw2 = JSON.parse(fs16.readFileSync(p, "utf-8"));
     if (raw2?.version === 1 && Array.isArray(raw2.escapes)) file2 = raw2;
   } catch {
   }
   file2.escapes.push(entry);
   file2.escapes = file2.escapes.slice(-RESIDUAL_CAP);
   try {
-    fs15.mkdirSync(path14.dirname(p), { recursive: true });
+    fs16.mkdirSync(path16.dirname(p), { recursive: true });
     writeJsonAtomic(p, file2);
   } catch {
   }
@@ -30239,8 +30427,8 @@ function detectAndRecordGateEscape(args) {
 }
 
 // src/store/posted-reviews.ts
-import fs16 from "node:fs";
-import path15 from "node:path";
+import fs17 from "node:fs";
+import path17 from "node:path";
 
 // src/github/pr-reference.ts
 function validRepoOwner(value) {
@@ -30266,7 +30454,7 @@ function parsePrReference(ref) {
 
 // src/store/posted-reviews.ts
 function postedReviewsPath(projectRoot2, sessionId) {
-  return path15.join(projectRoot2, ".deeppairing", "sessions", sessionId, "posted-reviews.json");
+  return path17.join(projectRoot2, ".deeppairing", "sessions", sessionId, "posted-reviews.json");
 }
 function samePrTarget(record3, ref) {
   const parsed = parsePrNumber(ref);
@@ -30281,7 +30469,7 @@ function parsePrNumber(ref) {
 }
 function readPostedReviews(projectRoot2, sessionId) {
   try {
-    const raw2 = fs16.readFileSync(postedReviewsPath(projectRoot2, sessionId), "utf-8");
+    const raw2 = fs17.readFileSync(postedReviewsPath(projectRoot2, sessionId), "utf-8");
     const parsed = JSON.parse(raw2);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -30296,8 +30484,8 @@ function appendPostedReview(projectRoot2, sessionId, record3) {
 }
 
 // src/store/review-post-journal.ts
-import fs17 from "node:fs";
-import path16 from "node:path";
+import fs18 from "node:fs";
+import path18 from "node:path";
 import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
 var digestSchema = external_exports.string().regex(/^[0-9a-f]{64}$/);
 var eventSchema = external_exports.enum(["COMMENT", "REQUEST_CHANGES", "APPROVE"]);
@@ -30395,17 +30583,17 @@ function resultMatches(identity, result2) {
   return result2.state === states[identity.event] && (!identity.reviewedHeadSha || result2.commitId === identity.reviewedHeadSha) && result2.htmlUrl.toLowerCase() === `${identity.target}#pullrequestreview-${result2.id}`;
 }
 function readBoundedFile(file2, maxBytes) {
-  const entry = fs17.lstatSync(file2);
+  const entry = fs18.lstatSync(file2);
   if (!entry.isFile() || entry.isSymbolicLink()) throw new Error("Inspection requires a regular non-symlink file");
-  const fd = fs17.openSync(file2, fs17.constants.O_RDONLY | (fs17.constants.O_NONBLOCK ?? 0));
+  const fd = fs18.openSync(file2, fs18.constants.O_RDONLY | (fs18.constants.O_NONBLOCK ?? 0));
   try {
-    const stat = fs17.fstatSync(fd);
+    const stat = fs18.fstatSync(fd);
     if (!stat.isFile() || stat.size > maxBytes) throw new Error("File exceeds inspection safety limit or is not regular");
     const chunks = [];
     let total = 0;
     while (total <= maxBytes) {
       const chunk = Buffer.alloc(Math.min(64 * 1024, maxBytes + 1 - total));
-      const count2 = fs17.readSync(fd, chunk, 0, chunk.length, null);
+      const count2 = fs18.readSync(fd, chunk, 0, chunk.length, null);
       if (count2 === 0) return Buffer.concat(chunks, total);
       total += count2;
       if (total > maxBytes) throw new Error("File exceeds inspection safety limit");
@@ -30413,7 +30601,7 @@ function readBoundedFile(file2, maxBytes) {
     }
     throw new Error("File exceeds inspection safety limit");
   } finally {
-    fs17.closeSync(fd);
+    fs18.closeSync(fd);
   }
 }
 var ReviewPostJournal = class {
@@ -30423,11 +30611,11 @@ var ReviewPostJournal = class {
     if (!sessionId || sessionId === "." || sessionId.includes("..") || /[/\\\0]/.test(sessionId) || sessionId.trim() !== sessionId || /[. ]$/.test(sessionId)) {
       throw new ReviewPostJournalError("invalid", "Invalid session ID for review-post journal");
     }
-    const dir = path16.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-    this.journalPath = path16.join(dir, "review-post-operations.json");
-    this.claimPath = path16.join(dir, ".review-post.lock");
-    this.legacyPath = path16.join(dir, "posted-reviews.json");
-    this.markerPath = path16.join(dir, ".review-post-protocol-v1");
+    const dir = path18.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    this.journalPath = path18.join(dir, "review-post-operations.json");
+    this.claimPath = path18.join(dir, ".review-post.lock");
+    this.legacyPath = path18.join(dir, "posted-reviews.json");
+    this.markerPath = path18.join(dir, ".review-post-protocol-v1");
   }
   sessionId;
   persist;
@@ -30451,7 +30639,7 @@ var ReviewPostJournal = class {
       }
       return journal;
     } catch (err) {
-      if (err.code === "ENOENT" && !fs17.existsSync(this.markerPath)) {
+      if (err.code === "ENOENT" && !fs18.existsSync(this.markerPath)) {
         return { version: 1, operations: [] };
       }
       throw new ReviewPostJournalError("corrupt", `Review-post journal is unreadable or invalid: ${this.journalPath}. Preserve it and inspect before posting.`);
@@ -30485,7 +30673,7 @@ var ReviewPostJournal = class {
     const token = randomUUID2();
     let fd;
     try {
-      fd = fs17.openSync(this.claimPath, "wx", 384);
+      fd = fs18.openSync(this.claimPath, "wx", 384);
     } catch (err) {
       if (err.code === "EEXIST") {
         throw new ReviewPostJournalError("busy", "Review-post state is locked. Retry later; never remove a claim while a writer may still be running.");
@@ -30493,13 +30681,13 @@ var ReviewPostJournal = class {
       throw err;
     }
     try {
-      fs17.writeFileSync(fd, token);
+      fs18.writeFileSync(fd, token);
     } catch (err) {
-      fs17.closeSync(fd);
-      fs17.unlinkSync(this.claimPath);
+      fs18.closeSync(fd);
+      fs18.unlinkSync(this.claimPath);
       throw err;
     }
-    fs17.closeSync(fd);
+    fs18.closeSync(fd);
     let primaryFailed = false;
     try {
       return fn();
@@ -30508,10 +30696,10 @@ var ReviewPostJournal = class {
       throw err;
     } finally {
       try {
-        if (fs17.readFileSync(this.claimPath, "utf8") !== token) {
+        if (fs18.readFileSync(this.claimPath, "utf8") !== token) {
           throw new ReviewPostJournalError("stale", "Review-post claim changed while held; stop writers and inspect state.");
         }
-        fs17.unlinkSync(this.claimPath);
+        fs18.unlinkSync(this.claimPath);
       } catch (err) {
         if (!primaryFailed) {
           if (err.code === "ENOENT") {
@@ -30529,7 +30717,7 @@ var ReviewPostJournal = class {
   inspect() {
     const metadata = (file2) => {
       try {
-        const stat = fs17.lstatSync(file2);
+        const stat = fs18.lstatSync(file2);
         return {
           path: file2,
           exists: true,
@@ -30564,7 +30752,7 @@ var ReviewPostJournal = class {
   readClaimDigest() {
     let stat;
     try {
-      stat = fs17.lstatSync(this.claimPath);
+      stat = fs18.lstatSync(this.claimPath);
     } catch (err) {
       if (err.code === "ENOENT") {
         throw new ReviewPostJournalError("stale", "Review-post claim is absent; nothing was removed. Re-inspect state before restarting writers.");
@@ -30586,7 +30774,7 @@ var ReviewPostJournal = class {
       throw new ReviewPostJournalError("stale", "Claim changed since inspection; it was not removed.");
     }
     try {
-      fs17.unlinkSync(this.claimPath);
+      fs18.unlinkSync(this.claimPath);
     } catch (err) {
       if (err.code === "ENOENT") {
         throw new ReviewPostJournalError(
@@ -30640,8 +30828,8 @@ var ReviewPostJournal = class {
         createdAt: now,
         updatedAt: now
       });
-      if (!fs17.existsSync(this.markerPath)) {
-        fs17.writeFileSync(this.markerPath, "1\n", { flag: "wx", mode: 384 });
+      if (!fs18.existsSync(this.markerPath)) {
+        fs18.writeFileSync(this.markerPath, "1\n", { flag: "wx", mode: 384 });
       }
       this.persist(this.journalPath, journal);
       return lease;
@@ -31098,19 +31286,19 @@ function provePageRevisionFeedback(artifacts, comments, sessionId, parentId, req
 }
 
 // src/hooks/checkpoint-stamps.ts
-import path17 from "node:path";
+import path19 from "node:path";
 import crypto6 from "node:crypto";
 function checkpointFileKey(absolutePath) {
   return crypto6.createHash("sha256").update(absolutePath).digest("hex");
 }
 function checkpointReceiptPath(dpDir2, sessionId, absolutePath) {
-  return path17.join(dpDir2, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
+  return path19.join(dpDir2, "sessions", sessionId, "code-checkpoints", checkpointFileKey(absolutePath) + ".json");
 }
 function presentationStampPath(dpDir2, sessionId, absolutePath) {
-  return path17.join(dpDir2, "sessions", sessionId, "code-presentations", checkpointFileKey(absolutePath) + ".json");
+  return path19.join(dpDir2, "sessions", sessionId, "code-presentations", checkpointFileKey(absolutePath) + ".json");
 }
 function reminderRoot(dpDir2) {
-  return path17.join(dpDir2, "checkpoint-reminders");
+  return path19.join(dpDir2, "checkpoint-reminders");
 }
 
 // src/store/file-store.ts
@@ -31289,8 +31477,8 @@ var FileStore = class _FileStore {
     const preferencesOnly = mode === _FileStore.preferencesOnly;
     const noSessionDir = this.snapshotOnly || preferencesOnly;
     this.projectRoot = projectRoot2;
-    this.basePath = path18.join(projectRoot2, ".deeppairing");
-    this.projectHint = path18.basename(projectRoot2);
+    this.basePath = path20.join(projectRoot2, ".deeppairing");
+    this.projectHint = path20.basename(projectRoot2);
     this.guardrails = noSessionDir ? [] : senseProjectGuardrails(projectRoot2);
     this.teamPreferences = noSessionDir ? [] : loadTeamPreferences(this.basePath);
     this.sessionId = sessionId ?? `session_${Date.now()}`;
@@ -31313,19 +31501,19 @@ var FileStore = class _FileStore {
       this.loadPreferences();
       this.loadSessionPrefs();
     }
-    if (!noSessionDir && !this.isDemoSession && fs18.existsSync(this.ledgerMirrorPendingPath())) {
+    if (!noSessionDir && !this.isDemoSession && fs19.existsSync(this.ledgerMirrorPendingPath())) {
       this.scheduleMirrorReplay(0, 0);
     }
   }
   ensureDir() {
-    const sessionDir = path18.join(this.basePath, "sessions", this.sessionId);
-    fs18.mkdirSync(sessionDir, { recursive: true });
+    const sessionDir = path20.join(this.basePath, "sessions", this.sessionId);
+    fs19.mkdirSync(sessionDir, { recursive: true });
   }
   sessionDir() {
-    return path18.join(this.basePath, "sessions", this.sessionId);
+    return path20.join(this.basePath, "sessions", this.sessionId);
   }
   loadPreferences() {
-    const prefsPath = path18.join(this.basePath, "preferences.json");
+    const prefsPath = path20.join(this.basePath, "preferences.json");
     const prefs = _FileStore.salvageRecord(
       // G6 — labels are the once-per-process suppression KEY: session-scope
       // them (F10's sid:file format) so a second corrupt session still logs.
@@ -31354,27 +31542,27 @@ var FileStore = class _FileStore {
     const dir = this.sessionDir();
     this.artifacts = _FileStore.salvageArray(
       `${this.sessionId}:artifacts.json`,
-      this.loadJsonFile(path18.join(dir, "artifacts.json"), []),
+      this.loadJsonFile(path20.join(dir, "artifacts.json"), []),
       "id"
     );
     this.comments = _FileStore.salvageArray(
       `${this.sessionId}:comments.json`,
-      this.loadJsonFile(path18.join(dir, "comments.json"), []),
+      this.loadJsonFile(path20.join(dir, "comments.json"), []),
       "id"
     );
     const decArr = _FileStore.salvageArray(
       `${this.sessionId}:decisions.json`,
-      this.loadJsonFile(path18.join(dir, "decisions.json"), []),
+      this.loadJsonFile(path20.join(dir, "decisions.json"), []),
       "decisionId"
     );
     this.decisions = new Map(decArr.map((d) => [d.decisionId, d]));
     const planArr = _FileStore.salvageArray(
       `${this.sessionId}:plan-reviews.json`,
-      this.loadJsonFile(path18.join(dir, "plan-reviews.json"), []),
+      this.loadJsonFile(path20.join(dir, "plan-reviews.json"), []),
       "artifactId"
     );
     this.planReviews = new Map(planArr.map((p) => [p.artifactId, p]));
-    const rawFailures = this.loadJsonFile(path18.join(dir, "render-failures.json"), []);
+    const rawFailures = this.loadJsonFile(path20.join(dir, "render-failures.json"), []);
     const keyedFailures = (Array.isArray(rawFailures) ? rawFailures : []).map((r) => ({
       ...r,
       __key: `${r?.artifactId} ${r?.visualId}`
@@ -31386,11 +31574,11 @@ var FileStore = class _FileStore {
     ).map(({ __key, ...r }) => r);
     this.requests = _FileStore.salvageArray(
       `${this.sessionId}:requests.json`,
-      this.loadJsonFile(path18.join(dir, "requests.json"), []),
+      this.loadJsonFile(path20.join(dir, "requests.json"), []),
       "id"
     );
     this.postedReviews = readPostedReviews(this.projectRoot, this.sessionId);
-    const rawMetrics = this.loadJsonFile(path18.join(dir, "metrics.json"), []);
+    const rawMetrics = this.loadJsonFile(path20.join(dir, "metrics.json"), []);
     if (Array.isArray(rawMetrics)) {
       const kept = rawMetrics.filter(
         (e) => !!e && typeof e === "object" && typeof e.type === "string" && typeof e.latencyMs === "number" && Number.isFinite(e.latencyMs)
@@ -31468,17 +31656,17 @@ var FileStore = class _FileStore {
     const dir = this.sessionDir();
     const diskArtifacts = _FileStore.salvageArray(
       `${this.sessionId}:artifacts.json`,
-      this.loadJsonFile(path18.join(dir, "artifacts.json"), [], { readOnly: true }),
+      this.loadJsonFile(path20.join(dir, "artifacts.json"), [], { readOnly: true }),
       "id"
     );
     const diskComments = _FileStore.salvageArray(
       `${this.sessionId}:comments.json`,
-      this.loadJsonFile(path18.join(dir, "comments.json"), [], { readOnly: true }),
+      this.loadJsonFile(path20.join(dir, "comments.json"), [], { readOnly: true }),
       "id"
     );
     const diskDecisions = _FileStore.salvageArray(
       `${this.sessionId}:decisions.json`,
-      this.loadJsonFile(path18.join(dir, "decisions.json"), [], { readOnly: true }),
+      this.loadJsonFile(path20.join(dir, "decisions.json"), [], { readOnly: true }),
       "decisionId"
     );
     this.rejectionReconcilePending = false;
@@ -31502,8 +31690,8 @@ var FileStore = class _FileStore {
     const isOrphanComment = (c) => c.verdictFeedback === true && uncommitted.some((o) => o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId));
     const cleanedDiskComments = diskComments.filter((c) => !isOrphanComment(c));
     if (cleanedDiskComments.length !== diskComments.length) {
-      const cmtPath = path18.join(dir, "comments.json");
-      if (fs18.existsSync(cmtPath) || this.observedRecordFiles.has("comments.json")) {
+      const cmtPath = path20.join(dir, "comments.json");
+      if (fs19.existsSync(cmtPath) || this.observedRecordFiles.has("comments.json")) {
         writeJsonAtomic(cmtPath, cleanedDiskComments);
         this.observedRecordFiles.add("comments.json");
         delete this.backedUpCorruption[cmtPath];
@@ -31529,8 +31717,8 @@ var FileStore = class _FileStore {
       return copy;
     });
     const cleanedDiskDecisions = stripUncommitted(diskDecisions);
-    const decPath = path18.join(dir, "decisions.json");
-    if (fs18.existsSync(decPath) || this.observedRecordFiles.has("decisions.json")) {
+    const decPath = path20.join(dir, "decisions.json");
+    if (fs19.existsSync(decPath) || this.observedRecordFiles.has("decisions.json")) {
       writeJsonAtomic(decPath, cleanedDiskDecisions);
       this.observedRecordFiles.add("decisions.json");
       delete this.backedUpCorruption[decPath];
@@ -31548,7 +31736,7 @@ var FileStore = class _FileStore {
     if (this.disposed || this.snapshotOnly) return;
     try {
       withFileLock(
-        path18.join(this.sessionDir(), ".flush.lock"),
+        path20.join(this.sessionDir(), ".flush.lock"),
         () => this.reconcileUncommittedDecisionRejectionsLocked(),
         { label: "Session flush lock", timeoutMs: 0 }
       );
@@ -31582,11 +31770,11 @@ var FileStore = class _FileStore {
   loadJsonFile(filePath, fallback, options) {
     let bytes2;
     try {
-      if (!fs18.existsSync(filePath)) {
+      if (!fs19.existsSync(filePath)) {
         return fallback;
       }
-      bytes2 = fs18.readFileSync(filePath, "utf-8");
-      if (!options?.readOnly) this.observedRecordFiles.add(path18.basename(filePath));
+      bytes2 = fs19.readFileSync(filePath, "utf-8");
+      if (!options?.readOnly) this.observedRecordFiles.add(path20.basename(filePath));
       return JSON.parse(bytes2);
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
@@ -31595,7 +31783,7 @@ var FileStore = class _FileStore {
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
       if (this.snapshotOnly || options?.readOnly) return fallback;
       try {
-        fs18.copyFileSync(filePath, filePath + ".corrupt");
+        fs19.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes2 !== void 0) this.backedUpCorruption[filePath] = bytes2;
       } catch {
       }
@@ -31665,8 +31853,8 @@ var FileStore = class _FileStore {
   flushRecords(file2, local, key2, salvage, optional2 = false, merge2 = mergeSessionRecords) {
     const baseline = this.recordBaselines[file2] ?? "[]";
     if (file2 === "comments.json" && this.retirementFeedbackBlocked) {
-      const filePath2 = path18.join(this.sessionDir(), file2);
-      const diskBytes2 = fs18.readFileSync(filePath2, "utf8");
+      const filePath2 = path20.join(this.sessionDir(), file2);
+      const diskBytes2 = fs19.readFileSync(filePath2, "utf8");
       const disk = this.validateRetirementComments(JSON.parse(diskBytes2));
       const pending = this.validateRetirementComments(local);
       const merged2 = this.validateRetirementComments(mergeSessionRecords(JSON.parse(baseline), pending, disk, (c) => c.id));
@@ -31682,11 +31870,11 @@ var FileStore = class _FileStore {
     const serialized = JSON.stringify(local);
     const dirty = serialized !== baseline;
     if (!dirty) return local;
-    const filePath = path18.join(this.sessionDir(), file2);
+    const filePath = path20.join(this.sessionDir(), file2);
     let raw2;
     let diskBytes;
     try {
-      diskBytes = fs18.readFileSync(filePath, "utf8");
+      diskBytes = fs19.readFileSync(filePath, "utf8");
       raw2 = JSON.parse(diskBytes);
       this.observedRecordFiles.add(file2);
     } catch (err) {
@@ -31714,7 +31902,7 @@ var FileStore = class _FileStore {
     this.assertWritable();
     const reviewConflict = this.reviewConflict;
     try {
-      withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+      withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
         if (this.rejectionReconcilePending) {
           this.reconcileUncommittedDecisionRejectionsLocked();
         }
@@ -31802,7 +31990,7 @@ var FileStore = class _FileStore {
             true
           );
         });
-        const metricsPath2 = path18.join(this.sessionDir(), "metrics.json");
+        const metricsPath2 = path20.join(this.sessionDir(), "metrics.json");
         if (!artifactWriteBlocked && this.reviewLatencies.length > this.flushedLatencyCount) {
           attempt(() => {
             const raw2 = this.loadJsonFile(metricsPath2, []);
@@ -31940,7 +32128,7 @@ var FileStore = class _FileStore {
    */
   touchCodeChangeMarker(at) {
     try {
-      writeJsonAtomic(path18.join(this.basePath, "last-code-change.json"), { at });
+      writeJsonAtomic(path20.join(this.basePath, "last-code-change.json"), { at });
     } catch {
     }
   }
@@ -31950,7 +32138,7 @@ var FileStore = class _FileStore {
     const content = artifact.content;
     if (content.reviewIntent === "external") return [];
     const files = artifact.type === "code_change" ? [content.filePath] : artifact.type === "changeset" && Array.isArray(content.files) ? content.files.map((f) => f?.path) : [];
-    return [...new Set(files.filter((f) => typeof f === "string" && f.trim().length > 0).map((f) => canonicalizeWorktreePath(path18.resolve(this.projectRoot, f)).path))];
+    return [...new Set(files.filter((f) => typeof f === "string" && f.trim().length > 0).map((f) => canonicalizeWorktreePath(path20.resolve(this.projectRoot, f)).path))];
   }
   codeCheckpointPath(filePath) {
     return checkpointReceiptPath(this.basePath, this.sessionId, filePath);
@@ -31961,7 +32149,7 @@ var FileStore = class _FileStore {
     for (const filePath of this.checkpointFiles(artifact)) {
       try {
         const markerPath = this.codeCheckpointPath(filePath);
-        fs18.mkdirSync(path18.dirname(markerPath), { recursive: true });
+        fs19.mkdirSync(path20.dirname(markerPath), { recursive: true });
         writeJsonAtomic(markerPath, {
           version: 1,
           at: artifact.createdAt,
@@ -31984,7 +32172,7 @@ var FileStore = class _FileStore {
   writePresentationStamp(artifact, filePath) {
     const stampPath = presentationStampPath(this.basePath, this.sessionId, filePath);
     try {
-      fs18.mkdirSync(path18.dirname(stampPath), { recursive: true });
+      fs19.mkdirSync(path20.dirname(stampPath), { recursive: true });
       writeJsonAtomic(stampPath, {
         version: 1,
         at: artifact.createdAt,
@@ -31994,7 +32182,7 @@ var FileStore = class _FileStore {
       });
     } catch {
       try {
-        fs18.unlinkSync(stampPath);
+        fs19.unlinkSync(stampPath);
       } catch {
       }
       this.clearCheckpointReminders(filePath);
@@ -32011,24 +32199,24 @@ var FileStore = class _FileStore {
     try {
       const root = reminderRoot(this.basePath);
       if (!isRealDirectory(root)) return;
-      const realRoot = fs18.realpathSync(root);
+      const realRoot = fs19.realpathSync(root);
       const inside = (target) => {
-        const rel = path18.relative(realRoot, fs18.realpathSync(target));
-        return rel !== "" && !rel.startsWith("..") && !path18.isAbsolute(rel);
+        const rel = path20.relative(realRoot, fs19.realpathSync(target));
+        return rel !== "" && !rel.startsWith("..") && !path20.isAbsolute(rel);
       };
       const key2 = checkpointFileKey(filePath);
-      for (const owner of fs18.readdirSync(root)) {
+      for (const owner of fs19.readdirSync(root)) {
         try {
-          const fileDir = path18.join(root, owner, key2);
-          if (!isRealDirectory(path18.join(root, owner)) || !isRealDirectory(fileDir) || !inside(fileDir)) continue;
-          for (const name of fs18.readdirSync(fileDir)) {
+          const fileDir = path20.join(root, owner, key2);
+          if (!isRealDirectory(path20.join(root, owner)) || !isRealDirectory(fileDir) || !inside(fileDir)) continue;
+          for (const name of fs19.readdirSync(fileDir)) {
             if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
-            const record3 = path18.join(fileDir, name);
+            const record3 = path20.join(fileDir, name);
             try {
-              if (!fs18.lstatSync(record3).isFile() || !inside(record3)) continue;
-              const r = JSON.parse(fs18.readFileSync(record3, "utf8"));
+              if (!fs19.lstatSync(record3).isFile() || !inside(record3)) continue;
+              const r = JSON.parse(fs19.readFileSync(record3, "utf8"));
               if (!isReminderRecordFor(r, filePath, this.sessionId)) continue;
-              fs18.unlinkSync(record3);
+              fs19.unlinkSync(record3);
             } catch {
             }
           }
@@ -32042,8 +32230,8 @@ var FileStore = class _FileStore {
     for (const filePath of this.checkpointFiles(artifact)) {
       try {
         const markerPath = this.codeCheckpointPath(filePath);
-        const marker = JSON.parse(fs18.readFileSync(markerPath, "utf8"));
-        if (marker.artifactId === artifact.id) fs18.unlinkSync(markerPath);
+        const marker = JSON.parse(fs19.readFileSync(markerPath, "utf8"));
+        if (marker.artifactId === artifact.id) fs19.unlinkSync(markerPath);
       } catch {
       }
     }
@@ -32079,12 +32267,12 @@ var FileStore = class _FileStore {
     if (!input.artifactId || !Number.isInteger(input.expectedVersion) || input.expectedVersion < 1 || !input.reason.trim() || !["withdraw", "revise"].includes(input.door) || !["retract", "obsolete"].includes(input.mode) || input.door === "withdraw" && input.mode !== "retract") {
       return { kind: "ineligible", message: "Invalid retirement request." };
     }
-    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
       const read = (file2) => {
-        const filePath = path18.join(this.sessionDir(), file2);
+        const filePath = path20.join(this.sessionDir(), file2);
         let raw2;
         try {
-          raw2 = JSON.parse(fs18.readFileSync(filePath, "utf8"));
+          raw2 = JSON.parse(fs19.readFileSync(filePath, "utf8"));
         } catch (error51) {
           if (errorCode(error51) === "ENOENT" && !this.observedRecordFiles.has(file2)) return [];
           throw error51;
@@ -32509,7 +32697,7 @@ var FileStore = class _FileStore {
    *  a refused re-anchor writes nothing, not even other buffered rows). */
   updateDurableCommentsIf(update) {
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
-    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
       const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       const comments = merged.map((comment) => ({ ...comment }));
       const { result: result2, write } = update(comments);
@@ -32522,7 +32710,7 @@ var FileStore = class _FileStore {
   readArtifactsUnderLock() {
     let disk = [];
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      const raw2 = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "artifacts.json"), "utf8"));
       if (!Array.isArray(raw2)) throw new Error("Unreadable page artifact history.");
       disk = raw2.filter((a) => ArtifactSchema.safeParse(a).success);
     } catch (error51) {
@@ -32534,7 +32722,7 @@ var FileStore = class _FileStore {
   }
   /** Caller holds the session flush lock. Validate raw input before merging. */
   readDurablePageRevisionFeedback(parentId, proof, allowBuffered) {
-    const artifacts = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
+    const artifacts = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "artifacts.json"), "utf8"));
     if (!Array.isArray(artifacts) || artifacts.some((a) => !ArtifactSchema.safeParse(a).success)) {
       throw new Error("Unreadable page revision artifact history.");
     }
@@ -32547,10 +32735,10 @@ var FileStore = class _FileStore {
   }
   readDurableComments(allowBuffered, fields = RetirementCommentFields) {
     const file2 = "comments.json";
-    const filePath = path18.join(this.sessionDir(), file2);
+    const filePath = path20.join(this.sessionDir(), file2);
     let diskBytes;
     try {
-      diskBytes = fs18.readFileSync(filePath, "utf8");
+      diskBytes = fs19.readFileSync(filePath, "utf8");
     } catch (error51) {
       if (errorCode(error51) !== "ENOENT" || this.observedRecordFiles.has(file2) || !allowBuffered) throw error51;
     }
@@ -32571,7 +32759,7 @@ var FileStore = class _FileStore {
   /** Validate the bound selection under the same lock used by disk writers. */
   preparePageRevisionFeedback(parentId, proof, create) {
     this.assertAuthorizationReadable();
-    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
       const { artifacts, merged, filePath, diskBytes, current } = this.readDurablePageRevisionFeedback(parentId, proof, true);
       const counts = new Map(merged.map((comment) => [comment.id, comment.reanchors?.length ?? 0]));
       if (proof.commentIds.some((id, i) => {
@@ -32601,7 +32789,7 @@ var FileStore = class _FileStore {
   acknowledgePageRevisionFeedback(parentId, proof, verifyRevision) {
     this.assertAuthorizationReadable();
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
-    return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+    return withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
       const { artifacts, merged, filePath, diskBytes } = this.readDurablePageRevisionFeedback(parentId, proof, false);
       verifyRevision(artifacts);
       const selected = new Map(proof.commentIds.map((id, i) => [id, proof.reanchorCounts?.[i] ?? 0]));
@@ -32970,7 +33158,7 @@ var FileStore = class _FileStore {
   replyStandaloneComment(input, prepare) {
     this.assertAuthorizationReadable();
     return this.updateDurableCommentsIf((comments) => {
-      const artifacts = external_exports.array(ArtifactSchema).parse(JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8")));
+      const artifacts = external_exports.array(ArtifactSchema).parse(JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "artifacts.json"), "utf8")));
       if (new Set(artifacts.map((a) => a.id)).size !== artifacts.length || artifacts.some((a) => a.sessionId !== this.sessionId)) {
         throw new Error("Standalone reply artifact history is ambiguous.");
       }
@@ -33440,14 +33628,14 @@ var FileStore = class _FileStore {
     try {
       if (this.reviewConflict) throw this.reviewConflict;
       try {
-        withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+        withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
           if (this.reviewConflict) throw this.reviewConflict;
           const dir = this.sessionDir();
-          const artPath = path18.join(dir, "artifacts.json");
+          const artPath = path20.join(dir, "artifacts.json");
           let artDiskBytes;
           let artRaw = [];
           try {
-            artDiskBytes = fs18.readFileSync(artPath, "utf8");
+            artDiskBytes = fs19.readFileSync(artPath, "utf8");
             artRaw = JSON.parse(artDiskBytes);
           } catch (err) {
             const knownCorruption = err instanceof SyntaxError && artDiskBytes !== void 0 && this.backedUpCorruption[artPath] === artDiskBytes;
@@ -33463,11 +33651,11 @@ var FileStore = class _FileStore {
             (r) => r.id
           );
           const snapDisk = (file2) => {
-            const filePath = path18.join(dir, file2);
+            const filePath = path20.join(dir, file2);
             let bytes2;
             let exists = false;
             try {
-              bytes2 = fs18.readFileSync(filePath, "utf8");
+              bytes2 = fs19.readFileSync(filePath, "utf8");
               exists = true;
             } catch (err) {
               if (errorCode(err) !== "ENOENT") throw err;
@@ -33484,7 +33672,7 @@ var FileStore = class _FileStore {
             if (snap.exists && snap.bytes !== void 0) {
               writeStringAtomic(snap.filePath, snap.bytes);
             } else if (!snap.exists) {
-              fs18.rmSync(snap.filePath, { force: true });
+              fs19.rmSync(snap.filePath, { force: true });
             }
             if (snap.baseline !== void 0) this.recordBaselines[file2] = snap.baseline;
             else delete this.recordBaselines[file2];
@@ -33544,7 +33732,7 @@ var FileStore = class _FileStore {
             } catch {
             }
           }
-          const metricsPath2 = path18.join(dir, "metrics.json");
+          const metricsPath2 = path20.join(dir, "metrics.json");
           if (this.reviewLatencies.length > this.flushedLatencyCount) {
             try {
               const raw2 = this.loadJsonFile(metricsPath2, []);
@@ -33583,7 +33771,7 @@ var FileStore = class _FileStore {
     const prevRejection = structuredClone(dec.rejection);
     mutate(dec.rejection);
     try {
-      withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+      withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
         this.assertAuthorizationReadable();
         this.decisions = new Map(
           this.flushRecords(
@@ -33618,9 +33806,9 @@ var FileStore = class _FileStore {
     const pending = this.pendingRejections.get(decisionId);
     if (!pending) return false;
     try {
-      const arts = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
-      const comments = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "comments.json"), "utf8"));
-      const decs = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "decisions.json"), "utf8"));
+      const arts = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      const comments = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "comments.json"), "utf8"));
+      const decs = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "decisions.json"), "utf8"));
       const artOnDisk = Array.isArray(arts) ? arts.find((a) => a?.id === pending.prevBacking.id) : void 0;
       const artDurable = !!artOnDisk && artOnDisk.status === "rejected" && (artOnDisk.statusHistory ?? []).some((h) => h.status === "rejected" && h.feedbackCommentId === pending.feedbackCommentId);
       const commentDurable = Array.isArray(comments) && comments.some(
@@ -33654,7 +33842,7 @@ var FileStore = class _FileStore {
     const written = pending?.writtenResponse;
     if (!written) return false;
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "decisions.json"), "utf8"));
+      const raw2 = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "decisions.json"), "utf8"));
       const onDisk = Array.isArray(raw2) ? raw2.find((d) => d?.decisionId === decisionId)?.response : void 0;
       const durable = !!onDisk && onDisk.optionId === written.optionId && (onDisk.reasoning ?? null) === (written.reasoning ?? null) && (onDisk.requestId ?? null) === (written.requestId ?? null);
       if (durable) {
@@ -33767,7 +33955,7 @@ var FileStore = class _FileStore {
    *  problem means "not proven". */
   isPickOnDisk(decisionId, optionId) {
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "decisions.json"), "utf8"));
+      const raw2 = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "decisions.json"), "utf8"));
       const row = Array.isArray(raw2) ? raw2.find((d) => d?.decisionId === decisionId) : void 0;
       return row?.response?.optionId === optionId;
     } catch {
@@ -34292,7 +34480,7 @@ var FileStore = class _FileStore {
     if (!local || !baseline) return null;
     let disk;
     try {
-      const raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
+      const raw2 = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "artifacts.json"), "utf8"));
       disk = _FileStore.salvageArray(`${this.sessionId}:artifacts.json (preview)`, raw2, "id").find((a) => a.id === artifactId);
     } catch {
       return null;
@@ -34714,7 +34902,7 @@ var FileStore = class _FileStore {
   }
   readPreferences(options) {
     if (this.demoPreferences) return this.demoPreferences;
-    const prefsPath = path18.join(this.basePath, "preferences.json");
+    const prefsPath = path20.join(this.basePath, "preferences.json");
     return _FileStore.salvageRecord("preferences.json", this.loadJsonFile(prefsPath, {}, options), {});
   }
   /**
@@ -34737,8 +34925,8 @@ var FileStore = class _FileStore {
       mutate(this.demoPreferences);
       return;
     }
-    fs18.mkdirSync(this.basePath, { recursive: true });
-    const prefsPath = path18.join(this.basePath, "preferences.json");
+    fs19.mkdirSync(this.basePath, { recursive: true });
+    const prefsPath = path20.join(this.basePath, "preferences.json");
     withFileLock(`${prefsPath}.lock`, () => {
       const prefs = this.readPreferences();
       if (!mutate(prefs)) return;
@@ -34776,7 +34964,7 @@ var FileStore = class _FileStore {
   mirrorReplayTimer = null;
   static MIRROR_REPLAY_DELAYS_MS = [2e3, 5e3, 15e3, 6e4];
   ledgerMirrorPendingPath() {
-    return path18.join(this.basePath, "ledger-mirror-pending.json");
+    return path20.join(this.basePath, "ledger-mirror-pending.json");
   }
   /**
    * #488 review — is this mirror still eligible, judged from DISK (another
@@ -34788,7 +34976,7 @@ var FileStore = class _FileStore {
   mirrorStillEligible(entry) {
     const prefs = _FileStore.salvageRecord(
       "preferences.json",
-      this.loadJsonFile(path18.join(this.basePath, "preferences.json"), {}),
+      this.loadJsonFile(path20.join(this.basePath, "preferences.json"), {}),
       {}
     );
     if (prefs.globalLedgerPublish !== true) return false;
@@ -34844,7 +35032,7 @@ var FileStore = class _FileStore {
       this.queueLedgerMirror(entry);
       return;
     }
-    if (fs18.existsSync(this.ledgerMirrorPendingPath())) this.replayLedgerMirrorsSafe();
+    if (fs19.existsSync(this.ledgerMirrorPendingPath())) this.replayLedgerMirrorsSafe();
   }
   /** Read the queue, applying its bounds. Malformed entries and entries cut
    *  by the size/age caps are never dropped silently: the file is backed up
@@ -34857,7 +35045,7 @@ var FileStore = class _FileStore {
     if (valid.length !== raw2.length) {
       const backup = `${file2}.corrupt-${Date.now()}`;
       try {
-        fs18.copyFileSync(file2, backup);
+        fs19.copyFileSync(file2, backup);
       } catch {
       }
       console.error(`[deepPairing] ${raw2.length - valid.length} malformed queued ledger mirror(s) skipped; the queue was backed up to ${backup}.`);
@@ -34877,7 +35065,7 @@ var FileStore = class _FileStore {
     const file2 = this.ledgerMirrorPendingPath();
     if (entries.length === 0) {
       try {
-        fs18.unlinkSync(file2);
+        fs19.unlinkSync(file2);
       } catch (err) {
         if (errorCode(err) !== "ENOENT") throw err;
       }
@@ -34886,7 +35074,7 @@ var FileStore = class _FileStore {
     writeJsonAtomic(file2, entries);
   }
   withMirrorQueue(run) {
-    fs18.mkdirSync(this.basePath, { recursive: true });
+    fs19.mkdirSync(this.basePath, { recursive: true });
     return withFileLock(`${this.ledgerMirrorPendingPath()}.lock`, run, {
       label: "Ledger mirror queue lock",
       timeoutMs: PREFERENCES_LOCK_TIMEOUT_MS,
@@ -34931,7 +35119,7 @@ var FileStore = class _FileStore {
    * busy again). Public for tests and for a caller that wants to drain now.
    */
   replayLedgerMirrors() {
-    if (this.isDemoSession || !fs18.existsSync(this.ledgerMirrorPendingPath())) return 0;
+    if (this.isDemoSession || !fs19.existsSync(this.ledgerMirrorPendingPath())) return 0;
     return this.withMirrorQueue(() => {
       const entries = this.readPendingMirrors();
       const keep = [];
@@ -34969,7 +35157,7 @@ var FileStore = class _FileStore {
    *  think nothing was queued and publish a stray counter-approval).
    *  Returns how many were dropped, or "unknown" if the queue lock was busy. */
   cancelQueuedRejections(matcher, retireLocal, onCleanupError) {
-    if (!fs18.existsSync(this.ledgerMirrorPendingPath())) {
+    if (!fs19.existsSync(this.ledgerMirrorPendingPath())) {
       retireLocal();
       return 0;
     }
@@ -35016,7 +35204,7 @@ var FileStore = class _FileStore {
    * accidentally becoming agent context.
    */
   annotationsPath() {
-    return path18.join(this.sessionDir(), "annotations.json");
+    return path20.join(this.sessionDir(), "annotations.json");
   }
   getAnnotations() {
     return this.loadJsonFile(this.annotationsPath(), []);
@@ -35055,12 +35243,12 @@ var FileStore = class _FileStore {
    * show" apart from "couldn't read this" instead of flattening both to 200.
    */
   static readAnnotationsIfSessionExists(projectRoot2, sessionId) {
-    const sessionDir = path18.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-    if (!fs18.existsSync(sessionDir)) return { ok: true, exists: false };
-    const annotationsFile = path18.join(sessionDir, "annotations.json");
-    if (!fs18.existsSync(annotationsFile)) return { ok: true, exists: true, annotations: [] };
+    const sessionDir = path20.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    if (!fs19.existsSync(sessionDir)) return { ok: true, exists: false };
+    const annotationsFile = path20.join(sessionDir, "annotations.json");
+    if (!fs19.existsSync(annotationsFile)) return { ok: true, exists: true, annotations: [] };
     try {
-      const raw2 = fs18.readFileSync(annotationsFile, "utf-8");
+      const raw2 = fs19.readFileSync(annotationsFile, "utf-8");
       const parsed = JSON.parse(raw2);
       if (!Array.isArray(parsed)) {
         return { ok: false, message: `annotations.json did not contain an array (got ${typeof parsed})` };
@@ -35154,7 +35342,7 @@ var FileStore = class _FileStore {
    * evolves separately if needed).
    */
   preflightTracesPath() {
-    return path18.join(this.sessionDir(), "preflight-traces.json");
+    return path20.join(this.sessionDir(), "preflight-traces.json");
   }
   recordPreflightTrace(artifactId, trace) {
     const map2 = _FileStore.salvageRecord(
@@ -35220,7 +35408,7 @@ var FileStore = class _FileStore {
   // cross-session moat (rejectedApproaches / approvedPatterns / guardrails /
   // globalLedgerPublish) that project preferences.json owns.
   sessionPrefsPath() {
-    return path18.join(this.sessionDir(), "session-prefs.json");
+    return path20.join(this.sessionDir(), "session-prefs.json");
   }
   readSessionPrefs() {
     return _FileStore.salvageRecord(
@@ -35276,11 +35464,11 @@ var FileStore = class _FileStore {
     this.assertAuthorizationReadable();
     if (this.isDemoSession) throw new Error("Demo sessions cannot authorize PR review posting");
     try {
-      return withSessionFlushLock(path18.join(this.sessionDir(), ".flush.lock"), () => {
+      return withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
         const baseline = JSON.parse(this.recordBaselines["artifacts.json"] ?? "[]");
         let raw2;
         try {
-          raw2 = JSON.parse(fs18.readFileSync(path18.join(this.sessionDir(), "artifacts.json"), "utf8"));
+          raw2 = JSON.parse(fs19.readFileSync(path20.join(this.sessionDir(), "artifacts.json"), "utf8"));
           this.observedRecordFiles.add("artifacts.json");
         } catch (error51) {
           if (errorCode(error51) !== "ENOENT" || this.observedRecordFiles.has("artifacts.json")) throw error51;
@@ -35378,8 +35566,8 @@ var FileStore = class _FileStore {
    * accessors only: no mkdir, mirror replay, corruption backup or flush. */
   static openSessionSnapshot(projectRoot2, sessionId) {
     if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) return null;
-    const dir = path18.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-    if (!fs18.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+    const dir = path20.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    if (!fs19.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
     const store = new _FileStore(projectRoot2, sessionId, _FileStore.sessionSnapshot);
     return Object.freeze({
       getSessionId: () => store.getSessionId(),
@@ -35418,7 +35606,7 @@ var FileStore = class _FileStore {
 };
 function isRealDirectory(p) {
   try {
-    const st = fs18.lstatSync(p);
+    const st = fs19.lstatSync(p);
     return st.isDirectory() && !st.isSymbolicLink();
   } catch {
     return false;
@@ -35432,12 +35620,12 @@ function isReminderRecordFor(value, filePath, sessionId) {
 }
 
 // src/http/routes.ts
-import fs27 from "node:fs";
-import path32 from "node:path";
+import fs28 from "node:fs";
+import path34 from "node:path";
 
 // src/store/context-bank.ts
-import fs24 from "node:fs";
-import path29 from "node:path";
+import fs25 from "node:fs";
+import path31 from "node:path";
 
 // src/mcp/tools/types.ts
 var PENDING_DRAFT_TYPES = ["research", "spec", "plan", "decision", "code_change", "changeset", "page"];
@@ -35447,8 +35635,8 @@ function isDraftAwaitingReview(a) {
 }
 
 // src/daemon/standalone-closeout.ts
-import fs23 from "node:fs";
-import path28 from "node:path";
+import fs24 from "node:fs";
+import path30 from "node:path";
 
 // src/standalone-session-id.ts
 var REVIEW_SESSION = /^review_[0-9a-f]{8}_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -35461,7 +35649,7 @@ function isStandaloneSessionForProject(id, projectRoot2) {
 }
 
 // src/daemon/standalone-options.ts
-import path20 from "node:path";
+import path22 from "node:path";
 
 // src/mcp/proposal-resolution.ts
 import { createHash as createHash4 } from "node:crypto";
@@ -37478,35 +37666,35 @@ async function handlePresentOptions(ctx, args, standalone) {
 }
 
 // src/daemon/standalone-receipts.ts
-import fs19 from "node:fs";
-import path19 from "node:path";
+import fs20 from "node:fs";
+import path21 from "node:path";
 var receiptDigestSchema = external_exports.string().regex(/^[a-f0-9]{64}$/);
 function readJsonFile(file2) {
   try {
-    return JSON.parse(fs19.readFileSync(file2, "utf8"));
+    return JSON.parse(fs20.readFileSync(file2, "utf8"));
   } catch (err) {
     if (err instanceof Error && "code" in err && err.code === "ENOENT") return void 0;
     throw err;
   }
 }
 function readRegularJsonFile(file2) {
-  const expected = fs19.lstatSync(file2, { throwIfNoEntry: false });
+  const expected = fs20.lstatSync(file2, { throwIfNoEntry: false });
   if (!expected) return void 0;
   if (!expected.isFile()) throw new Error("Standalone review record is not a regular file.");
-  const flags = fs19.constants.O_RDONLY | (fs19.constants.O_NOFOLLOW ?? 0) | (fs19.constants.O_NONBLOCK ?? 0);
-  const fd = fs19.openSync(file2, flags);
+  const flags = fs20.constants.O_RDONLY | (fs20.constants.O_NOFOLLOW ?? 0) | (fs20.constants.O_NONBLOCK ?? 0);
+  const fd = fs20.openSync(file2, flags);
   try {
-    const opened = fs19.fstatSync(fd);
+    const opened = fs20.fstatSync(fd);
     if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
       throw new Error("Standalone review record changed while it was opened.");
     }
-    return JSON.parse(fs19.readFileSync(fd, "utf8"));
+    return JSON.parse(fs20.readFileSync(fd, "utf8"));
   } finally {
-    fs19.closeSync(fd);
+    fs20.closeSync(fd);
   }
 }
 function readSessionRecord(dir, file2, key2, id) {
-  const raw2 = readJsonFile(path19.join(dir, file2));
+  const raw2 = readJsonFile(path21.join(dir, file2));
   if (raw2 === void 0) return void 0;
   const rows = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(raw2).filter((row) => row[key2] === id);
   if (rows.length > 1) throw new Error("Standalone review history has conflicting records.");
@@ -37535,11 +37723,11 @@ var receiptSchema = external_exports.object({
   committed: external_exports.literal(true).optional()
 }).strict();
 function optionsIdentity(projectRoot2, sessionId, operationId) {
-  const dir = path20.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const dir = path22.join(projectRoot2, ".deeppairing", "sessions", sessionId);
   const key2 = standaloneOperationKey(projectRoot2, sessionId, "present_options", operationId);
   return {
     dir,
-    receiptPath: path20.join(dir, `present-options-${operationId}.json`),
+    receiptPath: path22.join(dir, `present-options-${operationId}.json`),
     artifactId: `art_${key2}`,
     decisionId: `dec_${key2}`
   };
@@ -37576,7 +37764,7 @@ function optionsOperation(projectRoot2, store, operationId, broadcast) {
   const sessionId = store.getSessionId();
   const { dir, receiptPath: receiptPath2, artifactId, decisionId } = optionsIdentity(projectRoot2, sessionId, operationId);
   const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path20.join(dir, ".standalone-options.lock"), run);
+  const lock = (run) => withFileLock(path22.join(dir, ".standalone-options.lock"), run);
   const readReceipt = () => receiptSchema.parse(readJsonFile(receiptPath2));
   function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
     const diskArtifact = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
@@ -37700,11 +37888,11 @@ async function presentStandaloneOptions(projectRoot2, store, operationId, args, 
 }
 
 // src/daemon/standalone-page.ts
-import path22 from "node:path";
+import path24 from "node:path";
 
 // src/mcp/tools/present-page.ts
-import fs20 from "node:fs";
-import path21 from "node:path";
+import fs21 from "node:fs";
+import path23 from "node:path";
 
 // src/mcp/page-anchor-relocate.ts
 var LATIN1_NAMES = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" ");
@@ -38493,33 +38681,33 @@ function refuse(message) {
   };
 }
 function isWithin(root, target) {
-  const rel = path21.relative(root, target);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path21.sep}`) && !path21.isAbsolute(rel);
+  const rel = path23.relative(root, target);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path23.sep}`) && !path23.isAbsolute(rel);
 }
 function nativeRealpath(p) {
   try {
-    return fs20.realpathSync.native(p);
+    return fs21.realpathSync.native(p);
   } catch {
     try {
-      return fs20.realpathSync(p);
+      return fs21.realpathSync(p);
     } catch {
       return p;
     }
   }
 }
 function isInDaemonDir(root, target) {
-  const first = path21.relative(root, target).split(path21.sep)[0] ?? "";
+  const first = path23.relative(root, target).split(path23.sep)[0] ?? "";
   return first.toLowerCase() === ".deeppairing";
 }
 function readPageSource(projectRoot2, requested) {
   if (requested.includes("\0")) return refuse("`path` contains a NUL byte.");
   let rootReal;
   try {
-    rootReal = fs20.realpathSync(projectRoot2);
+    rootReal = fs21.realpathSync(projectRoot2);
   } catch {
     return refuse("the project root could not be resolved, so `path` cannot be checked. Pass the page inline as `html`.");
   }
-  const lexical = path21.resolve(projectRoot2, requested);
+  const lexical = path23.resolve(projectRoot2, requested);
   if (!isWithin(projectRoot2, lexical) && !isWithin(rootReal, lexical)) {
     return refuse(`\`path\` "${requested}" is outside the project root. Write the page inside the project, or pass it inline as \`html\`.`);
   }
@@ -38528,7 +38716,7 @@ function readPageSource(projectRoot2, requested) {
   }
   let real;
   try {
-    real = fs20.realpathSync(lexical);
+    real = fs21.realpathSync(lexical);
   } catch {
     return refuse(`no file at \`path\` "${requested}" (resolved inside the project root).`);
   }
@@ -38538,10 +38726,10 @@ function readPageSource(projectRoot2, requested) {
   if (isInDaemonDir(nativeRealpath(rootReal), nativeRealpath(real))) {
     return refuse(`\`path\` "${requested}" resolves (through a symlink) into .deeppairing/, deepPairing's own state directory.`);
   }
-  const { O_RDONLY, O_NOFOLLOW: O_NOFOLLOW2, O_NONBLOCK: O_NONBLOCK2 } = fs20.constants;
+  const { O_RDONLY, O_NOFOLLOW: O_NOFOLLOW2, O_NONBLOCK: O_NONBLOCK2 } = fs21.constants;
   let fd;
   try {
-    fd = fs20.openSync(real, O_RDONLY | (O_NOFOLLOW2 ?? 0) | (O_NONBLOCK2 ?? 0));
+    fd = fs21.openSync(real, O_RDONLY | (O_NOFOLLOW2 ?? 0) | (O_NONBLOCK2 ?? 0));
   } catch {
     return refuse(`\`path\` "${requested}" could not be opened.`);
   }
@@ -38549,20 +38737,20 @@ function readPageSource(projectRoot2, requested) {
   try {
     let again;
     try {
-      again = fs20.realpathSync(lexical);
+      again = fs21.realpathSync(lexical);
     } catch {
       return refuse(`\`path\` "${requested}" changed while it was being read.`);
     }
     if (again !== real || !isWithin(rootReal, again)) {
       return refuse(`\`path\` "${requested}" changed while it was being read.`);
     }
-    const stat = fs20.fstatSync(fd);
+    const stat = fs21.fstatSync(fd);
     if (!stat.isFile()) return refuse(`\`path\` "${requested}" is not a regular file.`);
     if (stat.size > PAGE_HTML_MAX_BYTES) return { ok: false, error: pageTooLargeError("present_page", stat.size) };
     const buf = Buffer.alloc(PAGE_HTML_MAX_BYTES + 1);
     let total = 0;
     while (total < buf.length) {
-      const got = fs20.readSync(fd, buf, total, buf.length - total, total);
+      const got = fs21.readSync(fd, buf, total, buf.length - total, total);
       if (got === 0) break;
       total += got;
     }
@@ -38572,12 +38760,12 @@ function readPageSource(projectRoot2, requested) {
     return refuse(`\`path\` "${requested}" could not be read.`);
   } finally {
     try {
-      fs20.closeSync(fd);
+      fs21.closeSync(fd);
     } catch {
     }
   }
   if (!html.trim()) return refuse(`the file at \`path\` "${requested}" is empty.`);
-  const sourcePath = path21.relative(rootReal, real).split(path21.sep).join("/");
+  const sourcePath = path23.relative(rootReal, real).split(path23.sep).join("/");
   return { ok: true, html, sourcePath };
 }
 async function presentPage(ctx, args, opts = {}) {
@@ -38680,7 +38868,7 @@ var receiptSchema2 = external_exports.object({
   committed: external_exports.literal(true).optional()
 }).strict();
 function isClientRelativePath(p) {
-  return !path22.isAbsolute(p) && !path22.win32.isAbsolute(p) && !/^[\\/]/.test(p) && !p.includes("\0");
+  return !path24.isAbsolute(p) && !path24.win32.isAbsolute(p) && !/^[\\/]/.test(p) && !p.includes("\0");
 }
 function contentDigest(content) {
   const { title: _title, ...payload } = PageContentSchema.parse(content);
@@ -38695,10 +38883,10 @@ function inputRefusal(message) {
   };
 }
 function pageIdentity(projectRoot2, sessionId, operationId) {
-  const dir = path22.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const dir = path24.join(projectRoot2, ".deeppairing", "sessions", sessionId);
   return {
     dir,
-    receiptPath: path22.join(dir, `present-page-${operationId}.json`),
+    receiptPath: path24.join(dir, `present-page-${operationId}.json`),
     artifactId: `art_${standaloneOperationKey(projectRoot2, sessionId, "present_page", operationId)}`
   };
 }
@@ -38744,7 +38932,7 @@ function pageOperation(projectRoot2, store, operationId) {
   const sessionId = store.getSessionId();
   const { dir, receiptPath: receiptPath2, artifactId } = pageIdentity(projectRoot2, sessionId, operationId);
   const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path22.join(dir, ".standalone-page.lock"), run);
+  const lock = (run) => withFileLock(path24.join(dir, ".standalone-page.lock"), run);
   const readReceipt = () => receiptSchema2.parse(readJsonFile(receiptPath2));
   function recover(receipt, verifyOnly = false, durableOnly = false, snapshot) {
     const disk = snapshot ? snapshot.record("artifacts.json", "id", artifactId) : readSessionRecord(dir, "artifacts.json", "id", artifactId);
@@ -38845,14 +39033,14 @@ async function presentStandalonePage(projectRoot2, store, operationId, input, po
 }
 
 // src/daemon/standalone-revise-page.ts
-import path26 from "node:path";
+import path28 from "node:path";
 
 // src/mcp/skeleton-snapshot.ts
-import path25 from "node:path";
+import path27 from "node:path";
 
 // src/skeleton-scope.ts
-import fs21 from "node:fs";
-import path23 from "node:path";
+import fs22 from "node:fs";
+import path25 from "node:path";
 var SKEL_TODO = "SKEL_TODO";
 var SKELETON_SCOPE_DIR = "skeleton-scopes";
 var SKELETON_SCOPE_MAX_AGE_MS = 8 * 60 * 60 * 1e3;
@@ -38923,13 +39111,13 @@ var BINARY_FILE = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz
 function scanFile(root, abs, fences, errors) {
   let text;
   try {
-    if (fs21.statSync(abs).size > 1e6) return;
-    text = fs21.readFileSync(abs, "utf-8");
+    if (fs22.statSync(abs).size > 1e6) return;
+    text = fs22.readFileSync(abs, "utf-8");
   } catch {
     return;
   }
   if (!text.includes("SKEL[")) return;
-  const rel = path23.relative(root, abs).split(path23.sep).join("/");
+  const rel = path25.relative(root, abs).split(path25.sep).join("/");
   try {
     fences.push(...scanSkeletonText(text, rel));
   } catch (err) {
@@ -38941,7 +39129,7 @@ function scanSkeletonFences(root, opts = {}) {
   const errors = [];
   if (opts.files && opts.files.length > 0) {
     for (const f of new Set(opts.files)) {
-      const abs = path23.resolve(root, f);
+      const abs = path25.resolve(root, f);
       if (within(root, abs)) scanFile(root, abs, fences, errors);
     }
     return { fences, errors, truncated: false };
@@ -38952,7 +39140,7 @@ function scanSkeletonFences(root, opts = {}) {
   const walk = (dir) => {
     let entries;
     try {
-      entries = fs21.readdirSync(dir, { withFileTypes: true });
+      entries = fs22.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -38961,7 +39149,7 @@ function scanSkeletonFences(root, opts = {}) {
         truncated = true;
         return;
       }
-      const abs = path23.join(dir, e.name);
+      const abs = path25.join(dir, e.name);
       if (e.isDirectory()) {
         if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) walk(abs);
         continue;
@@ -38989,7 +39177,7 @@ function planDeclaredFiles(content) {
   return [...new Set(out)];
 }
 function skeletonScopeDir(projectRoot2) {
-  return path23.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
+  return path25.join(projectRoot2, ".deeppairing", SKELETON_SCOPE_DIR);
 }
 function scopeFileName(artifactId) {
   return /^[A-Za-z0-9_-]{1,80}$/.test(artifactId) ? `${artifactId}.json` : null;
@@ -39015,14 +39203,14 @@ function parseScope(raw2, now) {
 function readSkeletonScopes(projectRoot2, now = Date.now()) {
   let names;
   try {
-    names = fs21.readdirSync(skeletonScopeDir(projectRoot2)).filter((n) => n.endsWith(".json"));
+    names = fs22.readdirSync(skeletonScopeDir(projectRoot2)).filter((n) => n.endsWith(".json"));
   } catch {
     return [];
   }
   const out = [];
   for (const n of names) {
     try {
-      const scope = parseScope(JSON.parse(fs21.readFileSync(path23.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
+      const scope = parseScope(JSON.parse(fs22.readFileSync(path25.join(skeletonScopeDir(projectRoot2), n), "utf-8")), now);
       if (scope) out.push(scope);
     } catch {
     }
@@ -39032,16 +39220,16 @@ function readSkeletonScopes(projectRoot2, now = Date.now()) {
 function writeSkeletonScope(projectRoot2, scope) {
   const name = scopeFileName(scope.artifactId);
   if (!name) return;
-  const file2 = path23.join(skeletonScopeDir(projectRoot2), name);
+  const file2 = path25.join(skeletonScopeDir(projectRoot2), name);
   try {
     if (scope.activeSkelIds.length === 0 && !scope.reshape) {
-      fs21.rmSync(file2, { force: true });
+      fs22.rmSync(file2, { force: true });
       return;
     }
-    fs21.mkdirSync(path23.dirname(file2), { recursive: true });
+    fs22.mkdirSync(path25.dirname(file2), { recursive: true });
     const tmp = `${file2}.tmp.${process.pid}.${Date.now()}`;
-    fs21.writeFileSync(tmp, JSON.stringify(scope, null, 2));
-    fs21.renameSync(tmp, file2);
+    fs22.writeFileSync(tmp, JSON.stringify(scope, null, 2));
+    fs22.renameSync(tmp, file2);
   } catch {
   }
 }
@@ -39058,14 +39246,14 @@ function readSkeletonScopeFile(projectRoot2, artifactId, now = Date.now()) {
   const name = scopeFileName(artifactId);
   if (!name) return null;
   try {
-    return parseScope(JSON.parse(fs21.readFileSync(path23.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
+    return parseScope(JSON.parse(fs22.readFileSync(path25.join(skeletonScopeDir(projectRoot2), name), "utf-8")), now);
   } catch {
     return null;
   }
 }
 function within(dir, abs) {
-  const rel = path23.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path23.isAbsolute(rel);
+  const rel = path25.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path25.isAbsolute(rel);
 }
 
 // src/mcp/skeleton-drift.ts
@@ -39312,8 +39500,8 @@ function exteriorDriftParts(drift) {
 }
 
 // src/mcp/skeleton-read.ts
-import fs22 from "node:fs";
-import path24 from "node:path";
+import fs23 from "node:fs";
+import path26 from "node:path";
 var SKELETON_SNAPSHOT_LIMITS = {
   maxFiles: 12,
   maxFileBytes: 48 * 1024,
@@ -39324,15 +39512,15 @@ var MAX_RENAME_FILE_BYTES = 256 * 1024;
 var MAX_RENAME_TOTAL_BYTES = 2 * 1024 * 1024;
 var MAX_RENAME_ENTRIES = 200;
 function within2(dir, abs) {
-  const rel = path24.relative(dir, abs);
-  return rel === "" || !rel.startsWith("..") && !path24.isAbsolute(rel);
+  const rel = path26.relative(dir, abs);
+  return rel === "" || !rel.startsWith("..") && !path26.isAbsolute(rel);
 }
 function normalizeSkeletonPath(root, raw2) {
   if (typeof raw2 !== "string" || !raw2.trim() || raw2.includes("\0")) return null;
   const spelled = raw2.trim().replace(/\\/g, "/");
-  const abs = path24.resolve(root, spelled);
-  if (!within2(root, abs) || abs === path24.resolve(root)) return null;
-  return path24.relative(root, abs).split(path24.sep).join("/");
+  const abs = path26.resolve(root, spelled);
+  if (!within2(root, abs) || abs === path26.resolve(root)) return null;
+  return path26.relative(root, abs).split(path26.sep).join("/");
 }
 function isDeniedSegment(segment) {
   const s = segment.toLowerCase();
@@ -39343,35 +39531,35 @@ function isDeniedPath(rel) {
   if (segs.some(isDeniedSegment)) return true;
   return ruleForRelPath(rel.toLowerCase())?.category === "secrets";
 }
-var O_NOFOLLOW = fs22.constants.O_NOFOLLOW ?? 0;
-var O_NONBLOCK = fs22.constants.O_NONBLOCK ?? 0;
+var O_NOFOLLOW = fs23.constants.O_NOFOLLOW ?? 0;
+var O_NONBLOCK = fs23.constants.O_NONBLOCK ?? 0;
 function readConfined(root, rel, limits) {
   if (isDeniedPath(rel)) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
   let realRoot;
   let realAbs;
   try {
-    realRoot = fs22.realpathSync(root);
+    realRoot = fs23.realpathSync(root);
   } catch {
     return { ok: false, reason: "the project root is unreadable" };
   }
   try {
-    realAbs = fs22.realpathSync(path24.resolve(root, rel));
+    realAbs = fs23.realpathSync(path26.resolve(root, rel));
   } catch {
     return { ok: false, reason: "not on disk" };
   }
   if (!within2(realRoot, realAbs)) return { ok: false, reason: "it resolves outside the project (symlink)" };
-  if (isDeniedPath(path24.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
+  if (isDeniedPath(path26.relative(realRoot, realAbs))) return { ok: false, reason: "a protected path \u2014 never snapshotted" };
   let fd;
   try {
-    fd = fs22.openSync(realAbs, fs22.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    fd = fs23.openSync(realAbs, fs23.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
   } catch {
     return { ok: false, reason: "unreadable" };
   }
   try {
-    const st = fs22.fstatSync(fd);
+    const st = fs23.fstatSync(fd);
     if (!st.isFile()) return { ok: false, reason: "not a regular file" };
     try {
-      const named = fs22.statSync(realAbs);
+      const named = fs23.statSync(realAbs);
       if (named.dev !== st.dev || named.ino !== st.ino) return { ok: false, reason: "it changed while being read" };
     } catch {
       return { ok: false, reason: "it changed while being read" };
@@ -39380,7 +39568,7 @@ function readConfined(root, rel, limits) {
     const buf = Buffer.alloc(st.size);
     let off = 0;
     while (off < st.size) {
-      const n = fs22.readSync(fd, buf, off, st.size - off, off);
+      const n = fs23.readSync(fd, buf, off, st.size - off, off);
       if (n <= 0) break;
       off += n;
     }
@@ -39391,7 +39579,7 @@ function readConfined(root, rel, limits) {
     return { ok: false, reason: "unreadable" };
   } finally {
     try {
-      fs22.closeSync(fd);
+      fs23.closeSync(fd);
     } catch {
     }
   }
@@ -39401,7 +39589,7 @@ function checkSkeletonExteriorDrift(content, opts = {}) {
   try {
     const visuals = (Array.isArray(content?.visuals) ? content.visuals : []).filter((v2) => v2 && typeof v2 === "object" && v2.kind === "annotated_code" && isSkeletonApprovedVisualId2(v2.id) && v2.skeleton);
     if (visuals.length === 0) return empty;
-    const root = path24.resolve(opts.root ?? (() => {
+    const root = path26.resolve(opts.root ?? (() => {
       const r = resolveProjectRoot();
       return r.worktree?.workspaceRoot ?? r.projectRoot;
     })());
@@ -39427,10 +39615,10 @@ function checkSkeletonExteriorDrift(content, opts = {}) {
         const fences0 = visuals.find((v2) => (v2.filePath ?? v2.id.slice(SKELETON_VISUAL_PREFIX2.length)) === from)?.skeleton?.fences ?? [];
         if (fences0.length === 0) continue;
         const want = new Map(fences0.map((f) => [f.id, f.title]));
-        const dir = path24.posix.dirname(from);
+        const dir = path26.posix.dirname(from);
         let names;
         try {
-          names = fs22.readdirSync(path24.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
+          names = fs23.readdirSync(path26.resolve(root, dir)).slice(0, MAX_RENAME_ENTRIES);
         } catch {
           continue;
         }
@@ -39440,7 +39628,7 @@ function checkSkeletonExteriorDrift(content, opts = {}) {
           if (known.has(rel)) continue;
           let size;
           try {
-            const st = fs22.statSync(path24.resolve(root, rel));
+            const st = fs23.statSync(path26.resolve(root, rel));
             if (!st.isFile()) continue;
             size = st.size;
           } catch {
@@ -39509,7 +39697,7 @@ function buildSkeletonSnapshot(args) {
   const steps = Array.isArray(args.steps) ? args.steps : [];
   const skelIds = [...new Set(steps.map((s) => s?.skelId).filter((id) => typeof id === "string" && id.length > 0))];
   if (skelIds.length === 0) return { visuals: [], note: "" };
-  const root = path25.resolve(args.root);
+  const root = path27.resolve(args.root);
   const agentVisuals = Array.isArray(args.visuals) ? args.visuals : [];
   const scan = scanSkeletonFences(root, {
     files: planDeclaredFiles({
@@ -40087,8 +40275,8 @@ function revisionReply(child, parentId, artifacts, receipt, replayed) {
   };
 }
 function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, input, readSnapshot) {
-  const dir = path26.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const raw2 = readRegularJsonFile(path26.join(dir, `revise-page-${operationId}.json`));
+  const dir = path28.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const raw2 = readRegularJsonFile(path28.join(dir, `revise-page-${operationId}.json`));
   if (raw2 === void 0) return null;
   const receipt = receiptSchema3.parse(raw2);
   if (!receipt.committed) return null;
@@ -40125,13 +40313,13 @@ function replayEndedStandaloneRevision(projectRoot2, sessionId, operationId, inp
 }
 function revisionOperation(projectRoot2, store, operationId, broadcast) {
   const sessionId = store.getSessionId();
-  const dir = path26.join(projectRoot2, ".deeppairing", "sessions", sessionId);
-  const receiptPath2 = path26.join(dir, `revise-page-${operationId}.json`);
+  const dir = path28.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+  const receiptPath2 = path28.join(dir, `revise-page-${operationId}.json`);
   const key2 = standaloneOperationKey(projectRoot2, sessionId, "revise_page", operationId);
   const artifactId = `art_${key2}`;
   const commentId = `cmt_${key2}`;
   const save2 = (receipt) => writeJsonAtomic(receiptPath2, receipt, 2, { mode: 384 });
-  const lock = (run) => withFileLock(path26.join(dir, ".standalone-revise-page.lock"), run);
+  const lock = (run) => withFileLock(path28.join(dir, ".standalone-revise-page.lock"), run);
   const read = () => receiptSchema3.parse(readJsonFile(receiptPath2));
   function target(parentId) {
     const artifacts = store.getArtifacts();
@@ -40435,7 +40623,7 @@ async function reviseStandalonePage(projectRoot2, store, operationId, input, bro
 }
 
 // src/daemon/standalone-reply.ts
-import path27 from "node:path";
+import path29 from "node:path";
 var standaloneReplyInputSchema = external_exports.object({
   artifactId: external_exports.string().trim().min(1).max(128),
   commentId: external_exports.string().trim().min(1).max(128),
@@ -40471,8 +40659,8 @@ var replyDigest = (reply) => operationDigest([
   reply.content,
   reply.createdAt
 ]);
-var directory = (root, sessionId) => path27.join(root, ".deeppairing", "sessions", sessionId);
-var receiptPath = (root, sessionId, operationId) => path27.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
+var directory = (root, sessionId) => path29.join(root, ".deeppairing", "sessions", sessionId);
+var receiptPath = (root, sessionId, operationId) => path29.join(directory(root, sessionId), `reply-comment-${operationId}.json`);
 var replyId = (root, sessionId, operationId) => `cmt_${standaloneOperationKey(root, sessionId, "reply_comment", operationId)}`;
 var save = (file2, receipt) => writeJsonAtomic(file2, receipt, 2, { mode: 384 });
 function verify(root, sessionId, operationId, receipt, record3, commentPosition) {
@@ -40540,15 +40728,15 @@ function replyStandaloneComment(root, store, operationId, input, broadcast) {
       answerExcerpt: String(reply.content).slice(0, 120)
     });
   };
-  return withFileLock(path27.join(directory(root, sessionId), ".standalone-reply.lock"), () => {
+  return withFileLock(path29.join(directory(root, sessionId), ".standalone-reply.lock"), () => {
     const fingerprint = operationDigest(input);
     const raw2 = readRegularJsonFile(file2);
     if (raw2 !== void 0) {
       const receipt = receiptSchema4.parse(raw2);
       if (receipt.fingerprint !== fingerprint) return standaloneOperationConflict("reply input");
-      const reply = withSessionFlushLock(path27.join(directory(root, sessionId), ".flush.lock"), () => {
+      const reply = withSessionFlushLock(path29.join(directory(root, sessionId), ".flush.lock"), () => {
         const comments = external_exports.array(external_exports.record(external_exports.string(), external_exports.unknown())).parse(
-          readRegularJsonFile(path27.join(directory(root, sessionId), "comments.json")) ?? []
+          readRegularJsonFile(path29.join(directory(root, sessionId), "comments.json")) ?? []
         );
         const byId = /* @__PURE__ */ new Map();
         for (const [position, comment] of comments.entries()) {
@@ -40618,7 +40806,7 @@ var StandaloneCloseoutError = class extends Error {
   code;
 };
 function readCollection(dir, file2, schema, key2, positions) {
-  const raw2 = readRegularJsonFile(path28.join(dir, file2));
+  const raw2 = readRegularJsonFile(path30.join(dir, file2));
   if (raw2 === void 0) return /* @__PURE__ */ new Map();
   if (!Array.isArray(raw2)) throw new Error("Standalone review has a malformed durable collection.");
   const rows = /* @__PURE__ */ new Map();
@@ -40658,7 +40846,7 @@ function closeoutSnapshot(dir, sessionId, store) {
     at: external_exports.string().datetime(),
     acknowledged: external_exports.boolean().optional()
   }), (row) => JSON.stringify([row.artifactId, row.visualId]));
-  const rawTraces = readRegularJsonFile(path28.join(dir, "preflight-traces.json"));
+  const rawTraces = readRegularJsonFile(path30.join(dir, "preflight-traces.json"));
   const traces = external_exports.record(external_exports.string(), PreflightTraceSchema).parse(rawTraces === void 0 ? {} : rawTraces);
   for (const [id, trace] of Object.entries(traces)) {
     if (trace.artifactId !== id) throw new Error("Standalone review has a mismatched durable preflight trace.");
@@ -40712,11 +40900,11 @@ function closeoutSnapshot(dir, sessionId, store) {
   };
 }
 function readStandaloneReplaySnapshot(projectRoot2, sessionId) {
-  return closeoutSnapshot(path28.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
+  return closeoutSnapshot(path30.join(projectRoot2, ".deeppairing", "sessions", sessionId), sessionId);
 }
 function reconcileReceipts(projectRoot2, dir, store, checkDeadline) {
   const receipts = [];
-  const directory2 = fs23.opendirSync(dir);
+  const directory2 = fs24.opendirSync(dir);
   try {
     for (let file2 = directory2.readSync(); file2; file2 = directory2.readSync()) {
       checkDeadline();
@@ -40765,16 +40953,16 @@ var StandaloneCloseout = class {
     if (!isStandaloneSessionForProject(sessionId, this.projectRoot)) {
       throw new Error("Review does not belong to this standalone project.");
     }
-    const dir = path28.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
-    if (!fs23.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    const dir = path30.join(this.projectRoot, ".deeppairing", "sessions", sessionId);
+    if (!fs24.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error("Standalone review does not exist.");
     }
     return dir;
   }
   readMarker(dir, sessionId) {
-    const file2 = path28.join(dir, "review-ended.json");
+    const file2 = path30.join(dir, "review-ended.json");
     try {
-      const stat = fs23.lstatSync(file2, { throwIfNoEntry: false });
+      const stat = fs24.lstatSync(file2, { throwIfNoEntry: false });
       if (!stat) return;
       const marker = stat.isFile() && markerSchema.safeParse(readJsonFile(file2));
       if (marker && marker.success && marker.data.sessionId === sessionId) return marker.data;
@@ -40870,12 +41058,12 @@ var StandaloneCloseout = class {
       checkDeadline();
       store.forceFlush();
       checkDeadline();
-      const committed = withSessionFlushLock(path28.join(dir, ".flush.lock"), () => {
+      const committed = withSessionFlushLock(path30.join(dir, ".flush.lock"), () => {
         const existing = this.readMarker(dir, sessionId);
         if (existing) return existing;
         checkDeadline();
         const committed2 = { version: 1, sessionId, endedAt: (/* @__PURE__ */ new Date()).toISOString() };
-        writeJsonAtomic(path28.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
+        writeJsonAtomic(path30.join(dir, "review-ended.json"), committed2, 2, { mode: 384 });
         return committed2;
       });
       this.onEnded?.(sessionId, committed.endedAt);
@@ -41064,12 +41252,12 @@ function deriveSalience(input) {
   return tags;
 }
 function readJsonArray(label, file2, idField) {
-  if (!fs24.existsSync(file2)) return [];
-  return salvageArray(label, JSON.parse(fs24.readFileSync(file2, "utf-8")), idField);
+  if (!fs25.existsSync(file2)) return [];
+  return salvageArray(label, JSON.parse(fs25.readFileSync(file2, "utf-8")), idField);
 }
 function mtimeIso(file2) {
   try {
-    return fs24.statSync(file2).mtime.toISOString();
+    return fs25.statSync(file2).mtime.toISOString();
   } catch {
     return null;
   }
@@ -41092,11 +41280,11 @@ function scanProject(entry, opts) {
     waitingOnAgentCount: 0
   };
   if (entry.stale) return project;
-  const sessionsDir = path29.join(entry.projectRoot, ".deeppairing", "sessions");
+  const sessionsDir = path31.join(entry.projectRoot, ".deeppairing", "sessions");
   let dirNames;
   try {
-    if (!fs24.existsSync(sessionsDir)) return project;
-    dirNames = fs24.readdirSync(sessionsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    if (!fs25.existsSync(sessionsDir)) return project;
+    dirNames = fs25.readdirSync(sessionsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
   } catch (err) {
     project.degraded = true;
     project.degradedReason = `sessions dir unreadable: ${String(err)}`;
@@ -41138,9 +41326,9 @@ function groupBySession(decisions) {
 }
 function scanSession(input) {
   const { readOnly, sessionId, sessionsDir, project, now, staleAfterDays } = input;
-  const dir = path29.join(sessionsDir, sessionId);
-  const artFile = path29.join(dir, "artifacts.json");
-  const commentsFile = path29.join(dir, "comments.json");
+  const dir = path31.join(sessionsDir, sessionId);
+  const artFile = path31.join(dir, "artifacts.json");
+  const commentsFile = path31.join(dir, "comments.json");
   let artifacts = [];
   let degraded = false;
   let degradedReason;
@@ -41181,7 +41369,7 @@ function scanSession(input) {
   } catch {
     unansweredQuestionCount = 0;
   }
-  const lastActivity = deriveLastActivity(artifacts, [artFile, commentsFile, path29.join(dir, "decisions.json")]);
+  const lastActivity = deriveLastActivity(artifacts, [artFile, commentsFile, path31.join(dir, "decisions.json")]);
   const { oneLiner, rung, quality } = deriveOneLiner(artifacts, open);
   const needsYou = awaiting.length;
   const session = {
@@ -41305,7 +41493,7 @@ function clearContextBankCache() {
 function summarizeProject(projectRoot2, opts = {}) {
   try {
     const summary = scanProject(
-      { projectRoot: projectRoot2, name: path29.basename(projectRoot2), lastSeen: (/* @__PURE__ */ new Date(0)).toISOString(), stale: false },
+      { projectRoot: projectRoot2, name: path31.basename(projectRoot2), lastSeen: (/* @__PURE__ */ new Date(0)).toISOString(), stale: false },
       { now: opts.now ?? /* @__PURE__ */ new Date(), staleAfterDays: DEFAULT_STALE_AFTER_DAYS }
     );
     return { lastActivity: summary.lastActivity, openDecisionCount: summary.openDecisionCount };
@@ -41315,13 +41503,13 @@ function summarizeProject(projectRoot2, opts = {}) {
 }
 
 // src/store/feature-overrides.ts
-import fs25 from "node:fs";
-import path30 from "node:path";
+import fs26 from "node:fs";
+import path32 from "node:path";
 var VERSION4 = 1;
 var loggedUnknownVersion = false;
 var TITLE_MAX = 120;
 function overridesPath(projectRoot2) {
-  return path30.join(projectRoot2, ".deeppairing", "feature-overrides.json");
+  return path32.join(projectRoot2, ".deeppairing", "feature-overrides.json");
 }
 function emptyOverrides() {
   return { version: VERSION4, groupTitles: {}, artifactAssignments: {} };
@@ -41339,8 +41527,8 @@ function sanitizeRecord(raw2) {
 function readFeatureOverridesFile(projectRoot2) {
   const file2 = overridesPath(projectRoot2);
   try {
-    if (!fs25.existsSync(file2)) return emptyOverrides();
-    const parsed = JSON.parse(fs25.readFileSync(file2, "utf-8"));
+    if (!fs26.existsSync(file2)) return emptyOverrides();
+    const parsed = JSON.parse(fs26.readFileSync(file2, "utf-8"));
     if (parsed?.version !== VERSION4) {
       if (!loggedUnknownVersion) {
         loggedUnknownVersion = true;
@@ -41367,7 +41555,7 @@ function readFeatureOverrides(projectRoot2) {
 }
 function writeFeatureOverridesFile(projectRoot2, data) {
   const file2 = overridesPath(projectRoot2);
-  fs25.mkdirSync(path30.dirname(file2), { recursive: true });
+  fs26.mkdirSync(path32.dirname(file2), { recursive: true });
   writeJsonAtomic(file2, data);
 }
 function setFeatureGroupTitle(projectRoot2, groupKey, title) {
@@ -44414,8 +44602,8 @@ function skeletonDriftForExport(artifacts, roots) {
 
 // src/export/html-export.ts
 import crypto8 from "node:crypto";
-import fs26 from "node:fs";
-import path31 from "node:path";
+import fs27 from "node:fs";
+import path33 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
 async function gatherPreflightTraces(store, artifacts) {
   if (!store?.getPreflightTrace) return [];
@@ -44434,8 +44622,8 @@ async function gatherPreflightTraces(store, artifacts) {
 function readGuardrailFires(projectRoot2) {
   if (!projectRoot2) return [];
   try {
-    const p = path31.join(projectRoot2, ".deeppairing", "hooks-state.json");
-    const parsed = JSON.parse(fs26.readFileSync(p, "utf-8"));
+    const p = path33.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    const parsed = JSON.parse(fs27.readFileSync(p, "utf-8"));
     const fires = Array.isArray(parsed?.fires) ? parsed.fires : [];
     const out = [];
     for (const raw2 of fires) {
@@ -44508,7 +44696,7 @@ async function assembleSessionHtml(state, options = {}) {
     ...renderOptions,
     secretLabels,
     secretCount,
-    projectName: renderOptions.projectName ?? (projectRoot2 ? path31.basename(projectRoot2) : void 0)
+    projectName: renderOptions.projectName ?? (projectRoot2 ? path33.basename(projectRoot2) : void 0)
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
@@ -46873,7 +47061,7 @@ var EMPTY_STATE = {
 function sessionDirExists(projectRoot2, sessionId) {
   if (!sessionId || sessionId.includes("/") || sessionId.includes("\\") || sessionId.includes("..")) return false;
   try {
-    return fs27.existsSync(path32.join(projectRoot2, ".deeppairing", "sessions", sessionId));
+    return fs28.existsSync(path34.join(projectRoot2, ".deeppairing", "sessions", sessionId));
   } catch {
     return false;
   }
@@ -47438,7 +47626,7 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const parsed = DecisionCloseOutBodySchema.safeParse(bodyVal.value);
     if (!parsed.success) return c.json(formatZodIssues(parsed.error), 400);
     const { projectRoot: targetRoot, sessionId: bodySessionId, note } = parsed.data;
-    if (targetRoot && (!projectRoot2 || path32.resolve(targetRoot) !== path32.resolve(projectRoot2))) {
+    if (targetRoot && (!projectRoot2 || path34.resolve(targetRoot) !== path34.resolve(projectRoot2))) {
       return c.json(
         {
           error: "cross_project_close_out_unsupported",
@@ -48100,33 +48288,33 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     if (!filePath || !projectRoot2) {
       return c.json({ error: "path parameter required" }, 400);
     }
-    const resolved = path32.resolve(projectRoot2, filePath.startsWith("/") ? filePath.slice(1) : filePath);
-    const resolvedRoot = path32.resolve(projectRoot2);
-    if (!resolved.startsWith(resolvedRoot + path32.sep) && resolved !== resolvedRoot) {
+    const resolved = path34.resolve(projectRoot2, filePath.startsWith("/") ? filePath.slice(1) : filePath);
+    const resolvedRoot = path34.resolve(projectRoot2);
+    if (!resolved.startsWith(resolvedRoot + path34.sep) && resolved !== resolvedRoot) {
       return c.json({ error: "Path outside project root" }, 403);
     }
     let realResolved;
     let realRoot;
     try {
-      realResolved = fs27.realpathSync(resolved);
-      realRoot = fs27.realpathSync(resolvedRoot);
+      realResolved = fs28.realpathSync(resolved);
+      realRoot = fs28.realpathSync(resolvedRoot);
     } catch (err) {
       if (errorCode(err) === "ENOENT") return c.json({ error: "File not found" }, 404);
       return c.json({ error: "Cannot read file" }, 500);
     }
-    if (!realResolved.startsWith(realRoot + path32.sep) && realResolved !== realRoot) {
+    if (!realResolved.startsWith(realRoot + path34.sep) && realResolved !== realRoot) {
       return c.json({ error: "Path outside project root" }, 403);
     }
     try {
       const MAX_FILE_BYTES = 5 * 1024 * 1024;
-      const size = fs27.statSync(realResolved).size;
+      const size = fs28.statSync(realResolved).size;
       if (size > MAX_FILE_BYTES) {
         return c.json(
           { error: `File too large to view (${size} bytes > ${MAX_FILE_BYTES}-byte cap).`, code: ERROR_CODES.body_too_large },
           413
         );
       }
-      const content = fs27.readFileSync(realResolved, "utf-8");
+      const content = fs28.readFileSync(realResolved, "utf-8");
       return c.json({ content, filePath, lines: content.split("\n").length });
     } catch (err) {
       if (errorCode(err) === "ENOENT") return c.json({ error: "File not found" }, 404);
@@ -48140,10 +48328,10 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
   });
   app.get("/api/hook-state", (c) => {
     if (!projectRoot2) return c.json({ version: 1, fires: [] });
-    const statePath = path32.join(projectRoot2, ".deeppairing", "hooks-state.json");
-    if (!fs27.existsSync(statePath)) return c.json({ version: 1, fires: [] });
+    const statePath = path34.join(projectRoot2, ".deeppairing", "hooks-state.json");
+    if (!fs28.existsSync(statePath)) return c.json({ version: 1, fires: [] });
     try {
-      const raw2 = JSON.parse(fs27.readFileSync(statePath, "utf-8"));
+      const raw2 = JSON.parse(fs28.readFileSync(statePath, "utf-8"));
       const fires = Array.isArray(raw2?.fires) ? raw2.fires.slice(-25).map((f) => {
         if (!f || typeof f !== "object") return f;
         const { gate: _gate, ...summary } = f;
@@ -48313,28 +48501,28 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
     const sessionTag = sanitize(body?.sessionId);
     const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
     const filename = [ts, sessionTag, decisionTag].filter(Boolean).join("_") + ".md";
-    const promptsDir = path32.join(projectRoot2, ".deeppairing", "prompts");
+    const promptsDir = path34.join(projectRoot2, ".deeppairing", "prompts");
     try {
-      fs27.mkdirSync(promptsDir, { recursive: true });
-      const fullPath = path32.join(promptsDir, filename);
-      const resolved = path32.resolve(fullPath);
-      const resolvedDir = path32.resolve(promptsDir);
-      if (!resolved.startsWith(resolvedDir + path32.sep)) {
+      fs28.mkdirSync(promptsDir, { recursive: true });
+      const fullPath = path34.join(promptsDir, filename);
+      const resolved = path34.resolve(fullPath);
+      const resolvedDir = path34.resolve(promptsDir);
+      if (!resolved.startsWith(resolvedDir + path34.sep)) {
         return c.json({ error: "invalid path" }, 400);
       }
       try {
-        const stat = fs27.lstatSync(resolved);
+        const stat = fs28.lstatSync(resolved);
         if (stat.isSymbolicLink()) return c.json({ error: "invalid path" }, 400);
       } catch (err) {
         if (errorCode(err) !== "ENOENT") throw err;
       }
-      const realDir = fs27.realpathSync(resolvedDir);
-      const realRoot = fs27.realpathSync(path32.resolve(projectRoot2));
-      if (!realDir.startsWith(realRoot + path32.sep) && realDir !== realRoot) {
+      const realDir = fs28.realpathSync(resolvedDir);
+      const realRoot = fs28.realpathSync(path34.resolve(projectRoot2));
+      if (!realDir.startsWith(realRoot + path34.sep) && realDir !== realRoot) {
         return c.json({ error: "invalid path" }, 400);
       }
-      fs27.writeFileSync(resolved, content, "utf-8");
-      const relPath = path32.relative(projectRoot2, resolved);
+      fs28.writeFileSync(resolved, content, "utf-8");
+      const relPath = path34.relative(projectRoot2, resolved);
       return c.json({ status: "saved", path: resolved, relPath });
     } catch (err) {
       return c.json({ error: errorMessage(err, "Save failed") }, 500);
@@ -48360,8 +48548,8 @@ function createHttpRoutes(storeOrGetter, projectRoot2, broadcastFn, logFn, authT
 }
 
 // src/http/static-ui.ts
-import fs28 from "node:fs";
-import path33 from "node:path";
+import fs29 from "node:fs";
+import path35 from "node:path";
 var MIME_TYPES = {
   html: "text/html",
   js: "application/javascript",
@@ -48396,9 +48584,9 @@ function mermaidRendererCsp(host) {
 }
 function mountStaticUi(app, opts) {
   const { webDistPath, authToken, projectHash, companionToken, log: log2 } = opts;
-  if (!fs28.existsSync(webDistPath)) return;
+  if (!fs29.existsSync(webDistPath)) return;
   const serveInjectedIndex = (indexPath) => {
-    const html = fs28.readFileSync(indexPath, "utf-8");
+    const html = fs29.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
     const companionJson = companionToken ? ` window.__dpCompanionToken = ${JSON.stringify(companionToken)};` : "";
@@ -48421,15 +48609,15 @@ function mountStaticUi(app, opts) {
   app.get("/*", async (c, next) => {
     if (c.req.path.startsWith("/api/")) return next();
     const filePath = c.req.path === "/" ? "/index.html" : c.req.path;
-    const fullPath = path33.join(webDistPath, filePath);
-    const resolvedPath = path33.resolve(fullPath);
-    const resolvedBase = path33.resolve(webDistPath);
-    if (!resolvedPath.startsWith(resolvedBase + path33.sep) && resolvedPath !== resolvedBase) {
+    const fullPath = path35.join(webDistPath, filePath);
+    const resolvedPath = path35.resolve(fullPath);
+    const resolvedBase = path35.resolve(webDistPath);
+    if (!resolvedPath.startsWith(resolvedBase + path35.sep) && resolvedPath !== resolvedBase) {
       return c.notFound();
     }
     if (filePath === MERMAID_RENDERER_DOC) {
-      if (!fs28.existsSync(fullPath)) return c.notFound();
-      return new Response(fs28.readFileSync(fullPath), {
+      if (!fs29.existsSync(fullPath)) return c.notFound();
+      return new Response(fs29.readFileSync(fullPath), {
         headers: {
           "Content-Type": "text/html",
           "Cache-Control": "no-cache",
@@ -48439,10 +48627,10 @@ function mountStaticUi(app, opts) {
         }
       });
     }
-    if (fs28.existsSync(fullPath)) {
-      const ext = path33.extname(filePath).slice(1);
+    if (fs29.existsSync(fullPath)) {
+      const ext = path35.extname(filePath).slice(1);
       if (ext === "html") return serveInjectedIndex(fullPath);
-      const content = fs28.readFileSync(fullPath);
+      const content = fs29.readFileSync(fullPath);
       const headers = { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" };
       if (ext === "js" && filePath.startsWith("/assets/")) headers["Access-Control-Allow-Origin"] = "*";
       if (filePath.startsWith("/assets/") && HASHED_ASSET.test(filePath)) {
@@ -48450,8 +48638,8 @@ function mountStaticUi(app, opts) {
       }
       return new Response(content, { headers });
     }
-    const indexPath = path33.join(webDistPath, "index.html");
-    if (fs28.existsSync(indexPath)) {
+    const indexPath = path35.join(webDistPath, "index.html");
+    if (fs29.existsSync(indexPath)) {
       return serveInjectedIndex(indexPath);
     }
     return c.notFound();
@@ -48459,8 +48647,8 @@ function mountStaticUi(app, opts) {
 }
 
 // src/daemon/routes.ts
-import fs29 from "node:fs";
-import path34 from "node:path";
+import fs30 from "node:fs";
+import path36 from "node:path";
 
 // src/session-id.ts
 var LABEL_FORMAT_CHARS = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
@@ -49133,7 +49321,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
     return store;
   }
   function reviewDir(projectRoot2, sessionId) {
-    return path34.join(projectRoot2, ".deeppairing", "sessions", sessionId);
+    return path36.join(projectRoot2, ".deeppairing", "sessions", sessionId);
   }
   function verifyStandaloneDirectory(c, projectRoot2, sessionId, expectedProjectRoot = projectRoot2) {
     if (expectedProjectRoot !== projectRoot2 || !isStandaloneSessionForProject(sessionId, projectRoot2)) {
@@ -49142,7 +49330,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         code: ERROR_CODES.project_mismatch
       }, 403);
     }
-    if (!fs29.lstatSync(reviewDir(projectRoot2, sessionId), { throwIfNoEntry: false })?.isDirectory()) {
+    if (!fs30.lstatSync(reviewDir(projectRoot2, sessionId), { throwIfNoEntry: false })?.isDirectory()) {
       return c.json({
         error: "Standalone session does not exist in this project.",
         code: ERROR_CODES.session_not_registered
@@ -49224,7 +49412,7 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         return c.json({ error: "This standalone session does not belong to the daemon's project.", code: ERROR_CODES.project_mismatch }, 403);
       }
       const dir = reviewDir(projectRoot2, sessionId);
-      const existing = fs29.lstatSync(dir, { throwIfNoEntry: false });
+      const existing = fs30.lstatSync(dir, { throwIfNoEntry: false });
       if (parsed.data.mode === "resume" && !existing?.isDirectory()) {
         return c.json({ error: "Standalone session does not exist in this project.", code: ERROR_CODES.session_not_registered }, 404);
       }
@@ -49508,8 +49696,8 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
         if (!isStandaloneSessionForProject(sessionId, daemonProjectRoot)) {
           return c.json({ error: "This standalone session does not belong to the daemon's project.", code: ERROR_CODES.project_mismatch }, 403);
         }
-        const directory2 = path34.join(daemonProjectRoot, ".deeppairing", "sessions", sessionId);
-        if (!fs29.lstatSync(directory2, { throwIfNoEntry: false })?.isDirectory()) {
+        const directory2 = path36.join(daemonProjectRoot, ".deeppairing", "sessions", sessionId);
+        if (!fs30.lstatSync(directory2, { throwIfNoEntry: false })?.isDirectory()) {
           return c.json({ error: "Standalone session does not exist in this project.", code: ERROR_CODES.session_not_registered }, 404);
         }
         const state = standaloneCloseout?.state(sessionId).state;
@@ -50743,107 +50931,6 @@ async function sendPing(url2, payload) {
   }
 }
 
-// src/daemon/token.ts
-import fs30 from "node:fs";
-import os5 from "node:os";
-import path35 from "node:path";
-function fsHonorsPosixMode(dir) {
-  let probe = null;
-  try {
-    fs30.mkdirSync(dir, { recursive: true });
-    probe = path35.join(dir, `.dp-mode-probe-${process.pid}-${Date.now()}`);
-    const fd = fs30.openSync(probe, "w", 384);
-    fs30.closeSync(fd);
-    try {
-      fs30.chmodSync(probe, 384);
-    } catch {
-      return false;
-    }
-    const mode = fs30.statSync(probe).mode & 511;
-    return (mode & 63) === 0;
-  } catch {
-    return false;
-  } finally {
-    if (probe) {
-      try {
-        fs30.unlinkSync(probe);
-      } catch {
-      }
-    }
-  }
-}
-function tokenPlacement(opts) {
-  if (opts.platform === "win32") return "in-repo";
-  return opts.dirHonorsMode ? "in-repo" : "sidecar";
-}
-function runtimeBaseDir() {
-  const xdg = process.env.XDG_RUNTIME_DIR?.trim();
-  if (xdg && path35.isAbsolute(xdg)) {
-    try {
-      if (fs30.statSync(xdg).isDirectory()) return path35.join(xdg, "deeppairing");
-    } catch {
-    }
-  }
-  return path35.join(os5.tmpdir(), "deeppairing");
-}
-function tokenSidecarPath(projectRoot2) {
-  return path35.join(runtimeBaseDir(), `${projectHashOf(projectRoot2)}.json`);
-}
-function writeTokenSidecar(projectRoot2, payload) {
-  const file2 = tokenSidecarPath(projectRoot2);
-  const dir = path35.dirname(file2);
-  fs30.mkdirSync(dir, { recursive: true, mode: 448 });
-  try {
-    fs30.chmodSync(dir, 448);
-  } catch {
-  }
-  const uid = typeof process.getuid === "function" ? process.getuid() : void 0;
-  try {
-    const dstat = fs30.lstatSync(dir);
-    if (dstat.isSymbolicLink() || uid !== void 0 && dstat.uid !== uid) {
-      return { path: file2, mode: dstat.mode & 511, honored: false, refused: true };
-    }
-  } catch {
-    return { path: file2, mode: 511, honored: false, refused: true };
-  }
-  try {
-    const fst = fs30.lstatSync(file2);
-    if (!fst.isFile() || uid !== void 0 && fst.uid !== uid) {
-      return { path: file2, mode: fst.mode & 511, honored: false, refused: true };
-    }
-  } catch (err) {
-    if (err?.code !== "ENOENT") {
-      return { path: file2, mode: 511, honored: false, refused: true };
-    }
-  }
-  writeStringAtomic(file2, JSON.stringify({ ...payload, projectRoot: projectRoot2 }, null, 2), { mode: 384 });
-  try {
-    fs30.chmodSync(file2, 384);
-  } catch {
-  }
-  let mode = 511;
-  try {
-    mode = fs30.statSync(file2).mode & 511;
-  } catch {
-  }
-  return { path: file2, mode, honored: (mode & 63) === 0 };
-}
-function readTokenSidecar(projectRoot2) {
-  try {
-    const file2 = tokenSidecarPath(projectRoot2);
-    if (!fs30.existsSync(file2)) return null;
-    return JSON.parse(fs30.readFileSync(file2, "utf-8"));
-  } catch {
-    return null;
-  }
-}
-function unlinkTokenSidecar(projectRoot2) {
-  try {
-    fs30.unlinkSync(tokenSidecarPath(projectRoot2));
-  } catch {
-  }
-}
-
 // src/daemon/watchdog.ts
 function guardWatcher(watcher, log2) {
   let handled = false;
@@ -50885,7 +50972,7 @@ function safeHeartbeatTick(tick2, log2, state, escalate) {
 // src/daemon/auto-open.ts
 import fs31 from "node:fs";
 import os6 from "node:os";
-import path36 from "node:path";
+import path37 from "node:path";
 import { randomBytes as randomBytes5 } from "node:crypto";
 function shouldAutoOpenBrowser(env) {
   const noOpen = (env.DEEPPAIRING_NO_OPEN ?? "").trim().toLowerCase();
@@ -51015,7 +51102,7 @@ function describeNoOpen(decision, url2) {
   return `Companion UI: ${url2} (not auto-opened: ${why[decision.reason]})${invalid}. Run \`deeppairing url --open\` (or \`deeppairing port\`) to find or open it.`;
 }
 function realHomeAutoOpenDir() {
-  return path36.join(os6.homedir(), ".deeppairing", "auto-open");
+  return path37.join(os6.homedir(), ".deeppairing", "auto-open");
 }
 var testDirOverride = null;
 function autoOpenStateDir() {
@@ -51078,8 +51165,8 @@ function createFileAutoOpenStateStore(dir) {
     update(fn) {
       const root = dir ?? autoOpenStateDir();
       fs31.mkdirSync(root, { recursive: true });
-      const file2 = path36.join(root, AUTO_OPEN_STATE_FILE);
-      return withFileLock(path36.join(root, AUTO_OPEN_LOCK_FILE), () => {
+      const file2 = path37.join(root, AUTO_OPEN_STATE_FILE);
+      return withFileLock(path37.join(root, AUTO_OPEN_LOCK_FILE), () => {
         const out = fn(readStateFile(file2, true));
         if (out.state) writeJsonAtomic(file2, { version: 1, ...out.state });
         return out.result;
@@ -51146,7 +51233,7 @@ function createSpawnOpener(deps = {}) {
 }
 
 // src/store/inbox.ts
-import path37 from "node:path";
+import path38 from "node:path";
 var INBOX_MAX_ITEMS = 60;
 var INBOX_BANK_TTL_MS = 35e3;
 var COMPANION_TOKEN_HEADER = "X-DeepPairing-Companion";
@@ -51167,7 +51254,7 @@ function inboxCountsOnly(inbox) {
   };
 }
 function projectIdentity(root) {
-  return projectHashOf(path37.resolve(root));
+  return projectHashOf(path38.resolve(root));
 }
 function validPort(port, window) {
   return Number.isInteger(port) && port >= window.base && port < window.base + window.span;
@@ -51248,7 +51335,7 @@ function buildInbox(input) {
     }
   }
   if (!sawSelf) {
-    const name = path37.basename(self2.projectRoot) || self2.projectRoot;
+    const name = path38.basename(self2.projectRoot) || self2.projectRoot;
     projectsChecked++;
     liveProjects++;
     for (const s of self2.sessions) {
@@ -51292,47 +51379,6 @@ function buildInbox(input) {
   if (items.length > maxItems) payload.truncated = items.length - maxItems;
   if (degradedProjects.length) payload.degradedProjects = degradedProjects;
   return payload;
-}
-
-// src/daemon/lifecycle.ts
-import path38 from "node:path";
-import { fileURLToPath as fileURLToPath3 } from "node:url";
-var __thisDir2 = path38.dirname(fileURLToPath3(import.meta.url));
-var MAX_PEER_COUNT = 1e6;
-function parsePeerCount(value) {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
-}
-function isGuardedDeepLinkTarget(identity, expectedHash) {
-  if (!identity || identity.deepLinkProjectGuard !== true || !identity.projectHash) return false;
-  if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
-  return expectedHash === void 0 || identity.projectHash === expectedHash;
-}
-async function probeDaemonIdentity(port, timeoutMs = 1500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
-    const identity = {
-      pid: data.pid,
-      projectRoot: data.projectRoot,
-      startedAt: data.startedAt,
-      version: typeof data.version === "string" ? data.version : void 0
-    };
-    if (typeof data.projectHash === "string" && /^[0-9a-f]{8}$/.test(data.projectHash)) identity.projectHash = data.projectHash;
-    const pendingCount = parsePeerCount(data.pendingCount);
-    if (pendingCount !== void 0) identity.pendingCount = pendingCount;
-    const unansweredQuestionCount = parsePeerCount(data.unansweredQuestionCount);
-    if (unansweredQuestionCount !== void 0) identity.unansweredQuestionCount = unansweredQuestionCount;
-    if (data.deepLinkProjectGuard === true) identity.deepLinkProjectGuard = true;
-    return identity;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 // src/daemon/page-watch.ts
@@ -54189,7 +54235,9 @@ Run \`${cliInvocation("doctor --fix")}\` to diagnose and heal common causes.
   daemon.scheduleInstallHealthPing();
   process.on("exit", () => daemon.cleanup());
 }
-main().catch((err) => {
+var startupNonce = process.env.DEEPPAIRING_STARTUP_NONCE;
+var startup = startupNonce === void 0 ? main() : withDaemonPublication(projectRoot, startupNonce, main);
+startup.catch((err) => {
   if (remoteReviewOrigin) {
     releaseListenSocket();
     process.stderr.write(`deepPairing daemon: ${err instanceof Error ? err.message : String(err)}

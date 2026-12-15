@@ -29344,6 +29344,32 @@ function breakDeadLock(lockPath) {
   }
   return { broken: false, state };
 }
+async function withAsyncFileLock(lockPath, run2, opts) {
+  const deadline = performance.now() + opts.timeoutMs;
+  let body = claim(lockPath);
+  while (body === null) {
+    if (performance.now() >= deadline) {
+      throw Object.assign(new Error(`${opts.label} busy: ${lockPath}. Run deeppairing doctor to inspect it.`), {
+        code: "ELOCKED",
+        path: lockPath
+      });
+    }
+    if (!breakDeadLock(lockPath).broken) await new Promise((resolve) => setTimeout(resolve, 50));
+    body = claim(lockPath);
+  }
+  try {
+    return await run2(JSON.parse(body).nonce);
+  } finally {
+    release(lockPath, body, opts.label);
+  }
+}
+function matchesFileLock(lockPath, nonce) {
+  try {
+    return JSON.parse(fs2.readFileSync(lockPath, "utf8")).nonce === nonce;
+  } catch {
+    return false;
+  }
+}
 function withFileLock(lockPath, run2, opts = {}) {
   const key2 = path.resolve(lockPath);
   if (opts.reentrant && heldLocks.has(key2)) return run2();
@@ -46353,7 +46379,7 @@ async function waitForDaemon(projectRoot2, opts = {}) {
   });
   while (now() - start < timeoutMs) {
     const info = await isRunning(projectRoot2);
-    if (info) return info;
+    if (info?.authToken) return info;
     if (exited) throw new DaemonExitedDuringStartupError(exited);
     if (!progressShown && now() - start >= progressAfterMs) {
       progressShown = true;
@@ -46432,7 +46458,10 @@ function daemonSpawnOptions(projectRoot2, env = process.env, opts = {}) {
 function spawnDaemon(projectRoot2, opts = {}, spawner = spawn2) {
   const daemonScript = path20.join(__thisDir2, "../../dist/daemon/index.js");
   const scriptPath = fs18.existsSync(daemonScript) ? daemonScript : path20.join(__thisDir2, "daemon.js");
-  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot2, process.env, { standalone: opts.standalone }));
+  const env = { ...process.env };
+  if (opts.startupNonce) env.DEEPPAIRING_STARTUP_NONCE = opts.startupNonce;
+  else delete env.DEEPPAIRING_STARTUP_NONCE;
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot2, env, { standalone: opts.standalone }));
   let stderrBuf = "";
   const onData = (chunk) => {
     const text = chunk.toString();
@@ -46631,13 +46660,41 @@ async function resolveStaleDaemon(existing, myVersion, projectRoot2, deps = {}) 
   await waitForRelease(existing.port, existing.pid, targetStartTime);
   return "restarted";
 }
+function startupLockPath(projectRoot2) {
+  return path20.join(projectRoot2, ".deeppairing", "daemon-start.lock");
+}
+function withDaemonPublication(projectRoot2, startupNonce, run2) {
+  return withAsyncFileLock(
+    path20.join(projectRoot2, ".deeppairing", "daemon-publish.lock"),
+    async () => {
+      if (!matchesFileLock(startupLockPath(projectRoot2), startupNonce)) {
+        throw new Error("Daemon startup superseded before discovery was published.");
+      }
+      return run2();
+    },
+    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS }
+  );
+}
 async function ensureDaemon(projectRoot2, opts = {}) {
-  const existing = await isDaemonRunning(projectRoot2);
+  const dir = path20.dirname(daemonInfoPath(projectRoot2));
+  fs18.mkdirSync(dir, { recursive: true, mode: 448 });
+  return withAsyncFileLock(
+    startupLockPath(projectRoot2),
+    (nonce) => ensureDaemonUnderLock(projectRoot2, opts, nonce),
+    // The owner can spend time probing occupied slots and retiring a stale
+    // daemon before the child's own readiness clock starts.
+    { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS }
+  );
+}
+async function ensureDaemonUnderLock(projectRoot2, opts, startupNonce) {
+  const existing = await withDaemonPublication(projectRoot2, startupNonce, () => isDaemonRunning(projectRoot2));
   if (existing) {
     const outcome = await resolveStaleDaemon(existing, SERVER_VERSION, projectRoot2, { log: logStale });
-    if (outcome === "adopt") return existing;
+    if (outcome === "adopt") {
+      return existing.authToken ? existing : waitForDaemon(projectRoot2, { onProgress: opts.onProgress });
+    }
   }
-  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2, { standalone: opts.standalone });
+  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2, { standalone: opts.standalone, startupNonce });
   try {
     const info = await waitForDaemon(projectRoot2, { onProgress: opts.onProgress, childExit: exited });
     release2();

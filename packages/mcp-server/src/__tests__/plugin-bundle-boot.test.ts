@@ -21,7 +21,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expandReleasedRuntime, UpgradeProject } from "./plugin-upgrade.harness.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -258,6 +260,132 @@ describe("released runtime upgrades to the shipped plugin", () => {
       fs.writeFileSync(preferencesPath, originalPreferences);
     } finally { await sandbox.dispose(); }
   }, 90_000);
+});
+
+describe("parallel cold startup of the shipped plugin", () => {
+  it("registers every wrapper with one daemon for the project", async () => {
+    expect(fs.existsSync(bundle), "candidate shipped bundle is required").toBe(true);
+    const windowBase = Number(process.env.DEEPPAIRING_PORT_BASE);
+    expect(windowBase, "Vitest must supply an isolated daemon port window").toBeGreaterThan(0);
+    const ports = Array.from({ length: 10 }, (_, index) => windowBase + index);
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dp-plugin-parallel-")));
+    const plugin = path.join(tmp, "plugin");
+    const project = path.join(tmp, "project");
+    const preload = path.join(tmp, "delay-daemon.mjs");
+    const sessionIds = ["parallel-alpha", "parallel-beta", "parallel-gamma", "parallel-delta"];
+    const clients = sessionIds.map((name) => new Client({ name, version: "1" }));
+
+    // The sidecar only shows the last writer. Check the entire test window.
+    async function findOwnedDaemons() {
+      const results = await Promise.all(ports.map(async (port) => {
+        const origin = "http://127.0.0.1:" + port;
+        try {
+          const response = await fetch(origin + "/api/daemon-info", { signal: AbortSignal.timeout(2_000), redirect: "error" });
+          if (!response.ok) return;
+          const identity = await response.json() as { pid: number; projectRoot: string; projectHash: string };
+          if (identity.projectRoot === project && Number.isSafeInteger(identity.pid) && identity.pid > 0) {
+            return { origin, port, pid: identity.pid, projectHash: identity.projectHash };
+          }
+        } catch { /* closed port or a service outside this fixture */ }
+      }));
+      return results.filter((daemon) => daemon !== undefined);
+    }
+
+    async function bearer(origin: string): Promise<string> {
+      const shell = await fetch(origin + "/", { signal: AbortSignal.timeout(5_000), redirect: "error" });
+      const token = (await shell.text()).match(/window\.__deepPairingToken\s*=\s*("[^"]+")/)?.[1];
+      if (!token) throw new Error("Owned daemon bootstrap missing token");
+      return "Bearer " + (JSON.parse(token) as string);
+    }
+
+    try {
+      fs.cpSync(pluginSrc, plugin, { recursive: true });
+      fs.mkdirSync(project);
+      // Hold daemon startup briefly so the independent wrappers overlap at
+      // cold discovery. The copied plugin launcher and bundles stay untouched.
+      fs.writeFileSync(preload, [
+        'import { setTimeout } from "node:timers/promises";',
+        'import { existsSync, writeFileSync } from "node:fs";',
+        'if (process.argv[1] === process.env.DP_TEST_DAEMON_ENTRY) {',
+        '  writeFileSync(import.meta.filename + "." + process.pid, "started");',
+        // Also drain a detached child that never gets as far as listening.
+        '  setInterval(() => { if (!existsSync(import.meta.filename)) process.exit(1); }, 250).unref();',
+        '  await setTimeout(1500);',
+        '}',
+      ].join("\n"));
+      const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      for (const key of ["VITEST", "NODE_ENV", "DEEPPAIRING_GLOBAL_DIR", "DEEPPAIRING_PUBLIC_URL"]) delete env[key];
+      Object.assign(env, {
+        HOME: tmp, USERPROFILE: tmp, XDG_CONFIG_HOME: path.join(tmp, ".config"), CLAUDE_CONFIG_DIR: path.join(tmp, ".claude"),
+        CLAUDE_PROJECT_DIR: project, DEEPPAIRING_PROJECT_ROOT: project,
+        DEEPPAIRING_NO_OPEN: "1", DEEPPAIRING_OPEN_BROWSER: "0", BROWSER: "none",
+        DEEPPAIRING_PORT_SPAN: String(ports.length),
+        NODE_OPTIONS: "--import=" + pathToFileURL(preload).href,
+        DP_TEST_DAEMON_ENTRY: path.join(plugin, "server", "daemon.js"),
+      });
+      const connections = await Promise.allSettled(clients.map(async (client, index) => {
+        const sessionId = sessionIds[index];
+        const transport = new StdioClientTransport({
+          command: process.execPath, args: [path.join(plugin, "server.mjs")], cwd: project,
+          env: { ...env, CLAUDE_CODE_SESSION_ID: sessionId }, stderr: "pipe",
+        });
+        transport.stderr?.resume();
+        await client.connect(transport, { timeout: 45_000 });
+      }));
+
+      const running = await findOwnedDaemons();
+      expect(running.map(({ pid, port }) => ({ pid, port }))).toHaveLength(1);
+      const failed = connections.flatMap((result, index) => result.status === "rejected"
+        ? [sessionIds[index] + ": " + String(result.reason)]
+        : []);
+      expect(failed).toEqual([]);
+      // register() can recover from an initial 401 without logging it on
+      // wrapper stderr. Count the daemon-side refusals, even on retry.
+      const log = fs.readFileSync(path.join(project, ".deeppairing", "daemon.log"), "utf8");
+      expect(log.includes("[internal-auth] 401")).toBe(false);
+      const { origin, projectHash, pid } = running[0];
+      expect(fs.readdirSync(tmp).filter((file) => file.startsWith("delay-daemon.mjs.")))
+        .toEqual(["delay-daemon.mjs." + pid]);
+      const response = await fetch(origin + "/api/active-sessions", {
+        headers: { "X-Project-Hash": projectHash, Authorization: await bearer(origin) },
+        signal: AbortSignal.timeout(5_000), redirect: "error",
+      });
+      expect(response.ok).toBe(true);
+      const { sessions } = await response.json() as { sessions: Array<{ sessionId: string; live: boolean }> };
+      const registered = sessions.filter((s) => s.live).map(({ sessionId }) => sessionId.slice(sessionId.lastIndexOf("_") + 1));
+      expect(registered.sort()).toEqual([...sessionIds].sort());
+    } finally {
+      await Promise.allSettled(clients.map((client) => client.close()));
+      try {
+        const stopped = await Promise.allSettled((await findOwnedDaemons()).map(async ({ origin, pid, projectHash }) => {
+          // Authenticate each owned listener separately, including duplicates
+          // hidden by the sidecar. The eviction route confirms the live PID.
+          const response = await fetch(origin + "/api/evict", {
+            method: "POST", signal: AbortSignal.timeout(5_000), redirect: "error",
+            headers: {
+              Authorization: await bearer(origin),
+              "X-Project-Hash": projectHash,
+              "X-DeepPairing-Confirm-Pid": String(pid),
+            },
+          });
+          if (!response.ok) throw new Error("Owned daemon cleanup returned HTTP " + response.status);
+          await response.arrayBuffer();
+          const deadline = Date.now() + 5_000;
+          while (Date.now() < deadline) {
+            try { process.kill(pid, 0); } catch { return; }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error("Owned daemon did not exit after eviction");
+        }));
+        const errors = stopped.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
+        if (errors.length) throw new AggregateError(errors, "Owned daemon cleanup failed");
+      } finally {
+        // Trigger the preload tripwire before removing a child's cwd.
+        fs.rmSync(preload, { force: true });
+        fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    }
+  }, 75_000);
 });
 
 describe.runIf(fs.existsSync(bundle))("shipped plugin bundle boots with plain node", () => {
