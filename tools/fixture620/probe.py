@@ -65,7 +65,7 @@ trust_level = "trusted"
 
 def tm(*args):
     return call('tmux',*args)
-tm('new-session','-d','-x','140','-y','46','-s','test','/probe/codex --no-alt-screen')
+tm('new-session','-d','-x','140','-y','46','-s','test','/probe/codex --no-alt-screen; sleep 32')
 def screen():
     return tm('capture-pane','-p','-t','test')
 def wait_for(predicate):
@@ -78,7 +78,8 @@ def wait_for(predicate):
     raise SystemExit(1)
 
 try:
-    wait_for(lambda v: '❯' in v or '›' in v)
+    initial=wait_for(lambda v: ('❯' in v or '›' in v) and ('gpt-5.4' in v or 'shortcuts' in v))
+    assert not any(s in initial.lower() for s in ['sign in','sign-in','api key','log in'])
     tm('send-keys','-l','Run the single synthetic fixture.')
     time.sleep(.4)
     tm('send-keys','Enter')
