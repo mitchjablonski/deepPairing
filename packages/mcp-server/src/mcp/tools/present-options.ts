@@ -50,6 +50,19 @@ async function savedAdvisoryFor(ctx: PresentOptionsContext, artifactId: string, 
   return savedBriefAdvisory(arts.find((a) => a.id === artifactId), args, arts);
 }
 
+/**
+ * #620 Phase 1 (terminal-first) — every present_options success names BOTH
+ * places the human can answer: the companion, and `deeppairing decide` in
+ * their own terminal. Before this the reply only named the companion, so a
+ * terminal-first user never learned the CLI path from the agent. `decide`
+ * refuses to run under an agent (CLAUDECODE / no TTY), so the line tells the
+ * agent to relay it rather than run it. Leading space: callers append it.
+ */
+export function decisionChannelsLine(port: number | string, decisionId?: string): string {
+  const decide = decisionId ? `npx -y deeppairing decide ${decisionId}` : "npx -y deeppairing decide";
+  return ` They can select at localhost:${port}, or in their own terminal with \`${decide}\` (tell them; it refuses to run from an agent session).`;
+}
+
 export async function handlePresentOptions(ctx: PresentOptionsContext, args: any, standalone?: StandaloneOptionsWrite): Promise<ToolResult> {
   const validated = validatePresentOptionsInput(args);
   if (!validated.ok) return validated.error;
@@ -127,7 +140,7 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
     const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
     const admittedId = String(outcome.admitted.artifactId);
     return withPresentUrls(
-      admittedResult(outcome.admitted, ` They can select at localhost:${reviewPort}.${briefLine}`),
+      admittedResult(outcome.admitted, `${decisionChannelsLine(reviewPort, typeof outcome.admitted.decisionId === "string" ? outcome.admitted.decisionId : undefined)}${briefLine}`),
       reviewPort,
       ctx.store.getSessionId?.(),
       admittedId,
@@ -243,7 +256,7 @@ export async function handlePresentOptions(ctx: PresentOptionsContext, args: any
   const passiveFeedback = await ctx.helpers.getPassiveFeedback();
   const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
-    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
+    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). ${decisionChannelsLine(reviewPort, decisionId).trimStart()} Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
     structuredContent: { artifactId: id, decisionId },
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }
