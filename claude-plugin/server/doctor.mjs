@@ -15619,9 +15619,12 @@ var SpecContentSchema = external_exports.object({
    *  back-compat (absent = none declared; old specs render unchanged). */
   edgePaths: external_exports.array(SpecEdgePathSchema).optional().describe("Edge paths & interaction risks: every state/transition, call path (early returns, wake/long-poll, filtered views), input you don't control, and mode where the change is inert")
 });
-var ReasoningConceptSchema = external_exports.object({
+var DebriefConceptSchema = external_exports.object({
   name: external_exports.string().describe("The concept name (e.g. 'dependency inversion', 'optimistic UI', 'debounce vs throttle')"),
   oneLineExplanation: external_exports.string().optional().describe("One-sentence plain-English explanation for a developer who may not know the concept")
+});
+var ReasoningConceptSchema = DebriefConceptSchema.extend({
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional().describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses).")
 });
 var ReasoningRelationSchema = external_exports.object({
   artifactId: external_exports.string(),
@@ -15654,7 +15657,8 @@ var DecisionOptionConceptSchema = external_exports.object({
   // empty string is worse than no concept at all — it pollutes the ledger
   // with a row that can never match anything, blocking nothing.
   name: external_exports.string().min(1).describe("The underlying pattern (e.g. 'argon2id for password hashing', 'optimistic UI')"),
-  oneLineExplanation: external_exports.string().optional().describe("Plain-English so the human learns the pattern, not just the option")
+  oneLineExplanation: external_exports.string().optional().describe("Plain-English so the human learns the pattern, not just the option"),
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional().describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses).")
 });
 var DecisionOptionBaseSchema = external_exports.object({
   id: external_exports.string().describe("Stable id \u2014 discussion threads anchor to it; KEEP IT ACROSS REVISIONS so a comment thread on an option survives a tune"),
@@ -15741,7 +15745,7 @@ var DebriefSectionSchema = external_exports.object({
   /** Named concepts applied here — same shape as reasoning/decision concepts so
    *  the UI reuses ConceptCallout. THE learning lever: name the pattern, not just
    *  the fix. */
-  concepts: external_exports.array(ReasoningConceptSchema).optional(),
+  concepts: external_exports.array(DebriefConceptSchema).optional(),
   /** Code evidence for this section (file:line + snippet + explanation), rendered
    *  through the shared Evidence/CommentableCode stack. Accepts a legacy string
    *  reference or a rich Evidence object (EvidenceInputSchema). */
