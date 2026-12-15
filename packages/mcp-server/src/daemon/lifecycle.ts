@@ -8,6 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readTokenSidecar } from "./token.js";
+import { withAsyncFileLock } from "../store/file-lock.js";
 import { projectHashOf, preferredPortFor, BASE_PORT } from "../project-root.js";
 import { SERVER_VERSION, compareServerVersions } from "../version.js";
 import { cliInvocation } from "../cli-invocation.js";
@@ -414,7 +415,9 @@ export async function waitForDaemon(
   opts.childExit?.then((e) => { exited = e; }, () => { /* never rejects */ });
   while (now() - start < timeoutMs) {
     const info = await isRunning(projectRoot);
-    if (info) return info;
+    // The listener can answer before the daemon finishes publishing the
+    // matching credentials. Registering in this window fails with a 401.
+    if (info?.authToken) return info;
     // #426 — our child is gone: one last check above (another wrapper's
     // daemon may have come up meanwhile), then fail NOW with the reason
     // instead of polling a dead process until the ceiling.
@@ -894,7 +897,7 @@ export async function waitForPortRelease(
 }
 
 /**
- * M3 (#221) — why NO project-scoped daemon.lock / pidfile.
+ * M3 (#221) — why a startup lock cannot establish daemon identity.
  *
  * The batch brief asked whether a `.deeppairing/daemon.lock` (pid+port) would
  * let a spawner tell "my project's daemon" from "a squatter on my slot" WITHOUT
@@ -920,9 +923,8 @@ export async function waitForPortRelease(
  *     above with logging + a process-START-TIME anti-recycle guard (kernel
  *     /proc, not a network probe), not a lock.
  *
- * A lock's only real use is deduping two wrappers of the SAME project racing to
- * spawn — a different, non-safety concern the port bind-loop's EADDRINUSE +
- * adopt-on-next-probe already handles. So: not built, by design.
+ * #913 uses a separate short-lived startup lock for this project's wrappers.
+ * It grants no authority to signal a process or adopt a foreign listener.
  */
 
 /**
@@ -1041,12 +1043,27 @@ export async function resolveStaleDaemon(
 }
 
 /**
- * Ensure the daemon is running. If not, spawn it and wait for readiness.
- * Returns the daemon's port number.
+ * #913 — serialize discovery, version resolution and startup per project.
+ * Two concurrent misses otherwise spawn two daemons: the second binds a
+ * neighbouring port and both overwrite the same discovery and token files.
+ * Every waiter probes again after ownership changes.
  */
 export async function ensureDaemon(
   projectRoot: string,
   opts: { onProgress?: (msg: string) => void; standalone?: boolean } = {},
+): Promise<DaemonInfo> {
+  const dir = path.dirname(daemonInfoPath(projectRoot));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return withAsyncFileLock(
+    path.join(dir, "daemon-start.lock"),
+    () => ensureDaemonUnderLock(projectRoot, opts),
+    { label: "Daemon startup", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS },
+  );
+}
+
+async function ensureDaemonUnderLock(
+  projectRoot: string,
+  opts: { onProgress?: (msg: string) => void; standalone?: boolean },
 ): Promise<DaemonInfo> {
   // A1: probe before spawn — adopts a live daemon even if daemon.json is missing.
   // II1 — returns DaemonInfo (not just port) so the caller can pick up
@@ -1060,7 +1077,9 @@ export async function ensureDaemon(
     // adopts same/newer (fast path), and SIGTERM-restarts older/absent after
     // confirming the daemon is really ours.
     const outcome = await resolveStaleDaemon(existing, SERVER_VERSION, projectRoot, { log: logStale });
-    if (outcome === "adopt") return existing;
+    if (outcome === "adopt") {
+      return existing.authToken ? existing : waitForDaemon(projectRoot, { onProgress: opts.onProgress });
+    }
     // "restarted" — the stale daemon is down + its port is free; fall through
     // to spawn a fresh one below.
   }

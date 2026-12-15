@@ -35,11 +35,23 @@ function fakeClock() {
 
 const infoAt = (port: number): DaemonInfo => ({
   pid: 4242,
+  authToken: "fixture",
   port,
   startedAt: new Date(0).toISOString(),
 });
 
 describe("#168 waitForDaemon — adaptive readiness", () => {
+  it("waits for the matching credential when the listener appears first (#913)", async () => {
+    const clock = fakeClock();
+    const ready = infoAt(29123);
+    const info = await waitForDaemon("/proj", {
+      isRunning: async () => clock.now() ? ready : { ...ready, authToken: undefined },
+      now: clock.now, sleep: clock.sleep,
+    });
+    expect(info).toEqual(ready);
+    expect(clock.now()).toBeGreaterThan(0);
+  });
+
   it("adopts a daemon that boots at ~22s (would have thrown under the old 10s ceiling)", async () => {
     const clock = fakeClock();
     const bootAtMs = 22_000;

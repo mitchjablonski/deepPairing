@@ -383,6 +383,31 @@ export function clearDeadLockFile(file: string): { removed: boolean; reason: str
   }
 }
 
+/** Hold the same owner-checked claim across awaited work. Never block the
+ * event loop while another caller (possibly in this process) needs it. */
+export async function withAsyncFileLock<T>(
+  lockPath: string,
+  run: () => Promise<T>,
+  opts: { label: string; timeoutMs: number },
+): Promise<T> {
+  const deadline = performance.now() + opts.timeoutMs;
+  let body = claim(lockPath);
+  while (body === null) {
+    if (performance.now() >= deadline) {
+      throw Object.assign(new Error(`${opts.label} busy: ${lockPath}. Run deeppairing doctor to inspect it.`), {
+        code: "ELOCKED", path: lockPath,
+      });
+    }
+    if (!breakDeadLock(lockPath).broken) await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    body = claim(lockPath);
+  }
+  try {
+    return await run();
+  } finally {
+    release(lockPath, body, opts.label);
+  }
+}
+
 export function withFileLock<T>(lockPath: string, run: () => T, opts: FileLockOptions = {}): T {
   const key = path.resolve(lockPath);
   if (opts.reentrant && heldLocks.has(key)) return run();
