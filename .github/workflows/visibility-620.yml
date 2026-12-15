@@ -1,0 +1,36 @@
+name: Codex native visibility qualification 620
+on:
+  push:
+    branches: [codex/620-hook-visibility]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'mitchjablonski/deepPairing' && github.ref == 'refs/heads/codex/620-hook-visibility'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare isolated test image and pinned official runtime
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/probe"
+          cp tools/fixture620/*.py "$RUNNER_TEMP/probe/"
+          cp claude-plugin/server/preflight-hook-core.js "$RUNNER_TEMP/probe/core.mjs"
+          cd "$RUNNER_TEMP/probe"
+          curl -fsSL --retry 2 --max-time 90 https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.tar.gz -o /tmp/codex.tgz
+          echo 'ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c  /tmp/codex.tgz' | sha256sum -c -
+          tar -xzf /tmp/codex.tgz codex-x86_64-unknown-linux-musl
+          mv codex-x86_64-unknown-linux-musl codex
+          docker build -t fixture620 - <<'DOCKER'
+          FROM node:24-bookworm
+          RUN apt-get update -qq && apt-get install -y -qq tmux python3 git
+          USER node
+          DOCKER
+      - name: Synthetic terminal only, no credentials or egress
+        run: |
+          timeout 260 docker run --rm --network none --read-only --cap-drop ALL --security-opt=no-new-privileges --pids-limit 180 --cpus 2 --memory 2g --tmpfs /tmp:rw,exec,nosuid,nodev,size=256m --mount "type=bind,source=$RUNNER_TEMP/probe,target=/probe,readonly" -e HOME=/tmp/home -e CODEX_HOME=/tmp/home/.codex -e XDG_CACHE_HOME=/tmp/cache -e XDG_CONFIG_HOME=/tmp/config -e XDG_STATE_HOME=/tmp/state -e TERM=xterm-256color -e LANG=C.UTF-8 fixture620 python3 -u /probe/probe.py
