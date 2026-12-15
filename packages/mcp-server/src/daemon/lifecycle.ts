@@ -8,7 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readTokenSidecar } from "./token.js";
-import { fileLockStatus, isFileLockError, withAsyncFileLock } from "../store/file-lock.js";
+import { fileLockStatus, isFileLockError, staleStartupLockSteps, withAsyncFileLock } from "../store/file-lock.js";
 import { projectHashOf, preferredPortFor, BASE_PORT } from "../project-root.js";
 import { SERVER_VERSION, compareServerVersions } from "../version.js";
 import { cliInvocation } from "../cli-invocation.js";
@@ -1116,7 +1116,7 @@ export async function ensureDaemon(
       startupLockPath(projectRoot),
       (nonce) => ensureDaemonUnderLock(projectRoot, opts, nonce),
       // Budget for discovery and stale-daemon retirement before readiness.
-      { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it. If no session for this project is starting and the lock is stale, ${cliInvocation("doctor --fix")} offers to remove it after you confirm.` },
+      { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it. ${staleStartupLockSteps(startupLockPath(projectRoot))}` },
     );
   } catch (error) {
     if (isFileLockError(error)) {
