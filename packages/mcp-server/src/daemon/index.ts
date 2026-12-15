@@ -384,6 +384,17 @@ async function main() {
       process.exit(2);
     }
 
+    // #913 — this child is detached. A cancelled/timed-out launcher can
+    // lose its claim while we load. Check immediately after binding, before
+    // yielding to requests or awaiting the optional remote listener. A
+    // superseded child must never advertise itself to the next wrapper.
+    // Direct launches have no wrapper claim.
+    const startupNonce = process.env.DEEPPAIRING_STARTUP_NONCE;
+    if (startupNonce !== undefined && !matchesFileLock(path.join(dpDir, "daemon-start.lock"), startupNonce)) {
+      releaseListenSocket();
+      throw new Error("Daemon startup superseded before discovery was published.");
+    }
+
     // GG2 — the authed WS upgrade path (Origin + fail-closed X-Project-Hash)
     // rides the accept socket's "upgrade" event; the checks themselves live in
     // the factory so they're testable against a real socket.
@@ -410,15 +421,6 @@ async function main() {
     // inside daemon.startHeartbeat are wrapped in safeHeartbeatTick (log +
     // continue + H2-3 escalation) so a transient ENOSPC at a 30s tick can't
     // kill a healthy daemon.
-    // #913 — this child is detached. A cancelled/timed-out launcher can
-    // lose its claim while we load. Check AFTER binding (a new launcher
-    // can now discover us) and before writing any discovery credentials.
-    // A direct foreground daemon has no wrapper claim.
-    const startupNonce = process.env.DEEPPAIRING_STARTUP_NONCE;
-    if (startupNonce !== undefined && !matchesFileLock(path.join(dpDir, "daemon-start.lock"), startupNonce)) {
-      releaseListenSocket();
-      throw new Error("Daemon startup superseded before discovery was published.");
-    }
     daemon.writeDaemonInfo(port);
     daemon.remoteReview?.enableOperator(port);
     daemon.startHeartbeat(port);
