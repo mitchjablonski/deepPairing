@@ -39559,6 +39559,10 @@ async function savedAdvisoryFor(ctx, artifactId, args) {
   if (!arts) return "";
   return savedBriefAdvisory(arts.find((a) => a.id === artifactId), args, arts);
 }
+function decisionChannelsLine(port, decisionId) {
+  const decide = decisionId ? `npx -y deeppairing decide ${decisionId}` : "npx -y deeppairing decide";
+  return ` They can select at localhost:${port}, or run \`${decide}\` in their own terminal from this project's directory. Tell them both options; never run decide for them.`;
+}
 async function handlePresentOptions(ctx, args, standalone) {
   const validated = validatePresentOptionsInput(args);
   if (!validated.ok) return validated.error;
@@ -39616,7 +39620,7 @@ async function handlePresentOptions(ctx, args, standalone) {
     const reviewPort2 = ctx.store.getLivePort?.() ?? ctx.port;
     const admittedId = String(outcome.admitted.artifactId);
     return withPresentUrls(
-      admittedResult(outcome.admitted, ` They can select at localhost:${reviewPort2}.${briefLine}`),
+      admittedResult(outcome.admitted, `${decisionChannelsLine(reviewPort2, typeof outcome.admitted.decisionId === "string" ? outcome.admitted.decisionId : void 0)}${briefLine}`),
       reviewPort2,
       ctx.store.getSessionId?.(),
       admittedId
@@ -39701,7 +39705,7 @@ async function handlePresentOptions(ctx, args, standalone) {
   const passiveFeedback = await ctx.helpers.getPassiveFeedback();
   const reviewPort = ctx.store.getLivePort?.() ?? ctx.port;
   return withPresentUrls({
-    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). They can select at localhost:${reviewPort}. Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
+    content: [{ type: "text", text: `Decision "${artifactTitle}" presented to human (${decisionId}, artifact ${id}). ${decisionChannelsLine(reviewPort, decisionId).trimStart()} Call check_feedback for their choice.${formatBriefNotes(brief)}${formatPreflightTraceSummary(pre.trace)}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}` }],
     structuredContent: { artifactId: id, decisionId }
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }

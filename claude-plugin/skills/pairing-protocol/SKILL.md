@@ -714,7 +714,10 @@ Words to the agent:
   question.
 - **`check_feedback`** — poll for human responses in a loop. Each call
   waits up to 30s. If it returns WAITING, call again immediately. Human
-  responds in the companion UI, NOT the terminal. On session start, if the
+  responds in the companion UI, NOT in this chat. For an option card they
+  can also run `npx -y deeppairing decide <decisionId>` in their own
+  terminal from the project's directory; when you present one, tell them
+  both routes in one line. Never run `decide` yourself. On session start, if the
   first-call hint or a `check_feedback` response surfaces questions carried
   over from an earlier run (the human asked them after the last run stopped
   polling), drain those with `answer_question` BEFORE starting new work.
