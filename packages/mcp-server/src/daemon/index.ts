@@ -25,6 +25,7 @@ import path from "node:path";
 
 import { runDaemonStartupSetup } from "../cli/setup-tasks.js";
 import { upsertProject } from "../store/project-registry.js";
+import { withDaemonPublication } from "./lifecycle.js";
 import { flushAllMetrics } from "../store/metrics-store.js";
 import { canonicalProjectDir } from "../git-worktree.js";
 import { preferredPortFor, BASE_PORT, PORT_SPAN } from "../project-root.js";
@@ -429,7 +430,11 @@ async function main() {
 
 }
 
-main().catch((err) => {
+const startupNonce = process.env.DEEPPAIRING_STARTUP_NONCE;
+const startup = startupNonce === undefined
+  ? main()
+  : withDaemonPublication(projectRoot, startupNonce, main);
+startup.catch((err) => {
   if (remoteReviewOrigin) {
     releaseListenSocket();
     process.stderr.write(`deepPairing daemon: ${err instanceof Error ? err.message : String(err)}\n`);

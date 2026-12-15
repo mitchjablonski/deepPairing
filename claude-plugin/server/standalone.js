@@ -29177,6 +29177,9 @@ import { randomBytes as randomBytes2 } from "node:crypto";
 import { performance } from "node:perf_hooks";
 var DEFAULT_FILE_LOCK_TIMEOUT_MS = 250;
 var heldLocks = /* @__PURE__ */ new Set();
+function isFileLockError(err) {
+  return err?.code === "ELOCKED";
+}
 function readStartTime(pid) {
   if (process.platform !== "linux") return null;
   try {
@@ -29217,16 +29220,27 @@ function ownLockIdentity() {
   if (!me.host) return null;
   return { pid: process.pid, ...me.host, processStartTime: me.startTime };
 }
-function ownBody() {
+function ownBody(file2) {
   const id = ownLockIdentity();
   return JSON.stringify({
     ...id ?? { pid: process.pid },
+    ...id?.bootId.startsWith("uptime-boot:") && isStartupLock(file2) ? { startupBootMs: Date.now() - os.uptime() * 1e3 } : {},
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     nonce: randomBytes2(8).toString("hex")
   });
 }
 var IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"];
-function ownerState(raw) {
+function isStartupLock(file2) {
+  return /^daemon-(start|publish)\.lock$/.test(path.basename(lockBaseOf(file2)));
+}
+function lockBootMatches(file2, owner, bootId, nowBootMs) {
+  if (owner.bootId === bootId) return true;
+  if (file2 && isStartupLock(file2) && bootId.startsWith("uptime-boot:") && owner.bootId?.startsWith("uptime-boot:") && owner.startupBootMs !== void 0) {
+    return typeof owner.startupBootMs === "number" && Math.abs(owner.startupBootMs - nowBootMs) <= 1e3;
+  }
+  return false;
+}
+function ownerState(raw, file2) {
   let v2;
   try {
     v2 = JSON.parse(raw);
@@ -29242,7 +29256,8 @@ function ownerState(raw) {
     if (typeof v2[field2] !== "string" || !v2[field2]) {
       return { state: "unknown", owner: v2, why: `legacy lock body (no ${field2}) \u2014 owner unverifiable` };
     }
-    if (v2[field2] !== here[field2]) {
+    const matches = field2 === "bootId" && here.platform !== "linux" ? lockBootMatches(file2, v2, here.bootId, Date.now() - os.uptime() * 1e3) : v2[field2] === here[field2];
+    if (!matches) {
       return { state: "unknown", owner: v2, why: `owned by another ${field2 === "hostname" ? "host" : field2 === "platform" ? "OS" : field2 === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} \u2014 owner unverifiable` };
     }
   }
@@ -29271,7 +29286,7 @@ function claim(file2) {
     if (err.code === "EEXIST") return null;
     throw err;
   }
-  const body = ownBody();
+  const body = ownBody(file2);
   try {
     fs2.writeFileSync(fd, body);
   } catch (err) {
@@ -29331,7 +29346,7 @@ function readIfExists(file2) {
 function breakDeadLock(lockPath) {
   const raw = readIfExists(lockPath);
   if (raw === null) return { broken: false, state: null };
-  const state = ownerState(raw);
+  const state = ownerState(raw, lockPath);
   if (state.state !== "dead") return { broken: false, state };
   const guard = `${lockPath}.break`;
   if (unlinkIfUnchanged(lockPath, raw, guard)) {
@@ -29339,10 +29354,43 @@ function breakDeadLock(lockPath) {
     return { broken: true, state };
   }
   const guardRaw = readIfExists(guard);
-  if (guardRaw !== null && ownerState(guardRaw).state === "dead") {
+  if (guardRaw !== null && ownerState(guardRaw, guard).state === "dead") {
     unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
   }
   return { broken: false, state };
+}
+function lockBaseOf(file2) {
+  return file2.replace(/\.(break\.recover|break|doctor\.clear|doctor)$/, "");
+}
+async function withAsyncFileLock(lockPath, run2, opts) {
+  const deadline = performance.now() + opts.timeoutMs;
+  let body = claim(lockPath);
+  while (body === null) {
+    if (performance.now() >= deadline) {
+      throw Object.assign(new Error(`${opts.label} busy: ${lockPath}.${opts.busyHint ? " " + opts.busyHint : ""}`), {
+        code: "ELOCKED",
+        path: lockPath
+      });
+    }
+    if (!breakDeadLock(lockPath).broken) await new Promise((resolve) => setTimeout(resolve, 50));
+    body = claim(lockPath);
+  }
+  try {
+    return await run2(JSON.parse(body).nonce);
+  } finally {
+    release(lockPath, body, opts.label);
+  }
+}
+function fileLockStatus(lockPath, nonce) {
+  try {
+    const raw = readIfExists(lockPath);
+    if (raw === null) return "released";
+    const owner = JSON.parse(raw);
+    if (typeof owner?.nonce !== "string" || !owner.nonce) return "unreadable";
+    return owner.nonce === nonce ? "owned" : "replaced";
+  } catch {
+    return "unreadable";
+  }
 }
 function withFileLock(lockPath, run2, opts = {}) {
   const key2 = path.resolve(lockPath);
@@ -46364,7 +46412,7 @@ async function waitForDaemon(projectRoot2, opts = {}) {
   });
   while (now() - start < timeoutMs) {
     const info = await isRunning(projectRoot2);
-    if (info) return info;
+    if (info?.authToken) return info;
     if (exited) throw new DaemonExitedDuringStartupError(exited);
     if (!progressShown && now() - start >= progressAfterMs) {
       progressShown = true;
@@ -46443,7 +46491,10 @@ function daemonSpawnOptions(projectRoot2, env = process.env, opts = {}) {
 function spawnDaemon(projectRoot2, opts = {}, spawner = spawn2) {
   const daemonScript = path20.join(__thisDir2, "../../dist/daemon/index.js");
   const scriptPath = fs18.existsSync(daemonScript) ? daemonScript : path20.join(__thisDir2, "daemon.js");
-  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot2, process.env, { standalone: opts.standalone }));
+  const env = { ...process.env };
+  if (opts.startupNonce) env.DEEPPAIRING_STARTUP_NONCE = opts.startupNonce;
+  else delete env.DEEPPAIRING_STARTUP_NONCE;
+  const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot2, env, { standalone: opts.standalone }));
   let stderrBuf = "";
   const onData = (chunk) => {
     const text = chunk.toString();
@@ -46642,13 +46693,67 @@ async function resolveStaleDaemon(existing, myVersion, projectRoot2, deps = {}) 
   await waitForRelease(existing.port, existing.pid, targetStartTime);
   return "restarted";
 }
+function startupLockPath(projectRoot2) {
+  return path20.join(projectRoot2, ".deeppairing", "daemon-start.lock");
+}
+function withDaemonPublication(projectRoot2, startupNonce, run2) {
+  return withAsyncFileLock(
+    path20.join(projectRoot2, ".deeppairing", "daemon-publish.lock"),
+    async () => {
+      const status = fileLockStatus(startupLockPath(projectRoot2), startupNonce);
+      if (status !== "owned") throw new Error(`Daemon startup lock ${status} before publication.`);
+      return run2();
+    },
+    { label: "Daemon publication", timeoutMs: DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` }
+  );
+}
+async function probeAfterStartupTimeout(projectRoot2) {
+  const info = readDaemonInfo(projectRoot2);
+  if (!info?.authToken || info.projectRoot !== projectRoot2) return null;
+  const peer = await probeDaemonIdentity(info.port);
+  if (!peer || peer.projectRoot !== projectRoot2 || peer.pid !== info.pid || peer.startedAt !== info.startedAt || verdictIsStale(classifyDaemonVersion(peer.version, SERVER_VERSION))) return null;
+  try {
+    const res = await fetch(`http://localhost:${info.port}/api/internal/sessions`, {
+      signal: AbortSignal.timeout(1500),
+      redirect: "error",
+      headers: { "X-Project-Hash": projectHashOf(projectRoot2), Authorization: `Bearer ${info.authToken}` }
+    });
+    await res.body?.cancel();
+    if (!res.ok) return null;
+  } catch {
+    return null;
+  }
+  const fresh = readDaemonInfo(projectRoot2);
+  if (!fresh || fresh.projectRoot !== projectRoot2 || fresh.pid !== info.pid || fresh.port !== info.port || fresh.startedAt !== info.startedAt || fresh.instanceId !== info.instanceId || fresh.authToken !== info.authToken || fs18.existsSync(startupLockPath(projectRoot2))) return null;
+  return info;
+}
 async function ensureDaemon(projectRoot2, opts = {}) {
-  const existing = await isDaemonRunning(projectRoot2);
+  const dir = path20.dirname(daemonInfoPath(projectRoot2));
+  fs18.mkdirSync(dir, { recursive: true, mode: 448 });
+  try {
+    return await withAsyncFileLock(
+      startupLockPath(projectRoot2),
+      (nonce) => ensureDaemonUnderLock(projectRoot2, opts, nonce),
+      // Budget for discovery and stale-daemon retirement before readiness.
+      { label: "Daemon startup", timeoutMs: 2 * DEFAULT_READINESS_TIMEOUT_MS, busyHint: `Run ${cliInvocation("doctor")} to inspect it.` }
+    );
+  } catch (error51) {
+    if (isFileLockError(error51)) {
+      const ready = await probeAfterStartupTimeout(projectRoot2);
+      if (ready) return ready;
+    }
+    throw error51;
+  }
+}
+async function ensureDaemonUnderLock(projectRoot2, opts, startupNonce) {
+  const existing = await withDaemonPublication(projectRoot2, startupNonce, () => isDaemonRunning(projectRoot2));
   if (existing) {
     const outcome = await resolveStaleDaemon(existing, SERVER_VERSION, projectRoot2, { log: logStale });
-    if (outcome === "adopt") return existing;
+    if (outcome === "adopt") {
+      return existing.authToken ? existing : waitForDaemon(projectRoot2, { onProgress: opts.onProgress });
+    }
   }
-  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2, { standalone: opts.standalone });
+  const { stderrTail, release: release2, exited } = spawnDaemon(projectRoot2, { standalone: opts.standalone, startupNonce });
   try {
     const info = await waitForDaemon(projectRoot2, { onProgress: opts.onProgress, childExit: exited });
     release2();

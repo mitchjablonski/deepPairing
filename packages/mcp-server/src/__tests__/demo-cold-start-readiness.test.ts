@@ -9,12 +9,14 @@
  * timeout message the old code lied on (wrong port range, phantom daemon.log,
  * the dead-end npm-bin `doctor` invocation).
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   waitForDaemon,
+  withDaemonPublication,
+  probeAfterStartupTimeout,
   buildReadinessTimeoutMessage,
   DEFAULT_READINESS_TIMEOUT_MS,
   READINESS_PROGRESS_MESSAGE,
@@ -23,6 +25,109 @@ import {
   type DaemonInfo,
 } from "../daemon/lifecycle.js";
 import { preferredPortFor } from "../project-root.js";
+import { lockBootMatches, fileLockStatus, withAsyncFileLock } from "../store/file-lock.js";
+import { SERVER_VERSION } from "../version.js";
+
+describe("#913 daemon startup claims", () => {
+  it("checks the unrounded boot estimate for startup locks and their guards", () => {
+    const owner = { bootId: "uptime-boot:120", startupBootMs: 7_229_900 };
+    const adjacent = (file: string) => lockBootMatches(file, owner, "uptime-boot:121", 7_230_100);
+    expect(adjacent("daemon-start.lock")).toBe(true);
+    expect(adjacent("daemon-publish.lock.break")).toBe(true);
+    expect(adjacent("preferences.json.lock")).toBe(false);
+    // A small wall-clock correction must not invalidate an exact match.
+    expect(lockBootMatches("daemon-start.lock", owner, owner.bootId, 7_225_000)).toBe(true);
+    expect(lockBootMatches("daemon-start.lock", owner, "uptime-boot:121", 7_280_000)).toBe(false);
+    expect(lockBootMatches("daemon-start.lock", { bootId: owner.bootId }, "uptime-boot:121", 7_230_100)).toBe(false);
+    expect(lockBootMatches("daemon-start.lock", owner, "linux-uuid", 7_230_100)).toBe(false);
+  });
+
+  it("adopts only a current, stable, authenticated listener on the final read-only probe", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dp-final-probe-"));
+    const dir = path.join(root, ".deeppairing");
+    fs.mkdirSync(dir);
+    const file = path.join(dir, "daemon.json");
+    const info = { ...infoAt(29123), version: SERVER_VERSION, projectRoot: root };
+    fs.writeFileSync(file, JSON.stringify(info));
+    try {
+      let status = 200;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (url.endsWith("/api/daemon-info")) return Response.json(info);
+        if (!url.endsWith("/api/internal/sessions")) return new Response(null, { status: 404 });
+        return new Response(null, { status: new Headers(init.headers).get("Authorization") === "Bearer fixture" ? status : 401 });
+      });
+      expect(await probeAfterStartupTimeout(root)).toEqual(info);
+      status = 401;
+      expect(await probeAfterStartupTimeout(root)).toBeNull();
+      status = 200;
+      fs.writeFileSync(path.join(dir, "daemon-start.lock"), "busy");
+      expect(await probeAfterStartupTimeout(root)).toBeNull();
+      expect(fs.existsSync(file)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps ownership across awaits, then fences late children even after a failed launch", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dp-startup-lock-"));
+    const file = path.join(tmp, "daemon-start.lock");
+    const opts = { label: "Startup", timeoutMs: 1_000 };
+    let previous = "";
+    try {
+      await expect(withAsyncFileLock(file, async (nonce) => {
+        previous = nonce;
+        await expect(withAsyncFileLock(file, async () => "unexpected", { ...opts, timeoutMs: 0 }))
+          .rejects.toMatchObject({ code: "ELOCKED" });
+        expect(fileLockStatus(file, nonce)).toBe("owned");
+        throw new Error("failed launch");
+      }, opts)).rejects.toThrow("failed launch");
+      expect(fileLockStatus(file, previous)).toBe("released");
+      await withAsyncFileLock(file, async (nonce) => {
+        expect(fileLockStatus(file, previous)).toBe("replaced");
+        expect(fileLockStatus(file, nonce)).toBe("owned");
+      }, opts);
+      expect(fs.existsSync(file)).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("waits for an orphan's in-flight publication before a new launcher probes", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dp-publish-"));
+    const dir = path.join(root, ".deeppairing");
+    fs.mkdirSync(dir);
+    const file = path.join(dir, "daemon-start.lock");
+    const opts = { label: "Startup", timeoutMs: 1_000 };
+    let finish!: () => void;
+    const blocked = new Promise<void>((resolve) => { finish = resolve; });
+    const events: string[] = [];
+    let child!: Promise<void>;
+    let firstNonce = "";
+    try {
+      await withAsyncFileLock(file, async (nonce) => {
+        firstNonce = nonce;
+        child = withDaemonPublication(root, nonce, async () => {
+          events.push("binding");
+          await blocked;
+          events.push("published");
+        });
+      }, opts);
+      await withAsyncFileLock(file, async (nonce) => {
+        const probe = withDaemonPublication(root, nonce, async () => { events.push("probe"); });
+        expect(events).toEqual(["binding"]);
+        finish();
+        await Promise.all([child, probe]);
+        expect(events).toEqual(["binding", "published", "probe"]);
+        await expect(withDaemonPublication(root, firstNonce, async () => "late"))
+          .rejects.toThrow("startup lock replaced");
+      }, opts);
+    } finally {
+      finish();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 /** A fake clock whose sleep() advances virtual time — deterministic, instant. */
 function fakeClock() {
@@ -35,11 +140,23 @@ function fakeClock() {
 
 const infoAt = (port: number): DaemonInfo => ({
   pid: 4242,
+  authToken: "fixture",
   port,
   startedAt: new Date(0).toISOString(),
 });
 
 describe("#168 waitForDaemon — adaptive readiness", () => {
+  it("waits for the matching credential when the listener appears first (#913)", async () => {
+    const clock = fakeClock();
+    const ready = infoAt(29123);
+    const info = await waitForDaemon("/proj", {
+      isRunning: async () => clock.now() ? ready : { ...ready, authToken: undefined },
+      now: clock.now, sleep: clock.sleep,
+    });
+    expect(info).toEqual(ready);
+    expect(clock.now()).toBeGreaterThan(0);
+  });
+
   it("adopts a daemon that boots at ~22s (would have thrown under the old 10s ceiling)", async () => {
     const clock = fakeClock();
     const bootAtMs = 22_000;

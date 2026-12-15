@@ -12,8 +12,8 @@ import path16 from "node:path";
 import readline from "node:readline";
 
 // src/daemon/lifecycle.ts
-import fs6 from "node:fs";
-import path5 from "node:path";
+import fs7 from "node:fs";
+import path6 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/daemon/token.ts
@@ -257,6 +257,325 @@ function readTokenSidecar(projectRoot) {
   }
 }
 
+// src/store/file-lock.ts
+import fs5 from "node:fs";
+import os2 from "node:os";
+import path4 from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { performance as performance2 } from "node:perf_hooks";
+var DEFAULT_FILE_LOCK_TIMEOUT_MS = 250;
+var heldLocks = /* @__PURE__ */ new Set();
+function readStartTime(pid) {
+  if (process.platform !== "linux") return null;
+  try {
+    const stat = fs5.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return fields[22 - 3] ?? null;
+  } catch {
+    return null;
+  }
+}
+function currentHostIdentity() {
+  try {
+    if (process.platform === "linux") {
+      return {
+        platform: "linux",
+        hostname: os2.hostname(),
+        bootId: fs5.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
+        pidNamespace: fs5.readlinkSync("/proc/self/ns/pid")
+      };
+    }
+    return {
+      platform: process.platform,
+      hostname: os2.hostname(),
+      bootId: `uptime-boot:${Math.round((Date.now() / 1e3 - os2.uptime()) / 60)}`,
+      pidNamespace: "host"
+    };
+  } catch {
+    return null;
+  }
+}
+var selfIdentity;
+function self() {
+  if (!selfIdentity) selfIdentity = { host: currentHostIdentity(), startTime: readStartTime(process.pid) };
+  return selfIdentity;
+}
+function ownLockIdentity() {
+  const me = self();
+  if (!me.host) return null;
+  return { pid: process.pid, ...me.host, processStartTime: me.startTime };
+}
+function ownBody(file2) {
+  const id = ownLockIdentity();
+  return JSON.stringify({
+    ...id ?? { pid: process.pid },
+    ...id?.bootId.startsWith("uptime-boot:") && isStartupLock(file2) ? { startupBootMs: Date.now() - os2.uptime() * 1e3 } : {},
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    nonce: randomBytes2(8).toString("hex")
+  });
+}
+var IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"];
+function isStartupLock(file2) {
+  return /^daemon-(start|publish)\.lock$/.test(path4.basename(lockBaseOf(file2)));
+}
+function lockBootMatches(file2, owner, bootId, nowBootMs) {
+  if (owner.bootId === bootId) return true;
+  if (file2 && isStartupLock(file2) && bootId.startsWith("uptime-boot:") && owner.bootId?.startsWith("uptime-boot:") && owner.startupBootMs !== void 0) {
+    return typeof owner.startupBootMs === "number" && Math.abs(owner.startupBootMs - nowBootMs) <= 1e3;
+  }
+  return false;
+}
+function ownerState(raw, file2) {
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return { state: "unknown", owner: null, why: "unreadable lock body" };
+  }
+  if (!v || typeof v !== "object" || !Number.isInteger(v.pid) || v.pid <= 0) {
+    return { state: "unknown", owner: null, why: "unreadable lock body (no pid)" };
+  }
+  const here = self().host;
+  if (!here) return { state: "unknown", owner: v, why: "this process cannot determine its own host identity" };
+  for (const field of IDENTITY_FIELDS) {
+    if (typeof v[field] !== "string" || !v[field]) {
+      return { state: "unknown", owner: v, why: `legacy lock body (no ${field}) \u2014 owner unverifiable` };
+    }
+    const matches = field === "bootId" && here.platform !== "linux" ? lockBootMatches(file2, v, here.bootId, Date.now() - os2.uptime() * 1e3) : v[field] === here[field];
+    if (!matches) {
+      return { state: "unknown", owner: v, why: `owned by another ${field === "hostname" ? "host" : field === "platform" ? "OS" : field === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} \u2014 owner unverifiable` };
+    }
+  }
+  const owner = v;
+  try {
+    process.kill(owner.pid, 0);
+  } catch (err) {
+    const code = err.code;
+    if (code === "ESRCH") return { state: "dead", owner, why: `pid ${owner.pid} is not running` };
+    if (code === "EPERM") return { state: "alive", owner };
+    return { state: "unknown", owner, why: `liveness probe failed (${code ?? String(err)})` };
+  }
+  if (typeof owner.processStartTime === "string" && owner.processStartTime) {
+    const current = readStartTime(owner.pid);
+    if (current && current !== owner.processStartTime) {
+      return { state: "dead", owner, why: `pid ${owner.pid} was reused by a newer process` };
+    }
+  }
+  return { state: "alive", owner };
+}
+function claim(file2) {
+  let fd;
+  try {
+    fd = fs5.openSync(file2, "wx", 384);
+  } catch (err) {
+    if (err.code === "EEXIST") return null;
+    throw err;
+  }
+  const body = ownBody(file2);
+  try {
+    fs5.writeFileSync(fd, body);
+  } catch (err) {
+    fs5.closeSync(fd);
+    try {
+      fs5.unlinkSync(file2);
+    } catch {
+    }
+    throw err;
+  }
+  fs5.closeSync(fd);
+  return body;
+}
+function release(file2, body, label) {
+  let current;
+  try {
+    current = fs5.readFileSync(file2, "utf8");
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    current = null;
+  }
+  if (current !== body) {
+    console.error(
+      `[deepPairing] WARNING: ${label} at ${file2} was ${current === null ? "removed" : "replaced"} while this process held it. The write under it completed; another writer may have overlapped it. Stop all writers and check the protected file if this repeats.`
+    );
+    return false;
+  }
+  fs5.unlinkSync(file2);
+  return true;
+}
+function unlinkIfUnchanged(file2, judged, guard) {
+  const mine = claim(guard);
+  if (mine === null) return false;
+  try {
+    let now;
+    try {
+      now = fs5.readFileSync(file2, "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") return false;
+      throw err;
+    }
+    if (now !== judged) return false;
+    fs5.unlinkSync(file2);
+    return true;
+  } finally {
+    release(guard, mine, "lock-break guard");
+  }
+}
+function readIfExists(file2) {
+  try {
+    return fs5.readFileSync(file2, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+function breakDeadLock(lockPath) {
+  const raw = readIfExists(lockPath);
+  if (raw === null) return { broken: false, state: null };
+  const state = ownerState(raw, lockPath);
+  if (state.state !== "dead") return { broken: false, state };
+  const guard = `${lockPath}.break`;
+  if (unlinkIfUnchanged(lockPath, raw, guard)) {
+    console.error(`[deepPairing] recovered lock ${lockPath}: ${state.why} (created ${state.owner.createdAt || "?"}).`);
+    return { broken: true, state };
+  }
+  const guardRaw = readIfExists(guard);
+  if (guardRaw !== null && ownerState(guardRaw, guard).state === "dead") {
+    unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
+  }
+  return { broken: false, state };
+}
+function isEnoent(err) {
+  return err?.code === "ENOENT";
+}
+function lockBaseOf(file2) {
+  return file2.replace(/\.(break\.recover|break|doctor\.clear|doctor)$/, "");
+}
+function clearDeadLockFile(file2) {
+  if (file2.endsWith(".lock.doctor.clear")) {
+    return { removed: false, reason: "stranded doctor clear guard \u2014 stop every doctor/writer, then delete it by hand" };
+  }
+  if (file2.endsWith(".lock.doctor")) {
+    const raw = readIfExists(file2);
+    if (raw === null) return { removed: false, reason: "already removed" };
+    const state = ownerState(raw, file2);
+    if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
+    try {
+      return unlinkIfUnchanged(file2, raw, `${file2}.clear`) ? { removed: true, reason: state.why } : { removed: false, reason: readIfExists(file2) === null ? "already removed" : "busy or changed; re-run doctor" };
+    } catch (err) {
+      if (isEnoent(err)) return { removed: false, reason: "already removed" };
+      throw err;
+    }
+  }
+  const guard = `${lockBaseOf(file2)}.doctor`;
+  let mine;
+  try {
+    mine = claim(guard);
+  } catch (err) {
+    if (isEnoent(err)) return { removed: false, reason: "already removed" };
+    throw err;
+  }
+  if (mine === null) return { removed: false, reason: "another doctor is fixing this lock; re-run doctor" };
+  try {
+    const raw = readIfExists(file2);
+    if (raw === null) return { removed: false, reason: "already removed" };
+    const state = ownerState(raw, file2);
+    if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
+    if (file2.endsWith(".lock.break.recover")) {
+      if (readIfExists(file2) !== raw) return { removed: false, reason: "changed while inspecting" };
+      fs5.unlinkSync(file2);
+      return { removed: true, reason: state.why };
+    }
+    if (file2.endsWith(".lock.break")) {
+      return unlinkIfUnchanged(file2, raw, `${file2}.recover`) ? { removed: true, reason: state.why } : { removed: false, reason: readIfExists(file2) === null ? "already removed" : "busy or changed; re-run doctor" };
+    }
+    const r = breakDeadLock(file2);
+    return r.broken ? { removed: true, reason: state.why } : { removed: false, reason: readIfExists(file2) === null ? "already removed" : "busy or changed; re-run doctor" };
+  } catch (err) {
+    if (isEnoent(err)) return { removed: false, reason: "already removed" };
+    throw err;
+  } finally {
+    release(guard, mine, "doctor guard");
+  }
+}
+function withFileLock(lockPath, run, opts = {}) {
+  const key = path4.resolve(lockPath);
+  if (opts.reentrant && heldLocks.has(key)) return run();
+  const label = opts.label ?? "File lock";
+  const deadline = performance2.now() + (opts.timeoutMs ?? DEFAULT_FILE_LOCK_TIMEOUT_MS);
+  const waitArray = new Int32Array(new SharedArrayBuffer(4));
+  let body;
+  let lastState = null;
+  for (; ; ) {
+    body = claim(lockPath);
+    if (body !== null) break;
+    const attempt = breakDeadLock(lockPath);
+    if (attempt.broken) continue;
+    lastState = attempt.state ?? lastState;
+    if (performance2.now() >= deadline) {
+      const owner = lastState?.owner;
+      const who = owner?.pid ? ` Held by pid ${owner.pid}${owner.hostname ? ` on ${owner.hostname}` : ""} since ${owner.createdAt || "?"}.` : "";
+      throw Object.assign(
+        new Error(
+          `${label} busy: ${lockPath}.${who} If no deepPairing daemon or CLI is running, run \`deeppairing doctor\` to inspect it; remove an abandoned lock only after stopping all writers.`
+        ),
+        { code: "ELOCKED", path: lockPath }
+      );
+    }
+    Atomics.wait(waitArray, 0, 0, 10);
+  }
+  heldLocks.add(key);
+  let result;
+  let failed = false;
+  let failure;
+  try {
+    result = run();
+  } catch (err) {
+    failed = true;
+    failure = err;
+  }
+  heldLocks.delete(key);
+  try {
+    release(lockPath, body, label);
+  } catch (err) {
+    if (!failed) {
+      failed = true;
+      failure = err;
+    }
+  }
+  if (failed) throw failure;
+  return result;
+}
+function inspectLocks(roots, maxDepth = 4) {
+  const reports = [];
+  const walk = (dir, depth) => {
+    let entries;
+    try {
+      entries = fs5.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry2 of entries) {
+      const full = path4.join(dir, entry2.name);
+      if (entry2.isDirectory()) {
+        if (depth < maxDepth) walk(full, depth + 1);
+      } else if (entry2.isFile() && /\.lock(\.break(\.recover)?|\.doctor(\.clear)?)?$/.test(entry2.name)) {
+        const kind = entry2.name.endsWith(".clear") ? "clear" : entry2.name.endsWith(".recover") ? "recover" : entry2.name.endsWith(".break") ? "break" : entry2.name.endsWith(".doctor") ? "doctor" : "lock";
+        let raw = "";
+        let ageMs = null;
+        try {
+          raw = fs5.readFileSync(full, "utf8");
+          ageMs = Date.now() - fs5.statSync(full).mtimeMs;
+        } catch {
+        }
+        const s = ownerState(raw, full);
+        reports.push({ path: full, kind, ageMs, state: s.state, owner: s.owner, ...s.state === "alive" ? {} : { why: s.why } });
+      }
+    }
+  };
+  for (const root of roots) walk(root, 0);
+  return reports;
+}
+
 // src/version.ts
 var SERVER_VERSION = "0.1.86";
 function parseSemver(v) {
@@ -276,27 +595,27 @@ function compareServerVersions(a, b) {
 }
 
 // src/cli-invocation.ts
-import fs5 from "node:fs";
-import path4 from "node:path";
+import fs6 from "node:fs";
+import path5 from "node:path";
 import { fileURLToPath } from "node:url";
 var __thisFile = fileURLToPath(import.meta.url);
-var __thisDir = path4.dirname(__thisFile);
+var __thisDir = path5.dirname(__thisFile);
 var PACKAGE_NAME = "@deeppairing/mcp-server";
 function isInstalledPackage(modulePath = __thisFile) {
   return modulePath.split(/[\\/]/).includes("node_modules");
 }
 function resolveCompiledCliPath() {
   const candidates = [
-    path4.join(__thisDir, "cli", "init.js"),
+    path5.join(__thisDir, "cli", "init.js"),
     // dist/ → dist/cli/init.js
-    path4.join(__thisDir, "..", "cli", "init.js")
+    path5.join(__thisDir, "..", "cli", "init.js")
   ];
-  return candidates.find((p) => fs5.existsSync(p)) ?? null;
+  return candidates.find((p) => fs6.existsSync(p)) ?? null;
 }
 function cliInvocation(subcommand = "", options) {
   if (subcommand === "doctor" || subcommand.startsWith("doctor ")) {
-    const doctorEntry = path4.join(__thisDir, "doctor.mjs");
-    if (fs5.existsSync(doctorEntry)) {
+    const doctorEntry = path5.join(__thisDir, "doctor.mjs");
+    if (fs6.existsSync(doctorEntry)) {
       return `node "${doctorEntry}"${subcommand.slice("doctor".length)}`;
     }
   }
@@ -16877,17 +17196,17 @@ var LedgerDigestSchema = external_exports.object({
 });
 
 // src/daemon/lifecycle.ts
-var __thisDir2 = path5.dirname(fileURLToPath2(import.meta.url));
+var __thisDir2 = path6.dirname(fileURLToPath2(import.meta.url));
 var DAEMON_FILE = "daemon.json";
 var MAX_PORT_ATTEMPTS = 10;
 function daemonInfoPath(projectRoot) {
-  return path5.join(projectRoot, ".deeppairing", DAEMON_FILE);
+  return path6.join(projectRoot, ".deeppairing", DAEMON_FILE);
 }
 function readDaemonInfo(projectRoot) {
   const infoPath = daemonInfoPath(projectRoot);
   try {
-    if (!fs6.existsSync(infoPath)) return null;
-    const info = JSON.parse(fs6.readFileSync(infoPath, "utf-8"));
+    if (!fs7.existsSync(infoPath)) return null;
+    const info = JSON.parse(fs7.readFileSync(infoPath, "utf-8"));
     if (!info.authToken) {
       const sidecar = readTokenSidecar(projectRoot);
       if (sidecar?.authToken && (sidecar.pid === void 0 || sidecar.pid === info.pid)) {
@@ -17005,313 +17324,6 @@ import fs8 from "node:fs";
 import { createHash } from "node:crypto";
 import os3 from "node:os";
 import path7 from "node:path";
-
-// src/store/file-lock.ts
-import fs7 from "node:fs";
-import os2 from "node:os";
-import path6 from "node:path";
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { performance as performance2 } from "node:perf_hooks";
-var DEFAULT_FILE_LOCK_TIMEOUT_MS = 250;
-var heldLocks = /* @__PURE__ */ new Set();
-function readStartTime(pid) {
-  if (process.platform !== "linux") return null;
-  try {
-    const stat = fs7.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    return fields[22 - 3] ?? null;
-  } catch {
-    return null;
-  }
-}
-function currentHostIdentity() {
-  try {
-    if (process.platform === "linux") {
-      return {
-        platform: "linux",
-        hostname: os2.hostname(),
-        bootId: fs7.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
-        pidNamespace: fs7.readlinkSync("/proc/self/ns/pid")
-      };
-    }
-    return {
-      platform: process.platform,
-      hostname: os2.hostname(),
-      bootId: `uptime-boot:${Math.round((Date.now() / 1e3 - os2.uptime()) / 60)}`,
-      pidNamespace: "host"
-    };
-  } catch {
-    return null;
-  }
-}
-var selfIdentity;
-function self() {
-  if (!selfIdentity) selfIdentity = { host: currentHostIdentity(), startTime: readStartTime(process.pid) };
-  return selfIdentity;
-}
-function ownLockIdentity() {
-  const me = self();
-  if (!me.host) return null;
-  return { pid: process.pid, ...me.host, processStartTime: me.startTime };
-}
-function ownBody() {
-  const id = ownLockIdentity();
-  return JSON.stringify({
-    ...id ?? { pid: process.pid },
-    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-    nonce: randomBytes2(8).toString("hex")
-  });
-}
-var IDENTITY_FIELDS = ["platform", "hostname", "bootId", "pidNamespace"];
-function ownerState(raw) {
-  let v;
-  try {
-    v = JSON.parse(raw);
-  } catch {
-    return { state: "unknown", owner: null, why: "unreadable lock body" };
-  }
-  if (!v || typeof v !== "object" || !Number.isInteger(v.pid) || v.pid <= 0) {
-    return { state: "unknown", owner: null, why: "unreadable lock body (no pid)" };
-  }
-  const here = self().host;
-  if (!here) return { state: "unknown", owner: v, why: "this process cannot determine its own host identity" };
-  for (const field of IDENTITY_FIELDS) {
-    if (typeof v[field] !== "string" || !v[field]) {
-      return { state: "unknown", owner: v, why: `legacy lock body (no ${field}) \u2014 owner unverifiable` };
-    }
-    if (v[field] !== here[field]) {
-      return { state: "unknown", owner: v, why: `owned by another ${field === "hostname" ? "host" : field === "platform" ? "OS" : field === "bootId" ? "boot / kernel (e.g. WSL vs Windows, or a VM)" : "pid namespace (e.g. a container)"} \u2014 owner unverifiable` };
-    }
-  }
-  const owner = v;
-  try {
-    process.kill(owner.pid, 0);
-  } catch (err) {
-    const code = err.code;
-    if (code === "ESRCH") return { state: "dead", owner, why: `pid ${owner.pid} is not running` };
-    if (code === "EPERM") return { state: "alive", owner };
-    return { state: "unknown", owner, why: `liveness probe failed (${code ?? String(err)})` };
-  }
-  if (typeof owner.processStartTime === "string" && owner.processStartTime) {
-    const current = readStartTime(owner.pid);
-    if (current && current !== owner.processStartTime) {
-      return { state: "dead", owner, why: `pid ${owner.pid} was reused by a newer process` };
-    }
-  }
-  return { state: "alive", owner };
-}
-function claim(file2) {
-  let fd;
-  try {
-    fd = fs7.openSync(file2, "wx", 384);
-  } catch (err) {
-    if (err.code === "EEXIST") return null;
-    throw err;
-  }
-  const body = ownBody();
-  try {
-    fs7.writeFileSync(fd, body);
-  } catch (err) {
-    fs7.closeSync(fd);
-    try {
-      fs7.unlinkSync(file2);
-    } catch {
-    }
-    throw err;
-  }
-  fs7.closeSync(fd);
-  return body;
-}
-function release(file2, body, label) {
-  let current;
-  try {
-    current = fs7.readFileSync(file2, "utf8");
-  } catch (err) {
-    if (err.code !== "ENOENT") throw err;
-    current = null;
-  }
-  if (current !== body) {
-    console.error(
-      `[deepPairing] WARNING: ${label} at ${file2} was ${current === null ? "removed" : "replaced"} while this process held it. The write under it completed; another writer may have overlapped it. Stop all writers and check the protected file if this repeats.`
-    );
-    return false;
-  }
-  fs7.unlinkSync(file2);
-  return true;
-}
-function unlinkIfUnchanged(file2, judged, guard) {
-  const mine = claim(guard);
-  if (mine === null) return false;
-  try {
-    let now;
-    try {
-      now = fs7.readFileSync(file2, "utf8");
-    } catch (err) {
-      if (err.code === "ENOENT") return false;
-      throw err;
-    }
-    if (now !== judged) return false;
-    fs7.unlinkSync(file2);
-    return true;
-  } finally {
-    release(guard, mine, "lock-break guard");
-  }
-}
-function readIfExists(file2) {
-  try {
-    return fs7.readFileSync(file2, "utf8");
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  }
-}
-function breakDeadLock(lockPath) {
-  const raw = readIfExists(lockPath);
-  if (raw === null) return { broken: false, state: null };
-  const state = ownerState(raw);
-  if (state.state !== "dead") return { broken: false, state };
-  const guard = `${lockPath}.break`;
-  if (unlinkIfUnchanged(lockPath, raw, guard)) {
-    console.error(`[deepPairing] recovered lock ${lockPath}: ${state.why} (created ${state.owner.createdAt || "?"}).`);
-    return { broken: true, state };
-  }
-  const guardRaw = readIfExists(guard);
-  if (guardRaw !== null && ownerState(guardRaw).state === "dead") {
-    unlinkIfUnchanged(guard, guardRaw, `${guard}.recover`);
-  }
-  return { broken: false, state };
-}
-function isEnoent(err) {
-  return err?.code === "ENOENT";
-}
-function lockBaseOf(file2) {
-  return file2.replace(/\.(break\.recover|break|doctor\.clear|doctor)$/, "");
-}
-function clearDeadLockFile(file2) {
-  if (file2.endsWith(".lock.doctor.clear")) {
-    return { removed: false, reason: "stranded doctor clear guard \u2014 stop every doctor/writer, then delete it by hand" };
-  }
-  if (file2.endsWith(".lock.doctor")) {
-    const raw = readIfExists(file2);
-    if (raw === null) return { removed: false, reason: "already removed" };
-    const state = ownerState(raw);
-    if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
-    try {
-      return unlinkIfUnchanged(file2, raw, `${file2}.clear`) ? { removed: true, reason: state.why } : { removed: false, reason: readIfExists(file2) === null ? "already removed" : "busy or changed; re-run doctor" };
-    } catch (err) {
-      if (isEnoent(err)) return { removed: false, reason: "already removed" };
-      throw err;
-    }
-  }
-  const guard = `${lockBaseOf(file2)}.doctor`;
-  let mine;
-  try {
-    mine = claim(guard);
-  } catch (err) {
-    if (isEnoent(err)) return { removed: false, reason: "already removed" };
-    throw err;
-  }
-  if (mine === null) return { removed: false, reason: "another doctor is fixing this lock; re-run doctor" };
-  try {
-    const raw = readIfExists(file2);
-    if (raw === null) return { removed: false, reason: "already removed" };
-    const state = ownerState(raw);
-    if (state.state !== "dead") return { removed: false, reason: `owner is ${state.state}` };
-    if (file2.endsWith(".lock.break.recover")) {
-      if (readIfExists(file2) !== raw) return { removed: false, reason: "changed while inspecting" };
-      fs7.unlinkSync(file2);
-      return { removed: true, reason: state.why };
-    }
-    if (file2.endsWith(".lock.break")) {
-      return unlinkIfUnchanged(file2, raw, `${file2}.recover`) ? { removed: true, reason: state.why } : { removed: false, reason: readIfExists(file2) === null ? "already removed" : "busy or changed; re-run doctor" };
-    }
-    const r = breakDeadLock(file2);
-    return r.broken ? { removed: true, reason: state.why } : { removed: false, reason: readIfExists(file2) === null ? "already removed" : "busy or changed; re-run doctor" };
-  } catch (err) {
-    if (isEnoent(err)) return { removed: false, reason: "already removed" };
-    throw err;
-  } finally {
-    release(guard, mine, "doctor guard");
-  }
-}
-function withFileLock(lockPath, run, opts = {}) {
-  const key = path6.resolve(lockPath);
-  if (opts.reentrant && heldLocks.has(key)) return run();
-  const label = opts.label ?? "File lock";
-  const deadline = performance2.now() + (opts.timeoutMs ?? DEFAULT_FILE_LOCK_TIMEOUT_MS);
-  const waitArray = new Int32Array(new SharedArrayBuffer(4));
-  let body;
-  let lastState = null;
-  for (; ; ) {
-    body = claim(lockPath);
-    if (body !== null) break;
-    const attempt = breakDeadLock(lockPath);
-    if (attempt.broken) continue;
-    lastState = attempt.state ?? lastState;
-    if (performance2.now() >= deadline) {
-      const owner = lastState?.owner;
-      const who = owner?.pid ? ` Held by pid ${owner.pid}${owner.hostname ? ` on ${owner.hostname}` : ""} since ${owner.createdAt || "?"}.` : "";
-      throw Object.assign(
-        new Error(
-          `${label} busy: ${lockPath}.${who} If no deepPairing daemon or CLI is running, run \`deeppairing doctor\` to inspect it; remove an abandoned lock only after stopping all writers.`
-        ),
-        { code: "ELOCKED", path: lockPath }
-      );
-    }
-    Atomics.wait(waitArray, 0, 0, 10);
-  }
-  heldLocks.add(key);
-  let result;
-  let failed = false;
-  let failure;
-  try {
-    result = run();
-  } catch (err) {
-    failed = true;
-    failure = err;
-  }
-  heldLocks.delete(key);
-  try {
-    release(lockPath, body, label);
-  } catch (err) {
-    if (!failed) {
-      failed = true;
-      failure = err;
-    }
-  }
-  if (failed) throw failure;
-  return result;
-}
-function inspectLocks(roots, maxDepth = 4) {
-  const reports = [];
-  const walk = (dir, depth) => {
-    let entries;
-    try {
-      entries = fs7.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry2 of entries) {
-      const full = path6.join(dir, entry2.name);
-      if (entry2.isDirectory()) {
-        if (depth < maxDepth) walk(full, depth + 1);
-      } else if (entry2.isFile() && /\.lock(\.break(\.recover)?|\.doctor(\.clear)?)?$/.test(entry2.name)) {
-        const kind = entry2.name.endsWith(".clear") ? "clear" : entry2.name.endsWith(".recover") ? "recover" : entry2.name.endsWith(".break") ? "break" : entry2.name.endsWith(".doctor") ? "doctor" : "lock";
-        let raw = "";
-        let ageMs = null;
-        try {
-          raw = fs7.readFileSync(full, "utf8");
-          ageMs = Date.now() - fs7.statSync(full).mtimeMs;
-        } catch {
-        }
-        const s = ownerState(raw);
-        reports.push({ path: full, kind, ageMs, state: s.state, owner: s.owner, ...s.state === "alive" ? {} : { why: s.why } });
-      }
-    }
-  };
-  for (const root of roots) walk(root, 0);
-  return reports;
-}
 
 // src/store/salvage.ts
 var salvageLogged = /* @__PURE__ */ new Set();
