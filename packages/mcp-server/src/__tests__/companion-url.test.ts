@@ -238,7 +238,7 @@ describe("#838 slice 1 companionUrl and artifactUrl receipts", () => {
       if (tc.name === "present_options") {
         // #620 terminal-first: the reply names the terminal route with the exact card id.
         expect(res.content[0].text).toContain(
-          `localhost:4520, or in their own terminal with \`npx -y deeppairing decide ${res.structuredContent.decisionId}\``,
+          `localhost:4520, or run \`npx -y deeppairing decide ${res.structuredContent.decisionId}\` in their own terminal`,
         );
       }
 

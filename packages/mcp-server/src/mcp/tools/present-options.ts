@@ -54,13 +54,15 @@ async function savedAdvisoryFor(ctx: PresentOptionsContext, artifactId: string, 
  * #620 Phase 1 (terminal-first) — every present_options success names BOTH
  * places the human can answer: the companion, and `deeppairing decide` in
  * their own terminal. Before this the reply only named the companion, so a
- * terminal-first user never learned the CLI path from the agent. `decide`
- * refuses to run under an agent (CLAUDECODE / no TTY), so the line tells the
- * agent to relay it rather than run it. Leading space: callers append it.
+ * terminal-first user never learned the CLI path from the agent. The command
+ * is for the human: `decide`'s own refusal (CLAUDECODE / CI / no TTY) does not
+ * cover every harness, so the line tells the agent never to run it. It reads
+ * local discovery, so it runs from the project's directory. Leading space:
+ * callers append it.
  */
 export function decisionChannelsLine(port: number | string, decisionId?: string): string {
   const decide = decisionId ? `npx -y deeppairing decide ${decisionId}` : "npx -y deeppairing decide";
-  return ` They can select at localhost:${port}, or in their own terminal with \`${decide}\` (tell them; it refuses to run from an agent session).`;
+  return ` They can select at localhost:${port}, or run \`${decide}\` in their own terminal from this project's directory. Tell them both options; never run decide for them.`;
 }
 
 export async function handlePresentOptions(ctx: PresentOptionsContext, args: any, standalone?: StandaloneOptionsWrite): Promise<ToolResult> {
