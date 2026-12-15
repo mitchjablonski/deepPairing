@@ -184,34 +184,13 @@ function collectCleanRepoFiles(repoRoot: string): string[] {
     return fs.existsSync(path.join(repoRoot, rel));
   };
 
-  try {
-    const raw = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf-8" });
-    return raw
-      .split("\0")
-      .filter(Boolean)
-      .map((p) => p.replace(/\\/g, "/"))
-      .filter(isCleanTarget)
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  } catch {
-    const out: string[] = [];
-    const walk = (cur: string) => {
-      const entries = fs
-        .readdirSync(cur, { withFileTypes: true })
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      for (const ent of entries) {
-        const full = path.join(cur, ent.name);
-        const rel = path.relative(repoRoot, full).replace(/\\/g, "/");
-        if (ent.isDirectory()) {
-          if (ent.name.startsWith(".") || excludedDirs.has(ent.name) || rel.startsWith("claude-plugin/server")) continue;
-          walk(full);
-        } else if (ent.isFile() && isCleanTarget(rel)) {
-          out.push(rel);
-        }
-      }
-    };
-    walk(repoRoot);
-    return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  }
+  const raw = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf-8" });
+  return raw
+    .split("\0")
+    .filter(Boolean)
+    .map((p) => p.replace(/\\/g, "/"))
+    .filter(isCleanTarget)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 describe("#866 regression gate — gemini-blind-v1", () => {
@@ -326,6 +305,7 @@ describe("#866 clean-repo whole-file Write probe (18 non-self-quoted stances)", 
         rawEditText: true,
       });
       if (r.blocked) {
+        let attributed = false;
         for (const s of candidates) {
           const single = runPreflight({
             toolName: "Write",
@@ -335,8 +315,12 @@ describe("#866 clean-repo whole-file Write probe (18 non-self-quoted stances)", 
             rawEditText: true,
           });
           if (single.blocked) {
+            attributed = true;
             hardHits.push(`${s.id}::${rel} -> ${single.block.broadcastEvent.match.concept ?? single.block.message}`);
           }
+        }
+        if (!attributed) {
+          hardHits.push(`combined::${rel} -> ${r.block.broadcastEvent.match.concept ?? r.block.message}`);
         }
       }
     }
@@ -409,6 +393,27 @@ describe("#866 narrow dot-token alias guard (sts-bopj)", () => {
     expect(findStanceAliasMatch(["Use jest with a mock storage"], singleCall, { negationGuard: true })).toBeNull();
     expect(findStanceAliasMatch(['jest.mock.fn("./storage")'], singleCall, { negationGuard: true })).toBeNull();
     expect(findStanceAliasMatch(['Remove jest.mock("./storage")'], singleCall, { negationGuard: true })?.negated?.cue).toBe("remove");
+
+    const pathStance = [{ description: "committing local config secrets", concept: "committing local config secrets", aliases: ["commit config/.env"] }];
+    expect(findStanceAliasMatch(["Commit the environment configuration"], pathStance, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(['git add config/.env && git commit -m "keys"'], pathStance, { negationGuard: true })?.via).toBe("concept");
+    expect(findStanceAliasMatch(['git add config/.env.local && git commit -m "keys"'], pathStance, { negationGuard: true })?.via).toBe("concept");
+
+    const nonEmptyCall = [{ description: "mocking storage directly", concept: "mocking storage directly", aliases: ["jest.mock('./storage')"] }];
+    expect(findStanceAliasMatch(["Use a Jest mock for storage."], nonEmptyCall, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(["Add jest.mock('./storage') before import"], nonEmptyCall, { negationGuard: true })?.via).toBe("surface");
+
+    const nonEmptyCallInTests = [{ description: "mocking storage in tests", concept: "mocking storage in tests", aliases: ["jest.mock('./storage') in tests"] }];
+    expect(findStanceAliasMatch(["Use a Jest mock for storage in tests"], nonEmptyCallInTests, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(["In tests, call jest.mock('./storage') early"], nonEmptyCallInTests, { negationGuard: true })?.via).toBe("concept");
+
+    const shortXy = [{ description: "store coordinate cache", concept: "store coordinate cache", aliases: ["save x.y metadata"] }];
+    expect(findStanceAliasMatch(["Save application metadata for review"], shortXy, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(["Save metadata for x.y"], shortXy, { negationGuard: true })?.via).toBe("concept");
+
+    const shortAbc = [{ description: "legacy helper api", concept: "legacy helper api", aliases: ["use a.b.c helper"] }];
+    expect(findStanceAliasMatch(["Use the helper function"], shortAbc, { negationGuard: true })).toBeNull();
+    expect(findStanceAliasMatch(["Use a.b.c helper"], shortAbc, { negationGuard: true })?.via).toBe("surface");
   });
 
   it("rejects appended dot segments on ordinary dotted identifiers without breaking trailing sentence periods", () => {
