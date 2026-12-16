@@ -73,7 +73,7 @@ const UNSAFE_CREDENTIAL_ASSIGN_RE =
   /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const UNSAFE_HOST_PATH_RE =
-  /(?:^|[\s(`"'])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:\\|~\/|file:\/\/)/i;
+  /(?:^|[\s(`"'=])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~\/|file:\/\/)/i;
 const UNSAFE_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const UNSAFE_HIDDEN_RE =
   /[^\P{Cc}\t\n\r]|\p{Cf}|\p{Cs}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}|\u2800/u;
@@ -118,7 +118,8 @@ function resolveContainedMarkdownFile(
     return null;
   }
   const relPath = toPosixRelPath(realRoot, realFile);
-  if (hasUnsafeSeedText(relPath)) return null;
+  // Tabs and line breaks can separate Markdown, but never belong in provenance.
+  if (/\p{Cc}/u.test(relPath) || hasUnsafeSeedText(relPath)) return null;
   return { realPath: realFile, relPath };
 }
 
@@ -409,10 +410,9 @@ function splitSentences(unit: string): string[] {
 const REVERSED_OR_AMBIGUOUS_RE =
   /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip)\b/i;
 const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
-const CONDITIONAL_OPEN_RE = /^(?:if|unless|except when)\b/i;
-const EXCEPTION_QUALIFIER_RE = /\b(?:unless|except|only\s+if|without)\b/i;
+const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without)\b|[,;.!]\s*when\b/i;
 const NEGATION_CUES_RE =
-  /\b(?:never|don['’]t|do\s+not|does\s+not|doesn['’]t|did\s+not|didn['’]t|must\s+not|mustn['’]t|should\s+not|shouldn['’]t|cannot|can['’]t|won['’]t|will\s+not|avoid|not\s+to|no\s+longer)\b/i;
+  /\b(?:never|not|cannot|avoid|no\s+longer)\b|n['’]t\b/i;
 
 function extractFromSentence(sentence: string): { what: string; why: string } | null {
   const plain = stripMarkdownMarkup(sentence)
@@ -420,7 +420,6 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     .trim();
   if (!plain || plain.includes("?")) return null;
   if (REVERSED_OR_AMBIGUOUS_RE.test(plain) || INSTEAD_KEEP_RE.test(plain)) return null;
-  if (CONDITIONAL_OPEN_RE.test(plain) || EXCEPTION_QUALIFIER_RE.test(plain)) return null;
 
   // 1. "prefer X over Y" -> candidate is Y (skip negated comparisons to avoid inversion)
   const preferMatch = /^(.*?)\bprefer\s+(.+?)\s+over\s+(.+)$/i.exec(plain);
@@ -440,7 +439,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   if (insteadLeadMatch) {
     const what = clipClauseWhat(insteadLeadMatch[1]!);
     const tail = trimEdgePunctuation(insteadLeadMatch[2]!);
-    if (what && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail.split(/[,.;]/)[0] ?? "")) {
+    if (what && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail)) {
       return { what, why: tail };
     }
   }
@@ -449,7 +448,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     if (NEGATION_CUES_RE.test(insteadTrailMatch[1]!)) return null;
     const alternative = trimEdgePunctuation(insteadTrailMatch[1]!);
     const what = clipClauseWhat(insteadTrailMatch[2]!);
-    if (what && alternative && !CONDITIONAL_OPEN_RE.test(alternative)) {
+    if (what && alternative) {
       return { what, why: `${alternative} instead of ${what}` };
     }
   }
@@ -489,6 +488,8 @@ function extractGuidanceCandidates(relPath: string, content: string): RawCandida
   const out: RawCandidate[] = [];
 
   for (const unit of units) {
+    // Splitting first could turn "Avoid X; unless Y" into a blanket rejection.
+    if (EXCEPTION_QUALIFIER_RE.test(stripMarkdownMarkup(unit.text))) continue;
     for (const sentence of splitSentences(unit.text)) {
       const extracted = extractFromSentence(sentence);
       if (!extracted) continue;
@@ -507,20 +508,27 @@ function extractGuidanceCandidates(relPath: string, content: string): RawCandida
 }
 
 function parseAdrStatus(lines: readonly NonFencedLine[]): string | null {
+  let status: string | null = null;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i]!.text.trim();
     const inline = /^(?:-\s*)?status:\s*(.+)$/i.exec(trimmed);
-    if (inline) return inline[1]!.trim();
+    if (inline) {
+      if (status !== null) return null;
+      status = inline[1]!.trim();
+    }
     if (/^#{2,3}\s+status\b/i.test(trimmed)) {
+      if (status !== null) return null;
+      status = "";
       for (let j = i + 1; j < lines.length; j++) {
         const next = lines[j]!.text.trim();
         if (!next) continue;
         if (/^#{1,6}\s/.test(next)) break;
-        return next;
+        status = next;
+        break;
       }
     }
   }
-  return null;
+  return status;
 }
 
 function normalizeAdrOptionName(raw: string): string {
@@ -661,20 +669,18 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
 
   const chosenKey = normalizeConceptKey(normalizeAdrOptionName(chosenRaw));
   const chosenRawKey = normalizeConceptKey(chosenRaw);
-  const matchingChosen = options.filter((o) => {
-    if (o.normKey && chosenKey && o.normKey === chosenKey) return true;
-    if (o.optionLabel && chosenRawKey === o.optionLabel) return true;
-    if (
-      chosenNum &&
-      o.optionLabel === `option ${chosenNum}` &&
-      (!chosenKey || o.normKey === chosenKey || chosenRawKey === o.optionLabel)
-    ) {
-      return true;
-    }
-    return false;
-  });
+  const embeddedNum = /^Option\s+(\d+)\s*[:.-]\s*/i.exec(chosenRaw)?.[1];
+  if (chosenNum && embeddedNum && chosenNum !== embeddedNum) return [];
+  const explicitNum = chosenNum ?? embeddedNum;
+  const matchingChosen = options.filter((o) =>
+    (o.normKey && o.normKey === chosenKey) || (o.optionLabel && o.optionLabel === chosenRawKey),
+  );
   // Amendment 3: require unambiguous single match to a considered option.
   if (matchingChosen.length !== 1) return [];
+  if (explicitNum) {
+    const numbered = options.filter((o) => o.optionLabel === `option ${explicitNum}`);
+    if (numbered.length !== 1 || numbered[0] !== matchingChosen[0]) return [];
+  }
 
   const chosen = matchingChosen[0]!;
   const out: RawCandidate[] = [];
