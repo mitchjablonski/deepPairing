@@ -230,7 +230,9 @@ export function hasUnsafeSeedText(text: string): boolean {
   if (UNSAFE_URI_CREDENTIAL_RE.test(text)) return true;
   if (UNSAFE_HOST_PATH_RE.test(text)) return true;
   if (UNSAFE_IPV4_RE.test(text)) return true;
-  if (text.includes(":") && text.split(/[^a-fA-F0-9:]+/).some((part) => isIPv6(part))) return true;
+  // Match whole tokens. Splitting a qualified name such as std::move at
+  // non-hex letters would turn its middle into a spurious IPv6 address.
+  if (text.match(/(?<![\w:])[a-f\d:]{2,}(?![\w:])/gi)?.some((part) => isIPv6(part))) return true;
   if (UNSAFE_HIDDEN_RE.test(text)) return true;
   return false;
 }

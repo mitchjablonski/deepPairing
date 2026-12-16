@@ -530,6 +530,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "- Avoid hardcoded runtime paths such as /var/lib/SyntheticName/state.json.",
         "- Avoid fixed service endpoints such as [2001:db8::64].",
         "- Avoid dynamic require paths inside bundled hooks.",
+        "- Avoid redundant std::move calls.",
       ].join("\n"),
       "utf8",
     );
@@ -541,7 +542,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(stdout + err.join("")).not.toContain("2001:db8::64");
     expect(JSON.parse(stdout)).toMatchObject({
       omittedUnsafeCount: 6,
-      candidates: [{ what: "dynamic require paths inside bundled hooks" }],
+      candidates: [{ what: "dynamic require paths inside bundled hooks" }, { what: "redundant std::move calls" }],
     });
   });
 
