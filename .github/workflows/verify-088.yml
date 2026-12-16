@@ -24,7 +24,7 @@ jobs:
           run-id: 49702646438
           name: npm-release-v0.1.88
           path: release
-      - name: Check staged command and lifecycle
+      - name: Check published command and lifecycle
         shell: bash
         env:
           MODE: ${{ matrix.mode }}
@@ -138,8 +138,23 @@ jobs:
             grep -q 'QUICK START' guide.txt
           }
           if [[ "$MODE" == upgrade ]]; then
-            install_release deeppairing@0.1.86 @deeppairing/mcp-server@0.1.86 @deeppairing/shared@0.1.86
+            install_release deeppairing@0.1.86
             node probe.mjs 0.1.86
           fi
-          install_release ../release/*.tgz
+          install_release deeppairing@0.1.88
+          node --input-type=module <<'JS'
+          import {readFileSync,readdirSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          const lock=JSON.parse(readFileSync('package-lock.json')).packages
+          const digests=new Set(readdirSync('../release').filter(n=>n.endsWith('.tgz')).map(n=>
+            'sha512-'+createHash('sha512').update(readFileSync('../release/'+n)).digest('base64')))
+          if(digests.size!==3)throw Error('expected three release packages')
+          for(const name of ['deeppairing','@deeppairing/mcp-server','@deeppairing/shared']){
+            const pkg=lock['node_modules/'+name]
+            if(pkg.version!=='0.1.88'||new URL(pkg.resolved).origin!=='https://registry.npmjs.org'||!digests.delete(pkg.integrity))throw Error('check '+name)
+            console.log('verified registry and release SHA-512 for',name)
+          }
+          JS
+          node node_modules/@deeppairing/mcp-server/dist/cli/init.js guide > scoped.txt
+          cmp guide.txt scoped.txt
           node probe.mjs 0.1.88
