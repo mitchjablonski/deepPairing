@@ -53272,8 +53272,8 @@ function createDaemon(deps) {
     for (const [sessionId, store] of sessions.entries()) {
       try {
         const meta3 = sessionMeta.get(sessionId);
-        const named = [meta3?.label, meta3?.title].find((t) => t && t.trim() && t !== sessionId);
-        const label = (named ?? "").trim().slice(0, 200);
+        const named = meta3?.label && meta3.label.trim() && meta3.label !== sessionId ? meta3.label : "";
+        const label = named.trim().slice(0, 200);
         selfSessions.push({
           sessionId,
           ...label ? { label } : {},

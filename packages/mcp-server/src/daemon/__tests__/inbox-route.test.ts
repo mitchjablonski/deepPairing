@@ -207,4 +207,61 @@ describe("GET /api/inbox", () => {
       if (fs.statSync(full).isFile()) expect(fs.readFileSync(full, "utf8")).not.toContain(COMPANION);
     }
   });
+
+  it("sts-at0s: auto-latched meta.title never leaks into sessionLabel or shadows debrief one-liner, while explicit/#857 labels still show on isSelf", async () => {
+    const { daemon, root } = makeDaemon("at0s-label");
+    const internalHeaders = {
+      Authorization: "Bearer test-token",
+      "X-Project-Hash": projectHashOf(root),
+      "Content-Type": "application/json",
+    };
+    const regRes = await daemon.app.request("/api/internal/sessions/s_at0s/register", {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ expectedProjectRoot: root, title: "Initial title" }),
+    });
+    expect(regRes.status).toBe(200);
+    const store = daemon.sessions.get("s_at0s")!;
+    store.createArtifact({ id: "plan_at0s", type: "plan", title: "Move the TTL refresh", content: {} });
+
+    // Simulate SessionNameLatch.maybeName renaming meta.title to the first artifact's title.
+    const renameRes = await daemon.app.request("/api/internal/sessions/s_at0s/rename", {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ title: "Move the TTL refresh" }),
+    });
+    expect(renameRes.status).toBe(200);
+
+    const readRows = async () => {
+      const res = await daemon.app.request("/api/inbox?fresh=1", { headers: full(root) });
+      return res.json() as Promise<{ items: Array<{ artifactId: string; sessionLabel?: string }> }>;
+    };
+
+    // 1. Unlabeled isSelf session: auto-latched meta.title does not leak into sessionLabel.
+    const unlabeled = await readRows();
+    expect(unlabeled.items.find((i) => i.artifactId === "plan_at0s")).not.toHaveProperty("sessionLabel");
+
+    // 2. Flushed debrief summary on disk: meta.title does not shadow the narrated one-liner.
+    store.createArtifact({
+      id: "deb_at0s",
+      type: "debrief",
+      title: "Session debrief",
+      content: { summary: "Reviewed auth token rotation", outcomes: [], decisionsMade: [], openQuestions: [] },
+    });
+    store.forceFlush();
+    upsertProject(root);
+    clearContextBankCache();
+    const narrated = await readRows();
+    expect(narrated.items.find((i) => i.artifactId === "plan_at0s")?.sessionLabel).toBe("Reviewed auth token rotation");
+
+    // 3. Explicit or #857-derived session label still shows on isSelf.
+    const labelRes = await daemon.app.request("/api/internal/sessions/s_at0s/label", {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ label: "Auth rotation stream" }),
+    });
+    expect(labelRes.status).toBe(200);
+    const explicit = await readRows();
+    expect(explicit.items.find((i) => i.artifactId === "plan_at0s")?.sessionLabel).toBe("Auth rotation stream");
+  });
 });

@@ -40,7 +40,7 @@ export interface InboxLiveSession {
   sessionId: string;
   artifacts: readonly Artifact[];
   unansweredQuestionCount: number;
-  /** The session's registered label/title (in memory only — peers have none). */
+  /** Explicit or #857-derived session label (in-memory on self only; peers are disk-only without daemon-to-daemon calls). */
   label?: string;
   /** An ended standalone review (#711) owes nothing. */
   ended?: boolean;
@@ -59,7 +59,7 @@ export interface InboxItem extends BankPendingItem {
   projectName: string;
   projectHash: string;
   sessionId: string;
-  /** The bank's one-liner for the session (never fabricated), when it has one. */
+  /** Narrated bank one-liner (`debrief-summary` / `changeset-summary`), or for `isSelf` an explicit/#857-derived session label (never auto-latched `meta.title` / artifact titles; peers stay disk-only). */
   sessionLabel?: string;
   /** A daemon answers for this project right now. */
   live: boolean;
