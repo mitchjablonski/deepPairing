@@ -1,0 +1,145 @@
+name: v0.1.88 install verification (sts-5imp)
+on:
+  push:
+    branches: [codex/088-install-evidence]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        mode: [clean, upgrade]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49702646438
+          name: npm-release-v0.1.88
+          path: release
+      - name: Check staged command and lifecycle
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+          DEEPPAIRING_PORT_BASE: '43920'
+          DEEPPAIRING_PORT_SPAN: '16'
+          DEEPPAIRING_NO_OPEN: '1'
+          DEEPPAIRING_OPEN_BROWSER: '0'
+        run: |
+          set -euo pipefail
+          node -v
+          npm -v
+          mkdir -p temp home cache project
+          export HOME="$(node -p "require('path').resolve('home')")"
+          export USERPROFILE="$HOME"
+          export TEMP="$(node -p "require('path').resolve('temp')")"
+          export TMP="$TEMP" TMPDIR="$TEMP"
+          export npm_config_cache="$(node -p "require('path').resolve('cache')")"
+          cd project
+          export CLAUDE_PROJECT_DIR="$(node -p 'process.cwd()')"
+          export DEEPPAIRING_PROJECT_ROOT="$CLAUDE_PROJECT_DIR"
+          echo '{"name":"dp-ci","private":true}' >package.json
+          cat > probe.mjs <<'JS'
+          import {spawn,spawnSync} from 'node:child_process'
+          import {readFileSync,existsSync,writeFileSync} from 'node:fs'
+          import {setTimeout as delay} from 'node:timers/promises'
+          import {resolve,join} from 'node:path'
+          import {createConnection} from 'node:net'
+          const version=process.argv[2]
+          const root=process.cwd()
+          const pkg=p=>join(root,'node_modules',p)
+          const cli=pkg('deeppairing/bin/deeppairing.js')
+          const mcp=pkg('@deeppairing/mcp-server/dist/standalone.js')
+          function check(ok,step){if(!ok) throw Error(step)}
+          function run(...args){
+           const r=spawnSync(process.execPath,[cli,...args],{timeout:25000,encoding:'utf8'})
+           check(r.status===0,'CLI '+args[0]+' status '+r.status)
+           return r.stdout
+          }
+          function json(...args){try{return JSON.parse(run(...args))}catch{throw Error('CLI JSON '+args[0])}}
+          for(const name of ['deeppairing','@deeppairing/mcp-server','@deeppairing/shared']){
+           const p=JSON.parse(readFileSync(pkg(name+'/package.json'),'utf8'))
+           check(p.version===version && p.name===name,'package '+name)
+          }
+          const guide=run('guide')
+          check(guide.includes('QUICK START'),'guide')
+          console.log('Verified three package versions and guide',version)
+          const base=Number(process.env.DEEPPAIRING_PORT_BASE)
+          const ports=Array.from({length:16},(_,i)=>base+i)
+          function listening(port){return new Promise(done=>{
+           const s=createConnection({port,host:'127.0.0.1'})
+           const end=v=>{s.destroy();done(v)}
+           s.once('connect',()=>end(true));s.once('error',()=>end(false));s.setTimeout(800,()=>end(true))
+          })}
+          async function active(){const r=await Promise.all(ports.map(listening));return ports.filter((p,i)=>r[i])}
+          check(!(await active()).length,'preexisting listeners')
+          const workers=[]
+          async function until(predicate,n,step){
+           for(let i=0;i<n;i++){if(await predicate())return;await delay(200)}
+           throw Error(step)
+          }
+          function urlOK(receipt,port){
+           const u=new URL(receipt.companionUrl)
+           return receipt.sessionId && u.searchParams.get('session')===receipt.sessionId && Number(u.port)===port && ['localhost','127.0.0.1'].includes(u.hostname)
+          }
+          try{
+           if(version==='0.1.88'){
+            for(let i=1;i<=2;i++){
+             const c=spawn(process.execPath,[mcp],{env:{...process.env,CLAUDE_CODE_SESSION_ID:'ci-wrapper-'+i}})
+             const w={c,out:'',err:'',ok:false};workers.push(w)
+             c.stdin.on('error',()=>{})
+             c.stdout.on('data',b=>{
+              w.out+=b.toString()
+              for(const l of w.out.split('\n')){
+               try{const msg=JSON.parse(l);if(msg.id===1 && msg.result?.serverInfo?.version===version && !w.ok){
+                w.ok=true;c.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n')
+               }}catch{}
+              }
+             })
+             c.stderr.on('data',b=>{w.err+=b.toString()})
+             c.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'ci-'+i,version:'1'}}})+'\n')
+            }
+            await until(()=>workers.every(w=>w.ok),150,'initialize both wrappers')
+            await delay(1200)
+            const live=await active()
+            check(live.length===1,'expected one daemon, saw '+live.length)
+            const info=await (await fetch('http://127.0.0.1:'+live[0]+'/api/daemon-info',{signal:AbortSignal.timeout(3000)})).json()
+            check(info.version===version && resolve(info.projectRoot).toLowerCase()===resolve(root).toLowerCase(),'project identity and version')
+            check(workers.every(w=>w.c.exitCode===null && !/\b401\b|UV_HANDLE_CLOSING|Assertion failed/i.test(w.err)),'wrapper health')
+            console.log('Concurrent wrappers 2/2 initialized, single matching live daemon')
+           }
+           const opened=json('open')
+           const live=await active()
+           check(live.length===1 && urlOK(opened,live[0]),'open receipt')
+           const resumed=json('resume',opened.sessionId)
+           check(resumed.sessionId===opened.sessionId && urlOK(resumed,live[0]),'resume receipt')
+           const doctor=run('doctor')
+           check(/deepPairing doctor/i.test(doctor) && /is alive/.test(doctor) && !/Stale daemon|is not running/.test(doctor),'doctor live daemon')
+           console.log('open/resume and doctor passed',version)
+          }finally{
+           for(const w of workers)w.c.stdin.end()
+           await delay(800)
+           for(const w of workers)if(w.c.exitCode===null)w.c.kill()
+           if((await active()).length)run('stop')
+           await until(async()=>!(await active()).length,40,'listener cleanup')
+           console.log('Zero listeners remaining')
+          }
+          JS
+          install_release() {
+            npm install --no-audit --no-fund --ignore-scripts --save-exact "$@"
+            npm exec --offline -- deeppairing guide > guide.txt
+            grep -q 'QUICK START' guide.txt
+          }
+          if [[ "$MODE" == upgrade ]]; then
+            install_release deeppairing@0.1.86 @deeppairing/mcp-server@0.1.86 @deeppairing/shared@0.1.86
+            node probe.mjs 0.1.86
+          fi
+          install_release ../release/*.tgz
+          node probe.mjs 0.1.88
