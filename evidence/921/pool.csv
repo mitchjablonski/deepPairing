@@ -1,0 +1,1581 @@
+rank,repository,stars,matched_topics
+1,architecture-decision-record/architecture-decision-record,17656,adr
+2,npryce/adr-tools,5806,architecture-decision-records
+3,evolutionary-architecture/evolutionary-architecture-by-example,3588,architecture-decision-records
+4,tractorjuice/arc-kit,2297,architecture-decision-records
+5,thomvaill/log4brains,1620,adr architecture-decision-records
+6,QDenka/awesome-software-design,869,adr
+7,adr/adr.github.io,447,architecture-decision-records
+8,anton-liauchuk/educational-platform,372,architecture-decision-records
+9,phodal/adr,272,adr architecture-decision-records
+10,intent-driven-dev/intent-driven-template,248,architecture-decision-records
+11,oliver-zehentleitner/keep-the-why,243,architecture-decision-records
+12,mrwilson/adr-viewer,197,architecture-decision-records
+13,joshrotenberg/adrs,192,adr architecture-decision-records
+14,adr/adr-manager,167,adr
+15,liverday/como-documentar-seu-projeto-backend,153,adr
+16,tikalk/adlc-team-skills,150,adr
+17,peter-evans/lightweight-architecture-decision-records,144,architecture-decision-records
+18,intent-driven-dev/openspec-schemas,133,architecture-decision-records
+19,marouni/adr,123,architecture-decision-records
+20,haksolot/ank,98,adr
+21,vins13pattar/principal-ai-engineer-handbook,98,architecture-decision-records
+22,codenamev/ai-software-architect,84,adr
+23,archgate/cli,79,adr
+24,globtec/phpadr,79,adr architecture-decision-records
+25,DecispherHQ/decision-guardian,76,adr architecture-decision-records
+26,adoble/adr-j,70,adr architecture-decision-records
+27,actual-software/actual-plugin,67,adr architecture-decision-records
+28,adr/ad-guidance-tool,65,adr
+29,straw-hat-team/adr,58,adr
+30,dykyi-roman/crossword,57,adr
+31,me2resh/agent-decision-record,55,adr
+32,ruvnet/helix,55,adr
+33,GingerTommy/adr-cli,42,architecture-decision-records
+34,atani/glowm,41,adr
+35,AlTosterino/ADR-py,40,architecture-decision-records
+36,aligndottech/align-cli,39,architecture-decision-records
+37,MnemeHQ/mneme,36,adr
+38,tosin2013/mcp-adr-analysis-server,36,adr
+39,adr/vscode-adr-manager,33,adr
+40,ADRs4AI/human-ai-collaboration-template-A,31,adr
+41,brayandiazc/project-starter-template-es,29,adr
+42,gauravs19/enterprise-architecture-skill,29,adr
+43,mbeacom/adrkit,28,adr architecture-decision-records
+44,Niger-Volta-LTI/yoruba-adr,27,adr
+45,TIIEHenry/ProjectWiki,27,adr
+46,davidaayers/comm-and-doc-arch-decisions,25,adr architecture-decision-records
+47,DFE-Digital/architecture,25,adr
+48,kakoi-to-pirat/software-engineer-guide,23,adr
+49,cris-achiardi/weave-ds-template,22,adr
+50,Hassaan146/forge-mentor,22,architecture-decision-records
+51,omallassi/adrust,22,adr
+52,YanZhiwei/speckit-delivery,22,architecture-decision-records
+53,keremciu/adr-tool,21,adr
+54,evist0/okf-matt-skills,20,adr
+55,jrjsmrtn/project-orchestration-skills,19,adr
+56,EvolveHQ/docflow,18,adr architecture-decision-records
+57,mherschberg/Throughstone,18,architecture-decision-records
+58,dapr/proposals,17,architecture-decision-records
+59,diogoX451/principal-software-architect,17,architecture-decision-records
+60,fauzisho/awesome-antipattern,17,architecture-decision-records
+61,reasoning-formats/reasoning-formats,17,adr
+62,rodri-oliveira-dev/adr-guard,17,adr architecture-decision-records
+63,YotpoLtd/cADR,17,adr
+64,ythirion/refactoring-du-bouchonnois,17,architecture-decision-records
+65,adr/gadr,16,adr architecture-decision-records
+66,ejklock/living-docs-skill,16,adr architecture-decision-records
+67,rvdbreemen/adr-kit,16,adr architecture-decision-records
+68,bloatless/endocore,15,adr
+69,ds4dh/CT-ADE,15,adr
+70,hanishrao/context-kit,15,adr
+71,gauravs19/archpilot,14,adr
+72,Resetnak/herdr-logbook,14,adr
+73,tetratensor/street-algo-trader,14,adr
+74,zircote/git-adr,14,adr architecture-decision-records
+75,intent-driven-dev/Intent-Driven-Software-Engineering,13,architecture-decision-records
+76,Jandev/adr-cli,13,adr
+77,liemqv/sad-adr-best-practices,13,adr
+78,modeled-information-format/structured-madr,13,adr architecture-decision-records
+79,n1215/lara-adr,13,adr
+80,SmartAndPoint/ProjectStore,13,adr architecture-decision-records
+81,akvo/akvo-product-design,12,architecture-decision-records
+82,L4ncelotz/tech-me-skills,12,adr architecture-decision-records
+83,nioe/madr-tools,12,adr
+84,timo-reymann/mkdocs-decision-records,12,adr
+85,actual-software/actual-cli,11,adr architecture-decision-records
+86,AInsteinsBR/renata,11,adr
+87,babarot/regomark,11,adr
+88,jparkerweb/wdw-adr-checker,11,adr
+89,ramarahmanda/tsubasa,11,adr
+90,ridgelinecyberdefence/Enterprise-Detection-Engineering,11,adr
+91,rodolfo-mendes/breadcrumb-sdd,11,adr architecture-decision-records
+92,bcanfield/agentic-tech-debt,10,adr
+93,commonality/architecture-decision-records,10,adr architecture-decision-records
+94,Manavarya09/team-brain,10,adr
+95,PrestaShop/ADR,10,adr architecture-decision-records
+96,zircote/adrscope,10,adr architecture-decision-records
+97,Adilmunawar/ARGUS,9,architecture-decision-records
+98,brayandiazc/project-starter-template-en,9,adr
+99,crazzybot/folio,9,adr architecture-decision-records
+100,JustinNarracott/Architect-Council,9,adr
+101,Karthick-Ramachandran/persist-os,9,adr
+102,rdagumampan/adr-ps,9,adr architecture-decision-records
+103,TudorAndrei/criv,9,adr
+104,aaronkantrowitz/capcheck-architecture,8,adr
+105,c-w-z/commit-decision-record,8,adr architecture-decision-records
+106,Gabrielx23/agentic-coding-framework,8,adr
+107,jluocsa/azure-llm-inference-economics,8,architecture-decision-records
+108,magalz/ignis-swarm,8,adr
+109,mangelsnc/adr-blog,8,adr
+110,pH-7/sapphire,8,adr
+111,stark-ai-de/agent-skills,8,adr
+112,will-bell/procgen-adr,8,adr
+113,ytake/lumen-adr-example,8,adr
+114,dansreis/openspec-examples,7,adr architecture-decision-records
+115,Epistemic-Me/ai-native-dev-scaffold-run,7,adr
+116,henriquesakata/cerne,7,adr
+117,HydrefLab/laravel-adr,7,adr
+118,kgaidev/kgai,7,adr
+119,kgsaran/trackfw,7,adr architecture-decision-records
+120,kschlt/adr-kit-legacy,7,adr
+121,lautioliver/barrilete-kit,7,adr
+122,m16khb-org/issueops,7,adr
+123,noglitchyo/middleware-collection-request-handler,7,adr
+124,product-on-purpose/product-lifecycle-templates,7,adr
+125,projectquestorg/AgileFlow,7,adr
+126,robfromboulder/mini-brain-toolkit,7,architecture-decision-records
+127,shahvatsalofficial/archsutra-ai,7,adr
+128,TaleLearnCode/NavigatingTheMaze,7,adr architecture-decision-records
+129,traviswye/ContextAtlas,7,adr
+130,AlekseiSeleznev/intent-driven-codex,6,adr
+131,asidko/reverse-grill-skill,6,adr
+132,bislink360/semantic-markdown,6,adr
+133,Conradgui/RAG-Evolution-Playbook,6,architecture-decision-records
+134,davidaayers/ea-talk,6,architecture-decision-records
+135,fireharp/coherence,6,adr
+136,isaacriehm/cairn,6,adr
+137,JDevShivamGarg/system-blueprints,6,architecture-decision-records
+138,n1215/simple-adr,6,adr
+139,omeerkorkmazz/adr-examples,6,adr architecture-decision-records
+140,repository-standards/core,6,architecture-decision-records
+141,shafaypro/DecisionOS,6,adr
+142,spences10/wiki0,6,adr
+143,zircote-plugins/adr,6,adr architecture-decision-records
+144,11111000000/math-coding,5,architecture-decision-records
+145,a-mutharasu/codebase-intel,5,adr architecture-decision-records
+146,adr/adr-manager-apps,5,adr
+147,affectionatec/agentic-engineering,5,architecture-decision-records
+148,armanfatemi/nullius,5,adr
+149,asm0dey/precedent,5,adr
+150,corani/adr,5,adr architecture-decision-records
+151,danilushin/asktheboard,5,adr
+152,dbrattli/adc,5,adr
+153,DecisionRecordsORG/DecisionRecords,5,adr
+154,einvoice-dev1/archsteer,5,adr
+155,groupsum/ssot-registry,5,architecture-decision-records
+156,incaya/incaya-documentation,5,adr
+157,jlumbroso/frontier-model-observatory,5,architecture-decision-records
+158,mhashim6/kauri,5,adr
+159,mnema-work/mnema,5,adr architecture-decision-records
+160,mnevrov/agentic-repository-engineering-template,5,adr
+161,oliver-zehentleitner/repo-native-project-memory,5,architecture-decision-records
+162,outboardphp/outboard,5,adr
+163,p3nchan/deep-review,5,adr
+164,rupeshs/adr-snippets,5,adr
+165,smaramwbc/statewave-docs,5,adr
+166,SOSMex/kmp-spec-driven-skills,5,architecture-decision-records
+167,stefanrossmeier/ai-craftkit,5,adr
+168,StrangeDaysTech/straymark,5,architecture-decision-records
+169,thiagofmaranhao/tech-toolkit,5,adr architecture-decision-records
+170,tjboudreaux/rosetta,5,adr architecture-decision-records
+171,Tomenol/deorbitation_simulation,5,adr
+172,wingsofsky/longkeep,5,adr
+173,ytake/nazg-skeleton,5,adr
+174,yujiosaka/adr-sync,5,adr
+175,zimalabs/code-decisions,5,adr
+176,actual-software/actual-skill-openclaw,4,adr architecture-decision-records
+177,alexpialetski/doccraft,4,adr
+178,AybarsBarut/Nexus-APCP,4,adr architecture-decision-records
+179,baov/proof-over-vibes,4,adr
+180,cahenesy/throughline,4,adr
+181,chohan-sarmad-ali/delivery-gates,4,architecture-decision-records
+182,dovahkiin-v/mitos,4,adr architecture-decision-records
+183,dwoitzik/homelab-infrastructure,4,architecture-decision-records
+184,echopath-labs/forgerail,4,adr
+185,eligapris/software-architect,4,adr
+186,emafriedrich/knowledge-driven-engineering,4,adr architecture-decision-records
+187,jpablodrexler/backlog-kit,4,architecture-decision-records
+188,jrodolfo/solace,4,architecture-decision-records
+189,jurteam/mvp-smart-contract,4,adr
+190,karamage/meta-lang,4,adr
+191,karlnorling/ghs-hazard-pictograms,4,adr
+192,khrys63/Architecture-Decision-Record,4,adr architecture-decision-records
+193,KiwiBryn/RAK3172LoRaWAN-NetNF,4,adr
+194,knktkc/madr-lint,4,adr architecture-decision-records
+195,kubotak-is/laravel-web-site-boilerplate,4,adr
+196,libra-mcp/libra-skills,4,adr
+197,luochang212/adr-kit,4,architecture-decision-records
+198,ManSio/mscodebase-intelligence,4,adr
+199,MarcKarbowiak/consulting-architecture-playbook,4,adr architecture-decision-records
+200,Midnighter/nf-core-adr,4,architecture-decision-records
+201,Nirvaan05/Bleu-Plugin,4,adr
+202,osteonlabs/osteon-framework,4,adr
+203,polylint/adrlint,4,adr architecture-decision-records
+204,raj-chilukuri/salesforce-ai-architecture-kit,4,architecture-decision-records
+205,rian010194/cortxt,4,architecture-decision-records
+206,shimo4228/agent-knowledge-cycle,4,adr
+207,sidartaoss/fundamentos-arquitetura-software,4,adr
+208,SixByFive/Intent,4,adr
+209,sp-daewoon/chronicle,4,adr
+210,tanRdev/auto-adr,4,adr
+211,trsthales/pactx,4,adr
+212,vendethiel/ezarena,4,adr
+213,williamslml/agentic-project-standard,4,adr architecture-decision-records
+214,Woffluon/system-design-compass,4,adr
+215,AIAtmiyaUniversity/pharmacovigilance,3,adr
+216,allanpablo/forja,3,adr
+217,archdochq/archdoc,3,adr architecture-decision-records
+218,archward/typescript,3,adr
+219,astroicers/AI-SOP-Protocol,3,architecture-decision-records
+220,atplus-digital/casa-standard,3,adr
+221,continuous-architecture/ai-commands,3,adr
+222,dev-details/adr-library,3,adr architecture-decision-records
+223,dithiothreitol/ea-skills,3,architecture-decision-records
+224,druide67/college-of-ai-rchitects,3,adr
+225,gauravs19/archpilot-reviewer,3,adr
+226,gyulsbox/promote,3,adr
+227,hindermath/spec-kit-preset-isaqb-architecture-governance,3,architecture-decision-records
+228,jersonboydmilan/CORE-AI-7,3,architecture-decision-records
+229,JiHongKim98/madr-gen,3,adr architecture-decision-records
+230,KaelinGraf/redraft,3,adr
+231,KiwiBryn/RAK3172LoRaWAN-NetCore,3,adr
+232,maeandrew/architecture-governance-demo,3,adr
+233,maledadams/git-why,3,adr
+234,maurigre/mgr-method,3,architecture-decision-records
+235,me-cedric/Shipyard,3,adr architecture-decision-records
+236,mhayk/oab,3,adr architecture-decision-records
+237,narender-rk10/ArchFlow,3,adr
+238,otuva/adrdom,3,adr architecture-decision-records
+239,publicissapient-france/adr-examples,3,adr architecture-decision-records
+240,QidarSarhan/joistgate,3,adr
+241,qomero/praukron,3,adr
+242,rafaeldourado9/genesis-skill,3,adr
+243,RundesBalli/ADR-Crawler,3,adr
+244,ry-ops/mr-robot,3,adr
+245,safal207/DRP,3,adr
+246,saileshchikkam/Agentic_PharmaCo_Intelligence_Platform_APIP,3,adr
+247,SantyagoSeaman/sidegraph,3,adr
+248,shimo4228/agent-attribution-practice,3,adr
+249,stdin/buy-vs-build,3,adr
+250,sventorben/decider,3,adr
+251,Tak-ai1/qualify-first,3,adr architecture-decision-records
+252,thaneeshshanand/arch-conscience,3,architecture-decision-records
+253,tilaven/inkan,3,adr architecture-decision-records
+254,tomorrow-dev/tomorrow-skills,3,adr
+255,trivoallan/ontrack,3,adr architecture-decision-records
+256,vivantel/kms,3,architecture-decision-records
+257,wan-huiyan/memory-hygiene,3,adr
+258,wnlen/market-research-landing-lab,3,adr
+259,Abhishekkumar2021/Pravah,2,architecture-decision-records
+260,adilsonpvh-ai/padrao-docs,2,adr
+261,agi-connect/agent-collaboration-protocol,2,architecture-decision-records
+262,andrewaguiar/rladr,2,adr
+263,arinelliquebec/cerebro-amigo,2,architecture-decision-records
+264,asymptora/blog-service,2,architecture-decision-records
+265,asymptora/infra,2,architecture-decision-records
+266,ayazelrico/MD-Structure,2,architecture-decision-records
+267,Azazi/sdlc-agents,2,adr
+268,barbararochazup/adrs-archunit-sample,2,adr
+269,BeeTrain/archivist,2,adr
+270,beyondnetcode/evolith_arch,2,adr
+271,BobbieBarker/adrs,2,adr architecture-decision-records
+272,cassiobotaro/skills,2,adr
+273,CometWeb-io/whykit,2,adr architecture-decision-records
+274,Cotel/isworthwatching,2,adr
+275,DamienDabernat/Lajavel,2,adr
+276,danielmarbach/turtleneck,2,architecture-decision-records
+277,doruksahin/decree,2,adr architecture-decision-records
+278,dpetrakov/architect-handbook,2,architecture-decision-records
+279,edilson-silva/codride,2,adr
+280,egallmann/ste-handbook,2,architecture-decision-records
+281,escalated-dev/escalated-developer-context,2,adr architecture-decision-records
+282,EventLoom/codeWeave,2,adr architecture-decision-records
+283,exchanet/method_enterprise_builder_planning,2,adr
+284,febus982/mkdocs-macros-adr-summary,2,adr architecture-decision-records
+285,ferderer/recursive-modulith,2,architecture-decision-records
+286,ferreXD/CHAOS,2,architecture-decision-records
+287,flair-agency/architecture-decision-authoring,2,adr architecture-decision-records
+288,Forest-Project-Lab/doctrine,2,adr
+289,Fryva/waypost,2,adr
+290,GreyCoderK/lore,2,architecture-decision-records
+291,guillaume-hestia-projekt/svl,2,adr
+292,hannsxpeter/docdna,2,adr architecture-decision-records
+293,hindermath/spec-kit-preset-architecture-governance,2,architecture-decision-records
+294,HMAKT99/Dejavu,2,adr
+295,hyperpolymath/invariant-path,2,architecture-decision-records
+296,i-asimkhan/ledger-layer-pattern,2,architecture-decision-records
+297,imMamdouhaboammar/distill-anything,2,adr
+298,kamilbaczek/AI-Human-Lead-Solution-Architecture,2,adr architecture-decision-records
+299,kbuleon/agent-memory-powers,2,adr architecture-decision-records
+300,kimtth/agent-artifact-driven-consulting,2,adr architecture-decision-records
+301,kiril4ik/project-docs-guide,2,adr architecture-decision-records
+302,krzykrucz/fast-and-furious-cinema,2,architecture-decision-records
+303,l0kifs/docir,2,adr architecture-decision-records
+304,lijose/dlg,2,architecture-decision-records
+305,likhithkanigolla/decyra,2,adr
+306,luisbelloch/adr.sh,2,adr
+307,lukaszzychal/mcp-doc-generator,2,adr
+308,madhan-karthikeyan/DecisionDrift,2,adr architecture-decision-records
+309,masamallow/adr-form-template-jp,2,adr architecture-decision-records
+310,MCamner/mqobsidian,2,architecture-decision-records
+311,Mesteriis/fullstack-template,2,adr
+312,MichaelSyvovol/release-steward,2,adr
+313,mike-akdeniz/load-bearing,2,architecture-decision-records
+314,mobeloper/adr_reporter,2,adr
+315,mode41/chronicle,2,adr architecture-decision-records
+316,mongdang/girok,2,adr architecture-decision-records
+317,mradkhh/skills,2,adr
+318,murilovieir/mandate-framework,2,adr
+319,nevenincs/vaultspec-core,2,adr architecture-decision-records
+320,NicolasDaurios/obsidian-vault-methodology-template,2,adr architecture-decision-records
+321,niklas-heer/vrdx,2,adr architecture-decision-records
+322,ollytheninja/base-adrs,2,adr architecture-decision-records
+323,open-knowledge-org/architectural-decision,2,architecture-decision-records
+324,pchalupa/skills,2,adr
+325,PerryLink/dsh-decision-record,2,adr
+326,po2studio/supercharge,2,adr
+327,romannekrasovaillm/spine,2,adr
+328,romannekrasovaillm/spine-bank,2,adr
+329,salari-dev/before-the-room-book-field-guide,2,architecture-decision-records
+330,sananthanarayan/skilldrop,2,adr
+331,sandrellaella/cnl-documentation,2,architecture-decision-records
+332,satishTheLegend/principal-architect-review,2,adr
+333,sebas8824/sdd-harness,2,adr
+334,sh1ny/specwright,2,architecture-decision-records
+335,sipki-tech/antigravity-research-kit,2,adr
+336,snubber-dev/snubber,2,adr
+337,SparroWave/sparrowave-kernel,2,adr
+338,swimit-io/whyve,2,adr
+339,tanguycaillet/claude-dev-documentation-framework,2,adr
+340,thangldw/proofline,2,adr
+341,tiagoastak/adr-kit,2,adr
+342,ungerts/adr-instructions-maven-plugin,2,adr architecture-decision-records
+343,wayne930242/grillboard,2,adr
+344,wocha/FhirBridgeAI,2,adr
+345,wufunc/nova,2,adr
+346,Zeotyn/groma,2,adr
+347,zephyr4123/TJU-AI4Science,2,adr
+348,1814273618/decrux,1,architecture-decision-records
+349,2222BUG/CitySim-rs,1,architecture-decision-records
+350,7inaydas-cmyk/zovark-architecture,1,architecture-decision-records
+351,AaronMullan/mister-tour,1,architecture-decision-records
+352,abdulwahed-sweden/rustio-design,1,adr
+353,aberson/paper-trail,1,adr
+354,acaprari/specdriven-skills,1,adr
+355,ADDC-IAAS-prototyping/adr-generation-tool,1,architecture-decision-records
+356,ADDC-IAAS-prototyping/vsc-adr-decorator,1,architecture-decision-records
+357,adhamhaithameid/write-skills,1,adr
+358,agentic-operating-procedure/aop-governance,1,adr
+359,AhmedRayat/project-echo-memory,1,adr
+360,aishwaryajayanth1820-git/code_graph_agentic_observable_coding,1,adr architecture-decision-records
+361,AlanSiqma/desafio-arquitetura-corporativa,1,adr
+362,alejandramantillac/waypoint,1,adr architecture-decision-records
+363,alexandre-vl/humanite-app,1,architecture-decision-records
+364,alexnaughtonjr/Software_Architecture_Notes,1,architecture-decision-records
+365,amitgambhir/llm-wiki-blueprint,1,architecture-decision-records
+366,Andres34r7y4/os-adb,1,adr
+367,AndysTMC/knowledge-architecture,1,adr
+368,asdecided/sentry,1,architecture-decision-records
+369,aslancarlos/sdd-template,1,adr architecture-decision-records
+370,astarek1983/street-algo-trader,1,adr
+371,Atypical-Consulting/AdrMcp,1,adr architecture-decision-records
+372,Atypical-Craft/MiniAdr,1,adr architecture-decision-records
+373,avasictech/terraform-aws-eks-queue-platform,1,adr
+374,Avataw/micro-dr,1,adr
+375,babebp/llm-agent-production-architecture,1,architecture-decision-records
+376,benxgao/sddio,1,adr
+377,biesbjerg/user-management,1,adr
+378,BinHsu/aegis-landing-zone-aws,1,adr
+379,BjornBigornaDev/cairn,1,adr architecture-decision-records
+380,BlasterSystems/refract,1,adr
+381,BSLang2006/b_langs_argus_website,1,adr
+382,bultodepapas/salamandra,1,adr
+383,buraksenyurt/adr-test-lab,1,architecture-decision-records
+384,bx-sec/agentic-adr-notes,1,adr
+385,byModule/bymodule-product-lab,1,architecture-decision-records
+386,CevenJKnowles/LLTH,1,architecture-decision-records
+387,Chebis26/enterprise-architecture-adr,1,adr
+388,chris-patenaude/session-continuity-protocal,1,adr
+389,ChristianHartmann/CBRNBuddy,1,adr
+390,christianjtr/development-workflow,1,adr
+391,ciriycpro/architect,1,adr
+392,coconuthead-Sentinel-core/architecture-governance-templates,1,adr
+393,cogitod/open-why,1,architecture-decision-records
+394,CommonLayer/model-debate,1,adr
+395,Contrast-Security-OSS/universal-forwarder-grafana-loki,1,adr
+396,cooperative-agent-protocol/cap-spec,1,adr
+397,Danhol7171/architect-handbook,1,architecture-decision-records
+398,DavidNgugi/system-design-and-plan-skill,1,architecture-decision-records
+399,DeCoppelElias/groundwork,1,adr
+400,DevRohit06/make-a-product,1,adr
+401,dewyll/monolith-decomposition-skill,1,architecture-decision-records
+402,dinogit/adr-gen,1,adr
+403,dme86/ADRonaut,1,adr
+404,docanchor/docanchor,1,adr
+405,dragonGR/lora-sim,1,adr
+406,dspv/corpus,1,adr
+407,DuqueOM/agent-local,1,adr
+408,DustinVK/wherefore,1,adr architecture-decision-records
+409,ecnmee/runstack-ember,1,architecture-decision-records
+410,edgarrth/multiagente-arquitecto-gobierno,1,adr
+411,Elesiann/scribe,1,adr
+412,Elisha-Veve/Turma,1,adr
+413,ellipsephp/handlers-adr,1,adr
+414,emudamah0906/polaris-claims-lakehouse,1,adr
+415,EquinoxWN/engineering-rfcs,1,architecture-decision-records
+416,EtymoLogique/Design,1,adr
+417,Eyokurt/project-from-scratch,1,architecture-decision-records
+418,fabioeloi/WHW,1,adr
+419,facet-framework/atlas,1,adr
+420,FalseFoundation/taskset,1,adr
+421,felipecarvalho/oaef,1,adr
+422,fernandofatech/app-solution-architecture-mcp-toolkit,1,adr architecture-decision-records
+423,fevc08/nube-solida-arquitectura-cloud,1,adr
+424,Flow-Steward/ext-operations-freightutils,1,adr
+425,furukawa658/hyogi,1,adr architecture-decision-records
+426,GabrielHenriqueCA/cortex-ai,1,architecture-decision-records
+427,GCarin1/Doctrina,1,adr
+428,george-taschina/confluence-document-parser,1,adr
+429,Goldloli/ai-sdd-bootstrap,1,architecture-decision-records
+430,gonglei007/GGFramework-Docs,1,architecture-decision-records
+431,greenwakame/ai-first-rebuild-lab,1,architecture-decision-records
+432,GuitarWag/adrlog,1,adr architecture-decision-records
+433,h2xd/skills,1,adr
+434,hanka5-svg/copilot-homeostatic-safety,1,adr
+435,Haozhenyu123/project-forge,1,adr
+436,helpdeveloper/java-architecture-template,1,adr
+437,henriquemharth/lore,1,adr architecture-decision-records
+438,Heptalogos-Devs/Architecture-Vault,1,architecture-decision-records
+439,HoDoo7081/dooho-dev-portfolio,1,adr
+440,indigo-soft/docs.template,1,adr architecture-decision-records
+441,intellifor/save-conversation,1,adr
+442,interguption/cruxton,1,adr
+443,ivankwongtszfung/librarian,1,adr architecture-decision-records
+444,ivanstambuk/adr-governance,1,adr architecture-decision-records
+445,IvelianK/Kintsugi,1,adr
+446,IvelianK/Kura,1,adr
+447,JacobStephens2/infrastructure-patterns,1,adr architecture-decision-records
+448,jamesm-dev/tateru.dev,1,adr architecture-decision-records
+449,jashabalcom/swing-institute-architecture,1,architecture-decision-records
+450,jasonelle-archive/architecture,1,adr
+451,jdinkla/software-craft,1,architecture-decision-records
+452,jguida941/java-spring-tutorials,1,architecture-decision-records
+453,jihedbfr-art/engineering-library,1,adr
+454,joe-reed/adr-tips,1,adr architecture-decision-records
+455,JohnWangggg/magpie-council,1,adr
+456,JuanDalvit1/sdd-guardian,1,adr
+457,jungyunsoo0715/sdd-example-template,1,adr architecture-decision-records
+458,juw12/cairn,1,adr
+459,kairasystems/kaira-doc,1,adr
+460,KanenasInGreece/Shared_Memory,1,adr
+461,kaplanan/vsc-adr-decorator,1,architecture-decision-records
+462,Kashif-Rezwi/interactive-lessons,1,architecture-decision-records
+463,kazi-org/dira,1,adr
+464,kcoffie/dog-boarding,1,architecture-decision-records
+465,kevin-burns/adrcheck,1,adr architecture-decision-records
+466,kevinbalicot/architecture,1,adr
+467,KhaledSaeed18/patchgrid,1,architecture-decision-records
+468,koment-dev/koment,1,adr
+469,Krusty84/adr-me,1,adr architecture-decision-records
+470,lbh-banboo/tuwen-content-studio,1,adr
+471,leonkoellerwirth-arch/platform-decision-kit,1,architecture-decision-records
+472,liangRXdev/faers-suspect-ranker,1,adr
+473,lilter96/portfolio,1,architecture-decision-records
+474,liningyang00/document-governance-skill,1,adr
+475,llipe/memo-cli,1,adr
+476,lreimer/hands-on-adr,1,adr
+477,lsbjordao/quarto-needs,1,adr
+478,LuccaGianKolenez/portfolio-architecture-docs,1,adr
+479,luzay-max/DecisionAtlas,1,architecture-decision-records
+480,machismo0311/Home-Lab,1,adr
+481,Madeuss/firenze,1,architecture-decision-records
+482,malla-labs/keel,1,adr
+483,manuelmauro/arkouda,1,adr architecture-decision-records
+484,mariand755/playwright-api-automation,1,adr
+485,mateuszciolkowski/mc-groundkeeper,1,adr
+486,maximiliancw/adrinaline,1,architecture-decision-records
+487,mc856/decision-records,1,adr
+488,mduongvandinh/software-engineering-standards-for-ai-coding-agents,1,adr
+489,MeherwerAli/engineering-knowledge-vault,1,architecture-decision-records
+490,Memolok/Claude-plugin,1,adr architecture-decision-records
+491,Memolok/Memolok,1,adr architecture-decision-records
+492,Memolok/Memolok-marketplace,1,adr architecture-decision-records
+493,mfrachet/gatsby-template-adr,1,adr architecture-decision-records
+494,mfxgu2i/agentic-decision-records,1,adr
+495,MichalMoudry/4IT575-seminarni-prace,1,architecture-decision-records
+496,miles-hs-lee/PolarisVibeSpec,1,adr
+497,modeled-information-format/mif-docs-plugin,1,adr
+498,modelhike/modelhike,1,adr
+499,motiful/ctx,1,adr
+500,mrhussamahmed/ProjectGenesis,1,adr
+501,MRiARC/biscuit,1,adr
+502,mrigankad/adr-writer,1,adr
+503,MrKyaw/Enterprise-AI-Reference-Architecture,1,architecture-decision-records
+504,mshishenkov1/agentic-pipeline,1,adr
+505,MSKazemi/scrutable,1,architecture-decision-records
+506,MysterionRise/whystack,1,adr
+507,NareshXcodes/ArchTrack,1,architecture-decision-records
+508,nbaglivo/anchored-agentic-development,1,adr
+509,nclsprsn/architect-claude,1,adr
+510,ncrispino/reelplanner,1,architecture-decision-records
+511,nevenincs/vaultspec-dashboard,1,adr architecture-decision-records
+512,niccolomineo/django-adr,1,adr architecture-decision-records
+513,NicholasSynovic/tool_rad,1,adr
+514,NinjasCL/adr-asciidoc,1,adr
+515,nishant-tamilselvan/AEGIS,1,adr
+516,noook/hanok,1,adr
+517,nothingtosurprise/dev-docs-suite,1,adr
+518,nuttakulsv/decision-log,1,adr architecture-decision-records
+519,oisinmcgrath/tagdexer,1,adr architecture-decision-records
+520,OleksandrMrn/velspek,1,adr
+521,on-the-ground/decision-driven-development,1,adr
+522,OnyxynO/teambrain,1,adr architecture-decision-records
+523,OpenAR-Collective/platform-design,1,architecture-decision-records
+524,otyang/learnhub-sdd,1,adr architecture-decision-records
+525,PapiScholz/repo-baseline,1,adr
+526,PBNZ/repo-kit,1,adr
+527,PedroFeldmann/algoritimos_e_estrutura_de_dados_1_trabalho,1,adr
+528,peterhellberg/adr,1,adr
+529,phalcon/crest,1,adr
+530,pilyang/context-kit,1,architecture-decision-records
+531,pJijesh/sovereign-stack-reference-architecture,1,architecture-decision-records
+532,please-behave/why,1,architecture-decision-records
+533,pmkezhen/ai-colleague-in-group-chat,1,architecture-decision-records
+534,qinyu765/evolve-software-architecture,1,architecture-decision-records
+535,RakhilML/Hitch,1,adr architecture-decision-records
+536,ravivasavan/obsidiankit,1,adr
+537,ray-di/Ray.Adr,1,adr
+538,rehab-elkadim/software-project-starter,1,adr
+539,renanbambam/atlas-customer-success-cloud,1,adr
+540,reowens/runlist,1,adr
+541,RickMdrs/pantero-ia-case-study,1,architecture-decision-records
+542,RijulBhardwaj/engineering-operating-system,1,adr
+543,RJBethune/decision-risk-log,1,adr architecture-decision-records
+544,rodacato/it-depends,1,adr architecture-decision-records
+545,rodri-oliveira-dev/adr-guard-demo,1,adr architecture-decision-records
+546,rogereufrasio/enterprise-architecture-practice,1,adr
+547,Rollingcat-Software/docs,1,adr
+548,romannekrasovaillm/qwen-code-jev-gate,1,adr
+549,romannekrasovaillm/spine-aiml,1,adr
+550,ronnyfriedland/adr-maven-plugin,1,adr architecture-decision-records
+551,Rookain-Kiwi/kiwinet-docs,1,adr
+552,Ryosuke-Shigi/codex-practice001,1,adr
+553,s-frantz/agent-memory-trellis,1,adr
+554,sandrolain/sdt,1,adr
+555,Sayed-Shalan/flutter-architecture-blueprint,1,adr
+556,scopesfrank/ai-system-architecture,1,adr
+557,sebedard-creator/ProTools-Post-Swiss-Knife,1,adr
+558,SemanS/kontext,1,adr architecture-decision-records
+559,shadowX4fox/solutions-architect-skills,1,adr
+560,Sherwin-14/Hekmo,1,architecture-decision-records
+561,shimo4228/context-sync,1,adr
+562,shivkumarsinghsky/system-design-architecture,1,architecture-decision-records
+563,sinterworks/sinter,1,architecture-decision-records
+564,SNAPKITTYWEST/pax-coder,1,architecture-decision-records
+565,Solidstate7/organism,1,adr
+566,soltani-a/soltania-enterprise-architecture-hub,1,adr
+567,sparkainlp-x/oes32-residual,1,adr
+568,spaulah/emberdrop,1,architecture-decision-records
+569,spec-family/spec-core,1,adr
+570,stark622/FrameBridge-Native-Video-External-Subtitles-for-Cubase-Nuendo,1,adr
+571,stelynx/dart-adr,1,adr
+572,strangebuzz/placehold.ovh,1,adr
+573,sunilp/enterprise-data-architecture,1,architecture-decision-records
+574,swetank09gupta/searchly,1,adr
+575,swyth-dev/medhead-architecture-repository,1,adr
+576,tbrandenburg/vscode-tdr,1,adr
+577,technobasant/ai-platform-architecture,1,architecture-decision-records
+578,technobasant/data-platform-architecture,1,architecture-decision-records
+579,Tekdey/ratchet,1,adr
+580,tently-team/tently-mcp,1,architecture-decision-records
+581,terablade2001/specgraph,1,architecture-decision-records
+582,Tgenz1213/ArchGuard,1,architecture-decision-records
+583,The-Tito/hindama-docs,1,architecture-decision-records
+584,thewalkingcoder/symfonyflexadr,1,adr
+585,ThomasJaeger/event-sourcing-cqrs,1,architecture-decision-records
+586,trivoallan/ontrack-engineering,1,adr architecture-decision-records
+587,truelogics/engineering-review,1,adr
+588,unexist/record-tools-rs,1,adr architecture-decision-records
+589,vietqtran/decision-graph,1,adr architecture-decision-records
+590,ViktoriaFox/Vektory,1,adr
+591,Virtualix-LTD/adrjs,1,adr
+592,wankamdypuedilane/e-commerce,1,architecture-decision-records
+593,wesley-dean/adrctl,1,adr
+594,wocha/eigenlint,1,adr
+595,workbench-agents/blueprint,1,adr
+596,xgic/ai,1,adr
+597,xingtu1996/xingtu-portfolio,1,adr
+598,xjustloveux/open-4wd-specs,1,adr
+599,yahbeaumont/orbital-os-platform,1,adr
+600,yaswanthcse194/Hotel-Analysis-Insights,1,adr
+601,young1ll/keelage,1,adr
+602,yu502950715yang/intent-notes,1,adr architecture-decision-records
+603,yuyu-s2c/ai-dev-docs,1,adr
+604,z10-labs/hippomem,1,adr
+605,zhilicon-ai/zhilicon-developer-docs,1,adr
+606,00xE8/archigov,0,adr architecture-decision-records
+607,0xmmiller/architecture,0,adr
+608,11KAlYAN11/hackathon1,0,adr
+609,1264459640/dsh-docs,0,adr
+610,1438388098-glitch/CS2D,0,adr
+611,24-blog/adr,0,adr
+612,a-hi1/context-runtime,0,adr
+613,aalazzawe/facet,0,architecture-decision-records
+614,abdokzkz25-ui/tasaas,0,architecture-decision-records
+615,abdulrahmanAlotaibi/virtual-architects,0,architecture-decision-records
+616,abuammarsami/d3,0,adr
+617,actyze/doctyze,0,adr
+618,adayanecoutinho/personal-brain,0,adr
+619,adayanecoutinho/training-tracker,0,adr
+620,adhakshinamoorthy/database-architecture-pocs,0,architecture-decision-records
+621,adhakshinamoorthy/solution-architecture-portfolio,0,architecture-decision-records
+622,adilKhan72/system-design-notes,0,adr architecture-decision-records
+623,adr-runtime/adr-runtime,0,adr
+624,AdvanceEnterprises/conventional-agents,0,adr
+625,afiorillo68/localcloudnative-lab,0,adr
+626,agent-quiver/pack-decisions,0,adr
+627,AGENTAPR/iaop-architecture,0,adr
+628,agenticluke/decision-records-plus,0,adr architecture-decision-records
+629,agentsattack/saster-harness,0,adr
+630,agentux-os/agentux,0,adr
+631,agirgol/polyglot-microservices-reference,0,adr
+632,aguspiza/KISpec,0,adr
+633,Agustin-de-Oliveira/Beacon,0,adr
+634,agustinusnathaniel/skills,0,architecture-decision-records
+635,ahmedoraby-eng/dairy-farm-management-platform,0,architecture-decision-records
+636,AhmetIsk/decision-tracker,0,adr
+637,aidless/auditable-llm-eval,0,adr
+638,aidless/llm-lab,0,adr
+639,ajedwards/tech-lead-survival-kit,0,adr
+640,akanjilal-work/reference-architectures,0,adr
+641,akin-oz/nord-signup,0,adr
+642,alandioneiron/tech-lead-vault,0,adr
+643,alefiengo/stacks,0,adr
+644,AlejBlasco/tech-lead-playbook,0,architecture-decision-records
+645,alexcpn/greybeard,0,architecture-decision-records
+646,alexnegrila/spec-first-agent-demo,0,architecture-decision-records
+647,alexrgb/oxispec,0,adr
+648,alisajil/ecogo-workflow,0,adr
+649,alternayte/vellum,0,adr
+650,alvarogarcia7/light-ladr-tools,0,adr
+651,amit1992KO/startup-decision-playbook,0,adr
+652,amrine/from-dev-to-architect,0,architecture-decision-records
+653,AmrUIWizard/clinic-system,0,architecture-decision-records
+654,ancsingabor/apologia,0,architecture-decision-records
+655,andiclone/cloud-architecture-patterns,0,adr
+656,AndreAnand/claimpilot-platform,0,architecture-decision-records
+657,andreirosucojocaru/architecture-katas,0,adr
+658,andresazcona/system-design-casebook,0,architecture-decision-records
+659,anna222333/Bloomscape_project,0,adr
+660,anryller/architecture-cases,0,adr
+661,anthonylim9913/project-docs-protocol,0,architecture-decision-records
+662,Antonini28/taxos,0,architecture-decision-records
+663,anurag-panda-dev/big-software-product-template,0,adr
+664,api-evangelist/chemius,0,adr
+665,aq2bq/gy,0,adr
+666,aragon-engineer/flowia-erp-architecture,0,adr
+667,arbelh/perdure,0,adr
+668,ARCAlhau80/hermex-log-arquitetura,0,adr
+669,archicionado/heraldry,0,adr architecture-decision-records
+670,archicionado/pantheon,0,adr architecture-decision-records
+671,archit-io/DecisionOps-ADR,0,architecture-decision-records
+672,archived-opt-world/agent-pipeline,0,adr
+673,archview/skill,0,architecture-decision-records
+674,arinellidu/cerebro-amigo,0,architecture-decision-records
+675,aristha/PORTFOLIO,0,adr
+676,Arjay1311/ADR-PRED-Deep-Learning-Based-ADR-Prediction,0,adr
+677,ars1364/architecture-decision-record-template,0,adr
+678,aryankush25/dashgen-architecture,0,adr
+679,ashutoshSce/llm-engineering-wiki,0,adr
+680,aufstandeq/architecture_decision_records,0,adr
+681,augusto-scarvalho/tare.tools.library,0,adr
+682,augustoflorentino/decisoes-tecnicas,0,adr architecture-decision-records
+683,AurelienBaraquin/claude-project-kit,0,adr
+684,aurimasniekis/llm-knowledge-base-template,0,adr architecture-decision-records
+685,auriora-org/auriora-documentation-standard,0,architecture-decision-records
+686,aurix-core-banking/aurix-docs,0,adr
+687,authored-ai/authored-ai,0,architecture-decision-records
+688,avataristvan/fabrica,0,adr
+689,avrilfanomar/extensions-for-arc42,0,adr
+690,AxiomNode/docs,0,adr
+691,ayenisholah/feedwatch-platform,0,architecture-decision-records
+692,aygp-dr/outils-et-frameworks-pratiques,0,adr
+693,aygp-dr/trace-spine,0,architecture-decision-records
+694,azharmateen/deci-doc,0,adr
+695,b00y0h/spec-author,0,adr
+696,baditaflorin/project-bootstrap-meta,0,adr
+697,barbatoa/claude-dev-platform,0,adr
+698,barnikle00/app-factory,0,architecture-decision-records
+699,BawBaw31/xtoque-showcase,0,adr
+700,bcmyguest/switchplinth,0,adr architecture-decision-records
+701,bellons91/adr-power-cli,0,adr architecture-decision-records
+702,benceroth/lesson-architecture-decisions,0,adr
+703,BenchCommons/.product,0,adr
+704,BennettVaughan21/Citadel,0,adr architecture-decision-records
+705,beqaux/agent-doc-search,0,adr
+706,beratolmez/cv-matcher-service,0,adr
+707,berkguneey/claude-context-kickstart,0,adr architecture-decision-records
+708,bernardTavares/bevox-knowledge-contribute,0,adr
+709,berserker95/frontend-governance-toolkit,0,adr architecture-decision-records
+710,beyondnetcode/evolith_claude_plugin,0,adr architecture-decision-records
+711,bhagavansuraj/software-factory,0,adr
+712,bicanjirka/jtd,0,architecture-decision-records
+713,Bigbadlonewolf/Lanreoluokun.com,0,adr architecture-decision-records
+714,bigelow/kubernetes-2026,0,adr
+715,BinHsu/aegis-platform-aws,0,adr
+716,bioqruizdiazaldo-cmd/praxia-ops,0,adr
+717,biotbone/architecture-decisions,0,adr architecture-decision-records
+718,Biraj-Scholar/saas-platform-architecture-lab,0,architecture-decision-records
+719,Black0wI/ai-project-workbench,0,adr
+720,blackbeltinc/blackbelt-docs,0,adr
+721,BlackJoness/wayne-industries,0,adr
+722,bnuuyCode/universal-nihilism-engine,0,adr architecture-decision-records
+723,BOAZ-website/engineering-playbook,0,adr
+724,BoogonClothman/boogon-agent-notes,0,adr
+725,bptoji/orca-artifacts-template,0,adr
+726,brianpelow/fintech-platform-reference,0,adr
+727,bruneskycoder/bruno-ai-os-public,0,adr
+728,bruno1186/software-engineering-playbook,0,adr
+729,brunoaquino/sme-modernizacao-legado,0,adr
+730,bsamsonov/java-microservices-reference-architecture,0,architecture-decision-records
+731,btr1975/adr-tool,0,adr
+732,byrodi/project-docs,0,adr
+733,caiodeambrosio/engineering-handbook,0,adr
+734,Callum-Johnson/countersign,0,architecture-decision-records
+735,camercadop/agentic-workflow-automation-platform,0,adr
+736,camilo7100/ventabot-showcase,0,adr
+737,campos-labs/project-hub,0,adr
+738,CapnMorgan71/architecture-adrs,0,adr
+739,Cfirth725/systems-engineering-journal,0,architecture-decision-records
+740,cfolsensfs/calyx-core,0,adr
+741,cglcgcg/cglcgcg.github.io,0,architecture-decision-records
+742,Chandan-14r/decision-ledger,0,adr
+743,charlespaivadeveloper/nomad-tax-calculation-engine,0,adr
+744,charlmex/platform-engineering-handbook,0,adr architecture-decision-records
+745,ChefPlex/tpm-templates,0,adr
+746,ChenneyZhuang/decision-records,0,architecture-decision-records
+747,chertalo/neurocad-architecture,0,adr
+748,Chiakai-Chang/MECE-Autopilot,0,adr
+749,chohan-sarmad-ali/delivery-case-studies,0,architecture-decision-records
+750,chohan-sarmad-ali/delivery-spec-kit,0,architecture-decision-records
+751,chrisdrappier-engineer/gridline-platform-evolution,0,architecture-decision-records
+752,Chrissotino/ai-architecture-decisions,0,adr
+753,christiandudziak/personal-ai-assistant,0,adr
+754,christianscarlet2/procure,0,architecture-decision-records
+755,cintamaya-org/patterns_archi,0,architecture-decision-records
+756,ClarenceCheang/dangerous-goods-api,0,adr
+757,clickshn/multiagent-research-lab,0,architecture-decision-records
+758,cloudducoeur/docs-template,0,adr architecture-decision-records
+759,CM7CHAEL/adr-plantilla,0,adr architecture-decision-records
+760,CoCarr-org/cocarr-docs,0,adr
+761,codelit-io/ai-system-architecture-blueprints,0,architecture-decision-records
+762,CodeWithSubramani/data-platform-design,0,adr
+763,codex-remote/docs,0,adr
+764,coeur-de-loup/andy-bourgeois-case-studies,0,adr
+765,conorluddy/whatwhy,0,adr
+766,contextenginehq/context-specs,0,adr
+767,conventionalcontext/conventionalcontext,0,architecture-decision-records
+768,COPUR/AGAP-Agentic-Architecture-Platform,0,adr
+769,corgimomo2023/vibe-code-llm-wiki-template,0,adr
+770,cpzjunior/decision-architecture-handbook,0,architecture-decision-records
+771,crazzybot/tidekeeper,0,adr
+772,creaskar/brain-template,0,adr
+773,CRELLIA-S-L/srs-dd,0,architecture-decision-records
+774,crisnsz/homelab,0,adr
+775,cruzbuilds/project-starter,0,adr
+776,CSJ608/CWMS,0,adr
+777,cwhitelam/write-up,0,architecture-decision-records
+778,DalecB/AI-Chat_NestMongo,0,adr
+779,danasalcedoalbornoz/volatility-risk-management-garch,0,adr
+780,Danavira/data-platform-docs,0,architecture-decision-records
+781,danielargudin/agentic-lab-playbook,0,adr
+782,Danielrp551/empresa-os,0,adr
+783,daniil-kolobov-dev/chesterton,0,adr architecture-decision-records
+784,danmera1980/jade-architecture,0,adr
+785,DanRows/svm-kinetic-compliance-adr,0,architecture-decision-records
+786,DATA-AI-XYZ/Tandem,0,adr
+787,DaurelMergui/repo-template,0,adr
+788,davidaayers/adr-talk-ignite,0,adr
+789,dchamorros/live-betting-architecture-aws,0,adr architecture-decision-records
+790,dcisneroscode/dcisneroscode,0,architecture-decision-records
+791,debehera/DecisionLens,0,adr architecture-decision-records
+792,decibelsystems/decibeltools-installer,0,adr
+793,DecispherHQ/awesome-context-engineering,0,architecture-decision-records
+794,defotar/darkstore-dispatch,0,adr
+795,DemonQilin/casino-online-adrs,0,adr
+796,DenisRyazantsev/modus-operandi,0,adr
+797,deokhwajeong/global-ott-event-pipeline,0,architecture-decision-records
+798,depuschm/architecture-guidelines,0,adr
+799,dermdunc/where-from,0,architecture-decision-records
+800,DesignHorizonDev/compadr,0,adr architecture-decision-records
+801,desmond0321/Coxswain,0,adr
+802,developer-implementos/pos-docs,0,adr
+803,Developer-Nijat/intentguard,0,adr architecture-decision-records
+804,devrochy/agent-core,0,adr
+805,devrochy/spec-driven-development,0,adr
+806,Dezoxy/meridian-ai-platform,0,architecture-decision-records
+807,didik-prabowo/aproj,0,adr
+808,Diegobraun/netcode-arena,0,adr
+809,DigitalRozen/ai-architect-micro-poc,0,architecture-decision-records
+810,Dimen2608/Projekt-Foundation,0,adr architecture-decision-records
+811,dimon2255/agent-commands,0,architecture-decision-records
+812,Din-es/Ledger_c,0,adr architecture-decision-records
+813,Din-es/obsidian-decision-ledger,0,adr architecture-decision-records
+814,Din-es/stepclaim,0,adr architecture-decision-records
+815,dincho-kostadinov/spec-driven-development-pipeline,0,adr
+816,djjay0131/agentic-governance,0,adr
+817,dmchu/platform-patterns,0,adr
+818,dminatto/cipher-horizon,0,adr
+819,dodycode/eng-docs,0,adr
+820,dortort/keystone,0,adr
+821,dougdevitre/access-to-mediation,0,adr
+822,drillhall-app/forward-deployed-engineer-templates,0,architecture-decision-records
+823,dropout-developer/decisions.md,0,adr architecture-decision-records
+824,DrummondReed8257/marketplace-sms-verification-handoff,0,adr
+825,dsngeu/ThinkMap,0,architecture-decision-records
+826,dsprogramming/claude-code-swiftui-ddd-restaurant-reservation,0,architecture-decision-records
+827,dufelizardo/Layered-Keyword-Driven-Framework-LKDF,0,architecture-decision-records
+828,E0min/docanchor,0,adr
+829,echelonx-ventures/UCOS-UNIVERSAL,0,adr
+830,EffortlessMetrics/Rust-Template,0,adr architecture-decision-records
+831,Eirik2020/adrlog-rs,0,adr
+832,El-Sayed-Mustafa/visual-project-os,0,adr
+833,ElAmir-Mansour/keel,0,adr
+834,EliptikWu/engineering-docs,0,adr
+835,ellipsephp/dispatcher-adr,0,adr
+836,elucidata/spectrum,0,adr
+837,emanuelcasco/document-software-decision-template,0,architecture-decision-records
+838,EmilienLetestu/adr_boiler_plate,0,adr
+839,EmilienLetestu/me-myself-I,0,adr
+840,emirhancabukk/traceback,0,adr architecture-decision-records
+841,enesalkus/ota-platform-architecture,0,adr
+842,Eng-7ussamEltayb/system-architecture-blueprint,0,adr
+843,EnricoGazal/Grupo-04-rede-municipal-saude,0,architecture-decision-records
+844,er-avitesh/adr-compliance-benchmark,0,adr architecture-decision-records
+845,ER-brocode/code-context-recorder,0,architecture-decision-records
+846,erenisci/acta,0,adr
+847,erikhuang76821/code-recall,0,adr
+848,erkinxnn/adl,0,adr architecture-decision-records
+849,ErnestKapesa/lulu,0,adr
+850,ERROR404DTIR/adrbook,0,architecture-decision-records
+851,EscribaIA/escriba-ia,0,adr
+852,eshanized/m31a-typescript-architecture,0,adr
+853,Ethan-da-Tech-Wizard/deterministic-doc-forge,0,adr
+854,ethanthomas123/nonprofit-listing-collector,0,adr
+855,EthgarHernan/recuperasmart-architecture,0,adr
+856,eugeniughelbur/docgarden,0,adr
+857,Ev3nt1ne/airone-giallo,0,architecture-decision-records
+858,evdatsion/architecture-notes,0,architecture-decision-records
+859,everythingscraper/airbnb-scraper,0,adr
+860,evgenest/HotelPulse,0,adr
+861,evslopes/babeview-architecture-showcase,0,adr
+862,evslopes/pwe-architecture-showcase,0,adr
+863,evwalt/architecture-governance-kit,0,architecture-decision-records
+864,FabianGlueck/greenhouse-specs,0,architecture-decision-records
+865,fabiantax/zero-allocation-fileupload,0,architecture-decision-records
+866,Faisalmoh99/pdpl-autopilot,0,architecture-decision-records
+867,farchanjo/schema,0,adr
+868,FARUK-YILDIRIM/why-trail,0,adr architecture-decision-records
+869,fasterquieter/AgentOS-Public,0,adr
+870,Fasticon1/cyberdyne-portfolio,0,adr
+871,fedesanchezvidarte/typefy,0,adr
+872,Feli2arias/decision-log,0,architecture-decision-records
+873,FelpsSousa/felpsxp-hub,0,adr
+874,FelpsSousa/felpsxp-template,0,adr
+875,feng46430-cloud/ai-engineering-portfolio,0,adr
+876,Fenriuz/loredown,0,adr
+877,fevc08/andes-digital-commerce-cloud,0,adr
+878,fevc08/infraestructura-viva,0,adr
+879,fevc08/micropay-microservicios-aws,0,architecture-decision-records
+880,fevc08/monolito-escalable-aws,0,adr
+881,fhd-codes/my-ai-team,0,adr
+882,FilipeThome/ai_software_architect,0,adr
+883,FilipMessa/snake-game,0,architecture-decision-records
+884,finchwork-dev/engineering-docs-templates,0,adr
+885,fintools-lab/architecture,0,adr
+886,FIREDREAMICELIFE/stradapratica,0,adr
+887,FIUNER-LICA/lica-decisiones-arquitectonicas,0,architecture-decision-records
+888,flakeyard/decisions,0,adr architecture-decision-records
+889,Fox-Weekend-Lab/exp-2026-012-revisor-conflitos-adrs,0,adr
+890,franciscofl12/team-context-template,0,adr
+891,FranGuh/EngramView,0,adr
+892,franz-yapu/siset-esfm,0,adr
+893,Freakling/SaaSAllTheThings,0,adr
+894,fridayn8/sa-case-studies,0,architecture-decision-records
+895,fridayn8/sa-handbook,0,adr
+896,Gaan21/worktracker-case-study,0,architecture-decision-records
+897,Gabriel-Almeida0/na-rua,0,adr
+898,garciar8-port/agentic-poc-buildouts,0,adr
+899,gauravs19/nfr-advisor,0,adr architecture-decision-records
+900,gbrusella/arch-review-skill,0,adr
+901,gcarpina/architecture-advisory-framework,0,architecture-decision-records
+902,Gdenian/rotguard,0,adr
+903,geancgbr/ddd-hexagonal,0,adr
+904,getmilpa/governance,0,adr architecture-decision-records
+905,gideao025/tec-challeng-4,0,adr
+906,gijunpark42-lab/skhynix-premium,0,adr
+907,giolabs/conclave-studio,0,adr architecture-decision-records
+908,giolabs/workflow-visualizer,0,adr
+909,git-jrm/software-design,0,architecture-decision-records
+910,Giudici-Gabriele/bidster-architecture,0,adr
+911,Giudici-Gabriele/job-market-monitor-architecture,0,adr
+912,gkhntymz/ios-engineering-playbook,0,adr
+913,gokselozgur5/matrix-sim,0,adr
+914,goldbarth/ServiceDeskLite,0,architecture-decision-records
+915,gregoryscode/adr-template,0,adr architecture-decision-records
+916,greluc/Home-Inventory,0,adr
+917,GriffithFan/carrot-caso-de-estudio,0,adr
+918,grottloffe/ledgerline,0,adr
+919,group10-tc-01/fcs-fase05-docs,0,adr
+920,guhasourav1990-art/platform-architecture,0,adr
+921,Guidogl/rfc-template,0,adr
+922,GuilhermeSouza122/projeto_adr,0,adr
+923,Gurgant/azurebank-v2,0,adr architecture-decision-records
+924,gustavoallves/central-de-marketing,0,adr
+925,haloscope/neckbeard,0,adr
+926,hanfour/pm-workspace-kit,0,adr
+927,hapreanmanuel/SoloAgenticDev,0,adr
+928,hardyalsinghdeora/case-studies,0,architecture-decision-records
+929,haripriyasb/ADR,0,adr
+930,hartemyaakoub/liqaa-architecture,0,adr
+931,hartpableo/php-rest-api,0,adr
+932,hasanhuseyinyetkiner/cursor-github-project-pack,0,adr
+933,hasanyelaldi/plimsoll,0,architecture-decision-records
+934,hasderhi/ADR-Placard-Lookup,0,adr
+935,HDAdeveloper/oficina-docs,0,adr
+936,henry-filgueiras/scarp,0,adr architecture-decision-records
+937,hesselb20-ctrl/backstory,0,adr
+938,heySu/lowcode-studio,0,adr
+939,Hibex-Solutions/crystallized-perl,0,adr
+940,hipuku/core,0,adr
+941,Hirannad/tenet,0,adr
+942,Honbakoo/docs,0,adr
+943,hozakar/project-memory,0,adr
+944,htalhakeskin-lgtm/etkinlik-konser-yonetim-sistemi,0,architecture-decision-records
+945,hugodupont16/dec-kit,0,adr architecture-decision-records
+946,Hundreak/AERIS,0,architecture-decision-records
+947,hyderhusainarastu/governance-records-ledger-conventions,0,adr
+948,HyoAkira/consultant-specs,0,adr
+949,hypodai/project-initiator,0,adr
+950,I24D/Public-Lumina,0,adr
+951,iammohamedatef/importflow-architecture,0,architecture-decision-records
+952,iamsammy-ak/ai-architecture-teardown,0,architecture-decision-records
+953,iamv1n/vadr,0,adr architecture-decision-records
+954,ibrahimkarakira/horizon-arch,0,adr
+955,ibrahimsamak/MediatR-CQRS-CleanArchitecture,0,architecture-decision-records
+956,IgorLeshin/MicroMart,0,architecture-decision-records
+957,IKK1998/project-memory-os,0,adr
+958,imdanielreis/systems-and-ai-architecture,0,architecture-decision-records
+959,imMamdouhaboammar/codebase-constitution,0,adr
+960,inkxel/knowledge-layer,0,adr
+961,INNERLUXES/adr-health-check,0,adr architecture-decision-records
+962,intent-driven-dev/vibey-url-shortener-with-adrs,0,architecture-decision-records
+963,intruderfr/adr-toolkit,0,adr architecture-decision-records
+964,ipchronicle/workspace,0,architecture-decision-records
+965,ipsofacto-io/agent-plugins,0,architecture-decision-records
+966,ipsofacto-io/edr-spec,0,adr architecture-decision-records
+967,ipsofacto-io/examples,0,architecture-decision-records
+968,ipsofacto-io/ipso,0,architecture-decision-records
+969,ipsofacto-io/ipso-action,0,architecture-decision-records
+970,ipsofacto-io/ipso-server,0,architecture-decision-records
+971,is-equal/claude-dx,0,architecture-decision-records
+972,ishandutta2007/Awesome-Architecture-Decision-Records-Platform,0,adr architecture-decision-records
+973,Isk4R1oT/edp,0,adr
+974,Isonimus/stele,0,adr architecture-decision-records
+975,IsraelDev7/switch-off-protocol-case,0,adr
+976,itsfordev/docarch,0,adr
+977,ItsNotMe9942/Project-Sentinel-Vault,0,architecture-decision-records
+978,itw-code/analytics-architecture-decisions,0,architecture-decision-records
+979,ivan-gerasimov-1/backtrail,0,adr
+980,jacivaldocarvalho/jc-azure-sre-databricks-platform,0,adr
+981,jacogro13/Cicero,0,architecture-decision-records
+982,jaeuk2274/codereview-harness,0,adr
+983,jagberg/Me.OpenClaw,0,architecture-decision-records
+984,janainamarchesi/chain-of-custody,0,adr
+985,Jaswanthnani02/client-intelligence-platform,0,adr
+986,javiernuma/gcp-architect-handbook,0,adr
+987,Jawknee-builds/systems-casebook,0,adr
+988,jaystewartuk/spiralclass,0,architecture-decision-records
+989,jberon/architecture-lab,0,architecture-decision-records
+990,jcmrs/project-wisdom-library,0,architecture-decision-records
+991,jconeo117/AIDA.NET,0,adr
+992,jdno/useful-docs,0,adr
+993,JeanHuguesRobert/operium,0,architecture-decision-records
+994,jejudosa7777/adr-gdr-korea-dashboard,0,adr
+995,JessicaGPW/linkedin-profile-agent,0,adr
+996,jfuentesa/adr4agents,0,adr
+997,Jh-Terencio/Equilibrium,0,adr
+998,jhdjam-spec/vibe-preflight,0,adr
+999,jindawn/archcoach,0,adr
+1000,JirakJ/vscode-adr-companion,0,adr architecture-decision-records
+1001,jmpoliveira/ai-agent-service,0,architecture-decision-records
+1002,jnvr1/stalemark,0,adr
+1003,joakososa/e-cred-wallet,0,adr
+1004,JoaoSouza-ops/SoftwareArchitecture,0,adr
+1005,jodevweb/twiceshy,0,adr
+1006,joecgo/crazyflie-behavior,0,architecture-decision-records
+1007,JohanGarciaO/professional-scrum-template,0,adr
+1008,Jon-Hauk/engineering-records,0,adr
+1009,jonocbell/agent-decision-log,0,adr
+1010,journeyoflife-org/jol-docs,0,adr
+1011,jsfaulkner86/ehr-integration-reference-architecture,0,architecture-decision-records
+1012,JSisques/portfolio,0,adr
+1013,juanpa1601/stepwise,0,adr
+1014,juanpablocabezas/plantilla_proyectos,0,adr architecture-decision-records
+1015,jubayertalha/vibeframe,0,adr
+1016,Juferoga/techo,0,adr
+1017,Jugaadoo-Platforms/platform-docs,0,adr
+1018,juliacancio-dev/cashtrail,0,adr
+1019,julianachavespalm/yvonne-mascarenhas,0,architecture-decision-records
+1020,JulianoVinceCampos/oncall-copilot,0,architecture-decision-records
+1021,julvc/skills,0,adr
+1022,jusso-dev/microsoft-security-protected-architectures,0,architecture-decision-records
+1023,justengel/pinned-decision-tests,0,adr
+1024,justin-rubin/intent-driven-engineering,0,adr
+1025,justin5128/product-architecture-decisions,0,architecture-decision-records
+1026,Kaamchor-Solutions/System-Design-Coach,0,architecture-decision-records
+1027,Kaikei-e/DocDag,0,adr
+1028,Kaizen-3C/kaizen-cli,0,adr architecture-decision-records
+1029,kAizentic/kaizen,0,adr architecture-decision-records
+1030,kakali-bandyopadhyay/insurance-ai-architecture,0,architecture-decision-records
+1031,KanadeK/adr-lineage,0,architecture-decision-records
+1032,kannaka-labs/kannaka-library,0,adr
+1033,karacaismail/frappesetup,0,architecture-decision-records
+1034,KarlosFox/SCCM,0,adr
+1035,kchan1028/system-design-lab,0,architecture-decision-records
+1036,kdominic89/madr-check,0,adr
+1037,Keelsone/agentic-engineering-referenz,0,adr
+1038,kelvin511/verdikt,0,adr
+1039,kendrick/long-term-memory-kit,0,adr architecture-decision-records
+1040,Kevin-Stiven-Lopez-Amaya404/design-software-docs,0,adr
+1041,kf3225/supekku,0,adr
+1042,kgtceo/adr-advisor,0,adr
+1043,khala-labs/khala,0,adr
+1044,khanukov/decision-lineage,0,architecture-decision-records
+1045,khelias/khe-architecture,0,adr architecture-decision-records
+1046,khghouse/loop-harness,0,adr
+1047,KHolodilin/banking-assistant-ai-architecture-kata,0,architecture-decision-records
+1048,kingletas/obsidian-engineering-toolkit,0,adr
+1049,kiseskrap/ops-console-documentation-kit,0,adr
+1050,kishoresahas/engineering-notes,0,adr architecture-decision-records
+1051,Kissberg/adr-rechner,0,adr
+1052,kitloomlk-stack/spec-driven-planning-kit,0,adr
+1053,kitloomlk-stack/writing-docs-kit,0,adr
+1054,kkumar-analytics/data-ai-architecture-decisions,0,architecture-decision-records
+1055,klameer/grounded-field-notes,0,architecture-decision-records
+1056,klavdiy-core/decision-log,0,adr
+1057,kleenpulse/delete-comment,0,adr architecture-decision-records
+1058,kocean-dev/judgment-vault,0,adr
+1059,kociembadamian/adr-apka,0,adr
+1060,kociembadamian/adr-edi,0,adr
+1061,kociembadamian/adr-tunnel-categories,0,adr
+1062,kogunlowo123/architecture-design-agent,0,architecture-decision-records
+1063,kolesnikov-arch/portal-reference,0,architecture-decision-records
+1064,kolevmvk/careerops,0,adr
+1065,KORTEZZ12/phone-transfers,0,adr
+1066,kronos2713/merchant-payments,0,architecture-decision-records
+1067,ktalpay/fintech-external-api-reference-architecture,0,adr
+1068,ktbhealth/project,0,adr
+1069,kunalhiray7/customer-service,0,adr
+1070,KylinDC/Radar-Yoda,0,adr
+1071,kyuki3rain/cc-sdd-adr,0,adr architecture-decision-records
+1072,L1k4Root/pk-architecture,0,adr
+1073,LanNguyenSi/agent-planforge,0,adr
+1074,Laxpud/agent-docs-maintainer,0,adr
+1075,laynierdev/architecter,0,architecture-decision-records
+1076,ldallacqua/skyrim-modlist-decisions,0,architecture-decision-records
+1077,Leannprefaded188/ADR,0,adr architecture-decision-records
+1078,learnai-fde/fde-03-2,0,adr
+1079,leocalazans/engineering-blueprints,0,adr
+1080,leomarcamargo/merchant-cash-flow,0,architecture-decision-records
+1081,lerhard/aws-secure-architecture-lab,0,architecture-decision-records
+1082,lilabrooks/spec-drift,0,adr architecture-decision-records
+1083,Lim-Young/Inlay,0,adr
+1084,limonequantistico/docsygen,0,adr
+1085,linkclipper/Knowledgebase,0,adr
+1086,liteman/cc-atelier,0,architecture-decision-records
+1087,liuhengyuan666/memguard-mcp,0,adr
+1088,LoicRU/howtodoc,0,adr
+1089,loraalex/LoBook,0,adr
+1090,ltorresu82/skills,0,adr architecture-decision-records
+1091,Luan400/ai-dev-playbook,0,adr
+1092,LuanVitorCD/PP_AnaliseMercadoAcoesBR,0,adr
+1093,LuanVitorCD/PP_DatasetAppsGooglePlayStore,0,adr
+1094,LucasBorgesKrz/estilos-arquiteturais,0,adr
+1095,LucasCufre/llm-knowledge-base,0,architecture-decision-records
+1096,LuccaGrilletti/acerto,0,architecture-decision-records
+1097,LucianoDPerez/sdlc-skills,0,adr
+1098,ludus-scrinium/producers-almanac,0,adr
+1099,luisbsl/java-architecture-decision-lab,0,architecture-decision-records
+1100,luisrrv/okanjo,0,adr
+1101,LuizH12380/sdd-starter-kit,0,adr
+1102,Luka-Pervan/context-case-study,0,architecture-decision-records
+1103,lukehedger/architecture-decision-log,0,architecture-decision-records
+1104,lunara-kim/claude-anchor,0,adr
+1105,M1nu0x0/madr,0,adr architecture-decision-records
+1106,MaCecilia92/proyecto-final-sdd,0,adr
+1107,macro-evidence/governance,0,architecture-decision-records
+1108,Mahbubur-rahman-mishal/fullstack-template,0,architecture-decision-records
+1109,mailforsachin/azure-enterprise-architecture,0,architecture-decision-records
+1110,mairistem/compagnon,0,adr
+1111,manyfold-dk/estate-baseline,0,adr
+1112,manynames3/ShiftClarity,0,architecture-decision-records
+1113,MarcKarbowiak/meeting-action-extractor,0,architecture-decision-records
+1114,marcohost33-maker/browser,0,architecture-decision-records
+1115,marcoswferreira/doc-gen,0,adr
+1116,MarekBartczak/grill-and-challenge,0,adr
+1117,marekpompura-ai-labs/db2-mcp-server,0,architecture-decision-records
+1118,mariuszbinczyk/homelab-infrastructure-notes,0,adr
+1119,markfeldman/atlas-docs,0,architecture-decision-records
+1120,MarkLernReBar/decisions-harness,0,architecture-decision-records
+1121,markndg/InfraLens,0,architecture-decision-records
+1122,MarlenaMakosza/Strict-TS-Fullstack-Template,0,adr
+1123,MartinKhadjo/AI-based_Voice_Agent_HR,0,architecture-decision-records
+1124,MarwanMaher0/decision-matrix,0,adr
+1125,MarwanMaher0/phasegate,0,adr
+1126,masudranaxpert/auditing-codebases,0,adr
+1127,mateomartin21/FitnessCoach,0,adr
+1128,matheuscssouza/petshop-saas-showcase,0,architecture-decision-records
+1129,matheusPavaneli/rag-eval,0,adr
+1130,mathisloge/arc42-companion,0,adr
+1131,MatveiV/Analyst-Architect-AI,0,adr
+1132,mauriciovieira/groundwork,0,adr
+1133,Mavan03/docker-swarm-resource-partitioning-poc,0,adr
+1134,MaximilianNilsson7568/flagged-payment-adr,0,adr
+1135,mb-89/quackitect,0,architecture-decision-records
+1136,mbeacom/adrkit-azure,0,adr architecture-decision-records
+1137,mbiszczanik/azure-architecture-decisions,0,adr architecture-decision-records
+1138,mburhankhan101-glitch/ayna-docs,0,adr
+1139,md-rubbaite/architecture-review-kit,0,adr
+1140,mdalog/mdalog,0,adr
+1141,MeeshaBear1/git-why,0,adr
+1142,Melqui56/estudio-cimiento,0,adr
+1143,menarzullayev/engineering-portfolio,0,architecture-decision-records
+1144,menarzullayev/project-alpha,0,adr
+1145,metablue-org/handbook,0,adr
+1146,metravod/stare-decisis,0,adr
+1147,michaldyczko/arc-docs,0,adr
+1148,michelwils/groundwork,0,adr architecture-decision-records
+1149,migavel508/wisprnote-skills,0,adr
+1150,miguelmartens/waarom-is-dit-zo,0,adr architecture-decision-records
+1151,MiguelOvejeroD/porque,0,adr
+1152,miguesj-hub/ieee1471-architecture-description-template,0,adr architecture-decision-records
+1153,mikedsosa/azure-zero-trust-reference-architecture,0,adr
+1154,mikematthewsai/clinic-billing-architecture,0,adr
+1155,mindfulcto-labs/agentic-harness,0,adr
+1156,misterbykl/madeniyagburada-case-study,0,architecture-decision-records
+1157,mitekk/seam,0,adr architecture-decision-records
+1158,mlutton/vault-os,0,adr
+1159,mncons/mnc-agentos,0,adr
+1160,modelhike/smart-cli,0,adr
+1161,modootoday/specfold,0,adr
+1162,Mohanad1st/mindkata-gate0,0,architecture-decision-records
+1163,Moondark87/unified-alerting-architecture,0,adr
+1164,morid648/hospitality-revenue-analytics,0,adr
+1165,motifpath/motifpath-specs,0,adr
+1166,moumine9/adrien,0,adr architecture-decision-records
+1167,moysesemanuel/dabi-price-showcase,0,adr
+1168,mrckch/ADR-HTML-OnePager,0,adr
+1169,mrkoi-is/se-craft,0,architecture-decision-records
+1170,mrmario2202/own-words,0,adr
+1171,muhammad1502/engineering-kit,0,adr
+1172,muhammetimamoglu-collab/agent-native-architecture-template,0,adr
+1173,multicloud-ai-architect/cloud-migration-guide,0,adr
+1174,myaccount-hash/deal-decision-tms,0,architecture-decision-records
+1175,MYTHIK-blip/TRUSTINT,0,adr
+1176,nadim-raj/governed-metrics-mcp,0,architecture-decision-records
+1177,Namans12/patch-precedent,0,adr
+1178,nananomad/simple-sdlc,0,adr
+1179,nanatsusaya/agent-project-rules,0,adr
+1180,NarekManukyan/flutter-mobx-kit,0,adr
+1181,narektutikian/ai-budget-buddy,0,adr
+1182,NathajiM/lendr-decision-records,0,architecture-decision-records
+1183,Navaneeth-Sharma/blueprint,0,adr architecture-decision-records
+1184,nckdgns3167/c3-methodology,0,adr
+1185,ncontatori/architecture-decision-records,0,adr architecture-decision-records
+1186,Neomia42/workflowAI-moraisnicolas,0,adr
+1187,NerdIT-Tech/adr,0,adr
+1188,NesiaTech/cosmosys_adr,0,adr architecture-decision-records
+1189,NesmachnyDN/enterprise-integration-migration-case,0,architecture-decision-records
+1190,NesmachnyDN/enterprise-platform-iam-integration-case,0,architecture-decision-records
+1191,neuryx-os/research,0,adr
+1192,Nexus-Evolution-Tech/SAGE-arquitetura,0,adr
+1193,NFGS/kubo-docs,0,adr
+1194,NickCirv/claude-vs-claude,0,adr
+1195,nickmountlion/security-architecture-playbook,0,adr
+1196,niclasj79/release-check,0,architecture-decision-records
+1197,nicolaskass/ecological-data-analysis,0,adr
+1198,nicolaskass/geospatial-data-processing,0,adr
+1199,nicolaskass/geospatial-survey-toolkit,0,adr
+1200,nicolaskass/specialty-retail-erp,0,adr
+1201,nicolasMazuryk/claude-code-fleet,0,adr
+1202,nicoliniyo/anchored-decisions,0,adr architecture-decision-records
+1203,nik190799/cadence,0,adr
+1204,nikovirtala/ark,0,adr architecture-decision-records
+1205,nisu-me/agentic-keeper,0,adr
+1206,nitsuga/okf-project-template,0,adr
+1207,nkenji09/scholia,0,architecture-decision-records
+1208,nklabs-dev/veto,0,adr architecture-decision-records
+1209,NoahHayes3961/transactional-email-backend-comparison,0,adr
+1210,nohemi20231/blueprint,0,adr
+1211,nokku-dev/dev-loop-kit,0,adr
+1212,nokku-dev/knockon,0,adr
+1213,nokku-dev/nokku-ops-architecture,0,adr
+1214,nonagenticai/requirements_management,0,adr
+1215,Noobucodonosor/Noobucodonosor,0,adr
+1216,noodles/ProjectBoss,0,adr
+1217,nossar/Clubi,0,architecture-decision-records
+1218,nouatzi/specbridge,0,adr
+1219,NRC25783-G4-ArrowMaze/arrowmaze-project-core,0,adr
+1220,nsalvacao/discovery-pack,0,adr
+1221,NubeAire/aire-boot,0,adr
+1222,NuIIX-org/template-base-research,0,adr
+1223,Nuren7/AssetFlow,0,adr
+1224,nvllivs/ai-app-blueprints,0,architecture-decision-records
+1225,nvsnkv/adr-manager-docker,0,adr
+1226,odeivdson/ai-adr-reviewer,0,architecture-decision-records
+1227,ogbofjnr/todo-reference,0,adr
+1228,oh-namgyu/why-log,0,adr architecture-decision-records
+1229,ojungo69/flareplan,0,adr architecture-decision-records
+1230,OK-22/process-mining-architecture,0,adr
+1231,olegood/paws-platform,0,adr
+1232,olelishna/alembicore-showcase,0,adr
+1233,olivergate/portfolio,0,adr
+1234,OlivierHe/blog_ecrivain,0,adr
+1235,OlivierHe/wave_ninja,0,adr
+1236,olo1973/denkspur,0,adr
+1237,omaraldulimay/harbor-desk,0,adr
+1238,OmarAmir2001/ai-architecture-portfolio,0,architecture-decision-records
+1239,OmerAbdel-aziz/AmanahRAG,0,adr
+1240,onbitcoinstandard/decisions,0,adr
+1241,One-o-Five/kyujin-fit-agent,0,adr
+1242,onestopengineering/decinav,0,adr architecture-decision-records
+1243,ooseni/TESA-Cloud-Engineering,0,architecture-decision-records
+1244,openhoo/hoospec,0,architecture-decision-records
+1245,oplosy/system-design,0,adr architecture-decision-records
+1246,oscar-rolando-alvarez/spotter-fuel-route,0,adr
+1247,osmanbastos/ai-architecture-playbook,0,adr architecture-decision-records
+1248,ottolsq/buildhelper,0,adr
+1249,ouakeds/sohub-plugins-spec,0,adr
+1250,outboardphp/framework,0,adr
+1251,oVitorio-ac/DecisionLogsFlow,0,adr architecture-decision-records
+1252,ozzgio/swbook-labs,0,architecture-decision-records
+1253,pablodpavon/searchedby-engineering,0,adr
+1254,papilias/devops-engineering-playbook,0,architecture-decision-records
+1255,PaterneLatiphe/opencode-vibecoder-last-method,0,adr
+1256,PatriciaCorreiaSI/sistema-reservare,0,architecture-decision-records
+1257,paulotvlincelia/docdrift,0,architecture-decision-records
+1258,paulpel/ai-trader,0,adr
+1259,pauluswi/regensburg,0,adr
+1260,pauluswi/warszawa,0,adr
+1261,payrail-one/docs,0,architecture-decision-records
+1262,PedroFeldmann/segundo-cerebro-engenharia,0,adr
+1263,pedronastasi/dev-standards,0,adr
+1264,pedrormelo/arachne,0,adr
+1265,Perchusha/pitwall,0,adr
+1266,PeresDev777/techstore-portfolio,0,architecture-decision-records
+1267,Phb29/elite-ti-arquitetura,0,adr
+1268,pigfoot/decision-driven-development,0,adr architecture-decision-records
+1269,pingxin403/cicd-platform-showcase,0,adr
+1270,pingxin403/cuckoo-echo-showcase,0,adr
+1271,pingxin403/observability-platform-showcase,0,adr
+1272,PiotrWeppo/Scenes_Information_Recorder,0,adr
+1273,pJijesh/adr-skill,0,adr architecture-decision-records
+1274,pjmh01/architecture,0,adr
+1275,poglesbyg/decidex,0,architecture-decision-records
+1276,polcarboni/home-lab,0,architecture-decision-records
+1277,portside-tools/anchor,0,adr
+1278,PrestonCole9574/developer-deadline-reminder-adr,0,adr
+1279,printagram/skill-dev-tracker,0,adr architecture-decision-records
+1280,ProAdmin007/maikit,0,adr architecture-decision-records
+1281,Proyecto-Maestria-Spa-Unas/spa-docs,0,adr
+1282,Pruthvra2855/DocFlow,0,adr
+1283,przytrzask/rig-handover,0,adr
+1284,psm8/openspec-mattpocock-bridge,0,adr
+1285,puglieseweb/architecture-as-truth,0,adr
+1286,puglieseweb/documentation-standard-check,0,adr
+1287,punitpatel214/baby-url-generator,0,architecture-decision-records
+1288,purelifeministriesbrasil/documentation,0,adr
+1289,PyGuy2000/k-mem,0,adr architecture-decision-records
+1290,quantameridian/decision-support-architecture-playbook,0,architecture-decision-records
+1291,queirogaraffael/software-engineering-notes,0,adr
+1292,quimFIB/dear-guide,0,adr architecture-decision-records
+1293,R-u-d/hivemind-showcase,0,adr
+1294,r3conxploit/n8n-telegram-aws-migration,0,architecture-decision-records
+1295,radozaprazny/attest,0,adr architecture-decision-records
+1296,rafael-ceotto/konsole-ai,0,architecture-decision-records
+1297,rafareyesarq/openl-arquitectura-lab,0,adr
+1298,raghavarora12/engineering-playbook,0,adr architecture-decision-records
+1299,raghubavaraju/mulesoft-reusable-integration-patterns,0,architecture-decision-records
+1300,ragonxdragon/engineering-templates,0,adr
+1301,rajathnavda1729/devsupport,0,architecture-decision-records
+1302,rajeshrajput97/cloud-ai-architecture-portfolio,0,adr
+1303,ramonfilho/clinic-reply-assistant,0,architecture-decision-records
+1304,RamzyBakir/arabian,0,adr
+1305,raphaeltorquat0/architecture-notes,0,adr
+1306,RaphaelVSouza/pedido-hortifruti,0,adr
+1307,rashedulhasansojib/agent-pingu,0,adr
+1308,ravingupta/tinefold,0,architecture-decision-records
+1309,raychu23/mole,0,architecture-decision-records
+1310,raychu23/mole-code-map,0,architecture-decision-records
+1311,RaysAndreyRU/portfolio-docs,0,architecture-decision-records
+1312,RazAndAlex/engineer-mode,0,adr architecture-decision-records
+1313,rcngo/design-docs-webhooks-com-ia,0,adr
+1314,real-case/claude-code-nextjs-starter,0,adr architecture-decision-records
+1315,realrvs/ai-hiring-sdd,0,adr
+1316,Reishaam/homelab-infra-public,0,architecture-decision-records
+1317,reliability-systems/platform-architecture,0,adr
+1318,Renato425636/data-system-design,0,adr
+1319,RestRegular/dsh-canon-keeper,0,adr
+1320,rezaulrht/docs-engineering-skills,0,adr
+1321,RFLOVE-Glitch/architecture-insights,0,architecture-decision-records
+1322,rhemzal/AI_governance,0,adr
+1323,RhettMurray5472/property-inspection-image-service,0,adr
+1324,riamont/project-bootstrap,0,architecture-decision-records
+1325,ricartefelipe/visao-arquitetura-conta-pagamentos,0,adr
+1326,Ries630/StockCopilot,0,architecture-decision-records
+1327,riko-yyy/aws-dotnet-lab,0,adr
+1328,RisottoNero27/erp-architecture,0,adr
+1329,rjspence3/dArch,0,adr
+1330,robbertvanempel/grill-community,0,architecture-decision-records
+1331,Robotbino/PorfolioWebsite,0,architecture-decision-records
+1332,robyvandamme/dotadr,0,adr
+1333,rodolforsj/stewardarc-access-governance,0,architecture-decision-records
+1334,rodrigo-silvaXD/easyfood,0,adr
+1335,rodrigo-silvaXD/lockwise,0,adr
+1336,RoJLD/repo-template,0,adr
+1337,ronit22203/clinical-platform-manifest,0,architecture-decision-records
+1338,ronnyarruda20/spring-ai-debate-arquitetura,0,adr
+1339,roshankumarvam-create/multi-tenant-saas-architecture,0,architecture-decision-records
+1340,roy-vinay/ai-decision-log,0,architecture-decision-records
+1341,rpalladino/scheduler-api,0,adr
+1342,rrralf/bmad-method-arc42,0,adr
+1343,rubabhasib-droid/azure-architecture-labs,0,architecture-decision-records
+1344,Ruchoir/.github,0,adr
+1345,rukaaah/Financeiro-pessoal,0,adr
+1346,rukaaah/javalang-py,0,adr
+1347,russo11211/diagrama-studio-showcase,0,architecture-decision-records
+1348,ryanezdoren-gif/engineering-notes,0,adr
+1349,RyanMoreau/mobile-stack,0,architecture-decision-records
+1350,sabbirakash/Hospitality-Domain-Revenue-Analytics-Dashboard-Power-BI,0,adr
+1351,sacredvalentin/who-made-the-call,0,adr
+1352,sadbody123/SpecSpar,0,architecture-decision-records
+1353,Sahajahanur/hospitality-revenue-insights-powerbi,0,adr
+1354,sahilgundu/tier1-swiss-bank-regulatory-reporting-lakehouse-gcp,0,adr
+1355,Saif-Saleemi/devops-agent-skills,0,adr architecture-decision-records
+1356,sailwaelan-dotcom/dermatofusion,0,architecture-decision-records
+1357,sailwaelan-dotcom/fhir4sure,0,architecture-decision-records
+1358,sailwaelan-dotcom/medgemma-dermato,0,architecture-decision-records
+1359,sailwaelan-dotcom/orthopy-architecture,0,architecture-decision-records
+1360,saisumantatgit/Agent-Scribe,0,adr
+1361,Salemi91/architect-journey,0,adr architecture-decision-records
+1362,Sali-analytics/Pickup-Pace-Analysis,0,adr
+1363,samananias/zkteco-simulator-docs,0,adr
+1364,samchliu/living-kb,0,adr
+1365,sandrozdb/easyfood-api,0,adr
+1366,Sanketbhandari/architecture-notes,0,adr architecture-decision-records
+1367,sanlee-ys/architecture,0,adr architecture-decision-records
+1368,Sarmagon/sport-together-architecture,0,adr
+1369,SaurabhTiwari95/architecture-notes,0,adr
+1370,Schadenlord/sinuca-decisions,0,adr architecture-decision-records
+1371,scottcochran/gonogo,0,architecture-decision-records
+1372,seathatflowsinourveins/mac-sota-ecosystem,0,adr
+1373,sebastienrousseau/codex,0,adr
+1374,sebin-gg/flipswitch,0,adr architecture-decision-records
+1375,sebmafate/trellis,0,architecture-decision-records
+1376,SecOpsCore/docs,0,adr
+1377,selimaytac/kafka-financial-event-platform-docs,0,architecture-decision-records
+1378,seno76/claude-code-sdlc-pipeline,0,adr
+1379,Seros-LLC/seros,0,adr
+1380,setopic/graph-doc-template,0,adr
+1381,sg9215/hindsight,0,adr architecture-decision-records
+1382,shalev123223/shalev-crm-showcase,0,architecture-decision-records
+1383,shatrughnakumar/enterprise-architecture-decision-toolkit,0,adr architecture-decision-records
+1384,shaunmclernon/adr-bootstrap,0,adr
+1385,SHcommit/ADR-toolkit,0,adr
+1386,Sheng-wei-Tsai/gradland-showcase,0,adr
+1387,shengdabai/Whylog,0,adr
+1388,ShinichiShi/ADRCheck,0,adr
+1389,Shinigami072/AUTO-ADR-TEST,0,adr
+1390,shipit-ai-demo-org/engineering-handbook,0,adr
+1391,Shlokbum/tripper,0,adr
+1392,Shokun123/dev-founder-os-vault,0,architecture-decision-records
+1393,shoma-okamoto-LITALICO/sre-docs,0,adr
+1394,shota0x/shota-content,0,adr
+1395,shumatsumonobu/adr-workbench,0,adr architecture-decision-records
+1396,Sidsol/living-adr,0,architecture-decision-records
+1397,signalgap9-del/production-starter,0,adr
+1398,Silo-One-Ug/orchestra,0,adr
+1399,simonebittidev/adr-ai-manager,0,adr
+1400,sisques-labs/platform,0,adr
+1401,sjamal/architectural-systems-framework,0,adr architecture-decision-records
+1402,sjamal/reciprocal-ops,0,architecture-decision-records
+1403,sjeguedes/symfonyST,0,adr
+1404,Skeeb32/solutions-architect-studio,0,architecture-decision-records
+1405,skunkworks-powerweave/spec-kit-sdd,0,adr
+1406,skupriienko/rationale-engine,0,adr
+1407,SkyLensAI/forge-ledger,0,adr architecture-decision-records
+1408,slankka/vscode-adrp,0,adr architecture-decision-records
+1409,Slaytek-Systems/eng-standard-releases,0,architecture-decision-records
+1410,slowcraft/agentic-playbook_features-workflow-toolkit,0,adr
+1411,slyviaCLing/mvp-observability-stack-choice,0,adr
+1412,smart-developer1791/preact-collab-decision-log,0,adr architecture-decision-records
+1413,smit-lakhani-13/flight-ops-services,0,architecture-decision-records
+1414,smrafi4130/frontend-architecture,0,adr
+1415,snapsynapse/aidr,0,adr
+1416,solidcitizen/velocity,0,architecture-decision-records
+1417,sonikq/architecture-standart,0,adr
+1418,sooperD00/sprinter-kit,0,adr architecture-decision-records
+1419,sotream/boxoffice-lab,0,adr
+1420,sotream/evcharge-lab,0,adr
+1421,sotream/nest-next-aws-terraform,0,architecture-decision-records
+1422,sotream/nuxt-flagboard,0,architecture-decision-records
+1423,spec-family/action,0,adr
+1424,spec-family/spec-graph,0,adr
+1425,spec-family/spec-guard,0,adr
+1426,SPECTADO/spoor-memory,0,adr
+1427,specue/specue,0,adr
+1428,SpidySamurai/lab2next-showcase,0,adr
+1429,spotlight-core2code/architecture-playbook,0,adr
+1430,srimarrivada/Enterprise-Data-Platform-Evolution-Reference-Architecture,0,architecture-decision-records
+1431,srimarrivada/Hybrid-HR-Data-Platform-Reference-Architecture,0,architecture-decision-records
+1432,srlorenzos/skill-projeto-estruturado,0,adr
+1433,sroach/docops-extension-wasm,0,adr
+1434,ssaav5-ai-labs/handbook,0,adr architecture-decision-records
+1435,starovidiu/llm-adr-behavioral-contracts,0,adr
+1436,starwithfox/merestone,0,adr
+1437,Stevemeg/enterprise-llm-gateway,0,architecture-decision-records
+1438,SteveStout/TheYard,0,architecture-decision-records
+1439,stravin-dev/architecture,0,adr
+1440,Sunilsing/architecture-decision-kit,0,architecture-decision-records
+1441,sunnydubey1111/neobank-digital-leap,0,architecture-decision-records
+1442,suyog19/engineering-template-repo,0,architecture-decision-records
+1443,svdesilva/decisions,0,adr
+1444,svivenot/archi-portal,0,adr architecture-decision-records
+1445,swetankgupta/searchly,0,adr
+1446,SzymekNawrocki/PayPaper,0,adr
+1447,tabmadi/nextjs-mvp-template,0,architecture-decision-records
+1448,tabmadi/sovereign-platform-template,0,architecture-decision-records
+1449,tabrizgulmammadov/distsys-learning,0,adr
+1450,tahayigitmelek/nodus,0,adr architecture-decision-records
+1451,Taiizor/DevContext,0,adr
+1452,taiwoteni/repo-starter,0,adr
+1453,Tazic123/madr-gen,0,adr architecture-decision-records
+1454,tboydar/awesome-tech-leadership,0,architecture-decision-records
+1455,tcjacker/Iruka-Decisis,0,architecture-decision-records
+1456,Team-Existing/KnowledgeHub,0,adr
+1457,teamzz111/architecture-workflow-skill,0,adr
+1458,Technophile522/devtrail,0,adr
+1459,Tecwiz/adr-assistant,0,adr architecture-decision-records
+1460,telefrek/vallorcine,0,adr
+1461,telharrar/chesterton,0,adr architecture-decision-records
+1462,Templetry/wiki,0,architecture-decision-records
+1463,teq-ngoctruong/sample-docs,0,adr architecture-decision-records
+1464,Tewf/reader-ergonomics-software-design,0,architecture-decision-records
+1465,the-experts/flowmetrics-wiki,0,adr architecture-decision-records
+1466,the3ma/server-side-grid-framework,0,adr
+1467,TheDavidKoen/querated,0,architecture-decision-records
+1468,TheDavidKoen/temp-site,0,architecture-decision-records
+1469,TheDavidKoen/vanesse,0,architecture-decision-records
+1470,thefgxdev/adr-tools,0,adr architecture-decision-records
+1471,thefgxdev/system-design-playbook,0,adr
+1472,thegabopacheco-sudo/dsh-plugin-decision-log,0,adr
+1473,thegamepanel/spec,0,adr architecture-decision-records
+1474,theGeekist/skills,0,adr
+1475,TheRajveerSingh/GitMind-ACausalDebugging-Co-Pilot,0,adr
+1476,thiagofgf/adr-fdr-skills,0,adr architecture-decision-records
+1477,Thiagoflins/precotop-architecture,0,adr
+1478,thilak15/preflight,0,architecture-decision-records
+1479,thinkingsage/adr-power,0,adr
+1480,tiagovilasboas/jarvis-architecture,0,adr
+1481,Tiebe-Vaes/travel-planning-architecture,0,adr
+1482,timo-reymann/slides-architecture-decision-records,0,adr
+1483,tonychan-max/fleetcore,0,architecture-decision-records
+1484,tonysafonov/adr,0,adr architecture-decision-records
+1485,tosin2013/repo-governor,0,architecture-decision-records
+1486,ToYoNiX/document,0,adr
+1487,tralamazza/aedificatoria,0,architecture-decision-records
+1488,Trinexis-Quantum/CoEvoGraph-SWE,0,architecture-decision-records
+1489,TristanCacqueray/backend-environment-zoo,0,adr
+1490,truelogics/engineering,0,adr architecture-decision-records
+1491,trungpham25051999/nexstream-deploy,0,adr
+1492,truongtankhanh/architecture-decisions,0,adr architecture-decision-records
+1493,TrussMD/truss,0,adr
+1494,trynityeu/enova365-agent-wiedzy,0,adr architecture-decision-records
+1495,Trysac/u079-adr-cli,0,adr architecture-decision-records
+1496,TTAWDTT/horizon-ledger,0,adr
+1497,tufangorel/spring-boot-ai-sdlc-architecture-agent,0,adr
+1498,tutum-pro/archirules,0,adr
+1499,tvprasad/ai-ml-foundation-and-applied-systems,0,architecture-decision-records
+1500,TyBM223/RideSim,0,architecture-decision-records
+1501,ub1dev/lessons,0,adr
+1502,ulrichlehner/agent-playbook,0,adr
+1503,UltraRabbit/ai-delivery-workflow,0,adr
+1504,umar418/scarwright,0,architecture-decision-records
+1505,unexist/record-tools,0,adr architecture-decision-records
+1506,unkos-dev/specful,0,architecture-decision-records
+1507,urbiva/urbiva-docs,0,adr
+1508,UTA0619/eidolon-portfolio,0,adr
+1509,vaibhavw30/boxit-architecture,0,architecture-decision-records
+1510,VakaruGIT/carbon-aware-university-portal,0,architecture-decision-records
+1511,VanSchulist/github-ai-studio,0,architecture-decision-records
+1512,vaoan/AeleOS,0,architecture-decision-records
+1513,VAQYBIN/decision-hub,0,adr
+1514,verdicahq/verdica,0,adr architecture-decision-records
+1515,Victor-F-M-A-R/skywork-skill-architecture-designer,0,adr
+1516,Victorfiallho/Racha,0,adr
+1517,victorhugosalv/docenda,0,architecture-decision-records
+1518,VictorLeaSilva/cashflow-platform,0,adr
+1519,VictorPozzan/centavo,0,architecture-decision-records
+1520,vihithr/dual-boundary,0,adr
+1521,Vinculums/decisis,0,architecture-decision-records
+1522,ViniciusKoiti/VectorSeekFrontend,0,adr
+1523,vladeParica/api-microservice-go-archetype,0,adr
+1524,WaitForTheWindToCome/wb-kit,0,adr
+1525,warrendeanlangeveldt/context-graph,0,architecture-decision-records
+1526,Wasif-ZA/decision.log,0,adr architecture-decision-records
+1527,waygatetech/why,0,adr
+1528,WayneGoosen/adr,0,adr architecture-decision-records
+1529,wbaxm2016/doc-driven-development,0,adr
+1530,wbaxterh/vegan-grove-docs,0,adr
+1531,wcislom/TalentSync,0,adr
+1532,websublime/adr,0,adr
+1533,weg-9000/Orange-pm,0,adr
+1534,Weretik/architecture-review-portfolio,0,adr
+1535,Weretik/fullstack-modular-template,0,adr
+1536,Weretik/home-app,0,adr
+1537,wfgp12/aequo-finance,0,adr
+1538,wgt-system/architecture,0,adr
+1539,why-first/why,0,architecture-decision-records
+1540,Wilder101/applied-ai-pipeline-architecture,0,adr architecture-decision-records
+1541,wildgen3/permitportal,0,architecture-decision-records
+1542,Wildsdesign/Grocery-Proof,0,adr
+1543,will-wright-eng/skills,0,adr
+1544,willbebettertoday/sds-section14-samples,0,adr
+1545,WilliamClifton-dev/java-ai-langchain4j,0,adr
+1546,williamgsilva/project-template,0,adr
+1547,willsad007/AIExecAssistant,0,adr architecture-decision-records
+1548,willsanchez86/runpure-ff-planning,0,adr architecture-decision-records
+1549,wisteriahuman/wisteria-io,0,adr
+1550,World-Semantic-Foundation/wsf-governance,0,adr
+1551,writ-lang/writ-arch,0,adr
+1552,wtfashwin/JanSetu,0,architecture-decision-records
+1553,wundercorp/archivist-skill,0,adr
+1554,wworthy/engineering-portfolio,0,adr
+1555,wyattrupp/trifecta,0,adr
+1556,xdAsaah/AI-Coding-Toolkit,0,adr
+1557,xfiberex/Stockly-B,0,architecture-decision-records
+1558,xunara-net/xunara-docs,0,adr
+1559,yang20040317-svg/project-registry,0,adr
+1560,Yash4305d-y/NirnayDAG,0,adr architecture-decision-records
+1561,yayguru/precedent,0,adr
+1562,yepun01/claude-code-config,0,adr
+1563,yesarpit/engineering-notes,0,architecture-decision-records
+1564,yomal321/intern-onboarding,0,adr
+1565,yomal321/Weekly-Project,0,adr
+1566,YosrBennagra/engineering-practices,0,adr
+1567,yossefebrahim/adr-scribe-skills,0,adr architecture-decision-records
+1568,youngkermit8-coder/architecture-collaboration-skill,0,adr architecture-decision-records
+1569,Yousha/adr-template,0,adr
+1570,yusufsutcu5441-web/syncflow-agency,0,architecture-decision-records
+1571,z3r0xc/droide,0,architecture-decision-records
+1572,Zakath-Online/Zakath-Docs,0,adr
+1573,ZCOLLINSKY/lightdeck-architecture,0,adr
+1574,Zeeshan138063/spec-driven-kit,0,adr
+1575,ZeeshanSultan/DocGov,0,architecture-decision-records
+1576,zhanguoliang715/architecture-designer,0,adr
+1577,ziu222/assistance-chatbot,0,adr
+1578,ZNLong2203/precedent,0,adr
+1579,ztnkv/initiative-driven-docs-framework,0,adr
+1580,zxy-vc/baw-design,0,adr
