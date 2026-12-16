@@ -375,6 +375,12 @@ Known residual cases, described in
 reports a live owner, stop that daemon or CLI command first. Remove a lock by
 hand only after you have stopped every deepPairing daemon and CLI writer for
 the project.
+- On hosts without process start times (Windows and macOS), if a launcher dies
+  mid-startup and the OS reuses its PID, `.deeppairing/daemon-start.lock` can
+  still read `alive`. Once that startup lock is older than 10 minutes (normal
+  startup holds it for under 2 minutes), `deeppairing doctor` flags it and prints
+  manual steps (close every session for the project, delete the named lock by
+  hand, and start again); `doctor --fix` never deletes it automatically.
 
 ## Still stuck?
 

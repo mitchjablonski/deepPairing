@@ -112,8 +112,8 @@ in `src/mcp/server.ts`. The split:
   `/deeppairing:reject`; shares `store/stance-add.ts` with
   `deeppairing stance add`, `stance list`, and `stance retire`). It may
   carry `suggestedAliases`, stored inert until the human confirms one in the
-  companion (`POST /api/stances/:id/aliases`) or with
-  `deeppairing stance alias`; no MCP tool writes a working alias
+  companion (`POST /api/stances/:id/aliases`), at reject time (`POST /api/artifacts/:id/status` or `POST /api/decisions/:decisionId/options/:optionId/never-suggest`), or with
+  `deeppairing stance alias`; no MCP tool writes a working alias. Agents may also attach `concept.suggestedAliases` on `present_options`, `present_code_change`, `present_plan`, or `present_page` (inert unless confirmed at reject; `present_debrief` strips them)
 - `log_reasoning` — record agent reasoning (low-stakes journal entry)
 - `revise_artifact` — supersede, retract, or obsolete a prior artifact
 - `withdraw_artifact` — retract your OWN still-`draft` artifact with a
