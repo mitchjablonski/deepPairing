@@ -57,7 +57,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "- Prefer parameterized SQL queries over raw string interpolation.",
         "- Instead of ad-hoc regex parsers, use the shared AST helper.",
         "- Avoid eval. ",
-        "- Never store secrets.",
+        "- Avoid the cache.",
         "",
         "```ts",
         "// Never use in-memory SQLite inside production handlers (fenced code).",
@@ -109,7 +109,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(whats.some((w) => w.includes("Redis cluster"))).toBe(false);
     expect(whats.some((w) => w.includes("SQLite"))).toBe(false);
     expect(whats.some((w) => w.includes("html comment"))).toBe(false);
-    expect(whats.some((w) => w === "eval" || w === "store secrets")).toBe(false);
+    expect(whats.some((w) => w === "eval" || w === "the cache")).toBe(false);
 
     const lru = res.candidates.find((c) => c.what === "In-memory LRU process cache")!;
     expect(lru.sourceType).toBe("adr");
@@ -277,6 +277,116 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(whats.some((w) => w.includes("number1 ") || w.includes("number2 ") || w.includes("number3 "))).toBe(false);
     expect(whats.some((w) => w.includes("number28 "))).toBe(true);
     expect(whats.some((w) => w.includes("number29 "))).toBe(false);
+  });
+
+  it("dedups morphological stances and aliases, keeps negated-only matches, and blocks symlinked non-md targets", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, ".env"), "- Never expose secret environment values.\n", "utf8");
+    let nonMdSymlinkCreated = true;
+    try {
+      fs.symlinkSync(path.join(root, ".env"), path.join(root, "trick.md"));
+    } catch {
+      nonMdSymlinkCreated = false;
+    }
+    if (nonMdSymlinkCreated) {
+      const hidden = discoverStanceSeedCandidates(root, { explicitPaths: ["trick.md"] });
+      expect(hidden.filesScanned).toEqual([]);
+      expect(hidden.candidates).toEqual([]);
+    }
+
+    fs.writeFileSync(
+      path.join(root, "CLAUDE.md"),
+      [
+        "- Never use legacy XML RPC wrappers in new endpoints.",
+        "- Avoid ad-hoc regex parsers for structured payloads.",
+        "- Avoid remove legacy redis caches when draining sessions.",
+        "- Avoid dynamic require paths inside bundled hooks.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const res = discoverStanceSeedCandidates(root, {
+      existingStances: [
+        {
+          description: "Use legacy XML RPC wrappers in endpoints",
+          concept: "legacy xml rpc wrapper in new endpoints",
+        },
+        {
+          description: "Custom structured payload parsing",
+          concept: "custom structured parser",
+          aliases: ["ad-hoc regex parser"],
+        },
+        {
+          description: "Legacy redis caches",
+          concept: "legacy redis caches",
+        },
+      ],
+    });
+
+    // Candidate 1 matches existing concept morphologically; candidate 2 matches confirmed alias morphologically.
+    expect(res.skippedExistingCount).toBe(2);
+    const whats = res.candidates.map((c) => c.what);
+    // Candidate 3 hits only through a negating cue ("remove") -> kept per Amendment 3.
+    expect(whats).toContain("remove legacy redis caches when draining sessions");
+    expect(whats).toContain("dynamic require paths inside bundled hooks");
+    expect(whats).not.toContain("legacy XML RPC wrappers in new endpoints");
+    expect(whats).not.toContain("ad-hoc regex parsers for structured payloads");
+  });
+
+  it("parses emoji-prefixed guidance, labeled Option N ADRs with indented Cons, and numbered Chosen option N ADRs", () => {
+    const root = makeProject();
+    fs.writeFileSync(
+      path.join(root, "AGENTS.md"),
+      "- ❌ DON'T use inline styles in components.\n- Never push directly, or overwrite remote branches.\n",
+      "utf8",
+    );
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(adrDir, "0010-lodash.md"),
+      [
+        "## Status",
+        "Accepted",
+        "## Considered Options",
+        "- **Option 1: Keep Lodash dependency.**",
+        "  - Cons: External CVE surface.",
+        "- **Option 2: Remove Lodash completely.**",
+        "  - Pros: Zero third-party surface.",
+        "## Decision Outcome",
+        'Chosen option: **"Option 2"**, because native JS covers every helper.',
+      ].join("\n"),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(adrDir, "0011-vector.md"),
+      [
+        "- Status: accepted",
+        "## Considered Options",
+        "1. Azure SQL Database",
+        "2. Azure AI Search",
+        "## Decision Outcome",
+        'Chosen option 1: "Azure SQL Database", because the prototype already uses it.',
+        "## Pros and Cons of the Options",
+        "### Azure AI Search",
+        "- ❌ Separate paid service without rate-limit state.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const res = discoverStanceSeedCandidates(root);
+    const whats = res.candidates.map((c) => c.what);
+    expect(whats).toContain("use inline styles in components");
+    expect(whats).toContain("Keep Lodash dependency");
+    expect(whats).toContain("Azure AI Search");
+
+    const lodashOpt = res.candidates.find((c) => c.what === "Keep Lodash dependency")!;
+    expect(lodashOpt.why).toBe("External CVE surface");
+
+    const aiSearch = res.candidates.find((c) => c.what === "Azure AI Search")!;
+    expect(aiSearch.why).toContain("Separate paid service without rate-limit state");
+
+    const pushRule = res.candidates.find((c) => c.what === "push directly")!;
+    expect(pushRule.why).toBe("Never push directly, or overwrite remote branches");
   });
 
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {

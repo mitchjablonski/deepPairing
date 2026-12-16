@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { findRejectedApproachMatch, meaningfulTokens, normalizeConceptKey } from "../mcp/preflight-validator.js";
+import {
+  findRejectedApproachMatch,
+  findStanceAliasMatch,
+  meaningfulTokens,
+  normalizeConceptKey,
+} from "../mcp/preflight-validator.js";
 import { scanForSecrets } from "../secret-scan.js";
 import type { RejectedApproach } from "./store-interface.js";
 import {
@@ -58,7 +63,7 @@ export interface StanceSeedDryRunResult {
 
 export interface DiscoverStanceSeedOptions {
   explicitPaths?: readonly string[];
-  existingStances?: readonly Pick<RejectedApproach, "concept" | "description" | "aliases">[];
+  existingStances?: readonly RejectedApproach[];
   additionalNormalizedKeys?: readonly string[];
 }
 
@@ -105,6 +110,7 @@ function resolveContainedMarkdownFile(
       return null;
     }
     realFile = fs.realpathSync(abs);
+    if (!realFile.toLowerCase().endsWith(".md")) return null;
     if (!isContainedInsideRoot(realRoot, realFile)) return null;
     const stat = fs.statSync(realFile);
     if (!stat.isFile() || stat.size > STANCE_SEED_MAX_BYTES) return null;
@@ -201,10 +207,17 @@ export function hasUnsafeSeedText(text: string): boolean {
 
 function readSkipHashesReadOnly(projectRoot: string): Set<string> {
   const hashes = new Set<string>();
+  let fd: number | undefined;
   try {
-    const file = path.join(projectRoot, ".deeppairing", "seed-skips.json");
+    const realRoot = fs.realpathSync(projectRoot);
+    const file = path.join(realRoot, ".deeppairing", "seed-skips.json");
     if (!fs.existsSync(file)) return hashes;
-    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    const realFile = fs.realpathSync(file);
+    if (!isContainedInsideRoot(realRoot, realFile)) return hashes;
+    fd = fs.openSync(realFile, "r");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > STANCE_SEED_MAX_BYTES) return hashes;
+    const raw = JSON.parse(fs.readFileSync(fd, "utf8")) as unknown;
     const list = Array.isArray(raw)
       ? raw
       : raw && typeof raw === "object" && Array.isArray((raw as { hashes?: unknown }).hashes)
@@ -222,6 +235,14 @@ function readSkipHashesReadOnly(projectRoot: string): Set<string> {
     }
   } catch {
     // Malformed skip files never fail or trigger a repair write during dry-run.
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error on read-only fd.
+      }
+    }
   }
   return hashes;
 }
@@ -389,7 +410,9 @@ const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
 const CONDITIONAL_OPEN_RE = /^(?:if|unless|except when)\b/i;
 
 function extractFromSentence(sentence: string): { what: string; why: string } | null {
-  const plain = stripMarkdownMarkup(sentence);
+  const plain = stripMarkdownMarkup(sentence)
+    .replace(/^(?:[\u274c\u{1f6ab}\u26d4\u26a0]\ufe0f?\s*)+/u, "")
+    .trim();
   if (!plain || plain.includes("?")) return null;
   if (REVERSED_OR_AMBIGUOUS_RE.test(plain) || INSTEAD_KEEP_RE.test(plain)) return null;
 
@@ -438,7 +461,8 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   const cleanedTail = remainder
     .replace(/^\s*(?:,|;|\.|—|–|--|-|because|since|so that|in order to|as this|as it)?\s*/i, "")
     .trim();
-  const why = cleanedTail.length >= STANCE_REASON_MIN ? cleanedTail : `"${plain}"`;
+  const why =
+    cleanedTail.length >= STANCE_REASON_MIN && !/^(?:and|or|nor)\b/i.test(cleanedTail) ? cleanedTail : `"${plain}"`;
   return { what, why };
 }
 
@@ -501,6 +525,7 @@ interface AdrOption {
   line: number;
   name: string;
   normKey: string;
+  optionLabel?: string;
   cons: string[];
   rawLines: string[];
 }
@@ -516,6 +541,7 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
   const options: AdrOption[] = [];
   let activeOption: AdrOption | null = null;
   let chosenRaw: string | null = null;
+  let chosenNum: string | null = null;
   let outcomeReason: string | null = null;
   let outcomeSawMultipleChosen = false;
 
@@ -554,39 +580,58 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
     }
 
     if (section === "options") {
-      const item = /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(t);
-      if (item) {
-        const optText = item[1]!.split(/\s+[—–:]\s+/)[0]!;
-        const name = clipClauseWhat(normalizeAdrOptionName(optText));
+      const topItem = /^ ?(?:[-*+]|(\d+)[.)])\s+(.+)$/.exec(entry.text);
+      if (topItem) {
+        const stripped = stripMarkdownMarkup(topItem[2]!);
+        const optNumMatch = /^Option\s+(\d+)\s*[:.-]\s*/i.exec(stripped);
+        const optionLabel = optNumMatch
+          ? `option ${optNumMatch[1]}`
+          : topItem[1]
+            ? `option ${topItem[1]}`
+            : undefined;
+        const optText = normalizeAdrOptionName(stripped).split(/\s+[\u2014\u2013]\s+/)[0]!;
+        const name = clipClauseWhat(optText);
         if (name) {
           activeOption = {
             line: entry.line,
             name,
             normKey: normalizeConceptKey(name),
+            ...(optionLabel ? { optionLabel } : {}),
             cons: [],
             rawLines: [t],
           };
           options.push(activeOption);
         }
-      } else if (activeOption && t) {
-        activeOption.rawLines.push(t);
+      } else if (activeOption) {
+        const subItem = /^\s{2,}(?:[-*+]|\d+[.)])\s+(.+)$/.exec(entry.text);
+        if (subItem) {
+          activeOption.rawLines.push(t);
+          const cleanSub = stripMarkdownMarkup(subItem[1]!);
+          const conMatch = /^(?:bad,\s*because|con(?:s)?:|\u274c\ufe0f?)\s*(.+)$/iu.exec(cleanSub);
+          if (conMatch) activeOption.cons.push(trimEdgePunctuation(conMatch[1]!));
+        } else if (t) {
+          activeOption.rawLines.push(t);
+        }
       }
       continue;
     }
 
     if (section === "proscons" && activeOption) {
       if (t) activeOption.rawLines.push(t);
-      const conMatch = /^(?:[-*+]\s*)?(?:bad,\s*because|con(?:s)?:)\s*(.+)$/i.exec(t);
+      const cleanLine = stripMarkdownMarkup(t);
+      const conMatch = /^(?:[-*+]\s*)?(?:bad,\s*because|con(?:s)?:|\u274c\ufe0f?)\s*(.+)$/iu.exec(cleanLine);
       if (conMatch) activeOption.cons.push(trimEdgePunctuation(conMatch[1]!));
       continue;
     }
 
     if (section === "outcome" && t) {
-      const chosenMatch = /^(?:[-*+]\s*)?chosen option:\s*(.+)$/i.exec(t);
+      const cleanOutcome = stripMarkdownMarkup(t);
+      const chosenMatch = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.+)$/i.exec(cleanOutcome);
       if (chosenMatch) {
         if (chosenRaw !== null) outcomeSawMultipleChosen = true;
-        const body = chosenMatch[1]!;
-        const quoted = /^["“']([^"”']+)["”']\s*(?:,?\s*because\s+(.+))?$/i.exec(body);
+        chosenNum = chosenMatch[1] ?? null;
+        const body = chosenMatch[2]!;
+        const quoted = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*because\s+(.+))?$/i.exec(body);
         if (quoted) {
           chosenRaw = quoted[1]!;
           if (quoted[2]) outcomeReason = quoted[2]!;
@@ -600,7 +645,7 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
           }
         }
       } else if (!outcomeReason && !/^[-*+]\s/.test(t)) {
-        outcomeReason = t;
+        outcomeReason = cleanOutcome;
       }
     }
   }
@@ -608,7 +653,19 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
   if (options.length < 2 || !chosenRaw || outcomeSawMultipleChosen) return [];
 
   const chosenKey = normalizeConceptKey(normalizeAdrOptionName(chosenRaw));
-  const matchingChosen = options.filter((o) => o.normKey && o.normKey === chosenKey);
+  const chosenRawKey = normalizeConceptKey(chosenRaw);
+  const matchingChosen = options.filter((o) => {
+    if (o.normKey && chosenKey && o.normKey === chosenKey) return true;
+    if (o.optionLabel && chosenRawKey === o.optionLabel) return true;
+    if (
+      chosenNum &&
+      o.optionLabel === `option ${chosenNum}` &&
+      (!chosenKey || o.normKey === chosenKey || chosenRawKey === o.optionLabel)
+    ) {
+      return true;
+    }
+    return false;
+  });
   // Amendment 3: require unambiguous single match to a considered option.
   if (matchingChosen.length !== 1) return [];
 
@@ -645,7 +702,7 @@ export function discoverStanceSeedCandidates(
 ): StanceSeedDryRunResult {
   const files = discoverSeedFiles(projectRoot, options.explicitPaths);
   const existingKeys = new Set<string>();
-  const existingRows = options.existingStances ?? [];
+  const existingRows: RejectedApproach[] = [...(options.existingStances ?? [])];
   for (const row of existingRows) {
     const k1 = normalizeConceptKey(row.concept ?? row.description ?? "");
     const k2 = normalizeConceptKey(row.description ?? "");
@@ -672,10 +729,22 @@ export function discoverStanceSeedCandidates(
 
   for (const file of files) {
     let content: string;
+    let fd: number | undefined;
     try {
-      content = fs.readFileSync(file.realPath, "utf8");
+      fd = fs.openSync(file.realPath, "r");
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size > STANCE_SEED_MAX_BYTES) continue;
+      content = fs.readFileSync(fd, "utf8");
     } catch {
       continue;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Ignore close error on read-only fd.
+        }
+      }
     }
     filesScanned.push({ relPath: file.relPath, sourceType: file.sourceType });
     const rawList =
@@ -723,8 +792,18 @@ export function discoverStanceSeedCandidates(
         skippedExistingCount++;
         continue;
       }
-      const existingHit = findRejectedApproachMatch([validated.concept], existingRows);
-      if (existingHit && normalizeConceptKey(existingHit.concept ?? existingHit.description) === normWhat) {
+      const existingHit = findRejectedApproachMatch([validated.concept], existingRows, {
+        negationGuard: true,
+        rawEditText: true,
+      });
+      if (existingHit && !existingHit.negated) {
+        skippedExistingCount++;
+        continue;
+      }
+      const aliasHit = findStanceAliasMatch([validated.concept], existingRows, {
+        negationGuard: true,
+      });
+      if (aliasHit && !aliasHit.negated) {
         skippedExistingCount++;
         continue;
       }
