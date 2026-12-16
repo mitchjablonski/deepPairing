@@ -121,6 +121,8 @@ export function ResolvedDecisionView({
                     optionId={o.id}
                     optionTitle={o.title}
                     ledgerConcept={o.concept?.name ?? o.description ?? o.title}
+                    suggestedAliases={o.concept?.suggestedAliases}
+                    suggestedConceptLabel={o.concept?.name ?? o.title}
                     sessionId={sessionId}
                     remembered={isOptionRemembered(rememberedRows, { label: ledgerLabel, option: o, artifactId })}
                     onRecorded={() => remember({

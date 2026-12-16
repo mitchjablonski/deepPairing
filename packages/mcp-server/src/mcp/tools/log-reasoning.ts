@@ -7,12 +7,13 @@ import type { ToolContext, ToolResult } from "./types.js";
 export async function handleLogReasoning(ctx: ToolContext, args: any): Promise<ToolResult> {
   const validated = validateLogReasoningInput(args);
   if (!validated.ok) return validated.error;
+  const { concept } = validated.data;
   const id = `art_${nanoid(10)}`;
   const relatedIds = args?.relatesTo?.artifactId ? [args.relatesTo.artifactId] : undefined;
   const content = {
     action: args?.action,
     reasoning: args?.reasoning,
-    concept: args?.concept,
+    ...(concept !== undefined ? { concept } : {}),
     evidence: args?.evidence,
     relatesTo: args?.relatesTo,
     alternativesConsidered: args?.alternativesConsidered ?? [],
