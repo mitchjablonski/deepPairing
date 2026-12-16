@@ -229,9 +229,14 @@ So you never have to make the same call twice:
     settings still apply, so it doesn't promise the proposal waits for you.
     An alias in a removing or
     replacing context asks nothing. Aliases are yours to confirm: the agent
-    can only *suggest* them (`record_stance`'s `suggestedAliases`), and a
-    suggestion does nothing until you confirm it in the companion.
-    You can also name them when you reject: the companion's reject step has
+    can only *suggest* them (`record_stance`'s `suggestedAliases`, or `concept.suggestedAliases`
+    on `present_options`, `present_code_change`, `present_plan`, and `present_page`;
+    `present_debrief` keeps concepts suggestion-free). Suggestions do nothing until
+    you confirm them in the companion. In the companion, proposal suggestions appear
+    only inside the reject panel (or a decision option's *Never suggest this* panel)
+    as unselected-by-default opt-in chips tied to the matching concept name—editing the
+    concept text clears any picks and hides the chips, so unpicked suggestions are discarded.
+    You can also type aliases when you reject: the companion's reject step has
     a collapsed *Other names for this? (optional)* field (commas or new
     lines), and `deeppairing stance add <what> -- <why> --also "<alias>"`
     (repeatable, interactive only, typed confirmation) does the same from

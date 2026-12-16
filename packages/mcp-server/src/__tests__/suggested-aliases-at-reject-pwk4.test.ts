@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { coerceArtifactContent, coercePageContent } from "@deeppairing/shared";
 import { createRoutesTestContext, destroyRoutesTestContext } from "../http/__tests__/routes.harness.js";
 import { runPreflight } from "../mcp/preflight-validator.js";
+import { handleReviseArtifact } from "../mcp/tools/revise-artifact.js";
+import type { ToolContext } from "../mcp/tools/types.js";
 import {
   sanitizeConceptInput,
   validateLogReasoningInput,
@@ -207,5 +209,133 @@ describe("#866 (`sts-pwk4`) — proposal-carried concept.suggestedAliases", () =
     expect(rows).toHaveLength(1);
     expect(rows[0]?.aliases).toEqual(["elasticache store"]);
     expect(rows[0]).not.toHaveProperty("suggestedAliases");
+  });
+
+  it("revise_artifact (mode='supersede') strips debrief suggestedAliases and sanitizes proposal suggestedAliases", async () => {
+    ctx = createRoutesTestContext();
+    const toolCtx = {
+      server: null,
+      store: ctx.store,
+      broadcast: () => {},
+      port: 0,
+      helpers: {
+        getPassiveFeedback: async () => "",
+        preflightRejectedApproaches: async () => null,
+      },
+      state: {},
+    } as unknown as ToolContext;
+
+    ctx.store.createArtifact({
+      id: "art_deb_v1",
+      type: "debrief",
+      title: "Refactor Debrief v1",
+      content: {
+        outcome: "shipped",
+        summary: "Initial debrief summary",
+        sections: [{ heading: "Decisions", body: "Parameterized queries", concepts: [{ name: "stateless retries" }] }],
+      },
+    } as never);
+    const debRev = await handleReviseArtifact(toolCtx, {
+      artifactId: "art_deb_v1",
+      mode: "supersede",
+      reason: "Add retry section",
+      content: {
+        title: "Refactor Debrief v2",
+        outcome: "shipped",
+        summary: "Updated debrief summary",
+        sections: [
+          {
+            heading: "Decisions",
+            body: "Added retry limits",
+            concepts: [
+              {
+                name: "stateless retries",
+                suggestedAliases: ["infinite retry loop", 123, ...Array.from({ length: 14 }, (_, i) => `rev-${i}`)],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(debRev.isError).not.toBe(true);
+    const debV2 = ctx.store.getArtifacts().find((a) => a.parentId === "art_deb_v1");
+    expect((debV2?.content as { sections?: Array<{ concepts?: Array<Record<string, unknown>> }> })?.sections?.[0]?.concepts?.[0]).toEqual({
+      name: "stateless retries",
+    });
+
+    const secretCanary = ["sk", "live", "CanaryReviseToken998877"].join("_");
+    ctx.store.createArtifact({
+      id: "art_cc_v1",
+      type: "code_change",
+      title: "User SQL v1",
+      content: {
+        filePath: "src/users.ts",
+        changeType: "modify",
+        before: "db.prepare('SELECT 1')",
+        after: "db.query('SELECT 1')",
+        reasoning: "v1",
+        concept: { name: "raw SQL interpolation" },
+      },
+    } as never);
+    const ccRev = await handleReviseArtifact(toolCtx, {
+      artifactId: "art_cc_v1",
+      mode: "supersede",
+      reason: "Clarify query change",
+      content: {
+        filePath: "src/users.ts",
+        changeType: "modify",
+        before: "db.prepare('SELECT 1')",
+        after: "db.query('SELECT * FROM users')",
+        reasoning: "v2",
+        concept: {
+          name: "raw SQL interpolation",
+          suggestedAliases: ["string-concatenated sql", "sq", "a".repeat(80), "bad\u202ehack", secretCanary],
+        },
+      },
+    });
+    expect(ccRev.isError).not.toBe(true);
+    const ccV2 = ctx.store.getArtifacts().find((a) => a.parentId === "art_cc_v1");
+    expect((ccV2?.content as { concept?: { suggestedAliases?: string[] } })?.concept?.suggestedAliases).toEqual([
+      "string-concatenated sql",
+    ]);
+
+    ctx.store.createArtifact({
+      id: "art_dec_v1",
+      type: "decision",
+      title: "Cache Choice v1",
+      content: {
+        context: "Choose cache",
+        options: [
+          { id: "a", title: "LRU", description: "In-memory", pros: [], cons: [], effort: "low", risk: "low" },
+          { id: "b", title: "Redis", description: "Shared cache", pros: [], cons: [], effort: "low", risk: "low" },
+        ],
+      },
+    } as never);
+    const decRev = await handleReviseArtifact(toolCtx, {
+      artifactId: "art_dec_v1",
+      mode: "supersede",
+      reason: "Add option concept alias",
+      content: {
+        context: "Choose cache",
+        options: [
+          {
+            id: "a",
+            title: "LRU",
+            description: "In-memory",
+            pros: [],
+            cons: [],
+            effort: "low",
+            risk: "low",
+            concept: { name: "process cache", suggestedAliases: ["valid alias", "x", "bad\u202ehack"] },
+          },
+          { id: "b", title: "Redis", description: "Shared cache", pros: [], cons: [], effort: "low", risk: "low" },
+        ],
+      },
+    });
+    expect(decRev.isError).not.toBe(true);
+    const decV2 = ctx.store.getArtifacts().find((a) => a.parentId === "art_dec_v1");
+    expect((decV2?.content as { options?: Array<{ concept?: { suggestedAliases?: string[] } }> })?.options?.[0]?.concept?.suggestedAliases).toEqual([
+      "valid alias",
+    ]);
   });
 });

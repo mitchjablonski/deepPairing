@@ -141,7 +141,11 @@ logs a warning; the write under the lock has already completed.
 
 A lock with a live owner, from another operating-system instance, or with an
 unreadable or older-format body still fails closed with an `ELOCKED` error that names the
-exact path. `deeppairing doctor` lists every lock with its owner and liveness,
+exact path. On hosts without process start times (Windows and macOS), if a
+launcher crashes mid-startup and the OS reuses its PID,
+`.deeppairing/daemon-start.lock` can read `alive`; once it is at least 10 minutes
+old, `deeppairing doctor` flags it with manual removal steps rather than
+auto-deleting it under `doctor --fix`. `deeppairing doctor` lists every lock with its owner and liveness,
 and `doctor --fix` removes only dead-owner locks. For any other lock, first
 stop **all** daemons, CLI commands and other writers for this project. Then
 inspect the named lock, remove only that lock, and restart the writer. This

@@ -35842,6 +35842,14 @@ function deriveReviseContent(old, supplied) {
   }
   return content;
 }
+function sanitizeConceptSuggestedAliases(concept) {
+  if (!concept || typeof concept !== "object" || Array.isArray(concept)) return;
+  const c = concept;
+  if (!("suggestedAliases" in c)) return;
+  const { accepted } = suggestedAliasesOf(c.suggestedAliases);
+  if (accepted.length > 0) c.suggestedAliases = accepted;
+  else delete c.suggestedAliases;
+}
 function finalizeReviseContent(old, content) {
   if (old.type === "changeset") {
     delete content.reviewState;
@@ -35851,6 +35859,22 @@ function finalizeReviseContent(old, content) {
     delete content.decisionId;
     const oldStakes = old.content?.stakes;
     if (content.stakes === void 0 && oldStakes !== void 0) content.stakes = oldStakes;
+    for (const opt of content.options) {
+      if (opt && typeof opt === "object") sanitizeConceptSuggestedAliases(opt.concept);
+    }
+  } else if (old.type === "debrief" && Array.isArray(content.sections)) {
+    for (const sec of content.sections) {
+      if (!sec || typeof sec !== "object") continue;
+      const concepts = sec.concepts;
+      if (!Array.isArray(concepts)) continue;
+      for (const concept of concepts) {
+        if (concept && typeof concept === "object" && !Array.isArray(concept)) {
+          delete concept.suggestedAliases;
+        }
+      }
+    }
+  } else {
+    sanitizeConceptSuggestedAliases(content.concept);
   }
   return content;
 }
