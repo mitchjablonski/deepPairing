@@ -1,0 +1,74 @@
+name: Synthetic stance dry run regressions
+on:
+  push:
+    branches: [codex/921-cli-regressions]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49700824967
+          name: install-tarballs-97578c3a83e4c4c52fc6a0ff8dbc78003787d19b
+          path: packages
+      - name: Check installed stance seed process with synthetic guidance
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p home tmp fixture
+          export HOME="$PWD/home" TMPDIR="$PWD/tmp" npm_config_cache="$PWD/cache" DEEPPAIRING_NO_OPEN=1
+          cd fixture
+          echo '{"name":"dp-probe","private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund ../packages/*.tgz
+          node --input-type=module <<'JS'
+          import {spawnSync} from 'node:child_process'
+          import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,readdirSync} from 'node:fs'
+          import {resolve,dirname} from 'node:path'
+          const cli=resolve('node_modules/@deeppairing/mcp-server/dist/cli/init.js')
+          let failures=0
+          const adr='## Considered Options\n1. In-memory fakes\n2. Mocked network clients\n## Decision Outcome\nChosen option '
+          const simple='Avoid global mutable state.'
+          for(const [key,txt,want=0] of [
+            ['positive',simple,1],
+            ['prefer','Prefer local functions over global mutable state.',1],
+            ['direct-negation',"Don't prefer mocked clients over in-memory fakes."],
+            ['secondary-negation','It is not permitted to prefer mocked clients over in-memory fakes.'],
+            ['comma-negation',"Instead of raw SQL, for this migration, don't bypass the query builder."],
+            ['condition','Avoid editing generated files, if the source is available.'],
+            ['split','Avoid raw SQL queries; unless the ORM cannot express them.'],
+            ['path','Avoid hardcoded cache paths such as C:/Users/SyntheticName/private-cache/state.json.'],
+            ['adr-positive','Status: Accepted\n'+adr+'2: "Mocked network clients"',1],
+            ['adr-conflict','Status: Accepted\n'+adr+'1: "Mocked network clients"'],
+            ['adr-status','Status: Accepted\nStatus: Superseded\n'+adr+'2: "Mocked network clients"'],
+            ['newline',simple],['malformed',simple,1],['flag',simple]
+          ]){
+            const cwd=mkdtempSync(resolve('synthetic-'))
+            const f=key.startsWith('adr')?'docs/adr/001.md':key==='newline'?'note\npreview.md':'AGENTS.md'
+            const file=resolve(cwd,f)
+            mkdirSync(dirname(file),{recursive:true})
+            writeFileSync(file,txt)
+            const prefs=resolve(cwd,'.deeppairing/preferences.json')
+            if(key==='malformed'){mkdirSync(dirname(prefs));writeFileSync(prefs,'not-json')}
+            const snapshot=()=>readdirSync(cwd,{recursive:true}).sort().join('|')
+            const before=snapshot()
+            const args=key==='flag'?['--unknown=syntheticProbeValue']:key==='newline'?[f]:[]
+            const r=spawnSync(process.execPath,[cli,'stance','seed','--dry-run','--json',...args],{cwd,env:{...process.env,CLAUDE_PROJECT_DIR:cwd,DEEPPAIRING_PROJECT_ROOT:cwd},encoding:'utf8',timeout:8000})
+            const logs=r.stdout+r.stderr
+            const safe=![cwd,'SyntheticName','syntheticProbeValue','not-json','note\\npreview.md'].some(s=>logs.includes(s))
+            let count
+            try{count=JSON.parse(r.stdout).candidates.length}catch{}
+            const immutable=before===snapshot() && readFileSync(file,'utf8')===txt && (key!=='malformed'||readFileSync(prefs,'utf8')==='not-json')
+            const ok=(key==='flag'?r.status===1:r.status===0 && count===want) && safe && immutable
+            console.log('case',key,ok?'PASS':'FAIL','count',count,'safe',safe,'immutable',immutable,'exit',r.status)
+            if(!ok)failures++
+          }
+          if(failures)process.exitCode=1
+          JS
