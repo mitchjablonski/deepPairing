@@ -969,9 +969,14 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     for (const [sessionId, store] of sessions.entries()) {
       try {
         const meta = sessionMeta.get(sessionId);
-        // A wrapper that registered without a title gets its session id as one.
-        const named = [meta?.label, meta?.title].find((t) => t && t.trim() && t !== sessionId);
-        const label = (named ?? "").trim().slice(0, 200);
+        // Only an explicit or #857-derived session label (never meta.title, which
+        // SessionNameLatch auto-latches from the first artifact's title and would
+        // violate inbox.ts's no-artifact-title rule or shadow a narrated debrief).
+        // Explicit/derived labels stay memory-only (routes.ts); peers are read from
+        // disk without daemon-to-daemon calls (inbox.ts), so peers only populate
+        // sessionLabel when narrated.
+        const named = meta?.label && meta.label.trim() && meta.label !== sessionId ? meta.label : "";
+        const label = named.trim().slice(0, 200);
         selfSessions.push({
           sessionId,
           ...(label ? { label } : {}),
