@@ -33105,6 +33105,301 @@ function getAdvisoryRecall() {
 
 // src/mcp/proposal-resolution.ts
 import { createHash as createHash2 } from "node:crypto";
+
+// src/store/stance-add.ts
+import crypto2 from "node:crypto";
+
+// src/secret-scan.ts
+var PATTERNS = [
+  { re: /\bsk-[A-Za-z0-9_-]{16,}/, pattern: "sk-", label: "OpenAI / Anthropic-shape API key" },
+  { re: /\bAKIA[0-9A-Z]{12,20}\b/, pattern: "AKIA", label: "AWS access key id" },
+  { re: /\bghp_[A-Za-z0-9]{20,}/, pattern: "ghp_", label: "GitHub personal access token" },
+  { re: /\bgho_[A-Za-z0-9]{20,}/, pattern: "gho_", label: "GitHub OAuth token" },
+  { re: /\bglpat-[A-Za-z0-9_-]{20,}/, pattern: "glpat-", label: "GitLab personal access token" },
+  { re: /\bya29\.[A-Za-z0-9_-]{20,}/, pattern: "ya29.", label: "Google OAuth access token" },
+  { re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/, pattern: "PEM", label: "Private key (PEM)" },
+  // #160 — conservative expansion (see the noise-tradeoff note above).
+  // Stripe LIVE mode only: sk_test_ is deliberately out (docs/test snippets
+  // quote it constantly; a leaked test key is not the launch-day tweet).
+  { re: /\bsk_live_[A-Za-z0-9]{16,}/, pattern: "sk_live_", label: "Stripe live secret key" },
+  // Slack token families: bot (xoxb), user (xoxp), app (xoxa), refresh (xoxr),
+  // signing/session (xoxs). Requires token-length payload after the dash so
+  // prose like "tokens start with xoxb-" never trips it.
+  { re: /\bxox[bpars]-[A-Za-z0-9][A-Za-z0-9-]{9,}/, pattern: "xox", label: "Slack token" },
+  // npm automation tokens: npm_ + 36 base62 chars, NO underscores — which is
+  // exactly what keeps npm_config_registry / npm_package_name (real env vars
+  // in every npm lifecycle script) out.
+  { re: /\bnpm_[A-Za-z0-9]{30,}/, pattern: "npm_", label: "npm access token" },
+  // GitHub fine-grained PAT: github_pat_ + 22 base62 + "_" + 59 base62.
+  // The exact 22-char first segment is required so a prose placeholder like
+  // "github_pat_your_token_here" can't match.
+  { re: /\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{30,}/, pattern: "github_pat_", label: "GitHub fine-grained personal access token" },
+  // GCP service-account JSON: the "private_key" field whose VALUE is a PEM
+  // opener. `"private_key_id"` (sibling field, non-secret hex) can't match —
+  // the field name must end exactly at the closing quote.
+  { re: /"private_key"\s*:\s*"-----BEGIN/, pattern: '"private_key"', label: "GCP service-account key (JSON)" },
+  // Signed JWT: three base64url segments. Collision-prone as a bare
+  // three-dotted-segments shape, so BOTH the header and payload segments must
+  // start with `eyJ` (base64url of `{"`) and the signature must be present
+  // and token-length — an unsigned/two-segment example never matches.
+  { re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/, pattern: "eyJ", label: "JWT (signed)" }
+];
+function lineOfIndex(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+function scanForSecrets(text) {
+  if (typeof text !== "string" || text.length === 0) return [];
+  const matches = [];
+  for (const { re, pattern, label } of PATTERNS) {
+    const m = re.exec(text);
+    if (m) {
+      matches.push({ pattern, label, line: lineOfIndex(text, m.index) });
+    }
+  }
+  return matches;
+}
+var DEFAULT_SCAN_DEPTH = 14;
+function scanContentForSecrets(content, maxDepth = DEFAULT_SCAN_DEPTH) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  const walk = (value, fieldPath, depth) => {
+    if (depth > maxDepth || value == null) return;
+    if (typeof value === "string") {
+      for (const m of scanForSecrets(value)) {
+        if (seen.has(m.pattern)) continue;
+        seen.add(m.pattern);
+        out.push(fieldPath ? { ...m, field: fieldPath } : m);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((v2, i) => walk(v2, `${fieldPath}[${i}]`, depth + 1));
+      return;
+    }
+    if (typeof value === "object") {
+      for (const [k, v2] of Object.entries(value)) {
+        walk(v2, fieldPath ? `${fieldPath}.${k}` : k, depth + 1);
+      }
+    }
+  };
+  walk(content, "", 0);
+  return out;
+}
+
+// src/store/stance-add.ts
+var STANCE_CONCEPT_MIN = 3;
+var STANCE_CONCEPT_MAX = 120;
+var STANCE_REASON_MIN = 3;
+var STANCE_REASON_MAX = 280;
+var STANCE_USAGE = "<what to avoid> -- <why>";
+var MAX_PROJECT_STANCES = 200;
+function isPublishableStance(addedVia, requestedBy) {
+  return addedVia !== "mcp" && requestedBy !== "unknown";
+}
+var RECOVERY_PROBES = [
+  "deeppairing doctor --fix",
+  "/deeppairing:doctor",
+  "/deeppairing:stance",
+  "/deeppairing:reject",
+  "deeppairing stance allow",
+  "deeppairing stance exceptions revoke",
+  "deeppairing stance add",
+  "deeppairing stance list",
+  "deeppairing stance retire",
+  "deeppairing philosophy remove",
+  "deeppairing philosophy publish off",
+  "Allow this proposal once",
+  "Retire this stance",
+  "check_feedback",
+  "record_stance",
+  ".deeppairing/preferences.json",
+  ".deeppairing/team.json"
+];
+var HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u;
+function tidy(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function parseStanceArguments(raw) {
+  if (Array.isArray(raw)) {
+    const at = raw.indexOf("--");
+    if (at >= 0) return { what: raw.slice(0, at).join(" "), why: raw.slice(at + 1).join(" ") };
+    return parseStanceArguments(raw.join(" "));
+  }
+  const m = /^([\s\S]*?)\s--(?:\s+|$)([\s\S]*)$/.exec(` ${raw}`);
+  if (!m) return { what: raw, why: "" };
+  return { what: m[1].slice(1), why: m[2] };
+}
+function validateStanceInput(input) {
+  if (typeof input.what !== "string" || typeof input.why !== "string") {
+    return { ok: false, error: `Both what to avoid and why are required, as text: ${STANCE_USAGE}.` };
+  }
+  const visible = (s) => s.replace(/[\t\n\r]/g, " ");
+  if (HIDDEN_CHARS.test(visible(input.what)) || HIDDEN_CHARS.test(visible(input.why))) {
+    return { ok: false, error: "The stance contains control or invisible characters. Type it again as plain text." };
+  }
+  const concept = tidy(input.what);
+  const reason = tidy(input.why);
+  if (!concept) return { ok: false, error: `Say what to avoid: ${STANCE_USAGE}.` };
+  if (!reason) {
+    return { ok: false, error: `A reason is required after " -- ": ${STANCE_USAGE}. It is quoted back whenever the stance fires.` };
+  }
+  if (concept.length < STANCE_CONCEPT_MIN) return { ok: false, error: `What to avoid is too short (at least ${STANCE_CONCEPT_MIN} characters).` };
+  if (concept.length > STANCE_CONCEPT_MAX) {
+    return { ok: false, error: `What to avoid is ${concept.length} characters; keep it to a short phrase (at most ${STANCE_CONCEPT_MAX}). The gate matches words, so name the approach in the words the agent would use.` };
+  }
+  if (reason.length < STANCE_REASON_MIN) return { ok: false, error: `The reason is too short (at least ${STANCE_REASON_MIN} characters).` };
+  if (reason.length > STANCE_REASON_MAX) return { ok: false, error: `The reason is ${reason.length} characters; keep it to ${STANCE_REASON_MAX} or fewer.` };
+  if (scanForSecrets(concept).length > 0 || scanForSecrets(reason).length > 0) {
+    return { ok: false, error: "The stance looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  if (meaningfulTokens(concept).length === 0) {
+    return { ok: false, error: `"${concept}" has no word the gate can match on (only short or common words). Name the approach, e.g. "global mutable state for config".` };
+  }
+  if (concept.includes(":")) {
+    const specific = concept.split(":").slice(1).join(":").trim();
+    if (meaningfulTokens(specific).length === 0) {
+      return { ok: false, error: `The part after the colon, "${specific}", has no word the gate can match on (only short or common words). The gate matches that part on its own, so name the approach there, e.g. "Cache backend: Redis".` };
+    }
+  }
+  const recovery = findRejectedApproachMatch([...RECOVERY_PROBES], [{ description: concept, concept }]);
+  if (recovery) {
+    return { ok: false, error: `"${concept}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never block. Name the approach more specifically.` };
+  }
+  return { ok: true, concept, reason };
+}
+function validateStanceAlias(raw) {
+  if (typeof raw !== "string") return { ok: false, error: "An alias must be text." };
+  if (HIDDEN_CHARS.test(raw.replace(/[\t\n\r]/g, " "))) {
+    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
+  }
+  const alias = tidy(raw);
+  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
+    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
+  }
+  if (alias.length > STANCE_ALIAS_MAX) {
+    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
+  }
+  if (scanForSecrets(alias).length > 0) {
+    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
+  if (recovery) {
+    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
+  }
+  return { ok: true, alias };
+}
+function describeStanceCoverage(concept) {
+  const lower = concept.toLowerCase();
+  const specific = lower.includes(":") ? lower.split(":").slice(1).join(":").trim() : "";
+  const tokens = [...new Set(meaningfulTokens(concept))];
+  const lines = [
+    `Catches: a present_* proposal, or an Edit/Write/MultiEdit, whose text contains the phrase "${concept}" (whole words, any case). A present_* proposal is refused; a direct edit pauses for your answer.`
+  ];
+  if (specific) lines.push(`Catches: the part after the colon, "${specific}", on its own (the part before it is treated as a category).`);
+  if (containmentBlockAllowed(concept)) {
+    lines.push(`Catches: one line or sentence containing all of these words in any order, with simple word forms (state/states, query/queries, skip/skipping, handle/handling) and a few standard abbreviations (db/database, config/configuration, gql/graphql, lint/linter): ${tokens.join(", ")}. The words spread across different lines or sentences don't count.`);
+  } else {
+    lines.push("Single-word stance: only the word itself, or a proposal naming exactly this concept, is caught.");
+  }
+  lines.push("Also caught: a short proposal field (a title or option name) made only of words from this phrase, in order.");
+  lines.push(`Asks instead of refusing: a match in a removing or replacing context, when the word ("remove", "replace", "stop", "prevent", "don't", "instead of", \u2026) comes before the match in the same clause. A word that trails the match ("\u2026 to avoid noisy logs") doesn't count. A direct edit pauses for your answer even in strict-stop mode; a present_* proposal is admitted with a note naming this stance. A proposal that names "${concept}" as its own concept is still refused.`);
+  lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
+  return lines;
+}
+function suggestedAliasesOf(raw) {
+  if (!Array.isArray(raw)) return { accepted: [], dropped: raw === void 0 ? 0 : 1 };
+  const accepted = [];
+  let dropped = 0;
+  for (const r of raw.slice(0, MAX_STANCE_ALIASES)) {
+    const v2 = validateStanceAlias(r);
+    if (v2.ok) accepted.push(v2.alias);
+    else dropped++;
+  }
+  return { accepted, dropped: dropped + Math.max(0, raw.length - MAX_STANCE_ALIASES) };
+}
+async function recordStance(store, input) {
+  const v2 = validateStanceInput(input);
+  if (!v2.ok) return { status: "invalid", error: v2.error };
+  const suggested = suggestedAliasesOf(input.suggestedAliases);
+  const result = await store.addStance({
+    concept: v2.concept,
+    reason: v2.reason,
+    addedVia: input.addedVia,
+    requestedBy: input.requestedBy,
+    maxRows: MAX_PROJECT_STANCES,
+    ...suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {},
+    ...input.confirmedAliases?.length ? { confirmedAliases: input.confirmedAliases } : {}
+  });
+  if (result.status === "aliases_full") {
+    return {
+      status: "invalid",
+      error: `This stance already has other names: a stance can have at most ${result.max} aliases (this would make ${result.count}). Remove one first (\`deeppairing stance alias <id> remove <alias>\`), then add this again.`
+    };
+  }
+  if (result.status === "cap_reached") {
+    return {
+      status: "invalid",
+      error: `This project already has ${result.count} stances (from every source); an add is refused once it has ${MAX_PROJECT_STANCES}, because more would slow the edit hook toward failing open. Retire ones you no longer need ("Retire this stance" in the companion's gate log, or edit .deeppairing/preferences.json), then add this again.`
+    };
+  }
+  if (result.status === "recorded" || result.status === "widened") {
+    return { status: result.status, row: result.row, publishable: isPublishableStance(input.addedVia, input.requestedBy) };
+  }
+  return { status: result.status, row: result.row };
+}
+function stanceIdOf(row) {
+  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
+  return `st_${crypto2.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+}
+function stanceProvenance(r) {
+  const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
+  if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
+  if (r.addedVia === "mcp") return `added with /deeppairing:reject (record_stance), requested by: ${who}`;
+  if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
+  return "rejected in the companion";
+}
+function formatRecordStanceOutcome(outcome, scope, options) {
+  if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
+  const row = outcome.row;
+  const id = stanceIdOf(row);
+  const name = row.concept ?? row.description;
+  if (outcome.status === "reason_added") {
+    return {
+      ok: true,
+      text: `${scope} already had the stance "${name}" with no reason recorded. Added yours: "${row.reason}". Nothing else about it changed.`
+    };
+  }
+  if (outcome.status === "widened") {
+    return {
+      ok: true,
+      text: `${scope} already had "${name}" as a page rule-out, which only refused pages containing it. It is now an ordinary stance: any proposal naming it is refused (reason: "${row.reason ?? ""}"). ` + (outcome.publishable ? "It can now be published to the cross-project ledger if this project publishes." : "It is still not published to the cross-project ledger, because who asked for it can't be verified.")
+    };
+  }
+  if (outcome.status === "exists") {
+    return {
+      ok: true,
+      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` + (options?.includeCliRetireHint ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)` : `retire it in the companion ("Retire this stance" in the gate log)`) + " and add it again."
+    };
+  }
+  return {
+    ok: true,
+    text: [
+      "Stance recorded.",
+      `  ID:      ${id}`,
+      `  Concept: "${name}"`,
+      `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
+      `  Scope:   ${scope} only (.deeppairing/preferences.json). ` + (outcome.publishable ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger." : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
+      ...describeStanceCoverage(name).map((l) => `  ${l}`),
+      options?.includeCliRetireHint ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).` : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
+    ].join("\n")
+  };
+}
+
+// src/mcp/proposal-resolution.ts
 function stableStringify(v2) {
   if (v2 === null || typeof v2 !== "object") {
     const s = JSON.stringify(v2);
@@ -33221,6 +33516,14 @@ function deriveReviseContent(old, supplied) {
   }
   return content;
 }
+function sanitizeConceptSuggestedAliases(concept) {
+  if (!concept || typeof concept !== "object" || Array.isArray(concept)) return;
+  const c = concept;
+  if (!("suggestedAliases" in c)) return;
+  const { accepted } = suggestedAliasesOf(c.suggestedAliases);
+  if (accepted.length > 0) c.suggestedAliases = accepted;
+  else delete c.suggestedAliases;
+}
 function finalizeReviseContent(old, content) {
   if (old.type === "changeset") {
     delete content.reviewState;
@@ -33230,6 +33533,22 @@ function finalizeReviseContent(old, content) {
     delete content.decisionId;
     const oldStakes = old.content?.stakes;
     if (content.stakes === void 0 && oldStakes !== void 0) content.stakes = oldStakes;
+    for (const opt of content.options) {
+      if (opt && typeof opt === "object") sanitizeConceptSuggestedAliases(opt.concept);
+    }
+  } else if (old.type === "debrief" && Array.isArray(content.sections)) {
+    for (const sec of content.sections) {
+      if (!sec || typeof sec !== "object") continue;
+      const concepts = sec.concepts;
+      if (!Array.isArray(concepts)) continue;
+      for (const concept of concepts) {
+        if (concept && typeof concept === "object" && !Array.isArray(concept)) {
+          delete concept.suggestedAliases;
+        }
+      }
+    }
+  } else {
+    sanitizeConceptSuggestedAliases(content.concept);
   }
   return content;
 }
@@ -33621,7 +33940,7 @@ async function revisionNudge(store, type, title, excludeId) {
 }
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
-import { webcrypto as crypto2 } from "node:crypto";
+import { webcrypto as crypto3 } from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/url-alphabet/index.js
 var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
@@ -33633,10 +33952,10 @@ var poolOffset;
 function fillPool(bytes) {
   if (!pool || pool.length < bytes) {
     pool = Buffer.allocUnsafe(bytes * POOL_SIZE_MULTIPLIER);
-    crypto2.getRandomValues(pool);
+    crypto3.getRandomValues(pool);
     poolOffset = 0;
   } else if (poolOffset + bytes > pool.length) {
-    crypto2.getRandomValues(pool);
+    crypto3.getRandomValues(pool);
     poolOffset = 0;
   }
   poolOffset += bytes;
@@ -33648,299 +33967,6 @@ function nanoid3(size = 21) {
     id += urlAlphabet[pool[i] & 63];
   }
   return id;
-}
-
-// src/store/stance-add.ts
-import crypto3 from "node:crypto";
-
-// src/secret-scan.ts
-var PATTERNS = [
-  { re: /\bsk-[A-Za-z0-9_-]{16,}/, pattern: "sk-", label: "OpenAI / Anthropic-shape API key" },
-  { re: /\bAKIA[0-9A-Z]{12,20}\b/, pattern: "AKIA", label: "AWS access key id" },
-  { re: /\bghp_[A-Za-z0-9]{20,}/, pattern: "ghp_", label: "GitHub personal access token" },
-  { re: /\bgho_[A-Za-z0-9]{20,}/, pattern: "gho_", label: "GitHub OAuth token" },
-  { re: /\bglpat-[A-Za-z0-9_-]{20,}/, pattern: "glpat-", label: "GitLab personal access token" },
-  { re: /\bya29\.[A-Za-z0-9_-]{20,}/, pattern: "ya29.", label: "Google OAuth access token" },
-  { re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/, pattern: "PEM", label: "Private key (PEM)" },
-  // #160 — conservative expansion (see the noise-tradeoff note above).
-  // Stripe LIVE mode only: sk_test_ is deliberately out (docs/test snippets
-  // quote it constantly; a leaked test key is not the launch-day tweet).
-  { re: /\bsk_live_[A-Za-z0-9]{16,}/, pattern: "sk_live_", label: "Stripe live secret key" },
-  // Slack token families: bot (xoxb), user (xoxp), app (xoxa), refresh (xoxr),
-  // signing/session (xoxs). Requires token-length payload after the dash so
-  // prose like "tokens start with xoxb-" never trips it.
-  { re: /\bxox[bpars]-[A-Za-z0-9][A-Za-z0-9-]{9,}/, pattern: "xox", label: "Slack token" },
-  // npm automation tokens: npm_ + 36 base62 chars, NO underscores — which is
-  // exactly what keeps npm_config_registry / npm_package_name (real env vars
-  // in every npm lifecycle script) out.
-  { re: /\bnpm_[A-Za-z0-9]{30,}/, pattern: "npm_", label: "npm access token" },
-  // GitHub fine-grained PAT: github_pat_ + 22 base62 + "_" + 59 base62.
-  // The exact 22-char first segment is required so a prose placeholder like
-  // "github_pat_your_token_here" can't match.
-  { re: /\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{30,}/, pattern: "github_pat_", label: "GitHub fine-grained personal access token" },
-  // GCP service-account JSON: the "private_key" field whose VALUE is a PEM
-  // opener. `"private_key_id"` (sibling field, non-secret hex) can't match —
-  // the field name must end exactly at the closing quote.
-  { re: /"private_key"\s*:\s*"-----BEGIN/, pattern: '"private_key"', label: "GCP service-account key (JSON)" },
-  // Signed JWT: three base64url segments. Collision-prone as a bare
-  // three-dotted-segments shape, so BOTH the header and payload segments must
-  // start with `eyJ` (base64url of `{"`) and the signature must be present
-  // and token-length — an unsigned/two-segment example never matches.
-  { re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/, pattern: "eyJ", label: "JWT (signed)" }
-];
-function lineOfIndex(text, index) {
-  let line = 1;
-  for (let i = 0; i < index; i++) {
-    if (text.charCodeAt(i) === 10) line++;
-  }
-  return line;
-}
-function scanForSecrets(text) {
-  if (typeof text !== "string" || text.length === 0) return [];
-  const matches = [];
-  for (const { re, pattern, label } of PATTERNS) {
-    const m = re.exec(text);
-    if (m) {
-      matches.push({ pattern, label, line: lineOfIndex(text, m.index) });
-    }
-  }
-  return matches;
-}
-var DEFAULT_SCAN_DEPTH = 14;
-function scanContentForSecrets(content, maxDepth = DEFAULT_SCAN_DEPTH) {
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  const walk = (value, fieldPath, depth) => {
-    if (depth > maxDepth || value == null) return;
-    if (typeof value === "string") {
-      for (const m of scanForSecrets(value)) {
-        if (seen.has(m.pattern)) continue;
-        seen.add(m.pattern);
-        out.push(fieldPath ? { ...m, field: fieldPath } : m);
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      value.forEach((v2, i) => walk(v2, `${fieldPath}[${i}]`, depth + 1));
-      return;
-    }
-    if (typeof value === "object") {
-      for (const [k, v2] of Object.entries(value)) {
-        walk(v2, fieldPath ? `${fieldPath}.${k}` : k, depth + 1);
-      }
-    }
-  };
-  walk(content, "", 0);
-  return out;
-}
-
-// src/store/stance-add.ts
-var STANCE_CONCEPT_MIN = 3;
-var STANCE_CONCEPT_MAX = 120;
-var STANCE_REASON_MIN = 3;
-var STANCE_REASON_MAX = 280;
-var STANCE_USAGE = "<what to avoid> -- <why>";
-var MAX_PROJECT_STANCES = 200;
-function isPublishableStance(addedVia, requestedBy) {
-  return addedVia !== "mcp" && requestedBy !== "unknown";
-}
-var RECOVERY_PROBES = [
-  "deeppairing doctor --fix",
-  "/deeppairing:doctor",
-  "/deeppairing:stance",
-  "/deeppairing:reject",
-  "deeppairing stance allow",
-  "deeppairing stance exceptions revoke",
-  "deeppairing stance add",
-  "deeppairing stance list",
-  "deeppairing stance retire",
-  "deeppairing philosophy remove",
-  "deeppairing philosophy publish off",
-  "Allow this proposal once",
-  "Retire this stance",
-  "check_feedback",
-  "record_stance",
-  ".deeppairing/preferences.json",
-  ".deeppairing/team.json"
-];
-var HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u;
-function tidy(s) {
-  return s.replace(/\s+/g, " ").trim();
-}
-function parseStanceArguments(raw) {
-  if (Array.isArray(raw)) {
-    const at = raw.indexOf("--");
-    if (at >= 0) return { what: raw.slice(0, at).join(" "), why: raw.slice(at + 1).join(" ") };
-    return parseStanceArguments(raw.join(" "));
-  }
-  const m = /^([\s\S]*?)\s--(?:\s+|$)([\s\S]*)$/.exec(` ${raw}`);
-  if (!m) return { what: raw, why: "" };
-  return { what: m[1].slice(1), why: m[2] };
-}
-function validateStanceInput(input) {
-  if (typeof input.what !== "string" || typeof input.why !== "string") {
-    return { ok: false, error: `Both what to avoid and why are required, as text: ${STANCE_USAGE}.` };
-  }
-  const visible = (s) => s.replace(/[\t\n\r]/g, " ");
-  if (HIDDEN_CHARS.test(visible(input.what)) || HIDDEN_CHARS.test(visible(input.why))) {
-    return { ok: false, error: "The stance contains control or invisible characters. Type it again as plain text." };
-  }
-  const concept = tidy(input.what);
-  const reason = tidy(input.why);
-  if (!concept) return { ok: false, error: `Say what to avoid: ${STANCE_USAGE}.` };
-  if (!reason) {
-    return { ok: false, error: `A reason is required after " -- ": ${STANCE_USAGE}. It is quoted back whenever the stance fires.` };
-  }
-  if (concept.length < STANCE_CONCEPT_MIN) return { ok: false, error: `What to avoid is too short (at least ${STANCE_CONCEPT_MIN} characters).` };
-  if (concept.length > STANCE_CONCEPT_MAX) {
-    return { ok: false, error: `What to avoid is ${concept.length} characters; keep it to a short phrase (at most ${STANCE_CONCEPT_MAX}). The gate matches words, so name the approach in the words the agent would use.` };
-  }
-  if (reason.length < STANCE_REASON_MIN) return { ok: false, error: `The reason is too short (at least ${STANCE_REASON_MIN} characters).` };
-  if (reason.length > STANCE_REASON_MAX) return { ok: false, error: `The reason is ${reason.length} characters; keep it to ${STANCE_REASON_MAX} or fewer.` };
-  if (scanForSecrets(concept).length > 0 || scanForSecrets(reason).length > 0) {
-    return { ok: false, error: "The stance looks like it contains a secret (a key or token shape). Describe the approach without it." };
-  }
-  if (meaningfulTokens(concept).length === 0) {
-    return { ok: false, error: `"${concept}" has no word the gate can match on (only short or common words). Name the approach, e.g. "global mutable state for config".` };
-  }
-  if (concept.includes(":")) {
-    const specific = concept.split(":").slice(1).join(":").trim();
-    if (meaningfulTokens(specific).length === 0) {
-      return { ok: false, error: `The part after the colon, "${specific}", has no word the gate can match on (only short or common words). The gate matches that part on its own, so name the approach there, e.g. "Cache backend: Redis".` };
-    }
-  }
-  const recovery = findRejectedApproachMatch([...RECOVERY_PROBES], [{ description: concept, concept }]);
-  if (recovery) {
-    return { ok: false, error: `"${concept}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never block. Name the approach more specifically.` };
-  }
-  return { ok: true, concept, reason };
-}
-function validateStanceAlias(raw) {
-  if (typeof raw !== "string") return { ok: false, error: "An alias must be text." };
-  if (HIDDEN_CHARS.test(raw.replace(/[\t\n\r]/g, " "))) {
-    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
-  }
-  const alias = tidy(raw);
-  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
-    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
-  }
-  if (alias.length > STANCE_ALIAS_MAX) {
-    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
-  }
-  if (scanForSecrets(alias).length > 0) {
-    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
-  }
-  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
-  if (recovery) {
-    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
-  }
-  return { ok: true, alias };
-}
-function describeStanceCoverage(concept) {
-  const lower = concept.toLowerCase();
-  const specific = lower.includes(":") ? lower.split(":").slice(1).join(":").trim() : "";
-  const tokens = [...new Set(meaningfulTokens(concept))];
-  const lines = [
-    `Catches: a present_* proposal, or an Edit/Write/MultiEdit, whose text contains the phrase "${concept}" (whole words, any case). A present_* proposal is refused; a direct edit pauses for your answer.`
-  ];
-  if (specific) lines.push(`Catches: the part after the colon, "${specific}", on its own (the part before it is treated as a category).`);
-  if (containmentBlockAllowed(concept)) {
-    lines.push(`Catches: one line or sentence containing all of these words in any order, with simple word forms (state/states, query/queries, skip/skipping, handle/handling) and a few standard abbreviations (db/database, config/configuration, gql/graphql, lint/linter): ${tokens.join(", ")}. The words spread across different lines or sentences don't count.`);
-  } else {
-    lines.push("Single-word stance: only the word itself, or a proposal naming exactly this concept, is caught.");
-  }
-  lines.push("Also caught: a short proposal field (a title or option name) made only of words from this phrase, in order.");
-  lines.push(`Asks instead of refusing: a match in a removing or replacing context, when the word ("remove", "replace", "stop", "prevent", "don't", "instead of", \u2026) comes before the match in the same clause. A word that trails the match ("\u2026 to avoid noisy logs") doesn't count. A direct edit pauses for your answer even in strict-stop mode; a present_* proposal is admitted with a note naming this stance. A proposal that names "${concept}" as its own concept is still refused.`);
-  lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
-  return lines;
-}
-function suggestedAliasesOf(raw) {
-  if (!Array.isArray(raw)) return { accepted: [], dropped: raw === void 0 ? 0 : 1 };
-  const accepted = [];
-  let dropped = 0;
-  for (const r of raw.slice(0, MAX_STANCE_ALIASES)) {
-    const v2 = validateStanceAlias(r);
-    if (v2.ok) accepted.push(v2.alias);
-    else dropped++;
-  }
-  return { accepted, dropped: dropped + Math.max(0, raw.length - MAX_STANCE_ALIASES) };
-}
-async function recordStance(store, input) {
-  const v2 = validateStanceInput(input);
-  if (!v2.ok) return { status: "invalid", error: v2.error };
-  const suggested = suggestedAliasesOf(input.suggestedAliases);
-  const result = await store.addStance({
-    concept: v2.concept,
-    reason: v2.reason,
-    addedVia: input.addedVia,
-    requestedBy: input.requestedBy,
-    maxRows: MAX_PROJECT_STANCES,
-    ...suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {},
-    ...input.confirmedAliases?.length ? { confirmedAliases: input.confirmedAliases } : {}
-  });
-  if (result.status === "aliases_full") {
-    return {
-      status: "invalid",
-      error: `This stance already has other names: a stance can have at most ${result.max} aliases (this would make ${result.count}). Remove one first (\`deeppairing stance alias <id> remove <alias>\`), then add this again.`
-    };
-  }
-  if (result.status === "cap_reached") {
-    return {
-      status: "invalid",
-      error: `This project already has ${result.count} stances (from every source); an add is refused once it has ${MAX_PROJECT_STANCES}, because more would slow the edit hook toward failing open. Retire ones you no longer need ("Retire this stance" in the companion's gate log, or edit .deeppairing/preferences.json), then add this again.`
-    };
-  }
-  if (result.status === "recorded" || result.status === "widened") {
-    return { status: result.status, row: result.row, publishable: isPublishableStance(input.addedVia, input.requestedBy) };
-  }
-  return { status: result.status, row: result.row };
-}
-function stanceIdOf(row) {
-  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
-  return `st_${crypto3.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
-}
-function stanceProvenance(r) {
-  const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
-  if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
-  if (r.addedVia === "mcp") return `added with /deeppairing:reject (record_stance), requested by: ${who}`;
-  if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
-  return "rejected in the companion";
-}
-function formatRecordStanceOutcome(outcome, scope, options) {
-  if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
-  const row = outcome.row;
-  const id = stanceIdOf(row);
-  const name = row.concept ?? row.description;
-  if (outcome.status === "reason_added") {
-    return {
-      ok: true,
-      text: `${scope} already had the stance "${name}" with no reason recorded. Added yours: "${row.reason}". Nothing else about it changed.`
-    };
-  }
-  if (outcome.status === "widened") {
-    return {
-      ok: true,
-      text: `${scope} already had "${name}" as a page rule-out, which only refused pages containing it. It is now an ordinary stance: any proposal naming it is refused (reason: "${row.reason ?? ""}"). ` + (outcome.publishable ? "It can now be published to the cross-project ledger if this project publishes." : "It is still not published to the cross-project ledger, because who asked for it can't be verified.")
-    };
-  }
-  if (outcome.status === "exists") {
-    return {
-      ok: true,
-      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` + (options?.includeCliRetireHint ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)` : `retire it in the companion ("Retire this stance" in the gate log)`) + " and add it again."
-    };
-  }
-  return {
-    ok: true,
-    text: [
-      "Stance recorded.",
-      `  ID:      ${id}`,
-      `  Concept: "${name}"`,
-      `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
-      `  Scope:   ${scope} only (.deeppairing/preferences.json). ` + (outcome.publishable ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger." : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
-      ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      options?.includeCliRetireHint ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).` : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
-    ].join("\n")
-  };
 }
 
 // src/mcp/spec-ids.ts
