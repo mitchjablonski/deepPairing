@@ -31814,8 +31814,12 @@ var FileStore = class _FileStore {
       if (errorCode(err) === "ENOENT") {
         return fallback;
       }
+      if (options?.readOnly) {
+        console.error("[deepPairing] Could not read stored JSON in read-only mode.");
+        return fallback;
+      }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
-      if (this.snapshotOnly || options?.readOnly) return fallback;
+      if (this.snapshotOnly) return fallback;
       try {
         fs19.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes2 !== void 0) this.backedUpCorruption[filePath] = bytes2;

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FileStore } from "../../store/file-store.js";
 import { normalizeConceptKey } from "../../mcp/preflight-validator.js";
 import {
@@ -227,17 +227,33 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     // 2. Malformed preferences.json + seed-skips.json: dry-run never repairs or modifies bytes.
     const dpDir = path.join(root, ".deeppairing");
     fs.mkdirSync(dpDir, { recursive: true });
-    const badPrefs = "{ not valid json !!!";
+    const badPrefs = "Z9Q7X5";
     const badSkips = "{ truncated skips";
     fs.writeFileSync(path.join(dpDir, "preferences.json"), badPrefs, "utf8");
     fs.writeFileSync(path.join(dpDir, "seed-skips.json"), badSkips, "utf8");
 
-    const { io: malformedIo, out: malformedOut } = makeIo(root);
-    expect(await runStanceSeedCommand(["--dry-run"], malformedIo)).toBe(0);
-    expect(malformedOut.join("")).toContain("silent error suppression in background workers");
+    const openStore = vi.fn(async (projectRoot: string) => FileStore.openPreferencesStore(projectRoot));
+    const { io: malformedIo, out: malformedOut, err: malformedErr } = makeIo(root, {
+      env: { CLAUDECODE: "1", CI: "1", NO_COLOR: "1", DEEPPAIRING_PROJECT_ROOT: root },
+      openStore,
+    });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await runStanceSeedCommand(["--dry-run", "--json"], malformedIo)).toBe(0);
+      expect(openStore).toHaveBeenCalledTimes(1);
+      expect(openStore).toHaveBeenCalledWith(root);
+      const stderr = malformedErr.join("") + consoleError.mock.calls.flat().join("\n");
+      const stdout = malformedOut.join("");
+      expect(stdout).toContain("silent error suppression in background workers");
+      expect(stdout + stderr).not.toContain(path.basename(root));
+      expect(stdout + stderr).not.toContain(badPrefs);
+    } finally {
+      consoleError.mockRestore();
+    }
     expect(fs.readFileSync(path.join(dpDir, "preferences.json"), "utf8")).toBe(badPrefs);
     expect(fs.readFileSync(path.join(dpDir, "seed-skips.json"), "utf8")).toBe(badSkips);
     expect(fs.existsSync(path.join(dpDir, "sessions"))).toBe(false);
+    expect(fs.readdirSync(dpDir).sort()).toEqual(["preferences.json", "seed-skips.json"]);
   });
 
   it("filters existing stances, confirmed aliases, and seed-skips BEFORE applying the 25-candidate cap", () => {
@@ -401,7 +417,13 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "- In CI scripts, agents should not use curl instead of typed Node tools.",
         "- In unit tests, do not prefer live sockets over in-memory fakes.",
         "- Instead of raw SQL, don't bypass the query builder.",
+        "- It is not permitted to prefer mocked clients over in-memory fakes.",
+        "- Prefer not to use in-memory fakes over real network clients.",
+        "- When running locally, prefer in-memory fakes over real network clients.",
+        "- Instead of raw SQL, for this migration, don't bypass the query builder.",
         "- Avoid raw SQL queries, unless the ORM cannot express them.",
+        "- Avoid raw SQL queries; unless the ORM cannot express them.",
+        "- Avoid editing generated files, if the source is available.",
         "- Avoid global mutable state (except in test fixtures).",
         "- Never bypass schema checks, only if running migrations.",
         "- Do not drop database tables without a backup snapshot.",
@@ -436,6 +458,86 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       const parsed = JSON.parse(jsonOut) as { filesScanned: Array<{ relPath: string }> };
       expect(parsed.filesScanned.map((f) => f.relPath)).toEqual(["CLAUDE.md"]);
     }
+  });
+
+  it.each([
+    { name: "mismatched number and name", status: "Status: Accepted", chosen: 1, expected: [] },
+    { name: "conflicting status", status: "Status: Accepted\nStatus: Superseded", chosen: 2, expected: [] },
+    { name: "consistent number and name", status: "Status: Accepted", chosen: 2, expected: ["In-memory fakes"] },
+  ])("extracts numbered ADR options with $name", ({ status, chosen, expected }) => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(adrDir, "network-clients.md"),
+      [
+        status,
+        "## Status Quo",
+        "Each team has a different approach.",
+        "## Considered Options",
+        "1. In-memory fakes",
+        "2. Mocked network clients",
+        "## Decision Outcome",
+        `Chosen option ${chosen}: "Mocked network clients"`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.filesScanned.map((file) => file.relPath)).toEqual(["docs/adr/network-clients.md"]);
+    expect(result.candidates.map((candidate) => candidate.what)).toEqual(expected);
+  });
+
+  it("omits host paths in Markdown and Windows paths with either separator", async () => {
+    const root = makeProject();
+    fs.writeFileSync(
+      path.join(root, "CLAUDE.md"),
+      [
+        "- Avoid hardcoded cache paths such as C:/Users/SyntheticName/private-cache/state.json.",
+        "- Avoid hardcoded cache paths such as </home/SyntheticName/private-cache/state.json>.",
+        "- Avoid hardcoded cache paths such as C:\\Users\\SyntheticName\\private-cache\\state.json.",
+        "- Avoid dynamic require paths inside bundled hooks.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { io, out, err } = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(0);
+    const stdout = out.join("");
+    expect(stdout + err.join("")).not.toContain("SyntheticName");
+    expect(JSON.parse(stdout)).toMatchObject({
+      omittedUnsafeCount: 3,
+      candidates: [{ what: "dynamic require paths inside bundled hooks" }],
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("omits filenames with LF from both text and JSON output", async () => {
+    const root = makeProject();
+    const unsafeName = "note\npreview.md";
+    fs.writeFileSync(path.join(root, unsafeName), "- Avoid global mutable state.\n", "utf8");
+    fs.writeFileSync(path.join(root, "safe.md"), "- Avoid dynamic require paths inside bundled hooks.\n", "utf8");
+
+    const text = makeIo(root);
+    expect(await runStanceSeedCommand([unsafeName, "safe.md", "--dry-run"], text.io)).toBe(0);
+    expect(text.out.join("")).toContain("safe.md:1");
+    expect(text.out.join("") + text.err.join("")).not.toContain("preview.md");
+
+    const json = makeIo(root);
+    expect(await runStanceSeedCommand([unsafeName, "safe.md", "--dry-run", "--json"], json.io)).toBe(0);
+    const jsonOut = json.out.join("");
+    expect(jsonOut + json.err.join("")).not.toContain("preview.md");
+    expect(JSON.parse(jsonOut)).toMatchObject({
+      filesScanned: [{ relPath: "safe.md" }],
+      candidates: [{ relPath: "safe.md", what: "dynamic require paths inside bundled hooks" }],
+    });
+  });
+
+  it("rejects an unknown flag without reflecting its value", async () => {
+    const { io, out, err } = makeIo(makeProject());
+    const canary = "SYNTHETIC_FLAG_TOKEN_123456";
+    expect(await runStanceSeedCommand(["--dry-run", "--json", `--token=${canary}`], io)).toBe(1);
+    expect(err.join("")).toContain("Usage:");
+    expect(out.join("") + err.join("")).not.toContain(canary);
   });
 
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {

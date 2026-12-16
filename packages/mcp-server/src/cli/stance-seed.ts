@@ -95,7 +95,7 @@ export async function runStanceSeedCommand(args: readonly string[], io: StanceSe
     } else if (arg === "--json") {
       json = true;
     } else if (arg.startsWith("-")) {
-      io.writeErr(`  ✗ Unknown flag "${safeText(arg)}" for stance seed.\n${SEED_USAGE}`);
+      io.writeErr(`  ✗ Unknown flag for stance seed.\n${SEED_USAGE}`);
       return 1;
     } else {
       explicitPaths.push(arg);
