@@ -186,6 +186,8 @@ export type SessionSnapshotView = Pick<FileStore,
  *  never creates a session directory, loads session files, or replays mirrors. */
 export type ProjectPreferencesStoreView = Pick<FileStore, "getSessionMemory" | "previewStanceRetire" | "retireStance" | "updateStanceAliases" | "dispose">;
 
+type MemoryReadOptions = { readOnly?: boolean } | { readOnly: true; preferencesSnapshot: unknown };
+
 /** #866 slice 2 — a cleaned alias list as an optional field (absent when empty). */
 function withAliasList<K extends "aliases" | "suggestedAliases">(key: K, raw: unknown): Partial<Record<K, string[]>> {
   const list = cleanStanceAliases(raw);
@@ -695,7 +697,8 @@ export class FileStore implements IStore {
       }
       if (options?.readOnly) {
         // Parse errors can quote file contents. Keep paths and values out of previews.
-        console.error("[deepPairing] Could not read stored JSON in read-only mode.");
+        const label = path.basename(filePath) === "preferences.json" ? "preferences.json" : "stored JSON";
+        console.error(`[deepPairing] Could not read ${label} in read-only mode.`);
         return fallback;
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
@@ -4513,8 +4516,11 @@ export class FileStore implements IStore {
    * Get session memory context for the agent.
    * Returns rejected approaches and approved patterns from previous sessions.
    */
-  getSessionMemory(options?: { readOnly?: boolean }): { rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] } {
-    const prefs = this.readPreferences(options);
+  getSessionMemory(options?: MemoryReadOptions): { rejectedApproaches: RejectedApproach[]; approvedPatterns: string[] } {
+    // Seed has already bounded and checked the input. Never reopen it by path.
+    const prefs = options?.readOnly && "preferencesSnapshot" in options
+      ? FileStore.salvageRecord<{ rejectedApproaches?: unknown; approvedPatterns?: string[] }>("preferences.json", options.preferencesSnapshot, {})
+      : this.readPreferences(options);
     return {
       rejectedApproaches: this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []),
       approvedPatterns: prefs.approvedPatterns ?? [],
@@ -5312,7 +5318,7 @@ export class FileStore implements IStore {
   static openPreferencesStore(projectRoot: string): ProjectPreferencesStoreView {
     const store = new FileStore(projectRoot, "preferences", FileStore.preferencesOnly);
     return Object.freeze({
-      getSessionMemory: (options?: { readOnly?: boolean }) => store.getSessionMemory(options),
+      getSessionMemory: (options?: MemoryReadOptions) => store.getSessionMemory(options),
       previewStanceRetire: (id: string) => store.previewStanceRetire(id),
       retireStance: (id: string, options?: RetireStanceOptions) => store.retireStance(id, options),
       updateStanceAliases: (id: string, edit: StanceAliasEdit, options?: StanceAliasEditOptions) => store.updateStanceAliases(id, edit, options),

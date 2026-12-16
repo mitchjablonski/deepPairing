@@ -488,6 +488,36 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(result.candidates.map((candidate) => candidate.what)).toEqual(expected);
   });
 
+  it.each([
+    { name: "selected option", option: " — /home/SyntheticAdrHost/cache", decision: "", expected: [] },
+    { name: "decision link", option: "", decision: "(/home/SyntheticAdrHost/cache)", expected: [] },
+    { name: "clean decision", option: "", decision: "", expected: ["In-memory fakes"] },
+  ])("screens the raw ADR $name before normalization", async ({ option, decision, expected }) => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    const selected = decision ? "[Mocked network clients]" + decision : "Mocked network clients";
+    fs.writeFileSync(
+      path.join(adrDir, "network-clients.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "1. In-memory fakes",
+        "2. Mocked network clients" + option,
+        "## Decision Outcome",
+        'Chosen option 2: "' + selected + '"',
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { io, out, err } = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(0);
+    const stdout = out.join("");
+    expect(stdout + err.join("")).not.toContain("SyntheticAdrHost");
+    const result = JSON.parse(stdout) as { candidates: Array<{ what: string }> };
+    expect(result.candidates.map(({ what }) => what)).toEqual(expected);
+  });
+
   it("omits host paths in Markdown and Windows paths with either separator", async () => {
     const root = makeProject();
     fs.writeFileSync(
@@ -496,6 +526,9 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "- Avoid hardcoded cache paths such as C:/Users/SyntheticName/private-cache/state.json.",
         "- Avoid hardcoded cache paths such as </home/SyntheticName/private-cache/state.json>.",
         "- Avoid hardcoded cache paths such as C:\\Users\\SyntheticName\\private-cache\\state.json.",
+        "- Avoid hardcoded network shares such as \\\\SyntheticName\\cache\\state.json.",
+        "- Avoid hardcoded runtime paths such as /var/lib/SyntheticName/state.json.",
+        "- Avoid fixed service endpoints such as [2001:db8::64].",
         "- Avoid dynamic require paths inside bundled hooks.",
       ].join("\n"),
       "utf8",
@@ -505,8 +538,9 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(0);
     const stdout = out.join("");
     expect(stdout + err.join("")).not.toContain("SyntheticName");
+    expect(stdout + err.join("")).not.toContain("2001:db8::64");
     expect(JSON.parse(stdout)).toMatchObject({
-      omittedUnsafeCount: 3,
+      omittedUnsafeCount: 6,
       candidates: [{ what: "dynamic require paths inside bundled hooks" }],
     });
   });
@@ -538,6 +572,71 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(await runStanceSeedCommand(["--dry-run", "--json", `--token=${canary}`], io)).toBe(1);
     expect(err.join("")).toContain("Usage:");
     expect(out.join("") + err.join("")).not.toContain(canary);
+  });
+
+  it.each([
+    "outside directory symlink",
+    ...(process.platform === "win32" ? [] : ["outside file symlink"]),
+    "oversize file",
+    "nonregular preferences",
+  ])("aborts without opening preferences for %s", async (kind) => {
+    const root = makeProject("dp-seed-private-root-");
+    const prefsDir = path.join(root, ".deeppairing");
+    const prefsPath = path.join(prefsDir, "preferences.json");
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), "- Avoid global mutable state.\n", "utf8");
+    if (kind === "outside directory symlink") {
+      const outside = makeProject("dp-seed-private-target-");
+      fs.writeFileSync(path.join(outside, "preferences.json"), "{}", "utf8");
+      fs.symlinkSync(outside, prefsDir, process.platform === "win32" ? "junction" : "dir");
+    } else {
+      fs.mkdirSync(prefsDir);
+      if (kind === "outside file symlink") {
+        const outsidePrefs = path.join(makeProject("dp-seed-private-target-"), "preferences.json");
+        fs.writeFileSync(outsidePrefs, "{}", "utf8");
+        fs.symlinkSync(outsidePrefs, prefsPath, "file");
+      } else if (kind === "oversize file") {
+        fs.writeFileSync(prefsPath, "{}" + " ".repeat(256 * 1024), "utf8");
+      } else {
+        fs.mkdirSync(prefsPath);
+      }
+    }
+
+    const openStore = vi.fn(async (projectRoot: string) => FileStore.openPreferencesStore(projectRoot));
+    const { io, out, err } = makeIo(root, { env: { DEEPPAIRING_PROJECT_ROOT: root }, openStore });
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(1);
+    expect(out).toEqual([]);
+    expect(openStore).not.toHaveBeenCalled();
+    expect(err.join("").trim()).toMatch(/^✗ [^\r\n]*preferences[^\r\n]*$/i);
+    expect(err.join("")).not.toMatch(/dp-seed-private-|CLAUDE\.md/i);
+  });
+
+  it("uses the description when a stored stance has a non-string concept", async () => {
+    const root = makeProject();
+    const prefsDir = path.join(root, ".deeppairing");
+    const prefsPath = path.join(prefsDir, "preferences.json");
+    fs.mkdirSync(prefsDir);
+    const prefs = JSON.stringify({
+      rejectedApproaches: [
+        { concept: 42, description: "global mutable state" },
+        { concept: "hardcoded timeout values", description: "hardcoded timeout values" },
+      ],
+      approvedPatterns: ["use parameterized queries"],
+    });
+    fs.writeFileSync(prefsPath, prefs, "utf8");
+    fs.writeFileSync(
+      path.join(root, "CLAUDE.md"),
+      "- Avoid global mutable state.\n- Avoid hardcoded timeout values.\n- Avoid unbounded retries.\n",
+      "utf8",
+    );
+
+    const { io, out, err } = makeIo(root, { env: { DEEPPAIRING_PROJECT_ROOT: root } });
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(0);
+    expect(err).toEqual([]);
+    expect(JSON.parse(out.join(""))).toMatchObject({
+      skippedExistingCount: 2,
+      candidates: [{ what: "unbounded retries" }],
+    });
+    expect(fs.readFileSync(prefsPath, "utf8")).toBe(prefs);
   });
 
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
