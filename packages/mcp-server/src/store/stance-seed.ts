@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { isIPv6 } from "node:net";
 import path from "node:path";
 import {
   findRejectedApproachMatch,
@@ -73,7 +74,7 @@ const UNSAFE_CREDENTIAL_ASSIGN_RE =
   /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const UNSAFE_HOST_PATH_RE =
-  /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~\/|file:\/\/)/i;
+  /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~\/|file:\/\/)|(?:^|[\s([{<"'`=])(?:\/[^\s/]|[\\/]{2}[^\\/\s])/i;
 const UNSAFE_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const UNSAFE_HIDDEN_RE =
   /[^\P{Cc}\t\n\r]|\p{Cf}|\p{Cs}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}|\u2800/u;
@@ -92,6 +93,31 @@ function isContainedInsideRoot(realRoot: string, realTarget: string): boolean {
   const compareTarget = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
   const rel = path.relative(compareRoot, compareTarget);
   return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/** Bound the actual read, including files that grow after discovery. */
+export function readSeedFile(projectRoot: string, file: string): string {
+  const realRoot = fs.realpathSync(projectRoot);
+  const realFile = fs.realpathSync(file);
+  if (!isContainedInsideRoot(realRoot, realFile)) throw new Error("Outside project");
+  const expected = fs.statSync(realFile);
+  if (!expected.isFile() || expected.size > STANCE_SEED_MAX_BYTES) throw new Error("Invalid input");
+  const fd = fs.openSync(realFile, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const actual = fs.fstatSync(fd);
+    if (!actual.isFile() || actual.dev !== expected.dev || actual.ino !== expected.ino ||
+        fs.realpathSync(realFile) !== realFile) throw new Error("Input changed");
+    const buffer = Buffer.alloc(STANCE_SEED_MAX_BYTES + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const n = fs.readSync(fd, buffer, size, buffer.length - size, size);
+      if (!n) return buffer.toString("utf8", 0, size);
+      size += n;
+    }
+    throw new Error("Input too large");
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function resolveContainedMarkdownFile(
@@ -204,23 +230,18 @@ export function hasUnsafeSeedText(text: string): boolean {
   if (UNSAFE_URI_CREDENTIAL_RE.test(text)) return true;
   if (UNSAFE_HOST_PATH_RE.test(text)) return true;
   if (UNSAFE_IPV4_RE.test(text)) return true;
+  // Match whole tokens. Splitting a qualified name such as std::move at
+  // non-hex letters would turn its middle into a spurious IPv6 address.
+  if (text.match(/(?<![\w:])[a-f\d:]{2,}(?![\w:])/gi)?.some((part) => isIPv6(part))) return true;
   if (UNSAFE_HIDDEN_RE.test(text)) return true;
   return false;
 }
 
 function readSkipHashesReadOnly(projectRoot: string): Set<string> {
   const hashes = new Set<string>();
-  let fd: number | undefined;
   try {
-    const realRoot = fs.realpathSync(projectRoot);
-    const file = path.join(realRoot, ".deeppairing", "seed-skips.json");
-    if (!fs.existsSync(file)) return hashes;
-    const realFile = fs.realpathSync(file);
-    if (!isContainedInsideRoot(realRoot, realFile)) return hashes;
-    fd = fs.openSync(realFile, "r");
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.size > STANCE_SEED_MAX_BYTES) return hashes;
-    const raw = JSON.parse(fs.readFileSync(fd, "utf8")) as unknown;
+    const file = path.join(projectRoot, ".deeppairing", "seed-skips.json");
+    const raw = JSON.parse(readSeedFile(projectRoot, file)) as unknown;
     const list = Array.isArray(raw)
       ? raw
       : raw && typeof raw === "object" && Array.isArray((raw as { hashes?: unknown }).hashes)
@@ -238,14 +259,6 @@ function readSkipHashesReadOnly(projectRoot: string): Set<string> {
     }
   } catch {
     // Malformed skip files never fail or trigger a repair write during dry-run.
-  } finally {
-    if (fd !== undefined) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close error on read-only fd.
-      }
-    }
   }
   return hashes;
 }
@@ -554,6 +567,7 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
 
   let section: "none" | "options" | "proscons" | "outcome" = "none";
   const options: AdrOption[] = [];
+  const outcomeLines: string[] = [];
   let activeOption: AdrOption | null = null;
   let chosenRaw: string | null = null;
   let chosenNum: string | null = null;
@@ -640,6 +654,7 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
     }
 
     if (section === "outcome" && t) {
+      outcomeLines.push(t);
       const cleanOutcome = stripMarkdownMarkup(t);
       const chosenMatch = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.+)$/i.exec(cleanOutcome);
       if (chosenMatch) {
@@ -683,6 +698,9 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
   }
 
   const chosen = matchingChosen[0]!;
+  // Every proposed alternative cites this choice. Screen the original text,
+  // including anything lost when shortening option names or removing markup.
+  if (hasUnsafeSeedText([...chosen.rawLines, ...outcomeLines].join("\n"))) return [];
   const out: RawCandidate[] = [];
   for (const opt of options) {
     if (opt === chosen) continue;
@@ -715,7 +733,9 @@ export function discoverStanceSeedCandidates(
 ): StanceSeedDryRunResult {
   const files = discoverSeedFiles(projectRoot, options.explicitPaths);
   const existingKeys = new Set<string>();
-  const existingRows: RejectedApproach[] = [...(options.existingStances ?? [])];
+  const existingRows: RejectedApproach[] = (options.existingStances ?? []).map((row) =>
+    row.concept == null || typeof row.concept === "string" ? row : { ...row, concept: row.description },
+  );
   for (const row of existingRows) {
     const k1 = normalizeConceptKey(row.concept ?? row.description ?? "");
     const k2 = normalizeConceptKey(row.description ?? "");
@@ -742,22 +762,10 @@ export function discoverStanceSeedCandidates(
 
   for (const file of files) {
     let content: string;
-    let fd: number | undefined;
     try {
-      fd = fs.openSync(file.realPath, "r");
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.size > STANCE_SEED_MAX_BYTES) continue;
-      content = fs.readFileSync(fd, "utf8");
+      content = readSeedFile(projectRoot, file.realPath);
     } catch {
       continue;
-    } finally {
-      if (fd !== undefined) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // Ignore close error on read-only fd.
-        }
-      }
     }
     filesScanned.push({ relPath: file.relPath, sourceType: file.sourceType });
     const rawList =

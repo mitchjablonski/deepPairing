@@ -31815,7 +31815,8 @@ var FileStore = class _FileStore {
         return fallback;
       }
       if (options?.readOnly) {
-        console.error("[deepPairing] Could not read stored JSON in read-only mode.");
+        const label = path20.basename(filePath) === "preferences.json" ? "preferences.json" : "stored JSON";
+        console.error(`[deepPairing] Could not read ${label} in read-only mode.`);
         return fallback;
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
@@ -34926,7 +34927,7 @@ var FileStore = class _FileStore {
    * Returns rejected approaches and approved patterns from previous sessions.
    */
   getSessionMemory(options) {
-    const prefs = this.readPreferences(options);
+    const prefs = options?.readOnly && "preferencesSnapshot" in options ? _FileStore.salvageRecord("preferences.json", options.preferencesSnapshot, {}) : this.readPreferences(options);
     return {
       rejectedApproaches: this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []),
       approvedPatterns: prefs.approvedPatterns ?? []

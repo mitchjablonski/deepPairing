@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { IStore, RejectedApproach } from "../store/store-interface.js";
-import { discoverStanceSeedCandidates, STANCE_SEED_MAX_CANDIDATES, type StanceSeedDryRunResult } from "../store/stance-seed.js";
+import type { RejectedApproach } from "../store/store-interface.js";
+import type { ProjectPreferencesStoreView } from "../store/file-store.js";
+import { discoverStanceSeedCandidates, readSeedFile, STANCE_SEED_MAX_CANDIDATES, type StanceSeedDryRunResult } from "../store/stance-seed.js";
 import { resolveStanceProjectRoot } from "./stance-add.js";
 import { safeText } from "./stance-allow.js";
 
@@ -10,11 +11,11 @@ export interface StanceSeedIo {
   env: NodeJS.ProcessEnv;
   write: (text: string) => void;
   writeErr: (text: string) => void;
-  openStore?: (
-    projectRoot: string,
-  ) => Promise<Pick<IStore, "getSessionMemory"> & { dispose?: () => void }>;
+  openStore?: (projectRoot: string) => Promise<SeedPreferences>;
   homeDir?: string;
 }
+
+type SeedPreferences = Pick<ProjectPreferencesStoreView, "getSessionMemory"> & { dispose?: () => void };
 
 const SEED_USAGE =
   "  Usage: stance seed [<path>...] --dry-run [--json]\n" +
@@ -23,19 +24,27 @@ const SEED_USAGE =
 async function loadExistingStancesReadOnly(
   projectRoot: string,
   io: StanceSeedIo,
-): Promise<readonly RejectedApproach[]> {
+): Promise<readonly RejectedApproach[] | null> {
   // Never create .deeppairing/ or touch malformed preferences on dry-run (Amendment 1).
   const root = resolveStanceProjectRoot(projectRoot, io.env, io.homeDir);
   if (!root || !io.openStore) return [];
   const prefsPath = path.join(root, ".deeppairing", "preferences.json");
   if (!fs.existsSync(prefsPath)) return [];
-  let store: (Pick<IStore, "getSessionMemory"> & { dispose?: () => void }) | undefined;
+  let store: SeedPreferences | undefined;
   try {
+    const text = readSeedFile(root, prefsPath);
+    let preferencesSnapshot: unknown;
+    try {
+      preferencesSnapshot = JSON.parse(text);
+    } catch {
+      io.writeErr("Could not parse preferences.json. Existing stances were not checked.\n");
+      preferencesSnapshot = {};
+    }
     store = await io.openStore(root);
-    const { rejectedApproaches } = await store.getSessionMemory({ readOnly: true });
+    const { rejectedApproaches } = store.getSessionMemory({ readOnly: true, preferencesSnapshot });
     return rejectedApproaches;
   } catch {
-    return [];
+    return null;
   } finally {
     store?.dispose?.();
   }
@@ -110,6 +119,10 @@ export async function runStanceSeedCommand(args: readonly string[], io: StanceSe
   }
 
   const existingStances = await loadExistingStancesReadOnly(io.projectRoot, io);
+  if (!existingStances) {
+    io.writeErr("  ✗ Cannot safely read preferences.json. Preview stopped.\n");
+    return 1;
+  }
   const result = discoverStanceSeedCandidates(io.projectRoot, {
     ...(explicitPaths.length > 0 ? { explicitPaths } : {}),
     existingStances,
