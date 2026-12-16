@@ -16,8 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49700824967
-          name: install-tarballs-97578c3a83e4c4c52fc6a0ff8dbc78003787d19b
+          run-id: 49705631691
+          name: install-tarballs-097dc09169d4f3b5f572d23fc04224930988e2ee
           path: packages
       - name: Check installed stance seed process with synthetic guidance
         shell: bash
@@ -42,6 +42,10 @@ jobs:
             ['direct-negation',"Don't prefer mocked clients over in-memory fakes."],
             ['secondary-negation','It is not permitted to prefer mocked clients over in-memory fakes.'],
             ['comma-negation',"Instead of raw SQL, for this migration, don't bypass the query builder."],
+            ['when','When running locally, prefer in-memory fakes over real network clients.'],
+            ['not-to','Prefer not to use in-memory fakes over real network clients.'],
+            ['angle','Avoid hardcoded cache paths such as </home/SyntheticName/private-cache/state.json>.'],
+            ['adr-quo','Status: Accepted\n## Status Quo\nContext\n'+adr+'2: "Mocked network clients"',1],
             ['condition','Avoid editing generated files, if the source is available.'],
             ['split','Avoid raw SQL queries; unless the ORM cannot express them.'],
             ['path','Avoid hardcoded cache paths such as C:/Users/SyntheticName/private-cache/state.json.'],
