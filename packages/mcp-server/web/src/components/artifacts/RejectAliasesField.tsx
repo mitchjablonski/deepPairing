@@ -6,6 +6,93 @@ export function splitRejectAliases(text: string): string[] {
   return text.split(/[,\n]/).map((a) => a.trim()).filter((a) => a.length > 0);
 }
 
+/** #866 (`sts-pwk4`) — normalize agent-supplied suggestedAliases for display:
+ *  apply the same per-item client safety bounds as checkRejectAliases
+ *  (length 3–60, >=3 alnum, no control/invisible chars, deduped, capped at 12)
+ *  so arbitrary or corrupt internal strings never render in the panel. */
+export function normalizeSuggestedAliases(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    if (REJECT_ALIAS_HIDDEN.test(item.replace(/[\t\n\r]/g, " "))) continue;
+    const s = item.replace(/\s+/g, " ").trim();
+    if (s.length < 3 || (s.match(/[a-z0-9]/gi)?.length ?? 0) < 3) continue;
+    if (s.length > REJECT_ALIAS_MAX) continue;
+    const key = s.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s);
+    if (out.length >= REJECT_ALIASES_PER_STANCE) break;
+  }
+  return out;
+}
+
+/** #866 (`sts-pwk4`) — merge human-picked suggestion chips and typed names,
+ *  folding duplicates case-insensitively (picked first, keeping first casing). */
+export function mergeRejectAliases(picked: readonly string[], typedText: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of [...picked, ...splitRejectAliases(typedText)]) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/** #866 (`sts-pwk4`) — opt-in chips for agent-suggested aliases shown inside
+ *  an open reject panel. Unchecked by default; inert unless explicitly picked. */
+export function SuggestedAliasChips({
+  conceptLabel,
+  suggestions,
+  selected,
+  disabled,
+  onToggle,
+}: {
+  conceptLabel: string;
+  suggestions: readonly string[];
+  selected: readonly string[];
+  disabled?: boolean;
+  onToggle: (alias: string) => void;
+}) {
+  if (suggestions.length === 0) return null;
+  const pickedSet = new Set(selected.map((s) => s.toLowerCase()));
+  return (
+    <div className="space-y-1 text-2xs" data-testid="reject-suggested-aliases">
+      <div className="text-[10px] text-text-muted break-words">
+        Other names for <em>{conceptLabel}</em>, suggested by the agent (off unless you pick them — a match asks for review, never blocks):
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {suggestions.map((alias) => {
+          const isSelected = pickedSet.has(alias.toLowerCase());
+          return (
+            <button
+              key={alias}
+              type="button"
+              aria-pressed={isSelected}
+              disabled={disabled || undefined}
+              onClick={() => onToggle(alias)}
+              className={`max-w-full text-left break-words [overflow-wrap:anywhere] px-2 py-0.5 rounded border text-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                isSelected
+                  ? "border-accent-red bg-accent-red-dim/30 text-text-primary font-medium"
+                  : "border-border-default bg-surface-secondary text-text-muted hover:text-text-primary"
+              }`}
+            >
+              {isSelected ? "✓ " : "+ "}
+              {alias}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** #866 slice 2 review — the daemon's alias rules that can be checked here
  *  (POST /api/stances/:id/aliases; store/stance-add.ts validateStanceAlias):
  *  length 3–60, at least three letters or digits, no control or invisible

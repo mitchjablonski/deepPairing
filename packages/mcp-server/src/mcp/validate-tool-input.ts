@@ -22,6 +22,7 @@
  *     retry logic treats it the same way.
  */
 import { z } from "zod";
+import { suggestedAliasesOf } from "../store/stance-add.js";
 import { ERROR_CODES, TOOL_ERROR_CODES, TOOL_ERROR_RETRYABLE } from "../error-codes.js";
 import {
   ResearchContentSchema,
@@ -976,11 +977,44 @@ const PresentOptionsInputSchema = z.object({
   stakes: z.enum(["low", "medium", "high"]).optional(),
 });
 
+/**
+ * #866 (`sts-pwk4`) — clean proposal-carried `concept.suggestedAliases` on ingest.
+ * Invalid, secret-shaped, recovery-path or over-cap entries are dropped cleanly
+ * instead of refusing the proposal; suggestions stay inert until the human picks them.
+ */
+export function sanitizeConceptInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  if (obj.suggestedAliases === undefined) return raw;
+  const { accepted } = suggestedAliasesOf(obj.suggestedAliases);
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const a of accepted) {
+    const key = a.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(a);
+  }
+  const { suggestedAliases: _dropped, ...rest } = obj;
+  return deduped.length > 0 ? { ...rest, suggestedAliases: deduped } : rest;
+}
+
 export function validatePresentOptionsInput(args: any): ValidationResult<z.infer<typeof PresentOptionsInputSchema>> {
   // S1 — accept the `question` near-miss for `context` (fills context only when
   // absent/empty), so an agent that reached for the natural word doesn't fail.
   const aliased = aliasField(args, "question", "context");
-  const result = PresentOptionsInputSchema.safeParse(aliased);
+  const aliasedObj = aliased && typeof aliased === "object" && !Array.isArray(aliased) ? (aliased as Record<string, unknown>) : null;
+  const candidate = aliasedObj && Array.isArray(aliasedObj.options)
+    ? {
+        ...aliasedObj,
+        options: aliasedObj.options.map((opt: unknown) =>
+          opt && typeof opt === "object" && !Array.isArray(opt) && (opt as Record<string, unknown>).concept !== undefined
+            ? { ...(opt as Record<string, unknown>), concept: sanitizeConceptInput((opt as Record<string, unknown>).concept) }
+            : opt,
+        ),
+      }
+    : aliased;
+  const result = PresentOptionsInputSchema.safeParse(candidate);
   if (result.success) return admit("present_options", result.data);
   // #184 — the exact field bug: context streamed, options truncated away.
   // Return the truncation error (no embedded example) BEFORE the generic one.
@@ -1055,7 +1089,7 @@ export function validatePresentCodeChangeInput(args: any): ValidationResult<z.in
     reasoning: args?.reasoning,
     confidence: args?.confidence,
     // Y5 — pass the agent-supplied concept through so the artifact carries it.
-    concept: args?.concept,
+    concept: sanitizeConceptInput(args?.concept),
   });
   if (result.success) return admit("present_code_change", result.data);
   return { ok: false, error: formatValidationError("present_code_change", result.error, EXAMPLE_CODE_CHANGE, args) };
@@ -1216,7 +1250,7 @@ export type PresentPageInput = {
   summary?: string;
   html?: string;
   path?: string;
-  concept?: { name: string; oneLineExplanation?: string };
+  concept?: { name: string; oneLineExplanation?: string; suggestedAliases?: string[] };
 };
 
 function pageError(toolName: string, message: string, code: "INPUT_VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" = "INPUT_VALIDATION_FAILED"): ToolErrorResponse {
@@ -1249,7 +1283,7 @@ export function validatePresentPageInput(args: Record<string, unknown> | null | 
     summary: args?.summary,
     html: args?.html,
     path: args?.path,
-    concept: args?.concept,
+    concept: sanitizeConceptInput(args?.concept),
   });
   if (!result.success) {
     return { ok: false, error: formatValidationError("present_page", result.error, EXAMPLE_PAGE, args) };
@@ -1292,7 +1326,7 @@ export function validateRevisePageInput(args: Record<string, unknown> | null | u
     title: args?.title,
     summary: args?.summary,
     html: args?.html,
-    concept: args?.concept,
+    concept: sanitizeConceptInput(args?.concept),
   });
   if (!result.success) {
     return { ok: false, error: formatValidationError("revise_artifact", result.error, EXAMPLE_PAGE, args) };
@@ -1306,7 +1340,7 @@ export function validateLogReasoningInput(args: any): ValidationResult<z.infer<t
   const result = ReasoningContentSchema.safeParse({
     action: args?.action,
     reasoning: args?.reasoning,
-    concept: args?.concept,
+    concept: sanitizeConceptInput(args?.concept),
     evidence: args?.evidence,
     relatesTo: args?.relatesTo,
     alternativesConsidered: args?.alternativesConsidered,

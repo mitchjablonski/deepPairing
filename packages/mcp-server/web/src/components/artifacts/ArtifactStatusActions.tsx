@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { RejectAliasesField, checkRejectAliases, splitRejectAliases } from "./RejectAliasesField";
+import {
+  RejectAliasesField,
+  SuggestedAliasChips,
+  checkRejectAliases,
+  mergeRejectAliases,
+  normalizeSuggestedAliases,
+} from "./RejectAliasesField";
 import { useInFocusView } from "../../lib/focusMode";
 import { RESPOND_COMPOSER_TYPES } from "../../lib/respondComposer";
 import { useIsPresent } from "motion/react";
@@ -63,6 +69,8 @@ interface FooterState {
   rejectConcept: string;
   /** #866 slice 2 — "Other names for this?" (comma- or line-separated). */
   rejectAliases: string;
+  /** #866 (`sts-pwk4`) — agent-suggested aliases explicitly checked by the human. */
+  pickedSuggestedAliases: string[];
   /** Armed auto/keyboard-approve countdown; null = disarmed. */
   countdown: number | null;
   countdownMax: number;
@@ -85,6 +93,7 @@ export const INITIAL_FOOTER_STATE: FooterState = {
   rejecting: false,
   rejectConcept: "",
   rejectAliases: "",
+  pickedSuggestedAliases: [],
   countdown: null,
   countdownMax: COUNTDOWN_SECONDS,
   countdownPaused: false,
@@ -105,8 +114,9 @@ type FooterAction =
   | { type: "submitEnd" }
   | { type: "actionSucceeded" }
   | { type: "respondSucceeded"; sent?: string }
-  | { type: "rejectConceptTyped"; concept: string }
+  | { type: "rejectConceptTyped"; concept: string; agentConcept?: string }
   | { type: "rejectAliasesTyped"; aliases: string }
+  | { type: "toggleSuggestedAlias"; alias: string }
   | { type: "sentinel"; atEnd: boolean }
   | { type: "expand" }
   | { type: "minimize" };
@@ -138,9 +148,9 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
     case "tick":
       return s.countdown === null ? s : { ...s, countdown: s.countdown - 1 };
     case "beginReject":
-      return { ...cancelled(s), rejecting: true, rejectConcept: a.concept, rejectAliases: "" };
+      return { ...cancelled(s), rejecting: true, rejectConcept: a.concept, rejectAliases: "", pickedSuggestedAliases: [] };
     case "cancelReject":
-      return s.submitting ? s : { ...s, rejecting: false };
+      return s.submitting ? s : { ...s, rejecting: false, pickedSuggestedAliases: [] };
     case "submitStart":
       return { ...cancelled(s), submitting: true };
     case "submitEnd":
@@ -149,7 +159,7 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
       // Only on success — a failed action keeps the text to retry. (Terminal
       // actions unmount the interactive footer anyway; the clearing matters
       // for state hygiene, not visibly.)
-      return { ...s, comment: "", rejecting: false, rejectConcept: "", rejectAliases: "" };
+      return { ...s, comment: "", rejecting: false, rejectConcept: "", rejectAliases: "", pickedSuggestedAliases: [] };
     case "respondSucceeded":
       // E6 review — Respond keeps an open reject panel AND the user's edited
       // concept (main's behavior): a clarifying comment mid-reject must not
@@ -157,13 +167,28 @@ export function footerReducer(s: FooterState, a: FooterAction): FooterState {
       // Sol (#672) — a stale completion never clears text typed since the send.
       if (a.sent !== undefined && s.comment !== a.sent) return s;
       return { ...s, comment: "" };
-    case "rejectConceptTyped":
+    case "rejectConceptTyped": {
       // E6 review — typing the concept is JUST typing (main: setRejectConcept
       // only). Routing it through beginReject re-ran the cancel semantics —
       // convergent, but the machine should say what it does.
-      return { ...s, rejectConcept: a.concept };
+      // #866 (`sts-pwk4`) — changing the pattern away from the agent's concept
+      // clears picked agent-suggestion chips so they can't stick to a different rule.
+      const agentTrimmed = (a.agentConcept ?? "").trim();
+      const clearPicked = s.pickedSuggestedAliases.length > 0 && a.concept.trim() !== agentTrimmed;
+      return { ...s, rejectConcept: a.concept, ...(clearPicked ? { pickedSuggestedAliases: [] } : {}) };
+    }
     case "rejectAliasesTyped":
       return { ...s, rejectAliases: a.aliases };
+    case "toggleSuggestedAlias": {
+      const key = a.alias.toLowerCase();
+      const exists = s.pickedSuggestedAliases.some((x) => x.toLowerCase() === key);
+      return {
+        ...s,
+        pickedSuggestedAliases: exists
+          ? s.pickedSuggestedAliases.filter((x) => x.toLowerCase() !== key)
+          : [...s.pickedSuggestedAliases, a.alias],
+      };
+    }
     case "sentinel":
       // B7' — reaching the end re-opens a minimized panel (rising edge only:
       // minimizing while AT the end sticks until you scroll away and return).
@@ -222,7 +247,9 @@ export function ArtifactStatusActions({
   // we name the PATTERN being rejected (the cross-project ledger key) instead
   // of letting the moat key on the artifact title. Clicking Reject reveals a
   // field pre-filled with the agent's own concept (when it named one), editable.
-  const agentConcept = (artifact.content as { concept?: { name?: string } } | null)?.concept?.name;
+  const artifactConcept = (artifact.content as { concept?: { name?: unknown; suggestedAliases?: unknown } } | null)?.concept;
+  const agentConcept = typeof artifactConcept?.name === "string" ? artifactConcept.name : undefined;
+  const agentSuggestedAliases = useMemo(() => normalizeSuggestedAliases(artifactConcept?.suggestedAliases), [artifactConcept?.suggestedAliases]);
 
   // E6 — the footer machine is a REDUCER (was 10 useState + 8 effects, three
   // of which existed only to cancel the countdown when some OTHER state
@@ -239,10 +266,11 @@ export function ArtifactStatusActions({
   // #465 (state G rule 1) — act buttons disable while this tab is disconnected.
   const offline = useOfflineReason();
   const {
-    comment, submitting, rejecting, rejectConcept, rejectAliases,
+    comment, submitting, rejecting, rejectConcept, rejectAliases, pickedSuggestedAliases,
     countdown, countdownMax, countdownPaused, countdownAuto,
     atEnd, forceExpanded, userCollapsed,
   } = state;
+  const showSuggestedChips = !!agentConcept && rejectConcept.trim() === agentConcept.trim() && agentSuggestedAliases.length > 0;
   // #487 review — the footer comment isn't a useDraft; register it so the
   // "still loading" Reload warns before discarding it.
   useUnsavedText(`footer:${artifact.id}`, comment);
@@ -765,8 +793,13 @@ export function ArtifactStatusActions({
     const activatedRevision = artifact.updatedAt;
     const reviewedRevision = action === "approved" && artifact.type === "plan" ? activatedRevision : undefined;
     // #866 slice 2 review — check the other names before ANYTHING posts.
+    const visibleKeys = new Set(agentSuggestedAliases.map((a) => a.toLowerCase()));
+    const activePickedAliases = showSuggestedChips ? pickedSuggestedAliases.filter((a) => visibleKeys.has(a.toLowerCase())) : [];
+    const candidateRejectAliases = action === "rejected" && !suppressRejectConcept
+      ? mergeRejectAliases(activePickedAliases, rejectAliases)
+      : [];
     if (action === "rejected" && !suppressRejectConcept) {
-      const aliasProblem = checkRejectAliases(splitRejectAliases(rejectAliases));
+      const aliasProblem = checkRejectAliases(candidateRejectAliases);
       setAliasError(aliasProblem);
       if (aliasProblem) return;
     }
@@ -781,7 +814,7 @@ export function ArtifactStatusActions({
       // #866 slice 2 review — a reject carrying other names: the status route
       // owns the reason too, so a refused name stores no comment at all (it
       // refuses before writing anything) and a corrected retry stores one.
-      const rejectNames = action === "rejected" && !suppressRejectConcept ? splitRejectAliases(rejectAliases) : [];
+      const rejectNames = candidateRejectAliases;
       const statusOwnsReason = (artifact.type === "page" && action !== "approved") || rejectNames.length > 0;
       const reasonAlreadyPosted = action === "rejected" && postedRejectReasonRef.current?.text === trimmedComment;
       if (trimmedComment && !statusOwnsReason && !reasonAlreadyPosted) {
@@ -1322,7 +1355,7 @@ export function ArtifactStatusActions({
             autoFocus
             value={rejectConcept}
             readOnly={submitting}
-            onChange={(e) => dispatch({ type: "rejectConceptTyped", concept: e.target.value })}
+            onChange={(e) => dispatch({ type: "rejectConceptTyped", concept: e.target.value, agentConcept })}
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); handleAction("rejected"); }
               if (e.key === "Escape") { e.preventDefault(); dispatch({ type: "cancelReject" }); }
@@ -1335,6 +1368,15 @@ export function ArtifactStatusActions({
             <div className="text-[10px] text-text-muted">
               Pre-filled from the agent’s named concept — edit it to match how <em>you’d</em> phrase the rule.
             </div>
+          )}
+          {showSuggestedChips && (
+            <SuggestedAliasChips
+              conceptLabel={agentConcept!}
+              suggestions={agentSuggestedAliases}
+              selected={pickedSuggestedAliases}
+              disabled={submitting}
+              onToggle={(alias) => { setAliasError(null); dispatch({ type: "toggleSuggestedAlias", alias }); }}
+            />
           )}
           {/* #866 slice 2 — other names for the same approach, in the human's
               own words. Collapsed by default; a match on one asks, never blocks. */}

@@ -132,3 +132,34 @@ describe("#866 — other names on Never suggest this", () => {
     expect(useToastStore.getState().toasts).toHaveLength(before);
   });
 });
+
+describe("#866 (`sts-pwk4`) — agent-suggested aliases on Never suggest this", () => {
+  it("chips default unchecked and blind confirm sends empty body; picked chips merge with typed names", async () => {
+    render(
+      <NeverSuggestControl
+        decisionId="dec_1"
+        optionId="b"
+        optionTitle="Fly.io"
+        suggestedConceptLabel="pay-per-request hosting"
+        suggestedAliases={["edge functions host", "fly machines"]}
+        onRecorded={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Never suggest Fly.io" }));
+    expect(screen.getByTestId("reject-suggested-aliases")).toHaveTextContent(/pay-per-request hosting/i);
+    expect(screen.getByRole("button", { name: /edge functions host/i })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: /fly machines/i })).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "Remember as rejected" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({});
+
+    await userEvent.click(screen.getByRole("button", { name: "Never suggest Fly.io" }));
+    await userEvent.click(screen.getByRole("button", { name: /edge functions host/i }));
+    await userEvent.click(screen.getByText("Other names for this? (optional)"));
+    await userEvent.type(screen.getByLabelText(/other words you or the agent might use/i), "EDGE FUNCTIONS HOST, usage-billed compute");
+    await userEvent.click(screen.getByRole("button", { name: "Remember as rejected" }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]).toEqual({ aliases: ["edge functions host", "usage-billed compute"] });
+  });
+});

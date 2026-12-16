@@ -6,7 +6,13 @@ import { useUnsavedText } from "../../lib/unsavedText";
 import { useLedgerStore } from "../../stores/ledger";
 import { useToastStore } from "../../stores/toast";
 import { bindingKey, useConnectionStore } from "../../stores/connection";
-import { RejectAliasesField, checkRejectAliases, splitRejectAliases } from "../artifacts/RejectAliasesField";
+import {
+  RejectAliasesField,
+  SuggestedAliasChips,
+  checkRejectAliases,
+  mergeRejectAliases,
+  normalizeSuggestedAliases,
+} from "../artifacts/RejectAliasesField";
 
 /**
  * #549 — the explicit per-option "Never suggest this".
@@ -104,6 +110,8 @@ export function NeverSuggestControl({
   ledgerConcept,
   sessionId,
   remembered = false,
+  suggestedAliases,
+  suggestedConceptLabel,
   onRecorded,
 }: {
   decisionId: string;
@@ -115,6 +123,9 @@ export function NeverSuggestControl({
   sessionId?: string;
   /** Already in the ledger (derived from GET /api/memory) — render the result state. */
   remembered?: boolean;
+  /** #866 (`sts-pwk4`) — inert agent-suggested aliases for this option's concept. */
+  suggestedAliases?: readonly string[];
+  suggestedConceptLabel?: string;
   /** The parent keeps confirmed writes and refreshed memory in one state. */
   onRecorded: () => void;
 }) {
@@ -125,6 +136,8 @@ export function NeverSuggestControl({
   // #866 slice 2 — "Other names for this?" (comma- or line-separated).
   const [aliases, setAliases] = useState("");
   useUnsavedText(`never-suggest-aliases:${decisionId}:${optionId}`, aliases);
+  const [pickedAliases, setPickedAliases] = useState<string[]>([]);
+  const cleanSuggestions = normalizeSuggestedAliases(suggestedAliases);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -146,13 +159,16 @@ export function NeverSuggestControl({
     setOpen(false);
     setReason("");
     setAliases("");
+    setPickedAliases([]);
     setError(null);
   };
 
   const confirm = async () => {
     if (offline || submitting) return; // refused offline (the button is disabled too)
-    // #866 slice 2 — check the other names before anything is sent.
-    const names = splitRejectAliases(aliases);
+    // #866 slice 2 + sts-pwk4 — intersect picked chips with currently visible suggestions, merge with typed names, then check before sending.
+    const visibleKeys = new Set(cleanSuggestions.map((a) => a.toLowerCase()));
+    const visiblePicked = pickedAliases.filter((a) => visibleKeys.has(a.toLowerCase()));
+    const names = mergeRejectAliases(visiblePicked, aliases);
     const aliasProblem = checkRejectAliases(names);
     if (aliasProblem) {
       setError(`${aliasProblem} Nothing was saved.`);
@@ -189,6 +205,7 @@ export function NeverSuggestControl({
       setOpen(false);
       setReason("");
       setAliases("");
+      setPickedAliases([]);
     } catch (err) {
       // Keep the panel (and the typed reason) so the human can retry.
       setError(err instanceof Error ? err.message : "Couldn't save that. Try again.");
@@ -257,6 +274,21 @@ export function NeverSuggestControl({
         placeholder="Reason (remembered across sessions)…"
         className="w-full px-2 py-1.5 bg-surface-secondary border border-border-default rounded text-2xs text-text-primary placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-accent-violet resize-none"
       />
+      {cleanSuggestions.length > 0 && (
+        <div className="mt-1.5">
+          <SuggestedAliasChips
+            conceptLabel={suggestedConceptLabel ?? ledgerConcept ?? optionTitle}
+            suggestions={cleanSuggestions}
+            selected={pickedAliases}
+            disabled={submitting}
+            onToggle={(alias) => {
+              setError(null);
+              const key = alias.toLowerCase();
+              setPickedAliases((cur) => (cur.some((x) => x.toLowerCase() === key) ? cur.filter((x) => x.toLowerCase() !== key) : [...cur, alias]));
+            }}
+          />
+        </div>
+      )}
       {/* #866 slice 2 — other names, collapsed by default; the field (and its
           useId) mounts only with this open panel. */}
       <details className="mt-1.5 text-2xs" data-testid="never-suggest-aliases">
