@@ -73,7 +73,7 @@ const UNSAFE_CREDENTIAL_ASSIGN_RE =
   /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const UNSAFE_HOST_PATH_RE =
-  /(?:^|[\s(`"'=])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~\/|file:\/\/)/i;
+  /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~\/|file:\/\/)/i;
 const UNSAFE_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const UNSAFE_HIDDEN_RE =
   /[^\P{Cc}\t\n\r]|\p{Cf}|\p{Cs}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}|\u2800/u;
@@ -410,7 +410,7 @@ function splitSentences(unit: string): string[] {
 const REVERSED_OR_AMBIGUOUS_RE =
   /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip)\b/i;
 const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
-const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without)\b|[,;.!]\s*when\b/i;
+const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without|only\s+when)\b|(?:^|[,;.!])\s*when\b/i;
 const NEGATION_CUES_RE =
   /\b(?:never|not|cannot|avoid|no\s+longer)\b|n['’]t\b/i;
 
@@ -424,7 +424,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   // 1. "prefer X over Y" -> candidate is Y (skip negated comparisons to avoid inversion)
   const preferMatch = /^(.*?)\bprefer\s+(.+?)\s+over\s+(.+)$/i.exec(plain);
   if (preferMatch) {
-    if (NEGATION_CUES_RE.test(preferMatch[1]!)) return null;
+    if (NEGATION_CUES_RE.test(plain)) return null;
     const preferred = trimEdgePunctuation(preferMatch[2]!);
     const what = clipClauseWhat(preferMatch[3]!);
     if (preferred && what) {
@@ -516,7 +516,7 @@ function parseAdrStatus(lines: readonly NonFencedLine[]): string | null {
       if (status !== null) return null;
       status = inline[1]!.trim();
     }
-    if (/^#{2,3}\s+status\b/i.test(trimmed)) {
+    if (/^#{2,3}\s+status:?\s*#*$/i.test(trimmed)) {
       if (status !== null) return null;
       status = "";
       for (let j = i + 1; j < lines.length; j++) {

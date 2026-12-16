@@ -418,6 +418,8 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "- In unit tests, do not prefer live sockets over in-memory fakes.",
         "- Instead of raw SQL, don't bypass the query builder.",
         "- It is not permitted to prefer mocked clients over in-memory fakes.",
+        "- Prefer not to use in-memory fakes over real network clients.",
+        "- When running locally, prefer in-memory fakes over real network clients.",
         "- Instead of raw SQL, for this migration, don't bypass the query builder.",
         "- Avoid raw SQL queries, unless the ORM cannot express them.",
         "- Avoid raw SQL queries; unless the ORM cannot express them.",
@@ -470,6 +472,8 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       path.join(adrDir, "network-clients.md"),
       [
         status,
+        "## Status Quo",
+        "Each team has a different approach.",
         "## Considered Options",
         "1. In-memory fakes",
         "2. Mocked network clients",
@@ -484,12 +488,13 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(result.candidates.map((candidate) => candidate.what)).toEqual(expected);
   });
 
-  it("omits Windows drive paths even when they use forward slashes", async () => {
+  it("omits host paths in Markdown and Windows paths with either separator", async () => {
     const root = makeProject();
     fs.writeFileSync(
       path.join(root, "CLAUDE.md"),
       [
         "- Avoid hardcoded cache paths such as C:/Users/SyntheticName/private-cache/state.json.",
+        "- Avoid hardcoded cache paths such as </home/SyntheticName/private-cache/state.json>.",
         "- Avoid hardcoded cache paths such as C:\\Users\\SyntheticName\\private-cache\\state.json.",
         "- Avoid dynamic require paths inside bundled hooks.",
       ].join("\n"),
@@ -501,7 +506,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     const stdout = out.join("");
     expect(stdout + err.join("")).not.toContain("SyntheticName");
     expect(JSON.parse(stdout)).toMatchObject({
-      omittedUnsafeCount: 2,
+      omittedUnsafeCount: 3,
       candidates: [{ what: "dynamic require paths inside bundled hooks" }],
     });
   });
