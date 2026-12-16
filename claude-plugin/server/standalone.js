@@ -30550,7 +30550,7 @@ import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/version.ts
-var SERVER_VERSION = "0.1.87";
+var SERVER_VERSION = "0.1.88";
 function parseSemver(v2) {
   const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v2);
   if (!m) return null;
