@@ -117,7 +117,9 @@ function resolveContainedMarkdownFile(
   } catch {
     return null;
   }
-  return { realPath: realFile, relPath: toPosixRelPath(realRoot, realFile) };
+  const relPath = toPosixRelPath(realRoot, realFile);
+  if (hasUnsafeSeedText(relPath)) return null;
+  return { realPath: realFile, relPath };
 }
 
 function isAdrRelPath(relPath: string): boolean {
@@ -408,6 +410,9 @@ const REVERSED_OR_AMBIGUOUS_RE =
   /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip)\b/i;
 const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
 const CONDITIONAL_OPEN_RE = /^(?:if|unless|except when)\b/i;
+const EXCEPTION_QUALIFIER_RE = /\b(?:unless|except|only\s+if|without)\b/i;
+const NEGATION_CUES_RE =
+  /\b(?:never|don['’]t|do\s+not|does\s+not|doesn['’]t|did\s+not|didn['’]t|must\s+not|mustn['’]t|should\s+not|shouldn['’]t|cannot|can['’]t|won['’]t|will\s+not|avoid|not\s+to|no\s+longer)\b/i;
 
 function extractFromSentence(sentence: string): { what: string; why: string } | null {
   const plain = stripMarkdownMarkup(sentence)
@@ -415,12 +420,14 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     .trim();
   if (!plain || plain.includes("?")) return null;
   if (REVERSED_OR_AMBIGUOUS_RE.test(plain) || INSTEAD_KEEP_RE.test(plain)) return null;
+  if (CONDITIONAL_OPEN_RE.test(plain) || EXCEPTION_QUALIFIER_RE.test(plain)) return null;
 
-  // 1. "prefer X over Y" -> candidate is Y
-  const preferMatch = /\bprefer\s+(.+?)\s+over\s+(.+)$/i.exec(plain);
+  // 1. "prefer X over Y" -> candidate is Y (skip negated comparisons to avoid inversion)
+  const preferMatch = /^(.*?)\bprefer\s+(.+?)\s+over\s+(.+)$/i.exec(plain);
   if (preferMatch) {
-    const preferred = trimEdgePunctuation(preferMatch[1]!);
-    const what = clipClauseWhat(preferMatch[2]!);
+    if (NEGATION_CUES_RE.test(preferMatch[1]!)) return null;
+    const preferred = trimEdgePunctuation(preferMatch[2]!);
+    const what = clipClauseWhat(preferMatch[3]!);
     if (preferred && what) {
       const tailMatch = /(?:because|since|so that)\s+(.+)$/i.exec(plain);
       const why = tailMatch ? tailMatch[1]! : `Prefer ${preferred} over ${what}`;
@@ -428,17 +435,18 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     }
   }
 
-  // 2. "instead of X, ..." -> candidate is X
+  // 2. "instead of X, ..." -> candidate is X (skip negated comparisons/ambiguous tails)
   const insteadLeadMatch = /^instead of\s+([^,.;–—]+?)\s*(?:,|\u2014|--)\s*(.+)$/i.exec(plain);
   if (insteadLeadMatch) {
     const what = clipClauseWhat(insteadLeadMatch[1]!);
     const tail = trimEdgePunctuation(insteadLeadMatch[2]!);
-    if (what && tail && !/^keep\b/i.test(tail)) {
+    if (what && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail.split(/[,.;]/)[0] ?? "")) {
       return { what, why: tail };
     }
   }
   const insteadTrailMatch = /^([^.;]+?)\s+instead of\s+(.+)$/i.exec(plain);
   if (insteadTrailMatch) {
+    if (NEGATION_CUES_RE.test(insteadTrailMatch[1]!)) return null;
     const alternative = trimEdgePunctuation(insteadTrailMatch[1]!);
     const what = clipClauseWhat(insteadTrailMatch[2]!);
     if (what && alternative && !CONDITIONAL_OPEN_RE.test(alternative)) {
@@ -447,7 +455,6 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   }
 
   // 3. Clause opening prohibition marker
-  if (CONDITIONAL_OPEN_RE.test(plain)) return null;
   const openerMatch =
     /^(?:(?:you\s+must|always|please)\s+)?\b(never|don['’]t|do not|avoid|must not|no longer use)\s+(.+)$/i.exec(plain);
   if (!openerMatch) return null;

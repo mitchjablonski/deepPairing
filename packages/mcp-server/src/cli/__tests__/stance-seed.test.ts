@@ -389,6 +389,55 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(pushRule.why).toBe("Never push directly, or overwrite remote branches");
   });
 
+  it("skips negated comparisons and exception qualifiers without inversion or truncation", () => {
+    const root = makeProject();
+    fs.writeFileSync(
+      path.join(root, "CLAUDE.md"),
+      [
+        "- Don't use mocked network clients instead of in-memory fakes.",
+        "- Never use shell scripts instead of typed Node tools.",
+        "- Don't prefer mocked clients over in-memory fakes.",
+        "- You must not use raw SQL instead of parameterized queries.",
+        "- In CI scripts, agents should not use curl instead of typed Node tools.",
+        "- In unit tests, do not prefer live sockets over in-memory fakes.",
+        "- Instead of raw SQL, don't bypass the query builder.",
+        "- Avoid raw SQL queries, unless the ORM cannot express them.",
+        "- Avoid global mutable state (except in test fixtures).",
+        "- Never bypass schema checks, only if running migrations.",
+        "- Do not drop database tables without a backup snapshot.",
+        "- Avoid dynamic require paths inside bundled hooks.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const res = discoverStanceSeedCandidates(root);
+    expect(res.candidates.map((c) => c.what)).toEqual(["dynamic require paths inside bundled hooks"]);
+  });
+
+  it("Amendment 1: omits filesScanned paths containing bidi or control characters from --json output", async () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), "- Avoid dynamic require paths inside bundled hooks.\n", "utf8");
+    const bidiName = `note-\u202emd.md`;
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    let created = true;
+    try {
+      fs.writeFileSync(path.join(adrDir, bidiName), "# Bidi path\nStatus: Accepted\n", "utf8");
+    } catch {
+      created = false;
+    }
+
+    if (created) {
+      const { io, out } = makeIo(root);
+      const code = await runStanceSeedCommand(["--dry-run", "--json"], io);
+      expect(code).toBe(0);
+      const jsonOut = out.join("");
+      expect(jsonOut).not.toContain("\u202e");
+      const parsed = JSON.parse(jsonOut) as { filesScanned: Array<{ relPath: string }> };
+      expect(parsed.filesScanned.map((f) => f.relPath)).toEqual(["CLAUDE.md"]);
+    }
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
