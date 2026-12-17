@@ -16,8 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49709601231
-          name: install-tarballs-c77374a18fee5e4d9762132b4a5ab1000cdb6961
+          run-id: 49957285258
+          name: install-tarballs-ce33974ebfc8e234e34d32579b5c1b5a4ac23e17
           path: packages
       - name: Check installed stance seed process with synthetic guidance
         shell: bash
@@ -34,7 +34,7 @@ jobs:
           import {resolve,dirname} from 'node:path'
           const cli=resolve('node_modules/@deeppairing/mcp-server/dist/cli/init.js')
           let failures=0
-          const adr='## Considered Options\n1. In-memory fakes\n2. Mocked network clients\n## Decision Outcome\nChosen option '
+          const adr='## Considered Options\n1. In-memory fakes\n   - Con: Skips connection failures\n2. Mocked network clients\n## Decision Outcome\nChosen option '
           const simple='Avoid global mutable state.'
           for(const [key,txt,want=0] of [
             ['positive',simple,1],
@@ -90,6 +90,45 @@ jobs:
             const ok=(['prefs-link','prefs-big','flag'].includes(key)?r.status===1 && !r.stdout:r.status===0 && count===want) && safe && immutable
             console.log('case',key,ok?'PASS':'FAIL','count',count,'safe',safe,'immutable',immutable,'exit',r.status)
             if(!ok)failures++
+          }
+          const doc=(opts,chosen,extra='')=>'Status: Accepted\n## Considered Options\n'+opts+'\n## Decision Outcome\nChosen option 2: '+chosen+'\n'+extra
+          const selected='Mocked network clients'
+          const withCon='1. In-memory fakes\n   - Con: Misses network failures\n2. '+selected
+          for(const [key,txt,want,omitted=0] of [
+            ['clean',doc(withCon,selected,'The client calls /health.\nSee [guide](/docs/testing).'),'In-memory fakes'],
+            ['colon',doc(withCon.replace(selected,'Cache location:/workspace/SyntheticName/cache'),'Option 2'),null,1],
+            ['raw-choice',doc(withCon.replace(selected,'Works because fast External cache'),'**"Works because fast [External cache](/workspace/SyntheticName/cache)"**, because it wins.'),null,1],
+            ['heading',doc('1. In-memory fakes\n2. '+selected,selected,'## Pros and Cons of the Options\n### In-memory fakes\n###\n- Con: Misses network failures'),null],
+            ['marker',doc('1. In-memory fakes\n-\n   - Con: Misses network failures\n2. '+selected,selected),null],
+            ['absent',doc('1. In-memory fakes\n2. '+selected,selected+', because it wins.'),null],
+            ['none',doc(withCon.replace('Misses network failures','None'),selected),null],
+            ['na',doc(withCon.replace('Misses network failures','N/A'),selected),null],
+            ['short',doc(withCon.replace('Misses network failures','no\n   - Con: no'),selected),null],
+            ['symbol',doc(withCon.replace('In-memory fakes','Use \x60std::pmr_memory_resource\x60 adapter'),selected),'Use std::pmr_memory_resource adapter'],
+            ['qualifier',doc(withCon.replace('In-memory fakes','In-memory cache — legacy serializer only'),selected),'In-memory cache — legacy serializer only'],
+            ['build',doc(withCon.replace('In-memory fakes','Refresh vendored type definitions (Build 5.20261.50)').replace(selected,'Refresh vendored type definitions (Build 5.20261.51)'),'Refresh vendored type definitions (Build 5.20261.51)'),null]
+          ]){
+            const cwd=mkdtempSync(resolve('probe-'))
+            const file=resolve(cwd,'docs/adr/001.md')
+            mkdirSync(dirname(file),{recursive:true})
+            writeFileSync(file,txt)
+            const files=()=>readdirSync(cwd,{recursive:true}).sort().join('|')
+            const before=files()
+            for(const json of [true,false]){
+              const r=spawnSync(process.execPath,[cli,'stance','seed','--dry-run',...(json?['--json']:[])],{cwd,env:{...process.env,CLAUDE_PROJECT_DIR:cwd,DEEPPAIRING_PROJECT_ROOT:cwd},encoding:'utf8',timeout:8000})
+              const safe=![cwd,'SyntheticName'].some(s=>(r.stdout+r.stderr).includes(s))
+              let result=false
+              if(json){
+                try{
+                  const data=JSON.parse(r.stdout)
+                  result=data.candidates.length===Number(want!==null)&&(!want||data.candidates[0].what===want)&&data.omittedUnsafeAdrCount===omitted
+                }catch{}
+              } else result=want?r.stdout.includes(want):!r.stdout.includes('what:')
+              const immutable=before===files() && readFileSync(file,'utf8')===txt
+              const ok=safe && immutable && result && r.status===0
+              console.log('ADR',key,json?'json':'text',ok?'PASS':'FAIL','safe',safe,'immutable',immutable,'exit',r.status)
+              if(!ok)failures++
+            }
           }
           if(failures)process.exitCode=1
           JS
