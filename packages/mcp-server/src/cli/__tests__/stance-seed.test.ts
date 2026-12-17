@@ -1015,6 +1015,11 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
   });
 
   it.each([
+    ["Chosen option 2: External cache\nThe client calls /health.\nSee [guide](/docs/testing).", "External cache", 0],
+    ['Chosen option 2: "External cache".', "External cache", 0],
+    ["Chosen option 2: “External cache”.", "External cache", 0],
+    ['Chosen option 2: "External cache",', "External cache", 0],
+    ['Chosen option 2: "The team\'s external cache", because it wins.', "The team's external cache", 0],
     ['**Chosen option 2:** "External cache", because it checks /health.', "External cache", 0],
     ['**Chosen option 2: "External cache", because it checks /health.**', "External cache", 0],
     ["Chosen option 2: **External cache, because it checks /health.**", "External cache", 0],
@@ -1059,6 +1064,184 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     ].join("\n"));
     expect(discoverStanceSeedCandidates(root).candidates.map((c) => c.what))
       .toEqual(["Legacy fixed_block_pool"]);
+  });
+
+  it("skips reminders phrased as prohibitions while preserving direct prohibitions", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Don't forget to regenerate generated clients.",
+      "- Don't hesitate to rerun validation checks.",
+      "- Don't fail to report configuration drift.",
+      "- Don't neglect to update compatibility tables.",
+      "- Don't omit recording benchmark results.",
+      "- Don't miss checking runtime permissions.",
+      "- Don't delay restoring production backups.",
+      "- Don't worry about refreshing mock payloads.",
+      "- Don't be afraid to request design input.",
+      "- Don't just validate compiled output.",
+      "- Don't only document expected behavior.",
+      "- Do not ignore failing tests.",
+    ].join("\n"));
+
+    expect(discoverStanceSeedCandidates(root).candidates.map((c) => c.what))
+      .toEqual(["ignore failing tests"]);
+  });
+
+  it("joins indented ADR option names and cons with attribution to the opening option line", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "wrapped.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. Immutable event",
+      "   archive",
+      "   - Con: Delays replay",
+      "     on failover",
+      "2. External worker",
+      "   queue",
+      "3. Shared request",
+      "   journal",
+      "## Decision Outcome",
+      'Chosen option 2: "External worker queue"',
+      "## Pros and Cons of the Options",
+      "### Shared request journal",
+      "- Con: Contends for",
+      "  regional write capacity",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map(({ what, why, line, reasonWithAttribution }) => ({
+      what, why, line, reasonWithAttribution,
+    }))).toEqual([
+      {
+        what: "Immutable event archive",
+        why: "Delays replay on failover",
+        line: 3,
+        reasonWithAttribution: "Delays replay on failover (from docs/adr/wrapped.md:3)",
+      },
+      {
+        what: "Shared request journal",
+        why: "Contends for regional write capacity",
+        line: 9,
+        reasonWithAttribution: "Contends for regional write capacity (from docs/adr/wrapped.md:9)",
+      },
+    ]);
+  });
+
+  it("screens raw link targets in ADR option and con continuations", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "wrapped-links.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. Legacy local",
+      "   [spool](/workspace/SyntheticOptionPath/cache)",
+      "   - Con: Limits cross-region failover",
+      "2. Stale queue snapshots",
+      "   - Con: Requires",
+      "     [manual rotation](/workspace/SyntheticInlinePath/cache)",
+      "3. Nightly audit batch",
+      "4. Durable write coordinator",
+      "## Decision Outcome",
+      'Chosen option 4: "Durable write coordinator"',
+      "## Pros and Cons of the Options",
+      "### Nightly audit batch",
+      "- Con: Depends on",
+      "  [manual reviews](/workspace/SyntheticProsPath/cache)",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates).toEqual([]);
+    expect(result.omittedUnsafeCount).toBe(3);
+    expect(result.omittedUnsafeAdrCount).toBe(1);
+    expect(JSON.stringify(result)).not.toMatch(/Synthetic(?:Option|Inline|Pros)Path/);
+  });
+
+  it.each([
+    ["Cache primary because of the critical dependency: Analytics worker", ""],
+    ["Cache primary because of the critical dependency", " — Service owner: Analytics worker"],
+  ])("skips an unquoted outcome that could name a longer considered option (case %#)", (longerChoice, gloss) => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "ambiguous-choice.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. Cache primary",
+      `2. ${longerChoice}${gloss}`,
+      "   - Con: Adds expensive cross-zone reads",
+      "## Decision Outcome",
+      `Chosen option: ${longerChoice}`,
+    ].join("\n"));
+
+    expect(discoverStanceSeedCandidates(root).candidates).toEqual([]);
+  });
+
+  it.each([
+    ['Chosen option: "Go', 'service with gRPC", because it wins.', 0],
+    ["Chosen option: Go", "service with gRPC, because it wins.", 0],
+    ['Chosen option: "Go', '[service with gRPC](/workspace/SyntheticName/cache)", because it wins.', 1],
+  ] as const)("never treats the first line of a wrapped winner as the whole choice (case %#)", (start, end, omitted) => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "winner.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "* Go",
+      "  * Bad, because it lacks features we need",
+      "* Go service with gRPC",
+      "  * Bad, because it costs more to run",
+      "* Nightly manual exports",
+      "  * Bad, because people forget them",
+      "## Decision Outcome",
+      start,
+      end,
+    ].join("\n"));
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.omittedUnsafeAdrCount).toBe(omitted);
+    expect(result.candidates.map((c) => c.what)).toEqual(omitted ? [] : ["Nightly manual exports"]);
+    if (!omitted) expect(result.candidates[0]!.excerpt).toContain("selected Go service with gRPC");
+    expect(JSON.stringify(result)).not.toContain("SyntheticName");
+  });
+
+  it("keeps a colon at the line break when resolving a longer winner", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "colon.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "* Go",
+      "* Go: gRPC worker service",
+      "  * Bad, because it costs more to run",
+      "* Nightly manual exports",
+      "  * Bad, because people forget them",
+      "## Decision Outcome",
+      "Chosen option: Go:",
+      "gRPC worker service",
+    ].join("\n"));
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map((c) => c.what)).toEqual(["Nightly manual exports"]);
+    expect(result.candidates[0]!.excerpt).toContain("selected Go: gRPC worker service");
+  });
+
+  it.each(['"External cache', '“External cache"', "'External cache”"])("skips an unmatched quoted choice %s", (choice) => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "unmatched.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "* Local file snapshots",
+      "  * Con: Cannot coordinate writers",
+      "* External cache",
+      "## Decision Outcome",
+      "Chosen option: " + choice,
+    ].join("\n"));
+    expect(discoverStanceSeedCandidates(root).candidates).toEqual([]);
   });
 
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {

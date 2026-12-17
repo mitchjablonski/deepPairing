@@ -454,7 +454,7 @@ function splitSentences(unit: string): string[] {
 }
 
 const REVERSED_OR_AMBIGUOUS_RE =
-  /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip)\b/i;
+  /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip|forget|hesitate|fail to|neglect|omit|miss|delay|worry|be afraid|just|only)\b/i;
 const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
 const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without|only\s+when)\b|(?:^|[,;.!])\s*when\b/i;
 const NEGATION_CUES_RE =
@@ -653,6 +653,45 @@ interface AdrExtractionResult {
   omittedUnsafeAdrCount: number;
 }
 
+const CHOSEN_OPTION_RE = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.*)$/i;
+// Match pairs, so an apostrophe inside double quotes is part of the name.
+const QUOTED_CHOICE_RE = /^("[^"]+"|\u201c[^\u201d]+\u201d|'[^']+')\s*(?:[.,]|,?\s*(because\s+.+))?$/i;
+
+function completeChoiceLine(body: string, options: readonly AdrOption[]): boolean {
+  if (/^["\u201c']/.test(body)) return QUOTED_CHOICE_RE.test(body);
+  // Do not absorb unrelated outcome prose after a full option name. If a
+  // longer name shares that prefix, resolve the entire paragraph instead.
+  const key = normalizeConceptKey(trimNormalizedAdrOptionName(body));
+  return !!key && options.some((o) => o.normKey === key || o.optionLabel === key) &&
+    // Normalization strips trailing punctuation such as the colon in "Go:".
+    !options.some((o) => o.normKey.length > key.length && o.normKey.startsWith(key));
+}
+
+// Keep the first source line and the complete raw citation. Do not join
+// across a blank, a removed fence, another list item, or a new section.
+// Yield in order so the outcome sees the options already parsed by the caller.
+function* joinAdrContinuations(lines: readonly NonFencedLine[], options: readonly AdrOption[]): Generator<NonFencedLine> {
+  for (let i = 0; i < lines.length; i++) {
+    const first = lines[i]!;
+    const parts = [first.text];
+    const choice = CHOSEN_OPTION_RE.exec(stripMarkdownMarkup(first.text));
+    const join = choice ? !completeChoiceLine(choice[2]!, options)
+      : /^\s*(?:(?:[-*+]|\d+[.)])\s+\S|bad,\s*because|cons?:|\u274c)/iu.test(first.text);
+    if (join) {
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]!;
+        const text = next.text.trim();
+        if (next.line !== lines[i]!.line + 1 || !text || (!choice && !/^\s/.test(next.text)) ||
+            /^(?:[-*+](?:\s|$)|\d+[.)](?:\s|$)|#|>|\||bad,\s*because|cons?:|pros?:|\u274c)/iu.test(text) ||
+            CHOSEN_OPTION_RE.test(stripMarkdownMarkup(text))) break;
+        parts.push(text);
+        i++;
+      }
+    }
+    yield { line: first.line, text: parts.join(" ") };
+  }
+}
+
 function extractAdrCandidates(relPath: string, content: string): AdrExtractionResult {
   const empty: AdrExtractionResult = { candidates: [], omittedUnsafeCount: 0, omittedUnsafeAdrCount: 0 };
   const lines = stripFencesAndComments(content);
@@ -665,11 +704,12 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
   const options: AdrOption[] = [];
   let activeOption: AdrOption | null = null;
   let chosenRaw: string | null = null;
+  let unquotedOutcome: string | undefined;
   let chosenNum: string | null = null;
   let chosenOutcomeRawIdentity: string | null = null;
   let outcomeSawMultipleChosen = false;
 
-  for (const entry of lines) {
+  for (const entry of joinAdrContinuations(lines, options)) {
     const t = entry.text.trim();
     const heading = /^(#{1,6})(?:\s+(.*))?$/.exec(t);
     if (heading) {
@@ -779,14 +819,16 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
 
     if (section === "outcome" && t) {
       const cleanOutcome = stripMarkdownMarkup(t);
-      const chosenMatch = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.+)$/i.exec(cleanOutcome);
+      const chosenMatch = CHOSEN_OPTION_RE.exec(cleanOutcome);
       if (chosenMatch) {
         if (chosenRaw !== null) outcomeSawMultipleChosen = true;
         chosenNum = chosenMatch[1] ?? null;
         const body = chosenMatch[2]!;
-        const parsed = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i.exec(body)
-          ?? /^(.+?)\s*,?\s*\b(because\s+.+)$/i.exec(body);
-        chosenRaw = parsed?.[1] ?? body;
+        const quoted = QUOTED_CHOICE_RE.exec(body);
+        if (!quoted && /^["\u201c']/.test(body)) return empty;
+        const parsed = quoted ?? /^(.+?)\s*,?\s*\b(because\s+.+)$/i.exec(body);
+        if (!quoted && parsed) unquotedOutcome = normalizeConceptKey(trimNormalizedAdrOptionName(body));
+        chosenRaw = quoted ? quoted[1]!.slice(1, -1) : parsed?.[1] ?? body;
         chosenOutcomeRawIdentity = extractRawChosenIdentity(t, cleanOutcome, parsed?.[2]);
       }
     }
@@ -813,6 +855,16 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
   }
 
   const chosen = matchingChosen[0]!;
+  // An unquoted "because" may be part of another option's actual title.
+  // Do not turn that possible winner into a rejection.
+  if (unquotedOutcome) {
+    const outcome = unquotedOutcome;
+    const matchesOutcome = (key: string) => key && outcome.startsWith(key) &&
+      (outcome === key || /^\s*,?\s*\bbecause\s+/.test(outcome.slice(key.length)));
+    if (options.some((o) => o !== chosen && (matchesOutcome(o.normKey) || matchesOutcome(adrPreDashKey(o.name))))) {
+      return empty;
+    }
+  }
   const chosenTitles = Array.from(new Set([chosen.name, chosenName].filter(Boolean)));
   const eligible: Array<{ opt: AdrOption; why: string }> = [];
 
