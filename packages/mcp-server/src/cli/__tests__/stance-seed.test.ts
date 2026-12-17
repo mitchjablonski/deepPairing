@@ -523,17 +523,39 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(result.candidates.map(({ what }) => what)).toEqual(expected);
   });
 
-  it("omits quoted configuration values and authorization headers from both previews", async () => {
+  it("omits sensitive assignments, flags and authorization values from both previews", async () => {
     const root = makeProject();
     const marker = "SyntheticPreviewMarker";
+    const examples = [
+      JSON.stringify({ password: marker }),
+      `{'api_key': '!${marker}'}`,
+      `Authorization: Bearer ${marker}`,
+      JSON.stringify({ Authorization: "Basic " + marker }),
+      `password=!${marker}`,
+      `password: $${marker}`,
+      `password: p@${marker}`,
+      `password => "${marker}"`,
+      `password := "${marker}"`,
+      `token = “${marker}”`,
+      JSON.stringify(JSON.stringify({ password: marker })),
+      JSON.stringify({ private_key: marker, mode: "example" }),
+      JSON.stringify({ pwd: marker }),
+      `PASSPHRASE="${marker}"`,
+      `AWS_SECRET_ACCESS_KEY=${marker}`,
+      `Authorization: Token ${marker}`,
+      `Authorization: ApiKey ${marker}`,
+      `Authorization: ${marker}`,
+      `Bearer ${marker}99`,
+      `Authorization Bearer ${marker}`,
+      `--password ${marker}`,
+      `--proxy-password ${marker}`,
+    ];
     fs.writeFileSync(
       path.join(root, "AGENTS.md"),
       [
-        `- Avoid committing defaults like ${JSON.stringify({ password: marker })}.`,
-        `- Avoid inline settings like {'api_key': '!${marker}'}.`,
-        `- Avoid logging Authorization: Bearer ${marker}.`,
-        `- Avoid tracing headers like ${JSON.stringify({ Authorization: "Basic " + marker })}.`,
+        ...examples.map((example) => `- Avoid logging settings like ${example}.`),
         "- Avoid logging bearer credentials in debug messages.",
+        "- Avoid putting tokens in URLs.",
       ].join("\n"),
       "utf8",
     );
@@ -544,10 +566,11 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       const stdout = out.join("");
       expect(stdout + err.join("")).not.toContain(marker);
       expect(stdout).toContain("logging bearer credentials in debug messages");
+      expect(stdout).toContain("putting tokens in URLs");
       if (flags.length) {
         const result = JSON.parse(stdout);
-        expect(result.omittedUnsafeCount).toBe(4);
-        expect(result.candidates).toHaveLength(1);
+        expect(result.omittedUnsafeCount).toBe(examples.length);
+        expect(result.candidates).toHaveLength(2);
       }
     }
   });
