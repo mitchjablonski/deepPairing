@@ -758,8 +758,9 @@ that built something still ends with one `present_debrief`.
 
 **Give a review page a neutral title and no `concept`.** Rejecting a page is
 remembered as "don't propose this again", and the title is what gets matched.
-Use a unique label such as "PR #42 review · abc1234", or "Review · 20261217-A1"
-when there is no PR. Leave out the subject, the approach, the author's title, and
+Use a unique label such as "PR #42 review · abc1234". When there is no PR, use
+"Review · <YYYYMMDD-HHMM>" with the current date and time. Never reuse a label:
+if your pair rejected the last one, the same title is refused. Leave out the subject, the approach, the author's title, and
 any colon: "Export plan review" would still match a later "Export plan", and the
 text after a colon is matched on its own. Name the subject in the body. Tell
 your pair on the page to use **Request changes** if the write-up needs work.

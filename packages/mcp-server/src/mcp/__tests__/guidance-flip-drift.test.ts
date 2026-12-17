@@ -516,8 +516,12 @@ describe("page-first reviews — the default is taught everywhere, with its limi
     expect(gate("PR #42 review · abc1234")).toBe(false);
     // A review with no PR: naming the subject is the same trap without a colon.
     expect(gate("Export plan review · 17 Dec", "Export plan")).toBe(true);
-    expect(read("claude-plugin/skills/pairing-protocol/SKILL.md")).toContain('"Review · 20261217-A1"');
-    expect(gate("Review · 20261217-A1", "Export plan")).toBe(false);
+    expect(read("claude-plugin/skills/pairing-protocol/SKILL.md")).toContain('"Review · <YYYYMMDD-HHMM>"');
+    expect(gate("Review · 20261217-1432", "Export plan")).toBe(false);
+    // Agents copied a literal example word for word, so a rejected review page
+    // refused the next one. The label is a pattern to fill in, and a new time passes.
+    expect(gate("Review · 20261217-1432", "Review · 20261217-1432")).toBe(true);
+    expect(gate("Review · 20261217-1432", "Review · 20261217-1510")).toBe(false);
   });
 });
 
