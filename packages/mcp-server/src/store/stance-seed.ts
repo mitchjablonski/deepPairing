@@ -82,7 +82,7 @@ const UNSAFE_CREDENTIAL_ASSIGN_RE =
   /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const UNSAFE_HOST_PATH_RE =
-  /(?:^|[^\w])(?:\/(?:Users|Volumes|Library|System|Applications|home|private|etc|var|tmp|opt|usr|root|srv|proc|sys|mnt|media)\/|[A-Za-z]:[\\/]|~[\\/]|[Ff][Ii][Ll][Ee]:\/\/)|(?:^|[\s([{<"'`=])[\\/]{2}[^\\/\s]/;
+  /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~[\\/]|file:\/\/)|(?:^|[\s([{<"'`=])(?:\/[^\s/]|[\\/]{2}[^\\/\s])/i;
 const UNSAFE_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const UNSAFE_HIDDEN_RE =
   /[^\P{Cc}\t\n\r]|\p{Cf}|\p{Cs}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}|\u2800/u;
@@ -324,16 +324,28 @@ function clipTextWithEllipsis(raw: string, maxLen: number): string {
   return `${base.trimEnd()}…`;
 }
 
-function buildAttributedReason(rawWhy: string, excerpt: string, relPath: string, line: number): {
+function buildAttributedReason(
+  rawWhy: string,
+  excerpt: string,
+  relPath: string,
+  line: number,
+  allowExcerptFallback = true,
+): {
   why: string;
   reasonWithAttribution: string;
 } | null {
   const suffix = ` (from ${relPath}:${line})`;
   const maxBody = STANCE_REASON_MAX - suffix.length;
   if (maxBody < STANCE_REASON_MIN) return null;
-  const fallback = `"${clipTextWithEllipsis(stripMarkdownMarkup(excerpt), Math.max(STANCE_REASON_MIN, maxBody - 2))}"`;
   const source = trimEdgePunctuation(stripMarkdownMarkup(rawWhy));
-  const body = source.length >= STANCE_REASON_MIN ? clipTextWithEllipsis(source, maxBody) : fallback;
+  let body: string;
+  if (source.length >= STANCE_REASON_MIN) {
+    body = clipTextWithEllipsis(source, maxBody);
+  } else if (allowExcerptFallback) {
+    body = `"${clipTextWithEllipsis(stripMarkdownMarkup(excerpt), Math.max(STANCE_REASON_MIN, maxBody - 2))}"`;
+  } else {
+    return null;
+  }
   if (body.length < STANCE_REASON_MIN) return null;
   const reasonWithAttribution = `${body}${suffix}`;
   if (reasonWithAttribution.length > STANCE_REASON_MAX) return null;
@@ -559,13 +571,33 @@ const UNRESOLVED_OPTION_REF_RE = /\boption\s+\d+\b/i;
 
 function normalizeAdrOptionName(raw: string): string {
   const withoutLink = stripMarkdownMarkup(raw);
-  return trimEdgePunctuation(withoutLink.replace(/^Option\s+\d+\s*[:.-]\s*/i, ""));
+  return withoutLink.replace(/^Option\s+\d+\s*[:.-]\s*/i, "").trim();
 }
 
-/** Clip ADR option titles at em/en-dash gloss boundaries while preserving parenthetical/dotted qualifiers. */
-function clipAdrOptionName(raw: string): string {
-  const head = normalizeAdrOptionName(raw).split(/\s+[\u2014\u2013]\s+/)[0]!;
-  return clipConceptLength(head);
+/** Trim ADR option titles without stripping balanced closing parens/brackets or splitting gloss dashes. */
+function trimAdrOptionName(raw: string): string {
+  const cleaned = normalizeAdrOptionName(raw)
+    .replace(/^[\s"'`“”‘’:,;–—.-]+/, "")
+    .replace(/[\s"'`”’.,;:–—-]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /[\p{L}\p{N}]/u.test(cleaned) ? cleaned : "";
+}
+
+function adrPreDashKey(name: string): string {
+  const head = trimAdrOptionName(name.split(/\s+[\u2014\u2013]\s+/)[0]!);
+  return head ? normalizeConceptKey(head) : "";
+}
+
+function extractRawChosenIdentity(rawLine: string): string {
+  const colonIdx = rawLine.indexOf(":");
+  if (colonIdx < 0) return rawLine.trim();
+  const prefix = rawLine.slice(0, colonIdx + 1);
+  const rhs = rawLine.slice(colonIdx + 1).trim();
+  const quoted = /^(["\u201c'][^"\u201d']*["\u201d'])(?:\s*,?\s*because\b.*)?$/i.exec(rhs);
+  if (quoted) return `${prefix} ${quoted[1]}`;
+  const splitBecause = /^(.+?)\s*,?\s*because\s+.+$/i.exec(rhs);
+  return splitBecause ? `${prefix} ${splitBecause[1]!.trim()}` : rawLine.trim();
 }
 
 /** Return true if rejecting `optKey` would overlap/subsume the chosen ADR option itself. */
@@ -583,22 +615,30 @@ interface AdrOption {
   normKey: string;
   optionLabel?: string;
   cons: string[];
-  rawLines: string[];
+  rawIdentityLines: string[];
+  rawConLines: string[];
 }
 
-function extractAdrCandidates(relPath: string, content: string): RawCandidate[] {
+interface AdrExtractionResult {
+  candidates: RawCandidate[];
+  omittedUnsafeCount: number;
+  omittedUnsafeAdrCount: number;
+}
+
+function extractAdrCandidates(relPath: string, content: string): AdrExtractionResult {
+  const empty: AdrExtractionResult = { candidates: [], omittedUnsafeCount: 0, omittedUnsafeAdrCount: 0 };
   const lines = stripFencesAndComments(content);
   const status = parseAdrStatus(lines);
   if (!status || !/^accepted\b/i.test(status) || /\b(?:superseded|deprecated|rejected)\b/i.test(status)) {
-    return [];
+    return empty;
   }
 
   let section: "none" | "options" | "proscons" | "outcome" = "none";
   const options: AdrOption[] = [];
-  const outcomeLines: string[] = [];
   let activeOption: AdrOption | null = null;
   let chosenRaw: string | null = null;
   let chosenNum: string | null = null;
+  let chosenOutcomeRawIdentity: string | null = null;
   let outcomeSawMultipleChosen = false;
 
   for (const entry of lines) {
@@ -623,10 +663,20 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
         continue;
       }
       if (section === "proscons" && level >= 3) {
-        const clippedKey = normalizeConceptKey(clipAdrOptionName(heading[2]!));
-        const normKey = normalizeConceptKey(normalizeAdrOptionName(heading[2]!));
-        activeOption = options.find((o) => o.normKey === clippedKey || o.normKey === normKey) ?? null;
-        if (activeOption) activeOption.rawLines.push(t);
+        const headingName = trimAdrOptionName(heading[2]!);
+        const headingKey = headingName ? normalizeConceptKey(headingName) : "";
+        if (!headingKey) {
+          activeOption = null;
+          continue;
+        }
+        const exact = options.find((o) => o.normKey === headingKey);
+        if (exact) {
+          activeOption = exact;
+        } else {
+          const preDashMatches = options.filter((o) => adrPreDashKey(o.name) === headingKey);
+          activeOption = preDashMatches.length === 1 ? preDashMatches[0]! : null;
+        }
+        if (activeOption) activeOption.rawIdentityLines.push(t);
         continue;
       }
       if (level <= 2) {
@@ -646,47 +696,58 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
           : topItem[1]
             ? `option ${topItem[1]}`
             : undefined;
-        const name = clipAdrOptionName(stripped);
-        if (name) {
-          activeOption = {
-            line: entry.line,
-            name,
-            normKey: normalizeConceptKey(name),
-            ...(optionLabel ? { optionLabel } : {}),
-            cons: [],
-            rawLines: [t],
-          };
-          options.push(activeOption);
+        const name = trimAdrOptionName(stripped);
+        if (!name) {
+          activeOption = null;
+          continue;
         }
+        activeOption = {
+          line: entry.line,
+          name,
+          normKey: normalizeConceptKey(name),
+          ...(optionLabel ? { optionLabel } : {}),
+          cons: [],
+          rawIdentityLines: [t],
+          rawConLines: [],
+        };
+        options.push(activeOption);
       } else if (activeOption) {
         const subItem = /^\s{2,}(?:[-*+]|\d+[.)])\s+(.+)$/.exec(entry.text);
         if (subItem) {
-          activeOption.rawLines.push(t);
           const cleanSub = stripMarkdownMarkup(subItem[1]!);
           const conMatch = /^(?:bad,\s*because|con(?:s)?:|\u274c\ufe0f?)\s*(.+)$/iu.exec(cleanSub);
-          if (conMatch) activeOption.cons.push(trimEdgePunctuation(conMatch[1]!));
-        } else if (t) {
-          activeOption.rawLines.push(t);
+          if (conMatch) {
+            const conText = trimEdgePunctuation(conMatch[1]!);
+            if (conText.length > 0 && /[\p{L}\p{N}]/u.test(conText)) {
+              activeOption.cons.push(conText);
+              activeOption.rawConLines.push(t);
+            }
+          }
         }
       }
       continue;
     }
 
     if (section === "proscons" && activeOption) {
-      if (t) activeOption.rawLines.push(t);
       const cleanLine = stripMarkdownMarkup(t);
       const conMatch = /^(?:[-*+]\s*)?(?:bad,\s*because|con(?:s)?:|\u274c\ufe0f?)\s*(.+)$/iu.exec(cleanLine);
-      if (conMatch) activeOption.cons.push(trimEdgePunctuation(conMatch[1]!));
+      if (conMatch) {
+        const conText = trimEdgePunctuation(conMatch[1]!);
+        if (conText.length > 0 && /[\p{L}\p{N}]/u.test(conText)) {
+          activeOption.cons.push(conText);
+          activeOption.rawConLines.push(t);
+        }
+      }
       continue;
     }
 
     if (section === "outcome" && t) {
-      outcomeLines.push(t);
       const cleanOutcome = stripMarkdownMarkup(t);
       const chosenMatch = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.+)$/i.exec(cleanOutcome);
       if (chosenMatch) {
         if (chosenRaw !== null) outcomeSawMultipleChosen = true;
         chosenNum = chosenMatch[1] ?? null;
+        chosenOutcomeRawIdentity = extractRawChosenIdentity(t);
         const body = chosenMatch[2]!;
         const quoted = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*because\s+(.+))?$/i.exec(body);
         if (quoted) {
@@ -699,44 +760,79 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
     }
   }
 
-  if (options.length < 2 || !chosenRaw || outcomeSawMultipleChosen) return [];
+  if (options.length < 2 || !chosenRaw || outcomeSawMultipleChosen) return empty;
 
-  const chosenKey = normalizeConceptKey(clipAdrOptionName(chosenRaw));
+  const chosenName = trimAdrOptionName(chosenRaw);
+  const chosenKey = chosenName ? normalizeConceptKey(chosenName) : "";
   const chosenRawKey = normalizeConceptKey(chosenRaw);
   const embeddedNum = /^Option\s+(\d+)\s*[:.-]\s*/i.exec(chosenRaw)?.[1];
-  if (chosenNum && embeddedNum && chosenNum !== embeddedNum) return [];
+  if (chosenNum && embeddedNum && chosenNum !== embeddedNum) return empty;
   const explicitNum = chosenNum ?? embeddedNum;
   const matchingChosen = options.filter((o) =>
-    (o.normKey && o.normKey === chosenKey) || (o.optionLabel && o.optionLabel === chosenRawKey),
+    (o.normKey && o.normKey === chosenKey) ||
+    (o.optionLabel && o.optionLabel === chosenRawKey) ||
+    (chosenKey && adrPreDashKey(o.name) === chosenKey),
   );
   // Amendment 3: require unambiguous single match to a considered option.
-  if (matchingChosen.length !== 1) return [];
+  if (matchingChosen.length !== 1) return empty;
   if (explicitNum) {
     const numbered = options.filter((o) => o.optionLabel === `option ${explicitNum}`);
-    if (numbered.length !== 1 || numbered[0] !== matchingChosen[0]) return [];
+    if (numbered.length !== 1 || numbered[0] !== matchingChosen[0]) return empty;
   }
 
   const chosen = matchingChosen[0]!;
-  // Every proposed alternative cites this choice; attach to rawSafetyText so omissions are counted.
-  const chosenSafetyText = [...chosen.rawLines, ...outcomeLines].join("\n");
-  const out: RawCandidate[] = [];
+  const chosenTitles = Array.from(new Set([chosen.name, chosenName].filter(Boolean)));
+  const eligible: Array<{ opt: AdrOption; why: string }> = [];
+
   for (const opt of options) {
     if (opt === chosen) continue;
     if (opt.cons.length === 0) continue;
+    if (opt.name.length < STANCE_CONCEPT_MIN || opt.name.length > STANCE_CONCEPT_MAX) continue;
+    if (meaningfulTokens(opt.name).length < 2) continue;
     if (UNRESOLVED_OPTION_REF_RE.test(opt.name)) continue;
     if (overlapsChosenOption(opt.normKey, chosen.normKey)) continue;
-    const why = opt.cons.join("; ");
-    out.push({
+
+    const selfBlockHit = findRejectedApproachMatch(
+      chosenTitles,
+      [{ concept: opt.name, description: opt.name }],
+      { negationGuard: true },
+    );
+    if (selfBlockHit && !selfBlockHit.negated) continue;
+
+    const why = trimEdgePunctuation(opt.cons.join("; "));
+    if (why.length < STANCE_REASON_MIN || !/[\p{L}\p{N}]/u.test(why)) continue;
+
+    eligible.push({ opt, why });
+  }
+
+  if (eligible.length === 0) return empty;
+
+  // Screen shared chosen identity ONCE per ADR, preserving omission counts without double-counting.
+  const sharedChoiceText = [
+    ...chosen.rawIdentityLines,
+    ...(chosenOutcomeRawIdentity ? [chosenOutcomeRawIdentity] : []),
+  ].join("\n");
+  if (hasUnsafeSeedText(sharedChoiceText)) {
+    return {
+      candidates: [],
+      omittedUnsafeCount: eligible.length,
+      omittedUnsafeAdrCount: 1,
+    };
+  }
+
+  return {
+    candidates: eligible.map(({ opt, why }) => ({
       sourceType: "adr",
       relPath,
       line: opt.line,
-      rawSafetyText: `${chosenSafetyText}\n${opt.rawLines.join("\n")}\n${why}`,
+      rawSafetyText: [...opt.rawIdentityLines, ...opt.rawConLines, why].join("\n"),
       excerpt: `${opt.name} (not chosen; selected ${chosen.name})`,
       what: opt.name,
       why,
-    });
-  }
-  return out;
+    })),
+    omittedUnsafeCount: 0,
+    omittedUnsafeAdrCount: 0,
+  };
 }
 
 /**
@@ -785,10 +881,12 @@ export function discoverStanceSeedCandidates(
       continue;
     }
     filesScanned.push({ relPath: file.relPath, sourceType: file.sourceType });
-    const rawList =
-      file.sourceType === "adr"
-        ? extractAdrCandidates(file.relPath, content)
-        : extractGuidanceCandidates(file.relPath, content);
+    const adrResult = file.sourceType === "adr" ? extractAdrCandidates(file.relPath, content) : null;
+    const rawList = adrResult ? adrResult.candidates : extractGuidanceCandidates(file.relPath, content);
+    if (adrResult) {
+      omittedUnsafeCount += adrResult.omittedUnsafeCount;
+      omittedUnsafeAdrCount += adrResult.omittedUnsafeAdrCount;
+    }
 
     let acceptedFromFile = 0;
     let omittedFromFile = 0;
@@ -809,7 +907,13 @@ export function discoverStanceSeedCandidates(
       if (raw.what.length < STANCE_CONCEPT_MIN || raw.what.length > STANCE_CONCEPT_MAX) continue;
       if (meaningfulTokens(raw.what).length < 2) continue;
 
-      const built = buildAttributedReason(raw.why, raw.excerpt, raw.relPath, raw.line);
+      const built = buildAttributedReason(
+        raw.why,
+        raw.excerpt,
+        raw.relPath,
+        raw.line,
+        raw.sourceType !== "adr",
+      );
       if (!built) continue;
 
       if (hasUnsafeSeedText(built.reasonWithAttribution) || hasUnsafeSeedText(built.why)) {
@@ -865,7 +969,13 @@ export function discoverStanceSeedCandidates(
       });
     }
 
-    if (file.sourceType === "adr" && omittedFromFile > 0 && acceptedFromFile === 0) {
+    if (
+      file.sourceType === "adr" &&
+      adrResult &&
+      adrResult.omittedUnsafeAdrCount === 0 &&
+      omittedFromFile > 0 &&
+      acceptedFromFile === 0
+    ) {
       omittedUnsafeAdrCount++;
     }
   }

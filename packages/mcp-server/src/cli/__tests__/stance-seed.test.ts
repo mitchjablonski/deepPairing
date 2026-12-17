@@ -659,10 +659,18 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(res.candidates[0]!.why).toContain("consumer apps cannot resolve");
   });
 
-  it("allows API routes and repo-absolute markdown links in ADR outcomes while counting real unsafe ADR omissions", async () => {
+  it("screens shared choice identity once per ADR, catches /workspace paths, and allows unused outcome prose", async () => {
     const root = makeProject();
     const adrDir = path.join(root, "docs", "adr");
     fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "CLAUDE.md"),
+      [
+        "- Avoid writing temporary secrets to /workspace/SyntheticName/cache.json.",
+        "- Avoid dynamic require paths inside bundled hooks.",
+      ].join("\n"),
+      "utf8",
+    );
     fs.writeFileSync(
       path.join(adrDir, "0030-routes-and-links.md"),
       [
@@ -685,9 +693,11 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "## Considered Options",
         "1. Shared local socket cache",
         "  - Con: Fails across worker containers",
-        "2. Redis store",
+        "2. Ephemeral local files",
+        "  - Con: Races on concurrent restarts",
+        '3. [Redis store](/workspace/SyntheticAdrHost/cache)',
         "## Decision Outcome",
-        'Chosen option 2: "Redis store", because it reads /home/SyntheticAdrHost/cache.',
+        'Chosen option 3: "[Redis store](/workspace/SyntheticAdrHost/cache)"',
       ].join("\n"),
       "utf8",
     );
@@ -695,18 +705,103 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     const jsonIo = makeIo(root);
     expect(await runStanceSeedCommand(["--dry-run", "--json"], jsonIo.io)).toBe(0);
     expect(jsonIo.out.join("") + jsonIo.err.join("")).not.toContain("SyntheticAdrHost");
+    expect(jsonIo.out.join("") + jsonIo.err.join("")).not.toContain("SyntheticName");
     const parsed = JSON.parse(jsonIo.out.join("")) as {
       omittedUnsafeCount: number;
       omittedUnsafeAdrCount: number;
       candidates: Array<{ what: string; relPath: string }>;
     };
-    expect(parsed.omittedUnsafeCount).toBe(1);
+    // 1 guidance (/workspace) + 2 candidates in 0031-real-host-path (1 ADR skipped) = 3 omitted, 1 ADR skipped
+    expect(parsed.omittedUnsafeCount).toBe(3);
     expect(parsed.omittedUnsafeAdrCount).toBe(1);
-    expect(parsed.candidates.map((c) => c.what)).toEqual(["In-memory fakes"]);
+    expect(parsed.candidates.map((c) => c.what)).toEqual([
+      "dynamic require paths inside bundled hooks",
+      "In-memory fakes",
+    ]);
 
     const textIo = makeIo(root);
     expect(await runStanceSeedCommand(["--dry-run"], textIo.io)).toBe(0);
-    expect(textIo.out.join("")).toContain("1 omitted by safety filter (1 ADR(s) skipped)");
+    expect(textIo.out.join("")).toContain("3 omitted by safety filter (1 ADR(s) skipped)");
+    expect(textIo.out.join("") + textIo.err.join("")).not.toContain("SyntheticAdrHost");
+  });
+
+  it("preserves dash glosses and closing parens, skips overlong labels and matcher self-blocks, and drops unusable cons or blank headings", async () => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    const overlongOption =
+      "Use a deliberately overlong custom serialization wrapper that exceeds one hundred and twenty characters in total candidate length";
+    expect(overlongOption.length).toBeGreaterThan(120);
+
+    // Indented-cons format: gloss dash, closing paren, overlong skip, unusable cons
+    fs.writeFileSync(
+      path.join(adrDir, "0040-indented-cons.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "- In-memory cache — legacy serializer only",
+        "  - Con: Drops pending entries on restart",
+        "- Refresh vendored type definitions (Build 5.20261.50)",
+        "  - Con: Requires manual typedef regeneration",
+        `- ${overlongOption}`,
+        "  - Con: Too verbose for runtime checks",
+        "- Punctuation only option",
+        "  - Con: ---",
+        "- Short negative con option",
+        "  - Con: no",
+        "- External cache",
+        "## Decision Outcome",
+        'Chosen option: "External cache"',
+      ].join("\n"),
+      "utf8",
+    );
+
+    // Pros-and-cons format: short numeric difference caught by findRejectedApproachMatch + blank heading clears activeOption
+    fs.writeFileSync(
+      path.join(adrDir, "0041-matcher-and-headings.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "- Option 1: Refresh vendored type definitions (Build 5.20261.50)",
+        "- Option 2: External worker cache",
+        "- Option 3: Refresh vendored type definitions (Build 5.20261.51)",
+        "- Option 4: Stale direct polling",
+        "## Decision Outcome",
+        'Chosen option: "Option 3"',
+        "## Pros and Cons of the Options",
+        "### Option 1: Refresh vendored type definitions (Build 5.20261.50)",
+        "- Bad, because misses hotfix patch build",
+        "### Option 2: External worker cache",
+        "- Bad, because adds unnecessary network hop",
+        "### ---",
+        "- Bad, because must not attach to External worker cache after blank heading",
+        "### Option 4: Stale direct polling",
+        "- Bad, because ---",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const jsonIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], jsonIo.io)).toBe(0);
+    const parsed = JSON.parse(jsonIo.out.join("")) as {
+      candidates: Array<{ what: string; why: string }>;
+    };
+    expect(parsed.candidates.map((c) => c.what)).toEqual([
+      "In-memory cache — legacy serializer only",
+      "Refresh vendored type definitions (Build 5.20261.50)",
+      "External worker cache",
+    ]);
+    const external = parsed.candidates.find((c) => c.what === "External worker cache")!;
+    expect(external.why).toBe("adds unnecessary network hop");
+    expect(external.why).not.toContain("must not attach");
+
+    const textIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run"], textIo.io)).toBe(0);
+    const textOut = textIo.out.join("");
+    expect(textOut).toContain("what:   In-memory cache — legacy serializer only");
+    expect(textOut).toContain("what:   Refresh vendored type definitions (Build 5.20261.50)");
+    expect(textOut).toContain("why:    adds unnecessary network hop (from docs/adr/0041-matcher-and-headings.md:");
+    expect(textOut).not.toContain("must not attach");
   });
 
   it("reports file-size limit when a valid large preferences.json exceeds 256 KB", async () => {

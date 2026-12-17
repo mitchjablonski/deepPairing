@@ -4476,7 +4476,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/version.ts
-var SERVER_VERSION = "0.1.86";
+var SERVER_VERSION = "0.1.88";
 
 // src/cli-invocation.ts
 var __thisFile = fileURLToPath(import.meta.url);
@@ -19678,9 +19678,12 @@ var SpecContentSchema = external_exports.object({
    *  back-compat (absent = none declared; old specs render unchanged). */
   edgePaths: external_exports.array(SpecEdgePathSchema).optional().describe("Edge paths & interaction risks: every state/transition, call path (early returns, wake/long-poll, filtered views), input you don't control, and mode where the change is inert")
 });
-var ReasoningConceptSchema = external_exports.object({
+var DebriefConceptSchema = external_exports.object({
   name: external_exports.string().describe("The concept name (e.g. 'dependency inversion', 'optimistic UI', 'debounce vs throttle')"),
   oneLineExplanation: external_exports.string().optional().describe("One-sentence plain-English explanation for a developer who may not know the concept")
+});
+var ReasoningConceptSchema = DebriefConceptSchema.extend({
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional().describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses).")
 });
 var ReasoningRelationSchema = external_exports.object({
   artifactId: external_exports.string(),
@@ -19713,7 +19716,8 @@ var DecisionOptionConceptSchema = external_exports.object({
   // empty string is worse than no concept at all — it pollutes the ledger
   // with a row that can never match anything, blocking nothing.
   name: external_exports.string().min(1).describe("The underlying pattern (e.g. 'argon2id for password hashing', 'optimistic UI')"),
-  oneLineExplanation: external_exports.string().optional().describe("Plain-English so the human learns the pattern, not just the option")
+  oneLineExplanation: external_exports.string().optional().describe("Plain-English so the human learns the pattern, not just the option"),
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional().describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses).")
 });
 var DecisionOptionBaseSchema = external_exports.object({
   id: external_exports.string().describe("Stable id \u2014 discussion threads anchor to it; KEEP IT ACROSS REVISIONS so a comment thread on an option survives a tune"),
@@ -19800,7 +19804,7 @@ var DebriefSectionSchema = external_exports.object({
   /** Named concepts applied here — same shape as reasoning/decision concepts so
    *  the UI reuses ConceptCallout. THE learning lever: name the pattern, not just
    *  the fix. */
-  concepts: external_exports.array(ReasoningConceptSchema).optional(),
+  concepts: external_exports.array(DebriefConceptSchema).optional(),
   /** Code evidence for this section (file:line + snippet + explanation), rendered
    *  through the shared Evidence/CommentableCode stack. Accepts a legacy string
    *  reference or a rich Evidence object (EvidenceInputSchema). */
@@ -20782,7 +20786,12 @@ function coerceConcept(v2) {
   if (!name)
     return void 0;
   const oneLineExplanation = optStr(v2.oneLineExplanation);
-  return oneLineExplanation ? { name, oneLineExplanation } : { name };
+  const suggestedAliases = strArr(v2.suggestedAliases).map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 12);
+  return {
+    name,
+    ...oneLineExplanation ? { oneLineExplanation } : {},
+    ...suggestedAliases.length > 0 ? { suggestedAliases } : {}
+  };
 }
 function coerceFinding(v2) {
   const f = obj(v2);
@@ -21248,8 +21257,12 @@ function coerceChangesetContent(raw2) {
 function coerceConcepts(v2) {
   if (!Array.isArray(v2))
     return void 0;
-  const out = v2.map(coerceConcept).filter((c) => !!c);
-  return out;
+  return v2.map((item) => {
+    const c = coerceConcept(item);
+    if (!c)
+      return void 0;
+    return c.oneLineExplanation ? { name: c.name, oneLineExplanation: c.oneLineExplanation } : { name: c.name };
+  }).filter((c) => !!c);
 }
 function coerceEvidenceInputs(v2) {
   if (!Array.isArray(v2))
@@ -21346,12 +21359,9 @@ function coercePageContent(raw2) {
     out.summary = c.summary;
   if (typeof c.sourcePath === "string" && c.sourcePath.trim())
     out.sourcePath = c.sourcePath;
-  const concept = obj(c.concept);
-  if (typeof concept.name === "string" && concept.name.trim()) {
-    out.concept = {
-      name: concept.name,
-      ...typeof concept.oneLineExplanation === "string" ? { oneLineExplanation: concept.oneLineExplanation } : {}
-    };
+  const concept = coerceConcept(c.concept);
+  if (concept && concept.name.trim()) {
+    out.concept = concept;
   }
   return out;
 }
@@ -31176,6 +31186,17 @@ function validateStanceAliasOps(current, ops) {
 function ambiguousStanceIdMessage(id, count2) {
   return `No change was made: ${count2} stances share id "${id}", so which one you reviewed can't be told. Retiring this id (\`deeppairing stance retire ${id}\`, or Retire in the companion) removes all ${count2} of them.`;
 }
+function suggestedAliasesOf(raw2) {
+  if (!Array.isArray(raw2)) return { accepted: [], dropped: raw2 === void 0 ? 0 : 1 };
+  const accepted = [];
+  let dropped = 0;
+  for (const r of raw2.slice(0, MAX_STANCE_ALIASES)) {
+    const v2 = validateStanceAlias(r);
+    if (v2.ok) accepted.push(v2.alias);
+    else dropped++;
+  }
+  return { accepted, dropped: dropped + Math.max(0, raw2.length - MAX_STANCE_ALIASES) };
+}
 function stanceIdOf(row) {
   const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
   return `st_${crypto5.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
@@ -35826,6 +35847,14 @@ function deriveReviseContent(old, supplied) {
   }
   return content;
 }
+function sanitizeConceptSuggestedAliases(concept) {
+  if (!concept || typeof concept !== "object" || Array.isArray(concept)) return;
+  const c = concept;
+  if (!("suggestedAliases" in c)) return;
+  const { accepted } = suggestedAliasesOf(c.suggestedAliases);
+  if (accepted.length > 0) c.suggestedAliases = accepted;
+  else delete c.suggestedAliases;
+}
 function finalizeReviseContent(old, content) {
   if (old.type === "changeset") {
     delete content.reviewState;
@@ -35835,6 +35864,22 @@ function finalizeReviseContent(old, content) {
     delete content.decisionId;
     const oldStakes = old.content?.stakes;
     if (content.stakes === void 0 && oldStakes !== void 0) content.stakes = oldStakes;
+    for (const opt of content.options) {
+      if (opt && typeof opt === "object") sanitizeConceptSuggestedAliases(opt.concept);
+    }
+  } else if (old.type === "debrief" && Array.isArray(content.sections)) {
+    for (const sec of content.sections) {
+      if (!sec || typeof sec !== "object") continue;
+      const concepts = sec.concepts;
+      if (!Array.isArray(concepts)) continue;
+      for (const concept of concepts) {
+        if (concept && typeof concept === "object" && !Array.isArray(concept)) {
+          delete concept.suggestedAliases;
+        }
+      }
+    }
+  } else {
+    sanitizeConceptSuggestedAliases(content.concept);
   }
   return content;
 }
@@ -36887,9 +36932,32 @@ var PresentOptionsInputSchema = external_exports.object({
   })).min(2).max(4),
   stakes: external_exports.enum(["low", "medium", "high"]).optional()
 });
+function sanitizeConceptInput(raw2) {
+  if (!raw2 || typeof raw2 !== "object" || Array.isArray(raw2)) return raw2;
+  const obj2 = raw2;
+  if (obj2.suggestedAliases === void 0) return raw2;
+  const { accepted } = suggestedAliasesOf(obj2.suggestedAliases);
+  const seen = /* @__PURE__ */ new Set();
+  const deduped = [];
+  for (const a of accepted) {
+    const key2 = a.toLowerCase();
+    if (seen.has(key2)) continue;
+    seen.add(key2);
+    deduped.push(a);
+  }
+  const { suggestedAliases: _dropped, ...rest } = obj2;
+  return deduped.length > 0 ? { ...rest, suggestedAliases: deduped } : rest;
+}
 function validatePresentOptionsInput(args) {
   const aliased = aliasField(args, "question", "context");
-  const result2 = PresentOptionsInputSchema.safeParse(aliased);
+  const aliasedObj = aliased && typeof aliased === "object" && !Array.isArray(aliased) ? aliased : null;
+  const candidate = aliasedObj && Array.isArray(aliasedObj.options) ? {
+    ...aliasedObj,
+    options: aliasedObj.options.map(
+      (opt) => opt && typeof opt === "object" && !Array.isArray(opt) && opt.concept !== void 0 ? { ...opt, concept: sanitizeConceptInput(opt.concept) } : opt
+    )
+  } : aliased;
+  const result2 = PresentOptionsInputSchema.safeParse(candidate);
   if (result2.success) return admit("present_options", result2.data);
   const truncated = detectTruncatedCall("present_options", aliased, "context", "options");
   if (truncated) return { ok: false, error: truncated };
@@ -36947,7 +37015,7 @@ function validatePresentCodeChangeInput(args) {
     reasoning: args?.reasoning,
     confidence: args?.confidence,
     // Y5 — pass the agent-supplied concept through so the artifact carries it.
-    concept: args?.concept
+    concept: sanitizeConceptInput(args?.concept)
   });
   if (result2.success) return admit("present_code_change", result2.data);
   return { ok: false, error: formatValidationError("present_code_change", result2.error, EXAMPLE_CODE_CHANGE, args) };
@@ -37090,7 +37158,7 @@ function validatePresentPageInput(args) {
     summary: args?.summary,
     html: args?.html,
     path: args?.path,
-    concept: args?.concept
+    concept: sanitizeConceptInput(args?.concept)
   });
   if (!result2.success) {
     return { ok: false, error: formatValidationError("present_page", result2.error, EXAMPLE_PAGE, args) };
@@ -37126,7 +37194,7 @@ function validateRevisePageInput(args) {
     title: args?.title,
     summary: args?.summary,
     html: args?.html,
-    concept: args?.concept
+    concept: sanitizeConceptInput(args?.concept)
   });
   if (!result2.success) {
     return { ok: false, error: formatValidationError("revise_artifact", result2.error, EXAMPLE_PAGE, args) };
@@ -37139,7 +37207,7 @@ function validateLogReasoningInput(args) {
   const result2 = ReasoningContentSchema.safeParse({
     action: args?.action,
     reasoning: args?.reasoning,
-    concept: args?.concept,
+    concept: sanitizeConceptInput(args?.concept),
     evidence: args?.evidence,
     relatesTo: args?.relatesTo,
     alternativesConsidered: args?.alternativesConsidered,
@@ -53233,8 +53301,8 @@ function createDaemon(deps) {
     for (const [sessionId, store] of sessions.entries()) {
       try {
         const meta3 = sessionMeta.get(sessionId);
-        const named = [meta3?.label, meta3?.title].find((t) => t && t.trim() && t !== sessionId);
-        const label = (named ?? "").trim().slice(0, 200);
+        const named = meta3?.label && meta3.label.trim() && meta3.label !== sessionId ? meta3.label : "";
+        const label = named.trim().slice(0, 200);
         selfSessions.push({
           sessionId,
           ...label ? { label } : {},

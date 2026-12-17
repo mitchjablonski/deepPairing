@@ -21935,9 +21935,12 @@ var SpecContentSchema = external_exports.object({
    *  back-compat (absent = none declared; old specs render unchanged). */
   edgePaths: external_exports.array(SpecEdgePathSchema).optional().describe("Edge paths & interaction risks: every state/transition, call path (early returns, wake/long-poll, filtered views), input you don't control, and mode where the change is inert")
 });
-var ReasoningConceptSchema = external_exports.object({
+var DebriefConceptSchema = external_exports.object({
   name: external_exports.string().describe("The concept name (e.g. 'dependency inversion', 'optimistic UI', 'debounce vs throttle')"),
   oneLineExplanation: external_exports.string().optional().describe("One-sentence plain-English explanation for a developer who may not know the concept")
+});
+var ReasoningConceptSchema = DebriefConceptSchema.extend({
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional().describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses).")
 });
 var ReasoningRelationSchema = external_exports.object({
   artifactId: external_exports.string(),
@@ -21970,7 +21973,8 @@ var DecisionOptionConceptSchema = external_exports.object({
   // empty string is worse than no concept at all — it pollutes the ledger
   // with a row that can never match anything, blocking nothing.
   name: external_exports.string().min(1).describe("The underlying pattern (e.g. 'argon2id for password hashing', 'optimistic UI')"),
-  oneLineExplanation: external_exports.string().optional().describe("Plain-English so the human learns the pattern, not just the option")
+  oneLineExplanation: external_exports.string().optional().describe("Plain-English so the human learns the pattern, not just the option"),
+  suggestedAliases: external_exports.array(external_exports.string()).max(12).optional().describe("Optional. Other short names for the same approach (inert until the human explicitly picks one at reject time; an alias asks, never refuses).")
 });
 var DecisionOptionBaseSchema = external_exports.object({
   id: external_exports.string().describe("Stable id \u2014 discussion threads anchor to it; KEEP IT ACROSS REVISIONS so a comment thread on an option survives a tune"),
@@ -22057,7 +22061,7 @@ var DebriefSectionSchema = external_exports.object({
   /** Named concepts applied here — same shape as reasoning/decision concepts so
    *  the UI reuses ConceptCallout. THE learning lever: name the pattern, not just
    *  the fix. */
-  concepts: external_exports.array(ReasoningConceptSchema).optional(),
+  concepts: external_exports.array(DebriefConceptSchema).optional(),
   /** Code evidence for this section (file:line + snippet + explanation), rendered
    *  through the shared Evidence/CommentableCode stack. Accepts a legacy string
    *  reference or a rich Evidence object (EvidenceInputSchema). */
@@ -23043,7 +23047,12 @@ function coerceConcept(v2) {
   if (!name)
     return void 0;
   const oneLineExplanation = optStr(v2.oneLineExplanation);
-  return oneLineExplanation ? { name, oneLineExplanation } : { name };
+  const suggestedAliases = strArr(v2.suggestedAliases).map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 12);
+  return {
+    name,
+    ...oneLineExplanation ? { oneLineExplanation } : {},
+    ...suggestedAliases.length > 0 ? { suggestedAliases } : {}
+  };
 }
 function coerceFinding(v2) {
   const f = obj(v2);
@@ -23524,8 +23533,12 @@ function coerceChangesetContent(raw) {
 function coerceConcepts(v2) {
   if (!Array.isArray(v2))
     return void 0;
-  const out = v2.map(coerceConcept).filter((c) => !!c);
-  return out;
+  return v2.map((item) => {
+    const c = coerceConcept(item);
+    if (!c)
+      return void 0;
+    return c.oneLineExplanation ? { name: c.name, oneLineExplanation: c.oneLineExplanation } : { name: c.name };
+  }).filter((c) => !!c);
 }
 function coerceEvidenceInputs(v2) {
   if (!Array.isArray(v2))
@@ -23622,12 +23635,9 @@ function coercePageContent(raw) {
     out.summary = c.summary;
   if (typeof c.sourcePath === "string" && c.sourcePath.trim())
     out.sourcePath = c.sourcePath;
-  const concept = obj(c.concept);
-  if (typeof concept.name === "string" && concept.name.trim()) {
-    out.concept = {
-      name: concept.name,
-      ...typeof concept.oneLineExplanation === "string" ? { oneLineExplanation: concept.oneLineExplanation } : {}
-    };
+  const concept = coerceConcept(c.concept);
+  if (concept && concept.name.trim()) {
+    out.concept = concept;
   }
   return out;
 }
@@ -30540,7 +30550,7 @@ import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/version.ts
-var SERVER_VERSION = "0.1.86";
+var SERVER_VERSION = "0.1.88";
 function parseSemver(v2) {
   const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(v2);
   if (!m) return null;
@@ -33095,6 +33105,301 @@ function getAdvisoryRecall() {
 
 // src/mcp/proposal-resolution.ts
 import { createHash as createHash2 } from "node:crypto";
+
+// src/store/stance-add.ts
+import crypto2 from "node:crypto";
+
+// src/secret-scan.ts
+var PATTERNS = [
+  { re: /\bsk-[A-Za-z0-9_-]{16,}/, pattern: "sk-", label: "OpenAI / Anthropic-shape API key" },
+  { re: /\bAKIA[0-9A-Z]{12,20}\b/, pattern: "AKIA", label: "AWS access key id" },
+  { re: /\bghp_[A-Za-z0-9]{20,}/, pattern: "ghp_", label: "GitHub personal access token" },
+  { re: /\bgho_[A-Za-z0-9]{20,}/, pattern: "gho_", label: "GitHub OAuth token" },
+  { re: /\bglpat-[A-Za-z0-9_-]{20,}/, pattern: "glpat-", label: "GitLab personal access token" },
+  { re: /\bya29\.[A-Za-z0-9_-]{20,}/, pattern: "ya29.", label: "Google OAuth access token" },
+  { re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/, pattern: "PEM", label: "Private key (PEM)" },
+  // #160 — conservative expansion (see the noise-tradeoff note above).
+  // Stripe LIVE mode only: sk_test_ is deliberately out (docs/test snippets
+  // quote it constantly; a leaked test key is not the launch-day tweet).
+  { re: /\bsk_live_[A-Za-z0-9]{16,}/, pattern: "sk_live_", label: "Stripe live secret key" },
+  // Slack token families: bot (xoxb), user (xoxp), app (xoxa), refresh (xoxr),
+  // signing/session (xoxs). Requires token-length payload after the dash so
+  // prose like "tokens start with xoxb-" never trips it.
+  { re: /\bxox[bpars]-[A-Za-z0-9][A-Za-z0-9-]{9,}/, pattern: "xox", label: "Slack token" },
+  // npm automation tokens: npm_ + 36 base62 chars, NO underscores — which is
+  // exactly what keeps npm_config_registry / npm_package_name (real env vars
+  // in every npm lifecycle script) out.
+  { re: /\bnpm_[A-Za-z0-9]{30,}/, pattern: "npm_", label: "npm access token" },
+  // GitHub fine-grained PAT: github_pat_ + 22 base62 + "_" + 59 base62.
+  // The exact 22-char first segment is required so a prose placeholder like
+  // "github_pat_your_token_here" can't match.
+  { re: /\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{30,}/, pattern: "github_pat_", label: "GitHub fine-grained personal access token" },
+  // GCP service-account JSON: the "private_key" field whose VALUE is a PEM
+  // opener. `"private_key_id"` (sibling field, non-secret hex) can't match —
+  // the field name must end exactly at the closing quote.
+  { re: /"private_key"\s*:\s*"-----BEGIN/, pattern: '"private_key"', label: "GCP service-account key (JSON)" },
+  // Signed JWT: three base64url segments. Collision-prone as a bare
+  // three-dotted-segments shape, so BOTH the header and payload segments must
+  // start with `eyJ` (base64url of `{"`) and the signature must be present
+  // and token-length — an unsigned/two-segment example never matches.
+  { re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/, pattern: "eyJ", label: "JWT (signed)" }
+];
+function lineOfIndex(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+function scanForSecrets(text) {
+  if (typeof text !== "string" || text.length === 0) return [];
+  const matches = [];
+  for (const { re, pattern, label } of PATTERNS) {
+    const m = re.exec(text);
+    if (m) {
+      matches.push({ pattern, label, line: lineOfIndex(text, m.index) });
+    }
+  }
+  return matches;
+}
+var DEFAULT_SCAN_DEPTH = 14;
+function scanContentForSecrets(content, maxDepth = DEFAULT_SCAN_DEPTH) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  const walk = (value, fieldPath, depth) => {
+    if (depth > maxDepth || value == null) return;
+    if (typeof value === "string") {
+      for (const m of scanForSecrets(value)) {
+        if (seen.has(m.pattern)) continue;
+        seen.add(m.pattern);
+        out.push(fieldPath ? { ...m, field: fieldPath } : m);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((v2, i) => walk(v2, `${fieldPath}[${i}]`, depth + 1));
+      return;
+    }
+    if (typeof value === "object") {
+      for (const [k, v2] of Object.entries(value)) {
+        walk(v2, fieldPath ? `${fieldPath}.${k}` : k, depth + 1);
+      }
+    }
+  };
+  walk(content, "", 0);
+  return out;
+}
+
+// src/store/stance-add.ts
+var STANCE_CONCEPT_MIN = 3;
+var STANCE_CONCEPT_MAX = 120;
+var STANCE_REASON_MIN = 3;
+var STANCE_REASON_MAX = 280;
+var STANCE_USAGE = "<what to avoid> -- <why>";
+var MAX_PROJECT_STANCES = 200;
+function isPublishableStance(addedVia, requestedBy) {
+  return addedVia !== "mcp" && requestedBy !== "unknown";
+}
+var RECOVERY_PROBES = [
+  "deeppairing doctor --fix",
+  "/deeppairing:doctor",
+  "/deeppairing:stance",
+  "/deeppairing:reject",
+  "deeppairing stance allow",
+  "deeppairing stance exceptions revoke",
+  "deeppairing stance add",
+  "deeppairing stance list",
+  "deeppairing stance retire",
+  "deeppairing philosophy remove",
+  "deeppairing philosophy publish off",
+  "Allow this proposal once",
+  "Retire this stance",
+  "check_feedback",
+  "record_stance",
+  ".deeppairing/preferences.json",
+  ".deeppairing/team.json"
+];
+var HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u;
+function tidy(s) {
+  return s.replace(/\s+/g, " ").trim();
+}
+function parseStanceArguments(raw) {
+  if (Array.isArray(raw)) {
+    const at = raw.indexOf("--");
+    if (at >= 0) return { what: raw.slice(0, at).join(" "), why: raw.slice(at + 1).join(" ") };
+    return parseStanceArguments(raw.join(" "));
+  }
+  const m = /^([\s\S]*?)\s--(?:\s+|$)([\s\S]*)$/.exec(` ${raw}`);
+  if (!m) return { what: raw, why: "" };
+  return { what: m[1].slice(1), why: m[2] };
+}
+function validateStanceInput(input) {
+  if (typeof input.what !== "string" || typeof input.why !== "string") {
+    return { ok: false, error: `Both what to avoid and why are required, as text: ${STANCE_USAGE}.` };
+  }
+  const visible = (s) => s.replace(/[\t\n\r]/g, " ");
+  if (HIDDEN_CHARS.test(visible(input.what)) || HIDDEN_CHARS.test(visible(input.why))) {
+    return { ok: false, error: "The stance contains control or invisible characters. Type it again as plain text." };
+  }
+  const concept = tidy(input.what);
+  const reason = tidy(input.why);
+  if (!concept) return { ok: false, error: `Say what to avoid: ${STANCE_USAGE}.` };
+  if (!reason) {
+    return { ok: false, error: `A reason is required after " -- ": ${STANCE_USAGE}. It is quoted back whenever the stance fires.` };
+  }
+  if (concept.length < STANCE_CONCEPT_MIN) return { ok: false, error: `What to avoid is too short (at least ${STANCE_CONCEPT_MIN} characters).` };
+  if (concept.length > STANCE_CONCEPT_MAX) {
+    return { ok: false, error: `What to avoid is ${concept.length} characters; keep it to a short phrase (at most ${STANCE_CONCEPT_MAX}). The gate matches words, so name the approach in the words the agent would use.` };
+  }
+  if (reason.length < STANCE_REASON_MIN) return { ok: false, error: `The reason is too short (at least ${STANCE_REASON_MIN} characters).` };
+  if (reason.length > STANCE_REASON_MAX) return { ok: false, error: `The reason is ${reason.length} characters; keep it to ${STANCE_REASON_MAX} or fewer.` };
+  if (scanForSecrets(concept).length > 0 || scanForSecrets(reason).length > 0) {
+    return { ok: false, error: "The stance looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  if (meaningfulTokens(concept).length === 0) {
+    return { ok: false, error: `"${concept}" has no word the gate can match on (only short or common words). Name the approach, e.g. "global mutable state for config".` };
+  }
+  if (concept.includes(":")) {
+    const specific = concept.split(":").slice(1).join(":").trim();
+    if (meaningfulTokens(specific).length === 0) {
+      return { ok: false, error: `The part after the colon, "${specific}", has no word the gate can match on (only short or common words). The gate matches that part on its own, so name the approach there, e.g. "Cache backend: Redis".` };
+    }
+  }
+  const recovery = findRejectedApproachMatch([...RECOVERY_PROBES], [{ description: concept, concept }]);
+  if (recovery) {
+    return { ok: false, error: `"${concept}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never block. Name the approach more specifically.` };
+  }
+  return { ok: true, concept, reason };
+}
+function validateStanceAlias(raw) {
+  if (typeof raw !== "string") return { ok: false, error: "An alias must be text." };
+  if (HIDDEN_CHARS.test(raw.replace(/[\t\n\r]/g, " "))) {
+    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
+  }
+  const alias = tidy(raw);
+  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
+    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
+  }
+  if (alias.length > STANCE_ALIAS_MAX) {
+    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
+  }
+  if (scanForSecrets(alias).length > 0) {
+    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
+  }
+  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
+  if (recovery) {
+    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
+  }
+  return { ok: true, alias };
+}
+function describeStanceCoverage(concept) {
+  const lower = concept.toLowerCase();
+  const specific = lower.includes(":") ? lower.split(":").slice(1).join(":").trim() : "";
+  const tokens = [...new Set(meaningfulTokens(concept))];
+  const lines = [
+    `Catches: a present_* proposal, or an Edit/Write/MultiEdit, whose text contains the phrase "${concept}" (whole words, any case). A present_* proposal is refused; a direct edit pauses for your answer.`
+  ];
+  if (specific) lines.push(`Catches: the part after the colon, "${specific}", on its own (the part before it is treated as a category).`);
+  if (containmentBlockAllowed(concept)) {
+    lines.push(`Catches: one line or sentence containing all of these words in any order, with simple word forms (state/states, query/queries, skip/skipping, handle/handling) and a few standard abbreviations (db/database, config/configuration, gql/graphql, lint/linter): ${tokens.join(", ")}. The words spread across different lines or sentences don't count.`);
+  } else {
+    lines.push("Single-word stance: only the word itself, or a proposal naming exactly this concept, is caught.");
+  }
+  lines.push("Also caught: a short proposal field (a title or option name) made only of words from this phrase, in order.");
+  lines.push(`Asks instead of refusing: a match in a removing or replacing context, when the word ("remove", "replace", "stop", "prevent", "don't", "instead of", \u2026) comes before the match in the same clause. A word that trails the match ("\u2026 to avoid noisy logs") doesn't count. A direct edit pauses for your answer even in strict-stop mode; a present_* proposal is admitted with a note naming this stance. A proposal that names "${concept}" as its own concept is still refused.`);
+  lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
+  return lines;
+}
+function suggestedAliasesOf(raw) {
+  if (!Array.isArray(raw)) return { accepted: [], dropped: raw === void 0 ? 0 : 1 };
+  const accepted = [];
+  let dropped = 0;
+  for (const r of raw.slice(0, MAX_STANCE_ALIASES)) {
+    const v2 = validateStanceAlias(r);
+    if (v2.ok) accepted.push(v2.alias);
+    else dropped++;
+  }
+  return { accepted, dropped: dropped + Math.max(0, raw.length - MAX_STANCE_ALIASES) };
+}
+async function recordStance(store, input) {
+  const v2 = validateStanceInput(input);
+  if (!v2.ok) return { status: "invalid", error: v2.error };
+  const suggested = suggestedAliasesOf(input.suggestedAliases);
+  const result = await store.addStance({
+    concept: v2.concept,
+    reason: v2.reason,
+    addedVia: input.addedVia,
+    requestedBy: input.requestedBy,
+    maxRows: MAX_PROJECT_STANCES,
+    ...suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {},
+    ...input.confirmedAliases?.length ? { confirmedAliases: input.confirmedAliases } : {}
+  });
+  if (result.status === "aliases_full") {
+    return {
+      status: "invalid",
+      error: `This stance already has other names: a stance can have at most ${result.max} aliases (this would make ${result.count}). Remove one first (\`deeppairing stance alias <id> remove <alias>\`), then add this again.`
+    };
+  }
+  if (result.status === "cap_reached") {
+    return {
+      status: "invalid",
+      error: `This project already has ${result.count} stances (from every source); an add is refused once it has ${MAX_PROJECT_STANCES}, because more would slow the edit hook toward failing open. Retire ones you no longer need ("Retire this stance" in the companion's gate log, or edit .deeppairing/preferences.json), then add this again.`
+    };
+  }
+  if (result.status === "recorded" || result.status === "widened") {
+    return { status: result.status, row: result.row, publishable: isPublishableStance(input.addedVia, input.requestedBy) };
+  }
+  return { status: result.status, row: result.row };
+}
+function stanceIdOf(row) {
+  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
+  return `st_${crypto2.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
+}
+function stanceProvenance(r) {
+  const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
+  if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
+  if (r.addedVia === "mcp") return `added with /deeppairing:reject (record_stance), requested by: ${who}`;
+  if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
+  return "rejected in the companion";
+}
+function formatRecordStanceOutcome(outcome, scope, options) {
+  if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
+  const row = outcome.row;
+  const id = stanceIdOf(row);
+  const name = row.concept ?? row.description;
+  if (outcome.status === "reason_added") {
+    return {
+      ok: true,
+      text: `${scope} already had the stance "${name}" with no reason recorded. Added yours: "${row.reason}". Nothing else about it changed.`
+    };
+  }
+  if (outcome.status === "widened") {
+    return {
+      ok: true,
+      text: `${scope} already had "${name}" as a page rule-out, which only refused pages containing it. It is now an ordinary stance: any proposal naming it is refused (reason: "${row.reason ?? ""}"). ` + (outcome.publishable ? "It can now be published to the cross-project ledger if this project publishes." : "It is still not published to the cross-project ledger, because who asked for it can't be verified.")
+    };
+  }
+  if (outcome.status === "exists") {
+    return {
+      ok: true,
+      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` + (options?.includeCliRetireHint ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)` : `retire it in the companion ("Retire this stance" in the gate log)`) + " and add it again."
+    };
+  }
+  return {
+    ok: true,
+    text: [
+      "Stance recorded.",
+      `  ID:      ${id}`,
+      `  Concept: "${name}"`,
+      `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
+      `  Scope:   ${scope} only (.deeppairing/preferences.json). ` + (outcome.publishable ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger." : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
+      ...describeStanceCoverage(name).map((l) => `  ${l}`),
+      options?.includeCliRetireHint ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).` : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
+    ].join("\n")
+  };
+}
+
+// src/mcp/proposal-resolution.ts
 function stableStringify(v2) {
   if (v2 === null || typeof v2 !== "object") {
     const s = JSON.stringify(v2);
@@ -33211,6 +33516,14 @@ function deriveReviseContent(old, supplied) {
   }
   return content;
 }
+function sanitizeConceptSuggestedAliases(concept) {
+  if (!concept || typeof concept !== "object" || Array.isArray(concept)) return;
+  const c = concept;
+  if (!("suggestedAliases" in c)) return;
+  const { accepted } = suggestedAliasesOf(c.suggestedAliases);
+  if (accepted.length > 0) c.suggestedAliases = accepted;
+  else delete c.suggestedAliases;
+}
 function finalizeReviseContent(old, content) {
   if (old.type === "changeset") {
     delete content.reviewState;
@@ -33220,6 +33533,22 @@ function finalizeReviseContent(old, content) {
     delete content.decisionId;
     const oldStakes = old.content?.stakes;
     if (content.stakes === void 0 && oldStakes !== void 0) content.stakes = oldStakes;
+    for (const opt of content.options) {
+      if (opt && typeof opt === "object") sanitizeConceptSuggestedAliases(opt.concept);
+    }
+  } else if (old.type === "debrief" && Array.isArray(content.sections)) {
+    for (const sec of content.sections) {
+      if (!sec || typeof sec !== "object") continue;
+      const concepts = sec.concepts;
+      if (!Array.isArray(concepts)) continue;
+      for (const concept of concepts) {
+        if (concept && typeof concept === "object" && !Array.isArray(concept)) {
+          delete concept.suggestedAliases;
+        }
+      }
+    }
+  } else {
+    sanitizeConceptSuggestedAliases(content.concept);
   }
   return content;
 }
@@ -33611,7 +33940,7 @@ async function revisionNudge(store, type, title, excludeId) {
 }
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/index.js
-import { webcrypto as crypto2 } from "node:crypto";
+import { webcrypto as crypto3 } from "node:crypto";
 
 // ../../node_modules/.pnpm/nanoid@5.1.7/node_modules/nanoid/url-alphabet/index.js
 var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
@@ -33623,10 +33952,10 @@ var poolOffset;
 function fillPool(bytes) {
   if (!pool || pool.length < bytes) {
     pool = Buffer.allocUnsafe(bytes * POOL_SIZE_MULTIPLIER);
-    crypto2.getRandomValues(pool);
+    crypto3.getRandomValues(pool);
     poolOffset = 0;
   } else if (poolOffset + bytes > pool.length) {
-    crypto2.getRandomValues(pool);
+    crypto3.getRandomValues(pool);
     poolOffset = 0;
   }
   poolOffset += bytes;
@@ -34139,9 +34468,32 @@ var PresentOptionsInputSchema = external_exports.object({
   })).min(2).max(4),
   stakes: external_exports.enum(["low", "medium", "high"]).optional()
 });
+function sanitizeConceptInput(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj2 = raw;
+  if (obj2.suggestedAliases === void 0) return raw;
+  const { accepted } = suggestedAliasesOf(obj2.suggestedAliases);
+  const seen = /* @__PURE__ */ new Set();
+  const deduped = [];
+  for (const a of accepted) {
+    const key2 = a.toLowerCase();
+    if (seen.has(key2)) continue;
+    seen.add(key2);
+    deduped.push(a);
+  }
+  const { suggestedAliases: _dropped, ...rest } = obj2;
+  return deduped.length > 0 ? { ...rest, suggestedAliases: deduped } : rest;
+}
 function validatePresentOptionsInput(args) {
   const aliased = aliasField(args, "question", "context");
-  const result = PresentOptionsInputSchema.safeParse(aliased);
+  const aliasedObj = aliased && typeof aliased === "object" && !Array.isArray(aliased) ? aliased : null;
+  const candidate = aliasedObj && Array.isArray(aliasedObj.options) ? {
+    ...aliasedObj,
+    options: aliasedObj.options.map(
+      (opt) => opt && typeof opt === "object" && !Array.isArray(opt) && opt.concept !== void 0 ? { ...opt, concept: sanitizeConceptInput(opt.concept) } : opt
+    )
+  } : aliased;
+  const result = PresentOptionsInputSchema.safeParse(candidate);
   if (result.success) return admit("present_options", result.data);
   const truncated = detectTruncatedCall("present_options", aliased, "context", "options");
   if (truncated) return { ok: false, error: truncated };
@@ -34199,7 +34551,7 @@ function validatePresentCodeChangeInput(args) {
     reasoning: args?.reasoning,
     confidence: args?.confidence,
     // Y5 — pass the agent-supplied concept through so the artifact carries it.
-    concept: args?.concept
+    concept: sanitizeConceptInput(args?.concept)
   });
   if (result.success) return admit("present_code_change", result.data);
   return { ok: false, error: formatValidationError("present_code_change", result.error, EXAMPLE_CODE_CHANGE, args) };
@@ -34342,7 +34694,7 @@ function validatePresentPageInput(args) {
     summary: args?.summary,
     html: args?.html,
     path: args?.path,
-    concept: args?.concept
+    concept: sanitizeConceptInput(args?.concept)
   });
   if (!result.success) {
     return { ok: false, error: formatValidationError("present_page", result.error, EXAMPLE_PAGE, args) };
@@ -34378,7 +34730,7 @@ function validateRevisePageInput(args) {
     title: args?.title,
     summary: args?.summary,
     html: args?.html,
-    concept: args?.concept
+    concept: sanitizeConceptInput(args?.concept)
   });
   if (!result.success) {
     return { ok: false, error: formatValidationError("revise_artifact", result.error, EXAMPLE_PAGE, args) };
@@ -34391,7 +34743,7 @@ function validateLogReasoningInput(args) {
   const result = ReasoningContentSchema.safeParse({
     action: args?.action,
     reasoning: args?.reasoning,
-    concept: args?.concept,
+    concept: sanitizeConceptInput(args?.concept),
     evidence: args?.evidence,
     relatesTo: args?.relatesTo,
     alternativesConsidered: args?.alternativesConsidered,
@@ -34561,12 +34913,13 @@ async function maybeUpdateTaskStatus(_server, _artifactId, _store) {
 async function handleLogReasoning(ctx, args) {
   const validated = validateLogReasoningInput(args);
   if (!validated.ok) return validated.error;
+  const { concept } = validated.data;
   const id = `art_${nanoid3(10)}`;
   const relatedIds = args?.relatesTo?.artifactId ? [args.relatesTo.artifactId] : void 0;
   const content = {
     action: args?.action,
     reasoning: args?.reasoning,
-    concept: args?.concept,
+    ...concept !== void 0 ? { concept } : {},
     evidence: args?.evidence,
     relatesTo: args?.relatesTo,
     alternativesConsidered: args?.alternativesConsidered ?? [],
@@ -35384,87 +35737,6 @@ function sanitizeSnapshotSvg(input, opts) {
   if (ctx.refusedLabels || ctx.drawn === 0) return null;
   if (!out.startsWith("<svg")) return null;
   return opts.standalone ? `<svg xmlns="http://www.w3.org/2000/svg"${out.slice(4)}` : out;
-}
-
-// src/secret-scan.ts
-var PATTERNS = [
-  { re: /\bsk-[A-Za-z0-9_-]{16,}/, pattern: "sk-", label: "OpenAI / Anthropic-shape API key" },
-  { re: /\bAKIA[0-9A-Z]{12,20}\b/, pattern: "AKIA", label: "AWS access key id" },
-  { re: /\bghp_[A-Za-z0-9]{20,}/, pattern: "ghp_", label: "GitHub personal access token" },
-  { re: /\bgho_[A-Za-z0-9]{20,}/, pattern: "gho_", label: "GitHub OAuth token" },
-  { re: /\bglpat-[A-Za-z0-9_-]{20,}/, pattern: "glpat-", label: "GitLab personal access token" },
-  { re: /\bya29\.[A-Za-z0-9_-]{20,}/, pattern: "ya29.", label: "Google OAuth access token" },
-  { re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/, pattern: "PEM", label: "Private key (PEM)" },
-  // #160 — conservative expansion (see the noise-tradeoff note above).
-  // Stripe LIVE mode only: sk_test_ is deliberately out (docs/test snippets
-  // quote it constantly; a leaked test key is not the launch-day tweet).
-  { re: /\bsk_live_[A-Za-z0-9]{16,}/, pattern: "sk_live_", label: "Stripe live secret key" },
-  // Slack token families: bot (xoxb), user (xoxp), app (xoxa), refresh (xoxr),
-  // signing/session (xoxs). Requires token-length payload after the dash so
-  // prose like "tokens start with xoxb-" never trips it.
-  { re: /\bxox[bpars]-[A-Za-z0-9][A-Za-z0-9-]{9,}/, pattern: "xox", label: "Slack token" },
-  // npm automation tokens: npm_ + 36 base62 chars, NO underscores — which is
-  // exactly what keeps npm_config_registry / npm_package_name (real env vars
-  // in every npm lifecycle script) out.
-  { re: /\bnpm_[A-Za-z0-9]{30,}/, pattern: "npm_", label: "npm access token" },
-  // GitHub fine-grained PAT: github_pat_ + 22 base62 + "_" + 59 base62.
-  // The exact 22-char first segment is required so a prose placeholder like
-  // "github_pat_your_token_here" can't match.
-  { re: /\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{30,}/, pattern: "github_pat_", label: "GitHub fine-grained personal access token" },
-  // GCP service-account JSON: the "private_key" field whose VALUE is a PEM
-  // opener. `"private_key_id"` (sibling field, non-secret hex) can't match —
-  // the field name must end exactly at the closing quote.
-  { re: /"private_key"\s*:\s*"-----BEGIN/, pattern: '"private_key"', label: "GCP service-account key (JSON)" },
-  // Signed JWT: three base64url segments. Collision-prone as a bare
-  // three-dotted-segments shape, so BOTH the header and payload segments must
-  // start with `eyJ` (base64url of `{"`) and the signature must be present
-  // and token-length — an unsigned/two-segment example never matches.
-  { re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/, pattern: "eyJ", label: "JWT (signed)" }
-];
-function lineOfIndex(text, index) {
-  let line = 1;
-  for (let i = 0; i < index; i++) {
-    if (text.charCodeAt(i) === 10) line++;
-  }
-  return line;
-}
-function scanForSecrets(text) {
-  if (typeof text !== "string" || text.length === 0) return [];
-  const matches = [];
-  for (const { re, pattern, label } of PATTERNS) {
-    const m = re.exec(text);
-    if (m) {
-      matches.push({ pattern, label, line: lineOfIndex(text, m.index) });
-    }
-  }
-  return matches;
-}
-var DEFAULT_SCAN_DEPTH = 14;
-function scanContentForSecrets(content, maxDepth = DEFAULT_SCAN_DEPTH) {
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  const walk = (value, fieldPath, depth) => {
-    if (depth > maxDepth || value == null) return;
-    if (typeof value === "string") {
-      for (const m of scanForSecrets(value)) {
-        if (seen.has(m.pattern)) continue;
-        seen.add(m.pattern);
-        out.push(fieldPath ? { ...m, field: fieldPath } : m);
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      value.forEach((v2, i) => walk(v2, `${fieldPath}[${i}]`, depth + 1));
-      return;
-    }
-    if (typeof value === "object") {
-      for (const [k, v2] of Object.entries(value)) {
-        walk(v2, fieldPath ? `${fieldPath}.${k}` : k, depth + 1);
-      }
-    }
-  };
-  walk(content, "", 0);
-  return out;
 }
 
 // src/export/format-html.ts
@@ -38340,7 +38612,7 @@ function formatLearnings(state) {
 }
 
 // src/export/html-export.ts
-import crypto3 from "node:crypto";
+import crypto4 from "node:crypto";
 import fs11 from "node:fs";
 import path11 from "node:path";
 var MAX_TRACE_LOOKUPS = 200;
@@ -38441,7 +38713,7 @@ async function assembleSessionHtml(state, options = {}) {
   });
 }
 function htmlExportFileName(sessionId, generatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const token = crypto3.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
+  const token = crypto4.createHash("sha1").update(String(sessionId)).digest("hex").slice(0, 8);
   const day = generatedAt.slice(0, 10);
   return `deeppairing-session-${day}-${token}.html`;
 }
@@ -42476,216 +42748,6 @@ function validateReviewPostResult(identity, result) {
   return parsed;
 }
 
-// src/store/stance-add.ts
-import crypto4 from "node:crypto";
-var STANCE_CONCEPT_MIN = 3;
-var STANCE_CONCEPT_MAX = 120;
-var STANCE_REASON_MIN = 3;
-var STANCE_REASON_MAX = 280;
-var STANCE_USAGE = "<what to avoid> -- <why>";
-var MAX_PROJECT_STANCES = 200;
-function isPublishableStance(addedVia, requestedBy) {
-  return addedVia !== "mcp" && requestedBy !== "unknown";
-}
-var RECOVERY_PROBES = [
-  "deeppairing doctor --fix",
-  "/deeppairing:doctor",
-  "/deeppairing:stance",
-  "/deeppairing:reject",
-  "deeppairing stance allow",
-  "deeppairing stance exceptions revoke",
-  "deeppairing stance add",
-  "deeppairing stance list",
-  "deeppairing stance retire",
-  "deeppairing philosophy remove",
-  "deeppairing philosophy publish off",
-  "Allow this proposal once",
-  "Retire this stance",
-  "check_feedback",
-  "record_stance",
-  ".deeppairing/preferences.json",
-  ".deeppairing/team.json"
-];
-var HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u;
-function tidy(s) {
-  return s.replace(/\s+/g, " ").trim();
-}
-function parseStanceArguments(raw) {
-  if (Array.isArray(raw)) {
-    const at = raw.indexOf("--");
-    if (at >= 0) return { what: raw.slice(0, at).join(" "), why: raw.slice(at + 1).join(" ") };
-    return parseStanceArguments(raw.join(" "));
-  }
-  const m = /^([\s\S]*?)\s--(?:\s+|$)([\s\S]*)$/.exec(` ${raw}`);
-  if (!m) return { what: raw, why: "" };
-  return { what: m[1].slice(1), why: m[2] };
-}
-function validateStanceInput(input) {
-  if (typeof input.what !== "string" || typeof input.why !== "string") {
-    return { ok: false, error: `Both what to avoid and why are required, as text: ${STANCE_USAGE}.` };
-  }
-  const visible = (s) => s.replace(/[\t\n\r]/g, " ");
-  if (HIDDEN_CHARS.test(visible(input.what)) || HIDDEN_CHARS.test(visible(input.why))) {
-    return { ok: false, error: "The stance contains control or invisible characters. Type it again as plain text." };
-  }
-  const concept = tidy(input.what);
-  const reason = tidy(input.why);
-  if (!concept) return { ok: false, error: `Say what to avoid: ${STANCE_USAGE}.` };
-  if (!reason) {
-    return { ok: false, error: `A reason is required after " -- ": ${STANCE_USAGE}. It is quoted back whenever the stance fires.` };
-  }
-  if (concept.length < STANCE_CONCEPT_MIN) return { ok: false, error: `What to avoid is too short (at least ${STANCE_CONCEPT_MIN} characters).` };
-  if (concept.length > STANCE_CONCEPT_MAX) {
-    return { ok: false, error: `What to avoid is ${concept.length} characters; keep it to a short phrase (at most ${STANCE_CONCEPT_MAX}). The gate matches words, so name the approach in the words the agent would use.` };
-  }
-  if (reason.length < STANCE_REASON_MIN) return { ok: false, error: `The reason is too short (at least ${STANCE_REASON_MIN} characters).` };
-  if (reason.length > STANCE_REASON_MAX) return { ok: false, error: `The reason is ${reason.length} characters; keep it to ${STANCE_REASON_MAX} or fewer.` };
-  if (scanForSecrets(concept).length > 0 || scanForSecrets(reason).length > 0) {
-    return { ok: false, error: "The stance looks like it contains a secret (a key or token shape). Describe the approach without it." };
-  }
-  if (meaningfulTokens(concept).length === 0) {
-    return { ok: false, error: `"${concept}" has no word the gate can match on (only short or common words). Name the approach, e.g. "global mutable state for config".` };
-  }
-  if (concept.includes(":")) {
-    const specific = concept.split(":").slice(1).join(":").trim();
-    if (meaningfulTokens(specific).length === 0) {
-      return { ok: false, error: `The part after the colon, "${specific}", has no word the gate can match on (only short or common words). The gate matches that part on its own, so name the approach there, e.g. "Cache backend: Redis".` };
-    }
-  }
-  const recovery = findRejectedApproachMatch([...RECOVERY_PROBES], [{ description: concept, concept }]);
-  if (recovery) {
-    return { ok: false, error: `"${concept}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never block. Name the approach more specifically.` };
-  }
-  return { ok: true, concept, reason };
-}
-function validateStanceAlias(raw) {
-  if (typeof raw !== "string") return { ok: false, error: "An alias must be text." };
-  if (HIDDEN_CHARS.test(raw.replace(/[\t\n\r]/g, " "))) {
-    return { ok: false, error: "The alias contains control or invisible characters. Type it again as plain text." };
-  }
-  const alias = tidy(raw);
-  if (alias.length < STANCE_ALIAS_MIN || (alias.match(/[a-z0-9]/gi)?.length ?? 0) < 3) {
-    return { ok: false, error: `"${alias}" is too short for an alias (at least three letters or digits).` };
-  }
-  if (alias.length > STANCE_ALIAS_MAX) {
-    return { ok: false, error: `The alias is ${alias.length} characters; keep it to a short phrase (at most ${STANCE_ALIAS_MAX}).` };
-  }
-  if (scanForSecrets(alias).length > 0) {
-    return { ok: false, error: "The alias looks like it contains a secret (a key or token shape). Describe the approach without it." };
-  }
-  const recovery = findStanceAliasMatch([...RECOVERY_PROBES], [{ description: "alias check", aliases: [alias] }]);
-  if (recovery) {
-    return { ok: false, error: `"${alias}" would also match deepPairing's own recovery path ("${recovery.proposal}"), which a stance must never stand in front of. Name the approach more specifically.` };
-  }
-  return { ok: true, alias };
-}
-function describeStanceCoverage(concept) {
-  const lower = concept.toLowerCase();
-  const specific = lower.includes(":") ? lower.split(":").slice(1).join(":").trim() : "";
-  const tokens = [...new Set(meaningfulTokens(concept))];
-  const lines = [
-    `Catches: a present_* proposal, or an Edit/Write/MultiEdit, whose text contains the phrase "${concept}" (whole words, any case). A present_* proposal is refused; a direct edit pauses for your answer.`
-  ];
-  if (specific) lines.push(`Catches: the part after the colon, "${specific}", on its own (the part before it is treated as a category).`);
-  if (containmentBlockAllowed(concept)) {
-    lines.push(`Catches: one line or sentence containing all of these words in any order, with simple word forms (state/states, query/queries, skip/skipping, handle/handling) and a few standard abbreviations (db/database, config/configuration, gql/graphql, lint/linter): ${tokens.join(", ")}. The words spread across different lines or sentences don't count.`);
-  } else {
-    lines.push("Single-word stance: only the word itself, or a proposal naming exactly this concept, is caught.");
-  }
-  lines.push("Also caught: a short proposal field (a title or option name) made only of words from this phrase, in order.");
-  lines.push(`Asks instead of refusing: a match in a removing or replacing context, when the word ("remove", "replace", "stop", "prevent", "don't", "instead of", \u2026) comes before the match in the same clause. A word that trails the match ("\u2026 to avoid noisy logs") doesn't count. A direct edit pauses for your answer even in strict-stop mode; a present_* proposal is admitted with a note naming this stance. A proposal that names "${concept}" as its own concept is still refused.`);
-  lines.push("Won't catch: rewordings that use different words, including true paraphrases and most synonyms (this is word matching, not meaning), Bash commands, or notebook edits. If the hook errors or can't read the stance file, the edit proceeds (fail-open).");
-  return lines;
-}
-function suggestedAliasesOf(raw) {
-  if (!Array.isArray(raw)) return { accepted: [], dropped: raw === void 0 ? 0 : 1 };
-  const accepted = [];
-  let dropped = 0;
-  for (const r of raw.slice(0, MAX_STANCE_ALIASES)) {
-    const v2 = validateStanceAlias(r);
-    if (v2.ok) accepted.push(v2.alias);
-    else dropped++;
-  }
-  return { accepted, dropped: dropped + Math.max(0, raw.length - MAX_STANCE_ALIASES) };
-}
-async function recordStance(store, input) {
-  const v2 = validateStanceInput(input);
-  if (!v2.ok) return { status: "invalid", error: v2.error };
-  const suggested = suggestedAliasesOf(input.suggestedAliases);
-  const result = await store.addStance({
-    concept: v2.concept,
-    reason: v2.reason,
-    addedVia: input.addedVia,
-    requestedBy: input.requestedBy,
-    maxRows: MAX_PROJECT_STANCES,
-    ...suggested.accepted.length ? { suggestedAliases: suggested.accepted } : {},
-    ...input.confirmedAliases?.length ? { confirmedAliases: input.confirmedAliases } : {}
-  });
-  if (result.status === "aliases_full") {
-    return {
-      status: "invalid",
-      error: `This stance already has other names: a stance can have at most ${result.max} aliases (this would make ${result.count}). Remove one first (\`deeppairing stance alias <id> remove <alias>\`), then add this again.`
-    };
-  }
-  if (result.status === "cap_reached") {
-    return {
-      status: "invalid",
-      error: `This project already has ${result.count} stances (from every source); an add is refused once it has ${MAX_PROJECT_STANCES}, because more would slow the edit hook toward failing open. Retire ones you no longer need ("Retire this stance" in the companion's gate log, or edit .deeppairing/preferences.json), then add this again.`
-    };
-  }
-  if (result.status === "recorded" || result.status === "widened") {
-    return { status: result.status, row: result.row, publishable: isPublishableStance(input.addedVia, input.requestedBy) };
-  }
-  return { status: result.status, row: result.row };
-}
-function stanceIdOf(row) {
-  const payload = JSON.stringify([row.description, row.concept ?? null, row.origin ?? null]);
-  return `st_${crypto4.createHash("sha256").update(payload).digest("hex").slice(0, 10)}`;
-}
-function stanceProvenance(r) {
-  const who = r.requestedBy === "user" ? "user (self-reported)" : "unknown";
-  if (r.addedVia === "cli") return `added with \`deeppairing stance add\`, requested by: ${who}`;
-  if (r.addedVia === "mcp") return `added with /deeppairing:reject (record_stance), requested by: ${who}`;
-  if (r.sourceArtifactId) return `rejected in the companion (${r.sourceArtifactId})`;
-  return "rejected in the companion";
-}
-function formatRecordStanceOutcome(outcome, scope, options) {
-  if (outcome.status === "invalid") return { ok: false, text: `Nothing was recorded. ${outcome.error}` };
-  const row = outcome.row;
-  const id = stanceIdOf(row);
-  const name = row.concept ?? row.description;
-  if (outcome.status === "reason_added") {
-    return {
-      ok: true,
-      text: `${scope} already had the stance "${name}" with no reason recorded. Added yours: "${row.reason}". Nothing else about it changed.`
-    };
-  }
-  if (outcome.status === "widened") {
-    return {
-      ok: true,
-      text: `${scope} already had "${name}" as a page rule-out, which only refused pages containing it. It is now an ordinary stance: any proposal naming it is refused (reason: "${row.reason ?? ""}"). ` + (outcome.publishable ? "It can now be published to the cross-project ledger if this project publishes." : "It is still not published to the cross-project ledger, because who asked for it can't be verified.")
-    };
-  }
-  if (outcome.status === "exists") {
-    return {
-      ok: true,
-      text: `Nothing changed: ${scope} already has the stance "${name}" (${id})` + (row.reason ? ` (reason: "${row.reason}")` : " (no reason recorded)") + `, ${stanceProvenance(row)}. An existing stance is never rewritten here; to change it, ` + (options?.includeCliRetireHint ? `retire it (\`deeppairing stance retire ${id}\` or "Retire this stance" in the companion's gate log)` : `retire it in the companion ("Retire this stance" in the gate log)`) + " and add it again."
-    };
-  }
-  return {
-    ok: true,
-    text: [
-      "Stance recorded.",
-      `  ID:      ${id}`,
-      `  Concept: "${name}"`,
-      `  Reason:  "${row.reason ?? ""}" (quoted back whenever it fires)`,
-      `  Scope:   ${scope} only (.deeppairing/preferences.json). ` + (outcome.publishable ? "Other projects see it only as an advisory nudge, and only if this project publishes to the cross-project ledger." : "It is not published to the cross-project ledger, even if this project publishes, because who asked for it can't be verified."),
-      ...describeStanceCoverage(name).map((l) => `  ${l}`),
-      options?.includeCliRetireHint ? `To correct or remove it: \`deeppairing stance retire ${id}\` from your terminal, "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).` : `To correct or remove it: use "Retire this stance" in the companion's gate log when it fires, or edit .deeppairing/preferences.json yourself (an agent edit there always asks).`
-    ].join("\n")
-  };
-}
-
 // src/store/page-revision-feedback.ts
 var pageRevisionFeedbackIdsSchema = external_exports.array(external_exports.string().trim().min(1).max(128)).min(1).max(50).refine((ids) => new Set(ids).size === ids.length, "Feedback comment IDs must be unique.");
 var pageRevisionFeedbackProofSchema = external_exports.object({
@@ -45372,7 +45434,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_options",
         annotations: { title: "Present options", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Present 2\u20134 options to choose from. Lead with the consequence: today vs after, who's affected, what a wrong pick costs (one concrete failure), what's open. Give a recommendation and a credible alternative, each with its downside; implementation detail last. Each option SHOULD name a `concept` ({name, oneLineExplanation?}) so rejections compound via the philosophy ledger.\n\nSchema note: `options` is an array of 2\u20134 objects. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 your pair picks, asks why or sends a new constraint in the companion UI, not chat; a recommendation is never consent. Call check_feedback. stakes='high' for hard-to-reverse calls (schema/auth/infra).",
+        description: "Present 2\u20134 options to choose from. Lead with the consequence: today vs after, who's affected, what a wrong pick costs (one concrete failure), what's open. Give a recommendation and a credible alternative, each with its downside; implementation detail last. Each option SHOULD name a `concept` ({name, oneLineExplanation?, suggestedAliases?}) so rejections compound.\n\nSchema note: `options` is an array of 2\u20134 objects. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 your pair picks, asks why or sends a new constraint in the companion UI, not chat; a recommendation is never consent. Call check_feedback. stakes='high' for hard-to-reverse calls (schema/auth/infra).",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_options)
@@ -45396,7 +45458,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "log_reasoning",
         annotations: { title: "Log reasoning", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Log a STANDALONE piece of reasoning worth interrupting for (a surprising tradeoff, a non-obvious constraint) before you act. Use SPARINGLY \u2014 do NOT stream a card per step; for a feature, concept-naming now lives in present_debrief's sections[].concepts.\n\nSchema note: required: `action`, `reasoning`. Name the underlying concept in `concept` whenever one applies \u2014 that's the human's learning lever. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: sparingly, for genuinely standalone reasoning \u2014 NOT a per-edit default. Kept functional for back-compat; end features with present_debrief instead. Don't just chat-explain.",
+        description: "Log a STANDALONE piece of reasoning worth interrupting for (a surprising tradeoff, a non-obvious constraint) before you act. Use SPARINGLY \u2014 do NOT stream a card per step; for a feature, concept-naming now lives in present_debrief's sections[].concepts.\n\nSchema note: required: `action`, `reasoning`. Name the underlying concept in `concept` ({name, oneLineExplanation?, suggestedAliases?}) whenever one applies \u2014 that's the human's learning lever. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: sparingly, for genuinely standalone reasoning \u2014 NOT a per-edit default. Kept functional for back-compat; end features with present_debrief instead. Don't just chat-explain.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.log_reasoning)
@@ -45567,7 +45629,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_code_change",
         annotations: { title: "Present code change", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Present a SINGLE-file code change as a before/after diff with reasoning. Y5: include `concept` ({name, oneLineExplanation?}) \u2014 name the pattern so cross-project preflight matches it.\n\nSchema note: required: `filePath`, `changeType`, `after`, `reasoning`. `concept` strongly preferred. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: the EXCEPTION, not the default. Use it only for a genuinely single-file, surgical change, or when the human asks to see an edit first. For a change spanning 2+ FILES, batch into present_changeset instead (then end with present_debrief). SINGLE REVIEW SURFACE \u2014 companion UI only, don't paste in chat. Call check_feedback for the verdict.",
+        description: "Present a SINGLE-file code change as a before/after diff with reasoning. Y5: include `concept` ({name, oneLineExplanation?, suggestedAliases?}) \u2014 name the pattern so cross-project preflight matches it.\n\nSchema note: required: `filePath`, `changeType`, `after`, `reasoning`. `concept` strongly preferred. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: the EXCEPTION, not the default. Use it only for a genuinely single-file, surgical change, or when the human asks to see an edit first. For a change spanning 2+ FILES, batch into present_changeset instead (then end with present_debrief). SINGLE REVIEW SURFACE \u2014 companion UI only, don't paste in chat. Call check_feedback for the verdict.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_code_change)
@@ -45599,7 +45661,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_page",
         annotations: { title: "Present page", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Present an HTML PAGE you wrote for your pair to review: a comparison table, a mock-up, a diagram-heavy proposal, a one-page design: anything that reads best as a page. Optionally give a `title` (inferred from `<title>` or first `<h1>` when omitted; a `path` page also falls back to its filename, while headingless inline `html` requires an explicit title), and EITHER the page inline as `html` OR a `path` to an HTML file inside the project (up to 2 MB; paths outside the project root, including through symlinks, are refused). A `path` page is WATCHED: while it is under review, saving the file records a new version automatically (after ~2s of quiet, at most one per 10s), re-checked against rejection memory; check_feedback reports the new version and any page comments whose text is gone. For such a page, edit the file OR call revise_artifact, not both. Optional `summary` (one or two sentences TO your pair: what the page shows and what you want from them) and `concept` (the named pattern the page proposes, so a reject is remembered against it).\n\n" + PAGE_AUTHORING_TOOL_NOTE + "\n\nThe rejection gate applies: the page's visible text, title, summary and concept are checked against the approaches your pair has rejected, exactly like the other present_* tools, and a match is refused with their stored reason (REJECTED_APPROACH_BLOCKED). Rework the approach; don't reword the page to slip past it.\n\nWorkflow: it is a reviewable draft like present_plan or present_findings: your pair approves, requests changes or rejects with a reason. Non-blocking: it records and returns immediately; call check_feedback for the verdict and comments. To ship a new version, revise_artifact with mode 'supersede' and the new page as inline `html`. Prefer the structured tools when the review needs per-line, per-option or per-file marks (present_changeset, present_options).",
+        description: "Present an HTML PAGE you wrote for your pair to review: a comparison table, a mock-up, a diagram-heavy proposal, a one-page design: anything that reads best as a page. Optionally give a `title` (inferred from `<title>` or first `<h1>` when omitted; a `path` page also falls back to its filename, while headingless inline `html` requires an explicit title), and EITHER the page inline as `html` OR a `path` to an HTML file inside the project (up to 2 MB; paths outside the project root, including through symlinks, are refused). A `path` page is WATCHED: while it is under review, saving the file records a new version automatically (after ~2s of quiet, at most one per 10s), re-checked against rejection memory; check_feedback reports the new version and any page comments whose text is gone. For such a page, edit the file OR call revise_artifact, not both. Optional `summary` (one or two sentences TO your pair: what the page shows and what you want from them) and `concept` (the named pattern the page proposes, with optional inert `suggestedAliases`, so a reject is remembered against it).\n\n" + PAGE_AUTHORING_TOOL_NOTE + "\n\nThe rejection gate applies: the page's visible text, title, summary and concept are checked against the approaches your pair has rejected, exactly like the other present_* tools, and a match is refused with their stored reason (REJECTED_APPROACH_BLOCKED). Rework the approach; don't reword the page to slip past it.\n\nWorkflow: it is a reviewable draft like present_plan or present_findings: your pair approves, requests changes or rejects with a reason. Non-blocking: it records and returns immediately; call check_feedback for the verdict and comments. To ship a new version, revise_artifact with mode 'supersede' and the new page as inline `html`. Prefer the structured tools when the review needs per-line, per-option or per-file marks (present_changeset, present_options).",
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_page)
       },
       {

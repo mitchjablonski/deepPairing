@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { stripForgedSkeleton } from "./skeleton-line.js";
+import { suggestedAliasesOf } from "../store/stance-add.js";
 import {
   coerceChangesetContent,
   carryableBriefRef,
@@ -226,6 +227,15 @@ export function deriveReviseContent(old: Artifact, supplied: Record<string, unkn
 }
 
 /** Applied after the gate (the projection never reads these fields). */
+function sanitizeConceptSuggestedAliases(concept: unknown): void {
+  if (!concept || typeof concept !== "object" || Array.isArray(concept)) return;
+  const c = concept as Record<string, unknown>;
+  if (!("suggestedAliases" in c)) return;
+  const { accepted } = suggestedAliasesOf(c.suggestedAliases);
+  if (accepted.length > 0) c.suggestedAliases = accepted;
+  else delete c.suggestedAliases;
+}
+
 export function finalizeReviseContent(old: Artifact, content: Record<string, unknown>): Record<string, unknown> {
   if (old.type === "changeset") {
     delete content.reviewState;
@@ -235,6 +245,22 @@ export function finalizeReviseContent(old: Artifact, content: Record<string, unk
     delete content.decisionId;
     const oldStakes = (old.content as { stakes?: "low" | "medium" | "high" } | null)?.stakes;
     if (content.stakes === undefined && oldStakes !== undefined) content.stakes = oldStakes;
+    for (const opt of content.options) {
+      if (opt && typeof opt === "object") sanitizeConceptSuggestedAliases((opt as Record<string, unknown>).concept);
+    }
+  } else if (old.type === "debrief" && Array.isArray(content.sections)) {
+    for (const sec of content.sections) {
+      if (!sec || typeof sec !== "object") continue;
+      const concepts = (sec as Record<string, unknown>).concepts;
+      if (!Array.isArray(concepts)) continue;
+      for (const concept of concepts) {
+        if (concept && typeof concept === "object" && !Array.isArray(concept)) {
+          delete (concept as Record<string, unknown>).suggestedAliases;
+        }
+      }
+    }
+  } else {
+    sanitizeConceptSuggestedAliases(content.concept);
   }
   return content;
 }

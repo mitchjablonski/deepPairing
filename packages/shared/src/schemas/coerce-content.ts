@@ -83,13 +83,20 @@ function optOneOf<T extends string>(v: unknown, allowed: readonly T[]): T | unde
 
 const LMH = ["low", "medium", "high"] as const;
 
+type CoercedConcept = { name: string; oneLineExplanation?: string; suggestedAliases?: string[] };
+
 /** The shared "named concept" shape (decision option / code_change / reasoning). */
-function coerceConcept(v: unknown): { name: string; oneLineExplanation?: string } | undefined {
+function coerceConcept(v: unknown): CoercedConcept | undefined {
   if (!isObj(v)) return undefined;
   const name = str(v.name);
   if (!name) return undefined; // matches the schema's `.min(1)` — empty concept is no concept
   const oneLineExplanation = optStr(v.oneLineExplanation);
-  return oneLineExplanation ? { name, oneLineExplanation } : { name };
+  const suggestedAliases = strArr(v.suggestedAliases).map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 12);
+  return {
+    name,
+    ...(oneLineExplanation ? { oneLineExplanation } : {}),
+    ...(suggestedAliases.length > 0 ? { suggestedAliases } : {}),
+  };
 }
 
 // --- research -----------------------------------------------------------------
@@ -644,12 +651,19 @@ export function coerceChangesetContent(raw: unknown): ChangesetContent {
 
 // --- debrief (#190) -----------------------------------------------------------
 
+type DebriefConcept = { name: string; oneLineExplanation?: string };
+
 /** Concepts array → fully-shaped, empty-concept-dropping list (matches the
- *  schema's `.min(1)` name rule via coerceConcept). */
-function coerceConcepts(v: unknown): { name: string; oneLineExplanation?: string }[] | undefined {
+ *  schema's `.min(1)` name rule, keeping debrief sections suggestion-free). */
+function coerceConcepts(v: unknown): DebriefConcept[] | undefined {
   if (!Array.isArray(v)) return undefined;
-  const out = v.map(coerceConcept).filter((c): c is { name: string; oneLineExplanation?: string } => !!c);
-  return out;
+  return v
+    .map((item) => {
+      const c = coerceConcept(item);
+      if (!c) return undefined;
+      return c.oneLineExplanation ? { name: c.name, oneLineExplanation: c.oneLineExplanation } : { name: c.name };
+    })
+    .filter((c): c is DebriefConcept => !!c);
 }
 
 /** Evidence array → keep strings AND objects (EvidenceInputSchema is a union;
@@ -749,12 +763,9 @@ export function coercePageContent(raw: unknown): PageContent {
   const out: PageContent = { title: str(c.title), html: str(c.html) };
   if (typeof c.summary === "string" && c.summary.trim()) out.summary = c.summary;
   if (typeof c.sourcePath === "string" && c.sourcePath.trim()) out.sourcePath = c.sourcePath;
-  const concept = obj(c.concept);
-  if (typeof concept.name === "string" && concept.name.trim()) {
-    out.concept = {
-      name: concept.name,
-      ...(typeof concept.oneLineExplanation === "string" ? { oneLineExplanation: concept.oneLineExplanation } : {}),
-    };
+  const concept = coerceConcept(c.concept);
+  if (concept && concept.name.trim()) {
+    out.concept = concept;
   }
   return out;
 }
