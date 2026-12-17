@@ -97,6 +97,14 @@ jobs:
           process.send({sid})
           JS
           cat > browser.mjs <<'JS'
+          import {request} from 'node:https'
+          async function contract(host,origin,path){
+           return new Promise((resolve,reject)=>{
+            const req=request({hostname:'127.0.0.1',servername:'review.example.test',port:18443,path,method:'GET',ca:readFileSync('cert.pem'),headers:{Host:host,Origin:origin},signal:AbortSignal.timeout(5000)},res=>{res.resume();resolve(res.statusCode)})
+            req.on('error',reject)
+            req.end()
+           })
+          }
           import {fork} from 'node:child_process'
           import {once} from 'node:events'
           import {chromium} from 'playwright-core'
@@ -150,6 +158,13 @@ jobs:
            check(JSON.parse(readFileSync('node_modules/@deeppairing/mcp-server/package.json')).version==='0.1.88')
            step('start release reader with synthetic session')
            await start()
+           const correct=new URL(url)
+           step('reader route contract on localhost nginx, no invitation')
+           check(await contract(correct.host,correct.origin,'/remote/')===200)
+           check(await contract('other.example.test:18443',correct.origin,'/remote/')===404)
+           check(await contract(correct.host,'https://other.example.test:18443','/remote/snapshot')===403)
+           check(await contract(correct.host,correct.origin,'/remote/snapshot')===401)
+           console.log('PASS matching host 200, wrong host 404, wrong origin 403, unauthenticated snapshot 401')
            browser=await chromium.launch({channel:'chrome',args:['--host-resolver-rules=MAP review.example.test 127.0.0.1','--no-proxy-server']})
            console.log('browser',browser.version())
            step('nginx HTTPS host and origin forwarding, reader redemption and summary')
@@ -195,7 +210,12 @@ jobs:
               echo 'FAIL listener teardown'
               exit 1
             fi
-            echo 'Both loopback listeners closed'
+            set +e
+            curl --silent --max-time 3 --noproxy '*' --cacert cert.pem --resolve review.example.test:18443:127.0.0.1 -o /dev/null https://review.example.test:18443/remote/
+            status=$?
+            set -e
+            if [ "$status" != 7 ]; then echo "FAIL teardown URL check: $status"; exit 1; fi
+            echo 'Both loopback listeners closed and HTTPS URL refused connection'
             exit "$rc"
           }
           trap cleanup EXIT
