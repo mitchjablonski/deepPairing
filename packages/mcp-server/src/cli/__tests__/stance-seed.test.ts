@@ -103,7 +103,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(whats).toContain("raw string interpolation");
     expect(whats).toContain("ad-hoc regex parsers");
     expect(whats).toContain("In-memory LRU process cache");
-    expect(whats).toContain("Local flat JSON snapshots");
+    expect(whats).not.toContain("Local flat JSON snapshots");
 
     // Excluded cases: chosen option, code fence, HTML comment, < 2 content words.
     expect(whats.some((w) => w.includes("Redis cluster"))).toBe(false);
@@ -116,9 +116,6 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(lru.relPath).toBe("docs/adr/0001-session-store.md");
     expect(lru.why).toContain("restarts drop all active session state");
     expect(lru.reasonWithAttribution).toMatch(/\(from docs\/adr\/0001-session-store\.md:\d+\)$/);
-
-    const flat = res.candidates.find((c) => c.what === "Local flat JSON snapshots")!;
-    expect(flat.why).toContain("cross-worker coordination needs shared durability");
   });
 
   it("Amendment 3: skips non-accepted/ambiguous ADRs and reversed/contradictory guidance", () => {
@@ -476,6 +473,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "Each team has a different approach.",
         "## Considered Options",
         "1. In-memory fakes",
+        "  - Con: Diverges from real socket timeout behavior",
         "2. Mocked network clients",
         "## Decision Outcome",
         `Chosen option ${chosen}: "Mocked network clients"`,
@@ -489,10 +487,10 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
   });
 
   it.each([
-    { name: "selected option", option: " — /home/SyntheticAdrHost/cache", decision: "", expected: [] },
-    { name: "decision link", option: "", decision: "(/home/SyntheticAdrHost/cache)", expected: [] },
-    { name: "clean decision", option: "", decision: "", expected: ["In-memory fakes"] },
-  ])("screens the raw ADR $name before normalization", async ({ option, decision, expected }) => {
+    { name: "selected option", option: " — /home/SyntheticAdrHost/cache", decision: "", expected: [], omitted: 1, omittedAdr: 1 },
+    { name: "decision link", option: "", decision: "(/home/SyntheticAdrHost/cache)", expected: [], omitted: 1, omittedAdr: 1 },
+    { name: "clean decision", option: "", decision: "", expected: ["In-memory fakes"], omitted: 0, omittedAdr: 0 },
+  ])("screens the raw ADR $name before normalization", async ({ option, decision, expected, omitted, omittedAdr }) => {
     const root = makeProject();
     const adrDir = path.join(root, "docs", "adr");
     fs.mkdirSync(adrDir, { recursive: true });
@@ -503,6 +501,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         "Status: Accepted",
         "## Considered Options",
         "1. In-memory fakes",
+        "  - Con: Diverges from real socket timeout behavior",
         "2. Mocked network clients" + option,
         "## Decision Outcome",
         'Chosen option 2: "' + selected + '"',
@@ -514,7 +513,13 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(0);
     const stdout = out.join("");
     expect(stdout + err.join("")).not.toContain("SyntheticAdrHost");
-    const result = JSON.parse(stdout) as { candidates: Array<{ what: string }> };
+    const result = JSON.parse(stdout) as {
+      omittedUnsafeCount: number;
+      omittedUnsafeAdrCount: number;
+      candidates: Array<{ what: string }>;
+    };
+    expect(result.omittedUnsafeCount).toBe(omitted);
+    expect(result.omittedUnsafeAdrCount).toBe(omittedAdr);
     expect(result.candidates.map(({ what }) => what)).toEqual(expected);
   });
 
@@ -607,8 +612,124 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(1);
     expect(out).toEqual([]);
     expect(openStore).not.toHaveBeenCalled();
-    expect(err.join("").trim()).toMatch(/^✗ [^\r\n]*preferences[^\r\n]*$/i);
-    expect(err.join("")).not.toMatch(/dp-seed-private-|CLAUDE\.md/i);
+    const errText = err.join("").trim();
+    expect(errText).toMatch(/^✗ [^\r\n]*preferences[^\r\n]*$/i);
+    if (kind === "oversize file") {
+      expect(errText).toContain("too large");
+      expect(errText).toContain("256 KB");
+      expect(errText).not.toContain("Cannot safely read");
+    } else {
+      expect(errText).toContain("Cannot safely read preferences.json");
+    }
+    expect(errText).not.toMatch(/dp-seed-private-|CLAUDE\.md/i);
+  });
+
+  it("narrows ADRs to explicit cons, preserves parenthetical/dotted qualifiers, and drops overlapping or option-N refs", () => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(adrDir, "0020-wijmo-style.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "- Option 1: Keep legacy version only",
+        "- Option 2: Upgrade to `2026v1` (Build `5.20261.50`) and refresh the vendored type definitions only",
+        "- Option 3: Upgrade to `2026v1`, refresh vendored types, and add `wijmo` as an explicit devDependency in `package.json`",
+        "- Option 4: As option 1, plus manual CSS overrides",
+        "- Option 5: Upgrade to `2026v1`, refresh vendored types",
+        "## Decision Outcome",
+        'Chosen option: "Option 3", because bundled typings eliminate build drift.',
+        "Further notes about overall release timing.",
+        "## Pros and Cons of the Options",
+        "### Option 2: Upgrade to `2026v1` (Build `5.20261.50`) and refresh the vendored type definitions only",
+        "- Bad, because consumer apps cannot resolve `@mescius/wijmo` without an explicit package dependency",
+        "### Option 4: As option 1, plus manual CSS overrides",
+        "- Bad, because manual overrides break theme upgrades",
+        "### Option 5: Upgrade to `2026v1`, refresh vendored types",
+        "- Bad, because misses explicit devDependency",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const res = discoverStanceSeedCandidates(root);
+    expect(res.candidates.map((c) => c.what)).toEqual([
+      "Upgrade to 2026v1 (Build 5.20261.50) and refresh the vendored type definitions only",
+    ]);
+    expect(res.candidates[0]!.why).toContain("consumer apps cannot resolve");
+  });
+
+  it("allows API routes and repo-absolute markdown links in ADR outcomes while counting real unsafe ADR omissions", async () => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(adrDir, "0030-routes-and-links.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "1. In-memory fakes",
+        "  - Con: Diverges from real transport error handling",
+        "2. Mocked network clients",
+        "## Decision Outcome",
+        'Chosen option 2: "Mocked network clients"',
+        "The client calls /health before use.",
+        "See [the follow-up](/docs/adr/0002-y.md) and GET /users/profile.",
+      ].join("\n"),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(adrDir, "0031-real-host-path.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "1. Shared local socket cache",
+        "  - Con: Fails across worker containers",
+        "2. Redis store",
+        "## Decision Outcome",
+        'Chosen option 2: "Redis store", because it reads /home/SyntheticAdrHost/cache.',
+      ].join("\n"),
+      "utf8",
+    );
+
+    const jsonIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], jsonIo.io)).toBe(0);
+    expect(jsonIo.out.join("") + jsonIo.err.join("")).not.toContain("SyntheticAdrHost");
+    const parsed = JSON.parse(jsonIo.out.join("")) as {
+      omittedUnsafeCount: number;
+      omittedUnsafeAdrCount: number;
+      candidates: Array<{ what: string; relPath: string }>;
+    };
+    expect(parsed.omittedUnsafeCount).toBe(1);
+    expect(parsed.omittedUnsafeAdrCount).toBe(1);
+    expect(parsed.candidates.map((c) => c.what)).toEqual(["In-memory fakes"]);
+
+    const textIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run"], textIo.io)).toBe(0);
+    expect(textIo.out.join("")).toContain("1 omitted by safety filter (1 ADR(s) skipped)");
+  });
+
+  it("reports file-size limit when a valid large preferences.json exceeds 256 KB", async () => {
+    const root = makeProject();
+    const dpDir = path.join(root, ".deeppairing");
+    fs.mkdirSync(dpDir, { recursive: true });
+    const rejectedApproaches = Array.from({ length: 150 }, (_, i) => ({
+      concept: `synthetic pattern number ${i}`,
+      description: `Synthetic pattern number ${i} with padded rationale `.padEnd(1800, "x"),
+    }));
+    const rawPrefs = JSON.stringify({ rejectedApproaches, approvedPatterns: [] });
+    expect(Buffer.byteLength(rawPrefs, "utf8")).toBeGreaterThan(STANCE_SEED_MAX_BYTES);
+    fs.writeFileSync(path.join(dpDir, "preferences.json"), rawPrefs, "utf8");
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), "- Avoid global mutable state.\n", "utf8");
+
+    const openStore = vi.fn(async (projectRoot: string) => FileStore.openPreferencesStore(projectRoot));
+    const { io, out, err } = makeIo(root, { env: { DEEPPAIRING_PROJECT_ROOT: root }, openStore });
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], io)).toBe(1);
+    expect(out).toEqual([]);
+    expect(openStore).not.toHaveBeenCalled();
+    expect(err.join("")).toContain("too large");
+    expect(err.join("")).toContain("256 KB");
+    expect(err.join("")).not.toContain("synthetic pattern number");
   });
 
   it("uses the description when a stored stance has a non-string concept", async () => {

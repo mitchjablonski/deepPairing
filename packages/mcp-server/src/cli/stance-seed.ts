@@ -2,7 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RejectedApproach } from "../store/store-interface.js";
 import type { ProjectPreferencesStoreView } from "../store/file-store.js";
-import { discoverStanceSeedCandidates, readSeedFile, STANCE_SEED_MAX_CANDIDATES, type StanceSeedDryRunResult } from "../store/stance-seed.js";
+import {
+  discoverStanceSeedCandidates,
+  readSeedFile,
+  SeedFileTooLargeError,
+  STANCE_SEED_MAX_BYTES,
+  STANCE_SEED_MAX_CANDIDATES,
+  type StanceSeedDryRunResult,
+} from "../store/stance-seed.js";
 import { resolveStanceProjectRoot } from "./stance-add.js";
 import { safeText } from "./stance-allow.js";
 
@@ -21,15 +28,19 @@ const SEED_USAGE =
   "  Usage: stance seed [<path>...] --dry-run [--json]\n" +
   "  Extracts candidate stances from CLAUDE.md, AGENTS.md, and accepted ADRs without modifying any files.\n";
 
+type LoadExistingStancesResult =
+  | { ok: true; stances: readonly RejectedApproach[] }
+  | { ok: false; reason: "too_large" | "unsafe" };
+
 async function loadExistingStancesReadOnly(
   projectRoot: string,
   io: StanceSeedIo,
-): Promise<readonly RejectedApproach[] | null> {
+): Promise<LoadExistingStancesResult> {
   // Never create .deeppairing/ or touch malformed preferences on dry-run (Amendment 1).
   const root = resolveStanceProjectRoot(projectRoot, io.env, io.homeDir);
-  if (!root || !io.openStore) return [];
+  if (!root || !io.openStore) return { ok: true, stances: [] };
   const prefsPath = path.join(root, ".deeppairing", "preferences.json");
-  if (!fs.existsSync(prefsPath)) return [];
+  if (!fs.existsSync(prefsPath)) return { ok: true, stances: [] };
   let store: SeedPreferences | undefined;
   try {
     const text = readSeedFile(root, prefsPath);
@@ -42,9 +53,9 @@ async function loadExistingStancesReadOnly(
     }
     store = await io.openStore(root);
     const { rejectedApproaches } = store.getSessionMemory({ readOnly: true, preferencesSnapshot });
-    return rejectedApproaches;
-  } catch {
-    return null;
+    return { ok: true, stances: rejectedApproaches };
+  } catch (err) {
+    return { ok: false, reason: err instanceof SeedFileTooLargeError ? "too_large" : "unsafe" };
   } finally {
     store?.dispose?.();
   }
@@ -77,7 +88,10 @@ export function formatStanceSeedDryRun(result: StanceSeedDryRunResult): string {
   const notes: string[] = [];
   if (result.skippedExistingCount > 0) notes.push(`${result.skippedExistingCount} already covered`);
   if (result.skippedSuppressedCount > 0) notes.push(`${result.skippedSuppressedCount} suppressed`);
-  if (result.omittedUnsafeCount > 0) notes.push(`${result.omittedUnsafeCount} omitted by safety filter`);
+  if (result.omittedUnsafeCount > 0) {
+    const adrNote = result.omittedUnsafeAdrCount > 0 ? ` (${result.omittedUnsafeAdrCount} ADR(s) skipped)` : "";
+    notes.push(`${result.omittedUnsafeCount} omitted by safety filter${adrNote}`);
+  }
   if (notes.length > 0) {
     lines.push(`\n  Filtered: ${notes.join(", ")}.\n`);
   }
@@ -118,14 +132,20 @@ export async function runStanceSeedCommand(args: readonly string[], io: StanceSe
     return 1;
   }
 
-  const existingStances = await loadExistingStancesReadOnly(io.projectRoot, io);
-  if (!existingStances) {
-    io.writeErr("  ✗ Cannot safely read preferences.json. Preview stopped.\n");
+  const existingResult = await loadExistingStancesReadOnly(io.projectRoot, io);
+  if (!existingResult.ok) {
+    if (existingResult.reason === "too_large") {
+      io.writeErr(
+        `  ✗ preferences.json is too large for preview (exceeds the ${Math.round(STANCE_SEED_MAX_BYTES / 1024)} KB limit). Preview stopped.\n`,
+      );
+    } else {
+      io.writeErr("  ✗ Cannot safely read preferences.json. Preview stopped.\n");
+    }
     return 1;
   }
   const result = discoverStanceSeedCandidates(io.projectRoot, {
     ...(explicitPaths.length > 0 ? { explicitPaths } : {}),
-    existingStances,
+    existingStances: existingResult.stances,
   });
 
   if (json) {

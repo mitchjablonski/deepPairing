@@ -21,6 +21,13 @@ import {
 /** Maximum file size scanned for seed candidates (spec #620 Phase 1). */
 export const STANCE_SEED_MAX_BYTES = 256 * 1024;
 
+export class SeedFileTooLargeError extends Error {
+  constructor(public readonly maxBytes = STANCE_SEED_MAX_BYTES) {
+    super("Input too large");
+    this.name = "SeedFileTooLargeError";
+  }
+}
+
 /** Maximum candidates returned/offered per run (spec #620 Phase 1). */
 export const STANCE_SEED_MAX_CANDIDATES = 25;
 
@@ -59,6 +66,7 @@ export interface StanceSeedDryRunResult {
   skippedExistingCount: number;
   skippedSuppressedCount: number;
   omittedUnsafeCount: number;
+  omittedUnsafeAdrCount: number;
   truncatedByCapCount: number;
 }
 
@@ -74,7 +82,7 @@ const UNSAFE_CREDENTIAL_ASSIGN_RE =
   /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const UNSAFE_HOST_PATH_RE =
-  /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~\/|file:\/\/)|(?:^|[\s([{<"'`=])(?:\/[^\s/]|[\\/]{2}[^\\/\s])/i;
+  /(?:^|[^\w])(?:\/(?:Users|Volumes|Library|System|Applications|home|private|etc|var|tmp|opt|usr|root|srv|proc|sys|mnt|media)\/|[A-Za-z]:[\\/]|~[\\/]|[Ff][Ii][Ll][Ee]:\/\/)|(?:^|[\s([{<"'`=])[\\/]{2}[^\\/\s]/;
 const UNSAFE_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const UNSAFE_HIDDEN_RE =
   /[^\P{Cc}\t\n\r]|\p{Cf}|\p{Cs}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}|\u2800/u;
@@ -101,7 +109,8 @@ export function readSeedFile(projectRoot: string, file: string): string {
   const realFile = fs.realpathSync(file);
   if (!isContainedInsideRoot(realRoot, realFile)) throw new Error("Outside project");
   const expected = fs.statSync(realFile);
-  if (!expected.isFile() || expected.size > STANCE_SEED_MAX_BYTES) throw new Error("Invalid input");
+  if (!expected.isFile()) throw new Error("Invalid input");
+  if (expected.size > STANCE_SEED_MAX_BYTES) throw new SeedFileTooLargeError(STANCE_SEED_MAX_BYTES);
   const fd = fs.openSync(realFile, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
   try {
     const actual = fs.fstatSync(fd);
@@ -114,7 +123,7 @@ export function readSeedFile(projectRoot: string, file: string): string {
       if (!n) return buffer.toString("utf8", 0, size);
       size += n;
     }
-    throw new Error("Input too large");
+    throw new SeedFileTooLargeError(STANCE_SEED_MAX_BYTES);
   } finally {
     fs.closeSync(fd);
   }
@@ -284,6 +293,14 @@ function trimEdgePunctuation(raw: string): string {
     .trim();
 }
 
+function clipConceptLength(phrase: string): string {
+  const trimmed = trimEdgePunctuation(phrase);
+  if (trimmed.length <= STANCE_CONCEPT_MAX) return trimmed;
+  const cut = trimmed.slice(0, STANCE_CONCEPT_MAX);
+  const space = cut.lastIndexOf(" ");
+  return trimEdgePunctuation(space > STANCE_CONCEPT_MAX * 0.5 ? cut.slice(0, space) : cut);
+}
+
 function clipClauseWhat(raw: string): string {
   const cleaned = stripMarkdownMarkup(raw);
   // Stop at rationale markers or clause separators before length clipping.
@@ -294,13 +311,7 @@ function clipClauseWhat(raw: string): string {
   // Also clip before comma-separated trailing condition ("..., even when ..." or "..., which ...").
   const commaCut = /,\s+(?:because|since|which|as|even|unless|when|if|or)\b/i.exec(phrase);
   if (commaCut) phrase = phrase.slice(0, commaCut.index);
-  phrase = trimEdgePunctuation(phrase);
-  if (phrase.length > STANCE_CONCEPT_MAX) {
-    const cut = phrase.slice(0, STANCE_CONCEPT_MAX);
-    const space = cut.lastIndexOf(" ");
-    phrase = trimEdgePunctuation(space > STANCE_CONCEPT_MAX * 0.5 ? cut.slice(0, space) : cut);
-  }
-  return phrase;
+  return clipConceptLength(phrase);
 }
 
 function clipTextWithEllipsis(raw: string, maxLen: number): string {
@@ -544,9 +555,26 @@ function parseAdrStatus(lines: readonly NonFencedLine[]): string | null {
   return status;
 }
 
+const UNRESOLVED_OPTION_REF_RE = /\boption\s+\d+\b/i;
+
 function normalizeAdrOptionName(raw: string): string {
   const withoutLink = stripMarkdownMarkup(raw);
   return trimEdgePunctuation(withoutLink.replace(/^Option\s+\d+\s*[:.-]\s*/i, ""));
+}
+
+/** Clip ADR option titles at em/en-dash gloss boundaries while preserving parenthetical/dotted qualifiers. */
+function clipAdrOptionName(raw: string): string {
+  const head = normalizeAdrOptionName(raw).split(/\s+[\u2014\u2013]\s+/)[0]!;
+  return clipConceptLength(head);
+}
+
+/** Return true if rejecting `optKey` would overlap/subsume the chosen ADR option itself. */
+function overlapsChosenOption(optKey: string, chosenKey: string): boolean {
+  if (!optKey || !chosenKey || optKey === chosenKey) return true;
+  const tokenize = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const chosenTokens = new Set(tokenize(chosenKey));
+  const optTokens = tokenize(optKey);
+  return optTokens.length > 0 && optTokens.every((tok) => chosenTokens.has(tok));
 }
 
 interface AdrOption {
@@ -571,7 +599,6 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
   let activeOption: AdrOption | null = null;
   let chosenRaw: string | null = null;
   let chosenNum: string | null = null;
-  let outcomeReason: string | null = null;
   let outcomeSawMultipleChosen = false;
 
   for (const entry of lines) {
@@ -596,8 +623,9 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
         continue;
       }
       if (section === "proscons" && level >= 3) {
-        const optName = normalizeAdrOptionName(heading[2]!);
-        activeOption = options.find((o) => normalizeConceptKey(o.name) === normalizeConceptKey(optName)) ?? null;
+        const clippedKey = normalizeConceptKey(clipAdrOptionName(heading[2]!));
+        const normKey = normalizeConceptKey(normalizeAdrOptionName(heading[2]!));
+        activeOption = options.find((o) => o.normKey === clippedKey || o.normKey === normKey) ?? null;
         if (activeOption) activeOption.rawLines.push(t);
         continue;
       }
@@ -618,8 +646,7 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
           : topItem[1]
             ? `option ${topItem[1]}`
             : undefined;
-        const optText = normalizeAdrOptionName(stripped).split(/\s+[\u2014\u2013]\s+/)[0]!;
-        const name = clipClauseWhat(optText);
+        const name = clipAdrOptionName(stripped);
         if (name) {
           activeOption = {
             line: entry.line,
@@ -664,25 +691,17 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
         const quoted = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*because\s+(.+))?$/i.exec(body);
         if (quoted) {
           chosenRaw = quoted[1]!;
-          if (quoted[2]) outcomeReason = quoted[2]!;
         } else {
           const splitBecause = /^(.+?)\s*,?\s*because\s+(.+)$/i.exec(body);
-          if (splitBecause) {
-            chosenRaw = splitBecause[1]!;
-            outcomeReason = splitBecause[2]!;
-          } else {
-            chosenRaw = body;
-          }
+          chosenRaw = splitBecause ? splitBecause[1]! : body;
         }
-      } else if (!outcomeReason && !/^[-*+]\s/.test(t)) {
-        outcomeReason = cleanOutcome;
       }
     }
   }
 
   if (options.length < 2 || !chosenRaw || outcomeSawMultipleChosen) return [];
 
-  const chosenKey = normalizeConceptKey(normalizeAdrOptionName(chosenRaw));
+  const chosenKey = normalizeConceptKey(clipAdrOptionName(chosenRaw));
   const chosenRawKey = normalizeConceptKey(chosenRaw);
   const embeddedNum = /^Option\s+(\d+)\s*[:.-]\s*/i.exec(chosenRaw)?.[1];
   if (chosenNum && embeddedNum && chosenNum !== embeddedNum) return [];
@@ -698,23 +717,20 @@ function extractAdrCandidates(relPath: string, content: string): RawCandidate[] 
   }
 
   const chosen = matchingChosen[0]!;
-  // Every proposed alternative cites this choice. Screen the original text,
-  // including anything lost when shortening option names or removing markup.
-  if (hasUnsafeSeedText([...chosen.rawLines, ...outcomeLines].join("\n"))) return [];
+  // Every proposed alternative cites this choice; attach to rawSafetyText so omissions are counted.
+  const chosenSafetyText = [...chosen.rawLines, ...outcomeLines].join("\n");
   const out: RawCandidate[] = [];
   for (const opt of options) {
     if (opt === chosen) continue;
-    const why =
-      opt.cons.length > 0
-        ? opt.cons.join("; ")
-        : outcomeReason
-          ? outcomeReason
-          : `Rejected in favor of ${chosen.name}`;
+    if (opt.cons.length === 0) continue;
+    if (UNRESOLVED_OPTION_REF_RE.test(opt.name)) continue;
+    if (overlapsChosenOption(opt.normKey, chosen.normKey)) continue;
+    const why = opt.cons.join("; ");
     out.push({
       sourceType: "adr",
       relPath,
       line: opt.line,
-      rawSafetyText: `${opt.rawLines.join("\n")}\n${why}`,
+      rawSafetyText: `${chosenSafetyText}\n${opt.rawLines.join("\n")}\n${why}`,
       excerpt: `${opt.name} (not chosen; selected ${chosen.name})`,
       what: opt.name,
       why,
@@ -757,6 +773,7 @@ export function discoverStanceSeedCandidates(
   const filesScanned: Array<{ relPath: string; sourceType: StanceSeedSourceType }> = [];
   const accepted: StanceSeedCandidate[] = [];
   let omittedUnsafeCount = 0;
+  let omittedUnsafeAdrCount = 0;
   let skippedExistingCount = 0;
   let skippedSuppressedCount = 0;
 
@@ -773,6 +790,9 @@ export function discoverStanceSeedCandidates(
         ? extractAdrCandidates(file.relPath, content)
         : extractGuidanceCandidates(file.relPath, content);
 
+    let acceptedFromFile = 0;
+    let omittedFromFile = 0;
+
     for (const raw of rawList) {
       // Amendment 1: safety filter whole context, excerpt, what, and why BEFORE clipping/output.
       if (
@@ -782,6 +802,7 @@ export function discoverStanceSeedCandidates(
         hasUnsafeSeedText(raw.why)
       ) {
         omittedUnsafeCount++;
+        omittedFromFile++;
         continue;
       }
 
@@ -793,6 +814,7 @@ export function discoverStanceSeedCandidates(
 
       if (hasUnsafeSeedText(built.reasonWithAttribution) || hasUnsafeSeedText(built.why)) {
         omittedUnsafeCount++;
+        omittedFromFile++;
         continue;
       }
 
@@ -830,6 +852,7 @@ export function discoverStanceSeedCandidates(
       }
 
       seenCandidateKeys.add(normWhat);
+      acceptedFromFile++;
       accepted.push({
         sourceType: raw.sourceType,
         relPath: raw.relPath,
@@ -840,6 +863,10 @@ export function discoverStanceSeedCandidates(
         reasonWithAttribution: validated.reason,
         skipKey: sKey,
       });
+    }
+
+    if (file.sourceType === "adr" && omittedFromFile > 0 && acceptedFromFile === 0) {
+      omittedUnsafeAdrCount++;
     }
   }
 
@@ -854,6 +881,7 @@ export function discoverStanceSeedCandidates(
     skippedExistingCount,
     skippedSuppressedCount,
     omittedUnsafeCount,
+    omittedUnsafeAdrCount,
     truncatedByCapCount,
   };
 }
