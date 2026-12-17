@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, cleanup, act } from "@testing-library/react";
+import { render, screen, cleanup, act, configure } from "@testing-library/react";
 import { ArtifactDetail } from "../ArtifactPanel";
 import { useArtifactStore } from "../../stores/artifact";
 import { useConnectionStore } from "../../stores/connection";
@@ -18,6 +18,10 @@ import { installFakeMermaidEngine } from "./FakeMermaidEngine";
  * expanded footer layout classes for narrow panes in both views. Keep all
  * other markup stable so focus-only changes cannot leak into the companion.
  */
+
+// The renderers are lazy. On a busy machine their first import can take longer
+// than the 1s findBy default, which fails the first test for being slow.
+configure({ asyncUtilTimeout: 5_000 });
 
 const T = "2026-06-01T00:00:00.000Z";
 const OPTIONS = [
