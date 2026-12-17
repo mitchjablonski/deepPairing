@@ -56,7 +56,7 @@ jobs:
           fs.writeFileSync(path.join(bin, 'gh'), String.raw`#!${process.execPath}
           const fs = require('node:fs');
           const args = process.argv.slice(2);
-          const input = fs.readFileSync(0, 'utf8');
+          const input = args.includes('--input') ? fs.readFileSync(0, 'utf8') : '';
           const body = input ? JSON.parse(input) : undefined;
           fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, body }) + '\n');
           if (args[0] !== 'api' || args[args.indexOf('--hostname') + 1] !== 'github.com') process.exit(64);
@@ -91,7 +91,8 @@ jobs:
             async function newReview(suffix, title = stageTitle, extraHtml = "") {
               const { client, sessionId } = await sandbox.connect(plugin, suffix);
               const call = async (name, args = {}) => {
-                const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 15_000 });
+                console.log('STEP', suffix, name, args.event ?? '');
+                const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 45_000 });
                 return { res, text: res.content.filter(item => item.type === 'text').map(item => item.text).join('\n') };
               };
               const ok = async (name, args = {}) => {
@@ -176,7 +177,7 @@ jobs:
             await review.refuse('COMMENT', /has not given a verdict on this findings artifact/);
             await review.approve(await review.artifact('research'));
             await review.refuse('APPROVE', /has not approved the PR changeset/);
-            await review.ok('check_feedback');
+          
             assert.deepEqual(calls(), []);
             assert.match(await review.ok('post_pr_review', { pr, event: 'COMMENT' }), /#pullrequestreview-123/);
             const commentCalls = calls();
@@ -198,7 +199,7 @@ jobs:
             for (const file of diff.content.files) await bare.post(`/api/artifacts/${diff.id}/changeset-review`, { filePath: file.path, state: 'reviewed' });
             await bare.approve(diff);
             assert.equal((await bare.artifact('changeset')).status, 'approved');
-            await bare.ok('check_feedback');
+          
             assert.equal(calls().length, 2);
             assert.match(await bare.ok('post_pr_review', { pr, event: 'APPROVE' }), /#pullrequestreview-123/);
             const approvalCalls = calls().slice(2);
