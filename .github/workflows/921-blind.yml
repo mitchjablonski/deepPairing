@@ -1,0 +1,115 @@
+name: Frozen stance holdout
+on:
+  push:
+    branches: [codex/921-blind]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49977280905
+          name: install-tarballs-184b8170103693a1411e00762a3fd0f9ba49bb59
+          path: packages
+      - name: Read only regular pinned guidance and ADR blobs and report aggregate counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p home tmp fixture
+          export HOME="$PWD/home" TMPDIR="$PWD/tmp" npm_config_cache="$PWD/cache" DEEPPAIRING_NO_OPEN=1
+          cd fixture
+          echo '{"name":"dp-probe","private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund ../packages/*.tgz
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1
+          node -v
+          git --version
+          python3 - <<'PY'
+          import pathlib, tempfile, os, subprocess, hashlib, json, re, sys
+          pins = [["mbeacom/adrkit","6df07742914734ee353858607505f60b1ef931da"],["rodri-oliveira-dev/adr-guard","bd1198acbd95c167e85f65e6800bb587badc4177"],["ejklock/living-docs-skill","80807de7c64e5396e02ad11103b285bb9cf129a8"],["Resetnak/herdr-logbook","3c8fde1a69683cad90909c93b08f08c3de60182d"],["bcanfield/agentic-tech-debt","71007751a2c0ba91134da1c0448e31ba8db67bd9"]]
+          packet=[]
+          import base64
+          pathlib.Path('recipient.pem').write_bytes(base64.b64decode('LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVFekNDQW51Z0F3SUJBZ0lVVURMUlMyOTdUTTUzRExPTEo1bVpXSzRyckc0d0RRWUpLb1pJaHZjTkFRRUwKQlFBd0dURVhNQlVHQTFVRUF3d09SRkE1TWpFdFpYWnBaR1Z1WTJVd0hoY05Nall4TWpFM01EUTBNekEyV2hjTgpNall4TWpFNU1EUTBNekEyV2pBWk1SY3dGUVlEVlFRRERBNUVVRGt5TVMxbGRtbGtaVzVqWlRDQ0FhSXdEUVlKCktvWklodmNOQVFFQkJRQURnZ0dQQURDQ0FZb0NnZ0dCQU1adGoyS0lYR2tnVkxlOGt4L0c5MFBvTUZXcjlTTDUKZHlla3gyNllDR1pvN0syZlkrc3NYWDZIRkxOYjNBYTdHMjQwNUNlY2VlbmVxQjVQdDU3SXZmbFRrUVlqdzlrVApWaTdHYUZOMzdwQnhRcnpORnFoQTA5aWJ6NE1vdTdUTURpTjJkc0FkVkhtdXVlN0NLMGVkWjUxaEIwZktHT2pDCjUwWkRIKzMyZ1ExZ0hUZDFoNkRudmt1MlVTbjNENkNKU0N5MVMvSDYxd3pFVzdKb0t5dG5HamhKRFZlMFphU1QKYitYanMxbktpM3QvMjVjcVFXREQ3SHlhVDcvbDh2TXJ5dHc2c3EvK05VeFphUjVKUlhtSmgzM2RQSFU4bDhQSApWVVdWWGJyQ1VFWElMNVYrQm9XazJ1dDNYZ2hkVnhBd1ptZ2JoUXdoS0I4Sk9wWFhybkhWS08rVlp6ZUViM0loCjdlZ3R2WnhZVDBMZnU0R0Irelp4eGdVMEFhTG5WRVdEdk1INDd2dnVoQy9SakhOaWgvbkYvUEhzcFhiNUV4QmgKV0IycHUyU1RPMmhkVU5pS3ZaQTlTWklEYUdrUVRET1VMUlBEZ2hoVGwrekFPeUpnazFNN3hraG8rVk5VZDA4NQpnWGFsa2svSmtEVExoeCs0eGJiaCtzS29kdWlaK3FUK3l3SURBUUFCbzFNd1VUQWRCZ05WSFE0RUZnUVVHSFlYCmppcmp4ZHAyLytHMzJQNjE2NEs4d0dFd0h3WURWUjBqQkJnd0ZvQVVHSFlYamlyanhkcDIvK0czMlA2MTY0SzgKd0dFd0R3WURWUjBUQVFIL0JBVXdBd0VCL3pBTkJna3Foa2lHOXcwQkFRc0ZBQU9DQVlFQWdDYzVHM1J5c3N1WQpaV1pwRHVZMzhxVjdmM1RaSUl1NUQ4UWplQ0k3WjZUdGtrWlhsRG9BVStmM21kUmZWWVNLTHlGSE81SU11dTNYCkQ0VWh6b1N2a2lyTzVKU2Z3QWdRYmJwUEZIN25WUUtXR1RIdy90TDRDWWVXTjVhQ0hoeHkwOXBiQ3dRd3lDYlIKRlZJaUNGVC8zNTI1VTVWdFVqL2NZamlIcHRmMU9NQnZMNis4eEloN3owbWNqMi8zOTdsd2s1VGRMb3FQcGZVaApJeG5zMkR5TUNxNER6MVJjV1BRRVNPMzVXSE1RZXF6ODB5bXJpcUp2bVMrMTlIWDNMUWRBM0svR1ZUYjc4M1dnCis0MkI5UDJ6d084TmhEQkZ0UDdMeE81YTZLd0cvZDhCYUVQeWZDeXE4MXlCZnkwbjNpUUltRnJsNHh3ckk2WFkKVEEwRFRXQVJCaWt0ZDJOQUxWMW1XdnFqSHhXMXZoTldaTGphRFVTaE5GeGJxTlovbk11YTZWUWRDejd0M1BidgpCWTlMWHM3RGR0ckNiRGNZRm1MamkxTFU4RndxLzJkTVRva0JqNDUzT1A2UER3ZGJwRXFtS3MxL1FPQlM0bkx0CkpvOC9KcU9qdDNGSVdFeEZsOTkvOG5XY3hTVlpVR3BUZTRacGZyTFNjUnVWcktHeFd6N2YKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=',validate=True))
+          exe = pathlib.Path('node_modules/@deeppairing/mcp-server/dist/cli/init.js').resolve()
+          assert exe.is_file()
+          def invoke(args,cwd,stdin=None,env=None,timeout=35):
+           result = subprocess.run(args,cwd=cwd,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,env=env)
+           if result.returncode: raise RuntimeError('failed '+args[0]+' '+str(result.returncode))
+           return result.stdout
+          def files(d):
+           return {p.relative_to(d).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else '-' for p in d.rglob('*')}
+          def run(owner,sha):
+           assert re.fullmatch(r'[\w.-]+/[\w.-]+',owner) and re.fullmatch('[a-f0-9]{40}',sha)
+           with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            source=root/'src'
+            source.mkdir()
+            work=root/'data'
+            work.mkdir()
+            def git(*args,stdin=None):
+             for attempt in range(3):
+              try:
+               return invoke(['git',*args],source,stdin)
+              except (RuntimeError,subprocess.TimeoutExpired):
+               if args[0]!='fetch' or attempt==2:raise
+               import time
+               time.sleep(4)
+            git('init','-q','--bare')
+            git('remote','add','origin','https://github.com/'+owner+'.git')
+            git('config','remote.origin.promisor','true')
+            git('config','remote.origin.partialclonefilter','blob:none')
+            git('fetch','-q','--no-tags','--depth=1','--filter=blob:none','origin',sha)
+            assert git('rev-parse','FETCH_HEAD').decode().strip()==sha
+            dirs=('docs/adr','doc/adr','docs/decisions')
+            guide=('AGENTS.md','CLAUDE.md','CLAUDE.local.md','.claude/CLAUDE.md')
+            items=[]
+            for entry in git('ls-tree','-rz',sha,'--',*guide,*dirs).split(b'\0'):
+             if not entry: continue
+             header,raw=entry.split(b'\t',1)
+             mode,kind,obj=header.split()
+             if mode not in [b'100644',b'100755'] or kind!=b'blob': continue
+             path=pathlib.PurePosixPath(raw.decode())
+             if path.is_absolute() or '..' in path.parts: raise RuntimeError('path')
+             if str(path) in guide or (str(path.parent) in dirs and path.suffix.lower()=='.md'):
+              items.append((path,obj))
+            assert 0<len(items)<500
+            git('fetch','-q','--no-tags','--no-write-fetch-head','--filter=blob:none','--stdin','origin',stdin=b''.join(obj+b'\n' for _,obj in items))
+            for path,obj in items:
+             size=int(git('cat-file','-s',obj.decode()))
+             if size>256*1024:continue
+             target=work.joinpath(path)
+             target.parent.mkdir(parents=True,exist_ok=True)
+             target.write_bytes(git('cat-file','blob',obj.decode()))
+            before=files(work)
+            env={key:os.environ[key] for key in ('PATH','HOME','TMPDIR','DEEPPAIRING_NO_OPEN')}
+            env.update(CLAUDE_PROJECT_DIR=str(work),DEEPPAIRING_PROJECT_ROOT=str(work))
+            payload=invoke(['node',str(exe),'stance','seed','--dry-run','--json'],work,env=env,timeout=25)
+            assert files(work)==before
+            data=json.loads(payload)
+            expected=len(data['filesScanned'])
+            for c in data['candidates']:
+             packet.append(dict(id=len(packet)+1,project=owner,revision=sha,**{k:c[k] for k in ['sourceType','relPath','line','excerpt','what','why','reasonWithAttribution']}))
+            print(owner,sha,'input',hashlib.sha256(json.dumps(before,sort_keys=True).encode()).hexdigest(),'files',expected,'guidance',sum(c['sourceType']=='guidance' for c in data['candidates']),'adr',sum(c['sourceType']=='adr' for c in data['candidates']),'unsafe',data['omittedUnsafeCount'],'unsafe-adrs',data['omittedUnsafeAdrCount'],'cap',data['truncatedByCapCount'],'ordered-preview',hashlib.sha256(payload).hexdigest(),flush=True)
+          invoke(['openssl','cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','recipient.pem'],pathlib.Path.cwd(),stdin=b'probe')
+          for pin in pins:
+           run(*pin)
+          encoded=(json.dumps(packet,ensure_ascii=True,separators=(',',':'))+'\n').encode()
+          print('PACKET',len(packet),'sha256',hashlib.sha256(encoded).hexdigest(),flush=True)
+          if len(packet)>=20:
+           invoke(['openssl','cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out','packet.cms','recipient.pem'],pathlib.Path.cwd(),stdin=encoded)
+          PY
+      - name: Seal reviewer copy only for a sufficient sample
+        if: hashFiles('fixture/packet.cms') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-stance-review
+          path: fixture/packet.cms
+          if-no-files-found: error
+          retention-days: 1
