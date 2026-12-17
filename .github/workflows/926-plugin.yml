@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          ref: '1bf07018f38d804421865b33e1209ea5591ed29c'
+          ref: '998195436034a7e66553addfbb2d27b3ebce9f4d'
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -20,7 +20,7 @@ jobs:
       - name: Frozen dependencies and verified package
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = "1bf07018f38d804421865b33e1209ea5591ed29c"
+          test "$(git rev-parse HEAD)" = "998195436034a7e66553addfbb2d27b3ebce9f4d"
           test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
           node -v
           pnpm -v
@@ -117,6 +117,7 @@ jobs:
               };
               const { tools } = await client.listTools();
               assert.match(tools.find(tool => tool.name === 'present_page')?.description ?? '', /DEFAULT surface when they ask for a review/);
+              assert.match(tools.find(tool => tool.name === 'present_page').description, /neutral title/);
               const initial = await ok('present_page', {
                 title, summary: 'You are reviewing a cache fallback.',
                 html: '<h1>Cache defaults</h1><h2>TL;DR</h2><p>Misses fall back to the source.</p><pre class="mermaid">flowchart LR\n A --> B</pre><h2>What I could not verify</h2><p>Staging settings.</p><p id="ask" data-dp-question>Document the fallback?</p>' + extraHtml,
@@ -228,6 +229,18 @@ jobs:
                 { id: 'fixed', title: 'Fixed refresh', description: 'Use a fixed schedule.', pros: ['Predictable schedule'], cons: ['Burst load'], effort: 'low', risk: 'low' },
               ],
             });
+            const generalTitle = "Review · 20261217-A1";
+            assert(skill.replace(/\s+/g, " ").includes(generalTitle));
+            const general = await newReview('generalpage926', generalTitle, '<p>Review the Export plan</p>');
+            await general.post('/api/artifacts/' + general.page.id + '/status', { status:'rejected', feedback: rejection });
+            const followup = { title:'Export plan', html:'<h1>Export plan</h1><p>Export a local copy.</p>' };
+            const newCase = await general.call('present_page',followup);
+            assert(!newCase.res.isError && !newCase.text.includes('REJECTED_APPROACH_BLOCKED'));
+            const previous = await newReview('oldgeneralpage926','Export plan review · 17 Dec','<p>Review the Export plan</p>');
+            await previous.post('/api/artifacts/' + previous.page.id + '/status', { status:'rejected', feedback: rejection });
+            const oldCase = await previous.call('present_page',followup);
+            assert.match(oldCase.text, /REJECTED_APPROACH_BLOCKED/);
+            console.log('PASS old subject-based title blocks subsequent proposal, new neutral non-PR label allows it');
             const proposal = { title: 'Redis cache', html: '<h1>Redis cache</h1><p>Use the existing cache to serve anonymous reads.</p>' };
             const control = await newReview('neutralcontrol926', 'PR #44 review · 0d100f1', '<p>The author uses Redis cache.</p>');
             await control.post('/api/artifacts/' + control.page.id + '/status', { status: 'rejected', feedback: rejection });
