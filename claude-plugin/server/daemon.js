@@ -31835,8 +31835,13 @@ var FileStore = class _FileStore {
       if (errorCode(err) === "ENOENT") {
         return fallback;
       }
+      if (options?.readOnly) {
+        const label = path20.basename(filePath) === "preferences.json" ? "preferences.json" : "stored JSON";
+        console.error(`[deepPairing] Could not read ${label} in read-only mode.`);
+        return fallback;
+      }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
-      if (this.snapshotOnly || options?.readOnly) return fallback;
+      if (this.snapshotOnly) return fallback;
       try {
         fs19.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes2 !== void 0) this.backedUpCorruption[filePath] = bytes2;
@@ -34943,7 +34948,7 @@ var FileStore = class _FileStore {
    * Returns rejected approaches and approved patterns from previous sessions.
    */
   getSessionMemory(options) {
-    const prefs = this.readPreferences(options);
+    const prefs = options?.readOnly && "preferencesSnapshot" in options ? _FileStore.salvageRecord("preferences.json", options.preferencesSnapshot, {}) : this.readPreferences(options);
     return {
       rejectedApproaches: this.normalizeRejectedApproaches(prefs.rejectedApproaches ?? []),
       approvedPatterns: prefs.approvedPatterns ?? []
