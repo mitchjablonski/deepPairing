@@ -1016,6 +1016,10 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
 
   it.each([
     ["Chosen option 2: External cache\nThe client calls /health.\nSee [guide](/docs/testing).", "External cache", 0],
+    ['Chosen option 2: "External cache".', "External cache", 0],
+    ["Chosen option 2: “External cache”.", "External cache", 0],
+    ['Chosen option 2: "External cache",', "External cache", 0],
+    ['Chosen option 2: "The team\'s external cache", because it wins.', "The team's external cache", 0],
     ['**Chosen option 2:** "External cache", because it checks /health.', "External cache", 0],
     ['**Chosen option 2: "External cache", because it checks /health.**', "External cache", 0],
     ["Chosen option 2: **External cache, because it checks /health.**", "External cache", 0],
@@ -1222,6 +1226,22 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     const result = discoverStanceSeedCandidates(root);
     expect(result.candidates.map((c) => c.what)).toEqual(["Nightly manual exports"]);
     expect(result.candidates[0]!.excerpt).toContain("selected Go: gRPC worker service");
+  });
+
+  it.each(['"External cache', '“External cache"', "'External cache”"])("skips an unmatched quoted choice %s", (choice) => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "unmatched.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "* Local file snapshots",
+      "  * Con: Cannot coordinate writers",
+      "* External cache",
+      "## Decision Outcome",
+      "Chosen option: " + choice,
+    ].join("\n"));
+    expect(discoverStanceSeedCandidates(root).candidates).toEqual([]);
   });
 
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {

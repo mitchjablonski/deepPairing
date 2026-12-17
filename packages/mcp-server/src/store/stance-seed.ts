@@ -654,7 +654,8 @@ interface AdrExtractionResult {
 }
 
 const CHOSEN_OPTION_RE = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.*)$/i;
-const QUOTED_CHOICE_RE = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i;
+// Match pairs, so an apostrophe inside double quotes is part of the name.
+const QUOTED_CHOICE_RE = /^("[^"]+"|\u201c[^\u201d]+\u201d|'[^']+')\s*(?:[.,]|,?\s*(because\s+.+))?$/i;
 
 function completeChoiceLine(body: string, options: readonly AdrOption[]): boolean {
   if (/^["\u201c']/.test(body)) return QUOTED_CHOICE_RE.test(body);
@@ -827,7 +828,7 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
         if (!quoted && /^["\u201c']/.test(body)) return empty;
         const parsed = quoted ?? /^(.+?)\s*,?\s*\b(because\s+.+)$/i.exec(body);
         if (!quoted && parsed) unquotedOutcome = normalizeConceptKey(trimNormalizedAdrOptionName(body));
-        chosenRaw = parsed?.[1] ?? body;
+        chosenRaw = quoted ? quoted[1]!.slice(1, -1) : parsed?.[1] ?? body;
         chosenOutcomeRawIdentity = extractRawChosenIdentity(t, cleanOutcome, parsed?.[2]);
       }
     }
