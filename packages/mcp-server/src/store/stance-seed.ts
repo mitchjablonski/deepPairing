@@ -612,14 +612,18 @@ function normalizeUsableAdrCon(rawCon: string): string | null {
 function extractRawChosenIdentity(rawLine: string, cleanLine: string, rationale?: string): string {
   if (!rationale) return rawLine;
   // Validate the whole prefix, including any formatting around the label.
-  // Skip literal "because" words inside the choice and normalize just once.
+  // Skip literal "because" words inside the choice. Check one boundary only.
   // If hidden markup changes the word count, screen the full line instead.
   const expected = cleanLine.slice(0, -rationale.length).trimEnd();
   let skip = expected.match(/\bbecause\b/gi)?.length ?? 0;
   for (const match of rawLine.matchAll(/\bbecause\b/gi)) {
     if (skip-- > 0) continue;
     const prefix = rawLine.slice(0, match.index).trimEnd();
-    return stripMarkdownMarkup(prefix) === expected ? prefix : rawLine;
+    if (stripMarkdownMarkup(prefix) === expected) return prefix;
+    // Emphasis can enclose both the choice and the rationale. Only borrow
+    // the actual closing marker for comparison, never for the raw citation.
+    const closing = /(\*{1,2}|_{1,2})[.!?]?$/.exec(rawLine)?.[1];
+    return closing && stripMarkdownMarkup(prefix + closing) === expected ? prefix : rawLine;
   }
   return rawLine;
 }

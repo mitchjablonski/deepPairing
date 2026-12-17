@@ -1016,6 +1016,9 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
 
   it.each([
     ['**Chosen option 2:** "External cache", because it checks /health.', "External cache", 0],
+    ['**Chosen option 2: "External cache", because it checks /health.**', "External cache", 0],
+    ["Chosen option 2: **External cache, because it checks /health.**", "External cache", 0],
+    ["Chosen option 2: **[External cache](/workspace/SyntheticName/cache), because it wins.**", "External cache", 1],
     ['**Chosen option 2:** "[External cache](/workspace/SyntheticName/cache)", because it wins.', "External cache", 1],
     ['Chosen option 2: "Works because fast", because it checks /health.', "Works because fast", 0],
     ['Chosen option 2: External cache, because ' + "because ".repeat(3_000) + "/health.", "External cache", 0],
