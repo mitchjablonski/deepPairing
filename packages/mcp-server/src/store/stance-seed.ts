@@ -276,22 +276,21 @@ function stripMarkdownMarkup(raw: string): string {
   const withoutLinks = raw
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-  let tokenBase = "\uE000";
-  while (withoutLinks.includes(tokenBase)) tokenBase += "\uE000";
+  // Escape literal markers in the same pass as code spans. The delimiter
+  // and restoration pattern stay fixed regardless of the input alphabet.
   const codeSpans: string[] = [];
-  const protectedCode = withoutLinks.replace(/`([^`]*)`/g, (_, inner: string) => {
+  const protectedCode = withoutLinks.replace(/`([^`]*)`|\uE000/g, (match, inner?: string) => {
     const idx = codeSpans.length;
-    codeSpans.push(inner);
-    return `${tokenBase}${idx}${tokenBase}`;
+    codeSpans.push(inner ?? match);
+    return `\uE000${idx}\uE000`;
   });
   const unformatted = protectedCode
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/(?<![\p{L}\p{N}])__([^_\n]+)__(?![\p{L}\p{N}])/gu, "$1")
     .replace(/\*([^*\n]+)\*/g, "$1")
     .replace(/(?<![\p{L}\p{N}])_([^_\n]+)_(?![\p{L}\p{N}])/gu, "$1");
-  const tokenRe = new RegExp(`${tokenBase}(\\d+)${tokenBase}`, "g");
   return unformatted
-    .replace(tokenRe, (_, idx: string) => codeSpans[Number(idx)] ?? "")
+    .replace(/\uE000(\d+)\uE000/g, (_, idx: string) => codeSpans[Number(idx)]!)
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -610,26 +609,19 @@ function normalizeUsableAdrCon(rawCon: string): string | null {
   return conText;
 }
 
-function extractRawChosenIdentity(rawLine: string, expectedNormalizedChoice: string): string {
-  const expectedKey = normalizeConceptKey(trimAdrOptionName(expectedNormalizedChoice));
-  const colonIdx = rawLine.indexOf(":");
-  if (colonIdx < 0 || !expectedKey) return rawLine.trim();
-  const prefix = rawLine.slice(0, colonIdx + 1);
-  const rhs = rawLine.slice(colonIdx + 1).trim();
-  const splitMatches = Array.from(rhs.matchAll(/\s*,?\s*\bbecause\b/gi));
-  for (let i = splitMatches.length - 1; i >= 0; i--) {
-    const idx = splitMatches[i]!.index;
-    if (idx === undefined) continue;
-    const cand = rhs.slice(0, idx).trim();
-    if (!cand) continue;
-    const plain = stripMarkdownMarkup(cand);
-    const unquotedMatch = /^(?:(["\u201c])(.+)\1|'(.+)')$/.exec(plain);
-    const candidateChoice = unquotedMatch ? (unquotedMatch[2] ?? unquotedMatch[3] ?? plain) : plain;
-    if (normalizeConceptKey(trimNormalizedAdrOptionName(candidateChoice)) === expectedKey) {
-      return `${prefix} ${cand}`;
-    }
+function extractRawChosenIdentity(rawLine: string, cleanLine: string, rationale?: string): string {
+  if (!rationale) return rawLine;
+  // Validate the whole prefix, including any formatting around the label.
+  // Skip literal "because" words inside the choice and normalize just once.
+  // If hidden markup changes the word count, screen the full line instead.
+  const expected = cleanLine.slice(0, -rationale.length).trimEnd();
+  let skip = expected.match(/\bbecause\b/gi)?.length ?? 0;
+  for (const match of rawLine.matchAll(/\bbecause\b/gi)) {
+    if (skip-- > 0) continue;
+    const prefix = rawLine.slice(0, match.index).trimEnd();
+    return stripMarkdownMarkup(prefix) === expected ? prefix : rawLine;
   }
-  return rawLine.trim();
+  return rawLine;
 }
 
 /** Return true if rejecting `optKey` would overlap/subsume the chosen ADR option itself. */
@@ -788,14 +780,10 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
         if (chosenRaw !== null) outcomeSawMultipleChosen = true;
         chosenNum = chosenMatch[1] ?? null;
         const body = chosenMatch[2]!;
-        const quoted = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*because\s+(.+))?$/i.exec(body);
-        if (quoted) {
-          chosenRaw = quoted[1]!;
-        } else {
-          const splitBecause = /^(.+?)\s*,?\s*because\s+(.+)$/i.exec(body);
-          chosenRaw = splitBecause ? splitBecause[1]! : body;
-        }
-        chosenOutcomeRawIdentity = extractRawChosenIdentity(t, chosenRaw);
+        const parsed = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i.exec(body)
+          ?? /^(.+?)\s*,?\s*\b(because\s+.+)$/i.exec(body);
+        chosenRaw = parsed?.[1] ?? body;
+        chosenOutcomeRawIdentity = extractRawChosenIdentity(t, cleanOutcome, parsed?.[2]);
       }
     }
   }
