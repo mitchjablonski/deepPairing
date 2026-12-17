@@ -653,6 +653,9 @@ interface AdrExtractionResult {
   omittedUnsafeAdrCount: number;
 }
 
+const CHOSEN_OPTION_RE = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.*)$/i;
+const QUOTED_CHOICE_RE = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i;
+
 // Keep the first source line and the complete raw citation. Do not join
 // across a blank, a removed fence, another list item, or a new section.
 function joinAdrContinuations(lines: readonly NonFencedLine[]): NonFencedLine[] {
@@ -660,12 +663,18 @@ function joinAdrContinuations(lines: readonly NonFencedLine[]): NonFencedLine[] 
   for (let i = 0; i < lines.length; i++) {
     const first = lines[i]!;
     const parts = [first.text];
-    if (/^\s*(?:(?:[-*+]|\d+[.)])\s+\S|bad,\s*because|cons?:|\u274c)/iu.test(first.text)) {
+    const choice = CHOSEN_OPTION_RE.exec(stripMarkdownMarkup(first.text));
+    // A plain outcome paragraph can wrap without indentation. A complete
+    // quoted name already ends the citation, even if more prose follows.
+    const join = choice ? !QUOTED_CHOICE_RE.test(choice[2]!)
+      : /^\s*(?:(?:[-*+]|\d+[.)])\s+\S|bad,\s*because|cons?:|\u274c)/iu.test(first.text);
+    if (join) {
       while (i + 1 < lines.length) {
         const next = lines[i + 1]!;
         const text = next.text.trim();
-        if (next.line !== lines[i]!.line + 1 || !text || !/^\s/.test(next.text) ||
-            /^(?:[-*+]\s|[-*+]$|\d+[.)](?:\s|$)|#|>|[|]|bad,\s*because|cons?:|pros?:|\u274c|chosen option\b)/iu.test(text)) break;
+        if (next.line !== lines[i]!.line + 1 || !text || (!choice && !/^\s/.test(next.text)) ||
+            /^(?:[-*+](?:\s|$)|\d+[.)](?:\s|$)|#|>|\||bad,\s*because|cons?:|pros?:|\u274c)/iu.test(text) ||
+            CHOSEN_OPTION_RE.test(stripMarkdownMarkup(text))) break;
         parts.push(text);
         i++;
       }
@@ -802,12 +811,13 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
 
     if (section === "outcome" && t) {
       const cleanOutcome = stripMarkdownMarkup(t);
-      const chosenMatch = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.+)$/i.exec(cleanOutcome);
+      const chosenMatch = CHOSEN_OPTION_RE.exec(cleanOutcome);
       if (chosenMatch) {
         if (chosenRaw !== null) outcomeSawMultipleChosen = true;
         chosenNum = chosenMatch[1] ?? null;
         const body = chosenMatch[2]!;
-        const quoted = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i.exec(body);
+        const quoted = QUOTED_CHOICE_RE.exec(body);
+        if (!quoted && /^["\u201c']/.test(body)) return empty;
         const parsed = quoted ?? /^(.+?)\s*,?\s*\b(because\s+.+)$/i.exec(body);
         if (!quoted && parsed) unquotedOutcome = normalizeConceptKey(trimNormalizedAdrOptionName(body));
         chosenRaw = parsed?.[1] ?? body;

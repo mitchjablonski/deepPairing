@@ -1174,6 +1174,34 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(discoverStanceSeedCandidates(root).candidates).toEqual([]);
   });
 
+  it.each([
+    ['Chosen option: "Go', 'service with gRPC", because it wins.', 0],
+    ["Chosen option: Go", "service with gRPC, because it wins.", 0],
+    ['Chosen option: "Go', '[service with gRPC](/workspace/SyntheticName/cache)", because it wins.', 1],
+  ] as const)("never treats the first line of a wrapped winner as the whole choice (case %#)", (start, end, omitted) => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "winner.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "* Go",
+      "  * Bad, because it lacks features we need",
+      "* Go service with gRPC",
+      "  * Bad, because it costs more to run",
+      "* Nightly manual exports",
+      "  * Bad, because people forget them",
+      "## Decision Outcome",
+      start,
+      end,
+    ].join("\n"));
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.omittedUnsafeAdrCount).toBe(omitted);
+    expect(result.candidates.map((c) => c.what)).toEqual(omitted ? [] : ["Nightly manual exports"]);
+    if (!omitted) expect(result.candidates[0]!.excerpt).toContain("selected Go service with gRPC");
+    expect(JSON.stringify(result)).not.toContain("SyntheticName");
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
