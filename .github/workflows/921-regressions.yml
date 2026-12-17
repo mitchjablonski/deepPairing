@@ -16,8 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49957285258
-          name: install-tarballs-ce33974ebfc8e234e34d32579b5c1b5a4ac23e17
+          run-id: 49959327038
+          name: install-tarballs-32abacff1be2f6216e921d0995527861c504e7b0
           path: packages
       - name: Check installed stance seed process with synthetic guidance
         shell: bash
