@@ -16,8 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49963271080
-          name: install-tarballs-f3aab1a418351fdf53b4d6af9452b126d8a15008
+          run-id: 49964603542
+          name: install-tarballs-109a8a9f8aa13e8b0f0d319a52fab0515826fca7
           path: packages
       - name: Check installed stance seed process with synthetic guidance
         shell: bash
@@ -99,6 +99,12 @@ jobs:
           const selected='Mocked network clients'
           const withCon='1. In-memory fakes\n   - Con: Misses network failures\n2. '+selected
           for(const [key,txt,want,omitted=0] of [
+            ['choice-colon','Status: Accepted\n## Considered Options\n* Go\n* Go: gRPC worker service\n  * Bad, because it costs more to run\n* Nightly manual exports\n  * Bad, because people forget them\n## Decision Outcome\nChosen option: Go:\ngRPC worker service','Nightly manual exports'],
+            ['quote-period',doc(withCon,'"Mocked network clients".'),'In-memory fakes'],
+            ['quote-comma',doc(withCon,'"Mocked network clients",'),'In-memory fakes'],
+            ['curly',doc(withCon,'“Mocked network clients”.'),'In-memory fakes'],
+            ['apostrophe',doc(withCon.replace(selected,"The team's external cache"),'"The team\'s external cache", because it wins.'),'In-memory fakes'],
+            ['mismatch',doc(withCon,'“Mocked network clients"'),null],
             ['chosen-wrap','Status: Accepted\n## Considered Options\n* Go\n* Go service with gRPC\n  * Bad, because it costs more to run\n* Nightly manual exports\n  * Bad, because people forget them\n## Decision Outcome\nChosen option: "Go\nservice with gRPC", because it wins.','Nightly manual exports'],
             ['chosen-plain','Status: Accepted\n## Considered Options\n* Go\n* Go service with gRPC\n  * Bad, because it costs more to run\n* Nightly manual exports\n  * Bad, because people forget them\n## Decision Outcome\nChosen option: Go\nservice with gRPC, because it wins.','Nightly manual exports'],
             ['chosen-hidden','Status: Accepted\n## Considered Options\n* Go\n* Go service with gRPC\n  * Bad, because it costs more to run\n* Nightly manual exports\n  * Bad, because people forget them\n## Decision Outcome\nChosen option: "Go\n[service with gRPC](/workspace/SyntheticName/cache)", because it wins.',null,1],
