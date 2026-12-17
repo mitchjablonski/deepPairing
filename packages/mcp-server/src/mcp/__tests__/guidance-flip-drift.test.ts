@@ -507,13 +507,17 @@ describe("page-first reviews — the default is taught everywhere, with its limi
       expect(example![1], rel).not.toContain(":");
       expect(text, rel).toMatch(/any colon/);
     }
-    const gate = (description: string) => runPreflight({
-      toolName: "present_options", proposalStrings: ["Redis cache"], proposalPaths: [], proposalConcepts: [],
+    const gate = (description: string, proposal = "Redis cache") => runPreflight({
+      toolName: "present_options", proposalStrings: [proposal], proposalPaths: [], proposalConcepts: [],
       rejectedApproaches: [{ description, reason: "the write-up missed the rollback", sourceArtifactId: "a1", rejectedAt: "2026-12-17T00:00:00.000Z" }],
       teamPreferences: [], globalAdvisoryConcepts: [],
     } as never).blocked;
     expect(gate("Review of PR #42: Redis cache")).toBe(true); // the trap
     expect(gate("PR #42 review · abc1234")).toBe(false);
+    // A review with no PR: naming the subject is the same trap without a colon.
+    expect(gate("Export plan review · 17 Dec", "Export plan")).toBe(true);
+    expect(read("claude-plugin/skills/pairing-protocol/SKILL.md")).toContain('"Review · 20261217-A1"');
+    expect(gate("Review · 20261217-A1", "Export plan")).toBe(false);
   });
 });
 
