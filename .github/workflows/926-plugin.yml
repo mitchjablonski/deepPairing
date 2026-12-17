@@ -150,7 +150,7 @@ jobs:
                 assert.equal(diff.content.reviewIntent, 'external');
                 return diff;
               };
-              return { ok, post, refuse, approve, presentDiff, artifact, state, page };
+              return { call, ok, post, refuse, approve, presentDiff, artifact, state, page };
             }
           
             const review = await newReview('pagecomment926');
@@ -228,6 +228,17 @@ jobs:
                 { id: 'fixed', title: 'Fixed refresh', description: 'Use a fixed schedule.', pros: ['Predictable schedule'], cons: ['Burst load'], effort: 'low', risk: 'low' },
               ],
             });
+            const proposal = { title: 'Redis cache', html: '<h1>Redis cache</h1><p>Use the existing cache to serve anonymous reads.</p>' };
+            const control = await newReview('neutralcontrol926', 'PR #44 review · 0d100f1', '<p>The author uses Redis cache.</p>');
+            await control.post('/api/artifacts/' + control.page.id + '/status', { status: 'rejected', feedback: rejection });
+            const clean = await control.call('present_page', proposal);
+            assert(!clean.res.isError && !clean.text.includes('REJECTED_APPROACH_BLOCKED'));
+            console.log('PASS neutral title allows underlying proposal');
+            const old = await newReview('authorcontrol926', 'Review of PR #45: Redis cache', '<p>The author uses Redis cache.</p>');
+            await old.post('/api/artifacts/' + old.page.id + '/status', { status: 'rejected', feedback: rejection });
+            const blocked = await old.call('present_page', proposal);
+            assert.match(blocked.text, /REJECTED_APPROACH_BLOCKED/);
+            console.log('REPRODUCED colon title rejection blocks underlying proposal');
             assert.equal(calls().length, 4);
             console.log('PASS packaged page-first external reviews, private feedback excluded, simulated COMMENT and APPROVE honored explicit verdicts, neutral page rejection did not block the underlying approach');
           } finally {
