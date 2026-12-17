@@ -804,6 +804,164 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(textOut).not.toContain("must not attach");
   });
 
+  it("resets active option on empty headings and bare list items across text and JSON", async () => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(adrDir, "0042-empty-boundaries.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "1. First candidate option",
+        "  - Con: Valid reason for first option",
+        "2.",
+        "  - Con: Orphan con after bare numbered item must not attach",
+        "-",
+        "  - Con: Orphan con after bare bullet must not attach",
+        "- Chosen final option",
+        "## Decision Outcome",
+        'Chosen option: "Chosen final option"',
+        "## Pros and Cons of the Options",
+        "### First candidate option",
+        "###",
+        "- Bad, because orphan con after bare heading must not attach",
+        "###   ",
+        "- Bad, because orphan con after whitespace heading must not attach",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const jsonIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], jsonIo.io)).toBe(0);
+    const parsed = JSON.parse(jsonIo.out.join("")) as {
+      candidates: Array<{ what: string; why: string }>;
+    };
+    expect(parsed.candidates.map((c) => [c.what, c.why])).toEqual([
+      ["First candidate option", "Valid reason for first option"],
+    ]);
+
+    const textIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run"], textIo.io)).toBe(0);
+    const textOut = textIo.out.join("");
+    expect(textOut).toContain("why:    Valid reason for first option");
+    expect(textOut).not.toContain("must not attach");
+  });
+
+  it("screens colon-prefixed paths and formatted 'because' outcome links without false-blocking URLs", async () => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(adrDir, "0043-colon-path.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "1. Remote encrypted store",
+        "  - Con: Adds network round trip",
+        "2. Cache location:/workspace/SyntheticName/cache",
+        "## Decision Outcome",
+        'Chosen option 2: "Cache location:/workspace/SyntheticName/cache"',
+      ].join("\n"),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(adrDir, "0044-formatted-because-link.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "1. Local volatile memory",
+        "  - Con: Evicts state on restart",
+        "2. Works because fast External cache",
+        "## Decision Outcome",
+        'Chosen option 2: **"Works because fast [External cache](/workspace/SyntheticAdrHost/cache)"**, because it wins.',
+      ].join("\n"),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(adrDir, "0045-clean-formatted-because-and-url.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "1. Legacy polling worker",
+        "  - Con: High idle database load",
+        "2. Works because fast Event Queue",
+        "## Decision Outcome",
+        'Chosen option 2: **"Works because fast Event Queue"**, because https://example.com/health stays live.',
+      ].join("\n"),
+      "utf8",
+    );
+
+    const jsonIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], jsonIo.io)).toBe(0);
+    const jsonText = jsonIo.out.join("") + jsonIo.err.join("");
+    expect(jsonText).not.toContain("SyntheticName");
+    expect(jsonText).not.toContain("SyntheticAdrHost");
+    const parsed = JSON.parse(jsonIo.out.join("")) as {
+      omittedUnsafeCount: number;
+      omittedUnsafeAdrCount: number;
+      candidates: Array<{ what: string; why: string }>;
+    };
+    expect(parsed.omittedUnsafeCount).toBe(2);
+    expect(parsed.omittedUnsafeAdrCount).toBe(2);
+    expect(parsed.candidates.map((c) => c.what)).toEqual(["Legacy polling worker"]);
+
+    const textIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run"], textIo.io)).toBe(0);
+    const textOut = textIo.out.join("") + textIo.err.join("");
+    expect(textOut).not.toContain("SyntheticName");
+    expect(textOut).not.toContain("SyntheticAdrHost");
+    expect(textOut).toContain("Legacy polling worker");
+    expect(textOut).toContain("2 omitted by safety filter (2 ADR(s) skipped)");
+  });
+
+  it("drops placeholder cons before joining and preserves literal underscores in identifiers", async () => {
+    const root = makeProject();
+    const adrDir = path.join(root, "docs", "adr");
+    fs.mkdirSync(adrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(adrDir, "0046-placeholders-and-underscores.md"),
+      [
+        "Status: Accepted",
+        "## Considered Options",
+        "- Option 1: Placeholder indented option",
+        "  - Con: N/A",
+        "  - Con: no",
+        "  - Con: no",
+        "- Option 2: Placeholder none subsection",
+        "- Option 3: Custom `std::pmr_memory_resource` allocator",
+        "  - Con: Exhausts `arena_block_pool` under `std::pmr_memory_resource` pressure",
+        "- Option 4: Standard heap allocator with foo_bar_baz pooling",
+        "## Decision Outcome",
+        'Chosen option: "Option 4", because default allocation is predictable.',
+        "## Pros and Cons of the Options",
+        "### Option 2: Placeholder none subsection",
+        "- Bad, because None",
+        "- Bad, because no",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const jsonIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run", "--json"], jsonIo.io)).toBe(0);
+    const parsed = JSON.parse(jsonIo.out.join("")) as {
+      candidates: Array<{ what: string; why: string }>;
+    };
+    expect(parsed.candidates.map((c) => [c.what, c.why])).toEqual([
+      [
+        "Custom std::pmr_memory_resource allocator",
+        "Exhausts arena_block_pool under std::pmr_memory_resource pressure",
+      ],
+    ]);
+
+    const textIo = makeIo(root);
+    expect(await runStanceSeedCommand(["--dry-run"], textIo.io)).toBe(0);
+    const textOut = textIo.out.join("");
+    expect(textOut).toContain("what:   Custom std::pmr_memory_resource allocator");
+    expect(textOut).toContain("why:    Exhausts arena_block_pool under std::pmr_memory_resource pressure");
+    expect(textOut).not.toContain("Placeholder");
+  });
+
   it("reports file-size limit when a valid large preferences.json exceeds 256 KB", async () => {
     const root = makeProject();
     const dpDir = path.join(root, ".deeppairing");

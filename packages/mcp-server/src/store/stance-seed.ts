@@ -82,7 +82,7 @@ const UNSAFE_CREDENTIAL_ASSIGN_RE =
   /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const UNSAFE_HOST_PATH_RE =
-  /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~[\\/]|file:\/\/)|(?:^|[\s([{<"'`=])(?:\/[^\s/]|[\\/]{2}[^\\/\s])/i;
+  /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~[\\/]|file:\/\/)|(?:^|[\s([{<"'`=:])\/[^\s/]|(?:^|[\s([{<"'`=])[\\/]{2}[^\\/\s]|:\\\\[^\\\s]/i;
 const UNSAFE_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const UNSAFE_HIDDEN_RE =
   /[^\P{Cc}\t\n\r]|\p{Cf}|\p{Cs}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}|\u2800/u;
@@ -273,14 +273,25 @@ function readSkipHashesReadOnly(projectRoot: string): Set<string> {
 }
 
 function stripMarkdownMarkup(raw: string): string {
-  return raw
+  const withoutLinks = raw
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  let tokenBase = "\uE000";
+  while (withoutLinks.includes(tokenBase)) tokenBase += "\uE000";
+  const codeSpans: string[] = [];
+  const protectedCode = withoutLinks.replace(/`([^`]*)`/g, (_, inner: string) => {
+    const idx = codeSpans.length;
+    codeSpans.push(inner);
+    return `${tokenBase}${idx}${tokenBase}`;
+  });
+  const unformatted = protectedCode
     .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(?<![\p{L}\p{N}])__([^_\n]+)__(?![\p{L}\p{N}])/gu, "$1")
     .replace(/\*([^*\n]+)\*/g, "$1")
-    .replace(/_([^_\n]+)_/g, "$1")
+    .replace(/(?<![\p{L}\p{N}])_([^_\n]+)_(?![\p{L}\p{N}])/gu, "$1");
+  const tokenRe = new RegExp(`${tokenBase}(\\d+)${tokenBase}`, "g");
+  return unformatted
+    .replace(tokenRe, (_, idx: string) => codeSpans[Number(idx)] ?? "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -337,12 +348,12 @@ function buildAttributedReason(
   const suffix = ` (from ${relPath}:${line})`;
   const maxBody = STANCE_REASON_MAX - suffix.length;
   if (maxBody < STANCE_REASON_MIN) return null;
-  const source = trimEdgePunctuation(stripMarkdownMarkup(rawWhy));
+  const source = trimEdgePunctuation(rawWhy);
   let body: string;
   if (source.length >= STANCE_REASON_MIN) {
     body = clipTextWithEllipsis(source, maxBody);
   } else if (allowExcerptFallback) {
-    body = `"${clipTextWithEllipsis(stripMarkdownMarkup(excerpt), Math.max(STANCE_REASON_MIN, maxBody - 2))}"`;
+    body = `"${clipTextWithEllipsis(excerpt, Math.max(STANCE_REASON_MIN, maxBody - 2))}"`;
   } else {
     return null;
   }
@@ -568,15 +579,13 @@ function parseAdrStatus(lines: readonly NonFencedLine[]): string | null {
 }
 
 const UNRESOLVED_OPTION_REF_RE = /\boption\s+\d+\b/i;
+const PLACEHOLDER_CON_RE =
+  /^(?:n\/a|na|none|no|nil|null|nothing|tbd|todo|unknown|non[- ]?applicable|not applicable|no cons?)$/i;
 
-function normalizeAdrOptionName(raw: string): string {
-  const withoutLink = stripMarkdownMarkup(raw);
-  return withoutLink.replace(/^Option\s+\d+\s*[:.-]\s*/i, "").trim();
-}
-
-/** Trim ADR option titles without stripping balanced closing parens/brackets or splitting gloss dashes. */
-function trimAdrOptionName(raw: string): string {
-  const cleaned = normalizeAdrOptionName(raw)
+/** Trim normalized ADR option titles without stripping balanced closing parens or splitting gloss dashes. */
+function trimNormalizedAdrOptionName(plain: string): string {
+  const cleaned = plain
+    .replace(/^Option\s+\d+\s*[:.-]\s*/i, "")
     .replace(/^[\s"'`“”‘’:,;–—.-]+/, "")
     .replace(/[\s"'`”’.,;:–—-]+$/, "")
     .replace(/\s+/g, " ")
@@ -584,20 +593,43 @@ function trimAdrOptionName(raw: string): string {
   return /[\p{L}\p{N}]/u.test(cleaned) ? cleaned : "";
 }
 
+function trimAdrOptionName(raw: string): string {
+  return trimNormalizedAdrOptionName(stripMarkdownMarkup(raw));
+}
+
 function adrPreDashKey(name: string): string {
-  const head = trimAdrOptionName(name.split(/\s+[\u2014\u2013]\s+/)[0]!);
+  const head = trimNormalizedAdrOptionName(name.split(/\s+[\u2014\u2013]\s+/)[0]!);
   return head ? normalizeConceptKey(head) : "";
 }
 
-function extractRawChosenIdentity(rawLine: string): string {
+function normalizeUsableAdrCon(rawCon: string): string | null {
+  const conText = trimEdgePunctuation(rawCon);
+  if (conText.length < STANCE_REASON_MIN) return null;
+  if (!/[\p{L}\p{N}]/u.test(conText)) return null;
+  if (PLACEHOLDER_CON_RE.test(conText)) return null;
+  return conText;
+}
+
+function extractRawChosenIdentity(rawLine: string, expectedNormalizedChoice: string): string {
+  const expectedKey = normalizeConceptKey(trimAdrOptionName(expectedNormalizedChoice));
   const colonIdx = rawLine.indexOf(":");
-  if (colonIdx < 0) return rawLine.trim();
+  if (colonIdx < 0 || !expectedKey) return rawLine.trim();
   const prefix = rawLine.slice(0, colonIdx + 1);
   const rhs = rawLine.slice(colonIdx + 1).trim();
-  const quoted = /^(["\u201c'][^"\u201d']*["\u201d'])(?:\s*,?\s*because\b.*)?$/i.exec(rhs);
-  if (quoted) return `${prefix} ${quoted[1]}`;
-  const splitBecause = /^(.+?)\s*,?\s*because\s+.+$/i.exec(rhs);
-  return splitBecause ? `${prefix} ${splitBecause[1]!.trim()}` : rawLine.trim();
+  const splitMatches = Array.from(rhs.matchAll(/\s*,?\s*\bbecause\b/gi));
+  for (let i = splitMatches.length - 1; i >= 0; i--) {
+    const idx = splitMatches[i]!.index;
+    if (idx === undefined) continue;
+    const cand = rhs.slice(0, idx).trim();
+    if (!cand) continue;
+    const plain = stripMarkdownMarkup(cand);
+    const unquotedMatch = /^(?:(["\u201c])(.+)\1|'(.+)')$/.exec(plain);
+    const candidateChoice = unquotedMatch ? (unquotedMatch[2] ?? unquotedMatch[3] ?? plain) : plain;
+    if (normalizeConceptKey(trimNormalizedAdrOptionName(candidateChoice)) === expectedKey) {
+      return `${prefix} ${cand}`;
+    }
+  }
+  return rawLine.trim();
 }
 
 /** Return true if rejecting `optKey` would overlap/subsume the chosen ADR option itself. */
@@ -643,27 +675,28 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
 
   for (const entry of lines) {
     const t = entry.text.trim();
-    const heading = /^(#{2,4})\s+(.+)$/.exec(t);
+    const heading = /^(#{1,6})(?:\s+(.*))?$/.exec(t);
     if (heading) {
       const level = heading[1]!.length;
-      const title = heading[2]!.trim().toLowerCase();
-      if (level <= 3 && (title === "considered options" || title === "alternatives considered")) {
+      const rawHeadingText = (heading[2] ?? "").replace(/\s+#+\s*$/, "").trim();
+      const title = rawHeadingText.toLowerCase();
+      if (level >= 2 && level <= 3 && (title === "considered options" || title === "alternatives considered")) {
         section = "options";
         activeOption = null;
         continue;
       }
-      if (level <= 3 && title === "decision outcome") {
+      if (level >= 2 && level <= 3 && title === "decision outcome") {
         section = "outcome";
         activeOption = null;
         continue;
       }
-      if (level <= 3 && (title === "pros and cons of the options" || title === "options analysis")) {
+      if (level >= 2 && level <= 3 && (title === "pros and cons of the options" || title === "options analysis")) {
         section = "proscons";
         activeOption = null;
         continue;
       }
       if (section === "proscons" && level >= 3) {
-        const headingName = trimAdrOptionName(heading[2]!);
+        const headingName = rawHeadingText ? trimAdrOptionName(rawHeadingText) : "";
         const headingKey = headingName ? normalizeConceptKey(headingName) : "";
         if (!headingKey) {
           activeOption = null;
@@ -682,21 +715,28 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
       if (level <= 2) {
         section = "none";
         activeOption = null;
+      } else {
+        activeOption = null;
       }
       continue;
     }
 
     if (section === "options") {
-      const topItem = /^ ?(?:[-*+]|(\d+)[.)])\s+(.+)$/.exec(entry.text);
+      const topItem = /^ ?(?:[-*+]|(\d+)[.)])(?:\s+(.*))?$/.exec(entry.text);
       if (topItem) {
-        const stripped = stripMarkdownMarkup(topItem[2]!);
+        const rawBody = (topItem[2] ?? "").trim();
+        if (!rawBody) {
+          activeOption = null;
+          continue;
+        }
+        const stripped = stripMarkdownMarkup(rawBody);
         const optNumMatch = /^Option\s+(\d+)\s*[:.-]\s*/i.exec(stripped);
         const optionLabel = optNumMatch
           ? `option ${optNumMatch[1]}`
           : topItem[1]
             ? `option ${topItem[1]}`
             : undefined;
-        const name = trimAdrOptionName(stripped);
+        const name = trimNormalizedAdrOptionName(stripped);
         if (!name) {
           activeOption = null;
           continue;
@@ -717,8 +757,8 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
           const cleanSub = stripMarkdownMarkup(subItem[1]!);
           const conMatch = /^(?:bad,\s*because|con(?:s)?:|\u274c\ufe0f?)\s*(.+)$/iu.exec(cleanSub);
           if (conMatch) {
-            const conText = trimEdgePunctuation(conMatch[1]!);
-            if (conText.length > 0 && /[\p{L}\p{N}]/u.test(conText)) {
+            const conText = normalizeUsableAdrCon(conMatch[1]!);
+            if (conText) {
               activeOption.cons.push(conText);
               activeOption.rawConLines.push(t);
             }
@@ -732,8 +772,8 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
       const cleanLine = stripMarkdownMarkup(t);
       const conMatch = /^(?:[-*+]\s*)?(?:bad,\s*because|con(?:s)?:|\u274c\ufe0f?)\s*(.+)$/iu.exec(cleanLine);
       if (conMatch) {
-        const conText = trimEdgePunctuation(conMatch[1]!);
-        if (conText.length > 0 && /[\p{L}\p{N}]/u.test(conText)) {
+        const conText = normalizeUsableAdrCon(conMatch[1]!);
+        if (conText) {
           activeOption.cons.push(conText);
           activeOption.rawConLines.push(t);
         }
@@ -747,7 +787,6 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
       if (chosenMatch) {
         if (chosenRaw !== null) outcomeSawMultipleChosen = true;
         chosenNum = chosenMatch[1] ?? null;
-        chosenOutcomeRawIdentity = extractRawChosenIdentity(t);
         const body = chosenMatch[2]!;
         const quoted = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*because\s+(.+))?$/i.exec(body);
         if (quoted) {
@@ -756,6 +795,7 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
           const splitBecause = /^(.+?)\s*,?\s*because\s+(.+)$/i.exec(body);
           chosenRaw = splitBecause ? splitBecause[1]! : body;
         }
+        chosenOutcomeRawIdentity = extractRawChosenIdentity(t, chosenRaw);
       }
     }
   }
