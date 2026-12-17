@@ -523,6 +523,35 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(result.candidates.map(({ what }) => what)).toEqual(expected);
   });
 
+  it("omits quoted configuration values and authorization headers from both previews", async () => {
+    const root = makeProject();
+    const marker = "SyntheticPreviewMarker";
+    fs.writeFileSync(
+      path.join(root, "AGENTS.md"),
+      [
+        `- Avoid committing defaults like ${JSON.stringify({ password: marker })}.`,
+        `- Avoid inline settings like {'api_key': '!${marker}'}.`,
+        `- Avoid logging Authorization: Bearer ${marker}.`,
+        `- Avoid tracing headers like ${JSON.stringify({ Authorization: "Basic " + marker })}.`,
+        "- Avoid logging bearer credentials in debug messages.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    for (const flags of [[], ["--json"]]) {
+      const { io, out, err } = makeIo(root);
+      expect(await runStanceSeedCommand(["--dry-run", ...flags], io)).toBe(0);
+      const stdout = out.join("");
+      expect(stdout + err.join("")).not.toContain(marker);
+      expect(stdout).toContain("logging bearer credentials in debug messages");
+      if (flags.length) {
+        const result = JSON.parse(stdout);
+        expect(result.omittedUnsafeCount).toBe(4);
+        expect(result.candidates).toHaveLength(1);
+      }
+    }
+  });
+
   it("omits host paths in Markdown and Windows paths with either separator", async () => {
     const root = makeProject();
     fs.writeFileSync(

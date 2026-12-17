@@ -78,8 +78,11 @@ export interface DiscoverStanceSeedOptions {
 
 const SKIP_FILE_NAMES = new Set(["readme.md", "template.md", "adr-template.md", "index.md"]);
 
+// Quoted configuration keys include a closing quote before the separator.
+// Quoted values can contain punctuation and need not resemble vendor tokens.
 const UNSAFE_CREDENTIAL_ASSIGN_RE =
-  /(?:api[_-]?key|secret|token|password|passwd|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_/+=-]{8,}/i;
+  /(?:api[_-]?key|secret|token|password|passwd|bearer)['"]?\s*[:=]\s*(?:"[^"\r\n]|'[^'\r\n]|[A-Za-z0-9_/+=-]{8,})/i;
+const UNSAFE_AUTH_HEADER_RE = /\bauthorization['"]?\s*[:=]\s*['"]?(?:bearer|basic)\s+\S/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const UNSAFE_HOST_PATH_RE =
   /(?:^|[^\w])(?:\/Users\/|\/home\/|\/private\/|\/etc\/|[A-Za-z]:[\\/]|~[\\/]|file:\/\/)|(?:^|[\s([{<"'`=:])\/[^\s/]|(?:^|[\s([{<"'`=])[\\/]{2}[^\\/\s]|:\\\\[^\\\s]/i;
@@ -235,7 +238,7 @@ function discoverSeedFiles(projectRoot: string, explicitPaths?: readonly string[
 export function hasUnsafeSeedText(text: string): boolean {
   if (!text) return false;
   if (scanForSecrets(text).length > 0) return true;
-  if (UNSAFE_CREDENTIAL_ASSIGN_RE.test(text)) return true;
+  if (UNSAFE_CREDENTIAL_ASSIGN_RE.test(text) || UNSAFE_AUTH_HEADER_RE.test(text)) return true;
   if (UNSAFE_URI_CREDENTIAL_RE.test(text)) return true;
   if (UNSAFE_HOST_PATH_RE.test(text)) return true;
   if (UNSAFE_IPV4_RE.test(text)) return true;
