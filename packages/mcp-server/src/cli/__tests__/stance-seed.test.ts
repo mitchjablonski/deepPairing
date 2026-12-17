@@ -1014,6 +1014,53 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(fs.readFileSync(prefsPath, "utf8")).toBe(prefs);
   });
 
+  it.each([
+    ['**Chosen option 2:** "External cache", because it checks /health.', "External cache", 0],
+    ['**Chosen option 2: "External cache", because it checks /health.**', "External cache", 0],
+    ["Chosen option 2: **External cache, because it checks /health.**", "External cache", 0],
+    ["Chosen option 2: **[External cache](/workspace/SyntheticName/cache), because it wins.**", "External cache", 1],
+    ['**Chosen option 2:** "[External cache](/workspace/SyntheticName/cache)", because it wins.', "External cache", 1],
+    ['Chosen option 2: "Works because fast", because it checks /health.', "Works because fast", 0],
+    ['Chosen option 2: External cache, because ' + "because ".repeat(3_000) + "/health.", "External cache", 0],
+    ["Chosen option 2: External" + " ".repeat(20_000) + "cache", "External cache", 0],
+  ] as const)("screens the raw choice independently of its rationale (case %#)", (choice, selected, omitted) => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "choice.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. Local file snapshots",
+      "   - Con: Cannot coordinate writers",
+      "2. " + selected,
+      "## Decision Outcome",
+      choice,
+    ].join("\n"));
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.omittedUnsafeAdrCount).toBe(omitted);
+    expect(result.candidates.map((c) => c.what)).toEqual(omitted ? [] : ["Local file snapshots"]);
+    expect(JSON.stringify(result)).not.toMatch(/SyntheticName|\/health/);
+  });
+
+  it("leaves literal private-use characters for validation instead of expanding them as code references", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "literal.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. **Local** \x60arena_block_pool\x60 + literal \uE0000\uE000",
+      "   - Con: Cannot coordinate writers",
+      "2. External cache",
+      "3. **Legacy** \x60fixed_block_pool\x60",
+      "   - Con: Cannot scale to larger blocks",
+      "## Decision Outcome",
+      "Chosen option 2: External cache",
+    ].join("\n"));
+    expect(discoverStanceSeedCandidates(root).candidates.map((c) => c.what))
+      .toEqual(["Legacy fixed_block_pool"]);
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
