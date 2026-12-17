@@ -1203,6 +1203,27 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(JSON.stringify(result)).not.toContain("SyntheticName");
   });
 
+  it("keeps a colon at the line break when resolving a longer winner", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "colon.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "* Go",
+      "* Go: gRPC worker service",
+      "  * Bad, because it costs more to run",
+      "* Nightly manual exports",
+      "  * Bad, because people forget them",
+      "## Decision Outcome",
+      "Chosen option: Go:",
+      "gRPC worker service",
+    ].join("\n"));
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map((c) => c.what)).toEqual(["Nightly manual exports"]);
+    expect(result.candidates[0]!.excerpt).toContain("selected Go: gRPC worker service");
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);

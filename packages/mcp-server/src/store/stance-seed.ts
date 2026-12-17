@@ -662,7 +662,8 @@ function completeChoiceLine(body: string, options: readonly AdrOption[]): boolea
   // longer name shares that prefix, resolve the entire paragraph instead.
   const key = normalizeConceptKey(trimNormalizedAdrOptionName(body));
   return !!key && options.some((o) => o.normKey === key || o.optionLabel === key) &&
-    !options.some((o) => o.normKey.startsWith(key + " "));
+    // Normalization strips trailing punctuation such as the colon in "Go:".
+    !options.some((o) => o.normKey.length > key.length && o.normKey.startsWith(key));
 }
 
 // Keep the first source line and the complete raw citation. Do not join
