@@ -93,7 +93,7 @@ describe("Q6 — review-pr.md carries the whole in-tandem arc, in order", () => 
     expect(text).toContain("gh pr view");
     expect(text).toContain("gh pr diff");
     // (b) orient BEFORE detail — the move that separates reviewing from skimming.
-    expect(text).toContain("present_explainer");
+    expect(text).toContain("present_page");
     expect(text).toMatch(/blast radius/i);
     // (c) the diff onto the rich surface, as someone else's code.
     expect(text).toContain("present_changeset");
@@ -119,7 +119,7 @@ describe("Q6 — review-pr.md carries the whole in-tandem arc, in order", () => 
       expect(i, `missing: ${needle}`).toBeGreaterThan(-1);
       return i;
     };
-    expect(at("present_explainer")).toBeLessThan(at("present_changeset"));
+    expect(at("present_page")).toBeLessThan(at("present_changeset"));
     expect(at("present_changeset")).toBeLessThan(at("present_findings"));
     expect(at("present_findings")).toBeLessThan(at("post_pr_review"));
   });
@@ -216,7 +216,7 @@ describe("Q6 — SKILL.md's PR section agrees with the command", () => {
     const text = skill();
     const section = text.slice(text.indexOf("## Pairing on a PR"), text.indexOf("## Debugging & incident cadence"));
     expect(section).toContain("/deeppairing:review-pr");
-    expect(section).toContain("present_explainer");
+    expect(section).toContain("present_page");
     expect(section).toContain('reviewIntent: "external"');
     expect(section).toContain("headRefOid");
     expect(section).toContain("headSha");
