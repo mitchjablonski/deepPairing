@@ -16,8 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49959327038
-          name: install-tarballs-32abacff1be2f6216e921d0995527861c504e7b0
+          run-id: 49960136997
+          name: install-tarballs-21de72eb225da95b0a2f964d25968f2a666002a1
           path: packages
       - name: Check installed stance seed process with synthetic guidance
         shell: bash
@@ -95,6 +95,9 @@ jobs:
           const selected='Mocked network clients'
           const withCon='1. In-memory fakes\n   - Con: Misses network failures\n2. '+selected
           for(const [key,txt,want,omitted=0] of [
+            ['bold-label',doc(withCon,selected).replace('Chosen option 2: Mocked network clients','**Chosen option 2:** "Mocked network clients", because it checks /health.'),'In-memory fakes'],
+            ['bold-choice',doc(withCon,'**Mocked network clients, because it checks /health.**'),'In-memory fakes'],
+            ['bold-hidden',doc(withCon,'**[Mocked network clients](/workspace/SyntheticName/cache), because it wins.**'),null,1],
             ['clean',doc(withCon,selected,'The client calls /health.\nSee [guide](/docs/testing).'),'In-memory fakes'],
             ['colon',doc(withCon.replace(selected,'Cache location:/workspace/SyntheticName/cache'),'Option 2'),null,1],
             ['raw-choice',doc(withCon.replace(selected,'Works because fast External cache'),'**"Works because fast [External cache](/workspace/SyntheticName/cache)"**, because it wins.'),null,1],
