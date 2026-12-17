@@ -1,0 +1,239 @@
+name: 926 packaged plugin review
+on:
+  push:
+    branches: [codex/926-packaged-evidence]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: '1bf07018f38d804421865b33e1209ea5591ed29c'
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Frozen dependencies and verified package
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "1bf07018f38d804421865b33e1209ea5591ed29c"
+          test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
+          node -v
+          pnpm -v
+          google-chrome --version
+          mkdir -p "$RUNNER_TEMP/926"/{home,tmp,cache}
+          export HOME="$RUNNER_TEMP/926/home" TMPDIR="$RUNNER_TEMP/926/tmp" XDG_CACHE_HOME="$RUNNER_TEMP/926/cache"
+          pnpm install --ignore-scripts --frozen-lockfile --store-dir "$RUNNER_TEMP/926/store" --reporter=append-only
+          git diff --exit-code -- claude-plugin
+      - name: Synthetic external PR on packaged server and Chrome with simulated gh
+        timeout-minutes: 3
+        run: |
+          set -eu
+          cat > packages/mcp-server/probe.mjs <<'SMOKE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { pathToFileURL } from 'node:url';
+          
+          const root = path.resolve(process.argv[2] ?? '.');
+          assert(process.env.TMPDIR);
+          assert(!Object.keys(process.env).some(key => /token|api.?key|credential/i.test(key)));
+          const harness = path.join(root, 'packages/mcp-server/src/__tests__/plugin-upgrade.harness.ts');
+          const { UpgradeProject } = await import(pathToFileURL(harness).href);
+          const bin = fs.mkdtempSync(path.join(process.env.TMPDIR, 'dp-926-gh-'));
+          const log = path.join(bin, 'calls.jsonl');
+          const pr = 'https://github.com/synthetic-org/smoke-repo/pull/42';
+          const endpoint = 'repos/synthetic-org/smoke-repo/pulls/42';
+          const sha = '0123456789abcdef'.repeat(2) + '01234567';
+          const reviewUrl = pr + '#pullrequestreview-123';
+          const stageTitle = 'PR #42 review · abc1234';
+          const note = 'PRIVATE_PAGE_926: clarify the output before sending.';
+          
+          fs.writeFileSync(path.join(bin, 'gh'), String.raw`#!${process.execPath}
+          const fs = require('node:fs');
+          const args = process.argv.slice(2);
+          const input = fs.readFileSync(0, 'utf8');
+          const body = input ? JSON.parse(input) : undefined;
+          fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, body }) + '\n');
+          if (args[0] !== 'api' || args[args.indexOf('--hostname') + 1] !== 'github.com') process.exit(64);
+          if (args[1] === ${JSON.stringify(endpoint)} && args[args.indexOf('--jq') + 1] === '.head.sha' && !body) {
+            console.log(${JSON.stringify(sha)});
+          } else if (args[1] === ${JSON.stringify(endpoint + '/reviews')} && args[args.indexOf('-X') + 1] === 'POST' && args[args.indexOf('--input') + 1] === '-') {
+            const states = { APPROVE: 'APPROVED', COMMENT: 'COMMENTED' };
+            if (!states[body?.event] || body.commit_id !== ${JSON.stringify(sha)}) process.exit(64);
+            console.log(JSON.stringify({ id: 123, state: states[body.event], html_url: ${JSON.stringify(reviewUrl)}, commit_id: body.commit_id }));
+          } else process.exit(64);
+          `, { mode: 0o700 });
+          fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+          process.env.PATH = bin; // No real gh resolves; fixture has no network implementation.
+          process.env.GH_CONFIG_DIR = path.join(bin, 'gh-config');
+          process.env.GH_PROMPT_DISABLED = '1';
+          process.env.DEEPPAIRING_GH_TIMEOUT_MS = '4000';
+          const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) : [];
+          const sandbox = new UpgradeProject();
+          try {
+            const plugin = path.join(sandbox.tmp, 'marketplace-plugin');
+            fs.cpSync(path.join(root, 'claude-plugin'), plugin, { recursive: true });
+            assert(fs.existsSync(path.join(plugin, 'server/standalone.js')));
+            const config = JSON.parse(fs.readFileSync(path.join(plugin, '.mcp.json'), 'utf8'));
+            assert.deepEqual(config.mcpServers.deeppairing, { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/server.mjs'] });
+            const skill = fs.readFileSync(path.join(plugin, 'skills/pairing-protocol/SKILL.md'), 'utf8');
+            assert.match(skill, /When your pair asks for a review, lead with a page/);
+            const command = fs.readFileSync(path.join(plugin, 'commands/review-pr.md'), 'utf8');
+            assert.match(command, /Orient me first[^\n]*`present_page`[\s\S]*leave `concept`[\s\S]*not\*\* a verdict on the PR[\s\S]*Put the diff[^\n]*`present_changeset`[\s\S]*What worries you[^\n]*`present_findings`/);
+            assert.match(command, /Post nothing during this phase[\s\S]*\*\*stop there\*\*\. Do not post[\s\S]*only on an explicit instruction to post[\s\S]*post_pr_review/);
+            await sandbox.start(plugin);
+          
+            async function newReview(suffix, title = stageTitle, extraHtml = "") {
+              const { client, sessionId } = await sandbox.connect(plugin, suffix);
+              const call = async (name, args = {}) => {
+                const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 15_000 });
+                return { res, text: res.content.filter(item => item.type === 'text').map(item => item.text).join('\n') };
+              };
+              const ok = async (name, args = {}) => {
+                const result = await call(name, args);
+                assert(!result.res.isError, `${name}: ${result.text}`);
+                return result.text;
+              };
+              const state = () => sandbox.http('/api/state', sessionId);
+              const artifact = async (type) => {
+                const match = (await state()).artifacts.find(a => a.type === type);
+                assert(match, `missing ${type} artifact`);
+                return match;
+              };
+              const post = (route, body) => sandbox.http(route, sessionId, body);
+              const approve = a => post(`/api/artifacts/${a.id}/status`, { status: 'approved' });
+              const refuse = async (event, reason) => {
+                const before = calls().length;
+                const result = await call('post_pr_review', { pr, event });
+                assert(result.res.isError, result.text);
+                assert.match(result.text, reason);
+                assert.equal(calls().length, before, `refusal (${event}) spawned gh`);
+              };
+              const { tools } = await client.listTools();
+              assert.match(tools.find(tool => tool.name === 'present_page')?.description ?? '', /DEFAULT surface when they ask for a review/);
+              const initial = await ok('present_page', {
+                title, summary: 'You are reviewing a cache fallback.',
+                html: '<h1>Cache defaults</h1><h2>TL;DR</h2><p>Misses fall back to the source.</p><pre class="mermaid">flowchart LR\n A --> B</pre><h2>What I could not verify</h2><p>Staging settings.</p><p id="ask" data-dp-question>Document the fallback?</p>' + extraHtml,
+              });
+              assert.match(initial, /Asked for a REVIEW\? Lead with ONE present_page/);
+              assert.deepEqual((await state()).artifacts.map(a => a.type), ['page']);
+              const page = await artifact('page');
+              if (suffix === 'pagecomment926') {
+                const { chromium } = await import('@playwright/test');
+                const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PATH: '/usr/bin:/bin' } });
+                try {
+                  const tab = await browser.newPage({viewport:{width:1280,height:850}});
+                  await tab.route('**/*', r => new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort());
+                  await tab.goto('http://127.0.0.1:' + sandbox.info.port + '/?session=' + encodeURIComponent(sessionId));
+                  const pane = tab.locator('[data-dp-pane][data-artifact-id="' + page.id + '"]:not([inert])');
+                  const frame = pane.frameLocator('iframe');
+                  await frame.getByText('Cache defaults', {exact:true}).waitFor({state:'visible', timeout:15000});
+                  await frame.getByText('Document the fallback?', {exact:true}).waitFor({state:'visible', timeout:6000});
+                  console.log('PASS Chrome rendered packaged page heading and question');
+                } finally { await browser.close(); }
+              }
+              assert(!page.content.concept);
+              const presentDiff = async () => {
+                await ok('present_changeset', {
+                  title: 'External cache changeset', reviewIntent: 'external',
+                  source: { kind: 'github-pr', number: 42, url: pr, headSha: sha, headRef: 'cache-default', baseRef: 'main', author: 'synthetic-author' },
+                  files: ['src/cache.js', 'config.js'].map(p => ({ path: p, changeType: 'added', hunks: [{ header: '@@ -0,0 +1 @@', lines: [{ kind: 'add', content: 'const fallback = true;', newLine: 1 }] }] })),
+                });
+                const diff = await artifact('changeset');
+                assert.equal(diff.content.source.headSha, sha);
+                assert.equal(diff.content.reviewIntent, 'external');
+                return diff;
+              };
+              return { ok, post, refuse, approve, presentDiff, artifact, state, page };
+            }
+          
+            const review = await newReview('pagecomment926');
+            const { page } = review;
+            const htmlAnchor = { kind: 'element', locator: '#ask', quote: 'Document the fallback?', version: page.version };
+            await review.post('/api/comments', { artifactId: page.id, intent: 'comment', content: note, target: { artifactId: page.id, htmlAnchor } });
+            const feedback = await review.ok('check_feedback', { artifactIds: [page.id] });
+            assert.match(feedback, /PRIVATE_PAGE_926/);
+            assert.match(feedback, /#ask/);
+            await review.refuse('COMMENT', /No approved findings with structured evidence/);
+            await review.approve(page);
+            assert.equal((await review.artifact('page')).status, 'approved');
+            await review.refuse('COMMENT', /No approved findings with structured evidence/);
+            await review.refuse('APPROVE', /nothing in this session records your pair approving this PR/);
+            await review.presentDiff();
+            const evidence = [{ filePath: 'src/cache.js', lineStart: 1, lineEnd: 1, snippet: 'const fallback = true;', explanation: 'This line enables the fallback.' }];
+            await review.ok('present_findings', {
+              title: 'Cache review findings', summary: 'Check the fallback documentation.',
+              findings: [
+                { category: 'reliability', detail: 'PUBLIC_FINDING_926: please document the fallback.', significance: 'medium', severity: 'medium', evidence },
+                { category: 'reliability', detail: 'PRIVATE_FINDING_926: private project stance.', significance: 'medium', severity: 'medium', audience: 'internal', evidence },
+              ],
+            });
+            await review.refuse('COMMENT', /has not given a verdict on this findings artifact/);
+            await review.approve(await review.artifact('research'));
+            await review.refuse('APPROVE', /has not approved the PR changeset/);
+            await review.ok('check_feedback');
+            assert.deepEqual(calls(), []);
+            assert.match(await review.ok('post_pr_review', { pr, event: 'COMMENT' }), /#pullrequestreview-123/);
+            const commentCalls = calls();
+            assert.deepEqual(commentCalls.map(call => call.args[1]), [endpoint, `${endpoint}/reviews`]);
+            const comment = commentCalls[1].body;
+            assert.equal(comment.event, 'COMMENT');
+            assert.equal(comment.commit_id, sha);
+            assert.equal(comment.comments.length, 1);
+            assert.equal(comment.comments[0].path, 'src/cache.js');
+            assert.equal(comment.comments[0].line, 1);
+            assert.match(comment.comments[0].body, /PUBLIC_FINDING_926/);
+            assert.doesNotMatch(JSON.stringify(comment), /PRIVATE_(PAGE|FINDING)_926|PR #42 review/);
+            await review.refuse('COMMENT', /already posted a COMMENT review/);
+          
+            const bare = await newReview('pageapprove926');
+            const diff = await bare.presentDiff();
+            await bare.approve(bare.page);
+            await bare.refuse('APPROVE', /has not approved the PR changeset/);
+            for (const file of diff.content.files) await bare.post(`/api/artifacts/${diff.id}/changeset-review`, { filePath: file.path, state: 'reviewed' });
+            await bare.approve(diff);
+            assert.equal((await bare.artifact('changeset')).status, 'approved');
+            await bare.ok('check_feedback');
+            assert.equal(calls().length, 2);
+            assert.match(await bare.ok('post_pr_review', { pr, event: 'APPROVE' }), /#pullrequestreview-123/);
+            const approvalCalls = calls().slice(2);
+            assert.deepEqual(approvalCalls.map(call => call.args[1]), [endpoint, `${endpoint}/reviews`]);
+            assert.equal(approvalCalls[1].body.event, 'APPROVE');
+            assert.equal(approvalCalls[1].body.commit_id, sha);
+            assert.deepEqual(approvalCalls[1].body.comments, []);
+            await bare.refuse('APPROVE', /already posted a APPROVE review/);
+            const approach = 'jittered TTL refresh';
+            const neutralTitle = 'PR #43 review · f67ac45';
+            const neutral = await newReview('pageneutralreject926', neutralTitle, `<p>The author uses ${approach}.</p>`);
+            const rejection = 'The review needs more rollout context.';
+            await neutral.post(`/api/artifacts/${neutral.page.id}/status`, { status: 'rejected', feedback: rejection });
+            assert.equal((await neutral.artifact('page')).status, 'rejected');
+            const stances = (await neutral.state()).sessionMemory.rejectedApproaches;
+            const entry = stances.find(stance => stance.sourceArtifactId === neutral.page.id);
+            assert(entry, 'the page rejection should record its review framing');
+            assert.equal(entry.description, neutralTitle);
+            assert.equal(entry.reason, rejection);
+            assert.equal(entry.concept, undefined);
+            assert.doesNotMatch(JSON.stringify(stances), /jittered TTL refresh/i);
+            await neutral.ok('present_options', {
+              title: 'Refresh timing', context: 'Choose when the worker refreshes.', stakes: 'medium',
+              options: [
+                { id: 'jitter', title: 'Randomized refresh', description: 'Jitter request bursts.', pros: ['Spreads load'], cons: ['Variable refresh schedule'], effort: 'low', risk: 'low', concept: { name: approach } },
+                { id: 'fixed', title: 'Fixed refresh', description: 'Use a fixed schedule.', pros: ['Predictable schedule'], cons: ['Burst load'], effort: 'low', risk: 'low' },
+              ],
+            });
+            assert.equal(calls().length, 4);
+            console.log('PASS packaged page-first external reviews, private feedback excluded, simulated COMMENT and APPROVE honored explicit verdicts, neutral page rejection did not block the underlying approach');
+          } finally {
+            try { await sandbox.dispose(); } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+          }
+          
+          
+          
+          SMOKE
+          timeout 140s env -i HOME="$RUNNER_TEMP/926/home" TMPDIR="$RUNNER_TEMP/926/tmp" PATH=/usr/bin:/bin "$(command -v node)" --experimental-strip-types packages/mcp-server/probe.mjs "$PWD"
