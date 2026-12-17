@@ -45,6 +45,12 @@ export function isDelegateBrief(a: Pick<Artifact, "type" | "content">): boolean 
   return typeof context === "string" && context.length > 0 && REVIEW_LINE.test(context);
 }
 
+/** Someone else's PR: the verdict is an opinion, so no agent stops for it.
+ *  Mirrors web/src/lib/attention.ts isExternalChangeset. */
+function isExternalChangeset(a: Pick<Artifact, "type" | "content">): boolean {
+  return a.type === "changeset" && (a.content as { reviewIntent?: unknown } | null | undefined)?.reviewIntent === "external";
+}
+
 function capped(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
@@ -61,7 +67,7 @@ export function pendingItemOf(a: Artifact): BankPendingItem | null {
     artifactId,
     type: String(a.type),
     title: capped(a.title, INBOX_TITLE_MAX) ?? "(untitled)",
-    tier: BLOCKING_TYPES.has(String(a.type)) || isDelegateBrief(a) ? "blocking" : "review",
+    tier: (BLOCKING_TYPES.has(String(a.type)) && !isExternalChangeset(a)) || isDelegateBrief(a) ? "blocking" : "review",
   };
   if (typeof a.createdAt === "string") item.createdAt = a.createdAt;
   const worker = capped((a as { presentedBy?: unknown }).presentedBy, 80);

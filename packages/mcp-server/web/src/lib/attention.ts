@@ -146,8 +146,16 @@ export function isDelegateBriefArtifact(a: Artifact): boolean {
   return parseReviewMode(context) !== undefined;
 }
 
+/** Someone else's PR on the review surface: the verdict is an opinion that stays
+ *  local, so no work waits on it and it must not outrank the page that explains
+ *  it. Mirrored in src/store/pending-items.ts. */
+function isExternalChangeset(a: Artifact): boolean {
+  return a.type === "changeset" && (a.content as { reviewIntent?: unknown } | null)?.reviewIntent === "external";
+}
+
 function decideKind(a: Artifact): DecideKind {
   if (a.type === "decision") return "decision";
+  if (isExternalChangeset(a)) return "review";
   if (isDelegateBriefArtifact(a)) return "review-blocking";
   return BLOCKING_REVIEW.has(a.type) ? "review-blocking" : "review";
 }
