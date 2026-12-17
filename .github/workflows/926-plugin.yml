@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          ref: '998195436034a7e66553addfbb2d27b3ebce9f4d'
+          ref: 'fc8fe11a2c4cdce33d234d97b3a5645b15e272b0'
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -20,7 +20,7 @@ jobs:
       - name: Frozen dependencies and verified package
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = "998195436034a7e66553addfbb2d27b3ebce9f4d"
+          test "$(git rev-parse HEAD)" = "fc8fe11a2c4cdce33d234d97b3a5645b15e272b0"
           test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
           node -v
           pnpm -v
@@ -125,7 +125,7 @@ jobs:
               assert.match(initial, /Asked for a REVIEW\? Lead with ONE present_page/);
               assert.deepEqual((await state()).artifacts.map(a => a.type), ['page']);
               const page = await artifact('page');
-              if (suffix === 'pagecomment926') {
+              async function checkOpeningPage() {
                 const { chromium } = await import('@playwright/test');
                 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PATH: '/usr/bin:/bin' } });
                 try {
@@ -136,7 +136,7 @@ jobs:
                   const frame = pane.frameLocator('iframe');
                   await frame.getByText('Cache defaults', {exact:true}).waitFor({state:'visible', timeout:15000});
                   await frame.getByText('Document the fallback?', {exact:true}).waitFor({state:'visible', timeout:6000});
-                  console.log('PASS Chrome rendered packaged page heading and question');
+                  console.log('PASS Chrome opened the page with both orientation and external changeset pending');
                 } finally { await browser.close(); }
               }
               assert(!page.content.concept);
@@ -151,7 +151,7 @@ jobs:
                 assert.equal(diff.content.reviewIntent, 'external');
                 return diff;
               };
-              return { call, ok, post, refuse, approve, presentDiff, artifact, state, page };
+              return { checkOpeningPage, call, ok, post, refuse, approve, presentDiff, artifact, state, page };
             }
           
             const review = await newReview('pagecomment926');
@@ -195,6 +195,7 @@ jobs:
           
             const bare = await newReview('pageapprove926');
             const diff = await bare.presentDiff();
+            await bare.checkOpeningPage();
             await bare.approve(bare.page);
             await bare.refuse('APPROVE', /has not approved the PR changeset/);
             for (const file of diff.content.files) await bare.post(`/api/artifacts/${diff.id}/changeset-review`, { filePath: file.path, state: 'reviewed' });
