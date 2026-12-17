@@ -1015,6 +1015,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
   });
 
   it.each([
+    ["Chosen option 2: External cache\nThe client calls /health.\nSee [guide](/docs/testing).", "External cache", 0],
     ['**Chosen option 2:** "External cache", because it checks /health.', "External cache", 0],
     ['**Chosen option 2: "External cache", because it checks /health.**', "External cache", 0],
     ["Chosen option 2: **External cache, because it checks /health.**", "External cache", 0],

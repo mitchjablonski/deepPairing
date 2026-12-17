@@ -656,17 +656,24 @@ interface AdrExtractionResult {
 const CHOSEN_OPTION_RE = /^(?:[-*+]\s*)?chosen option(?:\s+(\d+))?\s*:\s*(.*)$/i;
 const QUOTED_CHOICE_RE = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i;
 
+function completeChoiceLine(body: string, options: readonly AdrOption[]): boolean {
+  if (/^["\u201c']/.test(body)) return QUOTED_CHOICE_RE.test(body);
+  // Do not absorb unrelated outcome prose after a full option name. If a
+  // longer name shares that prefix, resolve the entire paragraph instead.
+  const key = normalizeConceptKey(trimNormalizedAdrOptionName(body));
+  return !!key && options.some((o) => o.normKey === key || o.optionLabel === key) &&
+    !options.some((o) => o.normKey.startsWith(key + " "));
+}
+
 // Keep the first source line and the complete raw citation. Do not join
 // across a blank, a removed fence, another list item, or a new section.
-function joinAdrContinuations(lines: readonly NonFencedLine[]): NonFencedLine[] {
-  const entries: NonFencedLine[] = [];
+// Yield in order so the outcome sees the options already parsed by the caller.
+function* joinAdrContinuations(lines: readonly NonFencedLine[], options: readonly AdrOption[]): Generator<NonFencedLine> {
   for (let i = 0; i < lines.length; i++) {
     const first = lines[i]!;
     const parts = [first.text];
     const choice = CHOSEN_OPTION_RE.exec(stripMarkdownMarkup(first.text));
-    // A plain outcome paragraph can wrap without indentation. A complete
-    // quoted name already ends the citation, even if more prose follows.
-    const join = choice ? !QUOTED_CHOICE_RE.test(choice[2]!)
+    const join = choice ? !completeChoiceLine(choice[2]!, options)
       : /^\s*(?:(?:[-*+]|\d+[.)])\s+\S|bad,\s*because|cons?:|\u274c)/iu.test(first.text);
     if (join) {
       while (i + 1 < lines.length) {
@@ -679,9 +686,8 @@ function joinAdrContinuations(lines: readonly NonFencedLine[]): NonFencedLine[] 
         i++;
       }
     }
-    entries.push({ line: first.line, text: parts.join(" ") });
+    yield { line: first.line, text: parts.join(" ") };
   }
-  return entries;
 }
 
 function extractAdrCandidates(relPath: string, content: string): AdrExtractionResult {
@@ -701,7 +707,7 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
   let chosenOutcomeRawIdentity: string | null = null;
   let outcomeSawMultipleChosen = false;
 
-  for (const entry of joinAdrContinuations(lines)) {
+  for (const entry of joinAdrContinuations(lines, options)) {
     const t = entry.text.trim();
     const heading = /^(#{1,6})(?:\s+(.*))?$/.exec(t);
     if (heading) {
