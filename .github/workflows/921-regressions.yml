@@ -16,8 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49960136997
-          name: install-tarballs-21de72eb225da95b0a2f964d25968f2a666002a1
+          run-id: 49963271080
+          name: install-tarballs-f3aab1a418351fdf53b4d6af9452b126d8a15008
           path: packages
       - name: Check installed stance seed process with synthetic guidance
         shell: bash
@@ -38,6 +38,10 @@ jobs:
           const simple='Avoid global mutable state.'
           for(const [key,txt,want=0] of [
             ['positive',simple,1],
+            ['reminder',"Don't forget to run database migrations."],
+            ['hesitate','Do not hesitate to ask clarifying questions.'],
+            ['only','Do not only test happy paths.'],
+            ['direct','Do not ignore failing tests.',1],
             ['prefer','Prefer local functions over global mutable state.',1],
             ['direct-negation',"Don't prefer mocked clients over in-memory fakes."],
             ['secondary-negation','It is not permitted to prefer mocked clients over in-memory fakes.'],
@@ -95,6 +99,12 @@ jobs:
           const selected='Mocked network clients'
           const withCon='1. In-memory fakes\n   - Con: Misses network failures\n2. '+selected
           for(const [key,txt,want,omitted=0] of [
+            ['chosen-wrap','Status: Accepted\n## Considered Options\n* Go\n* Go service with gRPC\n  * Bad, because it costs more to run\n* Nightly manual exports\n  * Bad, because people forget them\n## Decision Outcome\nChosen option: "Go\nservice with gRPC", because it wins.','Nightly manual exports'],
+            ['chosen-plain','Status: Accepted\n## Considered Options\n* Go\n* Go service with gRPC\n  * Bad, because it costs more to run\n* Nightly manual exports\n  * Bad, because people forget them\n## Decision Outcome\nChosen option: Go\nservice with gRPC, because it wins.','Nightly manual exports'],
+            ['chosen-hidden','Status: Accepted\n## Considered Options\n* Go\n* Go service with gRPC\n  * Bad, because it costs more to run\n* Nightly manual exports\n  * Bad, because people forget them\n## Decision Outcome\nChosen option: "Go\n[service with gRPC](/workspace/SyntheticName/cache)", because it wins.',null,1],
+            ['wrap',doc('1. In-memory\n   fakes\n   - Con: Misses network\n     failures\n2. '+selected,selected),'In-memory fakes'],
+            ['ambiguous','Status: Accepted\n## Considered Options\n1. Cache primary\n2. Cache primary because of the critical dependency — Service owner: Analytics worker\n   - Con: Requires cross-zone reads\n## Decision Outcome\nChosen option: Cache primary because of the critical dependency',null],
+            ['wrap-hidden',doc('1. In-memory fakes\n   - Con: Requires\n     [manual checks](/workspace/SyntheticName/cache)\n2. '+selected,selected),null,1],
             ['bold-label',doc(withCon,selected).replace('Chosen option 2: Mocked network clients','**Chosen option 2:** "Mocked network clients", because it checks /health.'),'In-memory fakes'],
             ['bold-choice',doc(withCon,'**Mocked network clients, because it checks /health.**'),'In-memory fakes'],
             ['bold-hidden',doc(withCon,'**[Mocked network clients](/workspace/SyntheticName/cache), because it wins.**'),null,1],
@@ -124,7 +134,7 @@ jobs:
               if(json){
                 try{
                   const data=JSON.parse(r.stdout)
-                  result=data.candidates.length===Number(want!==null)&&(!want||data.candidates[0].what===want)&&data.omittedUnsafeAdrCount===omitted
+                  result=(!['chosen-plain','chosen-wrap'].includes(key) || data.candidates[0]?.excerpt.includes('selected Go service with gRPC')) && (key!=="wrap" || data.candidates[0]?.why==="Misses network failures") && data.candidates.length===Number(want!==null)&&(!want||data.candidates[0].what===want)&&data.omittedUnsafeAdrCount===omitted
                 }catch{}
               } else result=want?r.stdout.includes(want):!r.stdout.includes('what:')
               const immutable=before===files() && readFileSync(file,'utf8')===txt
