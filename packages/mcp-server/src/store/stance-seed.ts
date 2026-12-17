@@ -81,12 +81,15 @@ const SKIP_FILE_NAMES = new Set(["readme.md", "template.md", "adr-template.md", 
 // Omit assignments by name, regardless of value syntax. Include quoted keys,
 // escaped JSON and Markdown decoration. Even an example can contain a real value.
 const CREDENTIAL_NAME =
-  /(?:(?:api|private|secret[_-]?access)[_-]?key|secret|token|password|passwd|passphrase|pwd|bearer|authorization)/;
+  /(?:(?:api|private|access|secret|signing|encryption|secret[_-]?access)[_-]?key|credentials?|secret|token|password|passwd|passphrase|pwd|bearer|authorization)/;
 const UNSAFE_CREDENTIAL_ASSIGN_RE = new RegExp(
   CREDENTIAL_NAME.source + /[\\'"’”`*_]*\s*[:=]\s*\S/.source,
   "i",
 );
-const UNSAFE_CREDENTIAL_FLAG_RE = new RegExp(/--?/.source + CREDENTIAL_NAME.source + /\s+\S/.source, "i");
+const UNSAFE_CREDENTIAL_FLAG_RE = new RegExp(
+  /(?:^|[\s'"`(\[])--?(?:[a-z0-9]+-)*/.source + CREDENTIAL_NAME.source + /\s+\S/.source,
+  "i",
+);
 // Preserve prose like "bearer credentials" outside an explicit auth header.
 const UNSAFE_AUTH_HEADER_RE = /\bauthorization\s+(?:bearer|basic|token|apikey)\s+\S|\bbearer\s+\S*\d/i;
 const UNSAFE_URI_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^/\s@]+@/;

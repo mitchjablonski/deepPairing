@@ -542,6 +542,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       JSON.stringify({ pwd: marker }),
       `PASSPHRASE="${marker}"`,
       `AWS_SECRET_ACCESS_KEY=${marker}`,
+      `SECRET_KEY=${marker}`,
       `Authorization: Token ${marker}`,
       `Authorization: ApiKey ${marker}`,
       `Authorization: ${marker}`,
@@ -556,6 +557,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
         ...examples.map((example) => `- Avoid logging settings like ${example}.`),
         "- Avoid logging bearer credentials in debug messages.",
         "- Avoid putting tokens in URLs.",
+        "- Avoid access-token storage in the browser.",
       ].join("\n"),
       "utf8",
     );
@@ -567,10 +569,11 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       expect(stdout + err.join("")).not.toContain(marker);
       expect(stdout).toContain("logging bearer credentials in debug messages");
       expect(stdout).toContain("putting tokens in URLs");
+      expect(stdout).toContain("access-token storage in the browser");
       if (flags.length) {
         const result = JSON.parse(stdout);
         expect(result.omittedUnsafeCount).toBe(examples.length);
-        expect(result.candidates).toHaveLength(2);
+        expect(result.candidates).toHaveLength(3);
       }
     }
   });
