@@ -41198,6 +41198,9 @@ function isDelegateBrief(a) {
   const context = a.content?.context;
   return typeof context === "string" && context.length > 0 && REVIEW_LINE.test(context);
 }
+function isExternalChangeset(a) {
+  return a.type === "changeset" && a.content?.reviewIntent === "external";
+}
 function capped(value, max) {
   if (typeof value !== "string") return void 0;
   const trimmed = value.trim();
@@ -41212,7 +41215,7 @@ function pendingItemOf(a) {
     artifactId,
     type: String(a.type),
     title: capped(a.title, INBOX_TITLE_MAX) ?? "(untitled)",
-    tier: BLOCKING_TYPES.has(String(a.type)) || isDelegateBrief(a) ? "blocking" : "review"
+    tier: BLOCKING_TYPES.has(String(a.type)) && !isExternalChangeset(a) || isDelegateBrief(a) ? "blocking" : "review"
   };
   if (typeof a.createdAt === "string") item.createdAt = a.createdAt;
   const worker = capped(a.presentedBy, 80);
