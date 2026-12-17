@@ -1,0 +1,91 @@
+name: Original three stance regression pins
+on:
+  push:
+    branches: [codex/921-original-replay]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49966013266
+          name: install-tarballs-8b0d49e8cc799b8b72cba8c90ebaf3727aee12a3
+          path: packages
+      - name: Read only regular pinned guidance and ADR blobs and report aggregate counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p home tmp fixture
+          export HOME="$PWD/home" TMPDIR="$PWD/tmp" npm_config_cache="$PWD/cache" DEEPPAIRING_NO_OPEN=1
+          cd fixture
+          echo '{"name":"dp-probe","private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund ../packages/*.tgz
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1
+          node -v
+          git --version
+          python3 - <<'PY'
+          import pathlib, tempfile, os, subprocess, hashlib, json, re, sys
+          pins = [["mitchjablonski/deepPairing","b20ced257775a37f2d8da1c510dd43fd663a9f71",2],["OutSystems/outsystems-datagrid","408daf88e3a3cb5adced426f10260e883c150f9a",14],["SSWConsulting/SSW.Rules","232512d10b257b47ffa68e9235bfaa1c839d9841",10]]
+          exe = pathlib.Path('node_modules/@deeppairing/mcp-server/dist/cli/init.js').resolve()
+          assert exe.is_file()
+          def invoke(args,cwd,stdin=None,env=None,timeout=35):
+           result = subprocess.run(args,cwd=cwd,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,env=env)
+           if result.returncode: raise RuntimeError('failed '+args[0]+' '+str(result.returncode))
+           return result.stdout
+          def files(d):
+           return {p.relative_to(d).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else '-' for p in d.rglob('*')}
+          def run(owner,sha,expected):
+           assert re.fullmatch(r'[\w.-]+/[\w.-]+',owner) and re.fullmatch('[a-f0-9]{40}',sha)
+           with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            source=root/'src'
+            source.mkdir()
+            work=root/'data'
+            work.mkdir()
+            def git(*args,stdin=None):
+             return invoke(['git',*args],source,stdin)
+            git('init','-q','--bare')
+            git('remote','add','origin','https://github.com/'+owner+'.git')
+            git('config','remote.origin.promisor','true')
+            git('config','remote.origin.partialclonefilter','blob:none')
+            git('fetch','-q','--no-tags','--depth=1','--filter=blob:none','origin',sha)
+            assert git('rev-parse','FETCH_HEAD').decode().strip()==sha
+            dirs=('docs/adr','doc/adr','docs/decisions')
+            guide=('AGENTS.md','CLAUDE.md','CLAUDE.local.md','.claude/CLAUDE.md')
+            items=[]
+            for entry in git('ls-tree','-rz',sha,'--',*guide,*dirs).split(b'\0'):
+             if not entry: continue
+             header,raw=entry.split(b'\t',1)
+             mode,kind,obj=header.split()
+             if mode not in [b'100644',b'100755'] or kind!=b'blob': continue
+             path=pathlib.PurePosixPath(raw.decode())
+             if path.is_absolute() or '..' in path.parts: raise RuntimeError('path')
+             if str(path) in guide or (str(path.parent) in dirs and path.suffix.lower()=='.md'):
+              items.append((path,obj))
+            assert 0<len(items)<500
+            git('fetch','-q','--no-tags','--no-write-fetch-head','--filter=blob:none','--stdin','origin',stdin=b''.join(obj+b'\n' for _,obj in items))
+            for path,obj in items:
+             size=int(git('cat-file','-s',obj.decode()))
+             if size>256*1024:continue
+             target=work.joinpath(path)
+             target.parent.mkdir(parents=True,exist_ok=True)
+             target.write_bytes(git('cat-file','blob',obj.decode()))
+            before=files(work)
+            env={key:os.environ[key] for key in ('PATH','HOME','TMPDIR','DEEPPAIRING_NO_OPEN')}
+            env.update(CLAUDE_PROJECT_DIR=str(work),DEEPPAIRING_PROJECT_ROOT=str(work))
+            payload=invoke(['node',str(exe),'stance','seed','--dry-run','--json'],work,env=env,timeout=25)
+            assert files(work)==before
+            data=json.loads(payload)
+            assert len(data['filesScanned'])==expected
+            print(owner,sha,'input',hashlib.sha256(json.dumps(before,sort_keys=True).encode()).hexdigest(),'files',expected,'guidance',sum(c['sourceType']=='guidance' for c in data['candidates']),'adr',sum(c['sourceType']=='adr' for c in data['candidates']),'unsafe',data['omittedUnsafeCount'],'unsafe-adrs',data['omittedUnsafeAdrCount'],'cap',data['truncatedByCapCount'],'ordered-preview',hashlib.sha256(payload).hexdigest(),flush=True)
+          for pin in pins:
+           run(*pin)
+          PY
