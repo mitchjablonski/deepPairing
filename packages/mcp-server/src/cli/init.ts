@@ -1729,8 +1729,9 @@ ${helpInvocations}
       writeErr: (t: string) => { process.stderr.write(t); },
       openStore: openPreferencesStore,
     });
-  }).catch((err) => {
-    console.error(`  ${red("✗")} stance seed failed: ${errorMessage(err)}`);
+  }).catch(() => {
+    // A parser or filesystem error may include private input or host paths.
+    console.error(`  ${red("✗")} Cannot safely preview project stances.`);
     process.exitCode = 1;
   });
 } else if (cmd === "stance" && (args[1] === "add" || args[1] === "list" || args[1] === "retire" || args[1] === "alias")) {

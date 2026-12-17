@@ -454,7 +454,7 @@ function splitSentences(unit: string): string[] {
 }
 
 const REVERSED_OR_AMBIGUOUS_RE =
-  /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip)\b/i;
+  /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip|forget|hesitate|fail to|neglect|omit|miss|delay|worry|be afraid|just|only)\b/i;
 const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
 const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without|only\s+when)\b|(?:^|[,;.!])\s*when\b/i;
 const NEGATION_CUES_RE =
@@ -653,6 +653,28 @@ interface AdrExtractionResult {
   omittedUnsafeAdrCount: number;
 }
 
+// Keep the first source line and the complete raw citation. Do not join
+// across a blank, a removed fence, another list item, or a new section.
+function joinAdrContinuations(lines: readonly NonFencedLine[]): NonFencedLine[] {
+  const entries: NonFencedLine[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const first = lines[i]!;
+    const parts = [first.text];
+    if (/^\s*(?:(?:[-*+]|\d+[.)])\s+\S|bad,\s*because|cons?:|\u274c)/iu.test(first.text)) {
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]!;
+        const text = next.text.trim();
+        if (next.line !== lines[i]!.line + 1 || !text || !/^\s/.test(next.text) ||
+            /^(?:[-*+]\s|[-*+]$|\d+[.)](?:\s|$)|#|>|[|]|bad,\s*because|cons?:|pros?:|\u274c|chosen option\b)/iu.test(text)) break;
+        parts.push(text);
+        i++;
+      }
+    }
+    entries.push({ line: first.line, text: parts.join(" ") });
+  }
+  return entries;
+}
+
 function extractAdrCandidates(relPath: string, content: string): AdrExtractionResult {
   const empty: AdrExtractionResult = { candidates: [], omittedUnsafeCount: 0, omittedUnsafeAdrCount: 0 };
   const lines = stripFencesAndComments(content);
@@ -665,11 +687,12 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
   const options: AdrOption[] = [];
   let activeOption: AdrOption | null = null;
   let chosenRaw: string | null = null;
+  let unquotedOutcome: string | undefined;
   let chosenNum: string | null = null;
   let chosenOutcomeRawIdentity: string | null = null;
   let outcomeSawMultipleChosen = false;
 
-  for (const entry of lines) {
+  for (const entry of joinAdrContinuations(lines)) {
     const t = entry.text.trim();
     const heading = /^(#{1,6})(?:\s+(.*))?$/.exec(t);
     if (heading) {
@@ -784,8 +807,9 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
         if (chosenRaw !== null) outcomeSawMultipleChosen = true;
         chosenNum = chosenMatch[1] ?? null;
         const body = chosenMatch[2]!;
-        const parsed = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i.exec(body)
-          ?? /^(.+?)\s*,?\s*\b(because\s+.+)$/i.exec(body);
+        const quoted = /^["\u201c']([^"\u201d']+)["\u201d']\s*(?:,?\s*(because\s+.+))?$/i.exec(body);
+        const parsed = quoted ?? /^(.+?)\s*,?\s*\b(because\s+.+)$/i.exec(body);
+        if (!quoted && parsed) unquotedOutcome = normalizeConceptKey(trimNormalizedAdrOptionName(body));
         chosenRaw = parsed?.[1] ?? body;
         chosenOutcomeRawIdentity = extractRawChosenIdentity(t, cleanOutcome, parsed?.[2]);
       }
@@ -813,6 +837,12 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
   }
 
   const chosen = matchingChosen[0]!;
+  // An unquoted "because" may be part of another option's actual title.
+  // Do not turn that possible winner into a rejection.
+  if (unquotedOutcome && options.some((o) => o !== chosen && o.normKey && (
+    unquotedOutcome === o.normKey || unquotedOutcome.startsWith(o.normKey + " because ") ||
+    unquotedOutcome.startsWith(o.normKey + ", because ")
+  ))) return empty;
   const chosenTitles = Array.from(new Set([chosen.name, chosenName].filter(Boolean)));
   const eligible: Array<{ opt: AdrOption; why: string }> = [];
 

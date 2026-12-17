@@ -1061,6 +1061,117 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       .toEqual(["Legacy fixed_block_pool"]);
   });
 
+  it("skips reminders phrased as prohibitions while preserving direct prohibitions", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Don't forget to regenerate generated clients.",
+      "- Don't hesitate to rerun validation checks.",
+      "- Don't fail to report configuration drift.",
+      "- Don't neglect to update compatibility tables.",
+      "- Don't omit recording benchmark results.",
+      "- Don't miss checking runtime permissions.",
+      "- Don't delay restoring production backups.",
+      "- Don't worry about refreshing mock payloads.",
+      "- Don't be afraid to request design input.",
+      "- Don't just validate compiled output.",
+      "- Don't only document expected behavior.",
+      "- Do not ignore failing tests.",
+    ].join("\n"));
+
+    expect(discoverStanceSeedCandidates(root).candidates.map((c) => c.what))
+      .toEqual(["ignore failing tests"]);
+  });
+
+  it("joins indented ADR option names and cons with attribution to the opening option line", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "wrapped.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. Immutable event",
+      "   archive",
+      "   - Con: Delays replay",
+      "     on failover",
+      "2. External worker",
+      "   queue",
+      "3. Shared request",
+      "   journal",
+      "## Decision Outcome",
+      'Chosen option 2: "External worker queue"',
+      "## Pros and Cons of the Options",
+      "### Shared request journal",
+      "- Con: Contends for",
+      "  regional write capacity",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map(({ what, why, line, reasonWithAttribution }) => ({
+      what, why, line, reasonWithAttribution,
+    }))).toEqual([
+      {
+        what: "Immutable event archive",
+        why: "Delays replay on failover",
+        line: 3,
+        reasonWithAttribution: "Delays replay on failover (from docs/adr/wrapped.md:3)",
+      },
+      {
+        what: "Shared request journal",
+        why: "Contends for regional write capacity",
+        line: 9,
+        reasonWithAttribution: "Contends for regional write capacity (from docs/adr/wrapped.md:9)",
+      },
+    ]);
+  });
+
+  it("screens raw link targets in ADR option and con continuations", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "wrapped-links.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. Legacy local",
+      "   [spool](/workspace/SyntheticOptionPath/cache)",
+      "   - Con: Limits cross-region failover",
+      "2. Stale queue snapshots",
+      "   - Con: Requires",
+      "     [manual rotation](/workspace/SyntheticInlinePath/cache)",
+      "3. Nightly audit batch",
+      "4. Durable write coordinator",
+      "## Decision Outcome",
+      'Chosen option 4: "Durable write coordinator"',
+      "## Pros and Cons of the Options",
+      "### Nightly audit batch",
+      "- Con: Depends on",
+      "  [manual reviews](/workspace/SyntheticProsPath/cache)",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates).toEqual([]);
+    expect(result.omittedUnsafeCount).toBe(3);
+    expect(result.omittedUnsafeAdrCount).toBe(1);
+    expect(JSON.stringify(result)).not.toMatch(/Synthetic(?:Option|Inline|Pros)Path/);
+  });
+
+  it("skips an unquoted outcome that could name a longer considered option", () => {
+    const root = makeProject();
+    const dir = path.join(root, "docs", "adr");
+    fs.mkdirSync(dir, { recursive: true });
+    const longerChoice = "Cache primary because of the critical dependency: Analytics worker";
+    fs.writeFileSync(path.join(dir, "ambiguous-choice.md"), [
+      "Status: Accepted",
+      "## Considered Options",
+      "1. Cache primary",
+      `2. ${longerChoice}`,
+      "   - Con: Adds expensive cross-zone reads",
+      "## Decision Outcome",
+      `Chosen option: ${longerChoice}`,
+    ].join("\n"));
+
+    expect(discoverStanceSeedCandidates(root).candidates).toEqual([]);
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
