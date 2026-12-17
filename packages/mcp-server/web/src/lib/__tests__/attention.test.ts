@@ -286,6 +286,17 @@ describe("#430 slice 1 — a terminal-held hook `ask` is in the blocking tier (A
 describe("#430 slice 1 — the delegate brief is blocking", () => {
   const BRIEF_CONTEXT = "Decide alone: naming\nWill ask: none\nRisk class: escalated\nWhy: touches the hook\nReview: packet";
 
+  it("someone else's PR diff doesn't outrank the page that introduces it; your own changeset still does", () => {
+    const page = art("page", "draft", { id: "page", createdAt: "2026-06-01T01:00:00.000Z" });
+    const diff = (content: Record<string, unknown>) =>
+      art("changeset", "draft", { id: "diff", createdAt: "2026-06-01T02:00:00.000Z", content });
+    const external = [page, diff({ reviewIntent: "external" })];
+    expect(computeAttention({ artifacts: external, comments: {} }).next).toMatchObject({ id: "page" });
+    expect(orderedPendingArtifacts(external).map((x) => x.id)).toEqual(["page", "diff"]);
+    const own = computeAttention({ artifacts: [page, diff({})], comments: {} });
+    expect(own.next).toMatchObject({ id: "diff", kind: "review-blocking" });
+  });
+
   it("a DRAFT brief is `review-blocking` and outranks an older finding", () => {
     const artifacts = [
       art("research", "draft", { id: "f", createdAt: "2026-06-01T01:00:00.000Z" }),

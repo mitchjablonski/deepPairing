@@ -1,8 +1,18 @@
 /**
  * Vitest setup — registers jest-dom matchers so React Testing Library tests
  * can use .toBeInTheDocument() / .toBeDisabled() etc.
+ *
+ * Extend OUR `expect` instead of importing "@testing-library/jest-dom/vitest".
+ * That entry imports `vitest` without declaring it as a peer, so pnpm may hand
+ * it any of the vitest copies in this workspace. When the copy differs from the
+ * one running the tests, a second snapshot client takes over toMatchSnapshot()
+ * and every snapshot test fails with "The snapshot state for … is not found"
+ * (sts-bmyu). The type-only import keeps the matcher types.
  */
-import "@testing-library/jest-dom/vitest";
+import type {} from "@testing-library/jest-dom/vitest";
+import * as jestDomMatchers from "@testing-library/jest-dom/matchers";
+import { expect } from "vitest";
+expect.extend(jestDomMatchers);
 
 // React Testing Library's cleanup is automatic in vitest via its setup, but
 // we also clear any window globals we add.

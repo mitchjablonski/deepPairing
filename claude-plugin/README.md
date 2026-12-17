@@ -89,8 +89,8 @@ opaque "module not found" errors.
 - `/deeppairing:share [audience]` — Write a teammate-facing summary and export
   the session as a self-contained HTML page (`export_session` with
   `format: "html"` and optional `includeCode: false`).
-- `/deeppairing:review-pr <pr>` — Pair-review a pull request and stage
-  findings for inline PR comments.
+- `/deeppairing:review-pr <pr>` — Pair-review a pull request. You get one page
+  that shows the whole change, then the diff and findings for inline PR comments.
 - `/deeppairing:post-pr <pr>` — Post the approved pair findings as inline
   comments on the pull request (via the `gh` CLI).
 - `/deeppairing:skeleton <task>` — Plan a feature as a code skeleton of
