@@ -89,6 +89,7 @@ describe("pending items — the isDraftAwaitingReview rule, itemized", () => {
       art({ id: "dec", type: "decision" }),
       art({ id: "plan", type: "plan" }),
       art({ id: "cs", type: "changeset" }),
+      art({ id: "ext", type: "changeset", content: { reviewIntent: "external" } }),
       art({ id: "cc", type: "code_change" }),
       art({ id: "spec", type: "spec", content: { context: "Plain spec" } }),
       art({ id: "brief", type: "spec", content: { context: "Goal: x\nReview: packet\n" } }),
@@ -100,6 +101,7 @@ describe("pending items — the isDraftAwaitingReview rule, itemized", () => {
       const kind = web.find((w) => w.artifactId === item.artifactId)!.kind;
       expect(item.tier, item.artifactId).toBe(kind === "review" ? "review" : "blocking");
     }
+    expect(pendingItemsOf(arts).find((i) => i.artifactId === "ext")?.tier).toBe("review");
   });
 
   it("carries stakes (decisions only), the worker label and the secret flag; caps titles", () => {
