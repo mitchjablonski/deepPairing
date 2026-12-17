@@ -18,7 +18,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { buildFirstCallHint } from "../first-call-hint.js";
+import { buildFirstCallHint, PROTOCOL_PREAMBLE } from "../first-call-hint.js";
 import { createMcpServer } from "../server.js";
 import { FileStore } from "../../store/file-store.js";
 import { matchGuardrailPath } from "../../guardrail-rules.js";
@@ -450,8 +450,48 @@ describe("S1 — the field-pull routes concept / visuals / unknowns to their liv
     // blast radius → a visuals diagram on the changeset.
     expect(cmd).toContain("Draw the blast radius on it");
     expect(cmd).toMatch(/`visuals` diagram or `file_map`/);
-    // what-you-couldn't-verify → unknowns.
-    expect(cmd).toMatch(/record what you could NOT verify in `unknowns`/);
+    // what-you-couldn't-verify → its own section of the orientation page.
+    expect(cmd).toMatch(/\*\*What you could NOT verify\*\*/);
+  });
+});
+
+/**
+ * Page-first reviews — when the human asks for a review, the lead surface is one
+ * present_page. Pinned on every surface an agent can learn it from, together
+ * with the two limits that keep it safe: a page approval is never a code
+ * approval, and a review page carries no `concept` (rejecting a page records a
+ * stance, which must not turn "redo this review" into "never propose this").
+ */
+describe("page-first reviews — the default is taught everywhere, with its limits", () => {
+  const flat = (s: string) => s.replace(/\s+/g, " ");
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../..");
+  const read = (rel: string) => flat(fs.readFileSync(path.join(root, rel), "utf-8").replace(/\\`/g, "`"));
+
+  it("SKILL, both init protocols and the tool description name the page as the review default", async () => {
+    const desc = (await readToolDescriptions())["present_page"]!;
+    expect(flat(readSkill())).toContain("## When your pair asks for a review, lead with a page");
+    for (const text of [flat(readSkill()), read("packages/mcp-server/deeppairing.md"), read("packages/mcp-server/src/cli/init.ts")]) {
+      expect(text).toContain("**the DEFAULT when your pair asks for a review**");
+      expect(text).toMatch(/Approving the page never approves the code/);
+      expect(text).toMatch(/plain title and no `concept`/);
+      expect(text).toMatch(/couldn't check/);
+    }
+    expect(desc).toMatch(/DEFAULT surface when they ask for a review/);
+    expect(desc).toMatch(/Approving a page never approves code/);
+    expect(desc).toMatch(/plain title and no `concept`/);
+  });
+
+  it("the always-on preamble carries it too, and restates that the code floor holds", () => {
+    expect(PROTOCOL_PREAMBLE).toMatch(/Asked for a REVIEW\? Lead with ONE present_page/);
+    expect(PROTOCOL_PREAMBLE).toMatch(/Approving the page never approves code: the floor holds/);
+  });
+
+  it("review-pr.md: the page is not a PR verdict, and a gate refusal is never reworded around", () => {
+    const cmd = read("claude-plugin/commands/review-pr.md");
+    expect(cmd).toMatch(/It is \*\*not\*\* a verdict on the PR/);
+    expect(cmd).toContain("REJECTED_APPROACH_BLOCKED");
+    expect(cmd).toMatch(/Don't reword the page to slip past that/);
+    expect(cmd).toMatch(/leave `concept` off/);
   });
 });
 

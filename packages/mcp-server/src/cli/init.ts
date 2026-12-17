@@ -138,10 +138,15 @@ run ends with one \`present_debrief\`.
   \`visuals[]\`, \`decisionsMade[]\`, \`needsYourEyes[]\`, and \`deferred[]\`.
 - **\`present_explainer\`** — human-pull walk-through of how existing code works
   (including \`unknowns[]\` for unverified gaps); never an automatic run-closer.
-- **\`present_page\`** — **when to present HTML:** use \`present_page\` when a
-  comparison table, mock-up, or diagram-heavy proposal reads best as a designed
-  HTML page; use the structured tools when the review needs per-file,
-  per-option, or per-line marks. Pass \`title\`, inline \`html\` or a
+- **\`present_page\`** — **when to present HTML:** **the DEFAULT when your pair
+  asks for a review**, and for a comparison table, mock-up, or diagram-heavy
+  proposal. Lead a review with one page (what changes, a diagram, what worries
+  you with file and line, what you couldn't check, your asks). Then add a
+  structured card only for per-file, per-option, or per-line marks, or for PR
+  comments. **Approving the page never approves the code**, so your own code
+  still needs \`present_changeset\` before it lands. Skip the page for a small
+  diff that explains itself. Give a review page a plain title and no
+  \`concept\`: rejecting a page is remembered as "don't propose this again". Pass \`title\`, inline \`html\` or a
   project-internal \`path\`, a second-person \`summary\`, and optional \`concept\`:
   - Sandboxed frame with **NO network**: external/CDN scripts, stylesheets,
     fonts, and remote images are blocked; inline \`<style>\`/\`<script>\`, and

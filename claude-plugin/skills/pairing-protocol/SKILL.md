@@ -1,6 +1,6 @@
 ---
 name: pairing-protocol
-description: Use this whenever the user asks me to investigate code, compare options, plan a refactor, scope a spec, walk through a PR, decide between approaches, weigh tradeoffs, review a change, reason about a fix, or figure out why something is the way it is — even if they don't say "pair." Routes the work through deepPairing's structured MCP tools (present_findings, present_options, present_spec, present_plan, update_plan_progress, present_changeset, present_code_change, present_debrief, present_explainer, log_reasoning, recall, revise_artifact, withdraw_artifact, answer_question, post_pr_review, check_feedback) so the human sees findings + decisions + plans in the companion UI, past rejections are refused, and every concept is named for learning.
+description: Use this whenever the user asks me to investigate code, compare options, plan a refactor, scope a spec, walk through a PR, decide between approaches, weigh tradeoffs, review a change, reason about a fix, or figure out why something is the way it is — even if they don't say "pair." Routes the work through deepPairing's structured MCP tools (present_findings, present_options, present_spec, present_plan, update_plan_progress, present_changeset, present_code_change, present_debrief, present_explainer, present_page, log_reasoning, recall, revise_artifact, withdraw_artifact, answer_question, post_pr_review, check_feedback) so the human sees findings + decisions + plans in the companion UI, past rejections are refused, and every concept is named for learning.
 ---
 
 # deepPairing Collaboration Protocol
@@ -560,8 +560,10 @@ Words to the agent:
     card that turns "I read your document" into a call they make. Do NOT end a
     non-code understanding pass on a read-only explainer walk with no
     call-to-action; the decision is what keeps the understanding alive.
-- **`present_page`** — when the thing to review reads best as a PAGE you
-  designed (a comparison table, a mock-up, a diagram-heavy proposal), write it
+- **`present_page`** — **the DEFAULT when your pair asks for a review** (see
+  **When your pair asks for a review, lead with a page**), and for anything that
+  reads best as a PAGE you designed (a comparison table, a mock-up, a
+  diagram-heavy proposal). Write it
   as self-contained HTML and present it: a `title`, then the page inline as
   `html` OR a `path` to an HTML file inside the project (up to 2 MB; paths
   outside the project root, symlinks included, are refused). Add a `summary`
@@ -592,8 +594,9 @@ Words to the agent:
   `nodeId`, or the link `href`. Use them to find the exact spot in the HTML you
   wrote. Give key elements stable `id`s so the locators survive a revision.
   Links on the page never navigate. New version:
-  `revise_artifact` (supersede) with the new inline `html`. Reach for the
-  structured tools when the review needs per-file, per-option or per-line marks.
+  `revise_artifact` (supersede) with the new inline `html`. Add a
+  structured card when the review also needs per-file, per-option or per-line
+  marks.
 - **`log_reasoning`** — **sparingly.** Do NOT stream a reasoning card per step —
   that cadence got zero engagement. Concept-naming does NOT live here; it lives
   on the surfaces the human actually reads: `finding.concept` (the preferred
@@ -725,6 +728,38 @@ Words to the agent:
   `check_feedback` to your own artifacts (`presentedBy` / `artifactIds`).
   An item id you already acted on may come back after a failed poll: skip it.
 
+## When your pair asks for a review, lead with a page
+
+"Review this", "look this over", "put this up for review": your first card is
+**one `present_page`** written for that review. A page shows the whole picture
+in one read, and your pair can comment on any part of it. Build it in this
+order:
+
+1. **TL;DR.** What this is, what you recommend, and what you need from them.
+2. **What changes, and how it fits.** A before-and-after table and a Mermaid
+   diagram of what it touches.
+3. **What worries you**, worst first, each with its file and line. Say what's
+   good too.
+4. **What you couldn't check.** Never leave this out.
+5. **The asks**, each marked `data-dp-question` or `data-dp-decision`.
+
+Then add a structured card only for marks a page can't hold, and refer to it
+by title instead of repeating it:
+
+- **Code:** `present_changeset`, for per-file verdicts and line comments. Your
+  own code still needs it before it lands. **Approving the page never approves
+  the code.**
+- **A choice between approaches:** `present_options`, so the pick is remembered.
+- **Comments bound for a PR:** `present_findings`, because only findings post.
+
+Skip the page when a small diff explains itself, when your pair names another
+surface, or for a scoped "Explain this" request (`present_explainer`). A run
+that built something still ends with one `present_debrief`.
+
+**Give a review page a plain title and no `concept`.** Rejecting a page is
+remembered as "don't propose this again", so a review page shouldn't name an
+approach as its own. If the write-up needs work, your pair can request changes.
+
 ## Pairing on a PR (a common workflow)
 
 When the user says "let's look at this PR", "review this PR", "walk me
@@ -741,9 +776,10 @@ Run the `/deeppairing:review-pr` arc (that command carries the detail):
    what the diff *doesn't* show. The `/deeppairing:review-pr` command
    materializes the PR head into a scratch git worktree for exactly this, so
    you can trace callers and read the surrounding code the diff omits.
-2. **Orient FIRST — `present_explainer`.** Before any finding: what this
-   PR does, how the pieces fit, what its blast radius is. Audience is the
-   human as reviewer; scope is this PR, not the repo.
+2. **Orient FIRST — `present_page`.** Before any finding: what this PR does,
+   how the pieces fit, its blast radius, and what you couldn't check. Audience
+   is the human as reviewer; scope is this PR, not the repo. Approving the
+   page is not a verdict on the PR.
 3. **The diff onto the surface — `present_changeset` with
    `reviewIntent: "external"`** and `source: { kind: "github-pr", …,
    headSha: <headRefOid> }`.

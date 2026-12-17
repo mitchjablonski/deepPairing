@@ -50,8 +50,8 @@ runs, and the full rules and limits of the rejection gate.
   `deeppairing export html --redact-code`.
   <!-- user-field: a `docs/assets/share-page.png` crop of the rendered page header would go here -->
 - **Review a PR in tandem.** `/deeppairing:review-pr <N>` pulls a colleague's
-  GitHub PR onto the review surface — the diff per hunk, walk-me-through, and
-  findings anchored to real lines. Your verdict stays local until you send it:
+  GitHub PR onto the review surface: one page that shows the whole change, then
+  the diff per hunk, walk-me-through, and findings anchored to real lines. Your verdict stays local until you send it:
   `/deeppairing:post-pr` posts it back as a PR review only when you say so.
   <!-- user-field: a short GIF of a PR landing on the review surface would go here -->
 - **Keyboard-first review.** Navigate artifacts, comment, pick options, and ask

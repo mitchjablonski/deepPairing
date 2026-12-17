@@ -141,11 +141,17 @@ multi-run work consistently with the same `feature` slug across every
   existing code works: `title`, `overview`, `sections[]` with `evidence[]`,
   `visuals[]`, and `unknowns[]` (gaps you could not verify). Never use as an
   automatic run-closer; if initiated unprompted, include `suggestedQuestions[]`.
-- **`present_page`** — **when to present HTML:** reach for `present_page` when
-  the proposal, comparison table, mock-up, or diagram-heavy walkthrough reads
-  best as a page you designed; reach for the structured tools
-  (`present_changeset`, `present_options`, `present_findings`, `present_plan`,
-  `present_spec`) when the review needs per-file, per-option, or per-line marks.
+- **`present_page`** — **when to present HTML:** **the DEFAULT when your pair
+  asks for a review**, and for any proposal, comparison table, or mock-up that
+  reads best as a page you designed. Lead a review with one page: what changes,
+  a diagram of what it touches, what worries you with file and line, what you
+  couldn't check, and your asks. Then add a structured card only for marks a
+  page can't hold: `present_changeset` for per-file and per-line marks,
+  `present_options` for a choice, `present_findings` for PR comments.
+  **Approving the page never approves the code**, so your own code still needs
+  `present_changeset` before it lands. Skip the page for a small diff that
+  explains itself. Give a review page a plain title and no `concept`, because
+  rejecting a page is remembered as "don't propose this again".
   Pass `title`, inline `html` OR a project-internal `path` (paths outside the
   project root and symlinks are refused), a second-person `summary`, and
   optional `concept`:

@@ -100,7 +100,7 @@ const POLICY_BUDGET_CHARS = 600;
 // charged against the contextual budget below. Faithful to SKILL.md.
 export const PROTOCOL_PREAMBLE = [
   "[deepPairing protocol] You're pairing — route findings/options/plans/answers through the MCP tools into the companion UI as artifacts, not plain terminal text.",
-  "Voice: write TO your pair in second person (\"which fits?\"), not ABOUT them (\"User asked X\") — a conversation, not an audit log.",
+  "Voice: write TO your pair in second person (\"which fits?\"), not ABOUT them (\"User asked X\").",
   // L2 — close-the-loop headline: the two highest-value rules, up top where they
   // won't lose the reading lottery to the visuals paragraph below.
   "Close the loop — two rules above all: present code for review before it lands (batched present_changeset by default), and END every run with exactly ONE present_debrief (the trivial-fix carve-out below is the only exception).",
@@ -119,13 +119,13 @@ export const PROTOCOL_PREAMBLE = [
   // trigger, the silence condition, the dedup, and the never-denies contract are
   // all pinned by guidance-flip-drift.test.ts against the shipped hook.
   "  BACKSTOP: Write/Edit guardrail paths at ANY depth (packages/api/migrations/ counts; src/migrations.js does not). Exclude vendored/generated/fixture/example trees: node_modules/, dist/, coverage/, fixtures/, examples/. Without approved, recent, non-demo findings/options/spec/plan, the preflight hook pauses the edit and asks your pair to confirm. Exact typed file_map or plan step/branch files cover across sessions; no prose/glob/directory inference. Eligible same-session declared coverage blocks older scopeless fallback, even if unusable; otherwise approved scopeless pre-work covers its usable session only. Draft/demo artifacts and those outside the recency window neither authorize nor veto; other sessions cannot veto fallback. Ask once per guardrail class per 30 minutes (per FILE for migrations and secrets), per session_id + optional agent_id; unknown/malformed identity never dedups. Strict-stop never dedups. Ask never blocks the edit outright; fails open on missing/unreadable stores. On decline get approval; dedup cannot record answers.",
-  "THE FLOOR IS ABSOLUTE at every class: code is presented for review via present_changeset before it lands. The low-risk-feature license trims PRE-WORK ceremony only — never the code review, never the debrief.",
+  "THE FLOOR IS ABSOLUTE at every class: code is presented for review via present_changeset before it lands.",
   // P1 (round-11) — this list is the ESCALATED arc written out in full. Pre-P1 it
   // read as THE default sequence, contradicting the three-class block directly
   // above it (which licenses trivial/low-risk work to skip the pre-work gates).
   // Marking the escalated-only steps makes the procedural checklist agree with
   // the taxonomy instead of quietly overriding it.
-  "Happy path, in order — this is the ESCALATED arc in full. Steps tagged [ESCALATED ONLY] are the pre-work gates the TRIVIAL and LOW-RISK-FEATURE classes skip; everything else applies at every class:",
+  "Happy path, in order — this is the ESCALATED arc in full. TRIVIAL and LOW-RISK-FEATURE skip the [ESCALATED ONLY] steps; everything else applies at every class:",
   "  1. recall (mode='any', query='<the concept you're about to propose>') — check prior stances/decisions before proposing. mode='any' REQUIRES a query; to browse, use mode='philosophy' with an empty query.",
   "  2. present_findings — [ESCALATED ONLY] after researching; structured Evidence (filePath, lineStart, lineEnd, snippet), not plain-text bullets. Name each finding's `concept`.",
   "  3. check_feedback — poll in a loop (~30s; on WAITING, call again). Don't ask in the terminal.",
@@ -134,10 +134,11 @@ export const PROTOCOL_PREAMBLE = [
   "  6. Present code as it lands — the DEFAULT is a batched present_changeset at each feature boundary. present_code_change is the EXCEPTION — a single-file surgical change, or when the human asks first; as the whole task it closes it too (see TRIVIAL). No log_reasoning card per step; a `visuals[]` diagram on the changeset/debrief shows the blast radius.",
   "  7. present_debrief — END every feature/autonomous run with exactly ONE (carve-out: a single-file, no-decision surgical fix closes with its own self-summarizing present_code_change instead): what changed + why, decisions you made WITHOUT the human, what needs their eyes, what you deferred. Per concern, side by side: the agreed criterion, the behavior delivered, the check and result, the build it covered, the source (agent report, independent evidence, or did not run) and remaining risk. Plan-only work is untested. 'Tests passed' never stands in for the behavior or an older build, and a missing check is never a pass. A plan approval or End never accepts the implementation. Full story IN it, never 'details in chat'.",
   "  8. check_feedback again — let your pair review in the UI.",
+  "Asked for a REVIEW? Lead with ONE present_page: TL;DR, diagram, risks with file:line, what you couldn't check, your asks. Add cards only for marks (changeset lines, options, PR findings). Approving the page never approves code: the floor holds.",
   "Explaining how existing code WORKS? present_explainer: overview + sections[] anchored to Evidence, plus `visuals[]` and `unknowns[]` (gaps you couldn't check).",
   // Hygiene (skill-usage review): the non-code→decision law lived only in
   // SKILL.md, invisible to a bare-MCP consumer. Route it here too.
-  "Understanding a NON-CODE thing (a doc, message, request)? Route it through DECISIONS, not an explainer: each interpretation or ambiguity is a present_options card your pair resolves. Understanding that rides a decision gets consumed.",
+  "Understanding a NON-CODE thing (a doc, message, request)? Route it through DECISIONS, not an explainer: each interpretation or ambiguity is a present_options card your pair resolves.",
   "REVISING a presented plan/spec/decision? revise_artifact (mode='supersede') with its id + new content; don't re-post a fresh present_* (it orphans the thread). Its `reason` says, per comment id, whether you adopted, countered, deferred or couldn't meet it, and why. An open tradeoff stays theirs: your reply, a seen mark, silence, End or approval of an earlier version never settles it.",
   "Pull the full protocol from deeppairing://onboarding. present_* refuse proposals matching a past rejected approach.",
 ].join("\n");

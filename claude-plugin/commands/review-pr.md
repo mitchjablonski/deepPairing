@@ -62,21 +62,36 @@ don't force it and don't touch my tree: remove any half-created worktree or temp
 dir (`git worktree remove --force .deeppairing/pr-review/$N` / delete the mktemp
 dir) so nothing dangles in `git worktree list`, then fall back to reviewing from
 the diff alone, tell me surrounding-code tracing is limited this pass, and record
-the files you therefore couldn't trace in `unknowns` (step b).
+the files you therefore couldn't trace on the page (step b).
 
-**(b) Orient me first — `present_explainer`.** Before a single finding: what
-does this PR *do*, how do the pieces fit, and what is the blast radius? Audience
-is me-as-reviewer, scope is this PR — not a tour of the whole repo. Say what
-problem the author was solving, name the mechanism they chose, and be explicit
-about what it touches that isn't in the diff (callers, migrations, config,
-anything with a runtime coupling). Anchor sections to real code with `evidence`
-so I can click through. **Lead with a `visuals` diagram** — a sequence or flow
-diagram of how the pieces fit orients me faster than any paragraph. **And record
-what you could NOT verify in `unknowns`** — the file you didn't get to, the
-caller you couldn't trace, the config you couldn't see. The gaps you couldn't
-check are the sentence I need most before I sign off; don't bury them or omit
-them. If the PR description already explains it well, say so and be short — don't
-pad.
+**(b) Orient me first — `present_page`.** Before a single finding, give me one
+page that shows the whole PR: what it *does*, how the pieces fit, and what the
+blast radius is. Audience is me-as-reviewer, scope is this PR — not a tour of
+the whole repo. Build it in this order:
+
+1. **TL;DR** — the problem the author was solving, the mechanism they chose, and
+   where you think I should spend my time.
+2. **A diagram** (`<pre class="mermaid">`) of how the pieces fit. It orients me
+   faster than any paragraph.
+3. **What it touches that isn't in the diff** — callers, migrations, config,
+   anything with a runtime coupling — with file and line.
+4. **What you could NOT verify** — the file you didn't get to, the caller you
+   couldn't trace, the config you couldn't see. The gaps are the part I need
+   most before I sign off; don't bury them or omit them.
+5. **Your questions for me**, each marked `data-dp-question` with an id.
+
+Title it plainly ("Review of PR #N: <the author's title>") and leave `concept`
+off: this is someone else's approach, not one you're proposing. If the PR
+description already explains it well, say so and be short — don't pad.
+
+If the page is refused with `REJECTED_APPROACH_BLOCKED`, the PR contains
+something I've turned down before. Don't reword the page to slip past that.
+Leave the point off the page, tell me it's missing and why, and go on to (c),
+where a match comes back as an advisory instead of a refusal. Then raise it as
+(d) describes.
+
+Don't wait for a verdict on the page: post it, then carry on to (c). Approving
+the page means I've read it. It is **not** a verdict on the PR.
 
 **(c) Put the diff on the surface — `present_changeset` with
 `reviewIntent: "external"`.** One changeset file per changed file, hunks
@@ -177,8 +192,8 @@ publishing to someone else's repository are two separate decisions, and I only
 ever make the second one out loud (see below).
 
 **Ending the discussion.** When I say "we're done here", "that's enough", "ok
-good" or similar, the *polling* stops — that is all it means. Approve or reject
-each findings artifact in the UI so the record is clean, tell me the review is
+good" or similar, the *polling* stops — that is all it means. Ask me to rule on
+the page and each findings artifact in the UI so the record is clean, tell me the review is
 ready to post whenever I want it, and **stop there**. Do not post. If I want
 the session written up instead, `/deeppairing:share`.
 
