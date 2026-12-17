@@ -16,8 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49964603542
-          name: install-tarballs-109a8a9f8aa13e8b0f0d319a52fab0515826fca7
+          run-id: 49976009713
+          name: install-tarballs-fa74e13af738a03d38ddf0baecd404f1acb5d4ea
           path: packages
       - name: Check installed stance seed process with synthetic guidance
         shell: bash
@@ -146,6 +146,55 @@ jobs:
               const immutable=before===files() && readFileSync(file,'utf8')===txt
               const ok=safe && immutable && result && r.status===0
               console.log('ADR',key,json?'json':'text',ok?'PASS':'FAIL','safe',safe,'immutable',immutable,'exit',r.status)
+              if(!ok)failures++
+            }
+          }
+          for (const [key,txt,keep] of [
+            ['json-key','Avoid committing defaults like '+JSON.stringify({password:'SyntheticName'})+'.',false],
+            ['punctuation',"Avoid inline settings like {'api_key': '!SyntheticName'}.",false],
+            ['bearer','Avoid logging Authorization: Bearer SyntheticName.',false],
+            ['basic','Avoid tracing headers like '+JSON.stringify({Authorization:'Basic SyntheticName'})+'.',false],
+            ['punct','Avoid logging password=!SyntheticName.',false],
+            ['dollar','Avoid logging password: $SyntheticName.',false],
+            ['symbol','Avoid logging password: p@SyntheticName.',false],
+            ['arrow','Avoid logging password => "SyntheticName".',false],
+            ['colon-equal','Avoid logging password := "SyntheticName".',false],
+            ['curly','Avoid logging token = “SyntheticName”.',false],
+            ['escaped','Avoid logging '+JSON.stringify(JSON.stringify({password:'SyntheticName'}))+'.',false],
+            ['private','Avoid logging '+JSON.stringify({private_key:'SyntheticName'})+'.',false],
+            ['pwd','Avoid logging '+JSON.stringify({pwd:'SyntheticName'})+'.',false],
+            ['passphrase','Avoid logging PASSPHRASE="SyntheticName".',false],
+            ['access','Avoid logging AWS_SECRET_ACCESS_KEY=SyntheticName.',false],
+            ['authorization-token','Avoid logging Authorization: Token SyntheticName.',false],
+            ['authorization-api','Avoid logging Authorization: ApiKey SyntheticName.',false],
+            ['authorization-opaque','Avoid logging Authorization: SyntheticName.',false],
+            ['standalone','Avoid logging Bearer SyntheticName99.',false],
+            ['space','Avoid logging Authorization Bearer SyntheticName.',false],
+            ['flag','Avoid logging --password SyntheticName.',false],
+            ['proxy','Avoid logging --proxy-password SyntheticName.',false],
+            ['secret-key','Avoid logging SECRET_KEY=SyntheticName.',false],
+            ['signing','Avoid logging signing_key: SyntheticName.',false],
+            ['cred','Avoid logging credentials: SyntheticName.',false],
+            ['client','Avoid logging --client-secret SyntheticName.',false],
+            ['access-token','Avoid access-token storage in the browser.',true],
+            ['benign','Avoid logging bearer credentials in debug messages.',true]
+          ]){
+            const cwd=mkdtempSync(resolve('config-'))
+            const file=resolve(cwd,'AGENTS.md')
+            writeFileSync(file,txt)
+            for (const json of [true,false]){
+              const r=spawnSync(process.execPath,[cli,'stance','seed','--dry-run',...(json?['--json']:[])],{cwd,env:{...process.env,CLAUDE_PROJECT_DIR:cwd,DEEPPAIRING_PROJECT_ROOT:cwd},encoding:'utf8',timeout:8000})
+              const safe=![cwd,'SyntheticName'].some(s=>(r.stdout+r.stderr).includes(s))
+              let result=false
+              if (json){
+                try{
+                  const data=JSON.parse(r.stdout)
+                  result=data.candidates.length===Number(keep) && data.omittedUnsafeCount===Number(!keep)
+                }catch{}
+              } else result=(keep?r.stdout.includes(txt.slice(6,-1)):!r.stdout.includes('what:'))
+              const immutable=readFileSync(file,'utf8')===txt && readdirSync(cwd).length===1
+              const ok=safe && immutable && result && r.status===0
+              console.log('CONFIG',key,json?'json':'text',ok?'PASS':'FAIL','safe',safe,'immutable',immutable,'exit',r.status)
               if(!ok)failures++
             }
           }
