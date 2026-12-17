@@ -1,0 +1,202 @@
+name: 834 isolated nginx release check
+on:
+  push:
+    branches: [codex/834-nginx-evidence]
+permissions: {}
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Prepare throwaway project and nginx binary
+        run: |
+          set -eu
+          mkdir -p home tmp logs synthetic cache
+          export HOME="$PWD/home" TMPDIR="$PWD/tmp" npm_config_cache="$PWD/cache"
+          node -v
+          npm -v
+          google-chrome --version
+          echo '{"private":true,"name":"synthetic-check"}' > package.json
+          npm install --no-audit --no-fund --ignore-scripts @deeppairing/mcp-server@0.1.88 playwright-core@1.60.0
+          sudo apt-get -qq update
+          apt-get download nginx
+          dpkg-deb -x nginx_*.deb ./deb
+          ./deb/usr/sbin/nginx -v
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 1 -subj /CN=review.example.test -addext subjectAltName=DNS:review.example.test 2>/dev/null
+      - name: Loopback TLS browser test and teardown
+        timeout-minutes: 3
+        run: |
+          set -eu
+          export HOME="$PWD/home" TMPDIR="$PWD/tmp" DEEPPAIRING_NO_OPEN=1
+          cat > nginx.conf <<'NGINX'
+          daemon off;
+          worker_processes 1;
+          pid nginx.pid;
+          error_log /dev/null emerg;
+          events { worker_connections 128; }
+          http {
+            access_log off;
+            client_body_temp_path body;
+            proxy_temp_path proxy;
+            fastcgi_temp_path fastcgi;
+            uwsgi_temp_path uwsgi;
+            scgi_temp_path scgi;
+            limit_req_zone $binary_remote_addr zone=readers:1m rate=30r/s;
+            map $http_upgrade $connection_upgrade {
+              default upgrade;
+              '' close;
+            }
+            server {
+              listen 127.0.0.1:18443 ssl;
+              server_name review.example.test;
+              ssl_certificate cert.pem;
+              ssl_certificate_key key.pem;
+              location / {
+                limit_req zone=readers burst=40 nodelay;
+                proxy_pass http://127.0.0.1:18444;
+                proxy_http_version 1.1;
+                proxy_set_header Host $http_host;
+                proxy_set_header Origin $http_origin;
+                proxy_set_header Upgrade $http_upgrade;
+                proxy_set_header Connection $connection_upgrade;
+                proxy_cache off;
+              }
+            }
+          }
+          NGINX
+          cat > fixture.mjs <<'JS'
+          import {createDaemon} from './node_modules/@deeppairing/mcp-server/dist/daemon/create-daemon.js'
+          import {startRemoteReviewListener} from './node_modules/@deeppairing/mcp-server/dist/daemon/remote-review-listener.js'
+          import {parseRemoteReviewOrigin} from './node_modules/@deeppairing/mcp-server/dist/daemon/remote-review/origin.js'
+          import {projectHashOf} from './node_modules/@deeppairing/mcp-server/dist/project-root.js'
+          import {createStandaloneSessionId} from './node_modules/@deeppairing/mcp-server/dist/standalone-session-id.js'
+          import {resolve} from 'node:path'
+          const root=resolve('synthetic')
+          const d=createDaemon({projectRoot:root, authToken:'synthetic-only', log:()=>{}, exitProcess:()=>{}, releaseListenSocket:()=>{},env:{DEEPPAIRING_NO_OPEN:'1'},remoteReviewOrigin:parseRemoteReviewOrigin('https://review.example.test:18443')})
+          const sid=process.argv[2]||createStandaloneSessionId(root)
+          const store=d.createSession(sid)
+          if(!process.argv[2])store.createArtifact({id:'mock',type:'page',title:'Fixture plan',content:{summary:'Synthetic excerpt.',html:'<p>Local body only</p>'}})
+          const listener=startRemoteReviewListener(d.remoteReview.app,18444)
+          await listener.ready
+          process.on('message',async msg=>{
+           if(msg==='fixture'){
+            const x=d.remoteReview.grants.issue(sid)
+            process.send({status:x.status,invitation:x.invitation})
+           }else if(msg==='revoke'){
+            const reply=await d.app.request('/api/remote-review/revoke',{method:'POST',headers:{Host:'127.0.0.1:4000',Authorization:'Bearer synthetic-only','X-Project-Hash':projectHashOf(root),'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid})})
+            process.send({status:reply.status})
+           }else if(msg==='close'){
+            listener.server.close(()=>{store.dispose();d.dispose();process.exit(0)})
+            listener.server.closeAllConnections()
+           }
+          })
+          process.send({sid})
+          JS
+          cat > browser.mjs <<'JS'
+          import {fork} from 'node:child_process'
+          import {once} from 'node:events'
+          import {chromium} from 'playwright-core'
+          import {setTimeout as pause} from 'node:timers/promises'
+          import {createConnection} from 'node:net'
+          import {readFileSync} from 'node:fs'
+          const url='https://review.example.test:18443/remote/'
+          let child,browser,sid,stage='setup'
+          function check(x){if(!x)throw Error(stage)}
+          function step(s){stage=s;console.log('checking',s)}
+          async function receive(msg){
+           const r=once(child,'message',{signal:AbortSignal.timeout(10000)})
+           if(msg)child.send(msg)
+           return (await r)[0]
+          }
+          async function start(){
+           child=fork('fixture.mjs',sid?[sid]:[],{stdio:['ignore','ignore','ignore','ipc']})
+           const r=await receive()
+           check(r.sid && (!sid||r.sid===sid))
+           sid=r.sid
+          }
+          async function stop(){
+           if(!child || child.exitCode!==null)return
+           const done=once(child,'exit',{signal:AbortSignal.timeout(8000)})
+           child.send('close')
+           try{check((await done)[0]===0)}finally{if(child.exitCode===null)child.kill()}
+          }
+          async function invite(){
+           const x=await receive('fixture')
+           check(x.status==='ok')
+           return url+'#invite='+x.invitation
+          }
+          async function read(inv,expected){
+           const p=await browser.newPage({ignoreHTTPSErrors:true})
+           p.setDefaultTimeout(8000)
+           const result=p.waitForResponse(r=>r.url()===url+'redeem')
+           await p.goto(inv)
+           check((await result).status()===expected)
+           if(expected===204){
+            await p.getByRole('heading',{name:'Fixture plan'}).waitFor()
+            check(p.url()===url && (await p.locator('article').innerText()).includes('Synthetic excerpt.'))
+            check(!(await p.locator('body').innerText()).includes('Local body only'))
+            check(await p.locator('button,textarea,input').count()===0)
+           }else{
+            await p.getByRole('status').filter({hasText:'expired or is unavailable'}).waitFor()
+            check(await p.locator('article').count()===0)
+           }
+           return p
+          }
+          try{
+           check(JSON.parse(readFileSync('node_modules/@deeppairing/mcp-server/package.json')).version==='0.1.88')
+           step('start release reader with synthetic session')
+           await start()
+           browser=await chromium.launch({channel:'chrome',args:['--host-resolver-rules=MAP review.example.test 127.0.0.1','--no-proxy-server']})
+           console.log('browser',browser.version())
+           step('nginx HTTPS host and origin forwarding, reader redemption and summary')
+           const p=await read(await invite(),204)
+           step('websocket unavailable on read-only listener')
+           check(await p.evaluate(()=>new Promise(resolve=>{
+            const s=new WebSocket('wss://'+location.host+'/ws')
+            s.onopen=()=>{s.close();resolve(false)}
+            s.onerror=()=>resolve(true)
+            setTimeout(()=>resolve(false),5000)
+           })))
+           step('local revoke clears the page')
+           check((await receive('revoke')).status===204)
+           await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
+           await p.getByRole('status').filter({hasText:'expired or is unavailable'}).waitFor()
+           check(await p.locator('article').count()===0)
+           step('restart daemon with same synthetic project and session')
+           const old=await invite()
+           await stop()
+           await start()
+           step('outstanding synthetic invitation expired on restart')
+           await read(old,401)
+           step('positive control after restart')
+           await read(await invite(),204)
+           check((await receive('revoke')).status===204)
+           console.log('PASS fixture, browser, restart')
+          }catch{console.error('FAIL',stage);process.exitCode=1}
+          finally{
+           await browser?.close()
+           await stop()
+          }
+          JS
+          nginx="$PWD/deb/usr/sbin/nginx"
+          "$nginx" -t -p "$PWD/" -c "$PWD/nginx.conf" -e /dev/stderr
+          "$nginx" -p "$PWD/" -c "$PWD/nginx.conf" -e /dev/stderr &
+          proxy=$!
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            kill -QUIT "$proxy" 2>/dev/null || rc=1
+            wait "$proxy" || rc=1
+            if ss -H -lnt '( sport = :18443 or sport = :18444 )' | grep -q .; then
+              echo 'FAIL listener teardown'
+              exit 1
+            fi
+            echo 'Both loopback listeners closed'
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          timeout 95s node browser.mjs
