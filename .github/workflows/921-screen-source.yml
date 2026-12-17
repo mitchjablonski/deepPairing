@@ -1,0 +1,98 @@
+name: Ordered eligibility screen
+on:
+  push:
+    branches: [codex/921-screen]
+permissions:
+  contents: read
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Verify pool digest and check location, language and ADR status only
+        shell: python
+        env:
+          GH_READ: ${{ github.token }}
+        run: |
+          import base64, csv, hashlib, io, json, os, re, time, urllib.request, urllib.error, urllib.parse
+          def repo_api(repo,path=''):
+              assert re.fullmatch(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+',repo)
+              url='https://api.github.com/repos/'+repo+path
+              req=urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['GH_READ'],'Accept':'application/vnd.github+json','User-Agent':'DP-eligibility-screen'})
+              for i in range(3):
+                  try:
+                      with urllib.request.urlopen(req,timeout=24) as resp:
+                          if int(resp.headers.get('X-RateLimit-Remaining',1000))<15: raise RuntimeError('stop before limit')
+                          return json.load(resp)
+                  except urllib.error.HTTPError as e:
+                      if i==2:raise
+                      time.sleep(5*2**i)
+                  except (TimeoutError,urllib.error.URLError):
+                      if i==2:raise
+                      time.sleep(5*2**i)
+          payload=base64.b64decode(repo_api('mitchjablonski/deepPairing','/contents/evidence/921/pool.csv?ref=8783ff78038522542979d847373c97575ff96e1f')['content'])
+          assert hashlib.sha256(payload).hexdigest()=='8bb548921bb6a499f07d0bf06c5a4ee2308e8ef1c47b031113c73ef75668ee35'
+          rows=list(csv.DictReader(io.StringIO(payload.decode())))
+          assert len(rows)==1580
+          excluded={'mitchjablonski/deeppairing','outsystems/outsystems-datagrid','sswconsulting/ssw.rules'}
+          def tree(repo,rev):
+              data=repo_api(repo,'/git/trees/'+rev)
+              assert not data['truncated']
+              return {e['path']:e for e in data['tree']}
+          def regular(e):
+              return e and e['mode'] in ('100644','100755') and e['type']=='blob'
+          def text(repo,e):
+              assert regular(e)
+              if e['size']>1048576: raise RuntimeError('oversize manual eligibility review')
+              data=repo_api(repo,'/git/blobs/'+e['sha'])
+              assert data['encoding']=='base64' and data['sha']==e['sha']
+              return base64.b64decode(data['content']).decode('utf-8-sig','replace')
+          def english(s):
+              s=re.sub(r'(?ms)^ *(\x60{3,}|~{3,}).*?^ *\1 *$',' ',s)
+              words=re.findall(r'[^\W\d_]+',s.casefold())
+              common=set('the and to a with of for this in if use on from is do not be by that before after when are as at or you can should using only an all new it run from changes tests must'.split())
+              hits=[w for w in words if w in common]
+              return len(set(hits))>=4 and len(hits)*16>=len(words)
+          def accepted(s):
+              s=re.sub(r'(?ms)^ *(\x60{3,}|~{3,}).*?^ *\1 *$|<!--.*?-->',' ',s)
+              s=re.sub(r'[*_\x60]','',s)
+              declarations=list(re.finditer(r'(?im)^[ \t]*(?:#{1,6}[ \t]+|[-+][ \t]+)?status[ \t]*(?::[ \t]*|(?=\r?$))',s))
+              if len(declarations)!=1:return False
+              value=re.match(r'\s*(?:[-+][ \t]+)?([^\n]+)',s[declarations[0].end():])
+              return bool(value and re.match(r'accepted\b',value[1],re.I) and not re.search(r'\b(?:deprecated|rejected|superseded)\b',value[1],re.I))
+          def check(repo,owners):
+              if repo.lower() in excluded:return 'tried','-'
+              if repo.split('/')[0].lower() in owners:return 'owner','-'
+              m=repo_api(repo)
+              for key in ('private','fork','archived','disabled'):
+                  if m[key]:return key,'-'
+              assert m['full_name'].lower()==repo.lower()
+              if not m['size']:return 'empty','-'
+              rev=repo_api(repo,'/git/ref/heads/'+urllib.parse.quote(m['default_branch']))['object']['sha']
+              assert re.fullmatch('[a-f0-9]{40}',rev)
+              root=tree(repo,rev)
+              guides=[root[n] for n in ('AGENTS.md','CLAUDE.md') if regular(root.get(n))]
+              if not guides:return 'no-guidance',rev
+              sub=[n for n in ('doc','docs') if n in root and root[n]['type']=='tree']
+              if not sub:return 'no-directory',rev
+              candidates=[]
+              for d in sub:
+                  inner=tree(repo,root[d]['sha'])
+                  for n in (('adr',) if d=='doc' else ('adr','decisions')):
+                      if n not in inner or inner[n]['type']!='tree':continue
+                      entries=tree(repo,inner[n]['sha'])
+                      candidates.extend(e for name,e in entries.items() if regular(e) and name.lower().endswith('.md'))
+              if not candidates:return 'no-adr',rev
+              if not any(english(text(repo,e)) for e in guides):return 'language',rev
+              if not any(accepted(text(repo,e)) for e in candidates):return 'no-accepted',rev
+              return 'pin',rev
+          owners=set()
+          for rank,row in enumerate(rows,1):
+              assert int(row['rank'])==rank
+              if len(owners)==5: break
+              name=row['repository']
+              print('CHECKING',rank,flush=True)
+              reason,rev=check(name,owners)
+              if reason=='pin':owners.add(name.split('/')[0].lower())
+              print('SCREEN',rank,name,rev,reason,flush=True)
+          print('TOTAL',len(owners))
