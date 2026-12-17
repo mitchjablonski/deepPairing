@@ -839,10 +839,14 @@ function extractAdrCandidates(relPath: string, content: string): AdrExtractionRe
   const chosen = matchingChosen[0]!;
   // An unquoted "because" may be part of another option's actual title.
   // Do not turn that possible winner into a rejection.
-  if (unquotedOutcome && options.some((o) => o !== chosen && o.normKey && (
-    unquotedOutcome === o.normKey || unquotedOutcome.startsWith(o.normKey + " because ") ||
-    unquotedOutcome.startsWith(o.normKey + ", because ")
-  ))) return empty;
+  if (unquotedOutcome) {
+    const outcome = unquotedOutcome;
+    const matchesOutcome = (key: string) => key && outcome.startsWith(key) &&
+      (outcome === key || /^\s*,?\s*\bbecause\s+/.test(outcome.slice(key.length)));
+    if (options.some((o) => o !== chosen && (matchesOutcome(o.normKey) || matchesOutcome(adrPreDashKey(o.name))))) {
+      return empty;
+    }
+  }
   const chosenTitles = Array.from(new Set([chosen.name, chosenName].filter(Boolean)));
   const eligible: Array<{ opt: AdrOption; why: string }> = [];
 

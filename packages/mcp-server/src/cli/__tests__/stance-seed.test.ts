@@ -1154,16 +1154,18 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(JSON.stringify(result)).not.toMatch(/Synthetic(?:Option|Inline|Pros)Path/);
   });
 
-  it("skips an unquoted outcome that could name a longer considered option", () => {
+  it.each([
+    ["Cache primary because of the critical dependency: Analytics worker", ""],
+    ["Cache primary because of the critical dependency", " — Service owner: Analytics worker"],
+  ])("skips an unquoted outcome that could name a longer considered option (case %#)", (longerChoice, gloss) => {
     const root = makeProject();
     const dir = path.join(root, "docs", "adr");
     fs.mkdirSync(dir, { recursive: true });
-    const longerChoice = "Cache primary because of the critical dependency: Analytics worker";
     fs.writeFileSync(path.join(dir, "ambiguous-choice.md"), [
       "Status: Accepted",
       "## Considered Options",
       "1. Cache primary",
-      `2. ${longerChoice}`,
+      `2. ${longerChoice}${gloss}`,
       "   - Con: Adds expensive cross-zone reads",
       "## Decision Outcome",
       `Chosen option: ${longerChoice}`,
