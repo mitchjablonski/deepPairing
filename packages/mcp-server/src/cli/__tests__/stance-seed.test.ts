@@ -523,6 +523,61 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(result.candidates.map(({ what }) => what)).toEqual(expected);
   });
 
+  it("omits sensitive assignments, flags and authorization values from both previews", async () => {
+    const root = makeProject();
+    const marker = "SyntheticPreviewMarker";
+    const examples = [
+      JSON.stringify({ password: marker }),
+      `{'api_key': '!${marker}'}`,
+      `Authorization: Bearer ${marker}`,
+      JSON.stringify({ Authorization: "Basic " + marker }),
+      `password=!${marker}`,
+      `password: $${marker}`,
+      `password: p@${marker}`,
+      `password => "${marker}"`,
+      `password := "${marker}"`,
+      `token = “${marker}”`,
+      JSON.stringify(JSON.stringify({ password: marker })),
+      JSON.stringify({ private_key: marker, mode: "example" }),
+      JSON.stringify({ pwd: marker }),
+      `PASSPHRASE="${marker}"`,
+      `AWS_SECRET_ACCESS_KEY=${marker}`,
+      `SECRET_KEY=${marker}`,
+      `Authorization: Token ${marker}`,
+      `Authorization: ApiKey ${marker}`,
+      `Authorization: ${marker}`,
+      `Bearer ${marker}99`,
+      `Authorization Bearer ${marker}`,
+      `--password ${marker}`,
+      `--proxy-password ${marker}`,
+    ];
+    fs.writeFileSync(
+      path.join(root, "AGENTS.md"),
+      [
+        ...examples.map((example) => `- Avoid logging settings like ${example}.`),
+        "- Avoid logging bearer credentials in debug messages.",
+        "- Avoid putting tokens in URLs.",
+        "- Avoid access-token storage in the browser.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    for (const flags of [[], ["--json"]]) {
+      const { io, out, err } = makeIo(root);
+      expect(await runStanceSeedCommand(["--dry-run", ...flags], io)).toBe(0);
+      const stdout = out.join("");
+      expect(stdout + err.join("")).not.toContain(marker);
+      expect(stdout).toContain("logging bearer credentials in debug messages");
+      expect(stdout).toContain("putting tokens in URLs");
+      expect(stdout).toContain("access-token storage in the browser");
+      if (flags.length) {
+        const result = JSON.parse(stdout);
+        expect(result.omittedUnsafeCount).toBe(examples.length);
+        expect(result.candidates).toHaveLength(3);
+      }
+    }
+  });
+
   it("omits host paths in Markdown and Windows paths with either separator", async () => {
     const root = makeProject();
     fs.writeFileSync(
