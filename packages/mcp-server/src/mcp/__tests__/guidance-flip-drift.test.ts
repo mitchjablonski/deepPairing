@@ -20,6 +20,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildFirstCallHint, PROTOCOL_PREAMBLE } from "../first-call-hint.js";
 import { createMcpServer } from "../server.js";
+import { runPreflight } from "../preflight-validator.js";
 import { FileStore } from "../../store/file-store.js";
 import { matchGuardrailPath } from "../../guardrail-rules.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
@@ -473,12 +474,12 @@ describe("page-first reviews — the default is taught everywhere, with its limi
     for (const text of [flat(readSkill()), read("packages/mcp-server/deeppairing.md"), read("packages/mcp-server/src/cli/init.ts")]) {
       expect(text).toContain("**the DEFAULT when your pair asks for a review**");
       expect(text).toMatch(/Approving the page never approves the code/);
-      expect(text).toMatch(/plain title and no `concept`/);
+      expect(text).toMatch(/neutral title[^.]*and no `concept`/);
       expect(text).toMatch(/couldn't check/);
     }
     expect(desc).toMatch(/DEFAULT surface when they ask for a review/);
     expect(desc).toMatch(/Approving a page never approves code/);
-    expect(desc).toMatch(/plain title and no `concept`/);
+    expect(desc).toMatch(/neutral title[^.]*and no `concept`/);
   });
 
   it("the always-on preamble carries it too, and restates that the code floor holds", () => {
@@ -490,8 +491,29 @@ describe("page-first reviews — the default is taught everywhere, with its limi
     const cmd = read("claude-plugin/commands/review-pr.md");
     expect(cmd).toMatch(/It is \*\*not\*\* a verdict on the PR/);
     expect(cmd).toContain("REJECTED_APPROACH_BLOCKED");
-    expect(cmd).toMatch(/Don't reword the page to slip past that/);
+    expect(cmd).toMatch(/don't reword it and don't retry it with the concern taken out/);
     expect(cmd).toMatch(/leave `concept` off/);
+  });
+
+  it("the suggested review titles can't turn a rejected write-up into a rejected approach", () => {
+    // The gate matches a rejection on its title, and the text after a colon on
+    // its own. "Review of PR #42: Redis cache" rejected as a write-up would then
+    // refuse the next Redis cache proposal.
+    const title = /"(PR #(?:N|42) review · [^"]+)"/;
+    for (const rel of ["claude-plugin/commands/review-pr.md", "claude-plugin/skills/pairing-protocol/SKILL.md", "packages/mcp-server/deeppairing.md", "packages/mcp-server/src/cli/init.ts"]) {
+      const text = read(rel);
+      const example = title.exec(text);
+      expect(example, rel).not.toBeNull();
+      expect(example![1], rel).not.toContain(":");
+      expect(text, rel).toMatch(/any colon/);
+    }
+    const gate = (description: string) => runPreflight({
+      toolName: "present_options", proposalStrings: ["Redis cache"], proposalPaths: [], proposalConcepts: [],
+      rejectedApproaches: [{ description, reason: "the write-up missed the rollback", sourceArtifactId: "a1", rejectedAt: "2026-12-17T00:00:00.000Z" }],
+      teamPreferences: [], globalAdvisoryConcepts: [],
+    } as never).blocked;
+    expect(gate("Review of PR #42: Redis cache")).toBe(true); // the trap
+    expect(gate("PR #42 review · abc1234")).toBe(false);
   });
 });
 

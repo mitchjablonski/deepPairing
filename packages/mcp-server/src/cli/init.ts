@@ -145,8 +145,10 @@ run ends with one \`present_debrief\`.
   structured card only for per-file, per-option, or per-line marks, or for PR
   comments. **Approving the page never approves the code**, so your own code
   still needs \`present_changeset\` before it lands. Skip the page for a small
-  diff that explains itself. Give a review page a plain title and no
-  \`concept\`: rejecting a page is remembered as "don't propose this again". Pass \`title\`, inline \`html\` or a
+  diff that explains itself. Give a review page a neutral title
+  ("PR #42 review · abc1234") and no \`concept\`. Leave the approach and any
+  colon out of the title: rejecting a page is remembered as "don't propose this
+  again" and the title is what gets matched. Pass \`title\`, inline \`html\` or a
   project-internal \`path\`, a second-person \`summary\`, and optional \`concept\`:
   - Sandboxed frame with **NO network**: external/CDN scripts, stylesheets,
     fonts, and remote images are blocked; inline \`<style>\`/\`<script>\`, and

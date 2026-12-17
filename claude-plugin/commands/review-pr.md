@@ -80,15 +80,20 @@ the whole repo. Build it in this order:
    most before I sign off; don't bury them or omit them.
 5. **Your questions for me**, each marked `data-dp-question` with an id.
 
-Title it plainly ("Review of PR #N: <the author's title>") and leave `concept`
-off: this is someone else's approach, not one you're proposing. If the PR
-description already explains it well, say so and be short — don't pad.
+Title it with a neutral label, "PR #N review · <first 7 characters of
+headRefOid>", and leave `concept` off. Keep the author's title, the approach and
+any colon out of the title: if I reject your write-up, that title is remembered,
+and it must not block the approach itself later. Put the author's title in the
+body. Say on the page that I should use **Request changes** if the write-up
+needs work. If the PR description already explains it well, say so and be short —
+don't pad.
 
-If the page is refused with `REJECTED_APPROACH_BLOCKED`, the PR contains
-something I've turned down before. Don't reword the page to slip past that.
-Leave the point off the page, tell me it's missing and why, and go on to (c),
-where a match comes back as an advisory instead of a refusal. Then raise it as
-(d) describes.
+If the page is refused with `REJECTED_APPROACH_BLOCKED`, don't reword it and
+don't retry it with the concern taken out. Read what matched: it may be
+something I turned down that this PR does, or only a phrase in your write-up.
+Tell me the orientation page is missing and why, then go straight to (c) with
+the complete diff. A match there comes back as an advisory instead of a refusal.
+If the PR really does what I turned down, raise it as (d) describes.
 
 Don't wait for a verdict on the page: post it, then carry on to (c). Approving
 the page means I've read it. It is **not** a verdict on the PR.
@@ -193,7 +198,7 @@ ever make the second one out loud (see below).
 
 **Ending the discussion.** When I say "we're done here", "that's enough", "ok
 good" or similar, the *polling* stops — that is all it means. Ask me to rule on
-the page and each findings artifact in the UI so the record is clean, tell me the review is
+each findings artifact, and on the page if there is one, so the record is clean, tell me the review is
 ready to post whenever I want it, and **stop there**. Do not post. If I want
 the session written up instead, `/deeppairing:share`.
 

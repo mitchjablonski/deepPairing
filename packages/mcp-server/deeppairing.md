@@ -150,8 +150,10 @@ multi-run work consistently with the same `feature` slug across every
   `present_options` for a choice, `present_findings` for PR comments.
   **Approving the page never approves the code**, so your own code still needs
   `present_changeset` before it lands. Skip the page for a small diff that
-  explains itself. Give a review page a plain title and no `concept`, because
-  rejecting a page is remembered as "don't propose this again".
+  explains itself. Give a review page a neutral title ("PR #42 review ·
+  abc1234") and no `concept`. Leave the approach and any colon out of the title,
+  because rejecting a page is remembered as "don't propose this again" and the
+  title is what gets matched.
   Pass `title`, inline `html` OR a project-internal `path` (paths outside the
   project root and symlinks are refused), a second-person `summary`, and
   optional `concept`:
