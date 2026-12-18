@@ -197,7 +197,7 @@ through deepPairing.
 
 |                                     | Claude Code plan mode                 | Cursor Plan Mode               | VS Code edit review                          | deepPairing                                                         |
 | ----------------------------------- | ------------------------------------- | ------------------------------ | -------------------------------------------- | ------------------------------------------------------------------- |
-| What you review                     | A plan, before edits                  | A plan, before building        | The agent's code edits                       | Findings, options, specs, plans, diffs, debrief                     |
+| What you review                     | A plan, before edits                  | A plan, before building        | The agent's code edits                       | HTML review pages, findings, options, specs, plans, diffs, debrief  |
 | How you respond                     | Approve, keep planning, or `Ctrl+G` edit | Edit in chat or Markdown    | Accept/reject per change, Add Feedback       | Anchored comments, option picks, "why" questions, reject with reason |
 | Where it's kept                     | `~/.claude/plans/` files              | Home dir, or saved to workspace | The session's changes                       | `.deeppairing/` in the repo, plus a decisions view                  |
 | A rejected approach, next time      | Not covered on the cited page         | Not covered on the cited page  | Not covered on the cited page                | Matched by words: `present_*` refused, direct edit asks             |
@@ -403,7 +403,8 @@ it deferred, and an ask-anything thread. It's the comprehension surface —
 the point is to *understand* the change, not just approve a diff. For the
 other direction — understanding code that already exists ("how does auth
 work here?") — the agent narrates a read-only **explainer**: an ordered
-walk-through with each section anchored to the real code.
+walk-through with each section anchored to the real code. When you ask for a
+review (such as a PR, design, or doc), the agent leads with an HTML page.
 
 ## "Where's the roadmap?"
 

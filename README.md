@@ -88,7 +88,7 @@ The plugin's hooks also ask before writes to migrations, CI config, infrastructu
 - **Quiet delegation.** `/deeppairing:delegate` briefs you only when there is a real fork or escalated risk, and summarizes what landed with one closing debrief.
 - **A record.** A project-wide view of what was chosen and why, plus session replay.
 - **Sharing.** Export a session as a self-contained HTML page (`default-src 'none'` CSP, host-path scrubbing, diffs by default within page caps, and possible-secret warnings before shipping) from the Companion menu, `/deeppairing:share`, or `deeppairing export html`. To leave code out, untick **Include code in the page**, pass `includeCode: false` to `/deeppairing:share`, or pass `--redact-code`. Exporting is something you choose to do.
-- **PR review.** `/deeppairing:review-pr <N>` brings a colleague's GitHub PR into the Companion. Your verdict stays local until you run `/deeppairing:post-pr`, which posts it to GitHub.
+- **PR review.** `/deeppairing:review-pr <N>` brings a colleague's GitHub PR into the Companion: one orientation page first, then the diff and findings. Your verdict stays local until you run `/deeppairing:post-pr`, which posts it to GitHub.
 - **Cross-project stances.** Off until you turn on cross-project publishing. Stances from other projects only nudge and never block. See the caveats in the [feature tour](docs/features.md).
 - **VS Code preview.** The browser Companion is the primary UI. A VS Code view is an experimental preview with Mermaid diagram rendering for HTML pages/plans; trusted local desktop workspaces can write from it while remote workspaces are read-only. [#767](https://github.com/mitchjablonski/deepPairing/issues/767) records the tested remote environments.
 
