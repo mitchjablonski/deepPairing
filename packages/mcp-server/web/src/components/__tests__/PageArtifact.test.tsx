@@ -686,7 +686,7 @@ describe("PageArtifact — pointing toggle and shortcut (#714)", () => {
     const hint = screen.getByTestId("page-pointing-hint");
     expect(hint.id).not.toBe("");
     expect(toggle).toHaveAttribute("aria-describedby", hint.id);
-    expect(hint).toHaveTextContent(/in-page links, summaries, radio\/checkbox tabs, and form fields still work/i);
+    expect(hint).toHaveTextContent(/links, summaries, radio\/checkbox tabs, and form fields still work/i);
     expect(hint).toHaveTextContent(/Alt\/Option-click to comment/i);
   });
 
@@ -1770,8 +1770,9 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
     expect(within(filters).getByTestId("page-queue-filter-addressed")).toHaveTextContent("Addressed 2");
     expect(within(filters).getByTestId("page-queue-filter-orphaned")).toHaveTextContent("Orphaned 1");
     expect(within(filters).getByTestId("page-queue-filter-all")).toHaveTextContent("All 5");
-    // Open is the default while anything is open.
-    expect(within(filters).getByTestId("page-queue-filter-open")).toHaveAttribute("aria-pressed", "true");
+    // The agent has answered c_ans, so the list starts on All: its reply is in view.
+    expect(within(filters).getByTestId("page-queue-filter-all")).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(within(filters).getByTestId("page-queue-filter-open"));
     expect(ids()).toEqual(["c_open", "c_seen"]);
     expect(within(rows()[0]!).getByTestId("page-annotation-state")).toHaveTextContent(/^Open$/);
     expect(within(rows()[1]!).getByTestId("page-annotation-state")).toHaveTextContent("Seen by agent");
@@ -1814,6 +1815,8 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
     Element.prototype.scrollIntoView = scroll;
     render(<PageArtifact artifact={pageArtifact} />);
     const win = fakeFrameWindow();
+    await userEvent.click(screen.getByTestId("page-queue-filter-open"));
+    frame()!.focus();
     fetchMock.mockClear();
     fromFrame(win, { dp: "pin-click", id: "c_rev" });
     // c_rev is addressed: the queue switches to Addressed to show it.
@@ -1838,6 +1841,7 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
     render(<PageArtifact artifact={pageArtifact} />);
     await userEvent.click(screen.getByRole("button", { name: /run page scripts/i }));
     const win = fakeFrameWindow();
+    await userEvent.click(screen.getByTestId("page-queue-filter-open"));
     fromFrame(win, { dp: "pin-click", id: "c_rev" });
     fromFrame(win, { dp: "pin-hover", id: "c_open", x: 10, y: 10 });
     expect(screen.getByTestId("page-queue-filter-open")).toHaveAttribute("aria-pressed", "true");
@@ -2674,5 +2678,103 @@ describe("PageArtifact — offline gating of Resolve / Reopen (#725)", () => {
       useConnectionStore.setState({ connected: false } as any);
       useConnectionGraceStore.setState({ everConnected: false, graceOver: false } as any);
     }
+  });
+});
+
+describe("PageArtifact — links that lead outside the page", () => {
+  const open = vi.fn();
+  beforeEach(() => {
+    open.mockReset();
+    vi.stubGlobal("open", open);
+  });
+  const notice = () => screen.queryByTestId("page-link-notice");
+  const inFrame = (win: ReturnType<typeof fakeFrameWindow>, data: unknown) => {
+    frame()!.focus();
+    fromFrame(win, data);
+  };
+
+  it("opens an https link in a new tab, with the address there in case the browser blocked it", async () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    inFrame(fakeFrameWindow(), { dp: "open-link", href: "https://example.com/rfc" });
+    expect(open).toHaveBeenCalledWith("https://example.com/rfc", "_blank", "noopener,noreferrer");
+    expect(notice()).toHaveAttribute("data-opened", "true");
+    const a = within(notice()!).getByRole("link");
+    expect(a).toHaveAttribute("href", "https://example.com/rfc");
+    expect(a).toHaveAttribute("rel", "noopener noreferrer");
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss link" }));
+    expect(notice()).not.toBeInTheDocument();
+  });
+
+  it.each([
+    "http://localhost:3847/api/state",
+    "http://localhost./x",
+    "http://app.localhost/x",
+    "http://127.0.0.1/x",
+    "http://2130706433/x",
+    "http://[::1]/x",
+    "http://nas.local/x",
+    "https://user:pw@example.com/",
+  ])("shows %s and waits for your own click", (href) => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    inFrame(fakeFrameWindow(), { dp: "open-link", href });
+    expect(open).not.toHaveBeenCalled();
+    expect(notice()).toHaveAttribute("data-opened", "false");
+  });
+
+  it("after Run, page script could forge the message: it only ever shows the address", async () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    await userEvent.click(screen.getByRole("button", { name: /run page scripts/i }));
+    inFrame(fakeFrameWindow(), { dp: "open-link", href: "https://example.com/?leak=1" });
+    expect(open).not.toHaveBeenCalled();
+    expect(notice()).toHaveTextContent("https://example.com/?leak=1");
+    expect(notice()).toHaveAttribute("data-opened", "false");
+  });
+
+  it("ignores other schemes, relative addresses and messages from another window", () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    const win = fakeFrameWindow();
+    for (const href of ["javascript:alert(1)", "data:text/html,x", "file:///etc/hosts", "other.html", 7, `https://e.com/${"a".repeat(2100)}`]) {
+      inFrame(win, { dp: "open-link", href });
+    }
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { dp: "open-link", href: "https://example.com/" }, source: window }));
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(notice()).not.toBeInTheDocument();
+  });
+});
+
+describe("PageArtifact — the agent's replies show by default", () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 11, 18, 0, n)).toISOString();
+  const root = (id: string, n: number): Comment => ({
+    ...({ id, author: "human", content: `Comment ${id}`, createdAt: at(n) } as Comment),
+    target: { artifactId: pageArtifact.id, htmlAnchor: { kind: "element", locator: "p", quote: `spot ${id}`, version: 1 } },
+  });
+  const answer = (id: string, parent: string, n: number, content: string): Comment => ({
+    ...({ id, author: "agent", content, createdAt: at(n), parentCommentId: parent } as Comment),
+    target: { artifactId: pageArtifact.id },
+  });
+
+  it("keeps an answered comment in the list beside open ones, with its reply readable, and hides it on request", async () => {
+    const add = useArtifactStore.getState().addComment;
+    add(root("open", 1));
+    add(root("answered", 2));
+    add(answer("r1", "answered", 3, "Fixed in the next version."));
+    render(<PageArtifact artifact={pageArtifact} />);
+    expect(screen.getByTestId("page-queue-filter-all")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByTestId("page-annotation")).toHaveLength(2);
+    expect(screen.getByTestId("page-annotation-reply")).toHaveTextContent("Fixed in the next version.");
+    await userEvent.click(screen.getByRole("button", { name: "Hide replies to comment 2" }));
+    expect(screen.queryByTestId("page-annotation-reply")).not.toBeInTheDocument();
+    expect(screen.getByTestId("page-annotation-thread-toggle")).toHaveTextContent("Show 1 reply");
+  });
+
+  it("clips a long reply behind Show more", async () => {
+    const add = useArtifactStore.getState().addComment;
+    add(root("a", 1));
+    add(answer("r1", "a", 2, "word ".repeat(200)));
+    render(<PageArtifact artifact={pageArtifact} />);
+    await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
   });
 });

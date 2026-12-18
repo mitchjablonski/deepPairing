@@ -12,8 +12,10 @@
  *  - a click inside a `td`/`th` → a `cell` anchor with its row and column header text;
  *  - a click on a Mermaid node (`g.node`, `flowchart-*` ids) → a `diagram-node` anchor;
  *  - a click on a link → `preventDefault` (a page link NEVER navigates, so the
- *    frame can't leave the no-network document) and a `link` anchor — except a
- *    same-document `#hash` link, which scrolls the frame to its target (#714);
+ *    frame can't leave the no-network document). A same-document `#hash` link
+ *    scrolls the frame to its target (#714). An absolute http(s) link posts
+ *    `{dp:"open-link", href}` and the companion opens it in a new tab; in
+ *    comment mode, with Alt/Option, or for any other link it is a `link` anchor;
  *  - a click on `summary`, `label` or a form control keeps its default action
  *    (details open, CSS-only tabs switch); Alt/Option-click points at it, and
  *    holding Cmd/Ctrl lets any click through without pointing (#714);
@@ -1045,6 +1047,15 @@ function hrefOf(link) {
   if (h === null && link.getAttributeNS) h = link.getAttributeNS(XLINK, "href");
   return h;
 }
+/** The address a link leads to outside the page (absolute http/https), or null.
+ *  The parent re-validates it and decides whether to open it. */
+function outsideHref(link) {
+  var h = link ? hrefOf(link) : null;
+  if (typeof h !== "string") return null;
+  h = h.trim();
+  var low = h.slice(0, 8).toLowerCase();
+  return h.length <= 2048 && (low === "https://" || low.slice(0, 7) === "http://") ? h : null;
+}
 function sameDocHash(link) {
   var h = link ? hrefOf(link) : null;
   if (typeof h !== "string") return null;
@@ -2001,7 +2012,8 @@ function onMouseUp(e) {
 /** #714 — pointing never breaks the page's own navigation:
  *  - a link NEVER navigates the frame (it is something to point at, not a way
  *    out of the no-network document); a same-document "#hash" link scrolls to
- *    its target instead, and any other link becomes a link anchor;
+ *    its target instead, an outside link is handed to the companion to open
+ *    (comment mode points at it), and any other link becomes a link anchor;
  *  - summary, label and form controls keep their default action;
  *  - Alt/Option-click points at any of those instead;
  *  - holding Cmd/Ctrl lets one click through to the page (no anchor).
@@ -2053,6 +2065,15 @@ function onClick(e) {
       goTo(target);
       return;
     }
+    var out = forceAnchor ? null : outsideHref(link);
+    // Reading (or pointing off, or Cmd/Ctrl held): a link is for following.
+    // Comment mode points at it, like everything else there.
+    if (out !== null && (!pointing || !hoverOn)) {
+      if (pointing) e.stopPropagation();
+      if (pointing && suppressClick) { suppressClick = false; return; }
+      post({ dp: "open-link", href: out });
+      return;
+    }
     if (!pointing) return;
     e.stopPropagation();
     if (suppressClick) { suppressClick = false; return; }
@@ -2087,7 +2108,11 @@ function onClick(e) {
   if (a) post({ dp: "anchor", anchor: a });
 }
 function onAuxClick(e) {
-  if (closestLink(targetEl(e))) e.preventDefault();
+  var link = closestLink(targetEl(e));
+  if (!link) return;
+  e.preventDefault();
+  var out = e.button === 1 && !own(link) ? outsideHref(link) : null;
+  if (out !== null) post({ dp: "open-link", href: out });
 }
 function onResize() { schedule(); scheduleActive(); schedulePositions(); }
 /** Capture phase so an inner scroll container (a wide table, a diagram) is

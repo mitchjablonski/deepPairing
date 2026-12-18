@@ -276,7 +276,8 @@ describe("annotator main — event wiring", () => {
     expect(posted.some((m) => m?.dp === "ready")).toBe(true);
   });
 
-  it("a link click is prevented (never navigates) and posts a link anchor", () => {
+  it("a link click is prevented (never navigates); in comment mode it posts a link anchor", () => {
+    window.dispatchEvent(new MessageEvent("message", { data: { dp: "mode", annotate: true, hover: true }, source: window }));
     const link = document.getElementById("rfc")!;
     const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
     link.dispatchEvent(ev);
@@ -861,11 +862,52 @@ describe("annotator main — pointing keeps the page navigable (#714)", () => {
     expect(anchors()).toEqual([expect.objectContaining({ kind: "element", quote: "Tab B" })]);
   });
 
-  it("an external link is still never navigated and becomes a link anchor", () => {
+  const opens = () => posted.filter((m) => m?.dp === "open-link").map((m) => m.href);
+  const setHover = () =>
+    window.dispatchEvent(new MessageEvent("message", { data: { dp: "mode", annotate: true, hover: true }, source: window }));
+
+  it("reading: an external link never navigates the frame and is handed to the companion to open", () => {
     const ev = click(document.getElementById("ext")!);
     expect(ev.defaultPrevented).toBe(true);
     expect(scrolled).toEqual([]);
-    expect(anchors()).toEqual([expect.objectContaining({ kind: "link", href: "https://example.com/out" })]);
+    expect(anchors()).toEqual([]);
+    expect(opens()).toEqual(["https://example.com/out"]);
+  });
+
+  it("an external link is commented on with Alt/Option, or in comment mode; Ctrl/Cmd there follows it", () => {
+    const ext = document.getElementById("ext")!;
+    click(ext, { altKey: true });
+    setHover();
+    click(ext);
+    expect(anchors()).toEqual([
+      expect.objectContaining({ kind: "link", href: "https://example.com/out" }),
+      expect.objectContaining({ kind: "link", href: "https://example.com/out" }),
+    ]);
+    expect(opens()).toEqual([]);
+    click(ext, { ctrlKey: true });
+    expect(opens()).toEqual(["https://example.com/out"]);
+    expect(anchors()).toHaveLength(2);
+  });
+
+  it("an external link also opens with pointing off and on middle-click, but not on right-click", () => {
+    const ext = document.getElementById("ext")!;
+    const aux = (button: number) => ext.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button }));
+    aux(2);
+    expect(opens()).toEqual([]);
+    aux(1);
+    setMode(false);
+    click(ext);
+    expect(opens()).toEqual(["https://example.com/out", "https://example.com/out"]);
+  });
+
+  it("only absolute http(s) links are handed over; other schemes still become anchors", () => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<a id="mail" href="mailto:a@example.com">m</a><a id="file" href="file:///etc/hosts">f</a><a id="proto" href="//example.com/x">p</a><a id="long" href="https://example.com/${"a".repeat(2100)}">l</a>`,
+    );
+    for (const id of ["mail", "file", "proto", "long", "rel"]) expect(click(document.getElementById(id)!).defaultPrevented).toBe(true);
+    expect(opens()).toEqual([]);
+    expect(anchors()).toHaveLength(5);
   });
 
   it("a cross-document link with a fragment is not treated as same-document", () => {
@@ -942,8 +984,9 @@ describe("annotator main — pointing keeps the page navigable (#714)", () => {
     expect(anchors()).toEqual([]);
   });
 
-  it("REVIEW: a plain click on an SVG xlink link (pointing on) is prevented and points at it", () => {
+  it("REVIEW: a plain click on an SVG xlink link in comment mode is prevented and points at it", () => {
     const text = svgLink();
+    setHover();
     expect(click(text).defaultPrevented).toBe(true);
     expect(anchors()).toHaveLength(1);
     expect(HtmlAnchorSchema.safeParse(anchors()[0]).success).toBe(true);

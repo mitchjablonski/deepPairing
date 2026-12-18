@@ -33,6 +33,7 @@ import {
   acceptPinPositions,
   askAnchor,
   buildChangesMessage,
+  acceptOpenLink,
   isReadyMessage,
   isTogglePointingMessage,
   acceptFrameKey,
@@ -71,6 +72,7 @@ import { frameFocusFraction, scrollParentOf, useCommentNav, useCommentNavStore }
 import { PageShortcutHelp } from "./PageShortcutHelp";
 import { pageOptsIntoDark } from "../../lib/pageTheme";
 import { resolveTheme, usePreferencesStore } from "../../stores/preferences";
+import { PageLinkNotice } from "./PageLinkNotice";
 import { PageRenderIssues } from "./PageRenderIssues";
 import { diagnosticsAgentSummary, diagnosticsWakeKey, hasDiagnostics } from "../../lib/pageDiagnostics";
 import { useRememberedRejections } from "../decision/NeverSuggestControl";
@@ -420,9 +422,15 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     [anchored, comments, found, serverOrphans, deriveOpts, artifact.version],
   );
   const counts = useMemo(() => queueCounts(queue), [queue]);
-  // null = automatic: Open while anything is open, else All.
+  // null = automatic: Open while anything is open, else All. Once the agent
+  // has answered a comment, All: an answered comment isn't Open any more, and
+  // the Open list would hide the reply the reviewer came back for.
+  const agentAnswered = useMemo(
+    () => queue.some((e) => stateFilter(e.state) !== "open" && threadReplies(e.comment, comments).some((r) => r.author === "agent")),
+    [queue, comments],
+  );
   const [filterPick, setFilterPick] = useState<QueueFilterChoice | null>(null);
-  const filter: QueueFilterChoice = filterPick ?? (counts.open > 0 ? "open" : "all");
+  const filter: QueueFilterChoice = filterPick ?? (counts.open > 0 && !agentAnswered ? "open" : "all");
   // #858 — the current comment lives in the shared navigation store, so the
   // list, the stepper, a pin click (and later the margin rail) all move and
   // draw the same one.
@@ -434,6 +442,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   );
   const [reveal, setReveal] = useState({ nonce: 0, focus: false });
   const [hover, setHover] = useState<{ id: string; at: FramePoint } | null>(null);
+  /** The last outside link clicked in this page (see PageLinkNotice). */
+  const [link, setLink] = useState<{ forId: string; url: string; opened: boolean } | null>(null);
+  const closeLink = useCallback(() => setLink(null), []);
   const queueRef = useRef(queue);
   queueRef.current = queue;
   // #858 — the step order is the list's visible order, under its filter.
@@ -696,6 +707,17 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         if (filterRef.current !== "all" && filterRef.current !== bucket) setFilterPick(bucket);
         setHighlightId(entry.comment.id);
         setReveal((r) => ({ nonce: r.nonce + 1, focus: frameOwnsFocusRef.current(element) }));
+        return;
+      }
+      // A link clicked in the page. The frame can't navigate or open windows,
+      // so the companion opens it, at once only from the trusted pre-Run
+      // document while the reviewer is in it. After Run, page script could
+      // forge this (and carry data out in the address): show it and wait.
+      const outside = acceptOpenLink(event, frame);
+      if (outside) {
+        const opened = outside.direct && !runningRef.current && frameOwnsFocusRef.current(element);
+        if (opened) window.open(outside.url, "_blank", "noopener,noreferrer");
+        setLink({ forId: artifactIdRef.current, url: outside.url, opened });
         return;
       }
       const pinHover = acceptPinHover(event, frame);
@@ -1513,10 +1535,12 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         </div>
       </div>
     ) : null;
+  const repliesOf = (c: Comment) => threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const queueEl = (variant: "rail" | "below") => (
     <PageReviewQueue
       entries={queue}
       counts={counts}
+      repliesOf={repliesOf}
       filter={filter}
       onFilter={setFilterPick}
       highlightId={highlightId}
@@ -1728,7 +1752,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         maxHeight={dockMax}
         entry={stepperEntry}
         anchor={pinAnchor(c)}
-        thread={threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))}
+        thread={repliesOf(c)}
         position={position}
         total={nav.order.length}
         onStep={stepComment}
@@ -2007,7 +2031,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               ? (commentMode
                   ? "Comment mode: an outline follows the pointer (H to hide it). "
                   : "Reading: no outline follows the pointer (H for comment mode). ") +
-                "Click a spot or select text to comment. In-page links, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one."
+                `Click a spot or select text to comment. ${commentMode ? "In-page links" : "Links"}, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one.`
               : "Pointing is off: clicks go to the page. Turn it on to comment on a spot."}
             {kbdOn && " Keyboard commenting: arrow keys or Tab move between blocks, Enter comments, Escape leaves."}
             {running && ` Scripts are running: to switch pointing, use this toggle or press ${pointingShortcutLabel()} outside the page.`}
@@ -2126,6 +2150,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               onRunningChange={onRunningChange}
               onDocChange={onDocChange}
             />
+            {link && link.forId === artifact.id && <PageLinkNotice url={link.url} opened={link.opened} onClose={closeLink} />}
             {hoverEntry && (
               <div
                 role="tooltip"

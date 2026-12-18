@@ -91,7 +91,9 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
 ) {
   const id = useId();
   const [replying, setReplying] = useState(false);
-  const [threadOpen, setThreadOpen] = useState(false);
+  // null = automatic: open once there's a reply to read.
+  const [threadPick, setThreadPick] = useState<boolean | null>(null);
+  const threadOpen = threadPick ?? thread.length > 0;
   const [text, setText] = useState("");
   // The comment a reply is being sent for (null = none in flight).
   const [sendingFor, setSendingFor] = useState<string | null>(null);
@@ -110,7 +112,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   useEffect(() => {
     draftRev.current++;
     setReplying(false);
-    setThreadOpen(false);
+    setThreadPick(null);
     setText("");
   }, [commentId]);
   const replyOpen = replying && !!onReply;
@@ -158,12 +160,13 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   };
   const closeThread = () => {
     restoreFocus.current = "thread";
-    setThreadOpen(false);
+    setThreadPick(false);
   };
   /** One dismissal order everywhere: reply box, then thread, then the dock. */
   const dismissInner = (restore = true): boolean => {
     if (replyOpen) closeReply(restore);
-    else if (threadOpen) closeThread();
+    // A thread that opened by itself isn't a layer to dismiss first.
+    else if (threadPick === true) closeThread();
     else return false;
     if (!restore) restoreFocus.current = null;
     return true;
@@ -292,7 +295,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           <button
             ref={threadBtnRef}
             type="button"
-            onClick={() => (threadOpen ? closeThread() : setThreadOpen(true))}
+            onClick={() => (threadOpen ? closeThread() : setThreadPick(true))}
             aria-expanded={threadOpen}
             title={threadOpen ? "Hide the thread" : "Read the whole comment and every reply"}
             className={BTN}

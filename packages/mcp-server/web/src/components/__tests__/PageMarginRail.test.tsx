@@ -496,7 +496,6 @@ describe("#870 round 3 — focus, mixed groups, nearest edge, read-only", () => 
     const bar = within(screen.getByTestId("page-comment-stepper"));
     expect(bar.queryByRole("button", { name: /^(Reply|Resolve|Reopen)/ })).not.toBeInTheDocument();
     expect(bar.getByTestId("page-stepper-thread-toggle")).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
     expect(bar.getByTestId("page-stepper-thread")).toHaveTextContent("Existing reply in the thread");
     expect(bar.queryByRole("textbox")).not.toBeInTheDocument();
   });

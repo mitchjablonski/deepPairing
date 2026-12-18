@@ -445,12 +445,15 @@ describe("#858 review fixes — reply fencing, expanded review, thread, keyboard
     await userEvent.click(rows()[0]!);
     expect(screen.queryByTestId("page-stepper-show")).not.toBeInTheDocument();
     const toggle = screen.getByTestId("page-stepper-thread-toggle");
-    expect(toggle).toHaveTextContent("Thread (2)");
-    await userEvent.click(toggle);
+    // Open by itself: there are replies to read.
+    expect(toggle).toHaveTextContent("Hide thread");
     const replies = within(screen.getByTestId("page-stepper-thread")).getAllByTestId("page-stepper-thread-reply");
     expect(replies.map((r) => r.textContent)).toEqual(["AgentFixed in the next version.", "YouThanks, checking."]);
     expect(screen.getByTestId("page-stepper-text").className).not.toMatch(/line-clamp/);
-    // Escape closes the thread first, then the bar.
+    // A thread you opened yourself is a layer: Escape closes it, then the bar.
+    await userEvent.click(toggle);
+    expect(toggle).toHaveTextContent("Thread (2)");
+    await userEvent.click(toggle);
     toggle.focus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("page-stepper-thread")).not.toBeInTheDocument();
