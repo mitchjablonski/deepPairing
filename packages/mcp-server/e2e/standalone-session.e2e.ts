@@ -422,7 +422,7 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
         "--artifact-id", pending.artifact.id, "--comment-id", pending.comments[0].id,
         "--request-id", randomUUID(), "--answer", response)).stdout);
       expect(result).toMatchObject({ artifactId: successor.id, commentId: comment.id });
-      await stepper.getByTestId("page-stepper-thread-toggle").click();
+      // The thread opens by itself once there are replies.
       await expect(stepper.getByText(response, { exact: true })).toBeVisible();
       await expect(row.getByTestId("page-annotation-ruled-out")).toContainText(rejectedText);
       expect(await readPage(successor.id)).toMatchObject({ artifact: successor, comments: [], notes: [] });
