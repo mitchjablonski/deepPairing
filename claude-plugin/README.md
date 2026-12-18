@@ -1,7 +1,7 @@
 # deepPairing — Claude Code plugin
 
 Delegate implementation to Claude Code without losing the decisions that
-matter. Its work reaches you as structured artifacts (findings, specs,
+matter. Its work reaches you as structured artifacts (HTML review pages, findings, specs,
 decisions, plans) and a companion web UI
 (on a deterministic per-project port in `3847-3974`, derived from the project
 path — check `.deeppairing/daemon.json` for the actual one) for inline review and
