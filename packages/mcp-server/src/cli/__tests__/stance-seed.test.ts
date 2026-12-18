@@ -1299,6 +1299,53 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(discoverStanceSeedCandidates(root).candidates).toEqual([]);
   });
 
+  it("keeps file-name dots intact without splitting on extension (sts-k0rw)", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Never hand-edit version in any plugin.json. Use the release script.",
+      "- Avoid editing product/*.md directly.",
+      "- Instead of editing config.json, run the generator.",
+      "- Run the generator instead of editing schema.json.",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map((c) => c.what)).toEqual([
+      "hand-edit version in any plugin.json",
+      "editing product/*.md directly",
+      "editing config.json",
+      "editing schema.json",
+    ]);
+    for (const c of result.candidates) {
+      expect(c.why).not.toBe("json");
+      expect(c.why).not.toBe("md");
+    }
+  });
+
+  it("drops object-less verb lists and unresolved pronoun fragments while keeping concrete controls (sts-k0rw)", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Never move, rename.",
+      "- Do not reset, clean, overwrite.",
+      "- Avoid suppress or downgrade.",
+      "- Do not suppress or downgrade them.",
+      "- Never delete it manually.",
+      "- Avoid changing this.",
+      "- Never use this in production.",
+      "- Never ignore failing tests.",
+      "- Do not suppress lint errors.",
+      "- Avoid migrations that drop columns.",
+      "- Avoid global mutable state.",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map((c) => c.what)).toEqual([
+      "ignore failing tests",
+      "suppress lint errors",
+      "migrations that drop columns",
+      "global mutable state",
+    ]);
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
