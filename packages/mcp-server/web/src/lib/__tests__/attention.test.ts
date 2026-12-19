@@ -321,6 +321,14 @@ describe("own-code review pages", () => {
       expect(computeAttention({ artifacts: [candidate, diff] }).next?.id).toBe(diff.id);
     }
   });
+
+  it("inserts a shared page once and ignores the hint for external reviews", () => {
+    const chunk = { ...diff, id: "diff2" };
+    expect(orderedPendingArtifacts([chunk, page, diff]).map((a) => a.id)).toEqual(["page", "diff", "diff2"]);
+    const external = { ...diff, content: { reviewIntent: "external", reviewPageId: page.id } };
+    const older = art("research", "draft", { id: "older", createdAt: "2026-06-01T00:00:00Z" });
+    expect(orderedPendingArtifacts([external, page, older]).map((a) => a.id)).toEqual(["older", "page", "diff"]);
+  });
 });
 
 describe("#430 slice 1 — the delegate brief is blocking", () => {
