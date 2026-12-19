@@ -1331,10 +1331,15 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "- Never delete it manually.",
       "- Avoid changing this.",
       "- Never use this in production.",
+      "- Avoid doing this directly.",
+      "- Avoid silently suppressing or downgrading them.",
       "- Never ignore failing tests.",
       "- Do not suppress lint errors.",
       "- Avoid migrations that drop columns.",
       "- Avoid global mutable state.",
+      "- Never mutate an array while iterating over it.",
+      "- Never load modules before you need them.",
+      "- Avoid committing secrets and then deleting them.",
     ].join("\n"));
 
     const result = discoverStanceSeedCandidates(root);
@@ -1343,7 +1348,24 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "suppress lint errors",
       "migrations that drop columns",
       "global mutable state",
+      "mutate an array while iterating over it",
+      "load modules before you need them",
+      "committing secrets and then deleting them",
     ]);
+  });
+
+  it("stays linear on near-cap input with repeated 'instead of a.b' tokens (sts-k0rw)", () => {
+    const root = makeProject();
+    const content = `${"instead of a.b ".repeat(16_000)}\n`;
+    expect(Buffer.byteLength(content, "utf8")).toBeLessThan(256 * 1024);
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), content);
+
+    const t0 = performance.now();
+    const result = discoverStanceSeedCandidates(root);
+    const elapsedMs = performance.now() - t0;
+
+    expect(result.candidates.length).toBeLessThanOrEqual(1);
+    expect(elapsedMs).toBeLessThan(1500);
   });
 
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {

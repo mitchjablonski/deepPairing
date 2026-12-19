@@ -469,27 +469,69 @@ function splitSentences(unit: string): string[] {
 
 const REVERSED_OR_AMBIGUOUS_RE =
   /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip|forget|hesitate|fail to|neglect|omit|miss|delay|worry|be afraid|just|only)\b/i;
-const INSTEAD_KEEP_RE = /\binstead of\s+((?:[^,.;–—]|\.(?!\s|$))+?)\s*,\s*keep\s+\1\b/i;
+const INSTEAD_KEEP_RE = /\binstead of\s+((?:[^,.;–—]|\.(?!\s|$)){1,200}?)\s*,\s*keep\s+\1\b/i;
 const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without|only\s+when)\b|(?:^|[,;!]\s*|\.\s+)when\b/i;
 const NEGATION_CUES_RE =
   /\b(?:never|not|cannot|avoid|no\s+longer)\b|n['’]t\b/i;
 
 const OBJECTLESS_VERBS = new Set([
   "add", "alter", "apply", "bypass", "change", "clean", "clear", "commit",
-  "copy", "create", "delete", "disable", "discard", "downgrade", "drop",
+  "copy", "create", "delete", "disable", "discard", "do", "downgrade", "drop",
   "edit", "enable", "erase", "fix", "hide", "ignore", "modify", "move",
   "mutate", "omit", "overwrite", "patch", "remove", "rename", "replace",
   "reset", "revert", "rewrite", "run", "set", "silence", "skip", "suppress",
   "swap", "touch", "trust", "update", "use", "wipe", "write",
 ]);
 
+const PREFIX_CONJUNCTIONS_AND_ADVERBS = new Set([
+  "and", "or", "nor", "to", "then", "directly", "manually", "automatically",
+  "silently", "blindly", "quietly", "simply", "just", "only", "still",
+  "always", "ever", "again", "already", "completely", "fully", "eagerly",
+  "lazily", "prematurely", "routinely", "accidentally", "casually",
+  "unconditionally",
+]);
+
+function isObjectlessVerb(word: string): boolean {
+  if (OBJECTLESS_VERBS.has(word)) return true;
+  if (word.endsWith("ing") && word.length > 4) {
+    const stem = word.slice(0, -3);
+    if (OBJECTLESS_VERBS.has(stem) || OBJECTLESS_VERBS.has(`${stem}e`)) return true;
+    if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      return OBJECTLESS_VERBS.has(stem.slice(0, -1));
+    }
+  }
+  return false;
+}
+
+function hasOnlyVerbConjAdvPrefix(prefix: string): boolean {
+  const cleaned = prefix.replace(/^[\s,/;:-]+|[\s,/;:-]+$/g, "");
+  if (!cleaned) return true;
+  const tokens = cleaned
+    .toLowerCase()
+    .split(/(?:\s*,\s*|\s*\/\s*|\s+)/)
+    .filter(Boolean);
+  return tokens.every(
+    (t) => /^[a-z]+$/.test(t) && (isObjectlessVerb(t) || PREFIX_CONJUNCTIONS_AND_ADVERBS.has(t)),
+  );
+}
+
 function isObjectlessOrUnresolvedWhat(what: string): boolean {
-  if (/\b(?:it|them|itself|themselves)\b/i.test(what)) return true;
-  if (/^(?:this|that|these|those)$/i.test(what)) return true;
-  if (/\b(?:this|that|these|those)(?:\s+(?:directly|manually|automatically|silently|here|there|again))?\s*$/i.test(what)) {
+  const pronounMatch = /\b(?:it|them|itself|themselves)\b/i.exec(what);
+  if (pronounMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, pronounMatch.index))) {
     return true;
   }
-  if (/\b(?:this|that|these|those)\s+(?:in|on|to|for|with|from|by|at|as|into|onto|out|up|down|off)\b/i.test(what)) {
+  const demoEndMatch =
+    /\b(?:this|that|these|those)(?:\s+(?:directly|manually|automatically|silently|here|there|again))?\s*$/i.exec(
+      what,
+    );
+  if (demoEndMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoEndMatch.index))) {
+    return true;
+  }
+  const demoPrepMatch =
+    /\b(?:this|that|these|those)\s+(?:in|on|to|for|with|from|by|at|as|into|onto|out|up|down|off)\b/i.exec(
+      what,
+    );
+  if (demoPrepMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoPrepMatch.index))) {
     return true;
   }
   const parts = what
@@ -502,7 +544,7 @@ function isObjectlessOrUnresolvedWhat(what: string): boolean {
         .trim(),
     )
     .filter(Boolean);
-  return parts.length > 0 && parts.every((p) => /^[a-z]+$/.test(p) && OBJECTLESS_VERBS.has(p));
+  return parts.length > 0 && parts.every((p) => /^[a-z]+$/.test(p) && isObjectlessVerb(p));
 }
 
 function extractFromSentence(sentence: string): { what: string; why: string } | null {
