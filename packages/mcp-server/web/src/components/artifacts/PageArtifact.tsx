@@ -908,9 +908,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     }
   }, [frameFocusNonce, frameOwnsFocus, postToFrame]);
 
-  // Reply on a question: the composer takes focus itself, but its smooth
-  // scroll can be cut short as the page settles, leaving you typing below the
-  // screen. In a narrow window, put it on screen at once.
+  // Reply on a question, in a narrow window: the whole composer goes on screen,
+  // not only the text box it focuses.
   useEffect(() => {
     if (explicitOpen && !wideRef.current) composerBoxRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [explicitOpen, openNonce]);
@@ -1483,7 +1482,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const ask = asks[index];
     const anchor = ask ? askAnchor(ask) : null;
     if (!ask || !anchor || readOnly) return;
-    postToFrame({ dp: "focus-ask", index, locator: ask.locator });
+    postToFrame({ dp: "focus-ask", index, locator: ask.locator, ...(wideRef.current ? {} : { block: "end" }) });
     acceptingFrame.current = null;
     setDraft({ ...anchor, version: artifact.version });
     setExplicitOpen(true);

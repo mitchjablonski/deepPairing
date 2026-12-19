@@ -1914,11 +1914,14 @@ function focusHeading(index, locator) {
   flash(el);
   scheduleActive();
 }
-function focusAsk(index, locator) {
+/** block "end" (the composer is opening below the frame) moves only this
+ *  frame: scrollIntoView would scroll the companion too, away from it. */
+function focusAsk(index, locator, block) {
   var el = reported(askEls, index, locator, core.ASK_SEL);
   if (!el) return;
   openDetailsAround(el);
-  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" });
+  if (block === "end") { setScrollRoom(null); scrollNearBottom(el); }
+  else if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" });
   flash(el);
 }
 /** A mutation that only touches our own layer/pins/hover box is ignored, so
@@ -1985,7 +1988,7 @@ function onMessage(e) {
   } else if (d.dp === "focus-heading") {
     focusHeading(d.index, d.locator);
   } else if (d.dp === "focus-ask") {
-    focusAsk(d.index, d.locator);
+    focusAsk(d.index, d.locator, d.block);
   } else if (d.dp === "mode") {
     annotate = d.annotate !== false;
     scripts = d.scripts === true;

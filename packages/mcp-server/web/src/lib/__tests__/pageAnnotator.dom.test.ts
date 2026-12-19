@@ -1569,6 +1569,20 @@ describe("annotator main — outline, asks and reading progress (#714 gaps 4+5)"
     expect(scrolled.length).toBe(n);
   });
 
+  it("focus-ask with block 'end' scrolls only the frame, so the companion stays on the composer", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    try {
+      const asks = of("asks").at(-1).asks;
+      const n = scrolled.length;
+      send({ dp: "focus-ask", index: 1, locator: asks[1].locator, block: "end" });
+      expect(scrolled.length).toBe(n);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(document.querySelectorAll("dp-annotator-flash")).toHaveLength(1);
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
   it("reports the current section as the frame scrolls, throttled and only on change", () => {
     const heads = Array.from(document.querySelectorAll("h1, h2, h3")).slice(0, 4);
     let offset = 0;
