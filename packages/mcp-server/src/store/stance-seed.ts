@@ -327,8 +327,9 @@ function clipConceptLength(phrase: string): string {
 function clipClauseWhat(raw: string): string {
   const cleaned = stripMarkdownMarkup(raw);
   // Stop at rationale markers or clause separators before length clipping.
+  // Require whitespace or end after '.' so dots inside filenames/globs (plugin.json, product/*.md) stay intact.
   const cutRe =
-    /\s+(?:because|since|so that|in order to|as this|as it|or else|otherwise)\b|[.;?!]|\s+[—–-]{1,2}\s+|\s*\(/i;
+    /\s+(?:because|since|so that|in order to|as this|as it|or else|otherwise)\b|[;?!]|\.(?=["'”’)\]]?(?:\s|$))|\s+[—–-]{1,2}\s+|\s*\(/i;
   const match = cutRe.exec(cleaned);
   let phrase = match ? cleaned.slice(0, match.index) : cleaned;
   // Also clip before comma-separated trailing condition ("..., even when ..." or "..., which ...").
@@ -468,10 +469,94 @@ function splitSentences(unit: string): string[] {
 
 const REVERSED_OR_AMBIGUOUS_RE =
   /\b(?:do not|don['’]t|never|must not)\s+(?:avoid|stop|reject|ban|forbid|prevent|skip|forget|hesitate|fail to|neglect|omit|miss|delay|worry|be afraid|just|only)\b/i;
-const INSTEAD_KEEP_RE = /\binstead of\s+([^,.;–—]+?)\s*,\s*keep\s+\1\b/i;
-const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without|only\s+when)\b|(?:^|[,;.!])\s*when\b/i;
+const INSTEAD_KEEP_RE = /\binstead of\s+((?:[^,.;–—]|\.(?!\s|$)){1,200}?)\s*,\s*keep\s+\1\b/i;
+const EXCEPTION_QUALIFIER_RE = /\b(?:if|unless|except|without|only\s+when)\b|(?:^|[,;!]\s*|\.\s+)when\b/i;
 const NEGATION_CUES_RE =
   /\b(?:never|not|cannot|avoid|no\s+longer)\b|n['’]t\b/i;
+
+const OBJECTLESS_VERBS = new Set([
+  "add", "alter", "apply", "bypass", "change", "clean", "clear", "commit",
+  "copy", "create", "delete", "disable", "discard", "do", "downgrade", "drop",
+  "edit", "enable", "erase", "fix", "hide", "ignore", "log", "modify", "move",
+  "mutate", "omit", "overwrite", "patch", "print", "remove", "rename", "replace",
+  "reset", "revert", "rewrite", "run", "set", "silence", "skip", "suppress",
+  "swap", "touch", "trust", "update", "use", "wipe", "write",
+]);
+
+const PREFIX_CONJUNCTIONS_AND_ADVERBS = new Set([
+  "and", "or", "nor", "to", "then", "directly", "manually", "automatically",
+  "silently", "blindly", "quietly", "simply", "just", "only", "still",
+  "always", "ever", "again", "already", "completely", "fully", "eagerly",
+  "lazily", "prematurely", "routinely", "accidentally", "casually",
+  "unconditionally",
+]);
+
+function isObjectlessVerb(word: string): boolean {
+  if (OBJECTLESS_VERBS.has(word)) return true;
+  if (word.endsWith("ing") && word.length > 4) {
+    const stem = word.slice(0, -3);
+    if (OBJECTLESS_VERBS.has(stem) || OBJECTLESS_VERBS.has(`${stem}e`)) return true;
+    if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      return OBJECTLESS_VERBS.has(stem.slice(0, -1));
+    }
+  }
+  return false;
+}
+
+function hasOnlyVerbConjAdvPrefix(prefix: string): boolean {
+  const cleaned = prefix.replace(/^[\s,/;:-]+|[\s,/;:-]+$/g, "");
+  if (!cleaned) return true;
+  const tokens = cleaned
+    .toLowerCase()
+    .split(/(?:\s*,\s*|\s*\/\s*|\s+)/)
+    .filter(Boolean);
+  // In "use print or add it", print names what to use. A code span elsewhere
+  // in the sentence (especially in a rationale) cannot establish an object.
+  const object = /\buse\s+([a-z]+)\b/i.exec(prefix)?.[1];
+  if (object && OBJECTLESS_VERBS.has(object.toLowerCase())) return false;
+  return tokens.every(
+    (t) => /^[a-z]+$/.test(t) && (isObjectlessVerb(t) || PREFIX_CONJUNCTIONS_AND_ADVERBS.has(t)),
+  );
+}
+
+function isObjectlessOrUnresolvedWhat(what: string, sentence: string): boolean {
+  const pronounMatch = /\b(?:it|them|itself|themselves)\b/i.exec(what);
+  if (pronounMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, pronounMatch.index))) {
+    return true;
+  }
+  const demoEndMatch =
+    /\b(?:this|that|these|those)(?:\s+(?:directly|manually|automatically|silently|here|there|again))?\s*$/i.exec(
+      what,
+    );
+  if (demoEndMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoEndMatch.index))) {
+    return true;
+  }
+  const demoPrepMatch =
+    /\b(?:this|that|these|those)\s+(?:in|on|to|for|with|from|by|at|as|into|onto|out|up|down|off)\b/i.exec(
+      what,
+    );
+  if (demoPrepMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoPrepMatch.index))) {
+    return true;
+  }
+  const parts = what
+    .toLowerCase()
+    .split(/(?:\s*,\s*|\s*\/\s*|\s+\b(?:and\/or|and|or|nor)\b\s+)/)
+    .map((p) =>
+      p
+        .replace(/^to\s+/, "")
+        .replace(/\s+(?:directly|manually|automatically|silently)$/, "")
+        .trim(),
+    )
+    .filter(Boolean);
+  if (!parts.length || !parts.every((p) => /^[a-z]+$/.test(p) && isObjectlessVerb(p))) return false;
+  // Named methods can look like a bare verb list after Markdown is stripped.
+  // Require the complete list, not merely an unrelated code span in the sentence.
+  const codeList = /`[a-z]+`(?:(?:\s*[,/]\s*|\s+(?:and\/or|and|or|nor)\s+)`[a-z]+`)+/gi;
+  for (const [list] of sentence.matchAll(codeList)) {
+    if (stripMarkdownMarkup(list) === what) return false;
+  }
+  return true;
+}
 
 function extractFromSentence(sentence: string): { what: string; why: string } | null {
   const plain = stripMarkdownMarkup(sentence)
@@ -486,7 +571,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     if (NEGATION_CUES_RE.test(plain)) return null;
     const preferred = trimEdgePunctuation(preferMatch[2]!);
     const what = clipClauseWhat(preferMatch[3]!);
-    if (preferred && what) {
+    if (preferred && what && !isObjectlessOrUnresolvedWhat(what, sentence)) {
       const tailMatch = /(?:because|since|so that)\s+(.+)$/i.exec(plain);
       const why = tailMatch ? tailMatch[1]! : `Prefer ${preferred} over ${what}`;
       return { what, why };
@@ -494,20 +579,20 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   }
 
   // 2. "instead of X, ..." -> candidate is X (skip negated comparisons/ambiguous tails)
-  const insteadLeadMatch = /^instead of\s+([^,.;–—]+?)\s*(?:,|\u2014|--)\s*(.+)$/i.exec(plain);
+  const insteadLeadMatch = /^instead of\s+((?:[^,.;–—]|\.(?!\s|$))+?)\s*(?:,|\u2014|--)\s*(.+)$/i.exec(plain);
   if (insteadLeadMatch) {
     const what = clipClauseWhat(insteadLeadMatch[1]!);
     const tail = trimEdgePunctuation(insteadLeadMatch[2]!);
-    if (what && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail)) {
+    if (what && !isObjectlessOrUnresolvedWhat(what, sentence) && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail)) {
       return { what, why: tail };
     }
   }
-  const insteadTrailMatch = /^([^.;]+?)\s+instead of\s+(.+)$/i.exec(plain);
+  const insteadTrailMatch = /^((?:[^.;]|\.(?!\s|$))+?)\s+instead of\s+(.+)$/i.exec(plain);
   if (insteadTrailMatch) {
     if (NEGATION_CUES_RE.test(insteadTrailMatch[1]!)) return null;
     const alternative = trimEdgePunctuation(insteadTrailMatch[1]!);
     const what = clipClauseWhat(insteadTrailMatch[2]!);
-    if (what && alternative) {
+    if (what && !isObjectlessOrUnresolvedWhat(what, sentence) && alternative) {
       return { what, why: `${alternative} instead of ${what}` };
     }
   }
@@ -519,7 +604,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
 
   const rest = openerMatch[2]!;
   const what = clipClauseWhat(rest);
-  if (!what) return null;
+  if (!what || isObjectlessOrUnresolvedWhat(what, sentence)) return null;
 
   const afterWhatIdx = rest.toLowerCase().indexOf(what.toLowerCase());
   const remainder = afterWhatIdx >= 0 ? rest.slice(afterWhatIdx + what.length) : "";

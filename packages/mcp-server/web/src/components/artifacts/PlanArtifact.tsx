@@ -1,6 +1,7 @@
 import type { Artifact } from "@deeppairing/shared";
 import { coercePlanContent } from "@deeppairing/shared";
 import { CommentTrigger, AskTrigger } from "../CommentThread";
+import { AnchoredThread } from "../AnchoredThread";
 import { ArtifactVisuals } from "../ArtifactVisuals";
 import { CommentableCode } from "../CommentableCode";
 import { OpenInEditorLink } from "../OpenInEditor";
@@ -511,6 +512,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
                           artifactId={artifact.id}
                           target={{ stepIndex: i }}
                           scopedComments={stepComments}
+                          threadShown
                         />
                       )}
                       <CommentTrigger
@@ -518,12 +520,17 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
                         target={{ stepIndex: i }}
                         existingCount={stepComments.length}
                         scopedComments={stepComments}
+                        threadShown={!writeLocked}
                         readOnly={writeLocked}
                         resolveOpenQuestions={writeLocked && !replayActive}
                       />
                     </div>
                   )}
                 </div>
+                {/* A locked version keeps its notes behind "View comments" (#885). */}
+                {!writeLocked && (
+                  <AnchoredThread artifactId={artifact.id} comments={stepComments} label={`step ${i + 1}`} />
+                )}
               </div>
             );
           })}

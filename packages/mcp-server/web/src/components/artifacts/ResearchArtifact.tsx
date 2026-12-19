@@ -8,7 +8,10 @@ import { ArtifactVisuals } from "../ArtifactVisuals";
 import { ConceptBadge } from "../ConceptBadge";
 import { FileViewer } from "./FileViewer";
 import { CommentableCode } from "../CommentableCode";
+import { placeFindingComments, type FindingLike } from "../../lib/findingThreads";
+import { EarlierThreads } from "../EarlierThreads";
 import { CommentTrigger, AskTrigger } from "../CommentThread";
+import { AnchoredThread } from "../AnchoredThread";
 import { useWriteLock } from "../../hooks/useWriteLock";
 import { OpenQuestionSection } from "./OpenQuestionSection";
 import { OpenInEditorLink } from "../OpenInEditor";
@@ -463,6 +466,13 @@ export function EvidenceItem({
     return map;
   }, [allComments, findingIndex, evidenceIndex]);
 
+  const excerptComments = allComments.filter(
+    (c) =>
+      c.target?.findingIndex === findingIndex &&
+      c.target?.evidenceIndex === evidenceIndex &&
+      c.target?.lineStart == null,
+  );
+
   return (
     <>
       {showFullFile && evidence.filePath && (
@@ -486,6 +496,8 @@ export function EvidenceItem({
               <AskTrigger
                 artifactId={artifactId}
                 target={{ findingIndex, evidenceIndex }}
+                scopedComments={excerptComments}
+                threadShown
               />
             )}
             <button
@@ -524,6 +536,11 @@ export function EvidenceItem({
         {/* Explanation */}
         <div className="px-3 py-2 bg-accent-amber-dim/80 border-t border-border-default/20 text-xs text-text-secondary">
           {evidence.explanation}
+        </div>
+
+        {/* Comments on the excerpt as a whole; line comments sit on their lines. */}
+        <div className="px-3 pb-2 empty:hidden">
+          <AnchoredThread artifactId={artifactId} comments={excerptComments} label={`${evidence.filePath ?? "this excerpt"} line ${evidence.lineStart}`} />
         </div>
 
         {/* Expanded: context + related paths */}
@@ -620,13 +637,13 @@ export function PassageEvidenceItem({
   }
 
   // Existing comments pinned to THIS passage (findingIndex + evidenceIndex, no
-  // line) → drives the CommentTrigger count.
-  const existing = allComments.filter(
+  // line) → drives the CommentTrigger count and the thread below.
+  const passageComments = allComments.filter(
     (c) =>
       c.target?.findingIndex === findingIndex &&
       c.target?.evidenceIndex === evidenceIndex &&
       c.target?.lineStart == null,
-  ).length;
+  );
 
   return (
     <div className="mt-2 rounded-md overflow-hidden border border-border-default">
@@ -654,10 +671,12 @@ export function PassageEvidenceItem({
             <CommentTrigger
               artifactId={artifactId}
               target={{ findingIndex, evidenceIndex }}
-              existingCount={existing}
+              existingCount={passageComments.length}
+              scopedComments={passageComments}
+              threadShown
               label="Comment on this passage"
             />
-            <AskTrigger artifactId={artifactId} target={{ findingIndex, evidenceIndex }} />
+            <AskTrigger artifactId={artifactId} target={{ findingIndex, evidenceIndex }} scopedComments={passageComments} threadShown />
           </div>
         )}
       </div>
@@ -675,6 +694,9 @@ export function PassageEvidenceItem({
           {evidence.explanation}
         </div>
       )}
+      <div className="px-3 pb-2 empty:hidden">
+        <AnchoredThread artifactId={artifactId} comments={passageComments} label="this passage" />
+      </div>
     </div>
   );
 }
@@ -769,6 +791,8 @@ export function renderEvidence(
   );
 }
 
+const findingsOf = (a: Artifact) => coerceResearchContent(a.content).findings as FindingLike[];
+
 export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
   // Coercion boundary: turn raw/partial/legacy content into a fully-shaped
   // ResearchContent (every finding an object, findings an array) so the
@@ -788,7 +812,14 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
       },
     [artifact.content],
   );
-  const comments = useChainComments(artifact.id); // Bug2 — chain aggregation
+  const chainComments = useChainComments(artifact.id); // Bug2 — chain aggregation
+  const artifacts = useArtifactStore((s) => s.artifacts);
+  // A position means nothing across versions: earlier comments are matched to
+  // this version by content, or listed apart.
+  const { placed: comments, earlier } = useMemo(
+    () => placeFindingComments(artifact, artifacts, chainComments, findingsOf),
+    [artifact, artifacts, chainComments],
+  );
   // #204 (UX L2) — the WRITE AXIS, via the shared useWriteLock hook (not an
   // ad-hoc `status === "retracted"`), so a retracted (→ "closed") or replayed (→
   // "frozen") artifact locks the per-finding verdict triad + the comment/ask
@@ -899,11 +930,15 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
                 <AskTrigger
                   artifactId={artifact.id}
                   target={{ findingIndex: i }}
+                  scopedComments={findingComments}
+                  threadShown
                 />
                 <CommentTrigger
                   artifactId={artifact.id}
                   target={{ findingIndex: i }}
                   existingCount={findingComments.length}
+                  scopedComments={findingComments}
+                  threadShown
                 />
               </>
             )}
@@ -950,6 +985,8 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
             <SimpleMarkdown text={finding.recommendation} className={`prose-field text-accent-green ${focusMode ? "text-sm" : "text-xs"}`} />
           </div>
         )}
+
+        <AnchoredThread artifactId={artifact.id} comments={findingComments} label={`finding ${i + 1}`} />
       </div>
     );
   };
@@ -1096,6 +1133,8 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
           )}
         </div>
       )}
+
+      <EarlierThreads artifactId={artifact.id} threads={earlier} />
 
       {content.openQuestions && content.openQuestions.length > 0 && (
         <div className="space-y-2">
