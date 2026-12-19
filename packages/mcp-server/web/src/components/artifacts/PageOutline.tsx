@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from "react";
 import type { PageOutlineHeading } from "../../lib/pageAnchorMessages";
 
 /**
@@ -20,8 +21,6 @@ export interface PageOutlineProps {
   /** The section the reader is in (-1 = above the first heading). */
   active: number;
   onJump: (index: number) => void;
-  /** "rail" = the sticky side rail; "disclosure" = the collapsible narrow form. */
-  variant: "rail" | "disclosure";
   /** #727 — while re-anchoring comment `moveHereFor`, each heading offers
    *  "Move here" (it only proposes the spot; the move is confirmed above the
    *  frame). */
@@ -58,12 +57,12 @@ function countLabel(c: RolledCount, one: string, many: string): string {
   return sub > 0 ? `${plural(c.total, one, many)} (${c.own} in this section, ${sub} in subsections)` : plural(c.total, one, many);
 }
 
-function OutlineList({ headings, commentCounts, changeCounts, active, onJump, variant, onMoveHere, moveHereFor }: PageOutlineProps) {
+function OutlineList({ headings, commentCounts, changeCounts, active, onJump, onMoveHere, moveHereFor }: PageOutlineProps) {
   const minLevel = Math.min(...headings.map((h) => h.level));
   const commentRoll = rollUpCounts(headings, commentCounts);
   const changeRoll = rollUpCounts(headings, changeCounts);
   return (
-    <ol className="space-y-0.5" data-testid={`page-outline-list-${variant}`}>
+    <ol className="space-y-0.5" data-testid="page-outline-list">
       {headings.map((h, i) => {
         const comments = commentRoll[i]!.total;
         const changes = changeRoll[i]!.total;
@@ -138,33 +137,86 @@ function progressLabel(active: number, total: number, headings: PageOutlineHeadi
   return h ? `Section ${active + 1} of ${total}: ${h.text}` : `Top of the page (${plural(total, "section", "sections")})`;
 }
 
+/**
+ * The outline behind a button in the page's toolbar, so the page keeps the
+ * width. The button names the section the reader is in, which keeps their
+ * place visible on a long page with the outline closed.
+ */
 export function PageOutline(props: PageOutlineProps) {
-  const { headings, active, variant } = props;
+  const { headings, active, onJump, onMoveHere } = props;
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    (popRef.current?.querySelector<HTMLElement>("[aria-current]") ?? popRef.current)?.focus?.();
+    const close = () => setOpen(false);
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (t && (popRef.current?.contains(t) || toggleRef.current?.contains(t))) return;
+      close();
+    };
+    // A click inside the page never reaches this document; focus leaving for
+    // the frame does.
+    const onBlur = () => {
+      if (document.activeElement?.tagName === "IFRAME") close();
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [open]);
   if (headings.length === 0) return null;
   const progress = progressLabel(active, headings.length, headings);
-  if (variant === "disclosure") {
-    return (
-      <details className="rounded-lg border border-border-default text-2xs" data-testid="page-outline-disclosure">
-        <summary className="cursor-pointer px-2 py-1 text-text-secondary">
-          Outline <span className="text-text-muted">· {progress}</span>
-        </summary>
-        <nav aria-label="Page outline" className="px-1 pb-1.5 max-h-64 overflow-y-auto">
-          <OutlineList {...props} />
-        </nav>
-      </details>
-    );
-  }
+  const here = active >= 0 ? headings[active] : undefined;
   return (
-    <nav
-      aria-label="Page outline"
-      className="sticky top-2 max-h-[70vh] overflow-y-auto rounded-lg border border-border-default p-1.5 space-y-1"
-      data-testid="page-outline-rail"
-    >
-      <div className="px-1.5 text-2xs font-semibold text-text-muted uppercase tracking-wide">Outline</div>
-      <div className="px-1.5 text-[10px] text-text-muted" data-testid="page-outline-progress">
-        {progress}
-      </div>
-      <OutlineList {...props} />
-    </nav>
+    <span className="relative inline-flex min-w-0">
+      <button
+        ref={toggleRef}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={`Outline. ${progress}`}
+        title={progress}
+        className="inline-flex items-center gap-1.5 max-w-[20rem] min-w-0 px-2 py-0.5 rounded border border-border-default bg-surface-elevated hover:bg-surface-hover text-text-primary font-medium pointer-coarse:min-h-[max(44px,2.75rem)]"
+        data-testid="page-outline-toggle"
+      >
+        <span aria-hidden="true">☰</span>
+        <span className="shrink-0">Outline</span>
+        <span className="truncate font-normal text-text-muted" data-testid="page-outline-here">
+          {here ? `${active + 1}/${headings.length} ${here.text}` : plural(headings.length, "section", "sections")}
+        </span>
+      </button>
+      {open && (
+        <nav
+          ref={popRef}
+          id={id}
+          aria-label="Page outline"
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+            toggleRef.current?.focus?.();
+          }}
+          className="fixed left-4 right-4 top-20 z-50 sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:z-30 sm:w-80 max-h-[60vh] overflow-y-auto p-2 rounded-lg border border-border-default bg-surface-elevated shadow-lg space-y-1 focus:outline-none"
+          data-testid="page-outline"
+        >
+          <div className="px-1.5 text-[10px] text-text-muted" data-testid="page-outline-progress">
+            {progress}
+          </div>
+          <OutlineList
+            {...props}
+            onJump={(i) => { setOpen(false); onJump(i); }}
+            onMoveHere={onMoveHere && ((i) => { setOpen(false); onMoveHere(i); })}
+          />
+        </nav>
+      )}
+    </span>
   );
 }

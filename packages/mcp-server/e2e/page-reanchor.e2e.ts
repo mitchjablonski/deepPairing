@@ -40,10 +40,7 @@ test("a pending re-anchor holds its selection until the reply", async ({ page },
     await expect(a).toBeEnabled({ timeout: 15_000 });
     await expect(b).toBeEnabled();
     await a.click();
-    const outline = pane.getByTestId("page-outline-disclosure");
-    if (await outline.isVisible() && await outline.getAttribute("open") === null) {
-      await outline.locator("summary").click();
-    }
+    await pane.getByTestId("page-outline-toggle").click();
     await pane.getByRole("button", { name: "Move comment 1 here: New section", exact: true }).click();
     await expect(pane.getByTestId("page-reanchor-confirm")).toBeFocused();
     await pane.getByTestId("page-reanchor-move").click();

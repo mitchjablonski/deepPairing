@@ -6,13 +6,11 @@ import { ACTIVE_MARKER_HEIGHT, EDGE_HEIGHT, MARKER_GAP, MARKER_HEIGHT, MORE_HEIG
 describe("marginRailFits", () => {
   it("needs room for a 720px frame plus the rail and whatever other columns show", () => {
     // 720 + 220 (rail + gap) = 940; + 236 outline = 1176; + 300 review rail = 1476.
-    expect(marginRailFits(939, { outline: false, reviewRail: false })).toBe(false);
-    expect(marginRailFits(940, { outline: false, reviewRail: false })).toBe(true);
-    expect(marginRailFits(1175, { outline: true, reviewRail: false })).toBe(false);
-    expect(marginRailFits(1176, { outline: true, reviewRail: false })).toBe(true);
-    expect(marginRailFits(1475, { outline: true, reviewRail: true })).toBe(false);
-    expect(marginRailFits(1476, { outline: true, reviewRail: true })).toBe(true);
-    expect(marginRailFits(0, { outline: false, reviewRail: false })).toBe(false);
+    expect(marginRailFits(939, { reviewRail: false })).toBe(false);
+    expect(marginRailFits(940, { reviewRail: false })).toBe(true);
+    expect(marginRailFits(1475, { reviewRail: true })).toBe(false);
+    expect(marginRailFits(1476, { reviewRail: true })).toBe(true);
+    expect(marginRailFits(0, { reviewRail: false })).toBe(false);
   });
 });
 

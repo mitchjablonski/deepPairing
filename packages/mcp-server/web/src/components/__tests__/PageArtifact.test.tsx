@@ -1219,6 +1219,22 @@ describe("PageArtifact — what changed since the previous version (#714 gap 2)"
 });
 
 // --- #714 gaps 4+5: outline rail and "Wants from you" ------------------------
+const ASKS = {
+  dp: "asks",
+  asks: [
+    { kind: "decision", id: "decide-ttl", text: "Decide: a 60s TTL, or invalidate on write?", locator: "#decide-ttl" },
+    { kind: "question", id: "ask-budget", text: "Is one more Redis instance in budget?", locator: "#ask-budget" },
+  ],
+  pinAsks: [] as number[],
+};
+
+/** The outline sits behind its toolbar button. */
+const openOutline = () => {
+  const toggle = screen.getByTestId("page-outline-toggle");
+  if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+  return screen.getByTestId("page-outline");
+};
+
 describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
   const OUTLINE = {
     dp: "outline",
@@ -1229,14 +1245,6 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     ],
     pins: [] as number[],
     changes: [] as number[],
-  };
-  const ASKS = {
-    dp: "asks",
-    asks: [
-      { kind: "decision", id: "decide-ttl", text: "Decide: a 60s TTL, or invalidate on write?", locator: "#decide-ttl" },
-      { kind: "question", id: "ask-budget", text: "Is one more Redis instance in budget?", locator: "#ask-budget" },
-    ],
-    pinAsks: [] as number[],
   };
   const human = (id: string, anchor: Record<string, unknown>, extra: Partial<Comment> = {}): Comment => ({
     id,
@@ -1252,37 +1260,52 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
 
   it("renders nothing until the frame reports headings or asks", () => {
     render(<PageArtifact artifact={pageArtifact} />);
-    expect(screen.queryByTestId("page-outline-rail")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("page-outline-disclosure")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("page-outline-toggle")).not.toBeInTheDocument();
     expect(screen.queryByTestId("page-asks")).not.toBeInTheDocument();
   });
 
-  it("renders the outline as a rail and a disclosure, as text, and jumps the frame to a heading", async () => {
+  it("keeps the outline behind a toolbar button, as text, and jumps the frame to a heading", async () => {
     render(<PageArtifact artifact={pageArtifact} />);
     const win = fakeFrameWindow();
     fromFrame(win, { ...OUTLINE, headings: [...OUTLINE.headings, { level: 2, text: "<img src=x onerror=alert(1)>", locator: "h2" }] });
-    const rail = screen.getByTestId("page-outline-rail");
+    const rail = openOutline();
     expect(rail).toHaveAttribute("aria-label", "Page outline");
     const entries = within(rail).getAllByTestId("page-outline-entry");
     expect(entries.map((e) => e.textContent)).toEqual(["Cache invalidation", "Options", "TTL expiry", "<img src=x onerror=alert(1)>"]);
     expect(entries.map((e) => e.getAttribute("data-level"))).toEqual(["1", "2", "3", "2"]);
     // Frame text is never markup.
     expect(rail.querySelector("img")).toBeNull();
-    expect(screen.getByTestId("page-outline-disclosure")).toBeInTheDocument();
     await userEvent.click(within(rail).getByRole("button", { name: /Go to Options/ }));
     expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-heading", index: 1, locator: "#options > h2:nth-of-type(1)" }, "*");
-    expect(within(rail).getByRole("button", { name: /Go to Options/ })).toHaveAttribute("aria-current", "location");
-    // Keyboard: entries are buttons in tab order; Enter jumps too.
-    within(rail).getByRole("button", { name: /Go to TTL expiry/ }).focus();
+    // A jump closes it; the button still says where you are.
+    expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
+    expect(screen.getByTestId("page-outline-toggle")).toHaveTextContent("Outline2/4 Options");
+    expect(within(openOutline()).getByRole("button", { name: /Go to Options/ })).toHaveAttribute("aria-current", "location");
+    // Keyboard: opening lands on the current section, entries are buttons in
+    // tab order, Enter jumps too.
+    expect(document.activeElement).toHaveAccessibleName(/Go to Options/);
+    within(openOutline()).getByRole("button", { name: /Go to TTL expiry/ }).focus();
     await userEvent.keyboard("{Enter}");
     expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-heading", index: 2, locator: "#ttl" }, "*");
+  });
+
+  it("the outline closes on Escape (focus back on its button) and on a click elsewhere", async () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    fromFrame(fakeFrameWindow(), OUTLINE);
+    openOutline();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
+    expect(screen.getByTestId("page-outline-toggle")).toHaveFocus();
+    openOutline();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
   });
 
   it("highlights the section the frame reports as current (reading progress)", () => {
     render(<PageArtifact artifact={pageArtifact} />);
     const win = fakeFrameWindow();
     fromFrame(win, OUTLINE);
-    const rail = screen.getByTestId("page-outline-rail");
+    const rail = openOutline();
     expect(within(rail).getByTestId("page-outline-progress")).toHaveTextContent("Top of the page (3 sections)");
     fromFrame(win, { dp: "outline-active", index: 2 });
     expect(within(rail).getByRole("button", { name: /TTL expiry, you are here/ })).toHaveAttribute("aria-current", "location");
@@ -1293,7 +1316,7 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     expect(within(rail).getByTestId("page-outline-progress")).toHaveTextContent("Section 3 of 3");
     // The outline shrinks before the frame re-reports where you are: no crash.
     fromFrame(win, { ...OUTLINE, headings: OUTLINE.headings.slice(0, 1) });
-    expect(within(screen.getByTestId("page-outline-rail")).getByTestId("page-outline-progress")).toHaveTextContent("Top of the page (1 section)");
+    expect(within(openOutline()).getByTestId("page-outline-progress")).toHaveTextContent("Top of the page (1 section)");
   });
 
   it("badges open comments per section (resolved and not-found ones excluded) and ignores a stale pin report", () => {
@@ -1312,7 +1335,7 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     fromFrame(win, { ...OUTLINE, pins: [2, 2, 0, 1] });
     expect(screen.queryAllByTestId("page-outline-comments")).toHaveLength(0);
     fromFrame(win, { ...OUTLINE, pins: [2, 2, 0, 1, 1] });
-    const rail = screen.getByTestId("page-outline-rail");
+    const rail = openOutline();
     const badges = within(rail).getAllByTestId("page-outline-entry").map((e) => within(e).queryByTestId("page-outline-comments")?.textContent ?? "");
     // Rolled up: a heading counts its subsections up to the next heading of
     // the same or higher level (own counts are 0 / 1 / 2).
@@ -1336,7 +1359,7 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
       { level: 2, text: "B", locator: "h2:nth-of-type(2)" },
     ];
     fromFrame(win, { dp: "outline", headings, pins: [], changes: [0, 1, 2] });
-    const rail = screen.getByTestId("page-outline-rail");
+    const rail = openOutline();
     expect(within(rail).getAllByTestId("page-outline-changes").map((b) => b.textContent)).toEqual(["~2", "~1", "~1"]);
     expect(within(rail).getByRole("button", { name: "Go to A, 2 changed blocks (1 in this section, 1 in subsections)" })).toBeInTheDocument();
     expect(within(rail).getByRole("button", { name: "Go to B, 1 changed block" })).toBeInTheDocument();
@@ -1352,11 +1375,11 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     const win = fakeFrameWindow();
     const headings = [{ level: 2, text: "A", locator: "h2:nth-of-type(1)" }, { level: 2, text: "B", locator: "h2:nth-of-type(2)" }];
     fromFrame(win, { dp: "outline", headings, pins: [], changes: [0, 1, 1] });
-    const rail = screen.getByTestId("page-outline-rail");
+    const rail = openOutline();
     expect(within(rail).getAllByTestId("page-outline-changes").map((b) => b.textContent)).toEqual(["~1", "~2"]);
     expect(within(rail).getByRole("button", { name: "Go to B, 2 changed blocks" })).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("page-changes-toggle"));
-    expect(within(rail).queryAllByTestId("page-outline-changes")).toHaveLength(0);
+    expect(within(openOutline()).queryAllByTestId("page-outline-changes")).toHaveLength(0);
   });
 
   it("shows 'Wants from you (N)' with kind, text, open/answered state, and Jump scrolls the frame", async () => {
@@ -1698,7 +1721,7 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     fromFrame(win, { ...OUTLINE, headings: [{ level: 1, text: "Forged", locator: "h1" }] });
     fromFrame(win, { dp: "outline-active", index: 2 });
     fromFrame(win, { dp: "asks", asks: [], pinAsks: [] });
-    const rail = screen.getByTestId("page-outline-rail");
+    const rail = openOutline();
     expect(within(rail).getAllByTestId("page-outline-entry").map((e) => e.textContent)).toEqual(["Cache invalidation", "Options", "TTL expiry"]);
     expect(within(rail).getByTestId("page-outline-progress")).toHaveTextContent("Top of the page");
     expect(screen.getAllByTestId("page-ask")).toHaveLength(2);
@@ -1909,7 +1932,7 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
       pins: [0, 0, 0, 0, -1],
       changes: [],
     });
-    expect(within(screen.getByTestId("page-outline-rail")).getByTestId("page-outline-comments")).toHaveTextContent("2");
+    expect(within(openOutline()).getByTestId("page-outline-comments")).toHaveTextContent("2");
   });
 
   describe("composer placement", () => {
@@ -1952,8 +1975,11 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
         const composer = within(column).getByTestId("page-anchor-composer");
         expect(composer).toHaveAttribute("data-placement", "rail");
         expect(within(column).getByTestId("page-annotations")).toHaveAttribute("data-variant", "rail");
-        // #858 stage 2 — room for the margin rail beside the frame too.
-        expect(screen.getByTestId("page-review-grid").style.gridTemplateColumns).toBe("minmax(0,1fr) 208px 18rem");
+        // The page keeps the width: the margin markers wait for a wider panel.
+        expect(screen.getByTestId("page-review-grid").style.gridTemplateColumns).toBe("minmax(0,1fr) 18rem");
+        // The questions lead that column, above the comments.
+        fromFrame(win, ASKS);
+        expect(within(column).getByTestId("page-asks").compareDocumentPosition(within(column).getByTestId("page-annotations"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         expect(document.activeElement).toBe(within(composer).getByLabelText("Comment on the selected spot", { selector: "textarea" }));
         // Wide: the frame isn't asked to scroll for a spot the reviewer just clicked.
         expect(win.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ dp: "focus" }), "*");
@@ -1972,6 +1998,8 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
         fromFrame(win, { dp: "anchor", anchor: cellAnchor });
         const composer = screen.getByTestId("page-anchor-composer");
         expect(composer).toHaveAttribute("data-placement", "below");
+        fromFrame(win, ASKS);
+        expect(screen.getByTestId("page-asks").compareDocumentPosition(screen.getByTestId("page-frame-box"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         // Not inside the frame's box, not absolutely positioned anywhere: a
         // normal block in the review row under the frame.
         expect(screen.getByTestId("page-frame-box").contains(composer)).toBe(false);

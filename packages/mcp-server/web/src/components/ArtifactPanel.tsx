@@ -510,7 +510,7 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
           council Y review: the single line that distinguishes deepPairing
           from Cursor 3 was the LAST thing the user saw, after they'd
           already decided. Now it's the first thing under the header. */}
-      <PreflightBreadcrumb artifactId={artifact.id} />
+      <PreflightBreadcrumb artifactId={artifact.id} onboarding={artifact.type !== "page"} />
 
       {/* Related artifacts */}
       {artifact.relatedArtifactIds && artifact.relatedArtifactIds.length > 0 && (
