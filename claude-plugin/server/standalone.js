@@ -22044,6 +22044,7 @@ var ChangesetContentSchema = external_exports.object({
    *  agent's own change, awaiting the landing gate). See
    *  ChangesetReviewIntentSchema for exactly what "external" changes. */
   reviewIntent: ChangesetReviewIntentSchema.optional().describe("Set to 'external' when this diff is SOMEONE ELSE'S code you are reviewing (a GitHub PR you were pinged on), not a change you are proposing. Omit for your own work. An external changeset's approve/needs-changes is the human's REVIEW VERDICT \u2014 it stays local until they say to post it, and it never means 'this code lands'."),
+  reviewPageId: external_exports.string().trim().min(1).optional().describe("Artifact ID returned by present_page for this same review of your own code, in this session and under the same presentedBy identity. It links the overview to the diff for review order. Approving the page leaves the diff awaiting its own verdict."),
   /** Q6 (#232) — where an external changeset came from (the PR). */
   source: ChangesetSourceSchema.optional().describe("Provenance of an external changeset \u2014 the PR and immutable commit it was pulled from: { kind: 'github-pr', number, url, headRef, baseRef, author, headSha }. Capture headSha from `gh pr view --json headRefOid`; an APPROVE without it is refused rather than guessed from the PR's later head."),
   /**
@@ -23523,6 +23524,9 @@ function coerceChangesetContent(raw) {
     out.reviewReasons = reviewReasons;
   if (c.reviewIntent === "local" || c.reviewIntent === "external")
     out.reviewIntent = c.reviewIntent;
+  if (out.reviewIntent !== "external" && typeof c.reviewPageId === "string" && c.reviewPageId.trim()) {
+    out.reviewPageId = c.reviewPageId.trim();
+  }
   const source = coerceChangesetSource(c.source);
   if (source)
     out.source = source;
@@ -33471,17 +33475,21 @@ async function resolveCodeChange(reader, input) {
 }
 function reviseInheritedHash(target) {
   let provenance = null;
+  let reviewPageId;
   if (target.type === "changeset") {
     const cs = coerceChangesetContent(target.content);
     if (cs.reviewIntent === "external") {
       const { headSha: _reviewedCommit, ...display } = cs.source ?? {};
       provenance = { reviewIntent: "external", source: cs.source ? display : null };
+    } else {
+      reviewPageId = cs.reviewPageId;
     }
   }
   return sha256Hex(stableStringify({
     title: target.title,
     type: target.type,
     provenance,
+    ...reviewPageId !== void 0 ? { reviewPageId } : {},
     stakes: target.content?.stakes ?? null,
     relatedArtifactIds: target.relatedArtifactIds ?? null,
     featureId: target.featureId ?? null,
@@ -33507,12 +33515,15 @@ function deriveReviseContent(old, supplied) {
   const content = { ...stripForgedSkeleton(supplied) };
   if (old.type === "changeset") {
     const oldChangeset = coerceChangesetContent(old.content);
+    delete content.reviewPageId;
     if (oldChangeset.reviewIntent === "external") {
       content.reviewIntent = "external";
       if (content.source === void 0 && oldChangeset.source) {
         const { headSha: _reviewedCommit, ...displayProvenance } = oldChangeset.source;
         content.source = displayProvenance;
       }
+    } else if (content.reviewIntent !== "external" && oldChangeset.reviewPageId !== void 0) {
+      content.reviewPageId = oldChangeset.reviewPageId;
     }
   }
   return content;
@@ -34562,6 +34573,7 @@ function validatePresentChangesetInput(args) {
   if (!titleParse.success) {
     return { ok: false, error: formatValidationError("present_changeset", titleParse.error, EXAMPLE_CHANGESET, args) };
   }
+  const reviewPageId = ChangesetContentSchema.shape.reviewPageId.safeParse(args?.reviewPageId);
   const contentParse = ChangesetContentSchema.safeParse({
     summary: args?.summary,
     // M1.2 — accept the code_change family (create/modify/delete) on each file.
@@ -34573,6 +34585,7 @@ function validatePresentChangesetInput(args) {
     // whether it is proposing this diff or showing someone else's PR. Both
     // optional; absent reviewIntent means "local", the pre-Q6 meaning.
     reviewIntent: args?.reviewIntent,
+    ...reviewPageId.success && reviewPageId.data !== void 0 ? { reviewPageId: reviewPageId.data } : {},
     source: args?.source,
     // R4 P-B — changeset-level visuals ("the shape of what this PR touches").
     visuals: aliasPlanVisuals(args?.visuals)
@@ -44293,15 +44306,24 @@ function codeChangeNotes(allArtifacts, id, filePath) {
 async function handlePresentChangeset(ctx, args) {
   const validated = validatePresentChangesetInput(args);
   if (!validated.ok) return validated.error;
-  const { title, summary, files, risks, reviewIntent, source, visuals } = validated.data;
+  const { title, summary, files, risks, reviewIntent, reviewPageId: requestedPageId, source, visuals } = validated.data;
   const isExternal2 = reviewIntent === "external";
   const pre = await preflightArtifact(ctx, "present_changeset", "changeset", title, validated.data);
   if (!pre.ok) return pre.response;
+  const presentedBy = typeof args?.presentedBy === "string" ? args.presentedBy : void 0;
+  const normalizedPresenter = presentedBy?.trim().slice(0, 80) || void 0;
+  const reviewPage = !isExternal2 && requestedPageId ? (await ctx.store.getArtifacts()).find((a) => a.id === requestedPageId && a.type === "page" && a.sessionId === ctx.store.getSessionId() && a.presentedBy === normalizedPresenter) : void 0;
+  let reviewPageNote = "";
+  if (args?.reviewPageId !== void 0 && !reviewPage) {
+    reviewPageNote = isExternal2 ? "\n\nIgnored reviewPageId because it applies only to reviews of your own code." : "\n\nIgnored reviewPageId. Use the artifact ID of a page in this session presented under the same identity.";
+  }
   const dedup = await ctx.helpers.beginPresentIdempotency("present_changeset", hashPresentArgs(args));
   if (dedup.duplicate) {
     const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = buildDedupResponse(dedup.duplicate, dupPort);
+    if (reviewPageNote) response.content.push({ type: "text", text: reviewPageNote });
     return withPresentUrls(
-      buildDedupResponse(dedup.duplicate, dupPort),
+      response,
       dupPort,
       ctx.store.getSessionId?.(),
       dedup.duplicate.artifactId
@@ -44317,6 +44339,7 @@ async function handlePresentChangeset(ctx, args) {
     // (absent reviewIntent already MEANS local), so nothing downstream — the
     // store, the exporter, the goldens — sees a shape it didn't see yesterday.
     ...reviewIntent ? { reviewIntent } : {},
+    ...reviewPage ? { reviewPageId: reviewPage.id } : {},
     ...source ? { source } : {},
     // R4 P-B (#284) — the changeset-level visual ("the shape of what this PR
     // touches"); thread to the store, omitted-when-absent (legacy shape intact).
@@ -44332,7 +44355,7 @@ async function handlePresentChangeset(ctx, args) {
       relatedArtifactIds: args?.relatedFindings,
       feature: args?.feature,
       // #533 — the presenting agent's label (check_feedback ownership filter).
-      presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : void 0
+      presentedBy
     });
   } catch (e) {
     dedup.abort?.();
@@ -44369,7 +44392,7 @@ Raise it WITH THEM, not on the PR: one present_findings entry with audience: "in
   return withPresentUrls({
     content: [{
       type: "text",
-      text: `Changeset "${artifact.title}" presented for review (${id}) \u2014 ${fileCount} file${fileCount === 1 ? "" : "s"}. The human reviews each file (and can comment across files) at localhost:${reviewPort}. Call check_feedback for their per-file review state, comments, and verdict. ${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}`
+      text: `Changeset "${artifact.title}" presented for review (${id}) \u2014 ${fileCount} file${fileCount === 1 ? "" : "s"}. The human reviews each file (and can comment across files) at localhost:${reviewPort}. Call check_feedback for their per-file review state, comments, and verdict. ${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${reviewPageNote}${passiveFeedback}`
     }]
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }
@@ -45638,7 +45661,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "present_changeset",
         annotations: { title: "Present changeset", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        description: "Present a change that spans 2+ FILES as ONE reviewable artifact \u2014 unified diffs per file, per-file review state, and comments that can anchor across files. Use this for multi-file changes (a refactor, a feature touching several modules); a SINGLE-file change stays present_code_change.\n\nSchema note: `title` (artifact-level) and `files` are REQUIRED. Each file has `path`, `changeType` ('modified'|'added'|'deleted'), and `hunks` (unified-diff shaped: an optional `header` plus `lines`, each `{ kind: 'ctx'|'add'|'del', content, oldLine?, newLine? }`). Give it a one-line `summary` \u2014 what changed, in a sentence \u2014 it is the human's WHAT-at-a-glance, rendered above the diff. Also optional: `risks[]` (e.g. 'touches auth') and per-file `stats` ({additions, deletions}). Optional `visuals[]` \u2014 DRAW THE BLAST RADIUS: a diagram or file_map of the shape of what this change touches, rendered above the file rail so the human sees the scope before diving into hunks. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 the human dispositions each file (looks-right, or needs-changes with a reason) and the whole-changeset verdict is DERIVED (all look-right \u2192 approve; any flagged \u2192 send those files back for revision). Review happens in the companion UI; don't paste diffs in chat. Non-blocking: it records + returns immediately. Call check_feedback for their per-file disposition, reasons, comments, and verdict \u2014 a send-back arrives as a `revised` status with feedback naming which files to revise and why.\n\nREVIEWING SOMEONE ELSE'S PR (`reviewIntent: 'external'`): when the human was pinged to review a GitHub PR, fetch metadata with `gh pr view <N> --json number,url,headRefName,baseRefName,author,headRefOid`, then feed THE SAME COMMIT'S DIFF in here \u2014 one changeset file per changed file, hunks straight from `gh pr diff <N>` \u2014 and set `reviewIntent: 'external'` plus `source: { kind: 'github-pr', number, url, headRef, baseRef, author, headSha: headRefOid }`. `headSha` is the immutable commit the human is reviewing: preserve it on every chunk and supply the newly fetched value on any revised/current diff. Never guess it from the branch later; APPROVE without it is refused. That is what puts their colleague's diff on the rich surface: per-hunk comments, walk-me-through per hunk, findings anchored to real lines. Semantics change with the flag and you must honour them: the verdict is the HUMAN'S REVIEW OPINION, not a landing gate \u2014 it stays LOCAL until they tell you to post it (post_pr_review), nothing here is on their disk, and you must NOT apply, revise, or 'fix' these files or send yourself back to redraft them. No closing present_debrief is owed for code the pair did not write; the session's output is the posted review. Omit `reviewIntent` for your own work \u2014 absent means local, exactly as before.\n\n`reviewIntent: 'external'` IS AN ASSERTION WITH CONSEQUENCES, and nothing can verify it from here: it exempts the session from the closing-debrief gate and it is what lets post_pr_review send an APPROVE. Set it ONLY for code your pair genuinely did not write (a colleague's PR you fetched with `gh`). Their recorded stances are still weighed against an external diff \u2014 you get them back as an ADVISORY on this call rather than a refusal, because a stance about their codebase must not stop you SHOWING them someone else's. Raise any such match with them as a finding with `audience: 'internal'`; it is their private history and it must never be quoted to the PR author.",
+        description: "Present a change that spans 2+ FILES as ONE reviewable artifact \u2014 unified diffs per file, per-file review state, and comments that can anchor across files. Use this for multi-file changes (a refactor, a feature touching several modules); a SINGLE-file change stays present_code_change.\n\nWhen a page explains your own diff, call present_page first, then pass its returned artifact ID as `reviewPageId` here in the same session with the same `presentedBy`. The companion opens the page first. Approving the page never approves the code.\n\nSchema note: `title` (artifact-level) and `files` are REQUIRED. Each file has `path`, `changeType` ('modified'|'added'|'deleted'), and `hunks` (unified-diff shaped: an optional `header` plus `lines`, each `{ kind: 'ctx'|'add'|'del', content, oldLine?, newLine? }`). Give it a one-line `summary` \u2014 what changed, in a sentence \u2014 it is the human's WHAT-at-a-glance, rendered above the diff. Also optional: `risks[]` (e.g. 'touches auth') and per-file `stats` ({additions, deletions}). Optional `visuals[]` \u2014 DRAW THE BLAST RADIUS: a diagram or file_map of the shape of what this change touches, rendered above the file rail so the human sees the scope before diving into hunks. INPUT_VALIDATION_FAILED on mismatch.\n\nWorkflow: SINGLE REVIEW SURFACE \u2014 the human dispositions each file (looks-right, or needs-changes with a reason) and the whole-changeset verdict is DERIVED (all look-right \u2192 approve; any flagged \u2192 send those files back for revision). Review happens in the companion UI; don't paste diffs in chat. Non-blocking: it records + returns immediately. Call check_feedback for their per-file disposition, reasons, comments, and verdict \u2014 a send-back arrives as a `revised` status with feedback naming which files to revise and why.\n\nREVIEWING SOMEONE ELSE'S PR (`reviewIntent: 'external'`): when the human was pinged to review a GitHub PR, fetch metadata with `gh pr view <N> --json number,url,headRefName,baseRefName,author,headRefOid`, then feed THE SAME COMMIT'S DIFF in here \u2014 one changeset file per changed file, hunks straight from `gh pr diff <N>` \u2014 and set `reviewIntent: 'external'` plus `source: { kind: 'github-pr', number, url, headRef, baseRef, author, headSha: headRefOid }`. `headSha` is the immutable commit the human is reviewing: preserve it on every chunk and supply the newly fetched value on any revised/current diff. Never guess it from the branch later; APPROVE without it is refused. That is what puts their colleague's diff on the rich surface: per-hunk comments, walk-me-through per hunk, findings anchored to real lines. Semantics change with the flag and you must honour them: the verdict is the HUMAN'S REVIEW OPINION, not a landing gate \u2014 it stays LOCAL until they tell you to post it (post_pr_review), nothing here is on their disk, and you must NOT apply, revise, or 'fix' these files or send yourself back to redraft them. No closing present_debrief is owed for code the pair did not write; the session's output is the posted review. Omit `reviewIntent` for your own work \u2014 absent means local, exactly as before.\n\n`reviewIntent: 'external'` IS AN ASSERTION WITH CONSEQUENCES, and nothing can verify it from here: it exempts the session from the closing-debrief gate and it is what lets post_pr_review send an APPROVE. Set it ONLY for code your pair genuinely did not write (a colleague's PR you fetched with `gh`). Their recorded stances are still weighed against an external diff \u2014 you get them back as an ADVISORY on this call rather than a refusal, because a stance about their codebase must not stop you SHOWING them someone else's. Raise any such match with them as a finding with `audience: 'internal'`; it is their private history and it must never be quoted to the PR author.",
         // D4 — derived from the validator's zod shape (validate-tool-input.ts);
         // advertisement and validation can no longer drift.
         inputSchema: toMcpInputSchema(TOOL_INPUT_SCHEMAS.present_changeset)
