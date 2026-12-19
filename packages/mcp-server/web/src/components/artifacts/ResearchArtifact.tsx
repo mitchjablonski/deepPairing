@@ -8,6 +8,8 @@ import { ArtifactVisuals } from "../ArtifactVisuals";
 import { ConceptBadge } from "../ConceptBadge";
 import { FileViewer } from "./FileViewer";
 import { CommentableCode } from "../CommentableCode";
+import { placeFindingComments, type FindingLike } from "../../lib/findingThreads";
+import { EarlierThreads } from "../EarlierThreads";
 import { CommentTrigger, AskTrigger } from "../CommentThread";
 import { AnchoredThread } from "../AnchoredThread";
 import { useWriteLock } from "../../hooks/useWriteLock";
@@ -494,6 +496,7 @@ export function EvidenceItem({
               <AskTrigger
                 artifactId={artifactId}
                 target={{ findingIndex, evidenceIndex }}
+                scopedComments={excerptComments}
                 threadShown
               />
             )}
@@ -669,10 +672,11 @@ export function PassageEvidenceItem({
               artifactId={artifactId}
               target={{ findingIndex, evidenceIndex }}
               existingCount={passageComments.length}
+              scopedComments={passageComments}
               threadShown
               label="Comment on this passage"
             />
-            <AskTrigger artifactId={artifactId} target={{ findingIndex, evidenceIndex }} threadShown />
+            <AskTrigger artifactId={artifactId} target={{ findingIndex, evidenceIndex }} scopedComments={passageComments} threadShown />
           </div>
         )}
       </div>
@@ -787,6 +791,8 @@ export function renderEvidence(
   );
 }
 
+const findingsOf = (a: Artifact) => coerceResearchContent(a.content).findings as FindingLike[];
+
 export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
   // Coercion boundary: turn raw/partial/legacy content into a fully-shaped
   // ResearchContent (every finding an object, findings an array) so the
@@ -806,7 +812,14 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
       },
     [artifact.content],
   );
-  const comments = useChainComments(artifact.id); // Bug2 — chain aggregation
+  const chainComments = useChainComments(artifact.id); // Bug2 — chain aggregation
+  const artifacts = useArtifactStore((s) => s.artifacts);
+  // A position means nothing across versions: earlier comments are matched to
+  // this version by content, or listed apart.
+  const { placed: comments, earlier } = useMemo(
+    () => placeFindingComments(artifact, artifacts, chainComments, findingsOf),
+    [artifact, artifacts, chainComments],
+  );
   // #204 (UX L2) — the WRITE AXIS, via the shared useWriteLock hook (not an
   // ad-hoc `status === "retracted"`), so a retracted (→ "closed") or replayed (→
   // "frozen") artifact locks the per-finding verdict triad + the comment/ask
@@ -917,12 +930,14 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
                 <AskTrigger
                   artifactId={artifact.id}
                   target={{ findingIndex: i }}
+                  scopedComments={findingComments}
                   threadShown
                 />
                 <CommentTrigger
                   artifactId={artifact.id}
                   target={{ findingIndex: i }}
                   existingCount={findingComments.length}
+                  scopedComments={findingComments}
                   threadShown
                 />
               </>
@@ -1118,6 +1133,8 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
           )}
         </div>
       )}
+
+      <EarlierThreads artifactId={artifact.id} threads={earlier} />
 
       {content.openQuestions && content.openQuestions.length > 0 && (
         <div className="space-y-2">

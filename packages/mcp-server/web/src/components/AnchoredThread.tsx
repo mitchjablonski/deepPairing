@@ -1,10 +1,11 @@
 import { useId, useMemo, useState } from "react";
 import type { Comment } from "@deeppairing/shared";
 import { buildThreads } from "../lib/threading";
+import { useReplayStore } from "../stores/replay";
 import { CommentThread } from "./CommentThread";
 
 /** A finding's bare verdict ("Approved — finding #2") repeats the verdict chip. */
-const BARE_VERDICT = / — finding #\d+$/;
+const BARE_VERDICT = /^(Approved|Needs revision|Rejected) — finding #\d+$/;
 
 /** The comments on one part that are worth showing under it. */
 export function visibleAnchoredComments(comments: Comment[]): Comment[] {
@@ -25,15 +26,20 @@ export function AnchoredThread({
   artifactId,
   comments,
   label,
+  keepVerdicts = false,
 }: {
   artifactId: string;
   comments: Comment[];
   /** What the comments are on, for the toggle's accessible name. */
   label: string;
+  /** Show bare verdicts too: there is no verdict chip for this part. */
+  keepVerdicts?: boolean;
 }) {
   const [open, setOpen] = useState(true);
   const bodyId = useId();
-  const shown = useMemo(() => visibleAnchoredComments(comments), [comments]);
+  // Replay refuses writes, so it offers none (as plan steps do, #885).
+  const replaying = useReplayStore((s) => s.active);
+  const shown = useMemo(() => (keepVerdicts ? comments : visibleAnchoredComments(comments)), [comments, keepVerdicts]);
   if (shown.length === 0) return null;
   const count = `${shown.length} comment${shown.length === 1 ? "" : "s"}`;
   return (
@@ -50,7 +56,7 @@ export function AnchoredThread({
       </button>
       {open && (
         <div id={bodyId} className="mt-1 max-h-96 overflow-y-auto">
-          <CommentThread artifactId={artifactId} comments={shown} readOnly resolveOpenQuestions />
+          <CommentThread artifactId={artifactId} comments={shown} readOnly resolveOpenQuestions={!replaying} />
         </div>
       )}
     </div>

@@ -10,7 +10,10 @@ import type { Artifact, Comment } from "@deeppairing/shared";
 import { ResearchArtifact } from "../artifacts/ResearchArtifact";
 import { PlanArtifact } from "../artifacts/PlanArtifact";
 import { SpecArtifact } from "../artifacts/SpecArtifact";
+import { DebriefArtifact } from "../artifacts/DebriefArtifact";
+import { ArtifactPanel } from "../ArtifactPanel";
 import { useArtifactStore } from "../../stores/artifact";
+import { useReplayStore } from "../../stores/replay";
 
 const REPLY = "Sixty seconds, set in config.";
 const art = (type: string, content: unknown, status = "draft") => ({
@@ -38,6 +41,7 @@ const spec = {
 
 beforeEach(() => {
   useArtifactStore.getState().reset();
+  useReplayStore.setState({ active: false });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -94,5 +98,103 @@ describe("AnchoredThread", () => {
     seed(artifact, [comment("v", target, { content: "Rejected: the cap is documented" })]);
     render(<ResearchArtifact artifact={artifact} />);
     expect(screen.getByTestId("anchored-thread")).toHaveTextContent("the cap is documented");
+  });
+
+  it("keeps a rejection reason that happens to end like a bare verdict", () => {
+    const target = { findingIndex: 0, sectionId: "verdict" };
+    const artifact = art("research", findings());
+    seed(artifact, [comment("v", target, { content: "Rejected: Duplicates the regression — finding #2" })]);
+    render(<ResearchArtifact artifact={artifact} />);
+    expect(screen.getByTestId("anchored-thread")).toHaveTextContent("Duplicates the regression");
+  });
+
+  it.each([cases[0]!, cases[1]!, cases[2]!, cases[4]!])("offers Mark resolved on an open question on %s, except during replay", (_name, make, target, view) => {
+    const artifact = make();
+    seed(artifact, [comment("q", target, { intent: "question" })]);
+    const { unmount } = render(view(artifact));
+    expect(screen.getByRole("button", { name: /Mark resolved/ })).toBeInTheDocument();
+    unmount();
+    useReplayStore.setState({ active: true });
+    render(view(artifact));
+    expect(screen.getByText("Comment q")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark resolved/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("AnchoredThread across versions", () => {
+  const v2 = (artifact: Artifact, content: unknown) => ({ ...artifact, id: "art2", version: 2, parentId: "art", content }) as Artifact;
+  const seedChain = (a: Artifact, b: Artifact, comments: Comment[]) =>
+    useArtifactStore.setState({ artifacts: [{ ...a, status: "superseded" } as Artifact, b], comments: { art: comments } });
+  const row = (text: string) => screen.getByText(text).closest("[data-comment-anchor]") as HTMLElement;
+  const [A, B] = [finding({ title: "Alpha", detail: "first" }), finding({ title: "Beta", detail: "second" })];
+
+  it("follows a finding that moved, with its count", () => {
+    const a = art("research", { summary: "s", findings: [A, B] });
+    const b = v2(a, { summary: "s", findings: [B, A] });
+    seedChain(a, b, thread({ findingIndex: 0 }));
+    render(<ResearchArtifact artifact={b} />);
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
+    expect(within(row("Alpha")).getByText(REPLY)).toBeInTheDocument();
+    expect(within(row("Beta")).queryByTestId("anchored-thread")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("earlier-threads")).not.toBeInTheDocument();
+  });
+
+  it("lists a thread apart when its finding is gone or can't be told apart", () => {
+    const a = art("research", { summary: "s", findings: [A, B] });
+    const b = v2(a, { summary: "s", findings: [finding({ title: "Gamma", detail: "new" }), B] });
+    seedChain(a, b, [...thread({ findingIndex: 0 }), comment("v", { findingIndex: 0, sectionId: "verdict" }, { content: "Approved — finding #1" })]);
+    const { unmount } = render(<ResearchArtifact artifact={b} />);
+    expect(within(row("Gamma")).queryByText(REPLY)).not.toBeInTheDocument();
+    const earlier = screen.getByTestId("earlier-threads");
+    expect(earlier).toHaveTextContent("Alpha (v1)");
+    expect(within(earlier).getByText(REPLY)).toBeInTheDocument();
+    expect(earlier).toHaveTextContent("Approved — finding #1");
+    unmount();
+    const twin = v2(a, { summary: "s", findings: [A, A] });
+    seedChain(a, twin, thread({ findingIndex: 0 }));
+    render(<ResearchArtifact artifact={twin} />);
+    expect(within(screen.getByTestId("earlier-threads")).getByText(REPLY)).toBeInTheDocument();
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a finding", "research", (evidence: unknown[]) => ({ summary: "s", findings: [finding({ title: "Alpha", evidence })] }), (a: Artifact) => <ResearchArtifact artifact={a} />],
+    ["a debrief section", "debrief", (evidence: unknown[]) => ({ overview: "o", sections: [{ title: "Alpha", body: "b", evidence }] }), (a: Artifact) => <DebriefArtifact artifact={a} />],
+  ] as const)("does not show a passage's thread under its replacement in %s", (_name, type, content, view) => {
+    const passage = (snippet: string) => ({ snippet, explanation: "e", locator: { kind: "heading", value: "§5" } });
+    const a = art(type, content([passage("old text"), passage("kept text")]));
+    const b = v2(a, content([passage("kept text"), passage("other text")]));
+    seedChain(a, b, [
+      comment("gone", { findingIndex: 0, evidenceIndex: 0 }),
+      comment("kept", { findingIndex: 0, evidenceIndex: 1 }),
+    ]);
+    render(view(b));
+    const earlier = screen.getByTestId("earlier-threads");
+    expect(within(earlier).getByText("Comment gone")).toBeInTheDocument();
+    expect(within(earlier).queryByText("Comment kept")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Comment gone")).toHaveLength(1);
+    expect(screen.getAllByText("Comment kept")).toHaveLength(1);
+  });
+
+  const req = (id: string) => ({ id, statement: `Must ${id}`, rationale: "why", acceptanceCriteria: ["ok"] });
+  const specOf = (...ids: string[]) => ({ ...spec, requirements: ids.map(req) });
+
+  it("resolves an old position-only requirement comment through its own version", () => {
+    const a = art("spec", specOf("R1", "R2"));
+    const b = v2(a, specOf("R2", "R1"));
+    seedChain(a, b, thread({ stepIndex: 0, sectionId: "requirement" }));
+    render(<SpecArtifact artifact={b} />);
+    expect(screen.getByRole("button", { name: "Hide 2 comments on requirement R1" })).toBeInTheDocument();
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
+  });
+
+  it.each([["still there", ["R1"]], ["gone", ["R9"]]])("the panel shows a requirement comment once when the requirement is %s", async (_name, ids) => {
+    const a = art("spec", specOf("R1"));
+    const b = v2(a, specOf(...ids));
+    seedChain(a, b, thread({ requirementId: "R1" }));
+    useArtifactStore.setState({ selectedArtifactId: b.id });
+    render(<ArtifactPanel />);
+    await screen.findByText(`Must ${ids[0]}`, {}, { timeout: 5000 }); // the renderer loads lazily
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
   });
 });

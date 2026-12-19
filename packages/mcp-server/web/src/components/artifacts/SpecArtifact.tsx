@@ -7,6 +7,8 @@ import { OpenQuestionSection } from "./OpenQuestionSection";
 import { ArtifactVisuals } from "../ArtifactVisuals";
 import { ArtifactStatusActions } from "./ArtifactStatusActions";
 import { ExecutionStrip, StepStatusMarker, NON_EXECUTABLE_STATUSES, SupersededProgressCue, RevisionRequestedProgressCue, isClosedWithSuccessor } from "./ExecutionProgress";
+import { useArtifactStore } from "../../stores/artifact";
+import { requirementIndexFor } from "../../lib/requirementThreads";
 import { useChainComments } from "../../hooks/useChainComments";
 import { useWriteLock } from "../../hooks/useWriteLock";
 import { BriefExceptionsSection } from "../BriefExceptions";
@@ -195,13 +197,9 @@ function RequirementRow({
   // stepIndex+sectionId shape so existing comments still count. The old
   // filter ALSO demanded sectionId, which CommentTrigger never sent — so
   // comment counts on requirements could never increment (verified bug).
-  const reqComments = comments.filter(
-    (c) =>
-      c.target.requirementId != null
-        ? c.target.requirementId === requirement.id
-        : c.target.stepIndex === index &&
-          (c.target.sectionId === "requirement" || c.target.sectionId == null),
-  );
+  // A position from an earlier version is resolved through that version's id.
+  const artifacts = useArtifactStore((s) => s.artifacts);
+  const reqComments = comments.filter((c) => requirementIndexFor(artifact, artifacts, c) === index);
 
   return (
     <div className="px-3 py-2.5 bg-surface-secondary border border-white/[0.06] rounded-lg">
@@ -224,11 +222,13 @@ function RequirementRow({
             <AskTrigger
               artifactId={artifact.id}
               target={{ requirementId: requirement.id, stepIndex: index, sectionId: "requirement" }}
+              scopedComments={reqComments}
               threadShown
             />
             <CommentTrigger
               artifactId={artifact.id}
               target={{ requirementId: requirement.id, stepIndex: index, sectionId: "requirement" }}
+              scopedComments={reqComments}
               existingCount={reqComments.length}
               threadShown
             />
