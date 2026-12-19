@@ -412,3 +412,14 @@ h1, h2, h3, h4, h5, h6 {
 }
 .dp-mermaid g.dp-skel-unknown :is(rect, polygon, circle, ellipse, path) { stroke-dasharray: 1 3; }
 .dp-mermaid text.dp-skel-glyph { font-size: 11px; fill: currentColor; pointer-events: none; }
+
+/* A pinned action bar stops at the pane's bottom padding (p-4); cover that
+   strip so the content scrolling behind doesn't show under the bar. */
+[data-dp-pane] [data-dp-sticky-chrome]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: 1rem;
+  background: inherit;
+}

@@ -341,6 +341,24 @@ export async function handleCheckFeedback(ctx: ToolContext, args: any): Promise<
   }
 }
 
+const PROCEED = "You may proceed with implementation.";
+const PROCEED_WITH_OTHER_WORK = "You may proceed with other work.";
+
+/** A title as one short line: it can't start a line of its own in the report. */
+function shortTitle(title: string): string {
+  const line = title.replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+}
+
+/** Names the newest rejected work. */
+function standingRejectedClause(rejected: Artifact[]): string[] {
+  if (rejected.length === 0) return [];
+  const NAMED = 3;
+  const names = rejected.slice(-NAMED).reverse().map((a) => `"${shortTitle(a.title)}" (${a.type}, ${a.id})`).join(", ");
+  const more = rejected.length > NAMED ? ` and ${rejected.length - NAMED} more` : "";
+  return [`Still REJECTED, do NOT apply: ${names}${more}.`];
+}
+
 const STOP_ENDED_REVIEW = "Stop polling this ended review.";
 const ENDED_REVIEW_HEADER = `Review ended.\n\nSuggested action: ${STOP_ENDED_REVIEW}`;
 
@@ -403,7 +421,7 @@ function annotateResult(
     // human answer exists that it hasn't seen.
     const heldAction = `Something is held for a live subagent (${heldLines.join("; ")}) — don't treat this as clear; call check_feedback again.`;
     if (!ended && sc.status === "proceed") {
-      text = text.replace("Suggested action: You may proceed with implementation.", `Suggested action: ${heldAction}`);
+      for (const go of [PROCEED, PROCEED_WITH_OTHER_WORK]) text = text.replace(`Suggested action: ${go}`, () => `Suggested action: ${heldAction}`);
       sc = { ...sc, status: "held", suggestedAction: heldAction };
     }
     sc = { ...sc, heldBackFor: heldStructured.map((h) => h.label), held: heldStructured };
@@ -702,7 +720,9 @@ async function assembleCheckFeedback(
       // #190 A2 — `explainer` joins too: a rejected explainer ("this walk-through
       // is wrong / misleading") must get "Do NOT apply", not "You may proceed".
       // #680 — a rejected `page` likewise gets "Do NOT apply".
-      ["code_change", "spec", "research", "decision", "changeset", "debrief", "explainer", "page"].includes(a.type) &&
+      // `plan` too: a rejected plan is closed, so the sent-back-plan clause
+      // skips it and nothing else stopped "You may proceed".
+      ["code_change", "spec", "research", "decision", "changeset", "debrief", "explainer", "page", "plan"].includes(a.type) &&
       !ctx.state.reportedRejectedVerdicts.has(a.id),
   );
   for (const a of freshlyRejected) ctx.state.reportedRejectedVerdicts.add(a.id);
@@ -760,7 +780,7 @@ async function assembleCheckFeedback(
   // beside "You may proceed with implementation." Derived from the SAME delivered
   // set the "Human comments (N)" prose block renders, so the payload agrees with
   // itself (Q3's invariant).
-  const commentOnlyOnClosed: Array<{ id: string; artifactId: string }> = [];
+  const commentOnlyOnClosed: Array<{ id: string; artifactId: string; status: string | undefined }> = [];
 
   // Unacknowledged comments (reuse the single drain snapshot fetched above)
   const sessionMessages = allComments.filter((c) => c.target.artifactId === "__session__");
@@ -835,7 +855,7 @@ async function assembleCheckFeedback(
             const onArtifactId = effectivePageAnchor(c).artifactId;
             const targetStatus = artsForTargets.find((x) => x.id === onArtifactId)?.status;
             if (isClosedArtifactStatus(targetStatus)) {
-              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId });
+              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId, status: targetStatus });
             }
           }
           break;
@@ -953,7 +973,7 @@ async function assembleCheckFeedback(
   // human-comments block above; this makes the verdict unmissable so the
   // agent doesn't apply a rejected change.
   if (freshlyRejected.length > 0) {
-    const list = freshlyRejected.map((a) => `"${a.title}" (${a.type})`).join(", ");
+    const list = freshlyRejected.map((a) => `"${shortTitle(a.title)}" (${a.type})`).join(", ");
     const rejection = `❌ REJECTED (${freshlyRejected.length}): ${list}\nThe human rejected ${freshlyRejected.length === 1 ? "this" : "these"} — do NOT apply.`;
     guidance(`${rejection} Revise the approach or propose a different one (see their comment above for why).`, rejection);
   }
@@ -1199,7 +1219,7 @@ async function assembleCheckFeedback(
     const lines = structuredStatusChanges.map((s) => {
       const marker = s.status === "approved" ? "✅ RESOLVED" : s.status === "rejected" ? "❌ RESOLVED" : "🔔 RESOLVED";
       const from = s.previousStatus ? ` (was ${s.previousStatus})` : "";
-      return `${marker}: ${s.id} (${s.type}) "${s.title}" — ${s.status}${from}`;
+      return `${marker}: ${s.id} (${s.type}) "${shortTitle(s.title)}" — ${s.status}${from}`;
     });
     parts.push(`Human review verdicts (${changed.length}) — resolved BY ID:\n${lines.join("\n")}`);
   }
@@ -1535,7 +1555,7 @@ async function assembleCheckFeedback(
   // to ship", and it must survive any amount of competing noise.
   let safetyClause: string | null = null;
   if (freshlyRejected.length > 0) {
-    baseClause = `Do NOT apply — the human REJECTED ${freshlyRejected.map((a) => `"${a.title}"`).join(", ")}. Revise the approach or propose an alternative.`;
+    baseClause = `Do NOT apply — the human REJECTED ${freshlyRejected.map((a) => `"${shortTitle(a.title)}"`).join(", ")}. Revise the approach or propose an alternative.`;
     safetyClause = baseClause;
   } else if (pendingArts.some((a) => a.type === "code_change")) {
     baseClause = "Wait for the code change review before applying the edit.";
@@ -1643,8 +1663,16 @@ async function assembleCheckFeedback(
     // as follow-up input (matching the #187 guidance below), NOT a reopened
     // review — the verdict stands, but "proceed" must not.
     const n = commentOnlyOnClosed.length;
+    const left = `The human left ${n === 1 ? "a comment" : `${n} comments`} on`;
+    // Say what the human decided: "approved" must never describe rejected work.
+    // A rejection outranks any other closed status in the same poll.
+    const rejected = commentOnlyOnClosed.some((c) => c.status === "rejected");
+    const allRejected = commentOnlyOnClosed.every((c) => c.status === "rejected");
+    const allApproved = commentOnlyOnClosed.every((c) => c.status === "approved");
     blockingClauses.push(
-      `The human left ${n === 1 ? "a comment" : `${n} comments`} on an already-approved artifact (see "Human comments" below) — read ${n === 1 ? "it" : "them"} and address as new input (answer_question, or present a revision if it genuinely warrants one) before treating this as done. This is follow-up feedback, not a reopened review.`,
+      rejected
+        ? `${left} ${allRejected ? "a REJECTED artifact" : "closed artifacts, including one the human REJECTED"} (see "Human comments" below) — read ${n === 1 ? "it; it" : "them; they"} may hold the reason for the rejection. The rejection stands: do NOT apply the rejected work. Answer (answer_question) or propose a different approach.`
+        : `${left} ${allApproved ? "an already-approved artifact" : "a closed artifact"} (see "Human comments" below) — read ${n === 1 ? "it" : "them"} and address as new input (answer_question, or present a revision if it genuinely warrants one) before treating this as done. This is follow-up feedback, not a reopened review.`,
     );
   }
 
@@ -1777,9 +1805,13 @@ async function assembleCheckFeedback(
     const remaining = orderedClauses.length - kept.length;
     cappedClauses = remaining > 0 ? [...kept, `(+${remaining} more below.)`] : kept;
   }
+  // The verdict above is announced once, but a rejection is final: rejected
+  // work can't be revised, only followed by something new. Reading STATE, so a
+  // later poll never turns it back into a plain go-ahead.
+  const standingRejected = allArtifacts.filter((a) => a.status === "rejected");
   const suggestedAction = hasBlocking
     ? cappedClauses.join(" ")
-    : ["You may proceed with implementation.", ...advisoryClauses].join(" ");
+    : [standingRejected.length > 0 ? PROCEED_WITH_OTHER_WORK : PROCEED, ...standingRejectedClause(standingRejected), ...advisoryClauses].join(" ");
 
   // The preamble is UNSHIFTED (it used to be the first push): the emitted prose
   // order is identical, the state it summarizes is now complete.

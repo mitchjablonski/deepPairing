@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { Artifact, Comment, Request } from "@deeppairing/shared";
 import { countUnansweredQuestions } from "@deeppairing/shared";
 import { computeAttention, isDelegateBriefArtifact, orderedPendingArtifacts, type AttentionInput, type SummaryLane } from "../attention";
+import { ifIgnoredFor } from "../attentionCopy";
 import { computePending, REVIEWABLE_TYPES } from "../pending";
 import { parseReviewMode, selectGoverningBrief } from "../governingBrief";
 
@@ -294,6 +295,8 @@ describe("own-code review pages", () => {
     const artifacts = [diff, other, page];
     const a = computeAttention({ artifacts, visibleSelectedArtifactId: page.id });
     expect(a.next).toMatchObject({ id: page.id, kind: "review" });
+    expect(ifIgnoredFor(a.next!, "live")).toBe("The code it introduces comes next and still needs your approval");
+    expect(ifIgnoredFor(a.lanes.decide[2]!, "live")).toBe("Not blocking — Claude can keep working");
     expect(a.line.primary.item).toBe(a.next);
     expect(a.lanes.decide.map((i) => [i.id, i.kind])).toEqual([
       ["page", "review"], ["diff", "review-blocking"], ["other", "review"],

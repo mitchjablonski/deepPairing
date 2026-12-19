@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MERMAID_RENDERER_DOC, mermaidRendererCsp, mountStaticUi } from "../static-ui.js";
+import { companionCsp, MERMAID_RENDERER_DOC, mermaidRendererCsp, mountStaticUi } from "../static-ui.js";
 import { cors } from "hono/cors";
 import { corsAllowedOrigin } from "../origin-policy.js";
 
@@ -63,6 +63,14 @@ describe("mountStaticUi — bootstrap injection contract", () => {
     const body = await res.text();
     expect(body).toContain(INJECTION);
     expect(body).toContain(`${INJECTION}</head>`); // placed immediately before </head>
+  });
+
+  it("lets the companion's frames load the diagram renderer and nothing else", async () => {
+    for (const url of ["/", "/some/deep/link"]) {
+      const res = await app.request(url, { headers: { Host: "127.0.0.1:20001" } });
+      expect(res.headers.get("content-security-policy")).toBe("frame-src http://127.0.0.1:20001/mermaid-renderer.html");
+    }
+    for (const host of ["evil; script-src *", "[::1]:20001", undefined]) expect(companionCsp(host)).toBe("frame-src 'self'");
   });
 
   it("GET /index.html (explicit) injects", async () => {

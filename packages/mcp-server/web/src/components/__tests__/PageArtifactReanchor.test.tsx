@@ -113,10 +113,16 @@ function fakeFrameWindow() {
   return win;
 }
 
+/** As the annotator does: name the frame document the message comes from. */
+const named = (data: unknown) =>
+  data && typeof data === "object" && !("doc" in data)
+    ? { ...data, doc: document.querySelector("iframe[data-dp-doc]")?.getAttribute("data-dp-doc") }
+    : data;
+
 function fromFrame(source: unknown, data: unknown, opts: { frameFocused?: boolean } = {}) {
   const dispatch = () =>
     act(() => {
-      window.dispatchEvent(new MessageEvent("message", { data, source: source as MessageEventSource }));
+      window.dispatchEvent(new MessageEvent("message", { data: named(data), source: source as MessageEventSource }));
     });
   if (opts.frameFocused === false) return dispatch();
   Object.defineProperty(document, "activeElement", { get: () => frame(), configurable: true });

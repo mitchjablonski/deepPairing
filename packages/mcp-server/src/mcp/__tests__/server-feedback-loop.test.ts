@@ -387,9 +387,11 @@ describe("MCP Tool Handlers — feedback loop", () => {
       expect(first.text).toContain("REJECTED");
       expect(first.text).not.toContain("You may proceed with implementation.");
 
-      // reported exactly once — the next check no longer re-emits the rejection
+      // Announced exactly once, but the rejection still stands on later checks.
       const second = await callTool("check_feedback");
-      expect(second.text).not.toContain("REJECTED");
+      expect(second.text).not.toContain("❌ REJECTED");
+      expect(second.text).not.toContain("You may proceed with implementation.");
+      expect(second.text).toContain("You may proceed with other work. Still REJECTED, do NOT apply:");
     });
 
     it("returns unacknowledged comments", async () => {

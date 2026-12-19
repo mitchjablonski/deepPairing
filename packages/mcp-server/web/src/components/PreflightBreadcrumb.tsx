@@ -176,24 +176,27 @@ export function PreflightBreadcrumb({ artifactId, onboarding = true }: Preflight
     // with consideredCount > 0 lands (cross-artifact, not just this one).
     // Once the project has a non-empty trace, the user has a ledger; the
     // "your ledger is empty" copy is moot.
+    // Visited panes stay mounted and all listen: each drops its own note, even
+    // when another has already saved the dismissal.
+    const noLongerEmpty = () => {
+      if (!readBootstrapDismissed(projectRoot)) writeBootstrapDismissed(projectRoot);
+      setBootstrapDismissed(true);
+    };
     const handler = (evt: Event) => {
       const detail = (evt as CustomEvent).detail as
         | { artifactId?: string; trace?: PreflightTrace }
         | undefined;
       if (!detail) return;
-      if (detail.trace && (detail.trace.consideredCount ?? 0) > 0) {
-        if (!readBootstrapDismissed(projectRoot)) {
-          writeBootstrapDismissed(projectRoot);
-          setBootstrapDismissed(true);
-        }
-      }
+      if (detail.trace && (detail.trace.consideredCount ?? 0) > 0) noLongerEmpty();
       if (detail.artifactId !== artifactId) return;
       if (detail.trace) setTrace(detail.trace);
     };
     window.addEventListener("dp:preflight-trace", handler as EventListener);
+    window.addEventListener("dp:ledger-write", noLongerEmpty);
     return () => {
       ac.abort();
       window.removeEventListener("dp:preflight-trace", handler as EventListener);
+      window.removeEventListener("dp:ledger-write", noLongerEmpty);
     };
   }, [artifactId, projectRoot]);
 

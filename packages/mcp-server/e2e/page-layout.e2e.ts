@@ -160,3 +160,80 @@ test("back to the list returns to the clicked row when a composer was open", asy
     await daemon.close(info);
   }
 });
+
+test("the header stays inside a phone screen and nothing shows under the action bar", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-edges";
+  try {
+    await daemon.post(session, "register", { title: "Edges" });
+    await daemon.post(session, "artifacts", { id: "edges", type: "page", title: "Orientation page for the cache", content: { title: "Orientation page for the cache", html: HTML } });
+    const pane = page.locator('[data-dp-pane][data-artifact-id="edges"]:not([inert])');
+    const header = pane.getByTestId("artifact-header");
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(`${daemon.baseURL}/?session=${session}`);
+      await expect(pane.locator("iframe")).toBeVisible({ timeout: 15_000 });
+      const status = header.getByText(/awaiting review/);
+      expect((await status.boundingBox())!.height, `status lines at ${width}`).toBeLessThan(30);
+      const right = await header.evaluate((el) => Math.max(...[...el.querySelectorAll("*")].map((c) => c.getBoundingClientRect().right)));
+      const edge = await pane.evaluate((el) => el.getBoundingClientRect().left + el.clientWidth);
+      expect(right, `header edge at ${width}`).toBeLessThanOrEqual(edge);
+      // Scrolled part way, every point from the bar down to the pane's edge is the bar.
+      await pane.evaluate((el) => (el.scrollTop = 120));
+      const seen = await pane.evaluate((el) => {
+        const bar = el.querySelector("[data-dp-sticky-chrome]")!;
+        const b = bar.getBoundingClientRect();
+        const end = el.getBoundingClientRect().bottom;
+        const out: string[] = [];
+        for (let y = b.bottom + 1; y < end - 1; y += 2) {
+          const hit = document.elementFromPoint(b.left + b.width / 2, y);
+          if (!hit || !bar.contains(hit)) out.push(`${Math.round(y - b.bottom)}px below: ${hit?.tagName}`);
+        }
+        return out;
+      });
+      expect(seen, `under the bar at ${width}`).toEqual([]);
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});
+
+test("Reply on a question opens its composer on screen", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-reply";
+  const html = "<h1>Plan</h1>" + [...Array(25).keys()].map((i) => `<p id="q${i}" data-dp-question>Question ${i}: right?</p><p>${"Text ".repeat(200)}</p>`).join("");
+  try {
+    await daemon.post(session, "register", { title: "Reply in view" });
+    await daemon.post(session, "artifacts", { id: "reply", type: "page", title: "Plan", content: { title: "Plan", html } });
+    const pane = page.locator('[data-dp-pane][data-artifact-id="reply"]:not([inert])');
+    const composer = pane.getByTestId("page-anchor-composer");
+    for (const width of [1280, 900, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(`${daemon.baseURL}/?session=${session}`);
+      // Twice: a second Reply reopens a composer that is already there.
+      for (const i of [20, 3]) {
+        const reply = pane.getByRole("button", { name: new RegExp(`^Reply to: Question ${i}:`) });
+        await expect(reply).toBeVisible({ timeout: 15_000 });
+        await reply.focus();
+        await page.keyboard.press("Enter");
+        await expect(composer.locator("textarea")).toBeFocused();
+        const covered = () =>
+          composer.evaluate((el) =>
+            [el.querySelector("textarea")!, ...el.querySelectorAll("button")]
+              .filter((c) => c.getClientRects().length > 0)
+              .filter((c) => {
+                const r = c.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return !hit || !el.contains(hit);
+              })
+              .map((c) => c.textContent || c.tagName),
+          );
+        await expect.poll(covered, { message: `hidden composer controls at ${width}, question ${i}` }).toEqual([]);
+      }
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});

@@ -122,6 +122,10 @@ describe("sanitizePageHtml — document attributes on the wrappers", () => {
     expect(page.bodyAttrs).toEqual({});
   });
 
+  it("a frameset page cleans to nothing instead of failing", () => {
+    expect(clean('<html><frameset cols="50%,50%"><frame src="a.html"></frameset></html>')).not.toMatch(/frame/i);
+  });
+
   it("isSafeInlineStyle", () => {
     expect(isSafeInlineStyle("color: red; padding: 4px")).toBe(true);
     for (const bad of ["background: URL(x)", "x: expression(1)", "@import 'x'", "behavior: url(x.htc)", "-moz-binding: x", "content: '\\61'"]) {

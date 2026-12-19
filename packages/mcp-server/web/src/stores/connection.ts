@@ -1021,7 +1021,13 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         case "ledger_write":
           // O7: taste compounds as the user works — surface each write so
           // the Philosophy Ledger stops being "visible on demand" and
-          // becomes felt in the moment it grows.
+          // becomes felt in the moment it grows. The "ledger is empty" note and
+          // the ledger's counts update too, not only at the next proposal.
+          import("./ledger").then(({ useLedgerStore }) => {
+            if (!isCurrent(messageConnection, messageSession)) return;
+            if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("dp:ledger-write"));
+            void useLedgerStore.getState().refetch();
+          });
           import("./toast").then(({ useToastStore }) => {
             if (!isCurrent(messageConnection, messageSession)) return;
             const verb = data.kind === "approved" ? "prefer" : "avoid";

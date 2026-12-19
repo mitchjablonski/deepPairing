@@ -34,6 +34,7 @@ import {
   askAnchor,
   buildChangesMessage,
   acceptOpenLink,
+  isFromDoc,
   isReadyMessage,
   isTogglePointingMessage,
   acceptFrameKey,
@@ -634,6 +635,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     function onMessage(event: MessageEvent) {
       const element = iframeRef.current;
       const frame = element?.contentWindow;
+      // Only the document we built for this frame, not whatever it shows now.
+      if (!isFromDoc(event, frame, frameDocRef.current)) return;
       const anchor = acceptAnchorMessage(event, frame);
       if (anchor) {
         // Pointing is off (clicks belong to the page), the artifact is
@@ -908,6 +911,22 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     }
   }, [frameFocusNonce, frameOwnsFocus, postToFrame]);
 
+  // Reply on a question, in a narrow window: the whole composer goes on screen,
+  // not only the text box it focuses. Reaching the end of the review makes the
+  // pinned action bar grow over it, so place it again when the bar settles.
+  useEffect(() => {
+    if (!explicitOpen || wideRef.current) return;
+    const show = () => composerBoxRef.current?.scrollIntoView?.({ block: "nearest" });
+    show();
+    const bar = rootRef.current?.querySelector("[data-dp-sticky-chrome]");
+    if (!bar || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(show);
+    ro.observe(bar);
+    const stop = () => { clearTimeout(timer); ro.disconnect(); };
+    const timer = setTimeout(stop, 1000); // after that, scrolling is yours
+    return stop;
+  }, [explicitOpen, openNonce]);
+
   const onRunningChange = useCallback((r: boolean) => setRunning(r), []);
 
   /** Step to the next/previous change the frame could find (all of them until
@@ -1026,7 +1045,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   }, [reviewViewport, pinPositions]);
   useEffect(() => {
     function onMessage(event: MessageEvent) {
-      const p = acceptPinPositions(event, iframeRef.current?.contentWindow);
+      const frame = iframeRef.current?.contentWindow;
+      if (!isFromDoc(event, frame, frameDocRef.current)) return;
+      const p = acceptPinPositions(event, frame);
       if (!p) return;
       pinPositions.set(p);
       checkPinOnScreen();
@@ -1476,7 +1497,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const ask = asks[index];
     const anchor = ask ? askAnchor(ask) : null;
     if (!ask || !anchor || readOnly) return;
-    postToFrame({ dp: "focus-ask", index, locator: ask.locator });
+    postToFrame({ dp: "focus-ask", index, locator: ask.locator, ...(wideRef.current ? {} : { block: "end" }) });
     acceptingFrame.current = null;
     setDraft({ ...anchor, version: artifact.version });
     setExplicitOpen(true);
@@ -1522,7 +1543,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const composer =
     draft ? (
       <div
-        className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2"
+        // The scroll margin keeps its buttons above the pinned action bar.
+        className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2 scroll-mb-48"
         ref={attachComposer}
         role="group"
         aria-label="Comment composer"
