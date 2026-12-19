@@ -70,7 +70,7 @@ describe("mountStaticUi — bootstrap injection contract", () => {
       const res = await app.request(url, { headers: { Host: "127.0.0.1:20001" } });
       expect(res.headers.get("content-security-policy")).toBe("frame-src http://127.0.0.1:20001/mermaid-renderer.html");
     }
-    expect(companionCsp("evil; script-src *")).toBe("frame-src 'self'");
+    for (const host of ["evil; script-src *", "[::1]:20001", undefined]) expect(companionCsp(host)).toBe("frame-src 'self'");
   });
 
   it("GET /index.html (explicit) injects", async () => {

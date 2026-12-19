@@ -137,6 +137,12 @@ function strip(doc: Document): boolean {
   return removed;
 }
 
+/** The markup inside head and body. Either can be missing: a frameset page has
+ *  no body once its frameset is dropped. */
+function inner(doc: Document): string {
+  return (doc.head?.innerHTML ?? "") + (doc.body?.innerHTML ?? "");
+}
+
 /** How many times markup may change under re-parsing before it is refused. */
 const MAX_PASSES = 8;
 /** Shown in place of a page whose markup never settles. */
@@ -155,11 +161,11 @@ export function sanitizePageHtml(html: string): SanitizedPage {
   const doc = new DOMParser().parseFromString(html, "text/html");
   strip(doc);
   const attrs = { htmlAttrs: safeRootAttrs(doc.documentElement), bodyAttrs: safeRootAttrs(doc.body) };
-  let out = doc.head.innerHTML + doc.body.innerHTML;
+  let out = inner(doc);
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const again = new DOMParser().parseFromString(`<!doctype html><html><head></head><body>${out}</body></html>`, "text/html");
     if (!strip(again)) return { html: out, ...attrs };
-    out = again.head.innerHTML + again.body.innerHTML;
+    out = inner(again);
   }
   return { html: UNSAFE_MARKUP_NOTE, htmlAttrs: {}, bodyAttrs: {} };
 }

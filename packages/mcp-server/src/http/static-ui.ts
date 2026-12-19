@@ -79,7 +79,8 @@ export function mermaidRendererCsp(host: string | undefined): string {
  * another site, before or after Run, is stopped by the browser.
  */
 export function companionCsp(host: string | undefined): string {
-  const own = host && /^[A-Za-z0-9.\-[\]:]+$/.test(host) ? `http://${host}${MERMAID_RENDERER_DOC}` : "'self'";
+  // A CSP source can't name an IPv6 address, so those fall back to 'self'.
+  const own = host && /^[A-Za-z0-9.-]+(:\d+)?$/.test(host) ? `http://${host}${MERMAID_RENDERER_DOC}` : "'self'";
   return `frame-src ${own}`;
 }
 

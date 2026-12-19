@@ -266,8 +266,8 @@ export function PrototypeFrame({
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-2 text-[10px] text-text-muted">
-        <span className="px-1.5 py-0.5 rounded bg-surface-elevated">🔒 sandboxed · no network</span>
-        <span>Agent-generated — runs in an isolated frame.</span>
+        <span className="px-1.5 py-0.5 rounded bg-surface-elevated">🔒 sandboxed · {running ? "web requests blocked" : "no network"}</span>
+        <span>{running ? "Its scripts are running. Treat them like any code your agent wrote." : "Agent-generated — runs in an isolated frame."}</span>
         {captionNote}
       </div>
 

@@ -1139,7 +1139,7 @@ describe("annotator main — pointing keeps the page navigable (#714)", () => {
 describe("annotator script string", () => {
   it("calls preventDefault on link clicks and posts to the parent with targetOrigin '*'", () => {
     expect(ANNOTATOR_SCRIPT).toContain("preventDefault");
-    expect(ANNOTATOR_SCRIPT).toContain('parent.postMessage(msg, "*")');
+    expect(ANNOTATOR_SCRIPT).toContain('parent.postMessage({ ...msg, doc: docId }, "*")');
   });
 
   it("never builds DOM from strings (no innerHTML / insertAdjacentHTML / document.write)", () => {

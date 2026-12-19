@@ -344,4 +344,17 @@ describe("annotator scrubs its document id before page script can run (#727)", (
     // current-document check (doc === frameDocRef.current) drops it.
     expect(accept({ ...forged, doc: "ffffffffffffffffffffffffffffffff" })?.doc).not.toBe(DOC);
   });
+
+  it("a setter the page puts on Object.prototype never sees the id", async () => {
+    const seen: unknown[] = [];
+    Object.defineProperty(Object.prototype, "doc", { configurable: true, set(v) { seen.push(v); }, get() { return undefined; } });
+    try {
+      browserDispatch(window, scriptErrorEvent("SyntaxError"));
+      await settle();
+    } finally {
+      delete (Object.prototype as { doc?: unknown }).doc;
+    }
+    expect(Object.getOwnPropertyDescriptor(lastDiag(), "doc")?.value).toBe(DOC);
+    expect(seen).toEqual([]);
+  });
 });

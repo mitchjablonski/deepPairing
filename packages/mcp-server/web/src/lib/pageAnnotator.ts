@@ -956,7 +956,9 @@ function own(el) {
   for (var n = el; n && dGet(dNodeType, n, "nodeType") === 1; n = dGet(dParentEl, n, "parentElement")) if (dWsHas(ownNodes, n)) return true;
   return false;
 }
-function post(msg) { msg.doc = docId; try { parent.postMessage(msg, "*"); } catch (e) { /* parent gone */ } }
+/* The id is added in a fresh literal: assigning it could run a setter the page
+ *  put on Object.prototype after Run and hand it the id. */
+function post(msg) { try { parent.postMessage({ ...msg, doc: docId }, "*"); } catch (e) { /* parent gone */ } }
 /** #714 gap 12 — this document's instance id, put on every message:
  *  srcDoc updates can reuse the frame's WindowProxy, so the parent tells an
  *  old document's late messages from the new document's by this id, not by
@@ -2304,7 +2306,7 @@ function reportDiag() {
   var json = diagSig(body);
   if (json !== lastDiagJson) {
     lastDiagJson = json;
-    post({ dp: "diagnostics", doc: docId, scriptErrors: body.scriptErrors, rejections: body.rejections, resources: body.resources, blocked: body.blocked });
+    post({ dp: "diagnostics", scriptErrors: body.scriptErrors, rejections: body.rejections, resources: body.resources, blocked: body.blocked });
   }
 }
 function scheduleDiag() {
@@ -2313,7 +2315,7 @@ function scheduleDiag() {
 }
 function onReady() {
   if (document.body && ro) { try { ro.observe(document.body); } catch (e) { /* ignore */ } }
-  post({ dp: "ready", doc: docId });
+  post({ dp: "ready" });
   // Ready opens publication: the full current snapshot follows at once,
   // never suppressed by a dedupe from before ready.
   readySent = true;

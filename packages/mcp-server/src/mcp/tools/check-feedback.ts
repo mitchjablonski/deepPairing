@@ -344,11 +344,17 @@ export async function handleCheckFeedback(ctx: ToolContext, args: any): Promise<
 const PROCEED = "You may proceed with implementation.";
 const PROCEED_WITH_OTHER_WORK = "You may proceed with other work.";
 
+/** A title as one short line: it can't start a line of its own in the report. */
+function shortTitle(title: string): string {
+  const line = title.replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+}
+
 /** Names the newest rejected work. */
 function standingRejectedClause(rejected: Artifact[]): string[] {
   if (rejected.length === 0) return [];
   const NAMED = 3;
-  const names = rejected.slice(-NAMED).reverse().map((a) => `"${a.title}" (${a.type}, ${a.id})`).join(", ");
+  const names = rejected.slice(-NAMED).reverse().map((a) => `"${shortTitle(a.title)}" (${a.type}, ${a.id})`).join(", ");
   const more = rejected.length > NAMED ? ` and ${rejected.length - NAMED} more` : "";
   return [`Still REJECTED, do NOT apply: ${names}${more}.`];
 }
@@ -967,7 +973,7 @@ async function assembleCheckFeedback(
   // human-comments block above; this makes the verdict unmissable so the
   // agent doesn't apply a rejected change.
   if (freshlyRejected.length > 0) {
-    const list = freshlyRejected.map((a) => `"${a.title}" (${a.type})`).join(", ");
+    const list = freshlyRejected.map((a) => `"${shortTitle(a.title)}" (${a.type})`).join(", ");
     const rejection = `❌ REJECTED (${freshlyRejected.length}): ${list}\nThe human rejected ${freshlyRejected.length === 1 ? "this" : "these"} — do NOT apply.`;
     guidance(`${rejection} Revise the approach or propose a different one (see their comment above for why).`, rejection);
   }
@@ -1549,7 +1555,7 @@ async function assembleCheckFeedback(
   // to ship", and it must survive any amount of competing noise.
   let safetyClause: string | null = null;
   if (freshlyRejected.length > 0) {
-    baseClause = `Do NOT apply — the human REJECTED ${freshlyRejected.map((a) => `"${a.title}"`).join(", ")}. Revise the approach or propose an alternative.`;
+    baseClause = `Do NOT apply — the human REJECTED ${freshlyRejected.map((a) => `"${shortTitle(a.title)}"`).join(", ")}. Revise the approach or propose an alternative.`;
     safetyClause = baseClause;
   } else if (pendingArts.some((a) => a.type === "code_change")) {
     baseClause = "Wait for the code change review before applying the edit.";
