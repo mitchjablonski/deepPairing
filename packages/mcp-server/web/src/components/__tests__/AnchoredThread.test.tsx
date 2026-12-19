@@ -100,6 +100,14 @@ describe("AnchoredThread", () => {
     expect(screen.getByTestId("anchored-thread")).toHaveTextContent("the cap is documented");
   });
 
+  it("says on screen which thread is which when a finding and its excerpt both have one", () => {
+    const artifact = art("research", findings({ evidence: [{ filePath: "src/retry.ts", lineStart: 3, lineEnd: 3, snippet: "x()", explanation: "e" }] }));
+    seed(artifact, [comment("f", { findingIndex: 0 }), comment("e", { findingIndex: 0, evidenceIndex: 0 })]);
+    render(<ResearchArtifact artifact={artifact} />);
+    expect(screen.getByText("Hide 1 comment on finding 1")).toBeVisible();
+    expect(screen.getByText("Hide 1 comment on src/retry.ts line 3")).toBeVisible();
+  });
+
   it("keeps a rejection reason that happens to end like a bare verdict", () => {
     const target = { findingIndex: 0, sectionId: "verdict" };
     const artifact = art("research", findings());
