@@ -804,7 +804,7 @@ function LiveApp() {
       // #457 D7 (design §7) — Shift+`n` (`N`) goes to the PREVIOUS one, same
       // wrap-around; it was unbound.
       if (e.key === "n" || e.key === "N") {
-        const pending = orderedPendingArtifacts(scopedVisibleArtifacts(store.artifacts));
+        const pending = scopedVisibleArtifacts(orderedPendingArtifacts(store.artifacts));
         if (pending.length === 0) return;
         e.preventDefault();
         const idx = pending.findIndex((a) => a.id === store.selectedArtifactId);

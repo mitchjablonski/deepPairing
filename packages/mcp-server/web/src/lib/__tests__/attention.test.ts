@@ -322,6 +322,19 @@ describe("own-code review pages", () => {
     }
   });
 
+  it("follows a page's actual revisions, stopping at a verdict, fork or different worker", () => {
+    const first = { ...page, status: "superseded" as const };
+    const second = { ...first, id: "v2", parentId: first.id, version: 2 };
+    const latest = { ...page, id: "v3", parentId: second.id, version: 3 };
+    const next = (...versions: Artifact[]) => computeAttention({ artifacts: [diff, first, ...versions] }).next?.id;
+    expect(next(latest, second)).toBe(latest.id);
+    expect(next(latest)).toBe(diff.id);
+    expect(next(second, { ...latest, status: "approved" })).toBe(diff.id);
+    expect(next(second, { ...latest, presentedBy: "someone-else" })).toBe(diff.id);
+    expect(next(second, latest, { ...latest, id: "other" })).toBe(diff.id);
+    expect(next({ ...second, parentId: first.id }, { ...latest, sessionId: "other" })).toBe(diff.id);
+  });
+
   it("inserts a shared page once and ignores the hint for external reviews", () => {
     const chunk = { ...diff, id: "diff2" };
     expect(orderedPendingArtifacts([chunk, page, diff]).map((a) => a.id)).toEqual(["page", "diff", "diff2"]);

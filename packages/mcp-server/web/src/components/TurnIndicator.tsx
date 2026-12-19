@@ -187,7 +187,7 @@ export function TurnIndicator({
     // pending artifact; repeated clicks cycle through them.
     const jumpToPending = () => {
       const store = useArtifactStore.getState();
-      const scoped = orderedPendingArtifacts(scopedVisibleArtifacts(store.artifacts));
+      const scoped = scopedVisibleArtifacts(orderedPendingArtifacts(store.artifacts));
       if (scoped.length === 0) return;
       const idx = scoped.findIndex((a) => a.id === store.selectedArtifactId);
       const next = scoped[(idx + 1) % scoped.length]; // idx=-1 → pending[0]

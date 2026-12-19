@@ -641,6 +641,9 @@ export function coerceChangesetContent(raw: unknown): ChangesetContent {
   // materialized on read either — absent already MEANS local, and writing it
   // in would change the on-disk shape of every legacy artifact that round-trips.
   if (c.reviewIntent === "local" || c.reviewIntent === "external") out.reviewIntent = c.reviewIntent;
+  if (out.reviewIntent !== "external" && typeof c.reviewPageId === "string" && c.reviewPageId.trim()) {
+    out.reviewPageId = c.reviewPageId.trim();
+  }
   const source = coerceChangesetSource(c.source);
   if (source) out.source = source;
   // R4 P-B (#284) — changeset-level visuals ("the shape of what this PR

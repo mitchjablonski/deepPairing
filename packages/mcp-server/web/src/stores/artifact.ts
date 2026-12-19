@@ -798,7 +798,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     if (state.agentFilter === "all" || state.installingSnapshot || (state.pendingOpen?.epoch === state.navigationEpoch) || state.exactNavigationId) return;
     const visible = scopedVisibleArtifacts(state.artifacts);
     if (visible.some((a) => a.id === state.selectedArtifactId)) return;
-    const target = orderedPendingArtifacts(visible)[0] ?? visible[0];
+    const target = scopedVisibleArtifacts(orderedPendingArtifacts(state.artifacts))[0] ?? visible[0];
     if (target) set({ selectedArtifactId: target.id, unreadIds: state.unreadIds.filter((id) => id !== target.id) });
   },
   fulfillPendingOpen: () => {
@@ -830,7 +830,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
   chooseAgentFilter: (owner) => set((state) => {
     const visible = scopedVisibleArtifacts(state.artifacts, owner);
     const current = visible.find((a) => a.id === state.selectedArtifactId);
-    const target = current ?? orderedPendingArtifacts(visible)[0] ?? visible[0];
+    const target = current ?? scopedVisibleArtifacts(orderedPendingArtifacts(state.artifacts), owner)[0] ?? visible[0];
     const id = target?.id ?? null;
     // Empty transient scopes clear the pane without erasing bound visit intent.
     if (id !== null) persistLiveSelection(state, id);
@@ -1804,6 +1804,6 @@ export function advanceOwnedNavigation(owner: ReturnType<typeof captureNavigatio
   if (owner.selected !== artifactId || s.navigationEpoch !== owner.epoch || s.filterBinding?.sessionId !== owner.binding?.sessionId ||
       s.filterBinding?.projectRoot !== owner.binding?.projectRoot || s.selectedArtifactId !== owner.selected ||
       r.active !== owner.replay || r.cursor !== owner.cursor || r.active) return;
-  const next = orderedPendingArtifacts(scopedVisibleArtifacts(s.artifacts)).find((a) => a.id !== artifactId);
+  const next = scopedVisibleArtifacts(orderedPendingArtifacts(s.artifacts)).find((a) => a.id !== artifactId);
   if (next) s.openArtifact(next.id);
 }

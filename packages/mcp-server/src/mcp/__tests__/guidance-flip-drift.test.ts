@@ -469,11 +469,15 @@ describe("page-first reviews — the default is taught everywhere, with its limi
   const read = (rel: string) => flat(fs.readFileSync(path.join(root, rel), "utf-8").replace(/\\`/g, "`"));
 
   it("SKILL, both init protocols and the tool description name the page as the review default", async () => {
-    const desc = (await readToolDescriptions())["present_page"]!;
+    const tools = await readToolDescriptions();
+    const desc = tools["present_page"]!;
+    expect(tools["present_changeset"]).toContain("reviewPageId");
+    expect(tools["present_changeset"]).toContain("Approving the page never approves the code");
     expect(flat(readSkill())).toContain("## When your pair asks for a review, lead with a page");
     for (const text of [flat(readSkill()), read("packages/mcp-server/deeppairing.md"), read("packages/mcp-server/src/cli/init.ts")]) {
       expect(text).toContain("**the DEFAULT when your pair asks for a review**");
       expect(text).toMatch(/Approving the page never approves the code/);
+      expect(text).toContain("reviewPageId");
       expect(text).toMatch(/neutral title[^.]*and no `concept`/);
       expect(text).toMatch(/couldn't check/);
     }

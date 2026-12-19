@@ -207,26 +207,43 @@ const FAILURE_ORDER: [keyof NonNullable<AttentionInput["system"]>, FailureKind][
  * Insert it once at the first paired diff's slot, after ranking. A pairwise
  * sort override would be intransitive with a third, unrelated blocker. */
 function withReviewPages(ranked: AttentionItem[], artifacts: Artifact[]): AttentionItem[] {
-  const pairs = new Map<string, string>();
+  const pairs = new Map<string, { diff: Artifact; pageId: string }>();
   for (const a of artifacts) {
     if (a.type !== "changeset" || a.status !== "draft" || isExternalChangeset(a)) continue;
     const pageId = (a.content as { reviewPageId?: unknown } | null)?.reviewPageId;
-    if (typeof pageId === "string" && pageId) pairs.set(a.id, pageId);
+    if (typeof pageId === "string" && pageId) pairs.set(a.id, { diff: a, pageId });
   }
   if (!pairs.size) return ranked;
-  const byId = new Map(artifacts.map((a) => [a.id, a]));
+  // As in resolveToLiveId, follow only explicit supersessions. A fork,
+  // missing version or change of worker is not a reliable review link.
+  const pages = new Map<string, Artifact>();
+  const successor = new Map<string, Artifact | null>();
+  for (const page of artifacts) {
+    if (page.type !== "page") continue;
+    pages.set(page.id, page);
+    if (page.parentId) successor.set(page.parentId, successor.has(page.parentId) ? null : page);
+  }
+  function livePage({ diff, pageId }: { diff: Artifact; pageId: string }): string | undefined {
+    const seen = new Set<string>();
+    let page = pages.get(pageId);
+    while (page && diff.sessionId && page.sessionId === diff.sessionId && page.presentedBy === diff.presentedBy) {
+      if (page.status === "draft") return page.id;
+      if (page.status !== "superseded" || seen.has(page.id)) break;
+      seen.add(page.id);
+      page = successor.get(page.id) ?? undefined;
+    }
+    return undefined;
+  }
   const items = new Map(ranked.map((item) => [item.id, item]));
   const moved = new Set<string>();
   const ordered: AttentionItem[] = [];
   for (const item of ranked) {
     if (moved.has(item.id)) continue;
-    const pageId = pairs.get(item.id);
+    const pair = pairs.get(item.id);
+    const pageId = pair && livePage(pair);
     if (pageId && !moved.has(pageId)) {
-      const page = byId.get(pageId);
-      const diff = byId.get(item.id);
       const intro = items.get(pageId);
-      if (intro && page?.type === "page" && diff?.sessionId && page.sessionId === diff.sessionId &&
-          page.presentedBy === diff.presentedBy) {
+      if (intro) {
         ordered.push(intro);
         moved.add(pageId);
       }
