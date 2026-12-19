@@ -160,3 +160,41 @@ test("back to the list returns to the clicked row when a composer was open", asy
     await daemon.close(info);
   }
 });
+
+test("the header stays inside a phone screen and nothing shows under the action bar", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-edges";
+  try {
+    await daemon.post(session, "register", { title: "Edges" });
+    await daemon.post(session, "artifacts", { id: "edges", type: "page", title: "Orientation page for the cache", content: { title: "Orientation page for the cache", html: HTML } });
+    const pane = page.locator('[data-dp-pane][data-artifact-id="edges"]:not([inert])');
+    const header = pane.getByTestId("artifact-header");
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(`${daemon.baseURL}/?session=${session}`);
+      await expect(pane.locator("iframe")).toBeVisible({ timeout: 15_000 });
+      const status = header.getByText(/awaiting review/);
+      expect((await status.boundingBox())!.height, `status lines at ${width}`).toBeLessThan(30);
+      const right = await header.evaluate((el) => Math.max(...[...el.querySelectorAll("*")].map((c) => c.getBoundingClientRect().right)));
+      const edge = await pane.evaluate((el) => el.getBoundingClientRect().left + el.clientWidth);
+      expect(right, `header edge at ${width}`).toBeLessThanOrEqual(edge);
+      // Scrolled part way, every point from the bar down to the pane's edge is the bar.
+      await pane.evaluate((el) => (el.scrollTop = 120));
+      const seen = await pane.evaluate((el) => {
+        const bar = el.querySelector("[data-dp-sticky-chrome]")!;
+        const b = bar.getBoundingClientRect();
+        const end = el.getBoundingClientRect().bottom;
+        const out: string[] = [];
+        for (let y = b.bottom + 1; y < end - 1; y += 2) {
+          const hit = document.elementFromPoint(b.left + b.width / 2, y);
+          if (!hit || !bar.contains(hit)) out.push(`${Math.round(y - b.bottom)}px below: ${hit?.tagName}`);
+        }
+        return out;
+      });
+      expect(seen, `under the bar at ${width}`).toEqual([]);
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});
