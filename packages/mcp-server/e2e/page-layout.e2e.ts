@@ -57,7 +57,9 @@ test("the page has the width, with questions and comments on the right and the o
     await pane.getByTestId("page-outline-toggle").click();
     await expect(pane.getByTestId("page-outline")).toBeInViewport({ ratio: 1 });
     await shot("1440-outline");
-    await pane.getByRole("button", { name: /^Go to Rollout/ }).click();
+    await pane.getByRole("button", { name: /^Go to Rollout/ }).focus();
+    await page.keyboard.press("Enter");
+    await expect(pane.getByTestId("page-outline-toggle")).toBeFocused();
     await expect(pane.getByTestId("page-outline")).toHaveCount(0);
     await expect(pane.getByTestId("page-outline-here")).toHaveText("4/4 Rollout");
     await expect(pane.frameLocator("iframe").locator("#rollout")).toBeInViewport();
@@ -67,6 +69,8 @@ test("the page has the width, with questions and comments on the right and the o
     await expect(pane.getByTestId("page-outline")).toHaveCount(0);
     await pane.getByTestId("page-anchor-composer").getByRole("button", { name: /Close/ }).first().click();
 
+    const reply = asks.getByRole("button", { name: /^Reply to:/ });
+    await reply.focus();
     for (const width of [1280, 1024, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -80,6 +84,8 @@ test("the page has the width, with questions and comments on the right and the o
           expect(f.width).toBeGreaterThanOrEqual(600);
         }
       }).toPass({ timeout: 5000 });
+      // The question moved from the column to above the page with the keyboard on it.
+      await expect(reply).toBeFocused();
       await shot(String(width));
     }
     await expect(pane.getByTestId("page-review-column")).toHaveAttribute("data-placement", "below");

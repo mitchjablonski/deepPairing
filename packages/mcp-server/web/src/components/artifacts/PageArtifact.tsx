@@ -1570,8 +1570,11 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       </div>
     ) : null;
   const repliesOf = (c: Comment) => threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  // Handed over within one commit only: never a focus move later.
+  const asksFocusRef = useRef<string | null>(null);
+  useEffect(() => { asksFocusRef.current = null; });
   const asksEl = (
-    <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} stacked={wide} />
+    <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} stacked={wide} focusHandoff={asksFocusRef} />
   );
   const queueEl = (variant: "rail" | "below") => (
     <PageReviewQueue

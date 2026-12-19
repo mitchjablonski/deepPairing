@@ -1277,7 +1277,8 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     expect(rail.querySelector("img")).toBeNull();
     await userEvent.click(within(rail).getByRole("button", { name: /Go to Options/ }));
     expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-heading", index: 1, locator: "#options > h2:nth-of-type(1)" }, "*");
-    // A jump closes it; the button still says where you are.
+    // A jump closes it; the button still says where you are, and keeps the keyboard.
+    expect(screen.getByTestId("page-outline-toggle")).toHaveFocus();
     expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
     expect(screen.getByTestId("page-outline-toggle")).toHaveTextContent("Outline2/4 Options");
     expect(within(openOutline()).getByRole("button", { name: /Go to Options/ })).toHaveAttribute("aria-current", "location");
@@ -1296,6 +1297,20 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
     expect(screen.getByTestId("page-outline-toggle")).toHaveFocus();
+    // Also from the button itself, and it stops there (the review around it has its own Escape).
+    const outer = vi.fn();
+    document.addEventListener("keydown", outer);
+    openOutline();
+    screen.getByTestId("page-outline-toggle").focus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
+    expect(outer.mock.calls.every(([e]) => e.defaultPrevented)).toBe(true);
+    document.removeEventListener("keydown", outer);
+    // Tabbing on past the last entry closes it.
+    within(openOutline()).getAllByTestId("page-outline-entry").at(-1)!.focus();
+    await userEvent.tab();
+    expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
+    expect(document.activeElement).not.toBe(document.body);
     openOutline();
     fireEvent.pointerDown(document.body);
     expect(screen.queryByTestId("page-outline")).not.toBeInTheDocument();
@@ -1983,6 +1998,28 @@ describe("PageArtifact — review queue and composer placement (#714 gaps 7+8)",
         expect(document.activeElement).toBe(within(composer).getByLabelText("Comment on the selected spot", { selector: "textarea" }));
         // Wide: the frame isn't asked to scroll for a spot the reviewer just clicked.
         expect(win.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ dp: "focus" }), "*");
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("a resize across the breakpoint keeps the keyboard on the same question's button, and moves it only then", () => {
+      const { spy, resize } = stubLayout(1200, 800);
+      try {
+        render(<PageArtifact artifact={pageArtifact} />);
+        fromFrame(fakeFrameWindow(), ASKS);
+        const reply = () => screen.getByRole("button", { name: /^Reply to: Is one more Redis/ });
+        const first = reply();
+        first.focus();
+        resize(700);
+        expect(reply()).not.toBe(first);
+        expect(reply()).toHaveFocus();
+        resize(1200);
+        expect(reply()).toHaveFocus();
+        const elsewhere = screen.getByTestId("page-expand-toggle");
+        elsewhere.focus();
+        resize(700);
+        expect(elsewhere).toHaveFocus();
       } finally {
         spy.mockRestore();
       }

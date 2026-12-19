@@ -173,7 +173,21 @@ export function PageOutline(props: PageOutlineProps) {
   const progress = progressLabel(active, headings.length, headings);
   const here = active >= 0 ? headings[active] : undefined;
   return (
-    <span className="relative inline-flex min-w-0">
+    <span
+      className="relative inline-flex min-w-0"
+      // On the wrapper, so Escape works from the button too and never reaches
+      // the review around it (which would cancel a pending move).
+      onKeyDown={(e) => {
+        if (!open || e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        toggleRef.current?.focus?.();
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <button
         ref={toggleRef}
         type="button"
@@ -197,13 +211,6 @@ export function PageOutline(props: PageOutlineProps) {
           id={id}
           aria-label="Page outline"
           tabIndex={-1}
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return;
-            e.preventDefault();
-            e.stopPropagation();
-            setOpen(false);
-            toggleRef.current?.focus?.();
-          }}
           className="fixed left-4 right-4 top-20 z-50 sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:z-30 sm:w-80 max-h-[60vh] overflow-y-auto p-2 rounded-lg border border-border-default bg-surface-elevated shadow-lg space-y-1 focus:outline-none"
           data-testid="page-outline"
         >
@@ -212,7 +219,12 @@ export function PageOutline(props: PageOutlineProps) {
           </div>
           <OutlineList
             {...props}
-            onJump={(i) => { setOpen(false); onJump(i); }}
+            onJump={(i) => {
+              // The page only scrolls; keep the keyboard where it was.
+              toggleRef.current?.focus?.({ preventScroll: true });
+              setOpen(false);
+              onJump(i);
+            }}
             onMoveHere={onMoveHere && ((i) => { setOpen(false); onMoveHere(i); })}
           />
         </nav>
