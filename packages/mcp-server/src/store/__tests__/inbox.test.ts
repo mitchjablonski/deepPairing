@@ -104,6 +104,20 @@ describe("pending items — the isDraftAwaitingReview rule, itemized", () => {
     expect(pendingItemsOf(arts).find((i) => i.artifactId === "ext")?.tier).toBe("review");
   });
 
+  it("opening the review page first never transfers the diff's blocking status", () => {
+    const page = { ...art({ id: "intro", type: "page" }), sessionId: "s1" };
+    const diff = { ...art({ id: "diff", type: "changeset", content: { reviewPageId: page.id } }), sessionId: "s1" };
+    const pair = [diff, page];
+    expect(computeAttention({ artifacts: pair }).next?.id).toBe(page.id);
+    expect(pendingItemsOf(pair)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ artifactId: "intro", tier: "review" }),
+      expect.objectContaining({ artifactId: "diff", tier: "blocking" }),
+    ]));
+    const after = [diff, { ...page, status: "approved" as const }];
+    expect(pendingItemsOf(after)).toMatchObject([{ artifactId: "diff", tier: "blocking" }]);
+    expect(computeAttention({ artifacts: after }).next?.id).toBe(diff.id);
+  });
+
   it("carries stakes (decisions only), the worker label and the secret flag; caps titles", () => {
     const long = "x".repeat(INBOX_TITLE_MAX + 50);
     const dec = pendingItemOf(art({ id: "d", type: "decision", content: { stakes: "high" }, presentedBy: "api-agent", title: long }))!;

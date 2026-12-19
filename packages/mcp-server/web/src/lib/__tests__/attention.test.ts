@@ -283,6 +283,46 @@ describe("#430 slice 1 — a terminal-held hook `ask` is in the blocking tier (A
   });
 });
 
+describe("own-code review pages", () => {
+  const page = art("page", "draft", { id: "page", presentedBy: "worker", createdAt: "2026-06-01T01:00:00Z" });
+  const diff = art("changeset", "draft", {
+    id: "diff", presentedBy: "worker", createdAt: "2026-06-01T03:00:00Z", content: { reviewPageId: page.id },
+  });
+
+  it("leads with the exact page at the diff's slot without changing either tier or count", () => {
+    const other = art("page", "draft", { id: "other", createdAt: "2026-06-01T00:00:00Z" });
+    const artifacts = [diff, other, page];
+    const a = computeAttention({ artifacts, visibleSelectedArtifactId: page.id });
+    expect(a.next).toMatchObject({ id: page.id, kind: "review" });
+    expect(a.line.primary.item).toBe(a.next);
+    expect(a.lanes.decide.map((i) => [i.id, i.kind])).toEqual([
+      ["page", "review"], ["diff", "review-blocking"], ["other", "review"],
+    ]);
+    expect(orderedPendingArtifacts(artifacts).map((i) => i.id)).toEqual(["page", "diff", "other"]);
+    expect(a.line.summary).toContainEqual({ lane: "decide", count: 3 });
+  });
+
+  it("keeps older blockers and terminal holds ahead of the pair, newer holds behind", () => {
+    const plan = art("plan", "draft", { id: "plan", createdAt: "2026-06-01T02:00:00Z" });
+    expect(orderedPendingArtifacts([page, diff, plan]).map((i) => i.id)).toEqual(["plan", "page", "diff"]);
+    const withHold = (at: string) => computeAttention({
+      artifacts: [page, diff], system: { holds: [{ id: "hold", title: "Terminal", at, terminal: true }] },
+    });
+    expect(withHold(plan.createdAt).next?.id).toBe("hold");
+    expect(withHold("2026-06-01T04:00:00Z").next?.id).toBe(page.id);
+  });
+
+  it("does not promote an unrelated, replaced, decided or differently owned page", () => {
+    for (const candidate of [
+      { ...page, id: "different" }, { ...page, sessionId: "another-session" },
+      { ...page, presentedBy: "different-worker" }, { ...page, type: "research" as const },
+      { ...page, status: "approved" as const }, { ...page, status: "superseded" as const },
+    ]) {
+      expect(computeAttention({ artifacts: [candidate, diff] }).next?.id).toBe(diff.id);
+    }
+  });
+});
+
 describe("#430 slice 1 — the delegate brief is blocking", () => {
   const BRIEF_CONTEXT = "Decide alone: naming\nWill ask: none\nRisk class: escalated\nWhy: touches the hook\nReview: packet";
 
