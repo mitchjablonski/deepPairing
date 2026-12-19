@@ -6,7 +6,7 @@ import { IdleHome } from "./components/IdleHome";
 import { SessionWrapCard, wrapCardDismissed } from "./components/SessionWrapCard";
 import { DemoNextStep } from "./components/DemoNextStep";
 import { computePending, isPendingBannerVisible, isSinglePendingInView } from "./lib/pending";
-import { computeAttention, orderedPendingArtifacts } from "./lib/attention";
+import { computeAttention } from "./lib/attention";
 import { attentionHolds } from "./lib/attentionCopy";
 import { selectDefaultSession } from "./lib/selectDefaultSession";
 import { vscodeWebviewDaemonHost } from "./lib/daemonOrigin";
@@ -52,7 +52,7 @@ import { UnverifiedSessionEntries } from "./components/UnverifiedSessionEntries"
 import { ReviewEndedBanner } from "./components/ReviewEndedBanner";
 import { WebviewWritesBanner } from "./components/WebviewWritesBanner";
 import { EndReviewControl } from "./components/EndReviewControl";
-import { useArtifactStore, scopedVisibleArtifacts } from "./stores/artifact";
+import { useArtifactStore, scopedPendingArtifacts, scopedVisibleArtifacts } from "./stores/artifact";
 import { useReplayStore } from "./stores/replay";
 import { useConnectionStore, selectHydratedForBinding, seedWebviewProjectHash } from "./stores/connection";
 import { usePreflightBlockStore } from "./stores/preflightBlocks";
@@ -804,7 +804,7 @@ function LiveApp() {
       // #457 D7 (design §7) — Shift+`n` (`N`) goes to the PREVIOUS one, same
       // wrap-around; it was unbound.
       if (e.key === "n" || e.key === "N") {
-        const pending = scopedVisibleArtifacts(orderedPendingArtifacts(store.artifacts));
+        const pending = scopedPendingArtifacts(store.artifacts);
         if (pending.length === 0) return;
         e.preventDefault();
         const idx = pending.findIndex((a) => a.id === store.selectedArtifactId);

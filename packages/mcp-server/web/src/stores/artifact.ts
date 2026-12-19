@@ -798,7 +798,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     if (state.agentFilter === "all" || state.installingSnapshot || (state.pendingOpen?.epoch === state.navigationEpoch) || state.exactNavigationId) return;
     const visible = scopedVisibleArtifacts(state.artifacts);
     if (visible.some((a) => a.id === state.selectedArtifactId)) return;
-    const target = scopedVisibleArtifacts(orderedPendingArtifacts(state.artifacts))[0] ?? visible[0];
+    const target = scopedPendingArtifacts(state.artifacts)[0] ?? visible[0];
     if (target) set({ selectedArtifactId: target.id, unreadIds: state.unreadIds.filter((id) => id !== target.id) });
   },
   fulfillPendingOpen: () => {
@@ -830,7 +830,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
   chooseAgentFilter: (owner) => set((state) => {
     const visible = scopedVisibleArtifacts(state.artifacts, owner);
     const current = visible.find((a) => a.id === state.selectedArtifactId);
-    const target = current ?? scopedVisibleArtifacts(orderedPendingArtifacts(state.artifacts), owner)[0] ?? visible[0];
+    const target = current ?? scopedPendingArtifacts(state.artifacts, owner)[0] ?? visible[0];
     const id = target?.id ?? null;
     // Empty transient scopes clear the pane without erasing bound visit intent.
     if (id !== null) persistLiveSelection(state, id);
@@ -1782,14 +1782,24 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
 }));
 
 /** Same membership for sidebar, keyboard and verdict advance; order stays caller-owned. */
-export function scopedVisibleArtifacts(
+function scopedArtifacts(
   artifacts: Artifact[],
   owner = useArtifactStore.getState().agentFilter,
   replay: { active: boolean; cursor: string } = useReplayStore.getState(),
 ): Artifact[] {
-  return artifacts.filter((a) => a.status !== "superseded" &&
+  return artifacts.filter((a) =>
     (owner === "all" || a.sessionId === owner) &&
     (!replay.active || !replay.cursor || a.createdAt <= replay.cursor));
+}
+
+export function scopedVisibleArtifacts(...args: Parameters<typeof scopedArtifacts>): Artifact[] {
+  return scopedArtifacts(...args).filter((a) => a.status !== "superseded");
+}
+
+/** Respect the replay cursor before ranking. Superseded pages supply lineage
+ * for an explicitly linked diff but never enter the pending queue themselves. */
+export function scopedPendingArtifacts(...args: Parameters<typeof scopedArtifacts>): Artifact[] {
+  return orderedPendingArtifacts(scopedArtifacts(...args));
 }
 
 export function captureNavigationOwnership() {
@@ -1804,6 +1814,6 @@ export function advanceOwnedNavigation(owner: ReturnType<typeof captureNavigatio
   if (owner.selected !== artifactId || s.navigationEpoch !== owner.epoch || s.filterBinding?.sessionId !== owner.binding?.sessionId ||
       s.filterBinding?.projectRoot !== owner.binding?.projectRoot || s.selectedArtifactId !== owner.selected ||
       r.active !== owner.replay || r.cursor !== owner.cursor || r.active) return;
-  const next = scopedVisibleArtifacts(orderedPendingArtifacts(s.artifacts)).find((a) => a.id !== artifactId);
+  const next = scopedPendingArtifacts(s.artifacts).find((a) => a.id !== artifactId);
   if (next) s.openArtifact(next.id);
 }
