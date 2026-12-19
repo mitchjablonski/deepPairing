@@ -70,14 +70,17 @@ test("the page has the width, with questions and comments on the right and the o
     for (const width of [1280, 1024, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-      f = await box(frame);
+      // The columns settle after the resize, so read them together until they agree.
+      await expect(async () => {
+        f = await box(frame);
+        if ((await pane.getByTestId("page-review-column").getAttribute("data-placement")) === "below") {
+          expect((await box(asks)).y).toBeLessThan(f.y);
+          expect((await box(comments)).y).toBeGreaterThanOrEqual(f.y + f.height);
+        } else {
+          expect(f.width).toBeGreaterThanOrEqual(600);
+        }
+      }).toPass({ timeout: 5000 });
       await shot(String(width));
-      if ((await pane.getByTestId("page-review-column").getAttribute("data-placement")) === "below") {
-        expect((await box(asks)).y).toBeLessThan(f.y);
-        expect((await box(comments)).y).toBeGreaterThanOrEqual(f.y + f.height);
-      } else {
-        expect(f.width).toBeGreaterThanOrEqual(600);
-      }
     }
     await expect(pane.getByTestId("page-review-column")).toHaveAttribute("data-placement", "below");
   } finally {

@@ -471,6 +471,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const wide = fit.wide;
   const wideRef = useRef(wide);
   wideRef.current = wide;
+  // Beside the page, the review column scrolls on its own: "← List" restores it too.
+  const reviewColumnRef = useRef<HTMLDivElement>(null);
+  const columnTopRef = useRef(0);
   // Where the iframe sits inside its wrapper, measured for the pin preview
   // and re-measured when the panel resizes.
   const frameWrapRef = useRef<HTMLDivElement>(null);
@@ -933,8 +936,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // the comment current and opens the stepper docked at the bottom, where
   // Reply and Resolve live; the frame scrolls to the pin (placeActivePin).
   // A composer that was open for another spot closes (its text stays saved
-  // as a draft), and the review scroller is corrected by the same amount so
-  // the clicked row stays exactly where it was.
+  // as a draft), and the review scroller (beside the page, the
+  // column) is corrected by the same amount so the clicked row stays put.
   const keepRowRef = useRef<{ id: string; top: number } | null>(null);
   const focusComment = (index: number) => {
     const c = anchored[index];
@@ -942,6 +945,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const row = rowElement(rootRef.current, c.id);
     if (row && draftRef.current) keepRowRef.current = { id: c.id, top: row.getBoundingClientRect().top };
     setDraft(null);
+    columnTopRef.current = reviewColumnRef.current?.scrollTop ?? 0;
     useCommentNavStore.getState().jumpTo(artifact.id, c.id, {
       origin: "list",
       // #727 — while picking a re-anchor spot the stepper stays shut.
@@ -958,6 +962,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     if (!row || !scroller) return;
     const delta = row.getBoundingClientRect().top - keep.top;
     if (Math.abs(delta) < 1) return;
+    const column = reviewColumnRef.current;
+    if (wideRef.current && column) {
+      // The composer closed inside the column; the page beside it stays put.
+      column.scrollTop += delta;
+      columnTopRef.current = column.scrollTop;
+      return;
+    }
     scroller.scrollTop += delta;
     useCommentNavStore.getState().saveListScroll(artifact.id, scroller.scrollTop);
   });
@@ -1761,6 +1772,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const st = store.byArtifact[artifactIdRef.current];
     const scroller = reviewScroller();
     if (scroller && typeof st?.listScrollTop === "number") scroller.scrollTop = st.listScrollTop;
+    if (reviewColumnRef.current && wideRef.current) reviewColumnRef.current.scrollTop = columnTopRef.current;
     closeDock([st?.entryId]);
   }, [reviewScroller, closeDock]);
   const showOnPage = useCallback(() => {
@@ -2223,6 +2235,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             role={wide ? "complementary" : undefined}
             aria-label="Review"
             data-testid="page-review-column"
+            ref={reviewColumnRef}
             data-placement={wide ? "rail" : "below"}
           >
             {composer}
