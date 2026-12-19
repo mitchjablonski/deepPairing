@@ -909,9 +909,19 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   }, [frameFocusNonce, frameOwnsFocus, postToFrame]);
 
   // Reply on a question, in a narrow window: the whole composer goes on screen,
-  // not only the text box it focuses.
+  // not only the text box it focuses. Reaching the end of the review makes the
+  // pinned action bar grow over it, so place it again when the bar settles.
   useEffect(() => {
-    if (explicitOpen && !wideRef.current) composerBoxRef.current?.scrollIntoView?.({ block: "nearest" });
+    if (!explicitOpen || wideRef.current) return;
+    const show = () => composerBoxRef.current?.scrollIntoView?.({ block: "nearest" });
+    show();
+    const bar = rootRef.current?.querySelector("[data-dp-sticky-chrome]");
+    if (!bar || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(show);
+    ro.observe(bar);
+    const stop = () => { clearTimeout(timer); ro.disconnect(); };
+    const timer = setTimeout(stop, 1000); // after that, scrolling is yours
+    return stop;
   }, [explicitOpen, openNonce]);
 
   const onRunningChange = useCallback((r: boolean) => setRunning(r), []);
@@ -1529,7 +1539,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     draft ? (
       <div
         // The scroll margin keeps its buttons above the pinned action bar.
-        className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2 scroll-mb-20"
+        className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2 scroll-mb-48"
         ref={attachComposer}
         role="group"
         aria-label="Comment composer"
