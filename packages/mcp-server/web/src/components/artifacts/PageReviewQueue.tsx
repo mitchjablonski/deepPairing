@@ -173,6 +173,8 @@ export type QueueFilterChoice = QueueFilter | "all";
 export interface PageReviewQueueProps {
   entries: QueueEntry[];
   counts: Record<QueueFilter, number>;
+  /** Comments the agent answered that the Open list leaves out. */
+  answered?: number;
   filter: QueueFilterChoice;
   onFilter: (f: QueueFilterChoice) => void;
   /** Every reply in a comment's thread, oldest first. */
@@ -211,6 +213,7 @@ export interface PageReviewQueueProps {
 export function PageReviewQueue({
   entries,
   counts,
+  answered = 0,
   filter,
   onFilter,
   repliesOf,
@@ -299,6 +302,16 @@ export function PageReviewQueue({
           </div>
         )}
       </div>
+      {filter === "open" && answered > 0 && (
+        <button
+          type="button"
+          onClick={() => onFilter("all")}
+          className="text-2xs text-accent-blue hover:underline pointer-coarse:min-h-[max(44px,2.75rem)]"
+          data-testid="page-queue-answered"
+        >
+          The agent answered {answered} {answered === 1 ? "comment" : "comments"} not listed here. Show all
+        </button>
+      )}
       {visible.length === 0 ? (
         <p className="text-2xs text-text-muted italic" data-testid="page-queue-empty">
           {filter === "open"

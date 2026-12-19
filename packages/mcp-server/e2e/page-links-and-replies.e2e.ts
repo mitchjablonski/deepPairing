@@ -38,13 +38,30 @@ test("page links open in a new tab, and agent replies show by default", async ({
     expect(await tab.evaluate(() => window.opener)).toBeNull();
     await tab.close();
     await expect(frame.locator("h1")).toHaveText("Cache notes");
-    await expect(pane.getByTestId("page-link-notice")).toHaveAttribute("data-opened", "true");
+    const notice = page.getByTestId("page-link-notice");
+    await expect(notice).toHaveAttribute("data-opened", "true");
     await expect(pane.getByTestId("page-anchor-composer")).toHaveCount(0);
 
     // A local address is shown first, and nothing opens by itself.
     const before = context.pages().length;
+    const scrolled = () => pane.evaluate((el) => {
+      let n: Element | null = el;
+      while (n && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement;
+      return n?.scrollTop ?? 0;
+    });
+    await page.getByRole("button", { name: "Dismiss link" }).click();
     await frame.locator("#local").click();
-    await expect(pane.getByTestId("page-link-notice")).toHaveAttribute("data-opened", "false");
+    await expect(notice).toHaveAttribute("data-opened", "false");
+    await expect(page.getByTestId("page-link-host")).toHaveText("localhost:9");
+    // In view at an ordinary window size without scrolling to it, and clear of the page itself.
+    const top = await scrolled();
+    await expect(notice.getByRole("link")).toBeInViewport({ ratio: 1 });
+    const box = (await notice.boundingBox())!;
+    const pageBox = (await pane.locator("iframe").boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(pageBox.y);
+    expect(await scrolled()).toBe(top);
+    // Really clickable: nothing is drawn over it.
+    await notice.getByRole("link").click({ trial: true });
     expect(context.pages()).toHaveLength(before);
 
     // Alt-click still comments on the link.

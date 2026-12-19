@@ -1165,7 +1165,7 @@ function onOut(e) {
 function onKey(e) {
   // #725 — the keyup/keypress of a key we handled is ours too, so the page's
   // listeners never see half a keystroke.
-  if (e.type === "keydown") forgetOtherKeys(e);
+  if (e.type === "keydown") { forgetOtherKeys(e); pressLink = closestLink(targetEl(e)); }
   if (e.type !== "keydown" && swallowedKey(e)) return;
   if (e.type === "keypress") return;
   if (e.type === "keydown" && onKbdKey(e)) return;
@@ -1363,10 +1363,19 @@ function coarse() {
   try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches); } catch (e) { return false; }
 }
 function isSelBtn(t) { return !!(selBtn && t && (t === selBtn || (selBtn.contains && selBtn.contains(t)))); }
+/** The link the last press (pointer or key) was in, if any. */
+var pressLink = null;
+/** A click the browser forwarded to a form control inside a link, from a label
+ *  elsewhere or Enter in a form field: nobody clicked the link. */
+function forwardedInto(link, t) {
+  var ctl = t && t.closest ? t.closest("button,input,select,textarea") : null;
+  return !!ctl && link.contains(ctl) && pressLink !== link;
+}
 function onPointerDown(e) {
   var pt = e && e.pointerType;
   if (pt === "touch" || pt === "pen") { lastPointer = "touch"; lastTouchAt = now(); hideHover(); }
   else if (pt === "mouse") lastPointer = "mouse";
+  pressLink = closestLink(targetEl(e));
   // Keep the selection alive while the Comment button is pressed.
   if (isSelBtn(targetEl(e))) e.preventDefault();
 }
@@ -2071,7 +2080,8 @@ function onClick(e) {
     if (out !== null && (!pointing || !hoverOn)) {
       if (pointing) e.stopPropagation();
       if (pointing && suppressClick) { suppressClick = false; return; }
-      post({ dp: "open-link", href: out });
+      // One tab per double-click, and none for a click nobody made on it.
+      if (!(e.detail > 1) && !forwardedInto(link, t)) post({ dp: "open-link", href: out });
       return;
     }
     if (!pointing) return;
@@ -2111,7 +2121,7 @@ function onAuxClick(e) {
   var link = closestLink(targetEl(e));
   if (!link) return;
   e.preventDefault();
-  var out = e.button === 1 && !own(link) ? outsideHref(link) : null;
+  var out = e.button === 1 && !(e.detail > 1) && !own(link) ? outsideHref(link) : null;
   if (out !== null) post({ dp: "open-link", href: out });
 }
 function onResize() { schedule(); scheduleActive(); schedulePositions(); }

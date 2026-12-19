@@ -9,7 +9,7 @@
  * composer pre-targeted; submitting stores the comment with its htmlAnchor.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Artifact, Comment } from "@deeppairing/shared";
 import { PAGE_RULE_OUT_MESSAGES } from "@deeppairing/shared";
@@ -2698,7 +2698,7 @@ describe("PageArtifact — links that lead outside the page", () => {
     inFrame(fakeFrameWindow(), { dp: "open-link", href: "https://example.com/rfc" });
     expect(open).toHaveBeenCalledWith("https://example.com/rfc", "_blank", "noopener,noreferrer");
     expect(notice()).toHaveAttribute("data-opened", "true");
-    const a = within(notice()!).getByRole("link");
+    const a = await within(notice()!).findByRole("link");
     expect(a).toHaveAttribute("href", "https://example.com/rfc");
     expect(a).toHaveAttribute("rel", "noopener noreferrer");
     await userEvent.click(screen.getByRole("button", { name: "Dismiss link" }));
@@ -2728,6 +2728,51 @@ describe("PageArtifact — links that lead outside the page", () => {
     expect(open).not.toHaveBeenCalled();
     expect(notice()).toHaveTextContent("https://example.com/?leak=1");
     expect(notice()).toHaveAttribute("data-opened", "false");
+  });
+
+  const run = () => userEvent.click(screen.getByRole("button", { name: /run page scripts/i }));
+
+  it("the confirm link is dead until it has been on screen a moment, and to the tail of a double-click", async () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    await run();
+    inFrame(fakeFrameWindow(), { dp: "open-link", href: "https://example.com/?d=1" });
+    const text = within(notice()!).getByText("Open link");
+    expect(text).not.toHaveAttribute("href");
+    fireEvent.click(text);
+    expect(notice()).toBeInTheDocument();
+    const link = await within(notice()!).findByRole("link");
+    expect(link).toHaveAttribute("href", "https://example.com/?d=1");
+    expect(fireEvent.click(link, { detail: 2 })).toBe(false); // prevented
+    expect(notice()).toBeInTheDocument();
+  });
+
+  it("the notice sits outside the page's box, names the real host, and flags sign-in details", () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    inFrame(fakeFrameWindow(), { dp: "open-link", href: `https://accounts.google.com-${"a".repeat(1500)}@evil.example.com/x` });
+    expect(screen.getByTestId("page-frame-box")).not.toContainElement(notice());
+    expect(screen.getByTestId("page-link-host")).toHaveTextContent(/^evil\.example\.com$/);
+    expect(notice()).toHaveTextContent(/includes sign-in details/);
+  });
+
+  it("after Run, the page can't swap the address being read, ask again right after a dismissal, or ask while you're elsewhere", async () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    await run();
+    const win = fakeFrameWindow();
+    inFrame(win, { dp: "open-link", href: "https://docs.example.com/good" });
+    inFrame(win, { dp: "open-link", href: "https://evil.example.com/" });
+    expect(screen.getByTestId("page-link-host")).toHaveTextContent(/^docs\.example\.com$/);
+    expect(notice()).toHaveTextContent(/asked to open another link/);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss link" }));
+    inFrame(win, { dp: "open-link", href: "https://evil.example.com/" });
+    expect(notice()).not.toBeInTheDocument();
+    screen.getByRole("button", { name: /pointing/i }).focus();
+    expect(frame()).not.toHaveFocus();
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 60_000);
+    fromFrame(win, { dp: "open-link", href: "https://evil.example.com/" }, { frameFocused: false });
+    expect(notice()).not.toBeInTheDocument();
+    inFrame(win, { dp: "open-link", href: "https://evil.example.com/" });
+    expect(notice()).toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 
   it("ignores other schemes, relative addresses and messages from another window", () => {
@@ -2767,6 +2812,31 @@ describe("PageArtifact — the agent's replies show by default", () => {
     await userEvent.click(screen.getByRole("button", { name: "Hide replies to comment 2" }));
     expect(screen.queryByTestId("page-annotation-reply")).not.toBeInTheDocument();
     expect(screen.getByTestId("page-annotation-thread-toggle")).toHaveTextContent("Show 1 reply");
+  });
+
+  it("a reply that arrives mid-review doesn't swap the list; it's offered instead", async () => {
+    const add = useArtifactStore.getState().addComment;
+    add(root("a", 1));
+    add(root("b", 2));
+    render(<PageArtifact artifact={pageArtifact} />);
+    expect(screen.queryByTestId("page-queue-answered")).not.toBeInTheDocument();
+    act(() => add(answer("r1", "b", 3, "Done.")));
+    expect(screen.getByTestId("page-queue-filter-open")).toHaveAttribute("aria-pressed", "true");
+    const cue = screen.getByTestId("page-queue-answered");
+    expect(cue).toHaveTextContent("The agent answered 1 comment not listed here. Show all");
+    await userEvent.click(cue);
+    expect(screen.getByTestId("page-annotation-reply")).toHaveTextContent("Done.");
+  });
+
+  it("following up on the only answered comment doesn't drop the rest of the list", () => {
+    const add = useArtifactStore.getState().addComment;
+    add(root("open", 1));
+    add(root("answered", 2));
+    add(answer("r1", "answered", 3, "Fixed."));
+    render(<PageArtifact artifact={pageArtifact} />);
+    act(() => add({ ...answer("r2", "answered", 4, "And the tests?"), author: "human" }));
+    expect(screen.getByTestId("page-queue-filter-all")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByTestId("page-annotation")).toHaveLength(2);
   });
 
   it("clips a long reply behind Show more", async () => {

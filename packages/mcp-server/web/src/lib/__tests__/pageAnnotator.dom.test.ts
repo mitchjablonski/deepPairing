@@ -900,6 +900,19 @@ describe("annotator main — pointing keeps the page navigable (#714)", () => {
     expect(opens()).toEqual(["https://example.com/out", "https://example.com/out"]);
   });
 
+  it("opens nothing when the browser forwards a click to a control inside a link, and one tab per double-click", () => {
+    document.body.insertAdjacentHTML("beforeend", '<p id="away">x</p><a id="wrap" href="https://example.com/w"><button id="in">Go</button></a>');
+    const btn = document.getElementById("in")!;
+    const press = (el: Element, type = "pointerdown") => el.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+    press(document.getElementById("away")!);
+    click(btn);
+    expect(opens()).toEqual([]);
+    press(btn);
+    click(btn, { detail: 1 });
+    click(btn, { detail: 2 });
+    expect(opens()).toEqual(["https://example.com/w"]);
+  });
+
   it("only absolute http(s) links are handed over; other schemes still become anchors", () => {
     document.body.insertAdjacentHTML(
       "beforeend",
