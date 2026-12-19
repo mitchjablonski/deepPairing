@@ -88,6 +88,7 @@ describe("#809 — companion web UI copy in standalone vs Claude Code sessions",
         entries={entries}
         counts={{ open: 1, addressed: 0, orphaned: 0 }}
         filter="open"
+        repliesOf={() => []}
         onFilter={() => {}}
         highlightId={null}
         revealNonce={0}
