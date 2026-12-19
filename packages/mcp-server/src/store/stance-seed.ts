@@ -483,18 +483,19 @@ const OBJECTLESS_VERBS = new Set([
   "swap", "touch", "trust", "update", "use", "wipe", "write",
 ]);
 
-function isObjectlessOrUnresolvedWhat(what: string): boolean {
-  if (/\b(?:it|them|itself|themselves)\b/i.test(what)) return true;
-  if (/^(?:this|that|these|those)$/i.test(what)) return true;
-  if (/\b(?:this|that|these|those)(?:\s+(?:directly|manually|automatically|silently|here|there|again))?\s*$/i.test(what)) {
-    return true;
-  }
-  if (/\b(?:this|that|these|those)\s+(?:in|on|to|for|with|from|by|at|as|into|onto|out|up|down|off)\b/i.test(what)) {
-    return true;
+function isObjectlessOrUnresolvedWhat(what: string, sentence: string): boolean {
+  // "delete it" has no object the reviewer can identify. By contrast, in
+  // "mutate an array while iterating over it" the phrase names the array.
+  const pronoun = /\b(?:it|them|itself|themselves)\b|\b(?:this|that|these|those)(?=$|\s+(?:directly|manually|automatically|silently|here|there|again|in|on|to|for|with|from|by|at|as|into|onto|out|up|down|off)\b)/i.exec(what);
+  if (pronoun) {
+    const before = what.slice(0, pronoun.index).toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? [];
+    if (before.length <= 1 || before.every((word) =>
+      OBJECTLESS_VERBS.has(word) || /^(?:to|and|or|nor|then|[a-z]+ly)$/.test(word)
+    )) return true;
   }
   const parts = what
     .toLowerCase()
-    .split(/(?:\s*,\s*|\s*\/\s*|\s+\b(?:and|or|nor)\b\s+)/)
+    .split(/\s*(?:,|\/|\band\/or\b|\b(?:and|or|nor)\b)\s*/)
     .map((p) =>
       p
         .replace(/^to\s+/, "")
@@ -502,7 +503,11 @@ function isObjectlessOrUnresolvedWhat(what: string): boolean {
         .trim(),
     )
     .filter(Boolean);
-  return parts.length > 0 && parts.every((p) => /^[a-z]+$/.test(p) && OBJECTLESS_VERBS.has(p));
+  if (!parts.length || !parts.every((p) => OBJECTLESS_VERBS.has(p))) return false;
+  // A list of explicitly named methods can look like a list of bare verbs
+  // once the inline code delimiters are stripped.
+  const identifiers = new Set(Array.from(sentence.matchAll(/`([a-z]+)`/gi), (m) => m[1]!.toLowerCase()));
+  return !parts.every((p) => identifiers.has(p));
 }
 
 function extractFromSentence(sentence: string): { what: string; why: string } | null {
@@ -510,7 +515,11 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     .replace(/^(?:[\u274c\u{1f6ab}\u26d4\u26a0]\ufe0f?\s*)+/u, "")
     .trim();
   if (!plain || plain.includes("?")) return null;
-  if (REVERSED_OR_AMBIGUOUS_RE.test(plain) || INSTEAD_KEEP_RE.test(plain)) return null;
+  if (REVERSED_OR_AMBIGUOUS_RE.test(plain)) return null;
+  // Nested alternatives are ambiguous. Reject them in one scan before the
+  // backreference below can retry the same long suffix at each "instead of".
+  const alternatives = plain.match(/\binstead of\b/gi);
+  if (alternatives && (alternatives.length > 1 || INSTEAD_KEEP_RE.test(plain))) return null;
 
   // 1. "prefer X over Y" -> candidate is Y (skip negated comparisons to avoid inversion)
   const preferMatch = /^(.*?)\bprefer\s+(.+?)\s+over\s+(.+)$/i.exec(plain);
@@ -518,7 +527,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     if (NEGATION_CUES_RE.test(plain)) return null;
     const preferred = trimEdgePunctuation(preferMatch[2]!);
     const what = clipClauseWhat(preferMatch[3]!);
-    if (preferred && what && !isObjectlessOrUnresolvedWhat(what)) {
+    if (preferred && what && !isObjectlessOrUnresolvedWhat(what, sentence)) {
       const tailMatch = /(?:because|since|so that)\s+(.+)$/i.exec(plain);
       const why = tailMatch ? tailMatch[1]! : `Prefer ${preferred} over ${what}`;
       return { what, why };
@@ -530,7 +539,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   if (insteadLeadMatch) {
     const what = clipClauseWhat(insteadLeadMatch[1]!);
     const tail = trimEdgePunctuation(insteadLeadMatch[2]!);
-    if (what && !isObjectlessOrUnresolvedWhat(what) && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail)) {
+    if (what && !isObjectlessOrUnresolvedWhat(what, sentence) && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail)) {
       return { what, why: tail };
     }
   }
@@ -539,7 +548,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     if (NEGATION_CUES_RE.test(insteadTrailMatch[1]!)) return null;
     const alternative = trimEdgePunctuation(insteadTrailMatch[1]!);
     const what = clipClauseWhat(insteadTrailMatch[2]!);
-    if (what && !isObjectlessOrUnresolvedWhat(what) && alternative) {
+    if (what && !isObjectlessOrUnresolvedWhat(what, sentence) && alternative) {
       return { what, why: `${alternative} instead of ${what}` };
     }
   }
@@ -551,7 +560,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
 
   const rest = openerMatch[2]!;
   const what = clipClauseWhat(rest);
-  if (!what || isObjectlessOrUnresolvedWhat(what)) return null;
+  if (!what || isObjectlessOrUnresolvedWhat(what, sentence)) return null;
 
   const afterWhatIdx = rest.toLowerCase().indexOf(what.toLowerCase());
   const remainder = afterWhatIdx >= 0 ? rest.slice(afterWhatIdx + what.length) : "";

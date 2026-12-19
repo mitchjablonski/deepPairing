@@ -1325,6 +1325,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     const root = makeProject();
     fs.writeFileSync(path.join(root, "CLAUDE.md"), [
       "- Never move, rename.",
+      "- Never move and/or rename.",
       "- Do not reset, clean, overwrite.",
       "- Avoid suppress or downgrade.",
       "- Do not suppress or downgrade them.",
@@ -1344,6 +1345,36 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "migrations that drop columns",
       "global mutable state",
     ]);
+  });
+
+  it("keeps rules that name their objects and explicit code alternatives", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Never mutate an array while iterating over it.",
+      "- Never load modules before you need them.",
+      "- Avoid committing secrets and then deleting them.",
+      "- Prefer `append` over `replace` or `overwrite`.",
+    ].join("\n"));
+
+    expect(discoverStanceSeedCandidates(root).candidates.map((c) => c.what)).toEqual([
+      "mutate an array while iterating over it",
+      "load modules before you need them",
+      "committing secrets and then deleting them",
+      "replace or overwrite",
+    ]);
+  });
+
+  it("scans a long line of dotted comparison fragments within a broad budget", () => {
+    const root = makeProject();
+    const fragment = "instead of a.b ";
+    const longLine = fragment.repeat(Math.floor(240 * 1024 / fragment.length));
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), `${longLine}\n- Never ignore failing tests.\n`);
+
+    const start = performance.now();
+    const result = discoverStanceSeedCandidates(root);
+    // Leave ample headroom over a normal scan, but catch the reported ~6s regression.
+    expect(performance.now() - start).toBeLessThan(3_000);
+    expect(result.candidates.map((c) => c.what)).toEqual(["ignore failing tests"]);
   });
 
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
