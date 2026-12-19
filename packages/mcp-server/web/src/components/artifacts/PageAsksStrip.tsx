@@ -18,13 +18,15 @@ export interface PageAsksStripProps {
    *  shows a neutral "Checking…" instead of a definitive "Open". */
   checking?: boolean;
   readOnly: boolean;
+  /** In the narrow review column: the question gets its own full line. */
+  stacked?: boolean;
   onJump: (index: number) => void;
   onReply: (index: number) => void;
 }
 
 const KIND_LABEL: Record<PageAsk["kind"], string> = { decision: "Decide", question: "Question" };
 
-export function PageAsksStrip({ asks, answered, checking = false, readOnly, onJump, onReply }: PageAsksStripProps) {
+export function PageAsksStrip({ asks, answered, checking = false, readOnly, stacked = false, onJump, onReply }: PageAsksStripProps) {
   if (asks.length === 0) return null;
   const done = answered.filter(Boolean).length;
   const open = asks.length - done;
@@ -41,7 +43,7 @@ export function PageAsksStrip({ asks, answered, checking = false, readOnly, onJu
           {openLabel} · {done} answered
         </span>
       </h3>
-      <ul className="space-y-1 max-h-60 overflow-y-auto">
+      <ul className={`${stacked ? "space-y-2.5" : "space-y-1"} max-h-60 overflow-y-auto`}>
         {asks.map((ask, i) => {
           const isAnswered = answered[i] === true;
           const state = isAnswered ? "answered" : checking ? "checking" : "open";
@@ -61,9 +63,9 @@ export function PageAsksStrip({ asks, answered, checking = false, readOnly, onJu
               >
                 {KIND_LABEL[ask.kind]}
               </span>
-              <span className="flex-1 min-w-0 text-xs text-text-primary break-words line-clamp-2">{text}</span>
+              <span className={`text-xs text-text-primary break-words ${stacked ? "order-first basis-full line-clamp-4" : "flex-1 min-w-0 line-clamp-2"}`}>{text}</span>
               <span
-                className={`shrink-0 ${isAnswered ? "text-accent-green" : checking ? "text-text-muted" : "text-accent-amber"}`}
+                className={`shrink-0 ${stacked ? "mr-auto " : ""}${isAnswered ? "text-accent-green" : checking ? "text-text-muted" : "text-accent-amber"}`}
                 data-testid="page-ask-state"
               >
                 {isAnswered ? "Answered" : checking ? "Checking\u2026" : "Open"}

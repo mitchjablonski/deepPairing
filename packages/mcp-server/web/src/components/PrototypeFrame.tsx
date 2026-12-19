@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { resolveTheme, usePreferencesStore } from "../stores/preferences";
 
 /**
@@ -140,6 +140,8 @@ export interface PrototypeFrameProps {
    *  CSP); after Run, the full agent HTML plus the annotator. Still never
    *  `allow-same-origin`, still no network. Requires `staticFirst`. */
   annotation?: FrameAnnotation;
+  /** A short extra note on the caption line above the frame. */
+  captionNote?: ReactNode;
   /** The live iframe element (to match `event.source` and post to it). */
   iframeRef?: Ref<HTMLIFrameElement>;
   /** Told when the human chooses Run (the frame remounts). */
@@ -160,6 +162,7 @@ export function PrototypeFrame({
   noun = "prototype",
   frameClassName = "w-full h-[420px] rounded border border-border-default bg-white",
   annotation,
+  captionNote,
   iframeRef,
   onRunningChange,
   onDocChange,
@@ -262,9 +265,10 @@ export function PrototypeFrame({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2 text-[10px] text-text-muted">
+      <div className="flex flex-wrap items-center gap-2 text-[10px] text-text-muted">
         <span className="px-1.5 py-0.5 rounded bg-surface-elevated">🔒 sandboxed · no network</span>
         <span>Agent-generated — runs in an isolated frame.</span>
+        {captionNote}
       </div>
 
       {tooBig ? (

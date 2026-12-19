@@ -1560,7 +1560,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     ) : null;
   const repliesOf = (c: Comment) => threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const asksEl = (
-    <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} />
+    <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} stacked={wide} />
   );
   const queueEl = (variant: "rail" | "below") => (
     <PageReviewQueue
@@ -1983,7 +1983,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-toolbar">
-      <div className="flex flex-wrap items-center gap-2 min-w-0" data-testid="page-view-bar">
+      <div className="contents" data-testid="page-view-bar">
         <PageOutline {...outlineProps} />
         <button
           type="button"
@@ -1996,14 +1996,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           {expanded ? "Collapse" : "Expand"}
         </button>
         <PageShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} />
-        {companionDark && (
-          <span data-testid="page-theme-note">
-            {optsIntoDark ? "The page supports dark mode, so it's shown dark." : "The page is shown as authored (light)."}
-          </span>
-        )}
       </div>
       {!readOnly && (
-        <div className="flex flex-wrap items-center gap-2 min-w-0" data-testid="page-pointing-bar">
+        <div className="contents" data-testid="page-pointing-bar">
           <button
             type="button"
             onClick={() => setAnnotate((a) => !a)}
@@ -2176,6 +2171,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
                 pageDark ? "bg-surface-secondary [color-scheme:dark]" : "bg-white [color-scheme:light]"
               }`}
               annotation={PAGE_ANNOTATION}
+              captionNote={
+                companionDark ? (
+                  <span data-testid="page-theme-note">
+                    {optsIntoDark ? "The page supports dark mode, so it's shown dark." : "The page is shown as authored (light)."}
+                  </span>
+                ) : undefined
+              }
               iframeRef={iframeRef}
               onRunningChange={onRunningChange}
               onDocChange={onDocChange}

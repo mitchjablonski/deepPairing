@@ -44,6 +44,11 @@ test("the page has the width, with questions and comments on the right and the o
     await shot("1440");
     let f = await box(frame);
     expect(f.width).toBeGreaterThanOrEqual(800);
+    // The whole question is readable, and the toolbar is one row.
+    const question = asks.getByText("Is sixty seconds right for the cache?");
+    expect(await question.evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.getBoundingClientRect().width > 200)).toBe(true);
+    const rows = await pane.getByTestId("page-toolbar").locator("button").evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top / 8))).size);
+    expect(rows).toBe(1);
     expect((await box(asks)).x).toBeGreaterThanOrEqual(f.x + f.width);
     expect((await box(comments)).x).toBeGreaterThanOrEqual(f.x + f.width);
     expect((await box(comments)).y).toBeGreaterThan((await box(asks)).y);
