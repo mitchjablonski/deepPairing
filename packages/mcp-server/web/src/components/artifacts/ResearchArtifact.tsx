@@ -536,7 +536,7 @@ export function EvidenceItem({
         </div>
 
         {/* Comments on the excerpt as a whole; line comments sit on their lines. */}
-        <div className="px-3 empty:hidden">
+        <div className="px-3 pb-2 empty:hidden">
           <AnchoredThread artifactId={artifactId} comments={excerptComments} label={`${evidence.filePath ?? "this excerpt"} line ${evidence.lineStart}`} />
         </div>
 
@@ -690,7 +690,7 @@ export function PassageEvidenceItem({
           {evidence.explanation}
         </div>
       )}
-      <div className="px-3 empty:hidden">
+      <div className="px-3 pb-2 empty:hidden">
         <AnchoredThread artifactId={artifactId} comments={passageComments} label="this passage" />
       </div>
     </div>
