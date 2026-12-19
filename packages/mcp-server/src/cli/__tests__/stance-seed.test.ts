@@ -1325,6 +1325,13 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     const root = makeProject();
     fs.writeFileSync(path.join(root, "CLAUDE.md"), [
       "- Never move, rename.",
+      "- Never move and/or rename.",
+      "- Never log or print it in production.",
+      "- Never use, modify or delete it in production.",
+      "- Never use/edit it in production.",
+      "- Never `delete` it directly from the staging database.",
+      "- Never delete it directly from the staging database because `delete` bypasses the audit trail.",
+      "- Avoid move or rename because `config` is generated.",
       "- Do not reset, clean, overwrite.",
       "- Avoid suppress or downgrade.",
       "- Do not suppress or downgrade them.",
@@ -1340,6 +1347,9 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "- Never mutate an array while iterating over it.",
       "- Never load modules before you need them.",
       "- Avoid committing secrets and then deleting them.",
+      "- Prefer `append` over `replace` or `overwrite`.",
+      "- Never use `print` or add it to a test fixture.",
+      "- Never log or print authentication cookies.",
     ].join("\n"));
 
     const result = discoverStanceSeedCandidates(root);
@@ -1351,6 +1361,9 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "mutate an array while iterating over it",
       "load modules before you need them",
       "committing secrets and then deleting them",
+      "replace or overwrite",
+      "use print or add it to a test fixture",
+      "log or print authentication cookies",
     ]);
   });
 
