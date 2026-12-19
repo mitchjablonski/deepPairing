@@ -1219,7 +1219,7 @@ async function assembleCheckFeedback(
     const lines = structuredStatusChanges.map((s) => {
       const marker = s.status === "approved" ? "✅ RESOLVED" : s.status === "rejected" ? "❌ RESOLVED" : "🔔 RESOLVED";
       const from = s.previousStatus ? ` (was ${s.previousStatus})` : "";
-      return `${marker}: ${s.id} (${s.type}) "${s.title}" — ${s.status}${from}`;
+      return `${marker}: ${s.id} (${s.type}) "${shortTitle(s.title)}" — ${s.status}${from}`;
     });
     parts.push(`Human review verdicts (${changed.length}) — resolved BY ID:\n${lines.join("\n")}`);
   }

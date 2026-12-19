@@ -168,11 +168,12 @@ describe("check_feedback — late follow-up lane (#187)", () => {
     const plan = store.getArtifacts().find((a) => a.type === "plan")!.id;
     await store.updateArtifactStatus(plan, "rejected", "ui_reject_button" as any);
     for (let i = 0; i < 2; i++) {
-      const line = suggestedAction((await callTool("check_feedback")).text);
+      const { text } = await callTool("check_feedback");
+      expect(text).not.toMatch(/^Suggested action: You may proceed with implementation/m);
+      const line = suggestedAction(text);
       expect(line).toMatch(/do NOT apply/i);
       expect(line).not.toContain("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
     }
-    expect((await callTool("check_feedback")).text).not.toMatch(/^Suggested action: You may proceed with implementation/m);
   });
 
   it("names the rejection when one poll covers an approved and a rejected artifact", async () => {
