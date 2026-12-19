@@ -1344,6 +1344,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "- Never load modules before you need them.",
       "- Avoid committing secrets and then deleting them.",
       "- Prefer `append` over `replace` or `overwrite`.",
+      "- Never use `print` or add it to a test fixture.",
       "- Never log or print authentication cookies.",
     ].join("\n"));
 
@@ -1357,6 +1358,7 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "load modules before you need them",
       "committing secrets and then deleting them",
       "replace or overwrite",
+      "use print or add it to a test fixture",
       "log or print authentication cookies",
     ]);
   });
