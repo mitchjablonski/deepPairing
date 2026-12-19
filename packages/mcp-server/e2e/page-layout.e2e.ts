@@ -93,3 +93,70 @@ test("the page has the width, with questions and comments on the right and the o
     await daemon.close(info);
   }
 });
+
+test("the page stays where it is while the section name changes", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-steady";
+  const names = ["Risks", "What happens when the cache fails", "Next", "Monitoring and alerting after launch"];
+  const html = "<h1>Cache plan</h1>" + names.map((n, i) => section(`s${i}`, n)).join("");
+  try {
+    await daemon.post(session, "register", { title: "Steady page" });
+    await daemon.post(session, "artifacts", { id: "steady", type: "page", title: "Cache plan", content: { title: "Cache plan", html } });
+    const target = { htmlAnchor: { kind: "element", locator: "#s0", quote: names[0], version: 1 } };
+    await daemon.post(session, "comments", { id: "c1", artifactId: "steady", author: "human", content: "Is this still true?", target });
+    const pane = page.locator('[data-dp-pane][data-artifact-id="steady"]:not([inert])');
+    for (const width of [1280, 1366, 1440, 1536]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(`${daemon.baseURL}/?session=${session}`);
+      await expect(pane.getByTestId("page-annotation")).toHaveCount(1, { timeout: 15_000 });
+      const tops: number[] = [];
+      for (const [i, name] of names.entries()) {
+        await pane.frameLocator("iframe").locator(`#s${i}`).evaluate((el) => window.scrollTo(0, (el as HTMLElement).offsetTop + 10));
+        await expect(pane.getByTestId("page-outline-here")).toHaveText(`${i + 2}/5 ${name}`);
+        tops.push(Math.round((await pane.locator("iframe").boundingBox())!.y));
+      }
+      expect(new Set(tops).size, `frame tops at ${width}: ${tops.join(", ")}`).toBe(1);
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});
+
+test("back to the list returns to the clicked row when a composer was open", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-row";
+  const ids = [...Array(8).keys()];
+  const html = '<h1>Plan</h1><p id="ttl" data-dp-question>Is sixty seconds right?</p>' + ids.map((i) => section(`s${i}`, `Section ${i}`)).join("");
+  try {
+    await daemon.post(session, "register", { title: "Row stays" });
+    await daemon.post(session, "artifacts", { id: "rows", type: "page", title: "Plan", content: { title: "Plan", html } });
+    for (const i of ids) {
+      const target = { htmlAnchor: { kind: "element", locator: `#s${i}`, quote: `Section ${i}`, version: 1 } };
+      await daemon.post(session, "comments", { id: `c${i}`, artifactId: "rows", author: "human", content: `Comment ${i} `.repeat(6), target });
+    }
+    const pane = page.locator('[data-dp-pane][data-artifact-id="rows"]:not([inert])');
+    const row = pane.getByTestId("page-annotation").nth(2);
+    const top = () => row.evaluate((el) => el.getBoundingClientRect().top);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(`${daemon.baseURL}/?session=${session}`);
+      await expect(pane.getByTestId("page-annotation")).toHaveCount(8, { timeout: 15_000 });
+      await pane.getByRole("button", { name: /^Reply to: Is sixty/ }).click();
+      await expect(pane.getByTestId("page-anchor-composer")).toBeVisible();
+      await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+      await row.evaluate((el) => (el as HTMLElement).click());
+      await expect(pane.getByTestId("page-anchor-composer")).toHaveCount(0);
+      await expect(pane.getByTestId("page-stepper-list")).toBeVisible();
+      const clicked = await top();
+      await page.keyboard.press("]");
+      await page.waitForTimeout(300);
+      await pane.getByTestId("page-stepper-list").click();
+      await expect.poll(async () => Math.abs((await top()) - clicked), { message: `row drift at ${width}` }).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});

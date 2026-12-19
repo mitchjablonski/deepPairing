@@ -20,6 +20,12 @@ import { useState, useMemo, useEffect } from "react";
 import { useOfflineReason } from "../../hooks/useOfflineReason";
 import { useUnsavedText } from "../../lib/unsavedText";
 
+/** The end of a long path, so a clipped label keeps the file name and line. */
+const shortPath = (path: string): string => {
+  const parts = path.split(/[\\/]/);
+  return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : path;
+};
+
 interface ResearchArtifactProps {
   artifact: Artifact;
 }
@@ -540,7 +546,7 @@ export function EvidenceItem({
 
         {/* Comments on the excerpt as a whole; line comments sit on their lines. */}
         <div className="px-3 pb-2 empty:hidden">
-          <AnchoredThread artifactId={artifactId} comments={excerptComments} label={`${evidence.filePath ?? "this excerpt"} line ${evidence.lineStart}`} />
+          <AnchoredThread artifactId={artifactId} comments={excerptComments} label={`${evidence.filePath ? shortPath(evidence.filePath) : "this excerpt"} line ${evidence.lineStart}`} />
         </div>
 
         {/* Expanded: context + related paths */}

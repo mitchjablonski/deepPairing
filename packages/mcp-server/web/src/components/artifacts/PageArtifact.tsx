@@ -961,15 +961,17 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const scroller = reviewScroller();
     if (!row || !scroller) return;
     const delta = row.getBoundingClientRect().top - keep.top;
-    if (Math.abs(delta) < 1) return;
+    // The browser may have kept the row in place itself. Either way, save where
+    // the list is now: "← List" goes back there.
+    const moved = Math.abs(delta) >= 1;
     const column = reviewColumnRef.current;
     if (wideRef.current && column) {
       // The composer closed inside the column; the page beside it stays put.
-      column.scrollTop += delta;
+      if (moved) column.scrollTop += delta;
       columnTopRef.current = column.scrollTop;
       return;
     }
-    scroller.scrollTop += delta;
+    if (moved) scroller.scrollTop += delta;
     useCommentNavStore.getState().saveListScroll(artifact.id, scroller.scrollTop);
   });
 

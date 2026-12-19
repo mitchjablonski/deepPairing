@@ -196,7 +196,9 @@ export function PageOutline(props: PageOutlineProps) {
         aria-controls={open ? id : undefined}
         aria-label={`Outline. ${progress}`}
         title={progress}
-        className="inline-flex items-center gap-1.5 max-w-[20rem] min-w-0 px-2 py-0.5 rounded border border-border-default bg-surface-elevated hover:bg-surface-hover text-text-primary font-medium pointer-coarse:min-h-[max(44px,2.75rem)]"
+        // One width whatever the section is called: the name changes while you
+        // scroll, and a wider button would wrap the toolbar and move the page.
+        className="inline-flex items-center gap-1.5 w-48 2xl:w-80 max-w-full min-w-0 px-2 py-0.5 rounded border border-border-default bg-surface-elevated hover:bg-surface-hover text-text-primary font-medium pointer-coarse:min-h-[max(44px,2.75rem)]"
         data-testid="page-outline-toggle"
       >
         <span aria-hidden="true">☰</span>

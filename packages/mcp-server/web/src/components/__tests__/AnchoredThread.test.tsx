@@ -108,6 +108,13 @@ describe("AnchoredThread", () => {
     expect(screen.getByText("Hide 1 comment on src/retry.ts line 3")).toBeVisible();
   });
 
+  it("keeps the file name of a long path in the button", () => {
+    const artifact = art("research", findings({ evidence: [{ filePath: "packages/server/src/net/retry.ts", lineStart: 3, lineEnd: 3, snippet: "x()", explanation: "e" }] }));
+    seed(artifact, [comment("c1", { findingIndex: 0, evidenceIndex: 0 })]);
+    render(<ResearchArtifact artifact={artifact} />);
+    expect(screen.getByRole("button", { name: "Hide 1 comment on …/net/retry.ts line 3" })).toBeInTheDocument();
+  });
+
   it("keeps a rejection reason that happens to end like a bare verdict", () => {
     const target = { findingIndex: 0, sectionId: "verdict" };
     const artifact = art("research", findings());

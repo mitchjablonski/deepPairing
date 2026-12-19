@@ -64,7 +64,7 @@ export function PageAsksStrip({ asks, answered, checking = false, readOnly, stac
           {openLabel} · {done} answered
         </span>
       </h3>
-      <ul className={`${stacked ? "space-y-2.5" : "space-y-1"} max-h-60 overflow-y-auto`}>
+      <ul className={stacked ? "space-y-2.5" : "space-y-1 max-h-60 overflow-y-auto"}>
         {asks.map((ask, i) => {
           const isAnswered = answered[i] === true;
           const state = isAnswered ? "answered" : checking ? "checking" : "open";
