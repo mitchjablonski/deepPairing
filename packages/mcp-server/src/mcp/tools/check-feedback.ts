@@ -344,7 +344,7 @@ export async function handleCheckFeedback(ctx: ToolContext, args: any): Promise<
 const PROCEED = "You may proceed with implementation.";
 const PROCEED_WITH_OTHER_WORK = "You may proceed with other work.";
 
-/** Names the newest rejected work that nothing has replaced. */
+/** Names the newest rejected work. */
 function standingRejectedClause(rejected: Artifact[]): string[] {
   if (rejected.length === 0) return [];
   const NAMED = 3;
@@ -1799,11 +1799,10 @@ async function assembleCheckFeedback(
     const remaining = orderedClauses.length - kept.length;
     cappedClauses = remaining > 0 ? [...kept, `(+${remaining} more below.)`] : kept;
   }
-  // The verdict above is announced once, but a rejection stands until a
-  // revision replaces the work. Reading STATE, so a later poll never turns it
-  // back into a plain go-ahead.
-  const replaced = new Set(allArtifacts.map((a) => a.parentId));
-  const standingRejected = allArtifacts.filter((a) => a.status === "rejected" && !replaced.has(a.id));
+  // The verdict above is announced once, but a rejection is final: rejected
+  // work can't be revised, only followed by something new. Reading STATE, so a
+  // later poll never turns it back into a plain go-ahead.
+  const standingRejected = allArtifacts.filter((a) => a.status === "rejected");
   const suggestedAction = hasBlocking
     ? cappedClauses.join(" ")
     : [standingRejected.length > 0 ? PROCEED_WITH_OTHER_WORK : PROCEED, ...standingRejectedClause(standingRejected), ...advisoryClauses].join(" ");

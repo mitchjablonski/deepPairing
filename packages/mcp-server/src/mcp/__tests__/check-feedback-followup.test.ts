@@ -141,7 +141,7 @@ describe("check_feedback — late follow-up lane (#187)", () => {
     },
   );
 
-  it("a rejected PLAN never reads as a go-ahead, on the first poll or later, until a revision replaces it", async () => {
+  it("a rejected PLAN never reads as a go-ahead, on the first poll or any later one", async () => {
     await callTool("present_plan", { title: "Use Redis", objective: "cache", steps: [{ description: "Add it", reasoning: "r" }], estimatedChanges: 1 });
     const plan = store.getArtifacts().find((a) => a.type === "plan")!.id;
     await store.updateArtifactStatus(plan, "rejected", "ui_reject_button" as any);
@@ -153,16 +153,13 @@ describe("check_feedback — late follow-up lane (#187)", () => {
       expect(suggestedAction(later.text)).toBe(`Suggested action: You may proceed with other work. Still REJECTED, do NOT apply: "Use Redis" (plan, ${plan}).`);
       expect((later.structuredContent as any).suggestedAction).toContain("do NOT apply");
     }
-    const { text } = await callTool("revise_artifact", {
-      artifactId: plan, mode: "supersede", reason: "No Redis",
-      content: { title: "Use memory", objective: "cache", steps: [{ description: "Add it", reasoning: "r" }], estimatedChanges: 1 },
-    });
-    const next = store.getArtifacts().find((a) => a.parentId === plan);
-    expect(next, text).toBeDefined();
-    await store.updateArtifactStatus(next!.id, "approved", "ui_approve_button" as any);
+    // Approving something new clears the way for that, not for the rejected plan.
+    await callTool("present_plan", { title: "Use memory", objective: "cache", steps: [{ description: "Add it", reasoning: "r" }], estimatedChanges: 1 });
+    const next = store.getArtifacts().find((a) => a.title === "Use memory")!;
+    await store.updateArtifactStatus(next.id, "approved", "ui_approve_button" as any);
     await callTool("check_feedback");
-    const clear = await callTool("check_feedback");
-    expect(suggestedAction(clear.text)).not.toContain("REJECTED");
+    const after = await callTool("check_feedback");
+    expect(suggestedAction(after.text)).toBe(`Suggested action: You may proceed with other work. Still REJECTED, do NOT apply: "Use Redis" (plan, ${plan}).`);
   });
 
   it("names the rejection when one poll covers an approved and a rejected artifact", async () => {
