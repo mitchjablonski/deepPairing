@@ -34,22 +34,6 @@ function matchIndex<T>(from: readonly T[], index: number, to: readonly T[], keys
   return undefined;
 }
 
-/**
- * Where a finding went. Its text decides, not its title: a title can be reused
- * for something else. A finding that kept its title and most of its text still
- * carries its conversation, but not its verdict, which was given on the old text.
- */
-function matchFinding(from: readonly FindingLike[], at: number, to: readonly FindingLike[], verdict: boolean): number | undefined {
-  const detail = (f: FindingLike) => text(f.detail);
-  const exact = matchIndex(from, at, to, [detail, (f) => JSON.stringify([text(f.title), detail(f)])]);
-  if (exact !== undefined || verdict) return exact;
-  const old = from[at];
-  // The same text is still here, only not uniquely: ambiguous.
-  if (!old || to.some((f) => detail(f) === detail(old))) return undefined;
-  const byTitle = matchIndex(from, at, to, [(f) => text(f.title)]);
-  return byTitle !== undefined && overlap(detail(old), detail(to[byTitle]!)) >= REWORDED ? byTitle : undefined;
-}
-
 const evidenceList = (f: FindingLike | undefined): unknown[] => (Array.isArray(f?.evidence) ? f.evidence : f?.evidence ? [f.evidence] : []);
 const num = (v: unknown): string => (typeof v === "number" ? String(v) : "");
 const evidenceKey = (e: unknown): string => {
@@ -58,6 +42,46 @@ const evidenceKey = (e: unknown): string => {
   const parts = [text(o.filePath), num(o.lineStart), num(o.lineEnd), typeof o.snippet === "string" ? o.snippet : "", text(o.locator?.kind), text(o.locator?.value), text(o.locator?.href)];
   return parts.some(Boolean) ? JSON.stringify(parts) : "";
 };
+
+/** What a piece of evidence points at, whatever it quotes from it. */
+const subjectOf = (e: unknown): string => {
+  if (typeof e === "string") return text(e);
+  const o = (e ?? {}) as { filePath?: unknown; snippet?: unknown; locator?: { value?: unknown; href?: unknown } };
+  return text(o.filePath) || text(o.locator?.href) || text(o.locator?.value) || text(o.snippet);
+};
+
+/** Everything a finding says except its title (and links to other findings,
+ *  which are positions), with keys in a fixed order. */
+const substance = (f: FindingLike): string =>
+  JSON.stringify(f, (key, v: unknown) => {
+    if (key === "" && v) {
+      const { title: _title, relatedFindings: _related, ...rest } = v as Record<string, unknown>;
+      v = rest;
+    }
+    if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+    return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)));
+  });
+
+/**
+ * Where a finding went. One that says exactly the same thing is the same
+ * finding, renamed or not. A finding that kept its title, most of its text and
+ * the place it points at still carries its conversation, but not its verdict:
+ * approval was given on what it said then.
+ */
+function matchFinding(from: readonly FindingLike[], at: number, to: readonly FindingLike[], verdict: boolean): number | undefined {
+  const title = (f: FindingLike) => text(f.title);
+  const exact = matchIndex(from, at, to, [substance, (f) => JSON.stringify([title(f), substance(f)])]);
+  if (exact !== undefined || verdict) return exact;
+  const i = matchIndex(from, at, to, [title]);
+  if (i === undefined) return undefined;
+  const [old, now] = [from[at]!, to[i]!];
+  const detail = text(old.detail);
+  // Another finding says it now, so this title alone decides nothing.
+  if (detail && to.some((f, n) => n !== i && text(f.detail) === detail)) return undefined;
+  const [was, is] = [evidenceList(old).map(subjectOf), evidenceList(now).map(subjectOf)];
+  const samePlace = !was.length || !is.length || was.some((x) => x && is.includes(x));
+  return samePlace && overlap(detail, text(now.detail)) >= REWORDED ? i : undefined;
+}
 
 export interface EarlierThread {
   key: string;

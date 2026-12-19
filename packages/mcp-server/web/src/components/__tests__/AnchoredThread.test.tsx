@@ -191,6 +191,46 @@ describe("AnchoredThread across versions", () => {
     expect(screen.getAllByText(REPLY)).toHaveLength(1);
   });
 
+  const at = (filePath: string) => [{ filePath, lineStart: 3, lineEnd: 3, snippet: "x()", explanation: "e" }];
+
+  it("keeps an approval in history when only the recommendation changed, and follows a plain rename", () => {
+    const capped = finding({ title: "Retries", detail: "Retries have no cap", recommendation: "Cap retries at three", evidence: at("retry.ts") });
+    const a = art("research", { summary: "s", findings: [capped, B, C] });
+    const changed = v2(a, { summary: "s", findings: [{ ...capped, recommendation: "Retry indefinitely" }, B, C] });
+    seedChain(a, changed, [...thread({ findingIndex: 0 }), verdict]);
+    const { unmount } = render(<ResearchArtifact artifact={changed} />);
+    expect(chip(1).getAttribute("aria-label")).not.toMatch(/approved/i);
+    expect(screen.getByTestId("earlier-threads")).toHaveTextContent("Approved — finding #1");
+    expect(within(screen.getByTestId("earlier-threads")).queryByText(REPLY)).not.toBeInTheDocument();
+    unmount();
+    const renamed = v2(a, { summary: "s", findings: [B, { ...capped, title: "Unbounded retries" }, C] });
+    seedChain(a, renamed, [...thread({ findingIndex: 0 }), verdict]);
+    render(<ResearchArtifact artifact={renamed} />);
+    expect(chip(2).getAttribute("aria-label")).toMatch(/approved/i);
+    expect(screen.queryByTestId("earlier-threads")).not.toBeInTheDocument();
+  });
+
+  it("keeps the thread and the approval in history when the same sentence now points at something else", () => {
+    const generic = "No owner is registered";
+    const a = art("research", { summary: "s", findings: [finding({ title: "Cache cleanup", detail: generic, evidence: at("cache.ts") }), B, C] });
+    const b = v2(a, { summary: "s", findings: [
+      finding({ title: "Cache cleanup", detail: "The cache sweeper has no registered owner", evidence: at("cache.ts") }),
+      finding({ title: "Backup job", detail: generic, evidence: at("backup.ts") }), B, C,
+    ] });
+    seedChain(a, b, [...thread({ findingIndex: 0 }), verdict]);
+    const { unmount } = render(<ResearchArtifact artifact={b} />);
+    expect(within(screen.getByTestId("earlier-threads")).getByText(REPLY)).toBeInTheDocument();
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
+    for (const n of [1, 2]) expect(chip(n).getAttribute("aria-label")).not.toMatch(/approved/i);
+    unmount();
+    // Same title and text, different file: a different subject.
+    const moved = v2(a, { summary: "s", findings: [finding({ title: "Cache cleanup", detail: generic, evidence: at("backup.ts") }), B, C] });
+    seedChain(a, moved, [...thread({ findingIndex: 0 }), verdict]);
+    render(<ResearchArtifact artifact={moved} />);
+    expect(within(screen.getByTestId("earlier-threads")).getByText(REPLY)).toBeInTheDocument();
+    expect(chip(1).getAttribute("aria-label")).not.toMatch(/approved/i);
+  });
+
   it.each([
     ["a link to another address", { snippet: "Terms", explanation: "e", locator: { kind: "url", value: "Terms", href: "https://x.example/a" } }, { locator: { kind: "url", value: "Terms", href: "https://x.example/b" } }],
     ["a different line range", { filePath: "a.ts", lineStart: 3, lineEnd: 4, snippet: "x()", explanation: "e" }, { lineEnd: 9 }],
