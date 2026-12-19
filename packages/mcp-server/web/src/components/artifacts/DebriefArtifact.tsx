@@ -4,6 +4,8 @@ import type { Artifact, Comment, DebriefContent } from "@deeppairing/shared";
 import { coerceDebriefContent, coercePlanContent } from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { useChainComments } from "../../hooks/useChainComments";
+import { placeFindingComments, type FindingLike } from "../../lib/findingThreads";
+import { EarlierThreads } from "../EarlierThreads";
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { ConceptBadge } from "../ConceptBadge";
 import { ArtifactVisuals } from "../ArtifactVisuals";
@@ -237,6 +239,9 @@ function DebriefBlock({
   );
 }
 
+const sectionsOf = (a: Artifact): FindingLike[] =>
+  (coerceDebriefContent(a.content).sections ?? []).map((s) => ({ title: s.title, detail: s.body, evidence: s.evidence }));
+
 export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
   // Coercion boundary — turn raw/partial/legacy content into a fully-shaped
   // DebriefContent so the renderer can trust the shape (mirrors how
@@ -245,8 +250,14 @@ export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
     () => coerceDebriefContent(artifact.content),
     [artifact.content],
   );
-  const comments = useChainComments(artifact.id);
+  const chainComments = useChainComments(artifact.id);
   const artifacts = useArtifactStore((s) => s.artifacts);
+  // A position means nothing across versions: earlier comments are matched to
+  // this version by content, or listed apart.
+  const { placed: comments, earlier } = useMemo(
+    () => placeFindingComments(artifact, artifacts, chainComments, sectionsOf),
+    [artifact, artifacts, chainComments],
+  );
   const replayCursor = useReplayStore((s) => (s.active ? s.cursor : null));
   const referenceFor = (id: string, expectedType?: "changeset") =>
     resolveReference(artifacts, id, artifact.sessionId, replayCursor, expectedType);
@@ -603,6 +614,8 @@ export function DebriefArtifact({ artifact }: DebriefArtifactProps) {
           </div>
         </div>
       )}
+
+      <EarlierThreads artifactId={artifact.id} threads={earlier} />
 
       {/* Ask-anything thread — questions post with intent:"question" (the
           question-priority lane) via CommentThread's secondary submit.

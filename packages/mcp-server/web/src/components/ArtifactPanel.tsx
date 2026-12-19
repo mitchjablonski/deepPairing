@@ -52,6 +52,7 @@ const DecisionGeneralComments = lazy(() => import("./decision/DecisionGeneralCom
 // when the artifact's prose is clean, so most cards pay nothing for it.
 const ClarityChip = lazy(() => import("./ClarityChip").then((m) => ({ default: m.ClarityChip })));
 import { CommentThread } from "./CommentThread";
+import { isRequirementComment, requirementIndexFor } from "../lib/requirementThreads";
 import { isPageListedComment } from "../lib/htmlAnchorDisplay";
 import { useChainComments } from "../hooks/useChainComments";
 import { ArtifactIcon } from "./icons/ArtifactIcons";
@@ -427,9 +428,13 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
   // Bug2 — aggregate comments across the version chain so v1's general
   // comments render on v2 after a supersede auto-advance.
   const comments = useChainComments(artifact.id);
-  const generalComments = comments.filter(
-    (c) =>
-      c.target.lineNumber == null &&
+  const chainArtifacts = useArtifactStore((s) => s.artifacts);
+  const generalComments = comments.filter((c) =>
+    // A spec shows a requirement's thread on its row. One whose requirement this
+    // version no longer has is listed here, so it stays reachable.
+    artifact.type === "spec" && isRequirementComment(c)
+      ? requirementIndexFor(artifact, chainArtifacts, c) === undefined
+      : c.target.lineNumber == null &&
       c.target.findingIndex == null &&
       c.target.stepIndex == null &&
       c.target.lineStart == null &&
