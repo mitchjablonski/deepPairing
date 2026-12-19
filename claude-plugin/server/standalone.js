@@ -41152,7 +41152,7 @@ Adjust your approach based on this guidance.`, directive);
             const onArtifactId = effectivePageAnchor(c).artifactId;
             const targetStatus = artsForTargets.find((x) => x.id === onArtifactId)?.status;
             if (isClosedArtifactStatus(targetStatus)) {
-              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId });
+              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId, status: targetStatus });
             }
           }
           break;
@@ -41604,8 +41604,12 @@ Mention in your response: "Please open http://localhost:${port} to review the ar
     advisoryClauses.push("The human also left a comment \u2014 read it below and consider replying (answer_question or a reply comment), then call check_feedback again.");
   } else if (commentOnlyOnClosed.length > 0) {
     const n = commentOnlyOnClosed.length;
+    const left = `The human left ${n === 1 ? "a comment" : `${n} comments`} on`;
+    const rejected = commentOnlyOnClosed.some((c) => c.status === "rejected");
+    const allRejected = commentOnlyOnClosed.every((c) => c.status === "rejected");
+    const allApproved = commentOnlyOnClosed.every((c) => c.status === "approved");
     blockingClauses.push(
-      `The human left ${n === 1 ? "a comment" : `${n} comments`} on an already-approved artifact (see "Human comments" below) \u2014 read ${n === 1 ? "it" : "them"} and address as new input (answer_question, or present a revision if it genuinely warrants one) before treating this as done. This is follow-up feedback, not a reopened review.`
+      rejected ? `${left} ${allRejected ? "a REJECTED artifact" : "closed artifacts, including one the human REJECTED"} (see "Human comments" below) \u2014 read ${n === 1 ? "it; it" : "them; they"} may hold the reason for the rejection. The rejection stands: do NOT apply the rejected work. Answer (answer_question) or propose a different approach.` : `${left} ${allApproved ? "an already-approved artifact" : "a closed artifact"} (see "Human comments" below) \u2014 read ${n === 1 ? "it" : "them"} and address as new input (answer_question, or present a revision if it genuinely warrants one) before treating this as done. This is follow-up feedback, not a reopened review.`
     );
   }
   const shapeOwesDebrief = sessionOwesDebrief(allArtifacts);
