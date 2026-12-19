@@ -1651,7 +1651,7 @@ async function assembleCheckFeedback(
     const allApproved = commentOnlyOnClosed.every((c) => c.status === "approved");
     blockingClauses.push(
       rejected
-        ? `${left} ${allRejected ? "a REJECTED artifact" : "closed artifacts, including one the human REJECTED"} (see "Human comments" below) — read ${n === 1 ? "it" : "them"}; it may be the reason for the rejection. The rejection stands: do NOT apply the rejected work. Answer (answer_question) or propose a different approach.`
+        ? `${left} ${allRejected ? "a REJECTED artifact" : "closed artifacts, including one the human REJECTED"} (see "Human comments" below) — read ${n === 1 ? "it; it" : "them; they"} may hold the reason for the rejection. The rejection stands: do NOT apply the rejected work. Answer (answer_question) or propose a different approach.`
         : `${left} ${allApproved ? "an already-approved artifact" : "a closed artifact"} (see "Human comments" below) — read ${n === 1 ? "it" : "them"} and address as new input (answer_question, or present a revision if it genuinely warrants one) before treating this as done. This is follow-up feedback, not a reopened review.`,
     );
   }

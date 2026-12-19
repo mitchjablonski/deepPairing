@@ -107,8 +107,9 @@ describe("PreflightBreadcrumb (Y1')", () => {
 
   it("drops the empty-ledger note as soon as something is written to the ledger, and keeps it gone", async () => {
     vi.stubGlobal("fetch", mockFetchTrace(trace({ consideredCount: 0 })));
-    const first = render(<PreflightBreadcrumb artifactId="art_w" />);
-    await waitFor(() => screen.getByText(/Your philosophy ledger is empty/));
+    // Two visited panes are both still mounted.
+    const first = render(<><PreflightBreadcrumb artifactId="art_w0" /><PreflightBreadcrumb artifactId="art_w" /></>);
+    await waitFor(() => expect(screen.getAllByText(/Your philosophy ledger is empty/)).toHaveLength(2));
     act(() => { window.dispatchEvent(new CustomEvent("dp:ledger-write")); });
     expect(screen.queryByText(/Your philosophy ledger is empty/)).not.toBeInTheDocument();
     first.unmount();
