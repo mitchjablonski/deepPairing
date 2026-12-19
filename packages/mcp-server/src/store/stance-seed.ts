@@ -503,37 +503,38 @@ function isObjectlessVerb(word: string): boolean {
   return false;
 }
 
-function hasOnlyVerbConjAdvPrefix(prefix: string, sentence: string): boolean {
+function hasOnlyVerbConjAdvPrefix(prefix: string): boolean {
   const cleaned = prefix.replace(/^[\s,/;:-]+|[\s,/;:-]+$/g, "");
   if (!cleaned) return true;
   const tokens = cleaned
     .toLowerCase()
     .split(/(?:\s*,\s*|\s*\/\s*|\s+)/)
     .filter(Boolean);
-  // "use `print` or add it" names an object, unlike "log or print it".
-  const names = new Set(Array.from(sentence.matchAll(/`([a-z]+)`/gi), (m) => m[1]!.toLowerCase()));
+  // In "use print or add it", print names what to use. A code span elsewhere
+  // in the sentence (especially in a rationale) cannot establish an object.
+  if (tokens.some((word, i) => tokens[i - 1] === "use" && OBJECTLESS_VERBS.has(word))) return false;
   return tokens.every(
-    (t) => !names.has(t) && /^[a-z]+$/.test(t) && (isObjectlessVerb(t) || PREFIX_CONJUNCTIONS_AND_ADVERBS.has(t)),
+    (t) => /^[a-z]+$/.test(t) && (isObjectlessVerb(t) || PREFIX_CONJUNCTIONS_AND_ADVERBS.has(t)),
   );
 }
 
 function isObjectlessOrUnresolvedWhat(what: string, sentence: string): boolean {
   const pronounMatch = /\b(?:it|them|itself|themselves)\b/i.exec(what);
-  if (pronounMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, pronounMatch.index), sentence)) {
+  if (pronounMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, pronounMatch.index))) {
     return true;
   }
   const demoEndMatch =
     /\b(?:this|that|these|those)(?:\s+(?:directly|manually|automatically|silently|here|there|again))?\s*$/i.exec(
       what,
     );
-  if (demoEndMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoEndMatch.index), sentence)) {
+  if (demoEndMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoEndMatch.index))) {
     return true;
   }
   const demoPrepMatch =
     /\b(?:this|that|these|those)\s+(?:in|on|to|for|with|from|by|at|as|into|onto|out|up|down|off)\b/i.exec(
       what,
     );
-  if (demoPrepMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoPrepMatch.index), sentence)) {
+  if (demoPrepMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, demoPrepMatch.index))) {
     return true;
   }
   const parts = what

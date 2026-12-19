@@ -1327,6 +1327,8 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
       "- Never move, rename.",
       "- Never move and/or rename.",
       "- Never log or print it in production.",
+      "- Never `delete` it directly from the staging database.",
+      "- Never delete it directly from the staging database because `delete` bypasses the audit trail.",
       "- Avoid move or rename because `config` is generated.",
       "- Do not reset, clean, overwrite.",
       "- Avoid suppress or downgrade.",
