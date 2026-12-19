@@ -55,7 +55,7 @@ export interface PageCommentStepperProps {
   onResolve?: () => void;
   /** Post a threaded reply. Omitted → read-only page, no Reply. */
   onReply?: (text: string) => Promise<void>;
-  /** The bar changed height (Reply opened / closed): re-place the pin. */
+  /** The reviewer expanded or collapsed part of the bar: re-place the pin. */
   onResize?: () => void;
   offlineReason?: string | null;
   /** The reply box opened / closed (also closed when the bar goes). */
@@ -91,7 +91,9 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
 ) {
   const id = useId();
   const [replying, setReplying] = useState(false);
-  const [threadOpen, setThreadOpen] = useState(false);
+  // null = automatic: open once there's a reply to read.
+  const [threadPick, setThreadPick] = useState<boolean | null>(null);
+  const threadOpen = threadPick ?? thread.length > 0;
   const [text, setText] = useState("");
   // The comment a reply is being sent for (null = none in flight).
   const [sendingFor, setSendingFor] = useState<string | null>(null);
@@ -106,11 +108,11 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
   // comment. A send's completion clears the box only if the revision it was
   // sent at is still current, so text typed (or re-typed) since is kept.
   const draftRev = useRef(0);
-  // A different comment: its own reply box and thread, closed.
+  // A different comment: close the reply box and restore automatic thread visibility.
   useEffect(() => {
     draftRev.current++;
     setReplying(false);
-    setThreadOpen(false);
+    setThreadPick(null);
     setText("");
   }, [commentId]);
   const replyOpen = replying && !!onReply;
@@ -150,20 +152,22 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
     }
     if (restoreFocus.current === "thread") threadBtnRef.current?.focus?.({ preventScroll: true });
     restoreFocus.current = null;
+    // An automatic change in thread visibility must leave focus and the page where they are.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [replyOpen, threadOpen]);
+  }, [replyOpen, threadPick]);
   const closeReply = (restore = true) => {
     restoreFocus.current = restore ? "reply" : null;
     setReplying(false);
   };
   const closeThread = () => {
     restoreFocus.current = "thread";
-    setThreadOpen(false);
+    setThreadPick(false);
   };
   /** One dismissal order everywhere: reply box, then thread, then the dock. */
   const dismissInner = (restore = true): boolean => {
     if (replyOpen) closeReply(restore);
-    else if (threadOpen) closeThread();
+    // A thread that opened by itself isn't a layer to dismiss first.
+    else if (threadPick === true) closeThread();
     else return false;
     if (!restore) restoreFocus.current = null;
     return true;
@@ -251,7 +255,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           ✕
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto space-y-1.5 pr-1" data-testid="page-stepper-body">
+      <div key={commentId} className="min-h-0 flex-1 overflow-y-auto space-y-1.5 pr-1" data-testid="page-stepper-body">
       <div className="flex items-start gap-2 min-w-0">
         <PinDot n={entry.index + 1} state={entry.state} />
         <div className="flex-1 min-w-0 space-y-0.5">
@@ -292,7 +296,7 @@ export const PageCommentStepper = forwardRef<HTMLDivElement, PageCommentStepperP
           <button
             ref={threadBtnRef}
             type="button"
-            onClick={() => (threadOpen ? closeThread() : setThreadOpen(true))}
+            onClick={() => (threadOpen ? closeThread() : setThreadPick(true))}
             aria-expanded={threadOpen}
             title={threadOpen ? "Hide the thread" : "Read the whole comment and every reply"}
             className={BTN}

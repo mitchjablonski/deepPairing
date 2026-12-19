@@ -1,3 +1,4 @@
+import { parsePageLink, type PageLink } from "./pageLinks";
 import { z } from "zod";
 import { HTML_ANCHOR_LIMITS, HtmlAnchorSchema, PAGE_ASK_LIMITS, pageDirective, pageErrorClass, pageRenderIssueKeyRank, pageResourceKey, type HtmlAnchor, type PageRenderIssueKind } from "@deeppairing/shared";
 import { LOCATOR_TEXT_MAX, MAX_CHANGE_MARKS } from "./pageVersionDiff";
@@ -106,6 +107,14 @@ export const FrameDocSchema = z.string().regex(/^[0-9a-f]{16,64}$/);
 export function isTogglePointingMessage(event: FrameMessage, frame: Window | null | undefined): boolean {
   const d = fromFrame(event, frame);
   return !!d && d.dp === "toggle-pointing";
+}
+
+/** `{dp:"open-link", href}` from this frame: the reviewer clicked a link that
+ *  leads outside the page. Absolute http(s) only; the caller decides whether
+ *  it opens at once (never after Run: agent script could forge this). */
+export function acceptOpenLink(event: FrameMessage, frame: Window | null | undefined): PageLink | null {
+  const d = fromFrame(event, frame);
+  return d && d.dp === "open-link" ? parsePageLink(d.href) : null;
 }
 
 /** #714 gap 2 — one version-change mark, as the companion sends it DOWN to the

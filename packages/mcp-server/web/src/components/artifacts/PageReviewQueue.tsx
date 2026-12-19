@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Comment, HtmlAnchor } from "@deeppairing/shared";
 import { COMMENT_REANCHOR_MAX, effectivePageAnchor } from "@deeppairing/shared";
 import { htmlAnchorKindLabel } from "../../lib/htmlAnchorDisplay";
@@ -119,13 +119,66 @@ const CHIP_TONE: Record<QueueFilter, string> = {
   orphaned: "text-accent-amber",
 };
 
+/** A reply longer than this starts clipped, with its own Show more. */
+const LONG_REPLY = 420;
+
+function QueueReply({ reply, agentName }: { reply: Comment; agentName: string }) {
+  const [full, setFull] = useState(false);
+  const long = reply.content.length > LONG_REPLY || reply.content.split("\n").length > 8;
+  return (
+    <li
+      className={`text-xs border-l-2 pl-2 ${reply.author === "agent" ? "border-accent-blue/60" : "border-border-default"}`}
+      data-testid="page-annotation-reply"
+    >
+      <span className="block text-2xs font-semibold text-text-muted">{reply.author === "agent" ? agentName : "You"}</span>
+      <span className={`text-text-primary whitespace-pre-wrap break-words ${long && !full ? "line-clamp-6" : "block"}`}>{reply.content}</span>
+      {long && (
+        <button type="button" onClick={() => setFull((v) => !v)} aria-expanded={full} className="text-2xs text-accent-blue hover:underline pointer-coarse:min-h-[max(44px,2.75rem)]">
+          {full ? "Show less" : "Show more"}
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** A comment's replies, under its row and open by default: what the agent
+ *  answered is the point of going back through the comments. */
+function QueueThread({ n, replies, agentName }: { n: number; replies: readonly Comment[]; agentName: string }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="pl-4 space-y-1">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={`${open ? "Hide" : "Show"} replies to comment ${n}`}
+        className="text-2xs text-text-muted hover:text-text-secondary pointer-coarse:min-h-[max(44px,2.75rem)]"
+        data-testid="page-annotation-thread-toggle"
+      >
+        {open ? "Hide replies" : `Show ${replies.length} ${replies.length === 1 ? "reply" : "replies"}`}
+      </button>
+      {open && (
+        <ol className="space-y-1.5" aria-label={`Replies to comment ${n}`} data-testid="page-annotation-thread">
+          {replies.map((r) => (
+            <QueueReply key={r.id} reply={r} agentName={agentName} />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 export type QueueFilterChoice = QueueFilter | "all";
 
 export interface PageReviewQueueProps {
   entries: QueueEntry[];
   counts: Record<QueueFilter, number>;
+  /** Comments the agent answered that the Open list leaves out. */
+  answered?: number;
   filter: QueueFilterChoice;
   onFilter: (f: QueueFilterChoice) => void;
+  /** Every reply in a comment's thread, oldest first. */
+  repliesOf: (c: Comment) => readonly Comment[];
   highlightId: string | null;
   /** Bumped on each pin click: scroll the highlighted row into view (and, when
    *  `focusRow` is set, move focus to it). */
@@ -160,8 +213,10 @@ export interface PageReviewQueueProps {
 export function PageReviewQueue({
   entries,
   counts,
+  answered = 0,
   filter,
   onFilter,
+  repliesOf,
   highlightId,
   revealNonce,
   focusRow,
@@ -247,6 +302,16 @@ export function PageReviewQueue({
           </div>
         )}
       </div>
+      {filter === "open" && answered > 0 && (
+        <button
+          type="button"
+          onClick={() => onFilter("all")}
+          className="text-2xs text-accent-blue hover:underline pointer-coarse:min-h-[max(44px,2.75rem)]"
+          data-testid="page-queue-answered"
+        >
+          The agent answered {answered} {answered === 1 ? "comment" : "comments"} not listed here. Show all
+        </button>
+      )}
       {visible.length === 0 ? (
         <p className="text-2xs text-text-muted italic" data-testid="page-queue-empty">
           {filter === "open"
@@ -269,7 +334,8 @@ export function PageReviewQueue({
             const from = fromVersion(c);
             const action = onResolve ? resolveAction(entry, { answersAsk: askAnswerIds?.has(c.id) === true }) : null;
             return (
-              <li key={c.id} className="flex gap-1 items-stretch">
+              <li key={c.id} className="space-y-1">
+                <div className="flex gap-1 items-stretch">
                 <span className="sr-only" id={`${idBase}-state-${i}`}>
                   {chip.title}
                 </span>
@@ -364,6 +430,8 @@ export function PageReviewQueue({
                   )}
                   </span>
                 )}
+                </div>
+                {replies > 0 && <QueueThread n={i + 1} replies={repliesOf(c)} agentName={isStandalone ? "Agent" : "Claude"} />}
               </li>
             );
           })}
