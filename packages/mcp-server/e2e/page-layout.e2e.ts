@@ -198,3 +198,42 @@ test("the header stays inside a phone screen and nothing shows under the action 
     await daemon.close(info);
   }
 });
+
+test("Reply on a question opens its composer on screen", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const daemon = await AttentionDaemon.create(info);
+  const session = "page-reply";
+  const html = "<h1>Plan</h1>" + [...Array(25).keys()].map((i) => `<p id="q${i}" data-dp-question>Question ${i}: right?</p><p>${"Text ".repeat(200)}</p>`).join("");
+  try {
+    await daemon.post(session, "register", { title: "Reply in view" });
+    await daemon.post(session, "artifacts", { id: "reply", type: "page", title: "Plan", content: { title: "Plan", html } });
+    const pane = page.locator('[data-dp-pane][data-artifact-id="reply"]:not([inert])');
+    const composer = pane.getByTestId("page-anchor-composer");
+    for (const width of [1280, 900, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(`${daemon.baseURL}/?session=${session}`);
+      // Twice: a second Reply reopens a composer that is already there.
+      for (const i of [20, 3]) {
+        const reply = pane.getByRole("button", { name: new RegExp(`^Reply to: Question ${i}:`) });
+        await expect(reply).toBeVisible({ timeout: 15_000 });
+        await reply.focus();
+        await page.keyboard.press("Enter");
+        await expect(composer.locator("textarea")).toBeFocused();
+        const covered = () =>
+          composer.evaluate((el) =>
+            [el.querySelector("textarea")!, ...el.querySelectorAll("button")]
+              .filter((c) => c.getClientRects().length > 0)
+              .filter((c) => {
+                const r = c.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return !hit || !el.contains(hit);
+              })
+              .map((c) => c.textContent || c.tagName),
+          );
+        await expect.poll(covered, { message: `hidden composer controls at ${width}, question ${i}` }).toEqual([]);
+      }
+    }
+  } finally {
+    await daemon.close(info);
+  }
+});

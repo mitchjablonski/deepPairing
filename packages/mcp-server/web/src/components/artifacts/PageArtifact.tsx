@@ -908,6 +908,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     }
   }, [frameFocusNonce, frameOwnsFocus, postToFrame]);
 
+  // Reply on a question: the composer takes focus itself, but its smooth
+  // scroll can be cut short as the page settles, leaving you typing below the
+  // screen. In a narrow window, put it on screen at once.
+  useEffect(() => {
+    if (explicitOpen && !wideRef.current) composerBoxRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [explicitOpen, openNonce]);
+
   const onRunningChange = useCallback((r: boolean) => setRunning(r), []);
 
   /** Step to the next/previous change the frame could find (all of them until
@@ -1522,7 +1529,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const composer =
     draft ? (
       <div
-        className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2"
+        // The scroll margin keeps its buttons above the pinned action bar.
+        className="p-3 rounded-lg border border-accent-blue/30 bg-surface-elevated space-y-2 scroll-mb-20"
         ref={attachComposer}
         role="group"
         aria-label="Comment composer"
