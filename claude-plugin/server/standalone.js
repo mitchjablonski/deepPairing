@@ -40865,6 +40865,19 @@ async function handleCheckFeedback(ctx, args) {
     if (consumer) endConsumer(ctx.state, consumer);
   }
 }
+var PROCEED = "You may proceed with implementation.";
+var PROCEED_WITH_OTHER_WORK = "You may proceed with other work.";
+function shortTitle(title) {
+  const line = title.replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 79)}\u2026` : line;
+}
+function standingRejectedClause(rejected) {
+  if (rejected.length === 0) return [];
+  const NAMED3 = 3;
+  const names = rejected.slice(-NAMED3).reverse().map((a) => `"${shortTitle(a.title)}" (${a.type}, ${a.id})`).join(", ");
+  const more = rejected.length > NAMED3 ? ` and ${rejected.length - NAMED3} more` : "";
+  return [`Still REJECTED, do NOT apply: ${names}${more}.`];
+}
 var STOP_ENDED_REVIEW = "Stop polling this ended review.";
 var ENDED_REVIEW_HEADER = `Review ended.
 
@@ -40920,7 +40933,7 @@ function annotateResult(result, o) {
   if (heldStructured.length > 0 && sc) {
     const heldAction = `Something is held for a live subagent (${heldLines.join("; ")}) \u2014 don't treat this as clear; call check_feedback again.`;
     if (!ended && sc.status === "proceed") {
-      text = text.replace("Suggested action: You may proceed with implementation.", `Suggested action: ${heldAction}`);
+      for (const go of [PROCEED, PROCEED_WITH_OTHER_WORK]) text = text.replace(`Suggested action: ${go}`, () => `Suggested action: ${heldAction}`);
       sc = { ...sc, status: "held", suggestedAction: heldAction };
     }
     sc = { ...sc, heldBackFor: heldStructured.map((h) => h.label), held: heldStructured };
@@ -41078,7 +41091,9 @@ async function assembleCheckFeedback(ctx, args, reviewHasEnded, noteRefusal = ()
     // #190 A2 — `explainer` joins too: a rejected explainer ("this walk-through
     // is wrong / misleading") must get "Do NOT apply", not "You may proceed".
     // #680 — a rejected `page` likewise gets "Do NOT apply".
-    ["code_change", "spec", "research", "decision", "changeset", "debrief", "explainer", "page"].includes(a.type) && !ctx.state.reportedRejectedVerdicts.has(a.id)
+    // `plan` too: a rejected plan is closed, so the sent-back-plan clause
+    // skips it and nothing else stopped "You may proceed".
+    ["code_change", "spec", "research", "decision", "changeset", "debrief", "explainer", "page", "plan"].includes(a.type) && !ctx.state.reportedRejectedVerdicts.has(a.id)
   );
   for (const a of freshlyRejected) ctx.state.reportedRejectedVerdicts.add(a.id);
   let fullState = null;
@@ -41233,7 +41248,7 @@ ${lines.join("\n")}`
   } catch {
   }
   if (freshlyRejected.length > 0) {
-    const list2 = freshlyRejected.map((a) => `"${a.title}" (${a.type})`).join(", ");
+    const list2 = freshlyRejected.map((a) => `"${shortTitle(a.title)}" (${a.type})`).join(", ");
     const rejection = `\u274C REJECTED (${freshlyRejected.length}): ${list2}
 The human rejected ${freshlyRejected.length === 1 ? "this" : "these"} \u2014 do NOT apply.`;
     guidance(`${rejection} Revise the approach or propose a different one (see their comment above for why).`, rejection);
@@ -41375,7 +41390,7 @@ ${reviewedPlans.join("\n")}`);
     const lines = structuredStatusChanges.map((s) => {
       const marker = s.status === "approved" ? "\u2705 RESOLVED" : s.status === "rejected" ? "\u274C RESOLVED" : "\u{1F514} RESOLVED";
       const from = s.previousStatus ? ` (was ${s.previousStatus})` : "";
-      return `${marker}: ${s.id} (${s.type}) "${s.title}" \u2014 ${s.status}${from}`;
+      return `${marker}: ${s.id} (${s.type}) "${shortTitle(s.title)}" \u2014 ${s.status}${from}`;
     });
     parts.push(`Human review verdicts (${changed.length}) \u2014 resolved BY ID:
 ${lines.join("\n")}`);
@@ -41545,7 +41560,7 @@ Mention in your response: "Please open http://localhost:${port} to review the ar
   let baseClause = null;
   let safetyClause = null;
   if (freshlyRejected.length > 0) {
-    baseClause = `Do NOT apply \u2014 the human REJECTED ${freshlyRejected.map((a) => `"${a.title}"`).join(", ")}. Revise the approach or propose an alternative.`;
+    baseClause = `Do NOT apply \u2014 the human REJECTED ${freshlyRejected.map((a) => `"${shortTitle(a.title)}"`).join(", ")}. Revise the approach or propose an alternative.`;
     safetyClause = baseClause;
   } else if (pendingArts.some((a) => a.type === "code_change")) {
     baseClause = "Wait for the code change review before applying the edit.";
@@ -41653,7 +41668,8 @@ Mention in your response: "Please open http://localhost:${port} to review the ar
     const remaining = orderedClauses.length - kept.length;
     cappedClauses = remaining > 0 ? [...kept, `(+${remaining} more below.)`] : kept;
   }
-  const suggestedAction = hasBlocking ? cappedClauses.join(" ") : ["You may proceed with implementation.", ...advisoryClauses].join(" ");
+  const standingRejected = allArtifacts.filter((a) => a.status === "rejected");
+  const suggestedAction = hasBlocking ? cappedClauses.join(" ") : [standingRejected.length > 0 ? PROCEED_WITH_OTHER_WORK : PROCEED, ...standingRejectedClause(standingRejected), ...advisoryClauses].join(" ");
   const sessionSummary = `Session: ${totalArtifacts} artifact${totalArtifacts !== 1 ? "s" : ""} (${approvedCount} approved, ${pendingCount} pending) | ${totalComments} new comment${totalComments !== 1 ? "s" : ""} | ${autonomyLabel} mode | deepPairing v${SERVER_VERSION}`;
   parts.unshift({
     live: `${sessionSummary}${oldestPendingAge ? `

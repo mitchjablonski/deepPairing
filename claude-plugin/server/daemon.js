@@ -48709,10 +48709,14 @@ function mermaidRendererCsp(host) {
     // webview), and this document holds nothing worth framing protection.
   ].join("; ");
 }
+function companionCsp(host) {
+  const own2 = host && /^[A-Za-z0-9.-]+(:\d+)?$/.test(host) ? `http://${host}${MERMAID_RENDERER_DOC}` : "'self'";
+  return `frame-src ${own2}`;
+}
 function mountStaticUi(app, opts) {
   const { webDistPath, authToken, projectHash, companionToken, log: log2 } = opts;
   if (!fs29.existsSync(webDistPath)) return;
-  const serveInjectedIndex = (indexPath) => {
+  const serveInjectedIndex = (indexPath, host) => {
     const html = fs29.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
@@ -48730,7 +48734,7 @@ function mountStaticUi(app, opts) {
       injected = html;
     }
     return new Response(injected, {
-      headers: { "Content-Type": "text/html", "Cache-Control": "no-cache" }
+      headers: { "Content-Type": "text/html", "Cache-Control": "no-cache", "Content-Security-Policy": companionCsp(host) }
     });
   };
   app.get("/*", async (c, next) => {
@@ -48756,7 +48760,7 @@ function mountStaticUi(app, opts) {
     }
     if (fs29.existsSync(fullPath)) {
       const ext = path35.extname(filePath).slice(1);
-      if (ext === "html") return serveInjectedIndex(fullPath);
+      if (ext === "html") return serveInjectedIndex(fullPath, c.req.header("host"));
       const content = fs29.readFileSync(fullPath);
       const headers = { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" };
       if (ext === "js" && filePath.startsWith("/assets/")) headers["Access-Control-Allow-Origin"] = "*";
@@ -48767,7 +48771,7 @@ function mountStaticUi(app, opts) {
     }
     const indexPath = path35.join(webDistPath, "index.html");
     if (fs29.existsSync(indexPath)) {
-      return serveInjectedIndex(indexPath);
+      return serveInjectedIndex(indexPath, c.req.header("host"));
     }
     return c.notFound();
   });
