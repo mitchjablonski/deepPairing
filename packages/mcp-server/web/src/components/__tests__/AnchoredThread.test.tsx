@@ -157,6 +157,52 @@ describe("AnchoredThread across versions", () => {
     expect(screen.getAllByText(REPLY)).toHaveLength(1);
   });
 
+  const chip = (n: number) => screen.getByRole("button", { name: new RegExp(`^Finding ${n}\\b`) });
+  const verdict = comment("v", { findingIndex: 0, sectionId: "verdict" }, { content: "Approved — finding #1" });
+  const C = finding({ title: "Gamma", detail: "third" });
+
+  it("follows the finding's text, not a reused title, for the reply, the verdict and the progress count", () => {
+    const pool = "The worker pool runs out under load";
+    const a = art("research", { summary: "s", findings: [finding({ title: "Risk", detail: pool }), B, C] });
+    const b = v2(a, { summary: "s", findings: [finding({ title: "Risk", detail: "No region is set" }), finding({ title: "Worker pool risk", detail: pool }), B, C] });
+    seedChain(a, b, [...thread({ findingIndex: 0 }), verdict]);
+    render(<ResearchArtifact artifact={b} />);
+    expect(within(row("Worker pool risk")).getByText(REPLY)).toBeInTheDocument();
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
+    expect(chip(2).getAttribute("aria-label")).toMatch(/approved/i);
+    expect(chip(1).getAttribute("aria-label")).not.toMatch(/approved/i);
+    expect(screen.getByText(/1\s*\/\s*4/)).toBeInTheDocument();
+  });
+
+  it("a reworded finding keeps its conversation but not its verdict; an entirely new text under the same title keeps neither", () => {
+    const a = art("research", { summary: "s", findings: [finding({ title: "Alpha", detail: "The retry cap is not set for the upload queue" }), B, C] });
+    const b = v2(a, { summary: "s", findings: [finding({ title: "Alpha", detail: "The retry cap is set to ten for the upload queue" }), B, C] });
+    seedChain(a, b, [...thread({ findingIndex: 0 }), verdict]);
+    const { unmount } = render(<ResearchArtifact artifact={b} />);
+    const part = screen.getAllByText("Alpha").map((e) => e.closest<HTMLElement>("[data-comment-anchor]")).find(Boolean)!;
+    expect(within(part).getByText(REPLY)).toBeInTheDocument();
+    expect(chip(1).getAttribute("aria-label")).not.toMatch(/approved/i);
+    expect(screen.getByTestId("earlier-threads")).toHaveTextContent("Approved — finding #1");
+    unmount();
+    const replaced = v2(a, { summary: "s", findings: [finding({ title: "Alpha", detail: "Backups have no owner" }), B, C] });
+    seedChain(a, replaced, [...thread({ findingIndex: 0 }), verdict]);
+    render(<ResearchArtifact artifact={replaced} />);
+    expect(within(screen.getByTestId("earlier-threads")).getByText(REPLY)).toBeInTheDocument();
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a link to another address", { snippet: "Terms", explanation: "e", locator: { kind: "url", value: "Terms", href: "https://x.example/a" } }, { locator: { kind: "url", value: "Terms", href: "https://x.example/b" } }],
+    ["a different line range", { filePath: "a.ts", lineStart: 3, lineEnd: 4, snippet: "x()", explanation: "e" }, { lineEnd: 9 }],
+  ])("does not carry a comment onto %s", (_name, before, change) => {
+    const a = art("research", findings({ title: "Alpha", evidence: [before] }));
+    const b = v2(a, findings({ title: "Alpha", evidence: [{ ...before, ...change }] }));
+    seedChain(a, b, thread({ findingIndex: 0, evidenceIndex: 0 }));
+    render(<ResearchArtifact artifact={b} />);
+    expect(within(screen.getByTestId("earlier-threads")).getByText(REPLY)).toBeInTheDocument();
+    expect(screen.getAllByText(REPLY)).toHaveLength(1);
+  });
+
   it.each([
     ["a finding", "research", (evidence: unknown[]) => ({ summary: "s", findings: [finding({ title: "Alpha", evidence })] }), (a: Artifact) => <ResearchArtifact artifact={a} />],
     ["a debrief section", "debrief", (evidence: unknown[]) => ({ overview: "o", sections: [{ title: "Alpha", body: "b", evidence }] }), (a: Artifact) => <DebriefArtifact artifact={a} />],

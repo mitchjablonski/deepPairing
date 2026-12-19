@@ -11,6 +11,15 @@ export type FindingLike = { title?: unknown; detail?: unknown; evidence?: unknow
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "");
 
+/** Share of words two texts have in common (1 = the same words). */
+function overlap(a: string, b: string): number {
+  const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  const [x, y] = [words(a), words(b)];
+  return [...x].filter((w) => y.has(w)).length / Math.max(x.size, y.size, 1);
+}
+/** A reworded finding still counts as the same one from this much overlap. */
+const REWORDED = 0.6;
+
 /** The one index in `to` holding what `from[index]` holds, or undefined unless
  *  a key identifies exactly one item on both sides. Keys are tried in order. */
 function matchIndex<T>(from: readonly T[], index: number, to: readonly T[], keys: Array<(item: T) => string>): number | undefined {
@@ -25,11 +34,28 @@ function matchIndex<T>(from: readonly T[], index: number, to: readonly T[], keys
   return undefined;
 }
 
+/**
+ * Where a finding went. Its text decides, not its title: a title can be reused
+ * for something else. A finding that kept its title and most of its text still
+ * carries its conversation, but not its verdict, which was given on the old text.
+ */
+function matchFinding(from: readonly FindingLike[], at: number, to: readonly FindingLike[], verdict: boolean): number | undefined {
+  const detail = (f: FindingLike) => text(f.detail);
+  const exact = matchIndex(from, at, to, [detail, (f) => JSON.stringify([text(f.title), detail(f)])]);
+  if (exact !== undefined || verdict) return exact;
+  const old = from[at];
+  // The same text is still here, only not uniquely: ambiguous.
+  if (!old || to.some((f) => detail(f) === detail(old))) return undefined;
+  const byTitle = matchIndex(from, at, to, [(f) => text(f.title)]);
+  return byTitle !== undefined && overlap(detail(old), detail(to[byTitle]!)) >= REWORDED ? byTitle : undefined;
+}
+
 const evidenceList = (f: FindingLike | undefined): unknown[] => (Array.isArray(f?.evidence) ? f.evidence : f?.evidence ? [f.evidence] : []);
+const num = (v: unknown): string => (typeof v === "number" ? String(v) : "");
 const evidenceKey = (e: unknown): string => {
   if (typeof e === "string") return text(e);
-  const o = (e ?? {}) as { filePath?: unknown; lineStart?: unknown; snippet?: unknown; locator?: { kind?: unknown; value?: unknown } };
-  const parts = [text(o.filePath), typeof o.lineStart === "number" ? String(o.lineStart) : "", typeof o.snippet === "string" ? o.snippet : "", text(o.locator?.kind), text(o.locator?.value)];
+  const o = (e ?? {}) as { filePath?: unknown; lineStart?: unknown; lineEnd?: unknown; snippet?: unknown; locator?: { kind?: unknown; value?: unknown; href?: unknown } };
+  const parts = [text(o.filePath), num(o.lineStart), num(o.lineEnd), typeof o.snippet === "string" ? o.snippet : "", text(o.locator?.kind), text(o.locator?.value), text(o.locator?.href)];
   return parts.some(Boolean) ? JSON.stringify(parts) : "";
 };
 
@@ -71,7 +97,7 @@ export function placeFindingComments(
     const source = artifacts.find((a) => a.id === c.target.artifactId);
     const from = source ? findings(source) : [];
     const to = findings(artifact);
-    const findingIndex = matchIndex(from, at, to, [(f) => text(f.title), (f) => text(f.detail)]);
+    const findingIndex = matchFinding(from, at, to, c.target.sectionId === "verdict");
     const ev = c.target.evidenceIndex;
     const evidenceIndex = ev == null || findingIndex === undefined
       ? undefined
