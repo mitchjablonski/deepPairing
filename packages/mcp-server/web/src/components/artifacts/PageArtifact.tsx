@@ -34,6 +34,7 @@ import {
   askAnchor,
   buildChangesMessage,
   acceptOpenLink,
+  isFromDoc,
   isReadyMessage,
   isTogglePointingMessage,
   acceptFrameKey,
@@ -634,6 +635,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     function onMessage(event: MessageEvent) {
       const element = iframeRef.current;
       const frame = element?.contentWindow;
+      // Only the document we built for this frame, not whatever it shows now.
+      if (!isFromDoc(event, frame, frameDocRef.current)) return;
       const anchor = acceptAnchorMessage(event, frame);
       if (anchor) {
         // Pointing is off (clicks belong to the page), the artifact is
@@ -1042,7 +1045,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   }, [reviewViewport, pinPositions]);
   useEffect(() => {
     function onMessage(event: MessageEvent) {
-      const p = acceptPinPositions(event, iframeRef.current?.contentWindow);
+      const frame = iframeRef.current?.contentWindow;
+      if (!isFromDoc(event, frame, frameDocRef.current)) return;
+      const p = acceptPinPositions(event, frame);
       if (!p) return;
       pinPositions.set(p);
       checkPinOnScreen();

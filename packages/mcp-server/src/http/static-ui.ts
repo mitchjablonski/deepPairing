@@ -73,6 +73,17 @@ export function mermaidRendererCsp(host: string | undefined): string {
 }
 
 /**
+ * The companion document's own policy: the only address any of its frames may
+ * load is the diagram renderer. Presented pages are written into their frame
+ * (srcdoc), which this doesn't affect, so one that tries to send its frame to
+ * another site, before or after Run, is stopped by the browser.
+ */
+export function companionCsp(host: string | undefined): string {
+  const own = host && /^[A-Za-z0-9.\-[\]:]+$/.test(host) ? `http://${host}${MERMAID_RENDERER_DOC}` : "'self'";
+  return `frame-src ${own}`;
+}
+
+/**
  * Register the static UI catch-all on `app`. Call this AFTER the `/api/*`
  * routes so they win the match; the handler yields to them via `next()`.
  * No-op when `webDistPath` doesn't exist (e.g. a dev run before a web build).
@@ -101,7 +112,7 @@ export function mountStaticUi(app: Hono, opts: StaticUiOptions): void {
   const { webDistPath, authToken, projectHash, companionToken, log } = opts;
   if (!fs.existsSync(webDistPath)) return;
 
-  const serveInjectedIndex = (indexPath: string): Response => {
+  const serveInjectedIndex = (indexPath: string, host: string | undefined): Response => {
     const html = fs.readFileSync(indexPath, "utf-8");
     const tokenJson = JSON.stringify(authToken);
     const hashJson = JSON.stringify(projectHash);
@@ -127,7 +138,7 @@ export function mountStaticUi(app: Hono, opts: StaticUiOptions): void {
     // fails (the field-confirmed skew crash). Hashed assets stay heuristic-
     // cacheable — their names change when content does.
     return new Response(injected, {
-      headers: { "Content-Type": "text/html", "Cache-Control": "no-cache" },
+      headers: { "Content-Type": "text/html", "Cache-Control": "no-cache", "Content-Security-Policy": companionCsp(host) },
     });
   };
 
@@ -159,7 +170,7 @@ export function mountStaticUi(app: Hono, opts: StaticUiOptions): void {
       // II2.3 — any HTML document we serve (only index.html in a Vite SPA
       // build) MUST carry the injection, including the top-level `/` →
       // /index.html navigation that lands here because the file exists.
-      if (ext === "html") return serveInjectedIndex(fullPath);
+      if (ext === "html") return serveInjectedIndex(fullPath, c.req.header("host"));
       const content = fs.readFileSync(fullPath);
       const headers: Record<string, string> = { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" };
       // #714 gap 11 — the opaque-origin renderer frame loads its module
@@ -179,7 +190,7 @@ export function mountStaticUi(app: Hono, opts: StaticUiOptions): void {
     // SPA fallback — deep links with no matching file render index.html (injected).
     const indexPath = path.join(webDistPath, "index.html");
     if (fs.existsSync(indexPath)) {
-      return serveInjectedIndex(indexPath);
+      return serveInjectedIndex(indexPath, c.req.header("host"));
     }
     return c.notFound();
   });

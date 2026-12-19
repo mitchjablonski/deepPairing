@@ -341,6 +341,18 @@ export async function handleCheckFeedback(ctx: ToolContext, args: any): Promise<
   }
 }
 
+const PROCEED = "You may proceed with implementation.";
+const PROCEED_WITH_OTHER_WORK = "You may proceed with other work.";
+
+/** Names the newest rejected work that nothing has replaced. */
+function standingRejectedClause(rejected: Artifact[]): string[] {
+  if (rejected.length === 0) return [];
+  const NAMED = 3;
+  const names = rejected.slice(-NAMED).reverse().map((a) => `"${a.title}" (${a.type}, ${a.id})`).join(", ");
+  const more = rejected.length > NAMED ? ` and ${rejected.length - NAMED} more` : "";
+  return [`Still REJECTED, do NOT apply: ${names}${more}.`];
+}
+
 const STOP_ENDED_REVIEW = "Stop polling this ended review.";
 const ENDED_REVIEW_HEADER = `Review ended.\n\nSuggested action: ${STOP_ENDED_REVIEW}`;
 
@@ -403,7 +415,7 @@ function annotateResult(
     // human answer exists that it hasn't seen.
     const heldAction = `Something is held for a live subagent (${heldLines.join("; ")}) — don't treat this as clear; call check_feedback again.`;
     if (!ended && sc.status === "proceed") {
-      text = text.replace("Suggested action: You may proceed with implementation.", `Suggested action: ${heldAction}`);
+      for (const go of [PROCEED, PROCEED_WITH_OTHER_WORK]) text = text.replace(`Suggested action: ${go}`, () => `Suggested action: ${heldAction}`);
       sc = { ...sc, status: "held", suggestedAction: heldAction };
     }
     sc = { ...sc, heldBackFor: heldStructured.map((h) => h.label), held: heldStructured };
@@ -702,7 +714,9 @@ async function assembleCheckFeedback(
       // #190 A2 — `explainer` joins too: a rejected explainer ("this walk-through
       // is wrong / misleading") must get "Do NOT apply", not "You may proceed".
       // #680 — a rejected `page` likewise gets "Do NOT apply".
-      ["code_change", "spec", "research", "decision", "changeset", "debrief", "explainer", "page"].includes(a.type) &&
+      // `plan` too: a rejected plan is closed, so the sent-back-plan clause
+      // skips it and nothing else stopped "You may proceed".
+      ["code_change", "spec", "research", "decision", "changeset", "debrief", "explainer", "page", "plan"].includes(a.type) &&
       !ctx.state.reportedRejectedVerdicts.has(a.id),
   );
   for (const a of freshlyRejected) ctx.state.reportedRejectedVerdicts.add(a.id);
@@ -1785,9 +1799,14 @@ async function assembleCheckFeedback(
     const remaining = orderedClauses.length - kept.length;
     cappedClauses = remaining > 0 ? [...kept, `(+${remaining} more below.)`] : kept;
   }
+  // The verdict above is announced once, but a rejection stands until a
+  // revision replaces the work. Reading STATE, so a later poll never turns it
+  // back into a plain go-ahead.
+  const replaced = new Set(allArtifacts.map((a) => a.parentId));
+  const standingRejected = allArtifacts.filter((a) => a.status === "rejected" && !replaced.has(a.id));
   const suggestedAction = hasBlocking
     ? cappedClauses.join(" ")
-    : ["You may proceed with implementation.", ...advisoryClauses].join(" ");
+    : [standingRejected.length > 0 ? PROCEED_WITH_OTHER_WORK : PROCEED, ...standingRejectedClause(standingRejected), ...advisoryClauses].join(" ");
 
   // The preamble is UNSHIFTED (it used to be the first push): the emitted prose
   // order is identical, the state it summarizes is now complete.

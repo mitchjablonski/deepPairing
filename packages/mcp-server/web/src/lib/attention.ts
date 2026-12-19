@@ -64,6 +64,8 @@ export interface AttentionItem {
   /** #430 slice 1 — the item belongs to a demo/sample session (#597's
    *  `isDemoSessionId`, or the client-side sample fixture). Label only. */
   demo?: true;
+  /** A review page shown ahead of the blocking diff it introduces. */
+  introducesDiff?: true;
   /** Annotations, never a separate Decide item (§4.3). */
   flags?: "possible-secret"[];
   /** #457 D2 (§4.1, §4.6) — the owning session's name, set ONLY when the store
@@ -244,7 +246,7 @@ function withReviewPages(ranked: AttentionItem[], artifacts: Artifact[]): Attent
     if (pageId && !moved.has(pageId)) {
       const intro = items.get(pageId);
       if (intro) {
-        ordered.push(intro);
+        ordered.push({ ...intro, introducesDiff: true });
         moved.add(pageId);
       }
     }

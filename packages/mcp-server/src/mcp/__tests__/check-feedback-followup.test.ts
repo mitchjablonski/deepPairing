@@ -141,6 +141,30 @@ describe("check_feedback — late follow-up lane (#187)", () => {
     },
   );
 
+  it("a rejected PLAN never reads as a go-ahead, on the first poll or later, until a revision replaces it", async () => {
+    await callTool("present_plan", { title: "Use Redis", objective: "cache", steps: [{ description: "Add it", reasoning: "r" }], estimatedChanges: 1 });
+    const plan = store.getArtifacts().find((a) => a.type === "plan")!.id;
+    await store.updateArtifactStatus(plan, "rejected", "ui_reject_button" as any);
+    const first = await callTool("check_feedback");
+    expect(suggestedAction(first.text)).toContain("Do NOT apply");
+    expect(first.text).not.toContain("You may proceed");
+    for (let i = 0; i < 2; i++) {
+      const later = await callTool("check_feedback");
+      expect(suggestedAction(later.text)).toBe(`Suggested action: You may proceed with other work. Still REJECTED, do NOT apply: "Use Redis" (plan, ${plan}).`);
+      expect((later.structuredContent as any).suggestedAction).toContain("do NOT apply");
+    }
+    const { text } = await callTool("revise_artifact", {
+      artifactId: plan, mode: "supersede", reason: "No Redis",
+      content: { title: "Use memory", objective: "cache", steps: [{ description: "Add it", reasoning: "r" }], estimatedChanges: 1 },
+    });
+    const next = store.getArtifacts().find((a) => a.parentId === plan);
+    expect(next, text).toBeDefined();
+    await store.updateArtifactStatus(next!.id, "approved", "ui_approve_button" as any);
+    await callTool("check_feedback");
+    const clear = await callTool("check_feedback");
+    expect(suggestedAction(clear.text)).not.toContain("REJECTED");
+  });
+
   it("names the rejection when one poll covers an approved and a rejected artifact", async () => {
     const ok = await presentChangeset();
     await store.updateArtifactStatus(ok, "approved", "ui_approve_button" as any);

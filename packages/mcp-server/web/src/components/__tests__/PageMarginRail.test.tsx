@@ -82,9 +82,15 @@ function fakeFrameWindow() {
   Object.defineProperty(iframe, "contentWindow", { value: win, configurable: true });
   return win;
 }
+/** As the annotator does: name the frame document the message comes from. */
+const named = (data: unknown) =>
+  data && typeof data === "object" && !("doc" in data)
+    ? { ...data, doc: document.querySelector("iframe[data-dp-doc]")?.getAttribute("data-dp-doc") }
+    : data;
+
 function fromFrame(win: unknown, data: unknown) {
   act(() => {
-    window.dispatchEvent(new MessageEvent("message", { data, source: win as MessageEventSource }));
+    window.dispatchEvent(new MessageEvent("message", { data: named(data), source: win as MessageEventSource }));
   });
 }
 function pinsKeyOf(win: { postMessage: ReturnType<typeof vi.fn> }) {

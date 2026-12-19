@@ -956,8 +956,8 @@ function own(el) {
   for (var n = el; n && dGet(dNodeType, n, "nodeType") === 1; n = dGet(dParentEl, n, "parentElement")) if (dWsHas(ownNodes, n)) return true;
   return false;
 }
-function post(msg) { try { parent.postMessage(msg, "*"); } catch (e) { /* parent gone */ } }
-/** #714 gap 12 — this document's instance id, put on ready and diagnostics:
+function post(msg) { msg.doc = docId; try { parent.postMessage(msg, "*"); } catch (e) { /* parent gone */ } }
+/** #714 gap 12 — this document's instance id, put on every message:
  *  srcDoc updates can reuse the frame's WindowProxy, so the parent tells an
  *  old document's late messages from the new document's by this id, not by
  *  the message source. The companion mints it per srcdoc and injects it

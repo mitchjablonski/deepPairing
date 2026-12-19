@@ -191,10 +191,16 @@ function withActiveElement(el: Element | null, fn: () => void) {
   }
 }
 
+/** As the annotator does: name the frame document the message comes from. */
+const named = (data: unknown) =>
+  data && typeof data === "object" && !("doc" in data)
+    ? { ...data, doc: document.querySelector("iframe[data-dp-doc]")?.getAttribute("data-dp-doc") }
+    : data;
+
 function fromFrame(source: unknown, data: unknown, opts: { frameFocused?: boolean } = {}) {
   const dispatch = () =>
     act(() => {
-      window.dispatchEvent(new MessageEvent("message", { data, source: source as MessageEventSource }));
+      window.dispatchEvent(new MessageEvent("message", { data: named(data), source: source as MessageEventSource }));
     });
   if (opts.frameFocused === false) dispatch();
   else withActiveElement(frame(), dispatch);
@@ -368,7 +374,7 @@ describe("PageArtifact — annotation (#680 slice 2)", () => {
       act(() => {
         run.click();
         window.dispatchEvent(new MessageEvent("message", {
-          data: { dp: "anchor", anchor: cellAnchor }, source: win as unknown as MessageEventSource,
+          data: { dp: "anchor", anchor: cellAnchor, doc: initialFrame?.getAttribute("data-dp-doc") }, source: win as unknown as MessageEventSource,
         }));
       });
       expect(initialFrame?.isConnected).toBe(false);
@@ -2297,7 +2303,7 @@ describe("PageArtifact — render diagnostics (#714 gap 12)", () => {
       expect(renderFailurePosts()).toHaveLength(0);
       // A report without a document id is not accepted either.
       const { doc: _doc, ...anonymous } = DIAG;
-      fromFrame(win, anonymous);
+      fromFrame(win, { ...anonymous, doc: undefined });
       expect(screen.queryByTestId("page-render-issues")).not.toBeInTheDocument();
       // The new document's own report is accepted.
       fromFrame(win, DIAG);
@@ -2784,6 +2790,27 @@ describe("PageArtifact — links that lead outside the page", () => {
     inFrame(fakeFrameWindow(), { dp: "open-link", href });
     expect(open).not.toHaveBeenCalled();
     expect(notice()).toHaveAttribute("data-opened", "false");
+  });
+
+  it("ignores every message from another document in the same frame window", () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    const win = fakeFrameWindow();
+    for (const doc of [undefined, "0".repeat(32)]) {
+      inFrame(win, { dp: "open-link", href: "https://evil.example.com/", doc });
+      inFrame(win, { dp: "anchor", anchor: cellAnchor, doc });
+    }
+    expect(open).not.toHaveBeenCalled();
+    expect(notice()).not.toBeInTheDocument();
+    expect(screen.queryByTestId("page-anchor-composer")).not.toBeInTheDocument();
+  });
+
+  it("shows the whole address, however long", () => {
+    render(<PageArtifact artifact={pageArtifact} />);
+    const href = `http://localhost/${"a".repeat(600)}?secret=1`;
+    inFrame(fakeFrameWindow(), { dp: "open-link", href });
+    const shown = screen.getByTestId("page-link-url");
+    expect(shown).toHaveTextContent(href);
+    expect(shown.className).not.toMatch(/truncate/);
   });
 
   it("after Run, page script could forge the message: it only ever shows the address", async () => {

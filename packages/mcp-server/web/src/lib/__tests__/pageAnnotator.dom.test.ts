@@ -245,6 +245,14 @@ describe("annotator core — re-finding anchors", () => {
   });
 });
 
+/** The document each message named, kept apart so tests compare the payload. */
+const docs: unknown[] = [];
+function payloadOf(msg: unknown): unknown {
+  const { doc, ...payload } = msg as Record<string, unknown>;
+  docs.push(doc);
+  return payload.dp === "ready" || payload.dp === "diagnostics" ? msg : payload;
+}
+
 describe("annotator main — event wiring", () => {
   let uninstall: () => void;
   let posted: any[];
@@ -254,7 +262,7 @@ describe("annotator main — event wiring", () => {
     // for messages the test posts as the parent.
     const fakeParent = window;
     vi.spyOn(window, "postMessage").mockImplementation(((msg: unknown) => {
-      posted.push(msg);
+      posted.push(payloadOf(msg));
     }) as typeof window.postMessage);
     uninstall = new Function("document", "window", "parent", "core", ANNOTATOR_MAIN_SOURCE)(
       document,
@@ -291,6 +299,15 @@ describe("annotator main — event wiring", () => {
     document.getElementById("rfc")!.dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(true);
     expect(anchors()).toEqual([]);
+  });
+
+  it("names its document on every message", () => {
+    docs.length = 0;
+    document.querySelectorAll("tbody td")[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(anchors()).toHaveLength(1);
+    expect(docs.length).toBeGreaterThan(0);
+    expect(new Set(docs).size).toBe(1);
+    expect(docs[0]).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("a cell click posts a cell anchor", () => {
@@ -759,7 +776,7 @@ describe("annotator main — pointing keeps the page navigable (#714)", () => {
     // A fake scroll that records which element was asked to scroll into view.
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
     vi.spyOn(window, "postMessage").mockImplementation(((msg: unknown) => {
-      posted.push(msg);
+      posted.push(payloadOf(msg));
     }) as typeof window.postMessage);
     uninstall = new Function("document", "window", "parent", "core", ANNOTATOR_MAIN_SOURCE)(
       document,
@@ -1149,7 +1166,7 @@ describe("annotator main — version change marks (#714 gap 2)", () => {
     scrolled = [];
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
     vi.spyOn(window, "postMessage").mockImplementation(((msg: unknown) => {
-      posted.push(msg);
+      posted.push(payloadOf(msg));
     }) as typeof window.postMessage);
     uninstall = new Function("document", "window", "parent", "core", ANNOTATOR_MAIN_SOURCE)(
       document,
@@ -1243,7 +1260,7 @@ describe("annotator change marks — caching, ownership and parity (#714 gap 2 r
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.stubGlobal("MutationObserver", TestMutationObserver);
     vi.spyOn(window, "postMessage").mockImplementation(((msg: unknown) => {
-      posted.push(msg);
+      posted.push(payloadOf(msg));
     }) as typeof window.postMessage);
     const core = makeCore() as any;
     const real = core.findChanges;
@@ -1454,7 +1471,7 @@ describe("annotator main — outline, asks and reading progress (#714 gaps 4+5)"
     scrolled = [];
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
     vi.spyOn(window, "postMessage").mockImplementation(((msg: unknown) => {
-      posted.push(msg);
+      posted.push(payloadOf(msg));
     }) as typeof window.postMessage);
     uninstall = new Function("document", "window", "parent", "core", ANNOTATOR_MAIN_SOURCE)(document, window, window, makeCore()) as () => void;
     if (!posted.some((m) => m?.dp === "ready")) window.dispatchEvent(new Event("load"));
@@ -1765,7 +1782,7 @@ describe("annotator main — render diagnostics (#714 gap 12)", () => {
     vi.useFakeTimers();
     posted = [];
     vi.spyOn(window, "postMessage").mockImplementation(((msg: unknown) => {
-      posted.push(msg);
+      posted.push(payloadOf(msg));
     }) as typeof window.postMessage);
     uninstall = new Function("document", "window", "parent", "core", ANNOTATOR_MAIN_SOURCE)(document, window, window, makeCore()) as () => void;
   });
@@ -1997,7 +2014,7 @@ describe("annotator main — keyboard comment mode and touch (#714 gap 9)", () =
     realScroll = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function () {};
     vi.spyOn(window, "postMessage").mockImplementation(((msg: unknown) => {
-      posted.push(msg);
+      posted.push(payloadOf(msg));
     }) as typeof window.postMessage);
     uninstall = new Function("document", "window", "parent", "core", ANNOTATOR_MAIN_SOURCE)(
       document, window, window, makeCore(),

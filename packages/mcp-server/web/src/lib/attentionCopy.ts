@@ -126,6 +126,7 @@ export function ifIgnoredFor(item: AttentionItem, reach: AgentReach): string {
   const text = item.kind === "decision"
     ? "Your choice is needed before this work proceeds"
     : blocking ? "Approval required before this work proceeds"
+    : item.introducesDiff ? "The code it introduces comes next and still needs your approval"
     : "Not blocking — Claude can keep working";
   return reach === "disconnected" ? `Last known: ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
 }

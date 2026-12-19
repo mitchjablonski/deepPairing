@@ -62,18 +62,19 @@ export function PageLinkNotice({
         {(username || password) && (
           <div className="text-accent-amber">The address includes sign-in details, which can disguise where it goes.</div>
         )}
-        <div className="flex items-baseline gap-1.5 min-w-0">
+        <div className="space-y-0.5">
           <a
             // No address until armed: then no kind of click can follow it.
             href={armed ? url : undefined}
             target="_blank"
             rel="noopener noreferrer"
             onClick={onOpen}
-            className={`shrink-0 underline ${armed ? "text-accent-blue" : "text-text-muted"}`}
+            className={`underline ${armed ? "text-accent-blue" : "text-text-muted"}`}
           >
             {opened ? "Nothing opened? Open it here" : "Open link"}
           </a>
-          <span className="truncate text-2xs text-text-muted" title={url}>{url}</span>
+          {/* The whole address, never shortened: a page could hide data in it. */}
+          <div className="max-h-24 overflow-y-auto break-all text-2xs text-text-muted" data-testid="page-link-url" tabIndex={0}>{url}</div>
         </div>
         {another && <div className="text-2xs">The page asked to open another link. Dismiss this one, then click that link again.</div>}
       </div>

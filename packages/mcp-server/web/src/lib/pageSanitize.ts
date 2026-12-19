@@ -40,11 +40,13 @@ export function isDangerousUrl(value: string): boolean {
   );
 }
 
-function scrubAttributes(el: Element): void {
+function scrubAttributes(el: Element): boolean {
+  let removed = false;
   for (const attr of Array.from(el.attributes)) {
     const name = attr.name.toLowerCase();
     if (name.startsWith("on")) {
       el.removeAttribute(attr.name);
+      removed = true;
       continue;
     }
     // A script URL is removed from ANY attribute (href, src, action,
@@ -52,8 +54,10 @@ function scrubAttributes(el: Element): void {
     // animation values (`to`, `values`) can write one into an href.
     if (name === "srcdoc" || isDangerousUrl(attr.value)) {
       el.removeAttribute(attr.name);
+      removed = true;
     }
   }
+  return removed;
 }
 
 /** The page's own `<html>`/`<body>` presentation attributes that survive onto
@@ -105,10 +109,10 @@ function allElements(doc: Document): Element[] {
   return out;
 }
 
-/** Parse, strip, serialise. Never executes the input. */
-export function sanitizePageHtml(html: string): SanitizedPage {
-  if (typeof DOMParser === "undefined") return { html: "", htmlAttrs: {}, bodyAttrs: {} };
-  const doc = new DOMParser().parseFromString(html, "text/html");
+/** Remove everything unsafe from a parsed document. True if anything was. */
+function strip(doc: Document): boolean {
+  let removed = false;
+  const drop = (el: Element) => { el.remove(); removed = true; };
   // Walk the WHOLE parsed document (head and body, every namespace: HTML, SVG,
   // MathML) by plain child traversal and drop by lowercased localName. Plain
   // traversal does not depend on how a DOM implementation answers namespace-
@@ -116,23 +120,46 @@ export function sanitizePageHtml(html: string): SanitizedPage {
   // miss elements in one namespace or the other). Two query passes follow as
   // belt and braces for the tag that matters most.
   for (const el of allElements(doc)) {
-    if (DROP_TAGS.has(el.localName.toLowerCase())) el.remove();
+    if (DROP_TAGS.has(el.localName.toLowerCase())) drop(el);
   }
-  for (const el of Array.from(doc.querySelectorAll("script"))) el.remove();
-  for (const el of Array.from(doc.getElementsByTagNameNS("*", "script"))) el.remove();
+  for (const el of Array.from(doc.querySelectorAll("script"))) drop(el);
+  for (const el of Array.from(doc.getElementsByTagNameNS("*", "script"))) drop(el);
   for (const el of Array.from(doc.querySelectorAll("meta"))) {
-    if ((el.getAttribute("http-equiv") ?? "").trim().toLowerCase() === "refresh") el.remove();
+    if ((el.getAttribute("http-equiv") ?? "").trim().toLowerCase() === "refresh") drop(el);
   }
   for (const el of allElements(doc)) {
     const tag = el.localName.toLowerCase();
     if (tag !== "set" && !tag.startsWith("animate")) continue;
     const target = Array.from(el.attributes).find((a) => a.name.toLowerCase() === "attributename")?.value ?? "";
-    if (target.toLowerCase().includes("href")) el.remove();
+    if (target.toLowerCase().includes("href")) drop(el);
   }
-  for (const el of allElements(doc)) scrubAttributes(el);
-  return {
-    html: doc.head.innerHTML + doc.body.innerHTML,
-    htmlAttrs: safeRootAttrs(doc.documentElement),
-    bodyAttrs: safeRootAttrs(doc.body),
-  };
+  for (const el of allElements(doc)) if (scrubAttributes(el)) removed = true;
+  return removed;
+}
+
+/** How many times markup may change under re-parsing before it is refused. */
+const MAX_PASSES = 8;
+/** Shown in place of a page whose markup never settles. */
+export const UNSAFE_MARKUP_NOTE = "<p>This page's markup can't be shown safely. Ask for a simpler version.</p>";
+
+/**
+ * Parse, strip, serialise. Never executes the input.
+ *
+ * Markup can parse differently the second time (text in one reading becomes an
+ * element in the next), and the frame parses our output again. So the output is
+ * parsed the way the frame will, inside a body, and stripped until a parse
+ * finds nothing left to remove. That last parse is what the frame will see.
+ */
+export function sanitizePageHtml(html: string): SanitizedPage {
+  if (typeof DOMParser === "undefined") return { html: "", htmlAttrs: {}, bodyAttrs: {} };
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  strip(doc);
+  const attrs = { htmlAttrs: safeRootAttrs(doc.documentElement), bodyAttrs: safeRootAttrs(doc.body) };
+  let out = doc.head.innerHTML + doc.body.innerHTML;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const again = new DOMParser().parseFromString(`<!doctype html><html><head></head><body>${out}</body></html>`, "text/html");
+    if (!strip(again)) return { html: out, ...attrs };
+    out = again.head.innerHTML + again.body.innerHTML;
+  }
+  return { html: UNSAFE_MARKUP_NOTE, htmlAttrs: {}, bodyAttrs: {} };
 }

@@ -21,11 +21,29 @@ import { LOCATOR_TEXT_MAX, MAX_CHANGE_MARKS } from "./pageVersionDiff";
 
 type FrameMessage = Pick<MessageEvent, "source" | "data">;
 
+/** The payload alone: the document id every message carries is left out, so
+ *  the strict schemas below describe only what each message says. */
 function fromFrame(event: FrameMessage, frame: Window | null | undefined): Record<string, unknown> | null {
+  const d = fromFrameWithDoc(event, frame);
+  if (!d) return null;
+  const { doc: _doc, ...payload } = d;
+  return payload;
+}
+
+function fromFrameWithDoc(event: FrameMessage, frame: Window | null | undefined): Record<string, unknown> | null {
   if (!frame || event.source !== frame) return null;
   const d = event.data as unknown;
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
   return d as Record<string, unknown>;
+}
+
+/** True when the message names the document the companion built for this frame.
+ *  `event.source` alone is not enough: the same window can show another
+ *  document (an older srcdoc, or a site the frame was navigated to), and only
+ *  ours was given this id. */
+export function isFromDoc(event: FrameMessage, frame: Window | null | undefined, doc: string | null): boolean {
+  const d = fromFrameWithDoc(event, frame);
+  return !!d && doc !== null && d.doc === doc;
 }
 
 /** A valid `{dp:"anchor", anchor}` from this frame → the parsed anchor; else null. */
@@ -369,7 +387,7 @@ export function acceptDiagnosticsReport(
   event: FrameMessage,
   frame: Window | null | undefined,
 ): { doc: string; diagnostics: PageDiagnostics } | null {
-  const d = fromFrame(event, frame);
+  const d = fromFrameWithDoc(event, frame);
   if (!d || d.dp !== "diagnostics") return null;
   const parsed = PageDiagnosticsMessageSchema.safeParse(d);
   if (!parsed.success) return null;
