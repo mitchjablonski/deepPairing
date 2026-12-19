@@ -26,7 +26,8 @@ type SeedPreferences = Pick<ProjectPreferencesStoreView, "getSessionMemory"> & {
 
 const SEED_USAGE =
   "  Usage: stance seed [<path>...] --dry-run [--json]\n" +
-  "  Extracts candidate stances from CLAUDE.md, AGENTS.md, and accepted ADRs without modifying any files.\n";
+  "  Extracts candidate stances from CLAUDE.md, AGENTS.md, and accepted ADRs without modifying any files.\n" +
+  "  Notes: one-word names (e.g. \"Never use Redis\") are skipped; plain-prose passwords without a key/value shape may still show in the preview.\n";
 
 type LoadExistingStancesResult =
   | { ok: true; stances: readonly RejectedApproach[] }

@@ -160,7 +160,11 @@ So you never have to make the same call twice:
     project only) and what it will and won't catch. It only adds: an
     existing stance is never rewritten, and you list or remove project-local
     stances with `deeppairing stance list` (`--json` supported; lists
-    `.deeppairing/preferences.json` stances and omits `team.json` rules) and
+    `.deeppairing/preferences.json` stances and omits `team.json` rules),
+    preview candidate stances from `CLAUDE.md`, `AGENTS.md`, and accepted ADRs
+    with `deeppairing stance seed --dry-run` (read-only; one-word names such as
+    `"Never use Redis"` are skipped, and plain-prose passwords without a
+    key/value shape may still show in the preview), and
     `deeppairing stance retire <id>` (from your own interactive terminal outside
     Claude Code, with both stdin and stdout on a TTY and a typed `retire`
     confirmation after showing the stance; removes the stance from

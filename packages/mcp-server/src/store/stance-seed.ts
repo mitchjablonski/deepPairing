@@ -285,10 +285,59 @@ function readSkipHashesReadOnly(projectRoot: string): Set<string> {
   return hashes;
 }
 
+/** Single-pass linear-time equivalent of `/!\[([^\]]*)\]\([^)]*\)/g` and `/\[([^\]]+)\]\([^)]*\)/g`. */
+function stripMarkdownLinks(raw: string, image: boolean): string {
+  const needle = image ? "![" : "[";
+  const out: string[] = [];
+  let cursor = 0;
+  let searchPos = 0;
+
+  while (searchPos < raw.length) {
+    const open = raw.indexOf(needle, searchPos);
+    if (open < 0) break;
+    const closeBracket = raw.indexOf("]", open + needle.length);
+    if (closeBracket < 0) break;
+    if (raw[closeBracket + 1] !== "(") {
+      // Every earlier opener hits this same non-"(" closing bracket.
+      searchPos = closeBracket + 1;
+      continue;
+    }
+    if (!image && closeBracket === open + 1) {
+      // Empty []() does not match /\[([^\]]+)\]\([^)]*\)/.
+      searchPos = closeBracket + 1;
+      continue;
+    }
+    const closeParen = raw.indexOf(")", closeBracket + 2);
+    if (closeParen < 0) break;
+    out.push(raw.slice(cursor, open), raw.slice(open + needle.length, closeBracket));
+    cursor = closeParen + 1;
+    searchPos = cursor;
+  }
+
+  if (cursor === 0) return raw;
+  out.push(raw.slice(cursor));
+  return out.join("");
+}
+
+/** Single-pass linear-time equivalent of `text.replace(/<!--[\s\S]*?-->/g, "")`. */
+function stripInlineHtmlComments(text: string): string {
+  const out: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const open = text.indexOf("<!--", cursor);
+    if (open < 0) break;
+    const close = text.indexOf("-->", open + 4);
+    if (close < 0) break;
+    out.push(text.slice(cursor, open));
+    cursor = close + 3;
+  }
+  if (cursor === 0) return text;
+  out.push(text.slice(cursor));
+  return out.join("");
+}
+
 function stripMarkdownMarkup(raw: string): string {
-  const withoutLinks = raw
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  const withoutLinks = stripMarkdownLinks(stripMarkdownLinks(raw, true), false);
   // Escape literal markers in the same pass as code spans. The delimiter
   // and restoration pattern stay fixed regardless of the input alphabet.
   const codeSpans: string[] = [];
@@ -414,7 +463,7 @@ function stripFencesAndComments(markdown: string): NonFencedLine[] {
       inHtmlComment = false;
       text = text.slice(endIdx + 3);
     }
-    text = text.replace(/<!--[\s\S]*?-->/g, "");
+    text = stripInlineHtmlComments(text);
     const openComment = text.indexOf("<!--");
     if (openComment >= 0) {
       inHtmlComment = true;
@@ -566,11 +615,14 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   if (REVERSED_OR_AMBIGUOUS_RE.test(plain) || INSTEAD_KEEP_RE.test(plain)) return null;
 
   // 1. "prefer X over Y" -> candidate is Y (skip negated comparisons to avoid inversion)
-  const preferMatch = /^(.*?)\bprefer\s+(.+?)\s+over\s+(.+)$/i.exec(plain);
+  const preferLead = /\bprefer\s+/i.exec(plain);
+  const preferMatch = preferLead
+    ? /^(.+?)\s+over\s+(.+)$/i.exec(plain.slice(preferLead.index + preferLead[0].length))
+    : null;
   if (preferMatch) {
     if (NEGATION_CUES_RE.test(plain)) return null;
-    const preferred = trimEdgePunctuation(preferMatch[2]!);
-    const what = clipClauseWhat(preferMatch[3]!);
+    const preferred = trimEdgePunctuation(preferMatch[1]!);
+    const what = clipClauseWhat(preferMatch[2]!);
     if (preferred && what && !isObjectlessOrUnresolvedWhat(what, sentence)) {
       const tailMatch = /(?:because|since|so that)\s+(.+)$/i.exec(plain);
       const why = tailMatch ? tailMatch[1]! : `Prefer ${preferred} over ${what}`;
