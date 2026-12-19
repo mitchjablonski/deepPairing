@@ -512,7 +512,8 @@ function hasOnlyVerbConjAdvPrefix(prefix: string): boolean {
     .filter(Boolean);
   // In "use print or add it", print names what to use. A code span elsewhere
   // in the sentence (especially in a rationale) cannot establish an object.
-  if (tokens.some((word, i) => tokens[i - 1] === "use" && OBJECTLESS_VERBS.has(word))) return false;
+  const object = /\buse\s+([a-z]+)\b/i.exec(prefix)?.[1];
+  if (object && OBJECTLESS_VERBS.has(object.toLowerCase())) return false;
   return tokens.every(
     (t) => /^[a-z]+$/.test(t) && (isObjectlessVerb(t) || PREFIX_CONJUNCTIONS_AND_ADVERBS.has(t)),
   );
