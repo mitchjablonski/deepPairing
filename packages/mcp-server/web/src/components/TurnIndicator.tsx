@@ -1,4 +1,4 @@
-import { scopedVisibleArtifacts } from "../stores/artifact";
+import { scopedPendingArtifacts } from "../stores/artifact";
 import { useEffect, useMemo, useState } from "react";
 import { useArtifactStore } from "../stores/artifact";
 import { useConnectionStore, selectHydratedForBinding } from "../stores/connection";
@@ -187,7 +187,7 @@ export function TurnIndicator({
     // pending artifact; repeated clicks cycle through them.
     const jumpToPending = () => {
       const store = useArtifactStore.getState();
-      const scoped = orderedPendingArtifacts(scopedVisibleArtifacts(store.artifacts));
+      const scoped = scopedPendingArtifacts(store.artifacts);
       if (scoped.length === 0) return;
       const idx = scoped.findIndex((a) => a.id === store.selectedArtifactId);
       const next = scoped[(idx + 1) % scoped.length]; // idx=-1 → pending[0]

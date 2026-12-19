@@ -156,22 +156,26 @@ export async function resolveCodeChange(
 const CLOSED_TARGET_STATUSES: ReadonlySet<string> = new Set(["superseded", "retracted", "rejected", "obsolete"]);
 
 /** Every field a revision can inherit from its target: title, an external
- *  changeset's identity and display provenance (never headSha), a decision's
- *  stakes, refs, feature and (#572) brief pin. Hashed whether or not this revision inherits it,
- *  so ANY change to the target's inheritable state refuses the claim. */
+ *  changeset's identity and display provenance (never headSha), an own
+ *  changeset's review page, a decision's stakes, refs, feature and (#572)
+ *  brief pin. A change to the target's inheritable state refuses the claim. */
 export function reviseInheritedHash(target: Artifact): string {
   let provenance: unknown = null;
+  let reviewPageId: string | undefined;
   if (target.type === "changeset") {
     const cs = coerceChangesetContent(target.content);
     if (cs.reviewIntent === "external") {
       const { headSha: _reviewedCommit, ...display } = (cs.source ?? {}) as Record<string, unknown>;
       provenance = { reviewIntent: "external", source: cs.source ? display : null };
+    } else {
+      reviewPageId = cs.reviewPageId;
     }
   }
   return sha256Hex(stableStringify({
     title: target.title,
     type: target.type,
     provenance,
+    ...(reviewPageId !== undefined ? { reviewPageId } : {}),
     stakes: (target.content as { stakes?: unknown } | null)?.stakes ?? null,
     relatedArtifactIds: target.relatedArtifactIds ?? null,
     featureId: target.featureId ?? null,
@@ -215,12 +219,16 @@ export function deriveReviseContent(old: Artifact, supplied: Record<string, unkn
   const content: Record<string, unknown> = { ...stripForgedSkeleton(supplied) };
   if (old.type === "changeset") {
     const oldChangeset = coerceChangesetContent(old.content);
+    // A revision carries the saved link. Only a new presentation can bind a page.
+    delete content.reviewPageId;
     if (oldChangeset.reviewIntent === "external") {
       content.reviewIntent = "external";
       if (content.source === undefined && oldChangeset.source) {
         const { headSha: _reviewedCommit, ...displayProvenance } = oldChangeset.source;
         content.source = displayProvenance;
       }
+    } else if (content.reviewIntent !== "external" && oldChangeset.reviewPageId !== undefined) {
+      content.reviewPageId = oldChangeset.reviewPageId;
     }
   }
   return content;

@@ -30,7 +30,7 @@ export function AnchoredThread({
 }: {
   artifactId: string;
   comments: Comment[];
-  /** What the comments are on, for the toggle's accessible name. */
+  /** What the comments are on, shown on the toggle. */
   label: string;
   /** Show bare verdicts too: there is no verdict chip for this part. */
   keepVerdicts?: boolean;
@@ -49,10 +49,11 @@ export function AnchoredThread({
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-controls={open ? bodyId : undefined}
-        aria-label={`${open ? "Hide" : "Show"} ${count} on ${label}`}
-        className="inline-flex items-center min-h-[24px] text-2xs text-text-muted hover:text-text-secondary"
+        title={label}
+        className="inline-flex items-center max-w-full min-h-[24px] text-2xs text-text-muted hover:text-text-secondary"
       >
-        {open ? `Hide ${count}` : `Show ${count}`}
+        {/* The part is named: a finding and its excerpt can each have a thread here. */}
+        <span className="min-w-0 truncate">{`${open ? "Hide" : "Show"} ${count} on ${label}`}</span>
       </button>
       {open && (
         <div id={bodyId} className="mt-1 max-h-96 overflow-y-auto">

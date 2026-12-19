@@ -747,8 +747,11 @@ Then add a structured card only for marks a page can't hold, and refer to it
 by title instead of repeating it:
 
 - **Code:** `present_changeset`, for per-file verdicts and line comments. Your
-  own code still needs it before it lands. **Approving the page never approves
-  the code.**
+  own code still needs it before it lands. When a page explains your own diff,
+  call `present_page` first, then pass its returned artifact ID as `reviewPageId`
+  on `present_changeset` in the same session with the same `presentedBy`. This
+  opens the explanation first, including after revisions. **Approving the page
+  never approves the code.**
 - **A choice between approaches:** `present_options`, so the pick is remembered.
 - **Comments bound for a PR:** `present_findings`, because only findings post.
 

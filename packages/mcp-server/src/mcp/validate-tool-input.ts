@@ -1101,6 +1101,8 @@ export function validatePresentChangesetInput(args: any): ValidationResult<z.inf
   if (!titleParse.success) {
     return { ok: false, error: formatValidationError("present_changeset", titleParse.error, EXAMPLE_CHANGESET, args) };
   }
+  // The review page only affects ordering. Invalid references must not block the diff.
+  const reviewPageId = ChangesetContentSchema.shape.reviewPageId.safeParse(args?.reviewPageId);
   const contentParse = ChangesetContentSchema.safeParse({
     summary: args?.summary,
     // M1.2 — accept the code_change family (create/modify/delete) on each file.
@@ -1112,6 +1114,7 @@ export function validatePresentChangesetInput(args: any): ValidationResult<z.inf
     // whether it is proposing this diff or showing someone else's PR. Both
     // optional; absent reviewIntent means "local", the pre-Q6 meaning.
     reviewIntent: args?.reviewIntent,
+    ...(reviewPageId.success && reviewPageId.data !== undefined ? { reviewPageId: reviewPageId.data } : {}),
     source: args?.source,
     // R4 P-B — changeset-level visuals ("the shape of what this PR touches").
     visuals: aliasPlanVisuals(args?.visuals),

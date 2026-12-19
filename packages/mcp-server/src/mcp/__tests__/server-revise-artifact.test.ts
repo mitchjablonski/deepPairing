@@ -93,6 +93,31 @@ describe("MCP Tool Handlers — revise_artifact", () => {
     expect(store.getPreflightTrace(next.id)).toBeTruthy();
   });
 
+  it.each([
+    { label: "omitted", hint: {} },
+    { label: "different", hint: { reviewPageId: "art_other" } },
+    { label: "malformed", hint: { reviewPageId: 42 } },
+  ])("retains the own changeset's review page when the replacement hint is $label", async ({ hint }) => {
+    const page = store.createArtifact({
+      id: "art_review", type: "page", title: "Review", content: { title: "Review", html: "<h1>Review</h1>" },
+    });
+    const files = [{ path: "src/timing.ts", changeType: "modified", hunks: [] }];
+    const old = store.createArtifact({
+      id: "art_cs", type: "changeset", title: "Adjust timing", content: { files, reviewPageId: page.id },
+    });
+
+    const result = await callTool("revise_artifact", {
+      artifactId: old.id,
+      mode: "supersede",
+      reason: "Refresh the diff",
+      content: { files, ...hint },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(store.getArtifacts().find((artifact) => artifact.parentId === old.id)?.content)
+      .toEqual({ files, reviewPageId: page.id });
+  });
+
   it("preserves external PR identity on revision without inheriting the reviewed head SHA", async () => {
     store.recordRejectedApproach({
       description: "in-process rate limiting",

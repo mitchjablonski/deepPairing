@@ -116,6 +116,22 @@ describe("effective snapshot + preconditions (§2)", () => {
     expect(dContent.decisionId).toBeUndefined(); // minted by the daemon at admission
   });
 
+  it("carries the saved review page only on own changesets", () => {
+    const saved = art({ id: "art_cs", type: "changeset", content: { files: [], reviewPageId: "art_review" } });
+    const replacement = { files: [], reviewPageId: "art_other" };
+    const content = deriveReviseContent(saved, { files: [] });
+    expect(content).toEqual({ files: [], reviewPageId: "art_review" });
+    expect(deriveReviseContent(saved, replacement)).toEqual(content);
+    expect(reviseSnapshot(saved, saved.title, "refresh", content).content).toEqual(content);
+
+    const legacy = { ...saved, content: { files: [] } };
+    expect(deriveReviseContent(legacy, replacement)).toEqual({ files: [] });
+    const external = { ...saved, content: { ...saved.content, reviewIntent: "external" } };
+    expect(deriveReviseContent(external, replacement)).toEqual({ files: [], reviewIntent: "external" });
+    expect(deriveReviseContent(saved, { ...replacement, reviewIntent: "external" }))
+      .toEqual({ files: [], reviewIntent: "external" });
+  });
+
   it("the effective digest changes whenever any captured field or precondition changes", () => {
     const snap: ProposalSnapshot = { kind: "create", type: "code_change", title: "modify a", content: { after: "x" } };
     const pre = [{ kind: "code_change_prior" as const, filePath: "a", priorCodeChangeId: "art_1", priorAfterHash: "h" }];
@@ -154,5 +170,15 @@ describe("claim-time re-resolution (checkPreconditions)", () => {
     const newHead = { ...target, content: { ...target.content, source: { kind: "github-pr", number: 1, url: "u", headSha: "b" } } };
     expect(checkPreconditions([newHead], pre)).toEqual({ ok: true });
     expect(checkPreconditions([], pre)).toMatchObject({ ok: false, detail: "target_missing" });
+  });
+
+  it("a revise target precondition binds the own changeset's saved review page", () => {
+    const target = art({ id: "art_cs", type: "changeset", content: { files: [], reviewPageId: "art_review" } });
+    const pre = [reviseTargetPrecondition(target)];
+    expect(checkPreconditions([target], pre)).toEqual({ ok: true });
+    const changed = { ...target, content: { ...target.content, reviewPageId: "art_other" } };
+    expect(checkPreconditions([changed], pre)).toMatchObject({ ok: false, detail: "target_changed" });
+    const removed = { ...target, content: { files: [] } };
+    expect(checkPreconditions([removed], pre)).toMatchObject({ ok: false, detail: "target_changed" });
   });
 });

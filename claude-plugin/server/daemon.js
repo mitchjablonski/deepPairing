@@ -19787,6 +19787,7 @@ var ChangesetContentSchema = external_exports.object({
    *  agent's own change, awaiting the landing gate). See
    *  ChangesetReviewIntentSchema for exactly what "external" changes. */
   reviewIntent: ChangesetReviewIntentSchema.optional().describe("Set to 'external' when this diff is SOMEONE ELSE'S code you are reviewing (a GitHub PR you were pinged on), not a change you are proposing. Omit for your own work. An external changeset's approve/needs-changes is the human's REVIEW VERDICT \u2014 it stays local until they say to post it, and it never means 'this code lands'."),
+  reviewPageId: external_exports.string().trim().min(1).optional().describe("Artifact ID returned by present_page for this same review of your own code, in this session and under the same presentedBy identity. It links the overview to the diff for review order. Approving the page leaves the diff awaiting its own verdict."),
   /** Q6 (#232) — where an external changeset came from (the PR). */
   source: ChangesetSourceSchema.optional().describe("Provenance of an external changeset \u2014 the PR and immutable commit it was pulled from: { kind: 'github-pr', number, url, headRef, baseRef, author, headSha }. Capture headSha from `gh pr view --json headRefOid`; an APPROVE without it is refused rather than guessed from the PR's later head."),
   /**
@@ -21247,6 +21248,9 @@ function coerceChangesetContent(raw2) {
     out.reviewReasons = reviewReasons;
   if (c.reviewIntent === "local" || c.reviewIntent === "external")
     out.reviewIntent = c.reviewIntent;
+  if (out.reviewIntent !== "external" && typeof c.reviewPageId === "string" && c.reviewPageId.trim()) {
+    out.reviewPageId = c.reviewPageId.trim();
+  }
   const source = coerceChangesetSource(c.source);
   if (source)
     out.source = source;
@@ -35801,17 +35805,21 @@ function codeChangePrecondition(artifacts, filePath) {
 var CLOSED_TARGET_STATUSES = /* @__PURE__ */ new Set(["superseded", "retracted", "rejected", "obsolete"]);
 function reviseInheritedHash(target) {
   let provenance = null;
+  let reviewPageId;
   if (target.type === "changeset") {
     const cs = coerceChangesetContent(target.content);
     if (cs.reviewIntent === "external") {
       const { headSha: _reviewedCommit, ...display } = cs.source ?? {};
       provenance = { reviewIntent: "external", source: cs.source ? display : null };
+    } else {
+      reviewPageId = cs.reviewPageId;
     }
   }
   return sha256Hex(stableStringify({
     title: target.title,
     type: target.type,
     provenance,
+    ...reviewPageId !== void 0 ? { reviewPageId } : {},
     stakes: target.content?.stakes ?? null,
     relatedArtifactIds: target.relatedArtifactIds ?? null,
     featureId: target.featureId ?? null,
@@ -35837,12 +35845,15 @@ function deriveReviseContent(old, supplied) {
   const content = { ...stripForgedSkeleton(supplied) };
   if (old.type === "changeset") {
     const oldChangeset = coerceChangesetContent(old.content);
+    delete content.reviewPageId;
     if (oldChangeset.reviewIntent === "external") {
       content.reviewIntent = "external";
       if (content.source === void 0 && oldChangeset.source) {
         const { headSha: _reviewedCommit, ...displayProvenance } = oldChangeset.source;
         content.source = displayProvenance;
       }
+    } else if (content.reviewIntent !== "external" && oldChangeset.reviewPageId !== void 0) {
+      content.reviewPageId = oldChangeset.reviewPageId;
     }
   }
   return content;
@@ -37025,6 +37036,7 @@ function validatePresentChangesetInput(args) {
   if (!titleParse.success) {
     return { ok: false, error: formatValidationError("present_changeset", titleParse.error, EXAMPLE_CHANGESET, args) };
   }
+  const reviewPageId = ChangesetContentSchema.shape.reviewPageId.safeParse(args?.reviewPageId);
   const contentParse = ChangesetContentSchema.safeParse({
     summary: args?.summary,
     // M1.2 — accept the code_change family (create/modify/delete) on each file.
@@ -37036,6 +37048,7 @@ function validatePresentChangesetInput(args) {
     // whether it is proposing this diff or showing someone else's PR. Both
     // optional; absent reviewIntent means "local", the pre-Q6 meaning.
     reviewIntent: args?.reviewIntent,
+    ...reviewPageId.success && reviewPageId.data !== void 0 ? { reviewPageId: reviewPageId.data } : {},
     source: args?.source,
     // R4 P-B — changeset-level visuals ("the shape of what this PR touches").
     visuals: aliasPlanVisuals(args?.visuals)

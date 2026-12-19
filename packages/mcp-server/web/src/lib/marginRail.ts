@@ -10,7 +10,9 @@ import type { PinPositions } from "./pageAnchorMessages";
 export const MARGIN_RAIL_WIDTH = 208;
 /** The narrowest the frame may get before the rail is dropped (px). */
 export const MARGIN_RAIL_MIN_FRAME = 720;
-const OUTLINE_WIDTH = 224; // 14rem
+/** The same beside the review column, which already lists every comment: the
+ *  page's width comes first, so the markers need a really wide panel. */
+export const MARGIN_RAIL_MIN_FRAME_WITH_REVIEW = 956;
 const REVIEW_RAIL_WIDTH = 288; // 18rem
 const GRID_GAP = 12; // gap-3
 
@@ -20,13 +22,12 @@ export const ACTIVE_MARKER_HEIGHT = 104;
 export const MARKER_GAP = 6;
 
 /** Is there room for the margin rail beside a frame of at least MIN_FRAME,
- *  given the panel width and the other columns showing? */
-export function marginRailFits(width: number, cols: { outline: boolean; reviewRail: boolean }): boolean {
+ *  given the panel width and whether the review column shows? */
+export function marginRailFits(width: number, cols: { reviewRail: boolean }): boolean {
   if (!(width > 0)) return false;
   const need =
-    MARGIN_RAIL_MIN_FRAME +
+    (cols.reviewRail ? MARGIN_RAIL_MIN_FRAME_WITH_REVIEW : MARGIN_RAIL_MIN_FRAME) +
     MARGIN_RAIL_WIDTH + GRID_GAP +
-    (cols.outline ? OUTLINE_WIDTH + GRID_GAP : 0) +
     (cols.reviewRail ? REVIEW_RAIL_WIDTH + GRID_GAP : 0);
   return width >= need;
 }

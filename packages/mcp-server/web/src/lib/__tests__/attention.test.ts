@@ -283,6 +283,67 @@ describe("#430 slice 1 — a terminal-held hook `ask` is in the blocking tier (A
   });
 });
 
+describe("own-code review pages", () => {
+  const page = art("page", "draft", { id: "page", presentedBy: "worker", createdAt: "2026-06-01T01:00:00Z" });
+  const diff = art("changeset", "draft", {
+    id: "diff", presentedBy: "worker", createdAt: "2026-06-01T03:00:00Z", content: { reviewPageId: page.id },
+  });
+
+  it("leads with the exact page at the diff's slot without changing either tier or count", () => {
+    const other = art("page", "draft", { id: "other", createdAt: "2026-06-01T00:00:00Z" });
+    const artifacts = [diff, other, page];
+    const a = computeAttention({ artifacts, visibleSelectedArtifactId: page.id });
+    expect(a.next).toMatchObject({ id: page.id, kind: "review" });
+    expect(a.line.primary.item).toBe(a.next);
+    expect(a.lanes.decide.map((i) => [i.id, i.kind])).toEqual([
+      ["page", "review"], ["diff", "review-blocking"], ["other", "review"],
+    ]);
+    expect(orderedPendingArtifacts(artifacts).map((i) => i.id)).toEqual(["page", "diff", "other"]);
+    expect(a.line.summary).toContainEqual({ lane: "decide", count: 3 });
+  });
+
+  it("keeps older blockers and terminal holds ahead of the pair, newer holds behind", () => {
+    const plan = art("plan", "draft", { id: "plan", createdAt: "2026-06-01T02:00:00Z" });
+    expect(orderedPendingArtifacts([page, diff, plan]).map((i) => i.id)).toEqual(["plan", "page", "diff"]);
+    const withHold = (at: string) => computeAttention({
+      artifacts: [page, diff], system: { holds: [{ id: "hold", title: "Terminal", at, terminal: true }] },
+    });
+    expect(withHold(plan.createdAt).next?.id).toBe("hold");
+    expect(withHold("2026-06-01T04:00:00Z").next?.id).toBe(page.id);
+  });
+
+  it("does not promote an unrelated, replaced, decided or differently owned page", () => {
+    for (const candidate of [
+      { ...page, id: "different" }, { ...page, sessionId: "another-session" },
+      { ...page, presentedBy: "different-worker" }, { ...page, type: "research" as const },
+      { ...page, status: "approved" as const }, { ...page, status: "superseded" as const },
+    ]) {
+      expect(computeAttention({ artifacts: [candidate, diff] }).next?.id).toBe(diff.id);
+    }
+  });
+
+  it("follows a page's actual revisions, stopping at a verdict, fork or different worker", () => {
+    const first = { ...page, status: "superseded" as const };
+    const second = { ...first, id: "v2", parentId: first.id, version: 2 };
+    const latest = { ...page, id: "v3", parentId: second.id, version: 3 };
+    const next = (...versions: Artifact[]) => computeAttention({ artifacts: [diff, first, ...versions] }).next?.id;
+    expect(next(latest, second)).toBe(latest.id);
+    expect(next(latest)).toBe(diff.id);
+    expect(next(second, { ...latest, status: "approved" })).toBe(diff.id);
+    expect(next(second, { ...latest, presentedBy: "someone-else" })).toBe(diff.id);
+    expect(next(second, latest, { ...latest, id: "other" })).toBe(diff.id);
+    expect(next({ ...second, parentId: first.id }, { ...latest, sessionId: "other" })).toBe(diff.id);
+  });
+
+  it("inserts a shared page once and ignores the hint for external reviews", () => {
+    const chunk = { ...diff, id: "diff2" };
+    expect(orderedPendingArtifacts([chunk, page, diff]).map((a) => a.id)).toEqual(["page", "diff", "diff2"]);
+    const external = { ...diff, content: { reviewIntent: "external", reviewPageId: page.id } };
+    const older = art("research", "draft", { id: "older", createdAt: "2026-06-01T00:00:00Z" });
+    expect(orderedPendingArtifacts([external, page, older]).map((a) => a.id)).toEqual(["older", "page", "diff"]);
+  });
+});
+
 describe("#430 slice 1 — the delegate brief is blocking", () => {
   const BRIEF_CONTEXT = "Decide alone: naming\nWill ask: none\nRisk class: escalated\nWhy: touches the hook\nReview: packet";
 

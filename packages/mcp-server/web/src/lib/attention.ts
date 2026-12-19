@@ -203,18 +203,68 @@ const FAILURE_ORDER: [keyof NonNullable<AttentionInput["system"]>, FailureKind][
   ["replay", "replay"],
 ];
 
+/** A page may introduce a blocking diff without itself being blocking.
+ * Insert it once at the first paired diff's slot, after ranking. A pairwise
+ * sort override would be intransitive with a third, unrelated blocker. */
+function withReviewPages(ranked: AttentionItem[], artifacts: Artifact[]): AttentionItem[] {
+  const pairs = new Map<string, { diff: Artifact; pageId: string }>();
+  for (const a of artifacts) {
+    if (a.type !== "changeset" || a.status !== "draft" || isExternalChangeset(a)) continue;
+    const pageId = (a.content as { reviewPageId?: unknown } | null)?.reviewPageId;
+    if (typeof pageId === "string" && pageId) pairs.set(a.id, { diff: a, pageId });
+  }
+  if (!pairs.size) return ranked;
+  // As in resolveToLiveId, follow only explicit supersessions. A fork,
+  // missing version or change of worker is not a reliable review link.
+  const pages = new Map<string, Artifact>();
+  const successor = new Map<string, Artifact | null>();
+  for (const page of artifacts) {
+    if (page.type !== "page") continue;
+    pages.set(page.id, page);
+    if (page.parentId) successor.set(page.parentId, successor.has(page.parentId) ? null : page);
+  }
+  function livePage({ diff, pageId }: { diff: Artifact; pageId: string }): string | undefined {
+    const seen = new Set<string>();
+    let page = pages.get(pageId);
+    while (page && diff.sessionId && page.sessionId === diff.sessionId && page.presentedBy === diff.presentedBy) {
+      if (page.status === "draft") return page.id;
+      if (page.status !== "superseded" || seen.has(page.id)) break;
+      seen.add(page.id);
+      page = successor.get(page.id) ?? undefined;
+    }
+    return undefined;
+  }
+  const items = new Map(ranked.map((item) => [item.id, item]));
+  const moved = new Set<string>();
+  const ordered: AttentionItem[] = [];
+  for (const item of ranked) {
+    if (moved.has(item.id)) continue;
+    const pair = pairs.get(item.id);
+    const pageId = pair && livePage(pair);
+    if (pageId && !moved.has(pageId)) {
+      const intro = items.get(pageId);
+      if (intro) {
+        ordered.push(intro);
+        moved.add(pageId);
+      }
+    }
+    ordered.push(item);
+  }
+  return ordered;
+}
+
 export function computeAttention(input: AttentionInput): Attention {
   const artifacts = input.artifacts;
   const system = input.system ?? {};
 
-  const decide: AttentionItem[] = [];
+  const ranked: AttentionItem[] = [];
   const read: AttentionItem[] = [];
   const flags: AttentionItem[] = [];
   const revisions: AttentionItem[] = [];
   for (const a of artifacts) {
     const secret = hasSecret(a);
     if (isDraftAwaitingReview(a)) {
-      decide.push({
+      ranked.push({
         id: a.id, title: a.title, artifactId: a.id, createdAt: a.createdAt, kind: decideKind(a),
         ...(a.type === "decision" && stakesOf(a) ? { stakes: stakesOf(a) } : {}),
         ...(secret ? { flags: ["possible-secret"] as "possible-secret"[] } : {}),
@@ -233,7 +283,8 @@ export function computeAttention(input: AttentionInput): Attention {
     // on a dead artifact belongs in the summary only.
     if (secret) flags.push({ id: a.id, title: a.title, artifactId: a.id, createdAt: a.createdAt, kind: "flag" });
   }
-  decide.sort(byConsequence);
+  ranked.sort(byConsequence);
+  const decide = withReviewPages(ranked, artifacts);
   read.sort(byOldest);
   flags.sort(byOldest);
 
@@ -258,7 +309,9 @@ export function computeAttention(input: AttentionInput): Attention {
 
   // #430 slice 1 — `next` is the most consequential item: the Decide head, or
   // a terminal-held hook `ask` (blocking tier too), oldest first between them.
-  const next = [...decide.slice(0, 1), ...held.filter((h) => h.terminal)].sort(byConsequence)[0] ?? null;
+  // Compare holds against the original blocker, never the page's date or tier.
+  const lead = [...ranked.slice(0, 1), ...held.filter((h) => h.terminal)].sort(byConsequence)[0];
+  const next = (lead?.kind === "held" ? lead : decide[0]) ?? null;
   const highDecisionCandidates = decide.filter(
     (d) => d !== next && d.kind === "decision" && d.stakes === "high" && !!d.artifactId &&
       d.artifactId !== input.visibleSelectedArtifactId,

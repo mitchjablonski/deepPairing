@@ -78,9 +78,9 @@ import { diagnosticsAgentSummary, diagnosticsWakeKey, hasDiagnostics } from "../
 import { useRememberedRejections } from "../decision/NeverSuggestControl";
 import { askTextHash, commentAnswersAsk, isEarlierVersionComment, pageRuleOutKey } from "@deeppairing/shared";
 
-/** #714 gap 7 — the review rail sits beside the frame once the panel is at
- *  least this wide (with the outline rail on the left, the frame keeps ~600px). */
-export const REVIEW_RAIL_MIN_WIDTH = 1152;
+/** #714 gap 7 — the review column (questions, comments) sits to the right of
+ *  the frame once the panel is at least this wide: the frame keeps 600px. */
+export const REVIEW_RAIL_MIN_WIDTH = 900;
 
 /** Is the element at least `min` px wide? A container query in JS: the
  *  composer must exist exactly once (one draft writer, one focus target), so
@@ -95,14 +95,13 @@ function useWideContainer(ref: RefObject<HTMLElement | null>, min: number): Cont
       const w = el.getBoundingClientRect().width;
       const wide = w >= min;
       // #858 stage 2 — and whether the margin rail fits beside the frame,
-      // with and without the outline column. Re-renders only on a change.
+      // too. Re-renders only on a change.
       const next: ContainerFit = {
         wide,
-        marginWithOutline: marginRailFits(w, { outline: true, reviewRail: wide }),
-        marginNoOutline: marginRailFits(w, { outline: false, reviewRail: wide }),
+        margin: marginRailFits(w, { reviewRail: wide }),
       };
       setFit((f) =>
-        f.wide === next.wide && f.marginWithOutline === next.marginWithOutline && f.marginNoOutline === next.marginNoOutline ? f : next,
+        f.wide === next.wide && f.margin === next.margin ? f : next,
       );
     };
     check();
@@ -114,10 +113,9 @@ function useWideContainer(ref: RefObject<HTMLElement | null>, min: number): Cont
 }
 interface ContainerFit {
   wide: boolean;
-  marginWithOutline: boolean;
-  marginNoOutline: boolean;
+  margin: boolean;
 }
-const NARROW_FIT: ContainerFit = { wide: false, marginWithOutline: false, marginNoOutline: false };
+const NARROW_FIT: ContainerFit = { wide: false, margin: false };
 
 interface FrameBox {
   /** The iframe's box inside its wrapper (px). */
@@ -473,6 +471,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   const wide = fit.wide;
   const wideRef = useRef(wide);
   wideRef.current = wide;
+  // Beside the page, the review column scrolls on its own: "← List" restores it too.
+  const reviewColumnRef = useRef<HTMLDivElement>(null);
+  const columnTopRef = useRef(0);
   // Where the iframe sits inside its wrapper, measured for the pin preview
   // and re-measured when the panel resizes.
   const frameWrapRef = useRef<HTMLDivElement>(null);
@@ -935,8 +936,8 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
   // the comment current and opens the stepper docked at the bottom, where
   // Reply and Resolve live; the frame scrolls to the pin (placeActivePin).
   // A composer that was open for another spot closes (its text stays saved
-  // as a draft), and the review scroller is corrected by the same amount so
-  // the clicked row stays exactly where it was.
+  // as a draft), and the review scroller (beside the page, the
+  // column) is corrected by the same amount so the clicked row stays put.
   const keepRowRef = useRef<{ id: string; top: number } | null>(null);
   const focusComment = (index: number) => {
     const c = anchored[index];
@@ -944,6 +945,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const row = rowElement(rootRef.current, c.id);
     if (row && draftRef.current) keepRowRef.current = { id: c.id, top: row.getBoundingClientRect().top };
     setDraft(null);
+    columnTopRef.current = reviewColumnRef.current?.scrollTop ?? 0;
     useCommentNavStore.getState().jumpTo(artifact.id, c.id, {
       origin: "list",
       // #727 — while picking a re-anchor spot the stepper stays shut.
@@ -959,8 +961,17 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const scroller = reviewScroller();
     if (!row || !scroller) return;
     const delta = row.getBoundingClientRect().top - keep.top;
-    if (Math.abs(delta) < 1) return;
-    scroller.scrollTop += delta;
+    // The browser may have kept the row in place itself. Either way, save where
+    // the list is now: "← List" goes back there.
+    const moved = Math.abs(delta) >= 1;
+    const column = reviewColumnRef.current;
+    if (wideRef.current && column) {
+      // The composer closed inside the column; the page beside it stays put.
+      if (moved) column.scrollTop += delta;
+      columnTopRef.current = column.scrollTop;
+      return;
+    }
+    if (moved) scroller.scrollTop += delta;
     useCommentNavStore.getState().saveListScroll(artifact.id, scroller.scrollTop);
   });
 
@@ -1561,6 +1572,12 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
       </div>
     ) : null;
   const repliesOf = (c: Comment) => threadReplies(c, comments).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  // Handed over within one commit only: never a focus move later.
+  const asksFocusRef = useRef<string | null>(null);
+  useEffect(() => { asksFocusRef.current = null; });
+  const asksEl = (
+    <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} stacked={wide} focusHandoff={asksFocusRef} />
+  );
   const queueEl = (variant: "rail" | "below") => (
     <PageReviewQueue
       entries={queue}
@@ -1720,7 +1737,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     // In the side rail, the row is brought into view (a long queue).
     if (wideRef.current) setReveal((r) => ({ nonce: r.nonce + 1, focus: false }));
   }, []);
-  const marginRail = queue.length > 0 && (headings.length > 0 ? fit.marginWithOutline : fit.marginNoOutline);
+  const marginRail = queue.length > 0 && fit.margin;
   /** A rail marker picked: it becomes the current comment (the stepper, if
    *  open, follows); the frame scrolls only if its anchor isn't in view. */
   const pickFromRail = useCallback((id: string, inView: boolean) => {
@@ -1760,6 +1777,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
     const st = store.byArtifact[artifactIdRef.current];
     const scroller = reviewScroller();
     if (scroller && typeof st?.listScrollTop === "number") scroller.scrollTop = st.listScrollTop;
+    if (reviewColumnRef.current && wideRef.current) reviewColumnRef.current.scrollTop = columnTopRef.current;
     closeDock([st?.entryId]);
   }, [reviewScroller, closeDock]);
   const showOnPage = useCallback(() => {
@@ -1981,7 +1999,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             : <> could not be recorded: {fileWatch.refused.message}. You are still looking at v{artifact.version}.</>}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-view-bar">
+      <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-toolbar">
+      <div className="contents" data-testid="page-view-bar">
+        <PageOutline {...outlineProps} />
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -1993,14 +2013,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           {expanded ? "Collapse" : "Expand"}
         </button>
         <PageShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} />
-        {companionDark && (
-          <span data-testid="page-theme-note">
-            {optsIntoDark ? "The page supports dark mode, so it's shown dark." : "The page is shown as authored (light)."}
-          </span>
-        )}
       </div>
       {!readOnly && (
-        <div className="flex flex-wrap items-center gap-2 text-2xs text-text-muted" data-testid="page-pointing-bar">
+        <div className="contents" data-testid="page-pointing-bar">
           <button
             type="button"
             onClick={() => setAnnotate((a) => !a)}
@@ -2054,10 +2069,19 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           </button>
           <span id={hintId} data-testid="page-pointing-hint">
             {annotate
-              ? (commentMode
-                  ? "Comment mode: an outline follows the pointer (H to hide it). "
-                  : "Reading: no outline follows the pointer (H for comment mode). ") +
-                `Click a spot or select text to comment. ${commentMode ? "In-page links" : "Links"}, summaries, radio/checkbox tabs, and form fields still work. Use Alt/Option-click to comment on one.`
+              ? (
+                  <>
+                    Click a spot or select text to comment.
+                    {/* Everyone else finds this in the tooltips and the shortcut list. */}
+                    <span className="sr-only">
+                      {commentMode
+                        ? " Comment mode: an outline follows the pointer (H to hide it). "
+                        : " Reading: no outline follows the pointer (H for comment mode). "}
+                      {commentMode ? "In-page links" : "Links"}, summaries, radio/checkbox tabs, and form fields still work. Use
+                      Alt/Option-click to comment on one.
+                    </span>
+                  </>
+                )
               : "Pointing is off: clicks go to the page. Turn it on to comment on a spot."}
             {kbdOn && " Keyboard commenting: arrow keys or Tab move between blocks, Enter comments, Escape leaves."}
             {running && ` Scripts are running: to switch pointing, use this toggle or press ${pointingShortcutLabel()} outside the page.`}
@@ -2065,8 +2089,9 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           </span>
         </div>
       )}
+      </div>
       <PageRenderIssues diagnostics={diagnostics} />
-      <PageAsksStrip asks={asks} answered={askAnswered} checking={askChecking} readOnly={readOnly} onJump={jumpToAsk} onReply={replyToAsk} />
+      {!wide && asksEl}
       {pick && (
         // #727 — pick mode, compact and above the frame (never over it, and
         // clear of the composer, which stays shut while picking).
@@ -2132,39 +2157,27 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
           )}
         </div>
       )}
-      {/* #714 gap 4 — the outline: a sticky rail beside the frame when the
-          panel is wide, a collapsible disclosure above it when narrow.
-          #714 gaps 7+8 — ONE review column (composer + queue), always the same
-          DOM node so the composer never remounts (focus and draft survive a
-          layout switch): a sticky right-hand rail when the panel is wide
-          enough for both rails, else a full-width row directly below the
-          frame. It is never drawn over the frame's content. */}
+      {/* #714 gaps 7+8 — ONE review column (composer, asks, queue), always the
+          same DOM node so the composer never remounts (focus and draft survive
+          a layout switch): a sticky right-hand column when the panel is wide
+          enough, else a full-width row directly below the frame, with the asks
+          above the frame. It is never drawn over the frame's content. */}
       {link && link.forId === artifact.id && (
         <PageLinkNotice url={link.url} opened={link.opened} another={link.another} onClose={closeLink} />
       )}
       <div className="@container" ref={containerRef} data-review-layout={wide ? "rail" : "below"}>
-        {headings.length > 0 && (
-          <div className="@3xl:hidden mb-2">
-            <PageOutline {...outlineProps} variant="disclosure" />
-          </div>
-        )}
         <div
-          className={`grid gap-3 items-start grid-cols-1 ${headings.length > 0 ? "@3xl:grid-cols-[14rem_minmax(0,1fr)]" : ""}`}
+          className="grid gap-3 items-start grid-cols-1"
           style={
             wide || marginRail
               ? {
-                  gridTemplateColumns: `${headings.length > 0 ? "14rem " : ""}minmax(0,1fr)${marginRail ? ` ${MARGIN_RAIL_WIDTH}px` : ""}${wide ? " 18rem" : ""}`,
+                  gridTemplateColumns: `minmax(0,1fr)${marginRail ? ` ${MARGIN_RAIL_WIDTH}px` : ""}${wide ? " 18rem" : ""}`,
                 }
               : undefined
           }
           data-testid="page-review-grid"
           data-margin-rail={marginRail ? "on" : "off"}
         >
-          {headings.length > 0 && (
-            <div className="hidden @3xl:block self-stretch">
-              <PageOutline {...outlineProps} variant="rail" />
-            </div>
-          )}
           <div className="min-w-0 relative" ref={frameWrapRef} data-testid="page-frame-box">
             <PrototypeFrame
               html={page.html}
@@ -2175,6 +2188,13 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
                 pageDark ? "bg-surface-secondary [color-scheme:dark]" : "bg-white [color-scheme:light]"
               }`}
               annotation={PAGE_ANNOTATION}
+              captionNote={
+                companionDark ? (
+                  <span data-testid="page-theme-note">
+                    {optsIntoDark ? "The page supports dark mode, so it's shown dark." : "The page is shown as authored (light)."}
+                  </span>
+                ) : undefined
+              }
               iframeRef={iframeRef}
               onRunningChange={onRunningChange}
               onDocChange={onDocChange}
@@ -2220,9 +2240,11 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
             role={wide ? "complementary" : undefined}
             aria-label="Review"
             data-testid="page-review-column"
+            ref={reviewColumnRef}
             data-placement={wide ? "rail" : "below"}
           >
             {composer}
+            {wide && asksEl}
             {queueEl(wide ? "rail" : "below")}
           </div>
         </div>

@@ -11,7 +11,7 @@
  * http/routes.ts answers it.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Comment, HtmlAnchor } from "@deeppairing/shared";
 import { pageArtifact } from "@deeppairing/shared/__fixtures__/artifacts";
@@ -285,7 +285,8 @@ describe("PageArtifact — re-anchor an orphaned comment (#727)", () => {
     fromFrame(win, OUTLINE);
     expect(screen.queryAllByTestId("page-outline-move-here")).toHaveLength(0);
     await userEvent.click(screen.getByTestId("page-annotation-reanchor"));
-    const rail = screen.getByTestId("page-outline-rail");
+    fireEvent.click(screen.getByTestId("page-outline-toggle"));
+    const rail = screen.getByTestId("page-outline");
     await userEvent.click(within(rail).getByRole("button", { name: "Move comment 1 here: Cache invalidation" }));
     const confirm = screen.getByTestId("page-reanchor-confirm");
     expect(confirm).toHaveTextContent("→ “Cache invalidation” (in “Cache invalidation”)");

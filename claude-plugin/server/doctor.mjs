@@ -15728,6 +15728,7 @@ var ChangesetContentSchema = external_exports.object({
    *  agent's own change, awaiting the landing gate). See
    *  ChangesetReviewIntentSchema for exactly what "external" changes. */
   reviewIntent: ChangesetReviewIntentSchema.optional().describe("Set to 'external' when this diff is SOMEONE ELSE'S code you are reviewing (a GitHub PR you were pinged on), not a change you are proposing. Omit for your own work. An external changeset's approve/needs-changes is the human's REVIEW VERDICT \u2014 it stays local until they say to post it, and it never means 'this code lands'."),
+  reviewPageId: external_exports.string().trim().min(1).optional().describe("Artifact ID returned by present_page for this same review of your own code, in this session and under the same presentedBy identity. It links the overview to the diff for review order. Approving the page leaves the diff awaiting its own verdict."),
   /** Q6 (#232) — where an external changeset came from (the PR). */
   source: ChangesetSourceSchema.optional().describe("Provenance of an external changeset \u2014 the PR and immutable commit it was pulled from: { kind: 'github-pr', number, url, headRef, baseRef, author, headSha }. Capture headSha from `gh pr view --json headRefOid`; an APPROVE without it is refused rather than guessed from the PR's later head."),
   /**

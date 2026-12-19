@@ -125,9 +125,12 @@ export function classifyPreflightTier(
 
 interface PreflightBreadcrumbProps {
   artifactId: string;
+  /** Show the empty-ledger introduction. Off above a page, where it would push
+   *  the page down; the Ledger itself says the same when it is empty. */
+  onboarding?: boolean;
 }
 
-export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
+export function PreflightBreadcrumb({ artifactId, onboarding = true }: PreflightBreadcrumbProps) {
   const [trace, setTrace] = useState<PreflightTrace | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState(false);
@@ -255,7 +258,7 @@ export function PreflightBreadcrumb({ artifactId }: PreflightBreadcrumbProps) {
 
   // Bootstrap — empty-ledger onboarding (Z3 + AA6.5 copy + dismiss flow).
   if (tier === "bootstrap") {
-    if (bootstrapDismissed) return null;
+    if (!onboarding || bootstrapDismissed) return null;
     // R2 — never claim an empty ledger to someone who has one (see above).
     if (ledgerNonEmpty) return null;
     return (
