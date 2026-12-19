@@ -488,6 +488,7 @@ export function AskTrigger({
   artifactId,
   target,
   scopedComments,
+  threadShown = false,
   variant = "inline",
   fullWidth = false,
 }: {
@@ -507,6 +508,8 @@ export function AskTrigger({
   };
   /** Preselected threads for a caller whose anchor is scoped to one version. */
   scopedComments?: Comment[];
+  /** See CommentTrigger: the answers are already open under this part. */
+  threadShown?: boolean;
   /** "inline" = compact icon-button; "pill" = small labelled pill */
   variant?: "inline" | "pill";
   /** Stretch to fill its container — pairs with CommentTrigger's fullWidth so
@@ -623,7 +626,7 @@ export function AskTrigger({
       {open && (
         <div className="mt-1.5 p-2.5 bg-surface-elevated border border-border-default rounded-lg shadow-lg max-w-sm space-y-2">
           {/* Prior questions + answers on this target */}
-          {matching.length > 0 && (
+          {!threadShown && matching.length > 0 && (
             <div className="space-y-2 pb-2 border-b border-border-subtle">
               {matching.map((q) => {
                 const answer = answerFor(q);
@@ -698,7 +701,7 @@ export function AskTrigger({
           </div>
 
           {/* If there are answered questions, show a hint the user can collapse */}
-          {answeredQuestions.length > 0 && !unanswered && (
+          {!threadShown && answeredQuestions.length > 0 && !unanswered && (
             <div className="text-[9px] text-text-muted italic">
               {answeredQuestions.length} previous answer{answeredQuestions.length !== 1 ? "s" : ""} above
             </div>
@@ -720,6 +723,7 @@ export function CommentTrigger({
   scopedComments,
   readOnly = false,
   resolveOpenQuestions = false,
+  threadShown = false,
   variant = "inline",
   label,
   fullWidth = false,
@@ -732,6 +736,9 @@ export function CommentTrigger({
   readOnly?: boolean;
   /** #885 — with readOnly, keep Mark resolved on the person's own open questions. */
   resolveOpenQuestions?: boolean;
+  /** The thread is already open under this part (AnchoredThread), so the
+   *  popover holds only the composer instead of repeating it. */
+  threadShown?: boolean;
   variant?: "inline" | "pill";
   label?: string;
   /** Stretch the pill to fill its container — a prominent, hard-to-miss CTA
@@ -800,7 +807,7 @@ export function CommentTrigger({
         <div className="mt-1 p-2.5 bg-surface-elevated border border-border-default rounded-lg shadow-lg max-w-sm">
           <CommentThread
             artifactId={artifactId}
-            comments={comments}
+            comments={threadShown ? [] : comments}
             target={target}
             readOnly={readOnly}
             resolveOpenQuestions={readOnly && resolveOpenQuestions}

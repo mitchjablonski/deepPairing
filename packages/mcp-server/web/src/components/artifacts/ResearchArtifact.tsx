@@ -9,6 +9,7 @@ import { ConceptBadge } from "../ConceptBadge";
 import { FileViewer } from "./FileViewer";
 import { CommentableCode } from "../CommentableCode";
 import { CommentTrigger, AskTrigger } from "../CommentThread";
+import { AnchoredThread } from "../AnchoredThread";
 import { useWriteLock } from "../../hooks/useWriteLock";
 import { OpenQuestionSection } from "./OpenQuestionSection";
 import { OpenInEditorLink } from "../OpenInEditor";
@@ -463,6 +464,13 @@ export function EvidenceItem({
     return map;
   }, [allComments, findingIndex, evidenceIndex]);
 
+  const excerptComments = allComments.filter(
+    (c) =>
+      c.target?.findingIndex === findingIndex &&
+      c.target?.evidenceIndex === evidenceIndex &&
+      c.target?.lineStart == null,
+  );
+
   return (
     <>
       {showFullFile && evidence.filePath && (
@@ -486,6 +494,7 @@ export function EvidenceItem({
               <AskTrigger
                 artifactId={artifactId}
                 target={{ findingIndex, evidenceIndex }}
+                threadShown
               />
             )}
             <button
@@ -524,6 +533,11 @@ export function EvidenceItem({
         {/* Explanation */}
         <div className="px-3 py-2 bg-accent-amber-dim/80 border-t border-border-default/20 text-xs text-text-secondary">
           {evidence.explanation}
+        </div>
+
+        {/* Comments on the excerpt as a whole; line comments sit on their lines. */}
+        <div className="px-3 empty:hidden">
+          <AnchoredThread artifactId={artifactId} comments={excerptComments} label={`${evidence.filePath ?? "this excerpt"} line ${evidence.lineStart}`} />
         </div>
 
         {/* Expanded: context + related paths */}
@@ -620,13 +634,13 @@ export function PassageEvidenceItem({
   }
 
   // Existing comments pinned to THIS passage (findingIndex + evidenceIndex, no
-  // line) → drives the CommentTrigger count.
-  const existing = allComments.filter(
+  // line) → drives the CommentTrigger count and the thread below.
+  const passageComments = allComments.filter(
     (c) =>
       c.target?.findingIndex === findingIndex &&
       c.target?.evidenceIndex === evidenceIndex &&
       c.target?.lineStart == null,
-  ).length;
+  );
 
   return (
     <div className="mt-2 rounded-md overflow-hidden border border-border-default">
@@ -654,10 +668,11 @@ export function PassageEvidenceItem({
             <CommentTrigger
               artifactId={artifactId}
               target={{ findingIndex, evidenceIndex }}
-              existingCount={existing}
+              existingCount={passageComments.length}
+              threadShown
               label="Comment on this passage"
             />
-            <AskTrigger artifactId={artifactId} target={{ findingIndex, evidenceIndex }} />
+            <AskTrigger artifactId={artifactId} target={{ findingIndex, evidenceIndex }} threadShown />
           </div>
         )}
       </div>
@@ -675,6 +690,9 @@ export function PassageEvidenceItem({
           {evidence.explanation}
         </div>
       )}
+      <div className="px-3 empty:hidden">
+        <AnchoredThread artifactId={artifactId} comments={passageComments} label="this passage" />
+      </div>
     </div>
   );
 }
@@ -899,11 +917,13 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
                 <AskTrigger
                   artifactId={artifact.id}
                   target={{ findingIndex: i }}
+                  threadShown
                 />
                 <CommentTrigger
                   artifactId={artifact.id}
                   target={{ findingIndex: i }}
                   existingCount={findingComments.length}
+                  threadShown
                 />
               </>
             )}
@@ -950,6 +970,8 @@ export function ResearchArtifact({ artifact }: ResearchArtifactProps) {
             <SimpleMarkdown text={finding.recommendation} className={`prose-field text-accent-green ${focusMode ? "text-sm" : "text-xs"}`} />
           </div>
         )}
+
+        <AnchoredThread artifactId={artifact.id} comments={findingComments} label={`finding ${i + 1}`} />
       </div>
     );
   };

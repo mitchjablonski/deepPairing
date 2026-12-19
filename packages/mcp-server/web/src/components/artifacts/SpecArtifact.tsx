@@ -2,6 +2,7 @@ import type { Artifact, SpecEdgePath, SpecRequirement, SpecTask } from "@deeppai
 import { coerceSpecContent, specEdgePathSectionId } from "@deeppairing/shared";
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { CommentTrigger, AskTrigger } from "../CommentThread";
+import { AnchoredThread } from "../AnchoredThread";
 import { OpenQuestionSection } from "./OpenQuestionSection";
 import { ArtifactVisuals } from "../ArtifactVisuals";
 import { ArtifactStatusActions } from "./ArtifactStatusActions";
@@ -223,11 +224,13 @@ function RequirementRow({
             <AskTrigger
               artifactId={artifact.id}
               target={{ requirementId: requirement.id, stepIndex: index, sectionId: "requirement" }}
+              threadShown
             />
             <CommentTrigger
               artifactId={artifact.id}
               target={{ requirementId: requirement.id, stepIndex: index, sectionId: "requirement" }}
               existingCount={reqComments.length}
+              threadShown
             />
           </div>
         )}
@@ -252,6 +255,7 @@ function RequirementRow({
           </ul>
         </div>
       )}
+      <AnchoredThread artifactId={artifact.id} comments={reqComments} label={`requirement ${requirement.id}`} />
     </div>
   );
 }
