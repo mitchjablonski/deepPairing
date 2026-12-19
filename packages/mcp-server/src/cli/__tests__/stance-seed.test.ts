@@ -1299,6 +1299,88 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(discoverStanceSeedCandidates(root).candidates).toEqual([]);
   });
 
+  it("keeps file-name dots intact without splitting on extension (sts-k0rw)", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Never hand-edit version in any plugin.json. Use the release script.",
+      "- Avoid editing product/*.md directly.",
+      "- Instead of editing config.json, run the generator.",
+      "- Run the generator instead of editing schema.json.",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map((c) => c.what)).toEqual([
+      "hand-edit version in any plugin.json",
+      "editing product/*.md directly",
+      "editing config.json",
+      "editing schema.json",
+    ]);
+    for (const c of result.candidates) {
+      expect(c.why).not.toBe("json");
+      expect(c.why).not.toBe("md");
+    }
+  });
+
+  it("drops object-less verb lists and unresolved pronoun fragments while keeping concrete controls (sts-k0rw)", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Never move, rename.",
+      "- Never move and/or rename.",
+      "- Never log or print it in production.",
+      "- Never use, modify or delete it in production.",
+      "- Never use/edit it in production.",
+      "- Never `delete` it directly from the staging database.",
+      "- Never delete it directly from the staging database because `delete` bypasses the audit trail.",
+      "- Avoid move or rename because `config` is generated.",
+      "- Do not reset, clean, overwrite.",
+      "- Avoid suppress or downgrade.",
+      "- Do not suppress or downgrade them.",
+      "- Never delete it manually.",
+      "- Avoid changing this.",
+      "- Never use this in production.",
+      "- Avoid doing this directly.",
+      "- Avoid silently suppressing or downgrading them.",
+      "- Never ignore failing tests.",
+      "- Do not suppress lint errors.",
+      "- Avoid migrations that drop columns.",
+      "- Avoid global mutable state.",
+      "- Never mutate an array while iterating over it.",
+      "- Never load modules before you need them.",
+      "- Avoid committing secrets and then deleting them.",
+      "- Prefer `append` over `replace` or `overwrite`.",
+      "- Never use `print` or add it to a test fixture.",
+      "- Never log or print authentication cookies.",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map((c) => c.what)).toEqual([
+      "ignore failing tests",
+      "suppress lint errors",
+      "migrations that drop columns",
+      "global mutable state",
+      "mutate an array while iterating over it",
+      "load modules before you need them",
+      "committing secrets and then deleting them",
+      "replace or overwrite",
+      "use print or add it to a test fixture",
+      "log or print authentication cookies",
+    ]);
+  });
+
+  it("stays linear on near-cap input with repeated 'instead of a.b' tokens (sts-k0rw)", () => {
+    const root = makeProject();
+    const content = `${"instead of a.b ".repeat(16_000)}\n`;
+    expect(Buffer.byteLength(content, "utf8")).toBeLessThan(256 * 1024);
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), content);
+
+    const t0 = performance.now();
+    const result = discoverStanceSeedCandidates(root);
+    const elapsedMs = performance.now() - t0;
+
+    expect(result.candidates.length).toBeLessThanOrEqual(1);
+    expect(elapsedMs).toBeLessThan(1500);
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
