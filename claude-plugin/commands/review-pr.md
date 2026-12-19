@@ -1,5 +1,5 @@
 ---
-description: Review a PR you were pinged on, in tandem — the diff on the rich surface, an orientation first, risks talked through together, posted only on your word
+description: Review a PR you were pinged on, in tandem — an orientation page first, then the diff on the rich surface, risks talked through together, posted only on your word
 argument-hint: [pr-number-or-url]
 ---
 
