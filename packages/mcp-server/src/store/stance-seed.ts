@@ -477,8 +477,8 @@ const NEGATION_CUES_RE =
 const OBJECTLESS_VERBS = new Set([
   "add", "alter", "apply", "bypass", "change", "clean", "clear", "commit",
   "copy", "create", "delete", "disable", "discard", "do", "downgrade", "drop",
-  "edit", "enable", "erase", "fix", "hide", "ignore", "modify", "move",
-  "mutate", "omit", "overwrite", "patch", "remove", "rename", "replace",
+  "edit", "enable", "erase", "fix", "hide", "ignore", "log", "modify", "move",
+  "mutate", "omit", "overwrite", "patch", "print", "remove", "rename", "replace",
   "reset", "revert", "rewrite", "run", "set", "silence", "skip", "suppress",
   "swap", "touch", "trust", "update", "use", "wipe", "write",
 ]);
@@ -515,7 +515,7 @@ function hasOnlyVerbConjAdvPrefix(prefix: string): boolean {
   );
 }
 
-function isObjectlessOrUnresolvedWhat(what: string): boolean {
+function isObjectlessOrUnresolvedWhat(what: string, sentence: string): boolean {
   const pronounMatch = /\b(?:it|them|itself|themselves)\b/i.exec(what);
   if (pronounMatch && hasOnlyVerbConjAdvPrefix(what.slice(0, pronounMatch.index))) {
     return true;
@@ -536,7 +536,7 @@ function isObjectlessOrUnresolvedWhat(what: string): boolean {
   }
   const parts = what
     .toLowerCase()
-    .split(/(?:\s*,\s*|\s*\/\s*|\s+\b(?:and|or|nor)\b\s+)/)
+    .split(/(?:\s*,\s*|\s*\/\s*|\s+\b(?:and\/or|and|or|nor)\b\s+)/)
     .map((p) =>
       p
         .replace(/^to\s+/, "")
@@ -544,7 +544,14 @@ function isObjectlessOrUnresolvedWhat(what: string): boolean {
         .trim(),
     )
     .filter(Boolean);
-  return parts.length > 0 && parts.every((p) => /^[a-z]+$/.test(p) && isObjectlessVerb(p));
+  if (!parts.length || !parts.every((p) => /^[a-z]+$/.test(p) && isObjectlessVerb(p))) return false;
+  // Named methods can look like a bare verb list after Markdown is stripped.
+  // Require the complete list, not merely an unrelated code span in the sentence.
+  const codeList = /`[a-z]+`(?:(?:\s*[,/]\s*|\s+(?:and\/or|and|or|nor)\s+)`[a-z]+`)+/gi;
+  for (const [list] of sentence.matchAll(codeList)) {
+    if (stripMarkdownMarkup(list) === what) return false;
+  }
+  return true;
 }
 
 function extractFromSentence(sentence: string): { what: string; why: string } | null {
@@ -560,7 +567,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     if (NEGATION_CUES_RE.test(plain)) return null;
     const preferred = trimEdgePunctuation(preferMatch[2]!);
     const what = clipClauseWhat(preferMatch[3]!);
-    if (preferred && what && !isObjectlessOrUnresolvedWhat(what)) {
+    if (preferred && what && !isObjectlessOrUnresolvedWhat(what, sentence)) {
       const tailMatch = /(?:because|since|so that)\s+(.+)$/i.exec(plain);
       const why = tailMatch ? tailMatch[1]! : `Prefer ${preferred} over ${what}`;
       return { what, why };
@@ -572,7 +579,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
   if (insteadLeadMatch) {
     const what = clipClauseWhat(insteadLeadMatch[1]!);
     const tail = trimEdgePunctuation(insteadLeadMatch[2]!);
-    if (what && !isObjectlessOrUnresolvedWhat(what) && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail)) {
+    if (what && !isObjectlessOrUnresolvedWhat(what, sentence) && tail && !/^keep\b/i.test(tail) && !NEGATION_CUES_RE.test(tail)) {
       return { what, why: tail };
     }
   }
@@ -581,7 +588,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
     if (NEGATION_CUES_RE.test(insteadTrailMatch[1]!)) return null;
     const alternative = trimEdgePunctuation(insteadTrailMatch[1]!);
     const what = clipClauseWhat(insteadTrailMatch[2]!);
-    if (what && !isObjectlessOrUnresolvedWhat(what) && alternative) {
+    if (what && !isObjectlessOrUnresolvedWhat(what, sentence) && alternative) {
       return { what, why: `${alternative} instead of ${what}` };
     }
   }
@@ -593,7 +600,7 @@ function extractFromSentence(sentence: string): { what: string; why: string } | 
 
   const rest = openerMatch[2]!;
   const what = clipClauseWhat(rest);
-  if (!what || isObjectlessOrUnresolvedWhat(what)) return null;
+  if (!what || isObjectlessOrUnresolvedWhat(what, sentence)) return null;
 
   const afterWhatIdx = rest.toLowerCase().indexOf(what.toLowerCase());
   const remainder = afterWhatIdx >= 0 ? rest.slice(afterWhatIdx + what.length) : "";
