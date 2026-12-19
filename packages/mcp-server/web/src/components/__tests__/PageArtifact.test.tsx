@@ -1437,7 +1437,7 @@ describe("PageArtifact — outline and asks (#714 gaps 4+5)", () => {
     fromFrame(win, ASKS);
     const first = screen.getAllByTestId("page-ask")[0]!;
     await userEvent.click(within(first).getByRole("button", { name: /Reply to/ }));
-    expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-ask", index: 0, locator: "#decide-ttl" }, "*");
+    expect(win.postMessage).toHaveBeenLastCalledWith({ dp: "focus-ask", index: 0, locator: "#decide-ttl", block: "end" }, "*");
     const composer = screen.getByTestId("page-anchor-composer");
     expect(within(composer).getByText(/Decide: a 60s TTL, or invalidate on write\?/)).toBeInTheDocument();
     const box = within(composer).getByLabelText("Comment on the selected spot");

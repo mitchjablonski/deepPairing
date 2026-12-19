@@ -454,10 +454,13 @@ export function ArtifactDetail({ artifact }: { artifact: Artifact }) {
       {/* Header */}
       <div>
         {/* #838 — the focus view draws its own title + status chrome. */}
-        {!hideHeader && <div className="flex items-center gap-2 mb-1">
-          <ArtifactIcon type={artifact.type} className="text-text-secondary" />
-          <EditableTitle artifact={artifact} />
-          <span className={`px-1.5 py-0.5 text-2xs font-medium rounded ${statusColors[artifact.status]}`}>
+        {!hideHeader && <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1" data-testid="artifact-header">
+          {/* Together, so a long title wraps beside its icon, not below it. */}
+          <div className="flex items-center gap-2 min-w-0 [overflow-wrap:anywhere]">
+            <ArtifactIcon type={artifact.type} className="text-text-secondary shrink-0" />
+            <EditableTitle artifact={artifact} />
+          </div>
+          <span className={`px-1.5 py-0.5 text-2xs font-medium rounded whitespace-nowrap ${statusColors[artifact.status]}`}>
             {/* U6 — friendly label + glyph, matching the sidebar; not the raw
                 enum ("superseded"/"reviewing"). */}
             {/* #430 PR 4 — a lane item shows its lane glyph here too, so the
