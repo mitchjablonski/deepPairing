@@ -144,7 +144,10 @@ run ends with one \`present_debrief\`.
   you with file and line, what you couldn't check, your asks). Then add a
   structured card only for per-file, per-option, or per-line marks, or for PR
   comments. **Approving the page never approves the code**, so your own code
-  still needs \`present_changeset\` before it lands. Skip the page for a small
+  still needs \`present_changeset\` before it lands. For your own review, call
+  \`present_page\` first and pass its artifact ID as \`reviewPageId\` on the
+  changeset in the same session with the same \`presentedBy\`. The companion
+  opens the explanation first. Skip the page for a small
   diff that explains itself. Give a review page a neutral title
   ("PR #42 review · abc1234") and no \`concept\`. Leave the approach and any
   colon out of the title: rejecting a page is remembered as "don't propose this

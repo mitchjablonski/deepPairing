@@ -21,7 +21,7 @@ import type { ToolContext, ToolResult } from "./types.js";
 export async function handlePresentChangeset(ctx: ToolContext, args: any): Promise<ToolResult> {
   const validated = validatePresentChangesetInput(args);
   if (!validated.ok) return validated.error;
-  const { title, summary, files, risks, reviewIntent, source, visuals } = validated.data;
+  const { title, summary, files, risks, reviewIntent, reviewPageId: requestedPageId, source, visuals } = validated.data;
   // Q6 (#232) — is this the pair's own change, or a colleague's PR pulled onto
   // the review surface? Absent reviewIntent means "local" (every pre-Q6 call).
   const isExternal = reviewIntent === "external";
@@ -49,12 +49,29 @@ export async function handlePresentChangeset(ctx: ToolContext, args: any): Promi
   const pre = (await preflightArtifact(ctx, "present_changeset", "changeset", title, validated.data))!;
   if (!pre.ok) return pre.response;
 
+  // Compare the same identity that FileStore writes, including the unlabelled case.
+  const presentedBy = typeof args?.presentedBy === "string" ? args.presentedBy : undefined;
+  const normalizedPresenter = presentedBy?.trim().slice(0, 80) || undefined;
+  const reviewPage = !isExternal && requestedPageId
+    ? (await ctx.store.getArtifacts()).find((a) =>
+      a.id === requestedPageId && a.type === "page" &&
+      a.sessionId === ctx.store.getSessionId() && a.presentedBy === normalizedPresenter)
+    : undefined;
+  let reviewPageNote = "";
+  if (args?.reviewPageId !== undefined && !reviewPage) {
+    reviewPageNote = isExternal
+      ? "\n\nIgnored reviewPageId because it applies only to reviews of your own code."
+      : "\n\nIgnored reviewPageId. Use the artifact ID of a page in this session presented under the same identity.";
+  }
+
   // N2 (#226) — short-window de-dup for an identical, still-draft changeset.
   const dedup = await ctx.helpers.beginPresentIdempotency("present_changeset", hashPresentArgs(args));
   if (dedup.duplicate) {
     const dupPort = ctx.store.getLivePort?.() ?? ctx.port;
+    const response = buildDedupResponse(dedup.duplicate, dupPort);
+    if (reviewPageNote) response.content.push({ type: "text", text: reviewPageNote });
     return withPresentUrls(
-      buildDedupResponse(dedup.duplicate, dupPort),
+      response,
       dupPort,
       ctx.store.getSessionId?.(),
       dedup.duplicate.artifactId,
@@ -71,6 +88,7 @@ export async function handlePresentChangeset(ctx: ToolContext, args: any): Promi
     // (absent reviewIntent already MEANS local), so nothing downstream — the
     // store, the exporter, the goldens — sees a shape it didn't see yesterday.
     ...(reviewIntent ? { reviewIntent } : {}),
+    ...(reviewPage ? { reviewPageId: reviewPage.id } : {}),
     ...(source ? { source } : {}),
     // R4 P-B (#284) — the changeset-level visual ("the shape of what this PR
     // touches"); thread to the store, omitted-when-absent (legacy shape intact).
@@ -90,7 +108,7 @@ export async function handlePresentChangeset(ctx: ToolContext, args: any): Promi
       relatedArtifactIds: args?.relatedFindings,
       feature: args?.feature,
       // #533 — the presenting agent's label (check_feedback ownership filter).
-      presentedBy: typeof args?.presentedBy === "string" ? args.presentedBy : undefined,
+      presentedBy,
     });
   } catch (e) {
     dedup.abort?.();
@@ -162,7 +180,7 @@ export async function handlePresentChangeset(ctx: ToolContext, args: any): Promi
         `Changeset "${artifact.title}" presented for review (${id}) — ${fileCount} file${fileCount === 1 ? "" : "s"}. ` +
         `The human reviews each file (and can comment across files) at localhost:${reviewPort}. ` +
         `Call check_feedback for their per-file review state, comments, and verdict. ` +
-        `${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${passiveFeedback}`,
+        `${closing}${skeletonFinalize}${traceSummary}${advisory}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${reviewPageNote}${passiveFeedback}`,
     }],
   }, reviewPort, ctx.store.getSessionId?.(), id);
 }

@@ -5,7 +5,7 @@ import { MultiAgentSync } from "../../components/ArtifactPanel";
 import { usePreferencesStore } from "../preferences";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useSessionVisits } from "../../hooks/useSessionVisits";
-import { useArtifactStore } from "../artifact";
+import { scopedPendingArtifacts, useArtifactStore } from "../artifact";
 import { useConnectionStore } from "../connection";
 import { useReplayStore, replayRehydrateSettled } from "../replay";
 import { computePending } from "../../lib/pending";
@@ -128,6 +128,40 @@ describe("selectDefaultOnHydration (L1 #218)", () => {
     useArtifactStore.getState().selectDefaultOnHydration();
     expect(useArtifactStore.getState().selectedArtifactId).toBe("here");
     expect(localStorage.getItem("dp-selected-artifact")).toBe("from-another-session");
+  });
+});
+
+describe("scoped pending review order", () => {
+  const finding = mk("finding");
+  const review = mk("review", { type: "page", createdAt: "2026-01-01T00:00:01.000Z" });
+  const diff = mk("diff", {
+    type: "changeset",
+    createdAt: "2026-01-01T00:00:02.000Z",
+    content: { reviewPageId: review.id },
+  });
+
+  it("promotes the review page only at a cursor that includes its paired diff", () => {
+    const artifacts = [finding, review, diff];
+    const before = scopedPendingArtifacts(artifacts, "A", { active: true, cursor: review.createdAt });
+    expect(before.map((a) => a.id)).toEqual([finding.id, review.id]);
+
+    const atDiff = scopedPendingArtifacts(artifacts, "A", { active: true, cursor: diff.createdAt });
+    expect(atDiff.map((a) => a.id)).toEqual([review.id, diff.id, finding.id]);
+  });
+
+  it("retains superseded pages for lineage without showing them in the pending order", () => {
+    const revised = mk("review-v2", {
+      type: "page",
+      parentId: review.id,
+      version: 2,
+      createdAt: "2026-01-01T00:00:03.000Z",
+    });
+    const artifacts = [finding, { ...review, status: "superseded" }, diff, revised];
+    const beforeRevision = scopedPendingArtifacts(artifacts, "A", { active: true, cursor: diff.createdAt });
+    expect(beforeRevision.map((a) => a.id)).toEqual([diff.id, finding.id]);
+
+    const atRevision = scopedPendingArtifacts(artifacts, "A", { active: true, cursor: revised.createdAt });
+    expect(atRevision.map((a) => a.id)).toEqual([revised.id, diff.id, finding.id]);
   });
 });
 

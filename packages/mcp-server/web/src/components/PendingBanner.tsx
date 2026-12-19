@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { scopedVisibleArtifacts, useArtifactStore } from "../stores/artifact";
+import { scopedPendingArtifacts, useArtifactStore } from "../stores/artifact";
 import { useConnectionStore, selectHydratedForBinding } from "../stores/connection";
 import { useReplayStore } from "../stores/replay";
 import { usePreflightBlockStore } from "../stores/preflightBlocks";
@@ -64,9 +64,9 @@ function usePendingModel(visibleSelectedArtifactId: string | null | undefined) {
   // Filter the artifact recommendation, while preserving any terminal ask that
   // already leads the global queue.
   const heldLead = attention.next?.kind === "held" && attention.next.terminal === true;
-  const keepGlobalLead = agentFilter === "all" || heldLead;
+  const keepGlobalLead = (agentFilter === "all" && !replayActive) || heldLead;
   const scopedLead = keepGlobalLead ? undefined
-    : scopedVisibleArtifacts(drafts, agentFilter, { active: replayActive, cursor: replayCursor }).find((draft) => !!draft.id);
+    : scopedPendingArtifacts(artifacts, agentFilter, { active: replayActive, cursor: replayCursor })[0];
   const next = keepGlobalLead ? attention.next
     : attention.lanes.decide.find((item) => item.artifactId === scopedLead?.id) ?? null;
   const copy = next ? copyFor(next, artifacts, reachForItem(next, artifacts, {
