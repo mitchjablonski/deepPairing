@@ -18,6 +18,8 @@ beforeEach(() => {
   store = ctx.store;
 });
 
+const suggestedAction = (text: string): string => text.split("\n").find((l) => l.startsWith("Suggested action:")) ?? "";
+
 async function presentChangeset(): Promise<string> {
   await callTool("present_changeset", {
     title: "Move TTL refresh into middleware",
@@ -119,5 +121,38 @@ describe("check_feedback — late follow-up lane (#187)", () => {
     const entry = sc.comments.find((c: any) => c.id === "cmt_normal");
     expect(entry).toBeDefined();
     expect("followUp" in entry).toBe(false);
+  });
+
+  it.each([["in the same poll", false], ["after the rejection was already reported", true]])(
+    "never calls a REJECTED artifact approved when its comment arrives %s",
+    async (_name, polledFirst) => {
+      const id = await presentChangeset();
+      await store.updateArtifactStatus(id, "rejected", "ui_reject_button" as any);
+      if (polledFirst) await callTool("check_feedback");
+      await store.addComment({ id: "cmt_rej", artifactId: id, content: "Redis is off the table here", author: "human" } as any);
+
+      const res = await callTool("check_feedback");
+      const action = suggestedAction(res.text);
+      expect(action).toContain("REJECTED");
+      expect(action).toContain("do NOT apply");
+      expect(res.text).toContain("Redis is off the table here");
+      expect(res.text).not.toMatch(/already-approved/i);
+      expect(action).not.toContain("You may proceed");
+    },
+  );
+
+  it("names the rejection when one poll covers an approved and a rejected artifact", async () => {
+    const ok = await presentChangeset();
+    await store.updateArtifactStatus(ok, "approved", "ui_approve_button" as any);
+    await callTool("present_findings", { summary: "s", findings: [{ category: "c", detail: "d", significance: "low" }] });
+    const no = store.getArtifacts().find((a) => a.type === "research")!.id;
+    await store.updateArtifactStatus(no, "rejected", "ui_reject_button" as any);
+    await callTool("check_feedback");
+    for (const [cid, artifactId] of [["c_ok", ok], ["c_no", no]]) {
+      await store.addComment({ id: cid, artifactId, content: `note ${cid}`, author: "human" } as any);
+    }
+    const action = suggestedAction((await callTool("check_feedback")).text);
+    expect(action).toContain("closed artifacts, including one the human REJECTED");
+    expect(action).not.toMatch(/already-approved/i);
   });
 });

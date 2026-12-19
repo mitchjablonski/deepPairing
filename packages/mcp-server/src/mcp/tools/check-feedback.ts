@@ -760,7 +760,7 @@ async function assembleCheckFeedback(
   // beside "You may proceed with implementation." Derived from the SAME delivered
   // set the "Human comments (N)" prose block renders, so the payload agrees with
   // itself (Q3's invariant).
-  const commentOnlyOnClosed: Array<{ id: string; artifactId: string }> = [];
+  const commentOnlyOnClosed: Array<{ id: string; artifactId: string; status: string | undefined }> = [];
 
   // Unacknowledged comments (reuse the single drain snapshot fetched above)
   const sessionMessages = allComments.filter((c) => c.target.artifactId === "__session__");
@@ -835,7 +835,7 @@ async function assembleCheckFeedback(
             const onArtifactId = effectivePageAnchor(c).artifactId;
             const targetStatus = artsForTargets.find((x) => x.id === onArtifactId)?.status;
             if (isClosedArtifactStatus(targetStatus)) {
-              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId });
+              commentOnlyOnClosed.push({ id: c.id, artifactId: onArtifactId, status: targetStatus });
             }
           }
           break;
@@ -1643,8 +1643,16 @@ async function assembleCheckFeedback(
     // as follow-up input (matching the #187 guidance below), NOT a reopened
     // review — the verdict stands, but "proceed" must not.
     const n = commentOnlyOnClosed.length;
+    const left = `The human left ${n === 1 ? "a comment" : `${n} comments`} on`;
+    // Say what the human decided: "approved" must never describe rejected work.
+    // A rejection outranks any other closed status in the same poll.
+    const rejected = commentOnlyOnClosed.some((c) => c.status === "rejected");
+    const allRejected = commentOnlyOnClosed.every((c) => c.status === "rejected");
+    const allApproved = commentOnlyOnClosed.every((c) => c.status === "approved");
     blockingClauses.push(
-      `The human left ${n === 1 ? "a comment" : `${n} comments`} on an already-approved artifact (see "Human comments" below) — read ${n === 1 ? "it" : "them"} and address as new input (answer_question, or present a revision if it genuinely warrants one) before treating this as done. This is follow-up feedback, not a reopened review.`,
+      rejected
+        ? `${left} ${allRejected ? "a REJECTED artifact" : "closed artifacts, including one the human REJECTED"} (see "Human comments" below) — read ${n === 1 ? "it" : "them"}; it may be the reason for the rejection. The rejection stands: do NOT apply the rejected work. Answer (answer_question) or propose a different approach.`
+        : `${left} ${allApproved ? "an already-approved artifact" : "a closed artifact"} (see "Human comments" below) — read ${n === 1 ? "it" : "them"} and address as new input (answer_question, or present a revision if it genuinely warrants one) before treating this as done. This is follow-up feedback, not a reopened review.`,
     );
   }
 

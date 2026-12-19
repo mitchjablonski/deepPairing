@@ -105,6 +105,18 @@ describe("PreflightBreadcrumb (Y1')", () => {
     ).toBeInTheDocument());
   });
 
+  it("drops the empty-ledger note as soon as something is written to the ledger, and keeps it gone", async () => {
+    vi.stubGlobal("fetch", mockFetchTrace(trace({ consideredCount: 0 })));
+    const first = render(<PreflightBreadcrumb artifactId="art_w" />);
+    await waitFor(() => screen.getByText(/Your philosophy ledger is empty/));
+    act(() => { window.dispatchEvent(new CustomEvent("dp:ledger-write")); });
+    expect(screen.queryByText(/Your philosophy ledger is empty/)).not.toBeInTheDocument();
+    first.unmount();
+    render(<PreflightBreadcrumb artifactId="art_w2" />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/Your philosophy ledger is empty/)).not.toBeInTheDocument();
+  });
+
   it("AA6.5: a non-empty trace event implicit-dismisses the bootstrap", async () => {
     (window as any).__dpConnectionStore = { getState: () => ({ projectRoot: "/projects/A" }) };
     vi.stubGlobal("fetch", mockFetchTrace(trace({ consideredCount: 0 })));
