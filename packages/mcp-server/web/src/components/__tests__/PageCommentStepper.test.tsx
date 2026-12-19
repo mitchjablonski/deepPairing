@@ -445,12 +445,15 @@ describe("#858 review fixes — reply fencing, expanded review, thread, keyboard
     await userEvent.click(rows()[0]!);
     expect(screen.queryByTestId("page-stepper-show")).not.toBeInTheDocument();
     const toggle = screen.getByTestId("page-stepper-thread-toggle");
-    expect(toggle).toHaveTextContent("Thread (2)");
-    await userEvent.click(toggle);
+    // Open by itself: there are replies to read.
+    expect(toggle).toHaveTextContent("Hide thread");
     const replies = within(screen.getByTestId("page-stepper-thread")).getAllByTestId("page-stepper-thread-reply");
     expect(replies.map((r) => r.textContent)).toEqual(["AgentFixed in the next version.", "YouThanks, checking."]);
     expect(screen.getByTestId("page-stepper-text").className).not.toMatch(/line-clamp/);
-    // Escape closes the thread first, then the bar.
+    // A thread you opened yourself is a layer: Escape closes it, then the bar.
+    await userEvent.click(toggle);
+    expect(toggle).toHaveTextContent("Thread (2)");
+    await userEvent.click(toggle);
     toggle.focus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("page-stepper-thread")).not.toBeInTheDocument();
@@ -466,6 +469,61 @@ describe("#858 review fixes — reply fencing, expanded review, thread, keyboard
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("page-stepper-reply-box")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByTestId("page-stepper-reply"));
+  });
+
+  it("displays the first live reply without moving focus or re-placing the pin", async () => {
+    seed();
+    render(<PageArtifact artifact={pageArtifact} />);
+    const win = fakeFrameWindow();
+    allFound(win, 3);
+    await userEvent.click(rows()[0]!);
+    await userEvent.click(screen.getByTestId("page-stepper-reply"));
+    const draft = screen.getByLabelText("Reply to comment 1");
+    expect(draft).toHaveFocus();
+    await userEvent.type(draft, "Still reviewing.");
+    const next = screen.getByTestId("page-stepper-next");
+    next.focus();
+    const placements = focusMessages(win).length;
+
+    act(() => {
+      useArtifactStore.getState().addComment(human("cmt_4", "", {
+        parentCommentId: "cmt_1",
+        author: "agent",
+        content: "Here is the answer.",
+        target: { artifactId: pageArtifact.id },
+      }));
+    });
+
+    expect(screen.getByTestId("page-stepper-thread-reply")).toHaveTextContent("Here is the answer.");
+    expect(draft).toHaveValue("Still reviewing.");
+    expect(next).toHaveFocus();
+    expect(focusMessages(win)).toHaveLength(placements);
+  });
+
+  it("starts each comment at the top of the stepper body", async () => {
+    seed();
+    const add = useArtifactStore.getState().addComment;
+    add(human("cmt_4", "", {
+      parentCommentId: "cmt_1",
+      author: "agent",
+      content: "First answer. ".repeat(200),
+      target: { artifactId: pageArtifact.id },
+    }));
+    add(human("cmt_5", "", {
+      parentCommentId: "cmt_2",
+      author: "agent",
+      content: "Second answer. ".repeat(200),
+      target: { artifactId: pageArtifact.id },
+    }));
+    render(<PageArtifact artifact={pageArtifact} />);
+    fakeFrameWindow();
+    await userEvent.click(rows()[0]!);
+    screen.getByTestId("page-stepper-body").scrollTop = 200;
+
+    await userEvent.click(screen.getByTestId("page-stepper-next"));
+
+    expect(screen.getByTestId("page-stepper-thread-reply")).toHaveTextContent("Second answer.");
+    expect(screen.getByTestId("page-stepper-body").scrollTop).toBe(0);
   });
 
   it("with focus on a review row, ] moves the bar and Escape there closes it", async () => {
