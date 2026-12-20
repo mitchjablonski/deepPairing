@@ -98,7 +98,7 @@ const MergeableCommentFields = z.object({
   target: z.object({ artifactId: z.string().min(1) }).passthrough(),
 }).passthrough();
 
-class IncompleteFindingHistoryError extends Error {
+export class IncompleteFindingHistoryError extends Error {
   constructor() {
     super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. " +
       "Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. " +

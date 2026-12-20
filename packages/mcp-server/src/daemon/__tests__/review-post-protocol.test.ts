@@ -3,11 +3,14 @@ import { serve } from "@hono/node-server";
 import type { ServerType } from "@hono/node-server";
 import { Hono } from "hono";
 import fs from "node:fs";
+import path from "node:path";
 import { createDaemonRoutes, type SessionMeta } from "../routes.js";
 import { DaemonClient } from "../client.js";
 import { FileStore } from "../../store/file-store.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
 import { executeDurableReviewPost } from "../../github/durable-review-post.js";
+import { handlePostPrReview } from "../../mcp/tools/post-pr-review.js";
+import type { ToolContext } from "../../mcp/tools/types.js";
 import { reviewPostDigest } from "../../store/review-post-journal.js";
 import { projectHashOf } from "../../project-root.js";
 import { projectHashGate } from "../../http/guards.js";
@@ -74,6 +77,30 @@ it("returns current human finding triage without unrelated discussion in the pos
     target: { findingIndex: 0, sectionId: "verdict" },
   });
   expect((await client.getReviewPostState()).findingVerdicts.map(c => c.id)).toEqual(["triage"]);
+});
+
+it.each([1, { incomplete: true, priorCount: 0 }])("explains incomplete verdict history to a daemon-backed caller (%j)", async (floor) => {
+  const marker = path.join(fx.dir, ".deeppairing", "sessions", "s", "finding-verdict-count.json");
+  fs.writeFileSync(marker, JSON.stringify(floor));
+  await expect(client.getReviewPostState()).rejects.toMatchObject({
+    status: 409,
+    code: "review_post_conflict",
+    message: expect.stringContaining("You can keep reviewing here, but posting is blocked."),
+    body: { error: expect.stringContaining("Recover the missing comments from a session backup") },
+  });
+  const ctx: Pick<ToolContext, "store"> = { store: client };
+  const refusal = await handlePostPrReview(ctx as ToolContext, { pr: target });
+  expect(refusal.isError).toBe(true);
+  expect(refusal.content[0]?.text).toContain("Recover the missing comments from a session backup");
+  expect(fs.readFileSync(marker, "utf8")).toBe(JSON.stringify(floor));
+  expect(local.reviewPosts.list()).toEqual([]);
+});
+
+it("keeps unrelated snapshot failures generic", async () => {
+  fs.writeFileSync(path.join(fx.dir, ".deeppairing", "sessions", "s", "artifacts.json"), "{}");
+  await expect(client.getReviewPostState()).rejects.toMatchObject({
+    status: 500, message: "[deepPairing] Internal server error",
+  });
 });
 
 it("posting snapshot route requires bearer, project, and an existing session", async () => {
