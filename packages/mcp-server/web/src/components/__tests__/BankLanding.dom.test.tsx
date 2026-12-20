@@ -328,7 +328,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
     const notice = await screen.findByTestId("artifact-link-notice");
     expect(notice).toHaveTextContent("Artifact not found in this session");
-    expect(notice).toHaveTextContent("ask for a link that includes the session");
+    expect(notice).toHaveTextContent("Ask for a new link that includes both the session and the artifact.");
     expect(useArtifactStore.getState().selectedArtifactId).not.toBe("art_foreign");
   });
 
@@ -351,7 +351,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
     const notice = await screen.findByTestId("artifact-link-notice");
     expect(notice).toHaveTextContent("Artifact not found in this session");
-    expect(notice).toHaveTextContent("ask for a link that includes the session");
+    expect(notice).toHaveTextContent("Ask for a new link that includes both the session and the artifact.");
     expect(useArtifactStore.getState().selectedArtifactId).toBe("art_stale");
   });
 
@@ -478,7 +478,7 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
 
       const notice = await screen.findByTestId("artifact-link-notice");
       expect(notice).toHaveTextContent("Artifact not found in this session");
-      expect(notice).toHaveTextContent("ask for a link that includes the session");
+      expect(notice).toHaveTextContent("Ask for a new link that includes both the session and the artifact.");
       expect(openSessionReplay).not.toHaveBeenCalled();
       expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live");
       expect(useToastStore.getState().toasts.some((toast) => toast.title === "Artifact not found in this session")).toBe(false);

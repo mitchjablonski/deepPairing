@@ -22,7 +22,7 @@ test("#837 selecting another worker's artifact in All keeps general messages wit
     const box = page.getByRole("region", { name: "Message the agent", exact: true });
     await page.goto(daemon.baseURL + "/?session=worker_a&artifact=art_b");
     const notice = page.getByTestId("artifact-link-notice");
-    await expect(notice.getByRole("status")).toContainText("ask for a link that includes the session", { timeout: 15_000 });
+    await expect(notice.getByRole("status")).toContainText("Ask for a new link that includes both the session and the artifact.", { timeout: 15_000 });
     const draft = box.getByRole("textbox", { name: /^Message the agent/ });
     await draft.fill("Keep this draft here.");
     const sendButton = box.getByRole("button", { name: /^Send\b/ });

@@ -99,7 +99,7 @@ const ARTIFACT_NOT_FOUND = {
   action: "fallback",
   reason: "not_found",
   title: "Artifact not found in this session",
-  body: "Choose its session in the Sessions bar, or ask for a link that includes the session.",
+  body: "Ask for a new link that includes both the session and the artifact.",
 } as const;
 
 /**

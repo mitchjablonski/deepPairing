@@ -101,7 +101,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
       action: "fallback",
       reason: "not_found",
       title: "Artifact not found in this session",
-      body: "Choose its session in the Sessions bar, or ask for a link that includes the session.",
+      body: "Ask for a new link that includes both the session and the artifact.",
     });
   });
 
@@ -121,7 +121,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
       action: "fallback",
       reason: "not_found",
       title: "Artifact not found in this session",
-      body: "Choose its session in the Sessions bar, or ask for a link that includes the session.",
+      body: "Ask for a new link that includes both the session and the artifact.",
     });
   });
 
@@ -141,7 +141,7 @@ describe("#838 slice 1 artifactDeepLink helper", () => {
       action: "fallback",
       reason: "not_found",
       title: "Artifact not found in this session",
-      body: "Choose its session in the Sessions bar, or ask for a link that includes the session.",
+      body: "Ask for a new link that includes both the session and the artifact.",
     });
   });
 

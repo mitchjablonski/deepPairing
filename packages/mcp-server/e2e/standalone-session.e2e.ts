@@ -772,7 +772,7 @@ test("companion honors ?artifact=<id> from page receipts and explains unknown or
     await Promise.all([companionHydrated(), page.goto(unknownUrl.href)]);
     const notice = page.getByTestId("artifact-link-notice");
     await expect(notice.getByRole("status")).toContainText("Artifact not found in this session", { timeout: 15_000 });
-    await expect(notice.getByRole("status")).toContainText("ask for a link that includes the session");
+    await expect(notice.getByRole("status")).toContainText("Ask for a new link that includes both the session and the artifact.");
 
     // Approve page 2, then open its artifactUrl cleanly: closed artifacts fall back to session view with toast.
     await Promise.all([companionHydrated(), page.goto(r2.artifactUrl)]);
