@@ -22,34 +22,39 @@ function rowsOf(dir: string): any[] {
 
 const isVerdict = (row: any): boolean => !!row?.target && isFindingTriage(row);
 
+/** Every row has its own usable id. Otherwise a count of rows proves nothing:
+ * a second copy of one verdict could stand in for another that is missing. */
+function hasDistinctIds(rows: any[]): boolean {
+  return rows.every((row) => typeof row?.id === "string" && row.id) && new Set(rows.map((row) => row.id)).size === rows.length;
+}
+
 /**
  * What the merged session must record about its saved verdicts, so merging
  * can't turn "a rejection is missing" into "nothing was rejected".
  * Returns the count to expect, or `incomplete` when a verdict is missing on
- * either side or the merge itself would drop one. Undefined: nothing to write.
- * Caller holds both flush locks and writes this BEFORE any merged records.
+ * either side or the merge itself would drop one. Undefined: no verdicts.
+ * Caller holds both flush locks and writes this BEFORE any merged records, so
+ * stopping partway leaves fewer verdicts than expected and blocks posting.
  */
 export function mergedVerdictCount(fromDir: string, intoDir: string): number | { incomplete: true } | undefined {
   const fromFloor = readFloor(fromDir);
   const intoFloor = readFloor(intoDir);
   const from = rowsOf(fromDir);
   const into = rowsOf(intoDir);
-  const intoById = new Map(into.map((row) => [row?.id, row]));
   const votesIn = (rows: any[]) => rows.filter(isVerdict).length;
-  const vote = (row: any) => JSON.stringify([row.target, row.content, row.createdAt]);
+  if (
+    fromFloor === null || intoFloor === null || !hasDistinctIds(from) || !hasDistinctIds(into) ||
+    votesIn(from) < fromFloor || votesIn(into) < intoFloor
+  ) return { incomplete: true };
 
-  let added = 0;
-  let lost = fromFloor === null || intoFloor === null ||
-    votesIn(from) < fromFloor || votesIn(into) < intoFloor;
-  for (const row of from) {
-    // The merge skips a row it can't identify; it may have been a rejection.
-    if (typeof row?.id !== "string" || !row.id) { lost = true; continue; }
-    if (!isVerdict(row)) continue;
+  const intoById = new Map(into.map((row) => [row.id, row]));
+  const identity = (row: any) => JSON.stringify([row.target, row.content, row.createdAt, row.findingTriageVersion]);
+  let count = votesIn(into);
+  for (const row of from.filter(isVerdict)) {
     const existing = intoById.get(row.id);
-    if (!existing) added++;
+    if (!existing) count++;
     // The target wins a collision, so a different verdict would disappear.
-    else if (!isVerdict(existing) || vote(existing) !== vote(row)) lost = true;
+    else if (!isVerdict(existing) || identity(existing) !== identity(row)) return { incomplete: true };
   }
-  if (lost) return { incomplete: true };
-  return fromFloor || intoFloor ? votesIn(into) + added : undefined;
+  return count || undefined;
 }

@@ -275,6 +275,18 @@ describe("human finding exclusions in outbound reviews", () => {
     expect(body([mixed], [])).toMatch(/^## deepPairing notes — Refresh races the write, and a style note\n/);
   });
 
+  it.each(["Rejected: no", "Needs revision: no"])("keeps the title off when the finding sent back has no line to post on (%s)", (content) => {
+    const mixed = { ...keep(), title: "Style note, and the retry design is wrong" };
+    (mixed.content as { findings: unknown[] }).findings.push({
+      category: "Design", title: "Retry design", detail: "d", significance: "high", evidence: [{ locator: "design doc, section 2", snippet: "x" }],
+    });
+    const verdict = vote(mixed, { content, target: { artifactId: mixed.id, sectionId: "verdict", findingIndex: 1 } });
+    const auth = authorizeReviewPost(session([mixed], { findingVerdicts: [verdict] }), { event: "COMMENT" });
+    if (!auth.ok) throw new Error(auth.reason);
+    expect(auth.payload.body).toMatch(/^## deepPairing notes\n/);
+    expect(auth.payload.comments).toHaveLength(1);
+  });
+
   it("keeps the title of a card with private findings off the review", () => {
     const mixed = { ...keep(), title: "You rejected polling twice" };
     (mixed.content as { findings: unknown[] }).findings.push({

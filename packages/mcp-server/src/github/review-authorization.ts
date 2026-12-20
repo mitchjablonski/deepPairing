@@ -776,7 +776,7 @@ export function authorizeReviewPost(
   }
   const outgoing: Artifact[] = [];
   // A card's title can name any finding on it, so it may head the review only
-  // when nothing on the card is being held back.
+  // when every finding on the card is going out with it.
   let heading: string | undefined;
   let omittedFindings = 0;
   let revisionRequestedFindings = 0;
@@ -785,7 +785,7 @@ export function authorizeReviewPost(
     const selection = excludedFindingIndices(state, artifact, content.findings, verdicts ?? []);
     if ("reason" in selection) return { ok: false, reason: selection.reason };
     if (selection.indices.size === 0) {
-      if (content.findings.every(isPostableFinding)) heading ??= artifact.title;
+      if (content.findings.every(isOutboundFinding)) heading ??= artifact.title;
       outgoing.push(artifact);
       continue;
     }
