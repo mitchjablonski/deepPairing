@@ -1549,6 +1549,8 @@ ${helpInvocations}
                                            Confirm or remove another name for a stance in THIS project
                                            (interactive only; an alias match asks, it never refuses)
     dp stance seed [<path>...] --dry-run   Preview candidate stances from CLAUDE.md, AGENTS.md, and ADRs
+                                           (skips one-word names like "Never use Redis"; plain-prose
+                                           passwords without a key/value shape may still show)
     dp stance allow <blockId>              Allow ONE blocked proposal past your stance, once (interactive
                                            only: shows the proposal in your pager, asks for a reason and
                                            a typed "allow"; the stance stays on for everything else)
