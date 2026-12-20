@@ -106,6 +106,22 @@ class IncompleteFindingHistoryError extends Error {
   }
 }
 
+/** Check the original bytes before salvage can drop a row or the ID-keyed
+ * merge can collapse two rows. A legacy rejection may have no count marker.
+ * This is an identity check only: older notes need no schema migration. */
+function parseCommentHistory(bytes: string): unknown {
+  let rows: unknown;
+  try { rows = JSON.parse(bytes); } catch { /* report a bounded error below */ }
+  const ids = new Set<string>();
+  if (Array.isArray(rows) && rows.every((row) => {
+    const id = row?.id;
+    if (typeof id !== "string" || !id || ids.has(id)) return false;
+    ids.add(id);
+    return true;
+  })) return rows;
+  throw new Error("Cannot save comments. Repair the unreadable comment history or restore comments.json from a backup, then retry.");
+}
+
 function isFindingTriage(c: Comment): boolean {
   return c.author === "human" && c.parentCommentId == null &&
     c.target.sectionId === "verdict" && c.target.findingIndex != null;
@@ -582,8 +598,16 @@ export class FileStore implements IStore {
     const diskArtifacts = FileStore.salvageArray<Artifact>(
       `${this.sessionId}:artifacts.json`, this.loadJsonFile<unknown>(path.join(dir, "artifacts.json"), [], { readOnly: true }), "id",
     );
+    // Repair can rewrite comments directly, before the first regular flush.
+    // Leave the decision marker pending if its feedback cannot be read safely.
+    this.rejectionReconcilePending = true;
+    let commentBytes = "[]";
+    try { commentBytes = fs.readFileSync(path.join(dir, "comments.json"), "utf8"); }
+    catch (error) {
+      if (errorCode(error) !== "ENOENT" || this.observedRecordFiles.has("comments.json")) throw error;
+    }
     const diskComments = FileStore.salvageArray<Comment>(
-      `${this.sessionId}:comments.json`, this.loadJsonFile<unknown>(path.join(dir, "comments.json"), [], { readOnly: true }), "id",
+      `${this.sessionId}:comments.json`, parseCommentHistory(commentBytes), "id",
     );
     const diskDecisions = FileStore.salvageArray<DecisionRecord>(
       `${this.sessionId}:decisions.json`, this.loadJsonFile<unknown>(path.join(dir, "decisions.json"), [], { readOnly: true }), "decisionId",
@@ -856,7 +880,7 @@ export class FileStore implements IStore {
     let diskBytes: string | undefined;
     try {
       diskBytes = fs.readFileSync(filePath, "utf8");
-      raw = JSON.parse(diskBytes);
+      raw = file === "comments.json" ? parseCommentHistory(diskBytes) : JSON.parse(diskBytes);
       this.observedRecordFiles.add(file);
     } catch (err) {
       // An unchanged corrupt file already backed up during load may be repaired.
