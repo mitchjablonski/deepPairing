@@ -1842,7 +1842,7 @@ export class FileStore implements IStore {
       // A separate CLI can post immediately after the UI receives this
       // response. Commit before returning or waking observers. Keep unrelated
       // pending comments and concurrent writers via the existing locked merge.
-      withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
+      const save = () => {
         const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
@@ -1874,7 +1874,21 @@ export class FileStore implements IStore {
           writeJsonAtomic(floorPath, count);
           throw error;
         }
-      });
+      };
+      let committed = false;
+      try {
+        withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
+          save();
+          committed = true;
+        });
+      } catch (error) {
+        if (!committed) throw error;
+        // The vote is already on disk. Returning a failed save would roll
+        // back the chip and invite a duplicate retry. Leave the lock alone:
+        // later writes must still establish ownership in the normal way.
+        console.error("[deepPairing] Finding verdict saved, but the session lock could not be released. " +
+          "Restart deepPairing if later changes to this session fail to save.", errorCode(error));
+      }
     } else {
       this.comments.push(comment);
       this.scheduleFlush();

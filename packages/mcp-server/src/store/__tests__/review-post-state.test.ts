@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { FileStore } from "../file-store.js";
@@ -68,6 +69,49 @@ describe("posting-specific fresh authorization state", () => {
     expect(triage(store, "next").id).toBe("next");
     expect(fs.readFileSync(file("finding-verdict-count.json"), "utf8").trim()).toBe("3");
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("returns the committed vote on lock cleanup failure and recovers it after the owner exits", () => {
+    const store = seed(true);
+    const lock = file(".flush.lock");
+    const unlink = fs.unlinkSync;
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failCleanup = vi.spyOn(fs, "unlinkSync").mockImplementation((target) => {
+      if (target === lock) throw Object.assign(new Error("test cleanup failure"), { code: "EIO" });
+      return unlink(target);
+    });
+    try {
+      const saved = triage(store, "committed");
+      expect(saved.id).toBe("committed");
+      expect(store.getCommentsForArtifact("a")).toEqual([saved]);
+      expect(JSON.parse(fs.readFileSync(file("comments.json"), "utf8"))).toEqual([saved]);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/verdict saved.*lock.*restart deepPairing/i), "EIO");
+      expect(fs.existsSync(lock)).toBe(true);
+    } finally {
+      failCleanup.mockRestore();
+      warn.mockRestore();
+    }
+    // Model a daemon restart with the PID of an exited child. Leave recovery
+    // of the stranded lock to the next writer, including its ownership checks.
+    const owner = JSON.parse(fs.readFileSync(lock, "utf8"));
+    expect(owner.pid).toBe(process.pid);
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    expect(exited.status).toBe(0);
+    fs.writeFileSync(lock, JSON.stringify({ ...owner, pid: exited.pid, processStartTime: null }));
+    triage(open(), "next", "Approved");
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(open().getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["committed", "next"]);
+  });
+
+  it("merges a second writer's verdict and each writer's pending notes exactly once", () => {
+    const first = seed(true);
+    const second = open();
+    first.addComment({ id: "one", artifactId: "a", author: "human", content: "First note" });
+    second.addComment({ id: "two", artifactId: "a", author: "human", content: "Second note" });
+    triage(second, "reject");
+    triage(first, "revise", "Needs revision");
+    expect(second.getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["reject", "revise"]);
+    expect(open().getCommentsForArtifact("a").map(c => c.id).sort()).toEqual(["one", "reject", "revise", "two"]);
   });
 
   it("does not acknowledge or retain a failed verdict write when another writer owns the lock", () => {
