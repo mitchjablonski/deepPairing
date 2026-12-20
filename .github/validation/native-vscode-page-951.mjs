@@ -8,11 +8,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
-const { DP951_ROOT: root, DP951_PRODUCT: product, PRODUCT_SHA, VSCODE_VERSION, BUNDLE_RUN_ID, BUNDLE_ARTIFACT_ID, BUNDLE_ZIP_SHA } = process.env;
+const { DP951_ROOT: root, DP951_PRODUCT: product, PRODUCT_SHA, VSCODE_VERSION, PLUGIN_TREE } = process.env;
 const title = "Synthetic page review";
 const proof = {
   product: PRODUCT_SHA,
-  bundle: { runId: BUNDLE_RUN_ID, artifactId: BUNDLE_ARTIFACT_ID, zipSha256: BUNDLE_ZIP_SHA },
+  bundle: { source: "committed-plugin-tree", tree: PLUGIN_TREE },
   node: process.version, checks: {}, layout: {},
 };
 let phase = "setup";
@@ -175,8 +175,7 @@ async function registerBrowser(profile) {
 
 try {
   requireCondition(process.platform === "linux" && process.getuid() !== 0 && root && product && process.env.DISPLAY);
-  requireCondition(/^[a-f0-9]{40}$/.test(PRODUCT_SHA) && /^[a-f0-9]{64}$/.test(BUNDLE_ZIP_SHA) &&
-    /^\d+$/.test(BUNDLE_RUN_ID) && /^\d+$/.test(BUNDLE_ARTIFACT_ID));
+  requireCondition(/^[a-f0-9]{40}$/.test(PRODUCT_SHA) && /^[a-f0-9]{40}$/.test(PLUGIN_TREE));
   const productRequire = createRequire(path.join(product, "packages/mcp-server/package.json"));
   const testRequire = createRequire(productRequire.resolve("@playwright/test"));
   const { _electron, chromium } = testRequire("playwright");
