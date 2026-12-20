@@ -9,8 +9,8 @@
  * `vscode-webview:` origin, so two things are needed for that frame to load:
  *
  *  - `frame-src` naming the daemon. Without it the policy's
- *    `default-src 'none'` blocks every frame. Only the exact
- *    `http://localhost:<port>` the extension already connects to is allowed,
+ *    `default-src 'none'` blocks every frame. Only the renderer document at
+ *    the `http://localhost:<port>` the extension already connects to is allowed,
  *    and only once a port was actually read from `.deeppairing/daemon.json`.
  *  - a `<meta name="deeppairing-daemon-origin">` telling the companion where
  *    the renderer lives (the relative path would resolve inside the webview).
@@ -44,7 +44,9 @@ export function buildWebviewCsp(cspSource: string, daemonPort: number | null): s
     `img-src ${cspSource} data:`,
     "connect-src ws://localhost:* http://localhost:*",
   ];
-  if (origin) parts.push(`frame-src ${origin}`);
+  // The renderer document only, as in the browser companion's companionCsp: a
+  // presented page that runs its own scripts can't send its frame elsewhere.
+  if (origin) parts.push(`frame-src ${origin}/mermaid-renderer.html`);
   return parts.join("; ") + ";";
 }
 

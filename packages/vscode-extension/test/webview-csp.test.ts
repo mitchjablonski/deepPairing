@@ -10,7 +10,7 @@ function directive(csp: string, name: string): string | undefined {
 describe("#727 webview CSP for the Mermaid renderer frame", () => {
   it("allows exactly the discovered daemon origin as a frame source", () => {
     const csp = buildWebviewCsp(SRC, 29901);
-    expect(directive(csp, "frame-src")).toBe("frame-src http://localhost:29901");
+    expect(directive(csp, "frame-src")).toBe("frame-src http://localhost:29901/mermaid-renderer.html");
     expect(directive(csp, "default-src")).toBe("default-src 'none'");
     // No wildcard port, no other scheme, no child-src fallback widening.
     expect(csp).not.toMatch(/frame-src[^;]*\*/);
