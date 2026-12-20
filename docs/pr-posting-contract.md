@@ -84,8 +84,11 @@ the person from recording more verdicts.
 `sessions merge` checks each session before rewriting ownership. If a
 verdict could move to a different finding or lose its revision history,
 the command keeps the source even with `--yes` and blocks posting from
-the merged session. A comment and its card can still be reunited when
-they were saved in separate sessions.
+the merged session. A comment and its card can still be reunited across
+sessions. When a thread contains both an approval and a rejection or
+revision request, every session that voted on it must have the same
+complete chain of cards. This check applies even if the votes refer to
+different findings on that thread.
 
 ## Identity and authorization
 

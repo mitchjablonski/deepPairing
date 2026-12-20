@@ -134,6 +134,32 @@ describe("the original owner and artifact of a merged verdict", () => {
     expect(mergedVerdictCount(from, into)).toEqual({ incomplete: true });
   });
 
+  it.each([
+    { description: "blocks opposing votes joined by split intermediate versions", complete: false, expected: { incomplete: true } },
+    { description: "counts opposing votes on an equivalent complete chain", complete: true, expected: 2 },
+  ])("$description", ({ complete, expected }) => {
+    const ids = ["a", "m1", "m2", "b"];
+    const chain = (owner: string) => ids.map((id, index) => research(owner, {
+      id, version: index + 1, parentId: ids[index - 1] ?? null, status: id === "b" ? "approved" : "superseded",
+    }));
+    const rejection = { ...verdict("f"), sessionId: "from", createdAt: "2026-08-20T10:00:06.000Z" };
+    const approval = verdict("i", "Approved");
+    const laterApproval = {
+      ...approval, target: { ...approval.target, artifactId: "b" }, sessionId: "into", createdAt: "2026-08-20T10:00:12.000Z",
+    };
+    const from = side("from", [rejection], 1, chain("from").filter(card => complete || card.id !== "m2"));
+    const into = side("into", [laterApproval], 1, chain("into").filter(card => complete || card.id !== "m1"));
+    expect(mergedVerdictCount(from, into)).toEqual(expected);
+  });
+
+  it("blocks a target approval without its card from overriding the source rejection", () => {
+    const rejection = { ...verdict("f"), sessionId: "from", createdAt: "2026-08-20T10:00:06.000Z" };
+    const approval = { ...verdict("i", "Approved"), sessionId: "into", createdAt: "2026-08-20T10:00:12.000Z" };
+    const from = side("from", [rejection], 1, [research("from")]);
+    const into = side("into", [approval], 1, []);
+    expect(mergedVerdictCount(from, into)).toEqual({ incomplete: true });
+  });
+
   it("accepts equivalent research artifacts with their original owners and different statuses", () => {
     const from = side("from", [{ ...verdict("f"), sessionId: "from" }], 1, [research("from", { status: "draft" })]);
     const into = side("into", [], undefined, [research("into")]);

@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
+import { authorizeReviewPost } from "../../github/review-authorization.js";
 import { FileStore } from "../../store/file-store.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -184,6 +185,44 @@ describe("sessions merge (U0.6)", () => {
     expect(fs.existsSync(path.join(tmpDir, ".deeppairing", "sessions", "from"))).toBe(false);
     const reopened = fixture.track(new FileStore(tmpDir, "into"));
     expect(reopened.getReviewPostState().findingVerdicts).toEqual([rejected, { ...approved, sessionId: "into" }]);
+  });
+
+  it("blocks a split approval without a source card from overriding the target's rejection", () => {
+    if (!fs.existsSync(cliEntry)) return;
+    const rejected = recordFindingVerdict("into", "review", 12, "Rejected");
+    const approved = {
+      ...rejected,
+      id: "from-vote",
+      sessionId: "from",
+      content: "Approved",
+      followUp: undefined,
+      createdAt: new Date(Date.parse(rejected.createdAt) + 1_000).toISOString(),
+    };
+    writeSession("from", { "comments.json": [approved] });
+    const sourceDir = path.join(tmpDir, ".deeppairing", "sessions", "from");
+    fs.writeFileSync(path.join(sourceDir, "finding-verdict-count.json"), "1");
+
+    const target = fixture.track(new FileStore(tmpDir, "into")).getReviewPostState();
+    const options = { pr: "https://github.com/acme/widget/pull/12", event: "COMMENT" };
+    expect(authorizeReviewPost(target, options)).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("Omitted 1 individually rejected finding."),
+    });
+    // Reassigning the approval by artifact ID and index alone would publish the rejected finding.
+    expect(authorizeReviewPost({
+      ...target,
+      findingVerdicts: [...target.findingVerdicts, { ...approved, sessionId: target.sessionId }],
+    }, options)).toMatchObject({
+      ok: true,
+      payload: { comments: [{ path: "src/worker.ts", line: 12 }] },
+    });
+
+    const result = runMerge(["from", "into"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("can't post reviews to GitHub");
+    expect(fs.existsSync(path.join(sourceDir, "comments.json"))).toBe(true);
+    const reopened = fixture.track(new FileStore(tmpDir, "into"));
+    expect(() => reopened.getReviewPostState()).toThrow(/posting is blocked/i);
   });
 
   it("removes the source directory after a successful merge with --yes", () => {
