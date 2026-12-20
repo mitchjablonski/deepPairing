@@ -10,7 +10,7 @@ import { isFileLockError, lockBusyBody } from "../store/file-lock.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import { FileStore, IncompleteFindingHistoryError, ParentSupersededError, ReservedVerdictFeedbackIdError, type SessionSnapshotView } from "../store/file-store.js";
+import { FileStore, FindingHistoryError, ParentSupersededError, ReservedVerdictFeedbackIdError, type SessionSnapshotView } from "../store/file-store.js";
 import { ERROR_CODES } from "../error-codes.js";
 import { cliInvocation } from "../cli-invocation.js";
 import type { FileWatchNoticeRef, PreflightTrace } from "@deeppairing/shared";
@@ -2013,9 +2013,8 @@ export function createDaemonRoutes(
     try {
       return c.json(r.store.getReviewPostState());
     } catch (error) {
-      // Only this fixed recovery message is meant for the reviewer. Unexpected
-      // storage errors still go through the daemon's generic error handler.
-      if (!(error instanceof IncompleteFindingHistoryError)) throw error;
+      // Other exceptions still go through the daemon's generic error handler.
+      if (!(error instanceof FindingHistoryError)) throw error;
       return c.json({ error: error.message, code: ERROR_CODES.review_post_conflict }, 409);
     }
   });

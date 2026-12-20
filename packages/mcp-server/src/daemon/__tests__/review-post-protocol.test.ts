@@ -96,6 +96,17 @@ it.each([1, { incomplete: true, priorCount: 0 }])("explains incomplete verdict h
   expect(local.reviewPosts.list()).toEqual([]);
 });
 
+it("explains an unverifiable history before recovery without exposing the file or assuming loss", async () => {
+  const file = path.join(fx.dir, ".deeppairing", "sessions", "s", "comments.json");
+  fs.writeFileSync(file, "{broken");
+  await expect(client.getReviewPostState()).rejects.toMatchObject({
+    status: 409,
+    code: "review_post_conflict",
+    message: "[deepPairing] Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.",
+  });
+  expect(fs.readFileSync(file, "utf8")).toBe("{broken");
+});
+
 it("keeps unrelated snapshot failures generic", async () => {
   fs.writeFileSync(path.join(fx.dir, ".deeppairing", "sessions", "s", "artifacts.json"), "{}");
   await expect(client.getReviewPostState()).rejects.toMatchObject({

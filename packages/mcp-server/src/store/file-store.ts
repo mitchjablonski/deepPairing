@@ -98,11 +98,15 @@ const MergeableCommentFields = z.object({
   target: z.object({ artifactId: z.string().min(1) }).passthrough(),
 }).passthrough();
 
-export class IncompleteFindingHistoryError extends Error {
-  constructor() {
-    super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. " +
-      "Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. " +
-      "Check GitHub for an earlier post before sending again.");
+/** Only fixed guidance crosses the daemon boundary. A failed read alone
+ * does not establish permanent loss of verdict history. */
+export class FindingHistoryError extends Error {
+  constructor(reason: "incomplete" | "unverified") {
+    super(reason === "incomplete"
+      ? "Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. " +
+        "Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. " +
+        "Check GitHub for an earlier post before sending again."
+      : "Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
   }
 }
 
@@ -5384,7 +5388,7 @@ export class FileStore implements IStore {
       if (diskBytes !== undefined) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();
-      if (floor === null || rows.length < floor) throw new IncompleteFindingHistoryError();
+      if (floor === null || rows.length < floor) throw new FindingHistoryError("incomplete");
       const identity = (c: Comment) => JSON.stringify([
         c.target.artifactId, c.target.findingIndex, c.target.evidenceIndex, c.target.lineStart, c.content, c.createdAt, c.findingTriageVersion,
       ]);
@@ -5405,8 +5409,8 @@ export class FileStore implements IStore {
       this.observedFindingVerdicts = persisted;
       return rows;
     } catch (error) {
-      if (error instanceof IncompleteFindingHistoryError) throw error;
-      throw new Error("Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
+      if (error instanceof FindingHistoryError) throw error;
+      throw new FindingHistoryError("unverified");
     }
   }
 
