@@ -1218,7 +1218,9 @@ function LiveApp() {
             return (
               <button
                 key={s.sessionId}
-                onClick={() => switchSession(s.sessionId)}
+                // Already here: switching would reload it and close what you have
+                // open. Until it has loaded, a click is still a way to retry.
+                onClick={() => { if (!isActive || !hydrated) switchSession(s.sessionId); }}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-2xs transition-all duration-[180ms] shrink-0 press-scale ${
                   isActive
                     ? "bg-accent-blue-dim text-accent-blue font-medium border border-accent-blue/20"

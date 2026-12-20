@@ -293,7 +293,7 @@ export async function presentPage(
       type: "text",
       text:
         `Page "${artifact.title}" presented for review (${id})${from}. ` +
-        `Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. ` +
+        `Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame that blocks web requests; scripts run only when they click Run. ` +
         `Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`,
     }],
     ...(warnings.length > 0 ? { structuredContent: { warnings } } : {}),

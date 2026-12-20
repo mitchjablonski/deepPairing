@@ -407,7 +407,7 @@ Words to the agent:
     paraphrase. The most grounded visual — prefer it over prose when you're
     saying "here's the line that changes."
   - `kind: "prototype"` — self-contained HTML in `html` for a clickable
-    wireframe / interactive mock (runs in a sandboxed frame; no network).
+    wireframe / interactive mock (runs in a sandboxed frame that blocks web requests).
   Quick picker: **diagram** = how pieces fit · **file_map** = what's touched ·
   **doc_map** = where the clauses/risk sit in a document · **annotated_code** =
   the exact lines changing · **prototype** = how it feels.

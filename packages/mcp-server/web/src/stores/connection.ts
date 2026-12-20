@@ -16,6 +16,7 @@ import { isDemoSessionId } from "@deeppairing/shared";
 import { useReplayStore } from "./replay";
 import { useArtifactStore } from "./artifact";
 import { sessionVisits } from "../lib/session-visits";
+import { askToNotifyOnFirstAction } from "../lib/askToNotify";
 import {
   beginSessionTransition,
   captureSessionTransition,
@@ -37,7 +38,7 @@ interface RecoverySnapshot {
   }>;
 }
 
-/** Request notification permission and send a notification when tab is unfocused.
+/** Send a notification when the tab is unfocused, if you've allowed them.
  *
  *  #430 PR 1e review — deliberately NO `tag`, for decisions especially. Under
  *  the Notifications spec, a notification that REPLACES another with the same
@@ -52,8 +53,6 @@ function notifyIfUnfocused(title: string, body: string) {
 
   if (Notification.permission === "granted") {
     new Notification(title, { body, icon: "/favicon.ico" });
-  } else if (Notification.permission === "default") {
-    Notification.requestPermission();
   }
 }
 
@@ -1337,10 +1336,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           connected: true, disconnectedSince: null, staleDaemon: false, snapshotUnavailable: false, sessionConflict: false,
           reviewEnded: state.reviewEnded?.code === "session_ended" ? state.reviewEnded : null,
         }));
-        // Request notification permission on first connect
-        if (typeof Notification !== "undefined" && Notification.permission === "default") {
-          Notification.requestPermission();
-        }
+        askToNotifyOnFirstAction();
         // X7: hydrate hook fire history once. Subsequent fires arrive via
         // the `hook_fired` broadcast handler; load() is idempotent enough
         // to call again on reconnect, so we don't gate it on `loaded`.

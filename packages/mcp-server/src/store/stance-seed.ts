@@ -673,6 +673,7 @@ interface RawCandidate {
   relPath: string;
   line: number;
   rawSafetyText: string;
+  preScreenedUnsafe?: boolean;
   excerpt: string;
   what: string;
   why: string;
@@ -686,6 +687,8 @@ function extractGuidanceCandidates(relPath: string, content: string): RawCandida
   for (const unit of units) {
     // Splitting first could turn "Avoid X; unless Y" into a blanket rejection.
     if (EXCEPTION_QUALIFIER_RE.test(stripMarkdownMarkup(unit.text))) continue;
+    // Screen the whole unit once instead of copying and rescanning unit.text per sentence (O(K*L)).
+    const unitUnsafe = hasUnsafeSeedText(unit.text);
     for (const sentence of splitSentences(unit.text)) {
       const extracted = extractFromSentence(sentence);
       if (!extracted) continue;
@@ -693,7 +696,8 @@ function extractGuidanceCandidates(relPath: string, content: string): RawCandida
         sourceType: "guidance",
         relPath,
         line: unit.line,
-        rawSafetyText: `${unit.text}\n${sentence}`,
+        rawSafetyText: sentence,
+        preScreenedUnsafe: unitUnsafe,
         excerpt: stripMarkdownMarkup(sentence),
         what: extracted.what,
         why: extracted.why,
@@ -1128,6 +1132,7 @@ export function discoverStanceSeedCandidates(
     for (const raw of rawList) {
       // Amendment 1: safety filter whole context, excerpt, what, and why BEFORE clipping/output.
       if (
+        raw.preScreenedUnsafe ||
         hasUnsafeSeedText(raw.rawSafetyText) ||
         hasUnsafeSeedText(raw.excerpt) ||
         hasUnsafeSeedText(raw.what) ||

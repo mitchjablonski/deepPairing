@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useModal } from "../hooks/useModal";
-import { useConnectionStore } from "../stores/connection";
+import { selectHydratedForBinding, useConnectionStore } from "../stores/connection";
 import { useContextBankStore, hostForProject } from "../stores/contextBank";
 import { useToastStore } from "../stores/toast";
 import { enterSessionReplay } from "../lib/session-replay";
@@ -340,7 +340,9 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
   const missingDecisions = session.missingDecisionReceiptCount ?? 0;
   const openHere = async () => {
     if (activeSessions.some((s) => s.sessionId === session.sessionId)) {
-      switchSession(session.sessionId);
+      // Already in it: switching would reload it and close what you have open.
+      const here = useConnectionStore.getState();
+      if (here.sessionId !== session.sessionId || !selectHydratedForBinding(here)) switchSession(session.sessionId);
       onClose();
       return;
     }
