@@ -51,7 +51,8 @@ export const MERMAID_RENDERER_DOC = "/mermaid-renderer.html";
  * covers how browsers resolve `'self'` for an opaque-origin document.
  */
 export function mermaidRendererCsp(host: string | undefined): string {
-  const own = host && /^[A-Za-z0-9.\-[\]:]+$/.test(host) ? ` http://${host}` : "";
+  // CSP has no syntax for an IPv6 address; browsers ignore one and log an error.
+  const own = host && /^[A-Za-z0-9.\-]+(:\d+)?$/.test(host) ? ` http://${host}` : "";
   return [
     "default-src 'none'",
     `script-src 'self'${own}`,

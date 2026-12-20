@@ -197,6 +197,8 @@ describe("#714 gap 11 — the isolated Mermaid renderer document", () => {
   it("drops a Host header that isn't a plain host:port from the CSP", () => {
     expect(mermaidRendererCsp("evil.test; script-src *")).toContain("script-src 'self';");
     expect(mermaidRendererCsp(undefined)).toContain("script-src 'self';");
+    expect(mermaidRendererCsp("[::1]:20001")).toContain("script-src 'self';");
+    expect(mermaidRendererCsp("127.0.0.1:20001")).toContain("script-src 'self' http://127.0.0.1:20001;");
   });
 
   it("the shipped renderer page carries the same CSP as its first head element", () => {
