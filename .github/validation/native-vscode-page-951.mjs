@@ -264,6 +264,7 @@ try {
   await palette(win, "deepPairing: Open Companion");
   const doc = await findCompanion(win);
   const id = presented.artifactId;
+  const target = `${origin}/?session=${encodeURIComponent(sessionId)}&artifact=${encodeURIComponent(id)}`;
   const pane = doc.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`);
   if (!await pane.isVisible()) await doc.locator(`button[data-artifact-item="${id}"]`).click();
   await pane.waitFor();
@@ -281,9 +282,10 @@ try {
     return text.includes("run it") && text.includes("comment on parts of it");
   });
   await check("noRun", async () => (await review.getByRole("button", { name: /run (?:page|prototype)/i }).count()) === 0);
+  const browserLink = note.getByRole("link", { name: "Open it in your browser", exact: true });
   await check("browserCompanionHref", async () => {
-    const link = note.getByRole("link", { name: "Open deepPairing in your browser", exact: true });
-    return await link.isVisible() && await link.getAttribute("href") === `${origin}/`;
+    return await browserLink.isVisible() && await browserLink.getAttribute("href") === target &&
+      await browserLink.getAttribute("target") === "_blank";
   });
   await check("mermaidSvg", async () => {
     const rendered = frame.locator('[data-dp-mermaid="rendered"] svg g.node[id$="-flowchart-Start-0"]');
@@ -316,9 +318,7 @@ try {
       geometry.noteInFrame && geometry.columnBeside;
   });
   await check("browserCompanionOpened", async () => {
-    const link = note.getByRole("link", { name: "Open deepPairing in your browser", exact: true });
-    const target = `${origin}/`;
-    requireCondition(await link.getAttribute("href") === target);
+    requireCondition(await browserLink.getAttribute("href") === target);
     await registerBrowser(browserProfile);
     browser = await chromium.launchPersistentContext(browserProfile, {
       executablePath: "/usr/bin/google-chrome", headless: false, chromiumSandbox: true,
@@ -326,7 +326,7 @@ try {
     });
     proof.browserLaunch = true;
     await win.bringToFront();
-    await link.click();
+    await browserLink.click();
     proof.browserClick = true;
     const dialogOpen = win.getByRole("dialog").getByRole("button", { name: "Open", exact: true });
     const opened = await waitUntil(async () => {
@@ -334,7 +334,9 @@ try {
       if (!tab && await dialogOpen.isVisible()) await dialogOpen.click();
       return tab;
     }, 15_000);
-    await opened.locator("#root > *").first().waitFor({ state: "attached", timeout: 8_000 });
+    const browserPane = opened.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`);
+    const pageFrame = browserPane.getByTestId("page-frame-box").frameLocator("iframe");
+    await pageFrame.getByRole("heading", { name: title, exact: true }).waitFor({ timeout: 15_000 });
     return (await opened.title()) === "deepPairing — Companion";
   });
   phase = "complete";

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  PRODUCT_SHA: 4d637e18cdb7deedc6bbb83e7b9a9d9309c1a1cb
+  PRODUCT_SHA: 3ddadd2a8ec9700ba393d5c620f69d762abecf03
   VSCODE_VERSION: '1.148.0'
 
 jobs:
