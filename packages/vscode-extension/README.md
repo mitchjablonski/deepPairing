@@ -44,10 +44,14 @@ live VS Code smoke test.
   backoff and its own disposal path. This assessment did not compare either
   against the browser client. Daemon restarts, changed ports, repeated
   reconnects, and replay exit may behave differently here.
+- **Pages can't run or take comments on their parts.** The webview's policy
+  blocks inline scripts, and a page's frame inherits it. You can read a page
+  and give a verdict, but Run, clickable prototypes and commenting on an
+  element need the browser companion. The view says so and links to it.
 - **Page diagrams need a discovered daemon.** Mermaid blocks in page
   artifacts render in the daemon's sandboxed renderer frame
   (`/mermaid-renderer.html`). The webview CSP allows exactly
-  `frame-src http://localhost:<port>` for the port read from
+  `frame-src http://localhost:<port>/mermaid-renderer.html` for the port read from
   `.deeppairing/daemon.json`, and the webview tells the companion that origin
   through a `deeppairing-daemon-origin` meta tag. With no `daemon.json` the
   webview allows no frames and diagrams show as source with a note

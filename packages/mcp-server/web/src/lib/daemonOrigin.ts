@@ -33,12 +33,17 @@ export function readDaemonOriginMeta(): string | null {
   return document.querySelector(`head > meta[name="${DAEMON_ORIGIN_META}"]`)?.getAttribute("content") ?? null;
 }
 
+/** Whether the companion is running inside the VS Code view. */
+export function inVsCodeWebview(): boolean {
+  return typeof window !== "undefined"
+    && typeof (window as unknown as { acquireVsCodeApi?: unknown }).acquireVsCodeApi === "function";
+}
+
 /** #760 — the daemon `host:port` the VS Code webview's REST calls must use,
  *  or null off the webview (no `acquireVsCodeApi`) or without a valid meta.
  *  The webview document is rebuilt whenever the followed daemon's port
  *  changes (webview-provider.ts), so reading this once at startup is enough. */
 export function vscodeWebviewDaemonHost(): string | null {
-  if (typeof window === "undefined") return null;
-  if (typeof (window as unknown as { acquireVsCodeApi?: unknown }).acquireVsCodeApi !== "function") return null;
+  if (!inVsCodeWebview()) return null;
   return parseLoopbackDaemonOrigin(readDaemonOriginMeta())?.host ?? null;
 }

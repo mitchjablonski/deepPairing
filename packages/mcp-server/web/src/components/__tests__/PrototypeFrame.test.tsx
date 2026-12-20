@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PrototypeFrame, type FrameAnnotation } from "../PrototypeFrame";
@@ -232,6 +232,37 @@ describe("PrototypeFrame", () => {
       expect(screen.queryByTestId("frame-diagrams-rendering")).toBeNull();
       expect(document.querySelector("iframe")!.getAttribute("srcdoc")).toContain("<h1>Plain</h1>");
       expect(themes).toEqual([]);
+    });
+  });
+
+  describe("in the VS Code view, where inline scripts are blocked", () => {
+    beforeEach(() => {
+      (window as unknown as Record<string, unknown>).acquireVsCodeApi = () => ({});
+      document.head.insertAdjacentHTML("beforeend", '<meta name="deeppairing-daemon-origin" content="http://localhost:29901">');
+    });
+    afterEach(() => {
+      delete (window as unknown as Record<string, unknown>).acquireVsCodeApi;
+      document.head.querySelector('meta[name="deeppairing-daemon-origin"]')?.remove();
+    });
+
+    it("says what doesn't work and links to the browser, instead of offering Run", () => {
+      const { rerender } = render(<PrototypeFrame html="<h1>hi</h1>" />);
+      expect(screen.queryByRole("button", { name: /run prototype/i })).not.toBeInTheDocument();
+      expect(screen.getByRole("note")).toHaveTextContent("VS Code blocks scripts in this prototype, so you can't run it here.");
+      expect(screen.getByRole("link", { name: /in your browser/i })).toHaveAttribute("href", "http://localhost:29901/");
+      // Several sessions may be open: the link leads to this item, not just the app.
+      rerender(<PrototypeFrame html="<h1>hi</h1>" browserPath="?session=s2&artifact=p1" />);
+      expect(screen.getByRole("link", { name: /in your browser/i })).toHaveAttribute("href", "http://localhost:29901/?session=s2&artifact=p1");
+    });
+
+    it("still shows a page to read, and stays quiet when nothing is lost", () => {
+      const { unmount } = render(<PrototypeFrame html="<h1>Plain</h1><script>1</script>" staticFirst noun="page" />);
+      expect(document.querySelector("iframe")!.getAttribute("srcdoc")).toContain("<h1>Plain</h1>");
+      expect(screen.queryByRole("button", { name: /run page/i })).not.toBeInTheDocument();
+      expect(screen.getByRole("note")).toBeInTheDocument();
+      unmount();
+      render(<PrototypeFrame html="<h1>Plain</h1>" staticFirst noun="page" />);
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
     });
   });
 });
