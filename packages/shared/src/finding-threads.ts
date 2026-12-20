@@ -115,17 +115,31 @@ const substance = (f: FindingLike): string =>
     return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)));
   });
 
+const findingTitle = (f: FindingLike) => text(f.title);
+
+function exactFindingIndex(from: readonly FindingLike[], at: number, to: readonly FindingLike[]): number | undefined {
+  return matchIndex(from, at, to, [substance, (f) => JSON.stringify([findingTitle(f), substance(f)])]);
+}
+
+/** Distinguish a changed or removed finding from an ambiguous exact match. */
+export function matchFindingVerdict(
+  from: readonly FindingLike[], at: number, to: readonly FindingLike[],
+): { index?: number; ambiguousIndices?: number[] } {
+  const index = exactFindingIndex(from, at, to);
+  if (index !== undefined) return { index };
+  if (from[at] === undefined) return {};
+  const wanted = substance(from[at]);
+  return { ambiguousIndices: to.flatMap((finding, i) => substance(finding) === wanted ? [i] : []) };
+}
+
 /**
- * Where a finding went. One that says exactly the same thing is the same
- * finding, renamed or not. A finding that kept its title, most of its text and
- * the place it points at still carries its conversation, but not its verdict:
- * approval was given on what it said then.
+ * A finding that kept its title, most of its text and the place it points at
+ * may carry its conversation. Verdicts require an exact match.
  */
 function matchFinding(from: readonly FindingLike[], at: number, to: readonly FindingLike[], verdict: boolean): number | undefined {
-  const title = (f: FindingLike) => text(f.title);
-  const exact = matchIndex(from, at, to, [substance, (f) => JSON.stringify([title(f), substance(f)])]);
+  const exact = exactFindingIndex(from, at, to);
   if (exact !== undefined || verdict) return exact;
-  const i = matchIndex(from, at, to, [title]);
+  const i = matchIndex(from, at, to, [findingTitle]);
   if (i === undefined) return undefined;
   const [old, now] = [from[at]!, to[i]!];
   const detail = text(old.detail);
@@ -199,21 +213,26 @@ export function placeFindingComments(
 
 export type FindingVerdict = "approved" | "revised" | "rejected";
 
+/** Only root triage records count. Ordinary comments and replies may use the same words. */
+export function readFindingVerdict(comment: Comment): FindingVerdict | null {
+  if (comment.author !== "human" || comment.parentCommentId != null ||
+      comment.target?.sectionId !== "verdict" || comment.target.findingIndex == null ||
+      comment.target.evidenceIndex != null || comment.target.lineStart != null) return null;
+  const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
+  if (!label) return null;
+  return label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+}
+
 /** Latest human verdict on a finding. Across revisions, use placed comments. */
 export function findingVerdict(comments: readonly Comment[], findingIndex: number): FindingVerdict | null {
   let latest: Comment | undefined;
   let verdict: FindingVerdict | null = null;
   for (const comment of comments) {
-    if (comment.author !== "human" || comment.parentCommentId != null ||
-        comment.target?.sectionId !== "verdict" || comment.target.findingIndex !== findingIndex ||
-        comment.target.evidenceIndex != null || comment.target.lineStart != null ||
-        (latest && comment.createdAt < latest.createdAt)) continue;
-    // A reply may inherit the target. Only the triage control's root messages
-    // count, including the original bare labels and the optional typed reason.
-    const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
-    if (!label) continue;
+    if (comment.target?.findingIndex !== findingIndex || (latest && comment.createdAt < latest.createdAt)) continue;
+    const value = readFindingVerdict(comment);
+    if (!value) continue;
     latest = comment;
-    verdict = label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+    verdict = value;
   }
   return verdict;
 }

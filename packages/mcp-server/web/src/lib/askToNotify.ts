@@ -1,12 +1,15 @@
 let armed = false;
 
-/** Keys that browsers don't count as you acting on the page. */
-const PASSIVE_KEYS = new Set(["Escape", "Shift", "Control", "Alt", "Meta", "CapsLock", "Dead", "Unidentified"]);
+/** Dismissal, navigation and modifier keys should never trigger a prompt. */
+const PASSIVE_KEYS = new Set(["Escape", "Shift", "Control", "Alt", "Meta", "Tab", "CapsLock", "Dead", "Unidentified"]);
 
 function canAsk(event: Event): boolean {
   if (!event.isTrusted) return false;
+  // Activation can outlive the gesture that caused it. Escape should still
+  // dismiss the current UI without opening a notification prompt.
+  if (event instanceof KeyboardEvent && PASSIVE_KEYS.has(event.key)) return false;
   const active = (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive;
-  return active ?? !(event instanceof KeyboardEvent && PASSIVE_KEYS.has(event.key));
+  return active ?? true;
 }
 
 /** Ask for notification permission at most once per page load, at the first

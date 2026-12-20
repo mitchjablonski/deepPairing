@@ -22656,6 +22656,8 @@ var CommentReanchorSchema = external_exports.object({
 });
 var CommentSchema = external_exports.object({
   id: external_exports.string(),
+  /** Set by the store for individual verdicts saved without text deduplication. */
+  findingTriageVersion: external_exports.literal(1).optional(),
   sessionId: external_exports.string(),
   target: CommentTargetSchema,
   parentCommentId: external_exports.string().nullable(),
@@ -24473,12 +24475,24 @@ var substance = (f) => JSON.stringify(f, (key2, v2) => {
     return v2;
   return Object.fromEntries(Object.entries(v2).sort(([a], [b]) => a < b ? -1 : 1));
 });
+var findingTitle = (f) => text(f.title);
+function exactFindingIndex(from, at, to) {
+  return matchIndex(from, at, to, [substance, (f) => JSON.stringify([findingTitle(f), substance(f)])]);
+}
+function matchFindingVerdict(from, at, to) {
+  const index = exactFindingIndex(from, at, to);
+  if (index !== void 0)
+    return { index };
+  if (from[at] === void 0)
+    return {};
+  const wanted = substance(from[at]);
+  return { ambiguousIndices: to.flatMap((finding, i) => substance(finding) === wanted ? [i] : []) };
+}
 function matchFinding(from, at, to, verdict) {
-  const title = (f) => text(f.title);
-  const exact = matchIndex(from, at, to, [substance, (f) => JSON.stringify([title(f), substance(f)])]);
+  const exact = exactFindingIndex(from, at, to);
   if (exact !== void 0 || verdict)
     return exact;
-  const i = matchIndex(from, at, to, [title]);
+  const i = matchIndex(from, at, to, [findingTitle]);
   if (i === void 0)
     return void 0;
   const [old, now] = [from[at], to[i]];
@@ -24528,17 +24542,25 @@ function placeFindingComments(artifact, artifacts, comments, read) {
   }
   return { placed, earlier: [...earlier.values()] };
 }
+function readFindingVerdict(comment) {
+  if (comment.author !== "human" || comment.parentCommentId != null || comment.target?.sectionId !== "verdict" || comment.target.findingIndex == null || comment.target.evidenceIndex != null || comment.target.lineStart != null)
+    return null;
+  const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
+  if (!label)
+    return null;
+  return label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+}
 function findingVerdict(comments, findingIndex) {
   let latest;
   let verdict = null;
   for (const comment of comments) {
-    if (comment.author !== "human" || comment.parentCommentId != null || comment.target?.sectionId !== "verdict" || comment.target.findingIndex !== findingIndex || comment.target.evidenceIndex != null || comment.target.lineStart != null || latest && comment.createdAt < latest.createdAt)
+    if (comment.target?.findingIndex !== findingIndex || latest && comment.createdAt < latest.createdAt)
       continue;
-    const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
-    if (!label)
+    const value = readFindingVerdict(comment);
+    if (!value)
       continue;
     latest = comment;
-    verdict = label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+    verdict = value;
   }
   return verdict;
 }
@@ -43788,6 +43810,12 @@ async function postPreparedPrReview(opts) {
 }
 
 // src/github/review-authorization.ts
+function findingOmissionMessage(count2, revisionRequested) {
+  const rejected = count2 - revisionRequested;
+  const rejectedNote = rejected > 0 ? ` Omitted ${rejected} individually rejected finding${rejected === 1 ? "" : "s"}.` : "";
+  const revisionNote2 = revisionRequested > 0 ? ` Omitted ${revisionRequested} finding${revisionRequested === 1 ? "" : "s"} you asked to revise.` : "";
+  return rejectedNote + revisionNote2;
+}
 var ALLOWED_EVENTS = ["COMMENT", "REQUEST_CHANGES", "APPROVE"];
 var UNDECIDED_STATUSES = /* @__PURE__ */ new Set(["draft", "reviewing", "revised"]);
 var DECIDED_EXCLUDED_STATUSES = /* @__PURE__ */ new Set(["rejected", "superseded", "retracted", "obsolete"]);
@@ -43796,14 +43824,87 @@ function isAnchored(e) {
   return !!e && typeof e === "object" && !!e.filePath && typeof e.lineStart === "number";
 }
 function outboundFindings(artifact) {
-  const findings = coerceResearchContent(artifact.content).findings;
-  if (!Array.isArray(findings)) return [];
-  return findings.filter(
-    (f) => isPostableFinding(f) && (Array.isArray(f.evidence) ? f.evidence : []).some(isAnchored)
-  );
+  return coerceResearchContent(artifact.content).findings.filter(isOutboundFinding);
+}
+function isOutboundFinding(finding) {
+  return isPostableFinding(finding) && Array.isArray(finding.evidence) && finding.evidence.some(isAnchored);
 }
 function hasPostableEvidence(artifact) {
   return outboundFindings(artifact).length > 0;
+}
+var LEGACY_VERDICT_DEDUPE_MS = 5e3;
+function sameFindingAnchor(a, b) {
+  return a.target.artifactId === b.target.artifactId && a.target.findingIndex === b.target.findingIndex;
+}
+function latestFindingVote(entries) {
+  entries.sort((a, b) => a.time - b.time || Number(a.comment.findingTriageVersion === 1) - Number(b.comment.findingTriageVersion === 1));
+  const latest = entries.at(-1);
+  if (entries.some((vote) => vote.time === latest.time && vote.verdict !== latest.verdict)) {
+    return { reason: "conflicting finding verdicts have the same timestamp. Record a fresh verdict before posting." };
+  }
+  if (latest.verdict === "approved" && latest.comment.findingTriageVersion !== 1 && entries.some((vote) => vote.verdict !== "approved" && latest.time - vote.time < LEGACY_VERDICT_DEDUPE_MS && sameFindingAnchor(vote.comment, latest.comment))) {
+    return { reason: "finding verdicts changed within the legacy duplicate-comment window. Record a fresh verdict before posting." };
+  }
+  return { verdict: latest.verdict };
+}
+function excludedFindingIndices(state, approved, findings, verdicts) {
+  const lineage = new Set(chainArtifactIds(state.artifacts, approved.id));
+  const eligible = new Set(findings.flatMap((finding, index) => isOutboundFinding(finding) ? [index] : []));
+  const findingsByVersion = /* @__PURE__ */ new Map([[approved.id, findings]]);
+  const votes = /* @__PURE__ */ new Map();
+  const ambiguousVotes = /* @__PURE__ */ new Map();
+  const refusal = (reason) => ({
+    reason: `Refusing to post findings from "${approved.title}" (${approved.id}): ${reason}`
+  });
+  for (const comment of verdicts) {
+    const sourceId = comment.target?.artifactId;
+    if (!sourceId || !lineage.has(sourceId)) continue;
+    const verdict = readFindingVerdict(comment);
+    if (!verdict) continue;
+    let sourceFindings = findingsByVersion.get(sourceId);
+    if (!sourceFindings) {
+      const source = state.artifacts.find((artifact) => artifact.id === sourceId);
+      sourceFindings = source?.type === "research" ? coerceResearchContent(source.content).findings : [];
+      findingsByVersion.set(sourceId, sourceFindings);
+    }
+    const indexAtSource = comment.target.findingIndex;
+    if (indexAtSource == null || comment.sessionId !== state.sessionId || !Number.isInteger(indexAtSource) || !sourceFindings[indexAtSource]) {
+      return refusal("a finding verdict has an invalid session or finding anchor. Re-review the findings before posting.");
+    }
+    const match = sourceId === approved.id ? { index: indexAtSource } : matchFindingVerdict(sourceFindings, indexAtSource, findings);
+    const exact = match.index !== void 0 && eligible.has(match.index) ? match.index : void 0;
+    const ambiguous = match.ambiguousIndices?.some((index) => eligible.has(index));
+    if (exact === void 0 && !ambiguous) continue;
+    const time4 = Date.parse(comment.createdAt);
+    if (!Number.isFinite(time4)) return refusal("a finding verdict has an unreadable timestamp. Re-review the findings before posting.");
+    const entry = { verdict, time: time4, comment };
+    if (exact !== void 0) {
+      const entries = votes.get(exact) ?? [];
+      entries.push(entry);
+      votes.set(exact, entries);
+    } else {
+      const key2 = JSON.stringify([sourceId, indexAtSource]);
+      const entries = ambiguousVotes.get(key2) ?? [];
+      entries.push(entry);
+      ambiguousVotes.set(key2, entries);
+    }
+  }
+  for (const entries of ambiguousVotes.values()) {
+    const result = latestFindingVote(entries);
+    if ("reason" in result) return refusal(result.reason);
+    if (result.verdict !== "approved") {
+      return refusal("an earlier rejection or revision request has an ambiguous match across revisions. Resolve the duplicate findings before posting.");
+    }
+  }
+  const indices = /* @__PURE__ */ new Set();
+  let revisionRequested = 0;
+  for (const [index, entries] of votes) {
+    const result = latestFindingVote(entries);
+    if ("reason" in result) return refusal(result.reason);
+    if (result.verdict !== "approved") indices.add(index);
+    if (result.verdict === "revised") revisionRequested++;
+  }
+  return { indices, revisionRequested };
 }
 function externalChangesets(artifacts) {
   return artifacts.filter(
@@ -44026,27 +44127,53 @@ function authorizeReviewPost(state, opts) {
   }
   const reviewedHead = reviewedHeadFor([...targetExternals, ...closedShaLineage], event);
   if (!reviewedHead.ok) return { ok: false, reason: reviewedHead.reason };
-  const payload = buildGitHubReviewPayload({ ...state, artifacts: approved, decisions: [] }, { event });
+  const verdicts = state.findingVerdicts;
+  if (approved.length > 0 && !Array.isArray(verdicts)) {
+    return { ok: false, reason: "Refusing to post: current finding verdicts are unavailable. Reopen the session in an up-to-date daemon and try again." };
+  }
+  const outgoing = [];
+  let omittedFindings = 0;
+  let revisionRequestedFindings = 0;
+  for (const artifact of approved) {
+    const content = coerceResearchContent(artifact.content);
+    const selection = excludedFindingIndices(state, artifact, content.findings, verdicts ?? []);
+    if ("reason" in selection) return { ok: false, reason: selection.reason };
+    if (selection.indices.size === 0) {
+      outgoing.push(artifact);
+      continue;
+    }
+    omittedFindings += selection.indices.size;
+    revisionRequestedFindings += selection.revisionRequested;
+    const findings = content.findings.filter((_, index) => !selection.indices.has(index));
+    if (findings.some(isOutboundFinding)) {
+      outgoing.push({ ...artifact, content: { ...artifact.content, findings } });
+    }
+  }
+  const payload = buildGitHubReviewPayload({ ...state, artifacts: outgoing, decisions: [] }, { event });
   if (reviewedHead.headSha) payload.commit_id = reviewedHead.headSha;
+  const omission = findingOmissionMessage(omittedFindings, revisionRequestedFindings);
   if (payload.comments.length === 0) {
-    if (event === "APPROVE") return { ok: true, payload, event, reviewedHeadSha: reviewedHead.headSha };
+    if (event === "APPROVE") {
+      return { ok: true, payload, event, reviewedHeadSha: reviewedHead.headSha, omittedFindings, revisionRequestedFindings };
+    }
     const excludedNote = decidedNo.length > 0 ? ` (${decidedNo.length} findings artifact${decidedNo.length === 1 ? " was" : "s were"} excluded \u2014 ${decidedNo.map((a) => `"${a.title}" is ${a.status}`).join(", ")})` : "";
     return {
       ok: false,
-      reason: `No approved findings with structured evidence (filePath + lineStart) in this session \u2014 nothing to post as ${event === "REQUEST_CHANGES" ? "the inline comments a REQUEST_CHANGES owes the author" : "inline review comments"}${excludedNote}. Use present_findings with structured Evidence objects and let your pair approve them` + (event === "REQUEST_CHANGES" ? "" : `, or pass event: "APPROVE" once they've approved the PR changeset`) + `.`
+      reason: `No approved findings with structured evidence (filePath + lineStart) in this session \u2014 nothing to post as ${event === "REQUEST_CHANGES" ? "the inline comments a REQUEST_CHANGES owes the author" : "inline review comments"}${excludedNote}.` + omission + ` Use present_findings with structured Evidence objects and let your pair approve them` + (event === "REQUEST_CHANGES" ? "" : `, or pass event: "APPROVE" once they've approved the PR changeset`) + `.`
     };
   }
   if (event === "REQUEST_CHANGES") {
-    const outbound = approved.flatMap(outboundFindings);
+    const outbound = outgoing.flatMap(outboundFindings);
     const blocking = outbound.filter((f) => SEVERITY_RANK2[f.severity ?? "info"] >= SEVERITY_RANK2.high);
     if (blocking.length === 0) {
       const highest = outbound.reduce(
         (acc, f) => SEVERITY_RANK2[f.severity ?? "info"] > SEVERITY_RANK2[acc] ? f.severity ?? "info" : acc,
         "info"
       );
+      const severityScope = omittedFindings > 0 ? "among the outgoing findings" : "your pair approved";
       return {
         ok: false,
-        reason: `Refusing to post a REQUEST_CHANGES: the highest severity your pair approved is "${highest}", and REQUEST_CHANGES blocks the author's merge. Post these as event: "COMMENT" instead \u2014 the findings land as the same inline comments, without holding up their PR. If something here really is high or critical, say so to your pair, raise the severity in a revision, and get their verdict on that.`
+        reason: `Refusing to post a REQUEST_CHANGES: the highest severity ${severityScope} is "${highest}", and REQUEST_CHANGES blocks the author's merge.` + omission + ` Post these as event: "COMMENT" instead \u2014 the findings land as the same inline comments, without holding up their PR. If something here really is high or critical, say so to your pair, raise the severity in a revision, and get their verdict on that.`
       };
     }
   }
@@ -44054,11 +44181,28 @@ function authorizeReviewPost(state, opts) {
     ok: true,
     payload,
     event,
+    omittedFindings,
+    revisionRequestedFindings,
     ...reviewedHead.headSha ? { reviewedHeadSha: reviewedHead.headSha } : {}
   };
 }
 
 // src/github/authorized-durable-review.ts
+function stableFindingVotes(state) {
+  return (state.findingVerdicts ?? []).flatMap((comment) => {
+    const verdict = readFindingVerdict(comment);
+    if (!verdict) return [];
+    return [{
+      id: comment.id,
+      sessionId: comment.sessionId,
+      artifactId: comment.target.artifactId,
+      findingIndex: comment.target.findingIndex,
+      createdAt: comment.createdAt,
+      findingTriageVersion: comment.findingTriageVersion,
+      verdict
+    }];
+  }).sort((a, b) => a.id.localeCompare(b.id));
+}
 function authorizeDurableReview(state, options, prepared) {
   const target = canonicalReviewTarget(prepared.target);
   if (!target) throw new Error("Prepared review destination is not a canonical GitHub PR");
@@ -44070,11 +44214,15 @@ function authorizeDurableReview(state, options, prepared) {
     event: auth.event,
     ...auth.reviewedHeadSha ? { reviewedHeadSha: auth.reviewedHeadSha } : {},
     payloadDigest: reviewPostDigest(payload),
-    // These are the gate's permission-bearing inputs. Deliberately conservative:
-    // any artifact change during reservation requires fresh human-state review.
-    authorizationDigest: reviewPostDigest({ sessionId: state.sessionId, artifacts: state.artifacts })
+    // Detect late changes to the verdicts independently of the payload's
+    // text. Background acknowledgments are delivery state, not verdicts.
+    authorizationDigest: reviewPostDigest({
+      sessionId: state.sessionId,
+      artifacts: state.artifacts,
+      findingVerdicts: stableFindingVotes(state)
+    })
   };
-  return { payload, identity };
+  return { payload, identity, omittedFindings: auth.omittedFindings, revisionRequestedFindings: auth.revisionRequestedFindings };
 }
 
 // src/github/durable-review-post.ts
@@ -44196,7 +44344,7 @@ async function handlePostPrReview(ctx, args) {
     });
     const target = prepared.target;
     const options = { event: args?.event, repost: args?.repost === true };
-    const { payload, identity } = authorizeDurableReview(await store.getReviewPostState(), options, prepared);
+    const { payload, identity, omittedFindings, revisionRequestedFindings } = authorizeDurableReview(await store.getReviewPostState(), options, prepared);
     const posted = await executeDurableReviewPost({
       store: store.reviewPosts,
       payload,
@@ -44230,7 +44378,7 @@ async function handlePostPrReview(ctx, args) {
         type: "text",
         // Q6 — "Posted 0 inline comments" is a nonsense sentence for the bare
         // APPROVE the gate above allows; say what actually happened.
-        text: (payload.comments.length === 0 ? `Posted a review on PR ${ref} as ${payload.event} with no inline comments: ${result.htmlUrl}` : `Posted ${payload.comments.length} inline comment${payload.comments.length === 1 ? "" : "s"} on PR ${ref} as ${payload.event}: ${result.htmlUrl}`) + ` Give your pair the URL. This session will refuse a second post to this PR unless they ask you to post again.` + stampNote
+        text: (payload.comments.length === 0 ? `Posted a review on PR ${ref} as ${payload.event} with no inline comments: ${result.htmlUrl}` : `Posted ${payload.comments.length} inline comment${payload.comments.length === 1 ? "" : "s"} on PR ${ref} as ${payload.event}: ${result.htmlUrl}`) + findingOmissionMessage(omittedFindings, revisionRequestedFindings) + ` Give your pair the URL. This session will refuse a second post to this PR unless they ask you to post again.` + stampNote
       }]
     };
   } catch (err) {
@@ -46075,7 +46223,7 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
       {
         name: "post_pr_review",
         annotations: { title: "Post PR review", readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-        description: 'Post this session\'s approved findings as inline comments on a GitHub PR via the `gh` CLI. Only findings with structured evidence (filePath + lineStart) anchor as inline comments; rejected / retracted / superseded artifacts are omitted.\n\nCall this ONLY when the human has explicitly told you to post ("post the review", "ship the review"). "We\'re done here" ends the discussion, NOT the review \u2014 it is not permission to write into someone else\'s repository. If it is ambiguous, ask them.\n\nAUTHORIZATION IS CHECKED, not assumed: before anything reaches GitHub the tool verifies the human\'s recorded verdicts in the session store. A findings artifact they never ruled on (draft/reviewing/revised) REFUSES the whole post and is named in the error \u2014 go and get their verdict, don\'t try to route around it. Findings they rejected are excluded automatically, and findings marked `audience: "internal"` NEVER post at all. An APPROVE \u2014 with or without inline comments \u2014 requires them to have APPROVED every live external changeset for this exact repository, PR, and immutable `source.headSha`; missing/mixed SHAs or a changed remote head refuse. COMMENT/REQUEST_CHANGES keep all-legacy no-SHA sessions working, but mixed provenance refuses. The outbound `commit_id` is the reviewed SHA, never a guessed current head. GitHub offers no atomic lock between the final head read and POST, so this is bound-commit semantics, not a promise that a push cannot race the read. There is no force flag and no bypass; if it refuses, the answer is a human verdict, not a retry.\n\nPOSTS ONCE. A landed review is recorded in the session, and a second call for the same PR refuses with the URL of the first \u2014 a re-post notifies the author again. If the human explicitly asks you to post again, pass `repost: true`.',
+        description: 'Post this session\'s approved findings as inline comments on a GitHub PR via the `gh` CLI. Only findings with structured evidence (filePath + lineStart) anchor as inline comments; rejected / retracted / superseded artifacts are omitted.\n\nCall this ONLY when the human has explicitly told you to post ("post the review", "ship the review"). "We\'re done here" ends the discussion, NOT the review \u2014 it is not permission to write into someone else\'s repository. If it is ambiguous, ask them.\n\nAUTHORIZATION IS CHECKED, not assumed: before anything reaches GitHub the tool verifies the human\'s recorded verdicts in the session store. A findings artifact they never ruled on (draft/reviewing/revised) REFUSES the whole post and is named in the error \u2014 go and get their verdict, don\'t try to route around it. Findings they rejected on the card or marked Reject or Needs revision with the finding-level verdict control are excluded automatically. Discussion comments do not authorize a post. Findings marked `audience: "internal"` NEVER post at all. An APPROVE \u2014 with or without inline comments \u2014 requires them to have APPROVED every live external changeset for this exact repository, PR, and immutable `source.headSha`; missing/mixed SHAs or a changed remote head refuse. COMMENT/REQUEST_CHANGES keep all-legacy no-SHA sessions working, but mixed provenance refuses. The outbound `commit_id` is the reviewed SHA, never a guessed current head. GitHub offers no atomic lock between the final head read and POST, so this is bound-commit semantics, not a promise that a push cannot race the read. There is no force flag and no bypass; if it refuses, the answer is a human verdict, not a retry.\n\nPOSTS ONCE. A landed review is recorded in the session, and a second call for the same PR refuses with the URL of the first \u2014 a re-post notifies the author again. If the human explicitly asks you to post again, pass `repost: true`.',
         inputSchema: {
           type: "object",
           properties: {

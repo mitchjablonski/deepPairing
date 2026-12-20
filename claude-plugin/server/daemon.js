@@ -20411,6 +20411,8 @@ var CommentReanchorSchema = external_exports.object({
 });
 var CommentSchema = external_exports.object({
   id: external_exports.string(),
+  /** Set by the store for individual verdicts saved without text deduplication. */
+  findingTriageVersion: external_exports.literal(1).optional(),
   sessionId: external_exports.string(),
   target: CommentTargetSchema,
   parentCommentId: external_exports.string().nullable(),
@@ -22263,12 +22265,15 @@ var substance = (f) => JSON.stringify(f, (key2, v2) => {
     return v2;
   return Object.fromEntries(Object.entries(v2).sort(([a], [b]) => a < b ? -1 : 1));
 });
+var findingTitle = (f) => text(f.title);
+function exactFindingIndex(from, at, to) {
+  return matchIndex(from, at, to, [substance, (f) => JSON.stringify([findingTitle(f), substance(f)])]);
+}
 function matchFinding(from, at, to, verdict) {
-  const title = (f) => text(f.title);
-  const exact = matchIndex(from, at, to, [substance, (f) => JSON.stringify([title(f), substance(f)])]);
+  const exact = exactFindingIndex(from, at, to);
   if (exact !== void 0 || verdict)
     return exact;
-  const i = matchIndex(from, at, to, [title]);
+  const i = matchIndex(from, at, to, [findingTitle]);
   if (i === void 0)
     return void 0;
   const [old, now] = [from[at], to[i]];
@@ -22318,17 +22323,25 @@ function placeFindingComments(artifact, artifacts, comments, read) {
   }
   return { placed, earlier: [...earlier.values()] };
 }
+function readFindingVerdict(comment) {
+  if (comment.author !== "human" || comment.parentCommentId != null || comment.target?.sectionId !== "verdict" || comment.target.findingIndex == null || comment.target.evidenceIndex != null || comment.target.lineStart != null)
+    return null;
+  const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
+  if (!label)
+    return null;
+  return label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+}
 function findingVerdict(comments, findingIndex) {
   let latest;
   let verdict = null;
   for (const comment of comments) {
-    if (comment.author !== "human" || comment.parentCommentId != null || comment.target?.sectionId !== "verdict" || comment.target.findingIndex !== findingIndex || comment.target.evidenceIndex != null || comment.target.lineStart != null || latest && comment.createdAt < latest.createdAt)
+    if (comment.target?.findingIndex !== findingIndex || latest && comment.createdAt < latest.createdAt)
       continue;
-    const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
-    if (!label)
+    const value = readFindingVerdict(comment);
+    if (!value)
       continue;
     latest = comment;
-    verdict = label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+    verdict = value;
   }
   return verdict;
 }
@@ -31530,6 +31543,14 @@ var DeliveryCommentFields = RetirementCommentFields.extend({
   // #727 — delivery compares the re-anchor count, so it must be a list.
   reanchors: external_exports.array(external_exports.object({}).passthrough()).optional()
 });
+var IncompleteFindingHistoryError = class extends Error {
+  constructor() {
+    super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. Check GitHub for an earlier post before sending again.");
+  }
+};
+function isFindingTriage(c) {
+  return c.author === "human" && c.parentCommentId == null && c.target.sectionId === "verdict" && c.target.findingIndex != null;
+}
 var MIRROR_QUEUE_MAX = 200;
 var MIRROR_QUEUE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
 var LEDGER_EXEMPT_REJECT_TYPES = /* @__PURE__ */ new Set([
@@ -31672,6 +31693,9 @@ var FileStore = class _FileStore {
   // Immutable snapshots identify local changes independently of filesystem mtimes.
   recordBaselines = {};
   observedRecordFiles = /* @__PURE__ */ new Set();
+  /** Posting reads do not refresh the hydration cache. Detect a verdict
+   * disappearing between two such reads even if this writer never added it. */
+  observedFindingVerdicts = /* @__PURE__ */ new Map();
   backedUpCorruption = {};
   // BB2 — held for FileStore.invalidateLedgerDigestCache, which is keyed
   // by projectRoot so all sessions in this project bust the same cache.
@@ -32798,7 +32822,8 @@ var FileStore = class _FileStore {
     const owner = reservations[0];
     const linkedVerdictFeedback = reservations.length === 1 && owner?.id === targetArtifact?.id && owner?.sessionId === this.sessionId && params.verdictFeedback === true && params.author === "human" && (params.intent === void 0 || params.intent === "comment") && !params.parentCommentId && !params.target?.htmlAnchor && !params.suggestion && !params.ruleOut && !this.comments.some((comment2) => comment2.id === params.id);
     if (reservations.length && !linkedVerdictFeedback) throw new ReservedVerdictFeedbackIdError();
-    const dupe = this.comments.find((c) => {
+    const findingTriage = params.author === "human" && params.parentCommentId == null && params.target?.sectionId === "verdict" && params.target.findingIndex != null;
+    const dupe = !findingTriage && this.comments.find((c) => {
       if (c.author !== params.author) return false;
       if (c.target.artifactId !== params.artifactId) return false;
       if (c.content !== params.content) return false;
@@ -32846,14 +32871,44 @@ var FileStore = class _FileStore {
       // when the comment isn't a human comment on a page.
       ...ruleOut ? { ruleOut } : {},
       ...linkedVerdictFeedback ? { verdictFeedback: true } : {},
+      ...findingTriage ? { findingTriageVersion: 1 } : {},
       // #187 — spread so a normal draft-review comment is byte-identical on disk.
       ...isFollowUp ? { followUp: true } : {},
       answeredByCommentId: null,
       acknowledged: params.author === "agent",
       createdAt: new Date(now).toISOString()
     };
-    this.comments.push(comment);
-    this.scheduleFlush();
+    if (findingTriage && !this.isDemoSession) {
+      this.assertWritable();
+      if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
+      withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
+        if (merged.some((c) => c.id === comment.id)) {
+          throw new Error("Finding verdict ID already exists. Refresh before trying again.");
+        }
+        const floor = this.readFindingTriageFloor();
+        if (floor === null) {
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+          return;
+        }
+        const knownIds = new Set(this.observedFindingVerdicts.keys());
+        for (const rows of [baseline, merged]) {
+          for (const row of rows) if (isFindingTriage(row)) knownIds.add(row.id);
+        }
+        const count2 = Math.max(floor, knownIds.size);
+        const floorPath = path20.join(this.sessionDir(), "finding-verdict-count.json");
+        writeJsonAtomic(floorPath, count2 + 1);
+        try {
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+        } catch (error51) {
+          writeJsonAtomic(floorPath, count2);
+          throw error51;
+        }
+      });
+    } else {
+      this.comments.push(comment);
+      this.scheduleFlush();
+    }
     if (params.author === "human") this.notifyFeedbackWaiters();
     return comment;
   }
@@ -32944,14 +32999,14 @@ var FileStore = class _FileStore {
     if (current?.digest !== proof.digest) throw new PageRevisionFeedbackConflictError("Page revision feedback no longer matches its receipt.");
     return { artifacts, merged, filePath, diskBytes, current };
   }
-  readDurableComments(allowBuffered, fields = RetirementCommentFields) {
+  readDurableComments(allowBuffered, fields = RetirementCommentFields, { forFindingWrite = false } = {}) {
     const file2 = "comments.json";
     const filePath = path20.join(this.sessionDir(), file2);
     let diskBytes;
     try {
       diskBytes = fs19.readFileSync(filePath, "utf8");
     } catch (error51) {
-      if (errorCode(error51) !== "ENOENT" || this.observedRecordFiles.has(file2) || !allowBuffered) throw error51;
+      if (errorCode(error51) !== "ENOENT" || !allowBuffered || this.observedRecordFiles.has(file2) && !forFindingWrite) throw error51;
     }
     const validate = (read) => {
       try {
@@ -35668,6 +35723,64 @@ var FileStore = class _FileStore {
     for (const resolve of waiters) resolve();
   }
   // --- Full state (for web UI hydration) ---
+  /** Legacy sessions can legitimately have no comments file. Once this
+   * writer has acknowledged triage, a fresh CLI must detect a lost file
+   * even without a previous read in this process. Called under flush lock. */
+  readFindingTriageFloor() {
+    let raw2;
+    try {
+      raw2 = fs19.readFileSync(path20.join(this.sessionDir(), "finding-verdict-count.json"), "utf8");
+    } catch (error51) {
+      if (errorCode(error51) === "ENOENT") return 0;
+      throw error51;
+    }
+    let floor;
+    try {
+      floor = JSON.parse(raw2);
+    } catch {
+      return null;
+    }
+    return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+  }
+  /** Caller holds the session flush lock. A pending or lost local verdict
+   * cannot be reconciled by guessing which writer saw the human last. */
+  readPostingVerdicts() {
+    try {
+      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
+      if (diskBytes !== void 0) this.observedRecordFiles.add("comments.json");
+      const rows = disk.filter(isFindingTriage);
+      const floor = this.readFindingTriageFloor();
+      if (floor === null || rows.length < floor) throw new IncompleteFindingHistoryError();
+      const identity = (c) => JSON.stringify([
+        c.target.artifactId,
+        c.target.findingIndex,
+        c.target.evidenceIndex,
+        c.target.lineStart,
+        c.content,
+        c.createdAt,
+        c.findingTriageVersion
+      ]);
+      const persisted = new Map(rows.map((c) => [c.id, identity(c)]));
+      for (const [id, prior] of this.observedFindingVerdicts) {
+        if (prior !== persisted.get(id)) throw new Error("Previously observed finding verdict changed");
+      }
+      for (const c of rows) {
+        if (!CommentSchema.safeParse(c).success || (c.target.findingIndex ?? -1) < 0) {
+          throw new Error("Malformed finding verdict");
+        }
+      }
+      for (const collection of [baseline, local]) {
+        for (const c of collection) {
+          if (isFindingTriage(c) && identity(c) !== persisted.get(c.id)) throw new Error("Unsettled finding verdict");
+        }
+      }
+      this.observedFindingVerdicts = persisted;
+      return rows;
+    } catch (error51) {
+      if (error51 instanceof IncompleteFindingHistoryError) throw error51;
+      throw new Error("Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
+    }
+  }
   /** Read permission-bearing state under the cooperating writers' claim without
    * flushing or changing the live cache/baselines. UI hydration stays cheap. */
   getReviewPostState() {
@@ -35711,6 +35824,7 @@ var FileStore = class _FileStore {
         return JSON.parse(JSON.stringify({
           sessionId: this.sessionId,
           artifacts,
+          findingVerdicts: this.readPostingVerdicts(),
           postedReviews: this.reviewPosts.readLegacyHistory()
         }));
       });

@@ -190,8 +190,8 @@ describe("R1 F1 — a WARM daemon store sees a post the CLI's separate store mad
     seedApproved(warm);
 
     // Before F1 this passed the pre-flight; the daemon's stale in-memory copy
-    // showed zero posted reviews. Now getFullState re-reads the sidecar.
-    const first = authorizeReviewPost(warm.getFullState() as never, { event: "COMMENT", pr: "42" });
+    // showed zero posted reviews. The posting snapshot re-reads the sidecar.
+    const first = authorizeReviewPost(warm.getReviewPostState(), { event: "COMMENT", pr: "42" });
     expect(first.ok).toBe(true);
 
     // The CLI process posts through a DIFFERENT FileStore instance.
@@ -203,26 +203,27 @@ describe("R1 F1 — a WARM daemon store sees a post the CLI's separate store mad
     });
 
     // The WARM daemon store — never re-hydrated — must now refuse a second post.
-    const second = authorizeReviewPost(warm.getFullState() as never, { event: "COMMENT", pr: "42" });
+    const second = authorizeReviewPost(warm.getReviewPostState(), { event: "COMMENT", pr: "42" });
     expect(second.ok).toBe(false);
     if (second.ok) throw new Error("unreachable");
     expect(second.reason).toContain("already posted");
     expect(second.reason).toContain("pullrequestreview-9");
 
     // …and repost: true still clears exactly that refusal (not a general force).
-    expect(authorizeReviewPost(warm.getFullState() as never, { event: "COMMENT", pr: "42", repost: true }).ok).toBe(true);
+    expect(authorizeReviewPost(warm.getReviewPostState(), { event: "COMMENT", pr: "42", repost: true }).ok).toBe(true);
   });
 
   it("the same refusal holds MCP→MCP and CLI→CLI (one store, warm)", () => {
     const store = fx.track(new FileStore(fx.dir, "s_same"));
     seedApproved(store);
     store.recordPostedReview({
-      pr: "42", prNumber: 42, event: "COMMENT", reviewId: 1, url: "u",
+      pr: "42", prNumber: 42, event: "COMMENT", reviewId: 1,
+      url: "https://github.com/acme/widgets/pull/42#pullrequestreview-1",
       postedAt: new Date().toISOString(), commentCount: 1,
     });
-    expect(authorizeReviewPost(store.getFullState() as never, { event: "COMMENT", pr: "42" }).ok).toBe(false);
+    expect(authorizeReviewPost(store.getReviewPostState(), { event: "COMMENT", pr: "42" }).ok).toBe(false);
     // A different PR from the same warm store still posts.
-    expect(authorizeReviewPost(store.getFullState() as never, { event: "COMMENT", pr: "43" }).ok).toBe(true);
+    expect(authorizeReviewPost(store.getReviewPostState(), { event: "COMMENT", pr: "43" }).ok).toBe(true);
   });
 });
 
