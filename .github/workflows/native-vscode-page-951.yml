@@ -1,15 +1,19 @@
 # One-off hosted witness, restricted to the validation branch.
-name: Native VS Code page witness for PR 951
+name: Native VS Code packaged page witness for PR 958
 
 on:
   push:
     branches: [codex/xqzq-vscode-page-validation]
 
 permissions:
+  actions: read
   contents: read
 
 env:
-  PRODUCT_SHA: 3ddadd2a8ec9700ba393d5c620f69d762abecf03
+  PRODUCT_SHA: cf4422e93ecc5fe1c963c83ac557ac66a5ca65a7
+  BUNDLE_RUN_ID: '50567885319'
+  BUNDLE_ARTIFACT_ID: '17342382041'
+  BUNDLE_ZIP_SHA: 30a037dadf8368a8d11a05e47d1edaee66b3df707580439fce74c3bcf841bd74
   VSCODE_VERSION: '1.148.0'
 
 jobs:
@@ -45,7 +49,16 @@ jobs:
             echo "::error::Hosted display dependencies failed to install"
             exit 1
           fi
-      - name: Build pinned product
+      - name: Download the exact cold plugin archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUNDLE_RUN_ID }}
+          artifact-ids: ${{ env.BUNDLE_ARTIFACT_ID }}
+          path: ${{ env.DP951_ROOT }}/bundle-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Verify the shipped bytes and compile only test entry points
         shell: bash
         run: |
           set -eu
@@ -63,13 +76,34 @@ jobs:
             echo "::error::Pinned product dependency install failed"
             exit 1
           fi
-          if ! timeout --kill-after=10s 480s pnpm build >>"$DP951_ROOT/build.log" 2>&1; then
-            echo "::error::Pinned product build failed"
+          # Verify the raw ZIP against the expected digest before extracting or
+          # running anything from it. The checked-out bundle remains untouched.
+          shopt -s nullglob dotglob
+          archives=("$DP951_ROOT/bundle-download"/*)
+          test "${#archives[@]}" -eq 1
+          test -f "${archives[0]}"
+          printf '%s  %s\n' "$BUNDLE_ZIP_SHA" "${archives[0]}" | sha256sum -c -
+          bundle="$DP951_ROOT/claude-plugin/server"
+          mkdir -p "$bundle"
+          unzip -q "${archives[0]}" -d "$bundle"
+          test -s "$bundle/daemon.js"
+          test -s "$bundle/web/index.html"
+          test -s "$bundle/web/mermaid-renderer.html"
+          if ! timeout --kill-after=10s 180s pnpm --filter @deeppairing/shared build >>"$DP951_ROOT/build.log" 2>&1 ||
+            ! timeout --kill-after=10s 180s pnpm --filter @deeppairing/mcp-server exec tsc >>"$DP951_ROOT/build.log" 2>&1; then
+            echo "::error::Test CLI compilation failed"
+            exit 1
+          fi
+          # The normal extension build makes its resource-path-adjusted copy
+          # from this exact embedded UI. The daemon serves the untouched copy.
+          cp -a "$bundle/web" packages/mcp-server/dist/web
+          if ! timeout --kill-after=10s 180s pnpm --filter deeppairing-vscode build >>"$DP951_ROOT/build.log" 2>&1; then
+            echo "::error::Extension compilation failed"
             exit 1
           fi
           test -s packages/vscode-extension/web-dist/index.html
           test -s packages/vscode-extension/dist/extension.js
-          test -s packages/mcp-server/dist/web/mermaid-renderer.html
+          test -z "$(git status --porcelain -- claude-plugin/server)"
       - name: Report native sidebar behavior
         shell: bash
         run: |
@@ -102,14 +136,14 @@ jobs:
           node --input-type=module -e '
             import fs from "node:fs";
             const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            console.log("::notice title=Sanitized VS Code page report::" + JSON.stringify(report));
+            console.log("::notice title=Sanitized VS Code packaged page report::" + JSON.stringify(report));
           ' "$DP951_ROOT/report.json"
           exit "$result"
       - name: Upload only the sanitized report
         if: always() && env.DP951_ROOT != ''
         uses: actions/upload-artifact@v4
         with:
-          name: native-vscode-page-951-report
+          name: native-vscode-page-958-packaged-report
           path: ${{ env.DP951_ROOT }}/report.json
           if-no-files-found: ignore
           retention-days: 7

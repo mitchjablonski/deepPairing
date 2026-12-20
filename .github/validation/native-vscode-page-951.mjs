@@ -1,5 +1,5 @@
-// Hosted #951 witness. Opens the real application using its normal UI.
-import { execFile } from "node:child_process";
+// Hosted #958 packaged plugin witness. Opens the real application using its normal UI.
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -8,11 +8,17 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
-const { DP951_ROOT: root, DP951_PRODUCT: product, PRODUCT_SHA, VSCODE_VERSION } = process.env;
+const { DP951_ROOT: root, DP951_PRODUCT: product, PRODUCT_SHA, VSCODE_VERSION, BUNDLE_RUN_ID, BUNDLE_ARTIFACT_ID, BUNDLE_ZIP_SHA } = process.env;
 const title = "Synthetic page review";
-const proof = { product: PRODUCT_SHA, node: process.version, checks: {}, layout: {} };
+const proof = {
+  product: PRODUCT_SHA,
+  bundle: { runId: BUNDLE_RUN_ID, artifactId: BUNDLE_ARTIFACT_ID, zipSha256: BUNDLE_ZIP_SHA },
+  node: process.version, checks: {}, layout: {},
+};
 let phase = "setup";
 let app;
+let packagedDaemon;
+let daemonReady = false;
 let browser;
 let workspace;
 let sessionId;
@@ -169,7 +175,8 @@ async function registerBrowser(profile) {
 
 try {
   requireCondition(process.platform === "linux" && process.getuid() !== 0 && root && product && process.env.DISPLAY);
-  requireCondition(/^[a-f0-9]{40}$/.test(PRODUCT_SHA));
+  requireCondition(/^[a-f0-9]{40}$/.test(PRODUCT_SHA) && /^[a-f0-9]{64}$/.test(BUNDLE_ZIP_SHA) &&
+    /^\d+$/.test(BUNDLE_RUN_ID) && /^\d+$/.test(BUNDLE_ARTIFACT_ID));
   const productRequire = createRequire(path.join(product, "packages/mcp-server/package.json"));
   const testRequire = createRequire(productRequire.resolve("@playwright/test"));
   const { _electron, chromium } = testRequire("playwright");
@@ -218,7 +225,7 @@ try {
     XDG_CACHE_HOME: process.env.XDG_CACHE_HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
     XDG_DATA_HOME: process.env.XDG_DATA_HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
     DEEPPAIRING_PROJECT_ROOT: workspace, DEEPPAIRING_NO_OPEN: "1", BROWSER: "none",
-    DEEPPAIRING_PORT_BASE: "24100", DEEPPAIRING_PORT_SPAN: "32",
+    DEEPPAIRING_PORT_BASE: "24100", DEEPPAIRING_PORT_SPAN: "1",
   };
   runCli = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args], {
     cwd: workspace, env, timeout: 30_000, maxBuffer: 64 * 1024,
@@ -230,12 +237,36 @@ try {
 <script>document.getElementById("example").onclick = () => { document.getElementById("example").textContent = "Example clicked"; };</script>
 <pre class="mermaid">flowchart TD
   Start[Start here] --&gt; Done[Done]</pre>`);
+  phase = "start-packaged-daemon";
+  const packagedEntry = path.join(root, "claude-plugin/server/daemon.js");
+  const fixtureOrigin = "http://localhost:24100";
+  let spawnFailed = false;
+  packagedDaemon = spawn(process.execPath, [packagedEntry], {
+    cwd: workspace,
+    env: { ...env, DEEPPAIRING_STANDALONE: "1" },
+    stdio: "ignore",
+  });
+  packagedDaemon.once("error", () => { spawnFailed = true; });
+  const ownsDaemon = async () => {
+    if (spawnFailed || packagedDaemon.exitCode !== null || packagedDaemon.signalCode !== null) return false;
+    try {
+      const response = await fetch(`${fixtureOrigin}/api/daemon-info`, {
+        redirect: "error", signal: AbortSignal.timeout(1000),
+      });
+      if (!response.ok) return false;
+      const { pid, projectRoot } = await response.json();
+      return pid === packagedDaemon.pid && projectRoot === workspace;
+    } catch { return false; }
+  };
+  await waitUntil(ownsDaemon, 15_000);
+  daemonReady = true;
+
+  phase = "seed-synthetic-page";
   const opened = await runCli("open");
   requireCondition(typeof opened.sessionId === "string" && opened.sessionId.length > 0);
   sessionId = opened.sessionId;
   const url = new URL(opened.companionUrl);
-  const port = Number(url.port);
-  requireCondition(url.protocol === "http:" && url.hostname === "localhost" && port >= 24100 && port < 24132);
+  requireCondition(url.origin === fixtureOrigin);
   origin = url.origin;
   const presented = await runCli("present", "page", "--session-id", sessionId,
     "--request-id", randomUUID(), "--file", fixture, "--title", title);
@@ -344,6 +375,7 @@ try {
       browserTitle === "(1) Your turn — deepPairing";
     return proof.browserTitleRecognized;
   });
+  proof.checks.packagedDaemonStillServing = await ownsDaemon();
   phase = "complete";
 } catch (error) {
   proof.failurePhase = phase;
@@ -359,11 +391,20 @@ try {
   }
   // The public CLI verifies identity and stops the daemon for this owned
   // workspace. Never read daemon credentials or inspect network traffic.
-  if (runCli) {
+  if (runCli && daemonReady) {
     try {
       const stopped = await runCli("stop", ...(sessionId ? ["--session-id", sessionId] : []));
       requireCondition(stopped.status === "stopped" || stopped.status === "not_running");
     } catch { proof.failurePhase ??= "stop-daemon"; }
+  }
+  if (packagedDaemon?.pid && packagedDaemon.exitCode === null && packagedDaemon.signalCode === null) {
+    try {
+      if (!daemonReady || proof.failurePhase === "stop-daemon") packagedDaemon.kill("SIGTERM");
+      await waitUntil(() => packagedDaemon.exitCode !== null || packagedDaemon.signalCode !== null, 8_000);
+    } catch {
+      proof.failurePhase ??= "packaged-daemon-cleanup";
+      packagedDaemon.kill("SIGKILL");
+    }
   }
   proof.passed = phase === "complete" && !proof.failurePhase && Object.values(proof.checks).every(Boolean);
   await fs.writeFile(path.join(root, "report.json"), JSON.stringify(proof, null, 2) + "\n");
