@@ -66,13 +66,25 @@ describe.each(["adr", "pr-comments"] as const)("%s finding verdicts", (format) =
     expect(markdown).toContain(rejected.title);
   });
 
-  it("carries a legacy rejection from the same session envelope without assigning an owner", () => {
+  it.each([sessionId, undefined])("carries a legacy rejection with comment owner %s", (owner) => {
     const { previous, current } = versions([other, rejected]);
     const legacy = { ...previous, sessionId: undefined } as unknown as Artifact;
-    const markdown = formatSessionMarkdown(state([legacy, current], [verdict(legacy, 0)]), format);
+    const rejection = { ...verdict(legacy, 0), sessionId: owner } as unknown as Comment;
+    const markdown = formatSessionMarkdown(state([legacy, current], [rejection]), format);
     expect(markdown).not.toContain(rejected.title);
     expect(markdown).toContain(other.title);
     expect(legacy.sessionId).toBeUndefined();
+    expect(rejection.sessionId).toBe(owner);
+  });
+
+  it("does not let a foreign human verdict on an ownerless parent suppress a local finding", () => {
+    const { previous, current } = versions([other, rejected]);
+    const legacy = { ...previous, sessionId: undefined } as unknown as Artifact;
+    const rejection = verdict(legacy, 0, { sessionId: "another-session" });
+    const markdown = formatSessionMarkdown(state([legacy, current], [rejection]), format);
+    expect(markdown).toContain(rejected.title);
+    expect(markdown).toContain(other.title);
+    expect(rejection.sessionId).toBe("another-session");
   });
 
   it("does not carry a foreign rejection through a legacy bridge", () => {

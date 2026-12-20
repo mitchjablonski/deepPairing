@@ -63,13 +63,19 @@ export function collectChainComments(
   scope?: ArtifactThreadScope | null,
 ): Comment[] {
   const ids = chainArtifactIds(artifacts, id, scope);
-  // Fast path: a v1 (or unknown) artifact — no ancestors, return the bucket
-  // as-is so the array identity stays stable for downstream memos.
-  if (ids.length <= 1) return comments[id] ?? [];
+  const root = scope ? artifacts.find((artifact) => artifact.id === id) : undefined;
+  const owner = root ? threadOwner(root, scope) : undefined;
+  const belongs = (comment: Comment) => comment.sessionId === undefined || comment.sessionId === owner;
+  // Preserve the original bucket when no ancestors or foreign comments need
+  // handling. Legacy comments with no owner still belong to the scoped thread.
+  if (ids.length <= 1) {
+    const bucket = comments[id] ?? [];
+    return owner === undefined || bucket.every(belongs) ? bucket : bucket.filter(belongs);
+  }
   const out: Comment[] = [];
   for (const cid of ids) {
     const list = comments[cid];
-    if (list) out.push(...list);
+    if (list) out.push(...(owner === undefined ? list : list.filter(belongs)));
   }
   out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return out;
