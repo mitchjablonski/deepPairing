@@ -9,7 +9,6 @@ import { useHookStatusStore } from "./hookStatus";
 import { isDraftAwaitingReview } from "../lib/pending";
 import { pushDaemonRestartToast, pushStaleDaemonToast } from "../lib/daemon-restart";
 import { reloadIfChunkFailedOffline } from "../lib/chunk-error";
-import { noAgentLive } from "../lib/liveness";
 import { AGENT_ACTIVE_WINDOW_MS } from "../lib/agentActivity";
 import type { Artifact, Comment, Request } from "@deeppairing/shared";
 import { artifactThreadScope, isDemoSessionId } from "@deeppairing/shared";
@@ -823,50 +822,47 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           }
           break;
 
-        case "feedback_received":
-          // Q5: synthetic "I see you" signal. The server acknowledges
-          // receipt of a human comment; the agent won't actually see it
-          // until its next check_feedback poll, but the user gets immediate
-          // pair-tempo feedback that their message entered the session.
-          // Debounced so a burst of comments doesn't spam the toast queue.
-          {
-            const now = Date.now();
-            if (now - lastFeedbackToastAt < FEEDBACK_TOAST_DEBOUNCE_MS) break;
-            lastFeedbackToastAt = now;
-            // L3 (#196) — the "next check… every 30s" promise is a lie once the
-            // agent has exited (the composer right below already says so). Branch
-            // the copy on the SAME liveness predicate ResumeQuestionsBanner uses:
-            // no live session ⇒ the message waits for a resume, not a poll.
-            const agentLive = !noAgentLive(get().activeSessions);
-            // #681 rerun — a standalone review's agent is any CLI agent that
-            // reads feedback on its own schedule, not Claude polling.
-            const standalone = isStandaloneState(get());
-            // #817 — standalone reads are artifact-scoped: a session-level
-            // message is saved but never delivered, so don't promise it.
-            const undeliverable = standalone && (data as { artifactId?: string }).artifactId === "__session__";
-            import("./toast").then(({ useToastStore }) => {
-              if (!isCurrent(messageConnection, messageSession)) return;
-              useToastStore.getState().push({
-                kind: "info",
-                title: undeliverable
-                  ? "Saved to message history"
-                  : standalone
-                    ? "✓ Saved to this review"
-                    : agentLive
-                      ? "✓ Sent — Claude will see this on its next check"
-                      : "✓ Saved — Claude will see this when the session resumes",
-                body: undeliverable
-                  ? "Use the artifact’s review controls to respond to the agent."
-                  : standalone
-                    ? undefined
-                    : agentLive
-                      ? "Claude checks in about every 30 seconds while working."
-                      : "The agent has exited; your message is saved and delivered when you resume the session.",
-                ttl: 4000,
-              });
+        case "feedback_received": {
+          // This acknowledges the comment entering the session. The agent's
+          // liveness elsewhere says nothing about this comment's recipient.
+          const now = Date.now();
+          if (now - lastFeedbackToastAt < FEEDBACK_TOAST_DEBOUNCE_MS) break;
+          lastFeedbackToastAt = now;
+          const frameSessionId: unknown = data.sessionId;
+          const recipientId = typeof frameSessionId === "string" ? frameSessionId : currentSid;
+          const sessionLevel = data.artifactId === "__session__";
+
+          import("./toast").then(({ useToastStore }) => {
+            if (!isCurrent(messageConnection, messageSession)) return;
+            const { sessionId, activeSessions, reviewEnded } = get();
+            const standalone = isStandaloneState({
+              sessionId: recipientId,
+              activeSessions,
+              reviewEnded: recipientId === sessionId ? reviewEnded : undefined,
             });
-          }
+            // #817 — standalone feedback reads are artifact-scoped.
+            const undeliverable = standalone && sessionLevel;
+            const recipient = activeSessions.find((session) => session.sessionId === recipientId);
+            const guidance = recipient?.live === true
+              ? "The agent can read it on its next check."
+              : recipient?.live === false
+                ? "Resume this session to continue with the agent."
+                : undefined;
+            useToastStore.getState().push({
+              kind: "info",
+              title: undeliverable
+                ? "Saved to message history"
+                : standalone
+                  ? "✓ Saved to this review"
+                  : "Feedback added to this session",
+              body: undeliverable
+                ? "Use the artifact’s review controls to respond to the agent."
+                : standalone ? undefined : guidance,
+              ttl: 4000,
+            });
+          });
           break;
+        }
 
         case "preflight_blocked": {
           // O2: the rejection-block hero toast. This is THE distinctive
