@@ -19,7 +19,7 @@ export function chainArtifactIds(artifacts: readonly Artifact[], id: string): st
     ids.push(current.id);
     if (!current.parentId) break;
     const parent = artifacts.find((a) => a.id === current!.parentId);
-    if (!parent) break;
+    if (!parent || parent.sessionId !== current.sessionId) break;
     current = parent;
   }
   return ids;
@@ -202,17 +202,17 @@ export type FindingVerdict = "approved" | "revised" | "rejected";
 /** Latest human verdict on a finding. Across revisions, use placed comments. */
 export function findingVerdict(comments: readonly Comment[], findingIndex: number): FindingVerdict | null {
   let latest: Comment | undefined;
+  let verdict: FindingVerdict | null = null;
   for (const comment of comments) {
-    if (comment.author === "human" && comment.target?.sectionId === "verdict" &&
-        comment.target.findingIndex === findingIndex &&
-        (!latest || comment.createdAt >= latest.createdAt)) {
-      latest = comment;
-    }
+    if (comment.author !== "human" || comment.parentCommentId != null ||
+        comment.target?.sectionId !== "verdict" || comment.target.findingIndex !== findingIndex ||
+        (latest && comment.createdAt < latest.createdAt)) continue;
+    // A reply may inherit the target. Only the triage control's root messages
+    // count, including the original bare labels and the optional typed reason.
+    const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
+    if (!label) continue;
+    latest = comment;
+    verdict = label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
   }
-  if (!latest) return null;
-  const content = latest.content.toLowerCase();
-  if (content.startsWith("approved")) return "approved";
-  if (content.startsWith("needs revision")) return "revised";
-  if (content.startsWith("rejected")) return "rejected";
-  return null;
+  return verdict;
 }

@@ -89,6 +89,16 @@ describe.each(["adr", "pr-comments"] as const)("%s finding verdicts", (format) =
     expect(formatSessionMarkdown(snapshot, format)).toContain(rejected.title);
   });
 
+  it("does not let a reply or ordinary prose override the reviewer", () => {
+    const artifact = research("v1", [rejected, other]);
+    const snapshot = state([artifact], [
+      verdict(artifact, 0),
+      verdict(artifact, 0, { id: "reply", parentCommentId: "rejection", content: "Approved: the other fix" }),
+      verdict(artifact, 0, { id: "note", content: "Approved by whom?" }),
+    ]);
+    expect(formatSessionMarkdown(snapshot, format)).not.toContain(rejected.title);
+  });
+
   it("ignores ordinary comments and agent notes even when they use verdict language", () => {
     const artifact = research("v1", [rejected]);
     const note = verdict(artifact, 0, { target: { artifactId: artifact.id, findingIndex: 0 } });
