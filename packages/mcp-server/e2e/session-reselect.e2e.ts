@@ -20,7 +20,7 @@ test("clicking the session you're in keeps the item you have open, and is what a
     const open = (id: string) => page.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`);
     await page.goto(`${daemon.baseURL}/?session=solo&artifact=second`);
     await expect(open("second")).toBeVisible({ timeout: 15_000 });
-    await page.keyboard.press("Escape");
+    // Not checked here: Escape. Playwright's own evaluate counts as user activity, so it would ask.
     expect(await asks()).toBe(0);
     await page.getByRole("navigation", { name: "Sessions", exact: true }).getByRole("button", { name: /Cache policy/ }).click();
     // The old reset took effect a moment after the click.

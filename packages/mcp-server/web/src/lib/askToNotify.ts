@@ -1,7 +1,7 @@
 let armed = false;
 
 /** Keys that browsers don't count as you acting on the page. */
-const PASSIVE_KEYS = new Set(["Escape", "Shift", "Control", "Alt", "Meta", "Tab", "CapsLock", "Dead", "Unidentified"]);
+const PASSIVE_KEYS = new Set(["Escape", "Shift", "Control", "Alt", "Meta", "CapsLock", "Dead", "Unidentified"]);
 
 function canAsk(event: Event): boolean {
   if (!event.isTrusted) return false;
