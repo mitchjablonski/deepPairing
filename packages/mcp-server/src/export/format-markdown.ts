@@ -1,6 +1,7 @@
 import type { Artifact, Comment, SessionAnnotation } from "@deeppairing/shared";
 import { isNeverApprovedStatus, isNotShippedStatus } from "@deeppairing/shared";
 import { buildTimeline } from "../replay/timeline.js";
+import { pageSpot } from "./page-spot.js";
 import { scrubProse } from "./format-html.js";
 import type { DecisionRecord, PlanReviewRecord } from "../store/store-interface.js";
 import { exteriorDriftParts } from "../mcp/skeleton-drift.js";
@@ -589,6 +590,28 @@ function formatExplainerSections(state: SessionState): string[] {
   return sections;
 }
 
+/** The conversation on a page, earlier versions included (only the newest
+ *  version gets a section). */
+function pageComments(state: SessionState, page: Artifact): string[] {
+  const byId = new Map(state.artifacts.map((a) => [a.id, a]));
+  const versions = new Map<string, Artifact>();
+  for (let a: Artifact | undefined = page; a && !versions.has(a.id); a = a.parentId ? byId.get(a.parentId) : undefined) {
+    if (a !== page && a.status !== "superseded") break;
+    versions.set(a.id, a);
+  }
+  const comments = state.comments.filter((c) => versions.has(c.target.artifactId));
+  if (!comments.length) return [];
+  return [
+    "**Comments:**",
+    ...comments.map((c) => {
+      const on = pageSpot(c.target);
+      const v = versions.get(c.target.artifactId)!;
+      return `- *${c.author}*${on ? ` on ${on}` : ""}${v === page ? "" : ` (v${v.version})`}: ${c.content}`;
+    }),
+    "",
+  ];
+}
+
 /** #680 — page artifacts: title, summary and source. The HTML itself is not
  *  inlined into the report (it renders only in the companion's sandbox). */
 function formatPageSections(state: SessionState): string[] {
@@ -602,6 +625,7 @@ function formatPageSections(state: SessionState): string[] {
     if (content.summary) sections.push(`${content.summary}\n`);
     if (content.concept?.name) sections.push(`**Pattern**: ${content.concept.name}\n`);
     sections.push(`_HTML page${content.sourcePath ? ` from \`${content.sourcePath}\`` : ""}; reviewed in the companion, not inlined here._\n`);
+    sections.push(...pageComments(state, pg));
   }
   return sections;
 }
@@ -876,6 +900,7 @@ function formatReplay(state: SessionState): string {
     return sections.join("\n");
   }
 
+  const spots = new Map(state.comments.map((c) => [`evt_comment_${c.id}`, c.target]));
   sections.push("## Timeline\n");
   for (const event of events) {
     const when = formatTime(event.at);
@@ -892,7 +917,8 @@ function formatReplay(state: SessionState): string {
     } else if (event.kind === "comment_added") {
       const p = event.payload ?? {};
       const who = p.author === "agent" ? "Agent" : p.intent === "question" ? "You asked" : "You";
-      sections.push(`${who}: ${p.content}`);
+      const on = pageSpot(spots.get(event.id));
+      sections.push(`${who}${on ? ` on ${on}` : ""}: ${p.content}`);
     } else if (event.kind === "plan_reviewed") {
       const p = event.payload ?? {};
       if (p.feedback) sections.push(`Feedback: ${p.feedback}`);

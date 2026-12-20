@@ -74,6 +74,7 @@ const DIAGRAM_SNAPSHOT_MAX_OUTPUT_CHARS = Math.ceil(DIAGRAM_SNAPSHOT_MAX_OUTPUT_
 import { sanitizeSnapshotSvg } from "./svg-sanitize.js";
 import { DEFAULT_SCAN_DEPTH } from "../secret-scan.js";
 import { buildTimeline, type TimelineEvent } from "../replay/timeline.js";
+import { pageSpot } from "./page-spot.js";
 import type { DecisionRecord, PlanReviewRecord } from "../store/store-interface.js";
 
 // --- Input shapes -----------------------------------------------------------
@@ -1220,6 +1221,8 @@ function anchorLabel(c: Comment, projectRoot?: string): string {
   if (t.questionIndex != null) bits.push(`open question #${t.questionIndex + 1}`);
   if (t.sectionId) bits.push(`section ${t.sectionId}`);
   if (t.visualId) bits.push(t.region ? "a region of the diagram" : "the diagram");
+  const spot = pageSpot(t);
+  if (spot) bits.push(scrubProse(spot));
   if (Array.isArray(t.anchors) && t.anchors.length > 1) bits.push(`${t.anchors.length} linked locations`);
   return bits.join(" · ");
 }
