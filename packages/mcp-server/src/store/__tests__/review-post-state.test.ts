@@ -205,6 +205,57 @@ describe("posting-specific fresh authorization state", () => {
     expect(open().getReviewPostState().findingVerdicts).toHaveLength(1);
   });
 
+  // Sessions from older versions hold rows today's schema wouldn't accept. The
+  // ordinary comment writer always kept them, so a verdict must not choke on one.
+  describe.each([
+    ["no session id", (row: Record<string, unknown>) => { delete row.sessionId; }],
+    ["no acknowledged flag", (row: Record<string, unknown>) => { delete row.acknowledged; }],
+    ["an older date format", (row: Record<string, unknown>) => { row.createdAt = "2026-01-02 03:04:05"; }],
+  ])("an older comment with %s", (_name, age) => {
+    const seedOld = () => {
+      const store = seed(true);
+      store.addComment({ id: "old", artifactId: "a", author: "human", content: "From an older version" });
+      store.forceFlush();
+      const rows = JSON.parse(fs.readFileSync(file("comments.json"), "utf8"));
+      age(rows[0]);
+      fs.writeFileSync(file("comments.json"), JSON.stringify(rows, null, 2));
+      return rows[0] as Record<string, unknown>;
+    };
+    const saved = () => JSON.parse(fs.readFileSync(file("comments.json"), "utf8")) as Array<{ id: string }>;
+
+    it("doesn't stop new verdicts or notes, and is kept as it was", () => {
+      const old = seedOld();
+      const store = open();
+      triage(store, "vote");
+      store.addComment({ id: "note", artifactId: "a", author: "human", content: "A later note" });
+      store.forceFlush();
+      expect(saved().map((c) => c.id)).toEqual(["old", "vote", "note"]);
+      expect(saved()[0]).toEqual(old);
+    });
+
+    it("doesn't stop notes saving after a posting check", () => {
+      seedOld();
+      const store = open();
+      try { store.getReviewPostState(); } catch { /* refusing to post is allowed */ }
+      store.addComment({ id: "note", artifactId: "a", author: "human", content: "A later note" });
+      store.forceFlush();
+      expect(saved().map((c) => c.id)).toEqual(["old", "note"]);
+    });
+  });
+
+  it("posts beside an older note with no session id, but never past a verdict with none", () => {
+    const store = seed(true);
+    store.addComment({ id: "old", artifactId: "a", author: "human", content: "From an older version" });
+    triage(store, "vote");
+    const rows = JSON.parse(fs.readFileSync(file("comments.json"), "utf8"));
+    delete rows[0].sessionId;
+    fs.writeFileSync(file("comments.json"), JSON.stringify(rows));
+    expect(open().getReviewPostState().findingVerdicts.map((c) => c.id)).toEqual(["vote"]);
+    delete rows[1].sessionId;
+    fs.writeFileSync(file("comments.json"), JSON.stringify(rows));
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
   it.each(["{broken", "{}", '[{"reviewId":1}]'])("refuses corrupt or invalid posting history: %s", bytes => {
     const store = seed(true);
     fs.writeFileSync(file("posted-reviews.json"), bytes);

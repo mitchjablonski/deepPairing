@@ -87,6 +87,12 @@ const DeliveryCommentFields = RetirementCommentFields.extend({
   // #727 — delivery compares the re-anchor count, so it must be a list.
   reanchors: z.array(z.object({}).passthrough()).optional(),
 });
+// Posting reads rows older versions wrote without a session id. Verdict rows
+// still have to satisfy the full CommentSchema (readPostingVerdicts).
+const PostingCommentFields = DeliveryCommentFields.extend({ sessionId: z.string().optional() });
+// What every saved row needs to be merged by id. A new verdict keeps the rest
+// of an older row untouched, as the ordinary comment writer does.
+const SavedCommentFields = z.object({ id: z.string().min(1) }).passthrough();
 
 class IncompleteFindingHistoryError extends Error {
   constructor() {
@@ -98,7 +104,7 @@ class IncompleteFindingHistoryError extends Error {
 
 function isFindingTriage(c: Comment): boolean {
   return c.author === "human" && c.parentCommentId == null &&
-    c.target.sectionId === "verdict" && c.target.findingIndex != null;
+    c.target?.sectionId === "verdict" && c.target.findingIndex != null;
 }
 
 /** #486 — one cross-project mirror refused by a busy ledger lock, queued in
@@ -799,10 +805,11 @@ export class FileStore implements IStore {
   /** An uncertain attempt must announce its truth once a retry confirms persistence. */
   private unannouncedRetirements = new Map<string, string | undefined>();
 
-  private validateRetirementComments(raw: unknown, fields = RetirementCommentFields): Comment[] {
+  private validateRetirementComments(raw: unknown, fields: z.ZodTypeAny = RetirementCommentFields): Comment[] {
     if (!Array.isArray(raw) || raw.some((c: unknown) => !fields.safeParse(c).success) ||
       new Set(raw.map((c: Comment) => c.id)).size !== raw.length ||
-      raw.some((c: Comment) => c.sessionId !== this.sessionId)) {
+      (fields !== SavedCommentFields && raw.some((c: Comment) => c.sessionId !== this.sessionId &&
+        !(fields === PostingCommentFields && c.sessionId === undefined)))) {
       throw Object.assign(new Error("Retirement feedback remains unreadable; original comments were not overwritten."), { code: "ERETIREMENTFEEDBACKUNKNOWN" });
     }
     // Validation only: preserve original records/unknown fields, never normalize.
@@ -1843,7 +1850,7 @@ export class FileStore implements IStore {
       // response. Commit before returning or waking observers. Keep unrelated
       // pending comments and concurrent writers via the existing locked merge.
       const save = () => {
-        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, SavedCommentFields);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
@@ -1852,7 +1859,7 @@ export class FileStore implements IStore {
         // it continues to block posting even after a restart.
         const floor = this.readFindingTriageFloor();
         if (floor === null) {
-          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+          this.writeDurableComments([...merged, comment], filePath, diskBytes, { clearRetirementBlock: false });
           return;
         }
         // A warm writer can also know about legacy votes with no marker.
@@ -1869,7 +1876,7 @@ export class FileStore implements IStore {
         const floorPath = path.join(this.sessionDir(), "finding-verdict-count.json");
         writeJsonAtomic(floorPath, count + 1);
         try {
-          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+          this.writeDurableComments([...merged, comment], filePath, diskBytes, { clearRetirementBlock: false });
         } catch (error) {
           writeJsonAtomic(floorPath, count);
           throw error;
@@ -2004,7 +2011,8 @@ export class FileStore implements IStore {
     return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes, current };
   }
 
-  private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields, { forFindingWrite = false } = {}) {
+  private readDurableComments(allowBuffered: boolean, fields: z.ZodTypeAny = RetirementCommentFields) {
+    const forFindingWrite = fields === SavedCommentFields;
     const file = "comments.json";
     const filePath = path.join(this.sessionDir(), file);
     let diskBytes: string | undefined;
@@ -2018,8 +2026,10 @@ export class FileStore implements IStore {
       try { return this.validateRetirementComments(read(), fields); }
       catch (error) {
         // Keep a subsequent ordinary timer flush from salvaging this exact
-        // malformed collection before the operator repairs it.
-        this.retirementFeedbackBlocked = true;
+        // malformed collection before the operator repairs it. A verdict or a
+        // posting check never owed that: refusing one must not also stop the
+        // person's ordinary comments from saving.
+        if (!forFindingWrite && fields !== PostingCommentFields) this.retirementFeedbackBlocked = true;
         throw error;
       }
     };
@@ -5281,7 +5291,7 @@ export class FileStore implements IStore {
    * cannot be reconciled by guessing which writer saw the human last. */
   private readPostingVerdicts(): Comment[] {
     try {
-      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
+      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, PostingCommentFields);
       if (diskBytes !== undefined) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();
