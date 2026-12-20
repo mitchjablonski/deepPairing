@@ -64,7 +64,9 @@ describe("posting-specific fresh authorization state", () => {
     triage(store, "first");
     fs.writeFileSync(file("finding-verdict-count.json"), "2");
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
-    expect(() => triage(store, "next")).toThrow(/incomplete/i);
+    expect(triage(store, "next").id).toBe("next");
+    expect(fs.readFileSync(file("finding-verdict-count.json"), "utf8").trim()).toBe("3");
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
   it("does not acknowledge or retain a failed verdict write when another writer owns the lock", () => {
@@ -107,7 +109,31 @@ describe("posting-specific fresh authorization state", () => {
     fs.unlinkSync(file("comments.json"));
     const cold = open();
     expect(() => cold.getReviewPostState()).toThrow(/finding verdicts/i);
-    expect(() => triage(cold, "next")).toThrow(/incomplete/i);
+    expect(triage(cold, "next").id).toBe("next");
+    expect(open().getCommentsForArtifact("a").map(c => c.id)).toEqual(["next"]);
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("keeps accepting votes after a row was lost without filling the gap in posting history", () => {
+    const store = seed(true);
+    triage(store, "lost");
+    const kept = triage(store, "kept");
+    fs.writeFileSync(file("comments.json"), JSON.stringify([kept]));
+    triage(open(), "third");
+    triage(open(), "fourth", "Approved");
+    const reader = open();
+    expect(reader.getCommentsForArtifact("a").map(c => c.id)).toEqual(["kept", "third", "fourth"]);
+    expect(JSON.parse(fs.readFileSync(file("finding-verdict-count.json"), "utf8"))).toBe(4);
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("allows triage but preserves an invalid count marker for repair", () => {
+    const store = seed(true);
+    fs.writeFileSync(file("finding-verdict-count.json"), "{broken");
+    triage(store, "new");
+    expect(open().getCommentsForArtifact("a").map(c => c.id)).toEqual(["new"]);
+    expect(fs.readFileSync(file("finding-verdict-count.json"), "utf8")).toBe("{broken");
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
   it("keeps unrelated legacy feedback readable and refuses triage after disposal", () => {

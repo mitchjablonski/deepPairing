@@ -1836,11 +1836,18 @@ export class FileStore implements IStore {
       // pending comments and concurrent writers via the existing locked merge.
       withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
         const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
-        const count = merged.filter(isFindingTriage).length;
-        this.checkFindingTriageCount(count);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
+        // Missing history must stop *posting*, never the person's next vote.
+        // Carry any shortfall forward. Leave a malformed marker untouched so
+        // it continues to block posting even after a restart.
+        const floor = this.readFindingTriageFloor();
+        if (floor === null) {
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+          return;
+        }
+        const count = Math.max(floor, merged.filter(isFindingTriage).length);
         // Reserve the lower bound first. The atomic comments rename is the
         // commit point: no fallible sidecar write after the vote goes live.
         // A crash in between (or a failed rollback) blocks posting until
@@ -5227,17 +5234,17 @@ export class FileStore implements IStore {
   /** Legacy sessions can legitimately have no comments file. Once this
    * writer has acknowledged triage, a fresh CLI must detect a lost file
    * even without a previous read in this process. Called under flush lock. */
-  private checkFindingTriageCount(count: number): void {
+  private readFindingTriageFloor(): number | null {
     let raw: string;
     try { raw = fs.readFileSync(path.join(this.sessionDir(), "finding-verdict-count.json"), "utf8"); }
     catch (error) {
-      if (errorCode(error) === "ENOENT") return;
+      if (errorCode(error) === "ENOENT") return 0;
       throw error;
     }
-    const floor: unknown = JSON.parse(raw);
-    if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0 || count < floor) {
-      throw new Error("Finding verdict history is incomplete. Restore the session before continuing.");
-    }
+    let floor: unknown;
+    try { floor = JSON.parse(raw); }
+    catch { return null; }
+    return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
   }
 
   /** Caller holds the session flush lock. A pending or lost local verdict
@@ -5247,7 +5254,8 @@ export class FileStore implements IStore {
       const { disk, baseline, local, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
       if (diskBytes !== undefined) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
-      this.checkFindingTriageCount(rows.length);
+      const floor = this.readFindingTriageFloor();
+      if (floor === null || rows.length < floor) throw new Error("Finding verdict history is incomplete.");
       const identity = (c: Comment) => JSON.stringify([
         c.target.artifactId, c.target.findingIndex, c.target.evidenceIndex, c.target.lineStart, c.content, c.createdAt, c.findingTriageVersion,
       ]);
