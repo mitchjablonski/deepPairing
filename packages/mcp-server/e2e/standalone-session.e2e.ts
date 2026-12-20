@@ -715,7 +715,7 @@ test("standalone one-shot present page --file stays live for browser commenting 
   }
 });
 
-test("companion honors ?artifact=<id> deep link from present page receipts and falls back with a toast for unknown or closed ids (#838)", async ({ page }) => {
+test("companion honors ?artifact=<id> from page receipts and explains unknown or closed ids (#838)", async ({ page }) => {
   test.setTimeout(60_000);
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "dp-artifact-deeplink-")));
   const home = path.join(root, "home");
@@ -766,11 +766,13 @@ test("companion honors ?artifact=<id> deep link from present page receipts and f
     await expect(pane2.getByTestId("page-artifact").frameLocator("iframe").getByRole("heading", { name: "Page Two" })).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(`[data-artifact-item="${r2.artifactId}"]`)).toHaveAttribute("aria-current", "true");
 
-    // Unknown artifact id falls back to the session view with an informational toast.
+    // An unknown artifact falls back to the session view with a notice.
     const unknownUrl = new URL(r2.companionUrl);
     unknownUrl.searchParams.set("artifact", "art_does_not_exist");
     await Promise.all([companionHydrated(), page.goto(unknownUrl.href)]);
-    await expect(page.getByText("Artifact not found in this session")).toBeVisible({ timeout: 15_000 });
+    const notice = page.getByTestId("artifact-link-notice");
+    await expect(notice.getByRole("status")).toContainText("Artifact not found in this session", { timeout: 15_000 });
+    await expect(notice.getByRole("status")).toContainText("Ask for a new link that includes both the session and the artifact.");
 
     // Approve page 2, then open its artifactUrl cleanly: closed artifacts fall back to session view with toast.
     await Promise.all([companionHydrated(), page.goto(r2.artifactUrl)]);

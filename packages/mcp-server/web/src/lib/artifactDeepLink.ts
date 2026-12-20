@@ -95,9 +95,16 @@ export function parseArtifactDeepLink(search: string): ArtifactDeepLinkQuery {
   };
 }
 
+const ARTIFACT_NOT_FOUND = {
+  action: "fallback",
+  reason: "not_found",
+  title: "Artifact not found in this session",
+  body: "Ask for a new link that includes both the session and the artifact.",
+} as const;
+
 /**
  * #838 slice 1 — decide when an `?artifact=<id>` deep link can select its
- * target or fall back to the session view with a toast. When `?session=` is
+ * target or fall back to the session view with an explanation. When `?session=` is
  * present, waits until that exact session (live or replay) has hydrated so an
  * earlier default/other session's frame never satisfies or fails the lookup.
  */
@@ -116,14 +123,7 @@ export function resolveArtifactDeepLink(input: ResolveArtifactDeepLinkInput): Ar
   if (!requestedArtifactId) return { action: "none" };
 
   if (requestedSessionId !== null) {
-    if (replayFailed) {
-      return {
-        action: "fallback",
-        reason: "not_found",
-        title: "Artifact not found in this session",
-        body: "Showing the session view instead.",
-      };
-    }
+    if (replayFailed) return ARTIFACT_NOT_FOUND;
     if (replayActive) {
       if (replaySessionId !== requestedSessionId) return { action: "wait" };
     } else if (!hydrated || currentSessionId !== requestedSessionId) {
@@ -141,14 +141,7 @@ export function resolveArtifactDeepLink(input: ResolveArtifactDeepLinkInput): Ar
       (effectiveSessionId === null || artifact.sessionId === effectiveSessionId),
   );
 
-  if (!target) {
-    return {
-      action: "fallback",
-      reason: "not_found",
-      title: "Artifact not found in this session",
-      body: "Showing the session view instead.",
-    };
-  }
+  if (!target) return ARTIFACT_NOT_FOUND;
 
   if (isClosedDeepLinkStatus(target.status)) {
     return {

@@ -352,6 +352,11 @@ function LiveApp() {
    */
   const [pendingArtifactDeepLink, setPendingArtifactDeepLink] = useState<string | null>(initialDeepLink.artifactId);
   const [deepLinkReplayFailed, setDeepLinkReplayFailed] = useState(false);
+  const [artifactLinkNotice, setArtifactLinkNotice] = useState<{
+    title: string;
+    body: string;
+    transition: SessionTransitionToken;
+  } | null>(null);
   const [deepLinkScrollTarget, setDeepLinkScrollTarget] = useState<{
     artifactId: string;
     navigationEpoch: number;
@@ -433,7 +438,7 @@ function LiveApp() {
 
   useEffect(() => {
     // #838 — FocusView resolves its own artifact (owner-checked) and renders
-    // its own not-found state; no sidebar select, no fallback toast.
+    // its own not-found state; no sidebar select or full-companion notice.
     if (focusParams) return;
     if (pendingDeepLinkReplay || !pendingArtifactDeepLink) return;
     const outcome = resolveArtifactDeepLink({
@@ -462,11 +467,15 @@ function LiveApp() {
       });
       return;
     }
-    useToastStore.getState().push({
-      kind: "info",
-      title: outcome.title,
-      body: outcome.body,
-    });
+    if (outcome.reason === "not_found") {
+      setArtifactLinkNotice({
+        title: outcome.title,
+        body: outcome.body,
+        transition: captureSessionTransition(replayOn ? replaySessionId : sessionId),
+      });
+    } else {
+      useToastStore.getState().push({ kind: "info", title: outcome.title, body: outcome.body });
+    }
   }, [
     focusParams,
     pendingDeepLinkReplay,
@@ -1265,6 +1274,23 @@ function LiveApp() {
             always-present session bar, far from the composer. */}
         <ProvenanceChip provenance={provenance} className="ml-auto" />
       </nav>
+
+      {artifactLinkNotice && isCurrentSessionTransition(artifactLinkNotice.transition) && (
+        <div data-testid="artifact-link-notice" className="flex shrink-0 items-start gap-3 border-b border-border-default bg-surface-secondary px-3 py-2 text-xs">
+          <p role="status" className="min-w-0 flex-1 text-text-secondary">
+            <strong className="mr-2 font-medium text-text-primary">{artifactLinkNotice.title}</strong>{" "}
+            {artifactLinkNotice.body}
+          </p>
+          <button
+            type="button"
+            aria-label="Dismiss artifact link notice"
+            onClick={() => setArtifactLinkNotice(null)}
+            className="shrink-0 rounded px-1 text-text-secondary hover:text-text-primary focus-visible:ring-1 focus-visible:ring-accent-blue"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* #457 D6 — merge the OTHER live sessions' artifacts at App level. It
           lived inside ArtifactPanel, which mounts only once the BOUND session
