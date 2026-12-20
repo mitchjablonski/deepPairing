@@ -858,8 +858,14 @@ export class FileStore implements IStore {
       const filePath = path.join(this.sessionDir(), file);
       const diskBytes = fs.readFileSync(filePath, "utf8");
       const disk = this.validateRetirementComments(JSON.parse(diskBytes));
-      const pending = this.validateRetirementComments(local);
-      const merged = this.validateRetirementComments(mergeSessionRecords(JSON.parse(baseline) as Comment[], pending, disk, (c) => c.id));
+      const before = JSON.parse(baseline) as Comment[];
+      // A cold load can retain duplicate IDs. If the original rows are
+      // unchanged, keep the repaired disk rows and validate only the new
+      // suffix against them. Never deduplicate a collision with a new note.
+      const repairedPrefix = !this.isMergeable(before) && JSON.stringify(local.slice(0, before.length)) === baseline;
+      const merged = this.validateRetirementComments(repairedPrefix
+        ? [...disk, ...local.slice(before.length)]
+        : mergeSessionRecords(before, this.validateRetirementComments(local), disk, (c) => c.id));
       const bytes = JSON.stringify(merged, null, 2);
       if (diskBytes !== bytes) writeStringAtomic(filePath, bytes);
       // Install recovered external input even when the old local array was clean.

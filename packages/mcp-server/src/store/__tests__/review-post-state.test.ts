@@ -285,6 +285,9 @@ describe("posting-specific fresh authorization state", () => {
     expect(fs.readFileSync(commentsPath, "utf8")).toBe(damaged);
     expect(writer.getComment(pending.id)).toEqual(pending);
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+    // A check on the writer itself sets the stricter feedback guard. Its
+    // damaged cold baseline must not prevent retry after disk repair.
+    expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
 
     fs.writeFileSync(commentsPath, repaired);
     writer.forceFlush();
