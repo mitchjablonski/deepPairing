@@ -1,0 +1,1 @@
+import{C as e}from"./artifact-BlYx8czu.js";import{tt as t}from"./index-i7_FL28Q.js";function n(n){let r=t(n,e(e=>e.active));return r===`closed`||r===`frozen`}export{n as t};

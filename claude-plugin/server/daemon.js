@@ -31566,9 +31566,9 @@ var MergeableCommentFields = external_exports.object({
   sessionId: external_exports.string().optional(),
   target: external_exports.object({ artifactId: external_exports.string().min(1) }).passthrough()
 }).passthrough();
-var IncompleteFindingHistoryError = class extends Error {
-  constructor() {
-    super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. Check GitHub for an earlier post before sending again.");
+var FindingHistoryError = class extends Error {
+  constructor(reason) {
+    super(reason === "incomplete" ? "Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. Check GitHub for an earlier post before sending again." : "Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
   }
 };
 function hasCommentIdentityDamage(raw2) {
@@ -31578,6 +31578,15 @@ function hasCommentIdentityDamage(raw2) {
     ids.add(row.id);
     return false;
   });
+}
+function parseFindingTriageFloor(raw2) {
+  let floor;
+  try {
+    floor = JSON.parse(raw2);
+  } catch {
+    return null;
+  }
+  return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
 }
 function isFindingTriage(c) {
   return c.author === "human" && c.parentCommentId == null && c.target.sectionId === "verdict" && c.target.findingIndex != null;
@@ -35845,13 +35854,7 @@ var FileStore = class _FileStore {
       if (errorCode(error51) === "ENOENT") return 0;
       throw error51;
     }
-    let floor;
-    try {
-      floor = JSON.parse(raw2);
-    } catch {
-      return null;
-    }
-    return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+    return parseFindingTriageFloor(raw2);
   }
   /** Caller holds the session flush lock. A pending or lost local verdict
    * cannot be reconciled by guessing which writer saw the human last. */
@@ -35861,7 +35864,7 @@ var FileStore = class _FileStore {
       if (diskBytes !== void 0) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();
-      if (floor === null || rows.length < floor) throw new IncompleteFindingHistoryError();
+      if (floor === null || rows.length < floor) throw new FindingHistoryError("incomplete");
       const identity = (c) => JSON.stringify([
         c.target.artifactId,
         c.target.findingIndex,
@@ -35888,8 +35891,8 @@ var FileStore = class _FileStore {
       this.observedFindingVerdicts = persisted;
       return rows;
     } catch (error51) {
-      if (error51 instanceof IncompleteFindingHistoryError) throw error51;
-      throw new Error("Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
+      if (error51 instanceof FindingHistoryError) throw error51;
+      throw new FindingHistoryError("unverified");
     }
   }
   /** Read permission-bearing state under the cooperating writers' claim without
@@ -51106,7 +51109,12 @@ function createDaemonRoutes(sessions, sessionMeta, createSession, broadcast, log
   app.get("/api/internal/sessions/:sessionId/review-post-state", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
     if (!r.ok) return r.response;
-    return c.json(r.store.getReviewPostState());
+    try {
+      return c.json(r.store.getReviewPostState());
+    } catch (error51) {
+      if (!(error51 instanceof FindingHistoryError)) throw error51;
+      return c.json({ error: error51.message, code: ERROR_CODES.review_post_conflict }, 409);
+    }
   });
   app.get("/api/internal/sessions/:sessionId/metrics", (c) => {
     const r = requireStore(c, c.req.param("sessionId"));
