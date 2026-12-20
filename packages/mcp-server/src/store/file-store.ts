@@ -1886,8 +1886,8 @@ export class FileStore implements IStore {
         // The vote is already on disk. Returning a failed save would roll
         // back the chip and invite a duplicate retry. Leave the lock alone:
         // later writes must still establish ownership in the normal way.
-        console.error("[deepPairing] Finding verdict saved, but session lock cleanup failed. " +
-          "Check the session with deeppairing doctor before further writes.", errorCode(error));
+        console.error("[deepPairing] Finding verdict saved, but the session lock could not be released. " +
+          "Restart deepPairing if later changes to this session fail to save.", errorCode(error));
       }
     } else {
       this.comments.push(comment);

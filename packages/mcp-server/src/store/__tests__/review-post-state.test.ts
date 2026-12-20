@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { FileStore } from "../file-store.js";
@@ -69,7 +70,7 @@ describe("posting-specific fresh authorization state", () => {
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
-  it("returns the committed vote if releasing the session lock fails after the rename", () => {
+  it("returns the committed vote on lock cleanup failure and recovers it after the owner exits", () => {
     const store = seed(true);
     const lock = file(".flush.lock");
     const unlink = fs.unlinkSync;
@@ -83,14 +84,22 @@ describe("posting-specific fresh authorization state", () => {
       expect(saved.id).toBe("committed");
       expect(store.getCommentsForArtifact("a")).toEqual([saved]);
       expect(JSON.parse(fs.readFileSync(file("comments.json"), "utf8"))).toEqual([saved]);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/verdict saved.*lock cleanup failed/i), "EIO");
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/verdict saved.*lock.*restart deepPairing/i), "EIO");
       expect(fs.existsSync(lock)).toBe(true);
     } finally {
       failCleanup.mockRestore();
       warn.mockRestore();
-      if (fs.existsSync(lock)) fs.unlinkSync(lock);
     }
-    expect(open().getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["committed"]);
+    // Model a daemon restart with the PID of an exited child. Leave recovery
+    // of the stranded lock to the next writer, including its ownership checks.
+    const owner = JSON.parse(fs.readFileSync(lock, "utf8"));
+    expect(owner.pid).toBe(process.pid);
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    expect(exited.status).toBe(0);
+    fs.writeFileSync(lock, JSON.stringify({ ...owner, pid: exited.pid, processStartTime: null }));
+    triage(open(), "next", "Approved");
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(open().getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["committed", "next"]);
   });
 
   it("merges a second writer's verdict and each writer's pending notes exactly once", () => {
