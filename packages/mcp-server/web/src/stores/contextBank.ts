@@ -87,7 +87,8 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
     const generation = ++loadGeneration;
     const base = apiBase();
     const query = fresh ? "?fresh=1" : "";
-    set({ loading: true, error: null });
+    // A fresh read must verify the destination again before it can be used.
+    set((state) => ({ loading: true, error: null, peers: fresh ? [] : state.peers }));
     try {
       const res = await apiGet(`${base}/api/context-bank${query}`);
       if (!res.ok) throw new Error(`Request failed (${res.status})`);

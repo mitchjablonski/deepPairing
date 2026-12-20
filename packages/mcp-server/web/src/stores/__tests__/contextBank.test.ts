@@ -59,7 +59,10 @@ describe("context bank refreshes", () => {
     { fresh: false, query: "" },
     { fresh: true, query: "?fresh=1" },
   ])("uses fresh=$fresh for both reads and publishes the bank before the peer sweep", async ({ fresh, query }) => {
+    useContextBankStore.setState({ peers: olderPeers.projects });
+    const priorTarget = fresh ? null : "localhost:3901";
     const load = store().load(fresh ? { fresh } : undefined);
+    expect(hostForProject(store().peers, projectRoot)).toBe(priorTarget);
     const bank = await nextRequest();
     expect(bank.url).toBe("/api/context-bank" + query);
     expect(store().loading).toBe(true);
@@ -67,6 +70,7 @@ describe("context bank refreshes", () => {
     const peers = await nextRequest();
     expect(peers.url).toBe("/api/projects" + query);
     expect(store()).toMatchObject({ bank: newerBank, loading: false, error: null });
+    expect(hostForProject(store().peers, projectRoot)).toBe(priorTarget);
     peers.respond(newerPeers);
     await load;
 
