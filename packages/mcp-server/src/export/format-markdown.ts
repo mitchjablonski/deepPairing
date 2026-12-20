@@ -11,6 +11,7 @@ import {
   findingVerdict,
   placeFindingComments,
   normalizeConceptKey,
+  coerceDecisionContent,
   coercePlanContent,
   coerceResearchContent,
   coerceReasoningContent,
@@ -334,9 +335,10 @@ function mdTableCell(text: string): string {
 
 /** A fenced block whose fence outlasts any backtick run in `body`. */
 function fencedBlock(lang: string, body: string): string {
-  const longest = Math.max(0, ...Array.from(body.matchAll(/`+/g), (m) => m[0].length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}${lang}\n${body.replace(/\n+$/, "")}\n${fence}`;
+  let length = 3;
+  for (const [run] of body.matchAll(/`+/g)) length = Math.max(length, run.length + 1);
+  const fence = "`".repeat(length);
+  return `${fence}${lang}\n${body}\n${fence}`;
 }
 
 function skeletonDriftLine(plan: Artifact, drift: SkeletonExportDrift | undefined): string {
@@ -371,7 +373,7 @@ function skeletonPlanPrSection(
   out.push("");
   const diagram = content.visuals?.find((v) => v.kind === "diagram" && typeof v.source === "string" && v.source.trim());
   if (diagram?.source) {
-    out.push(fencedBlock("mermaid", diagram.source));
+    out.push(fencedBlock("mermaid", diagram.source.replace(/\n+$/, "")));
     out.push("");
   }
   out.push(skeletonDriftLine(plan, drift));
@@ -649,7 +651,7 @@ function formatLineRange(start: number, end?: number): string {
 }
 
 /** Human-readable description of what a comment targets, for full markdown exports. */
-function commentTargetLabel(c: Comment, opts?: { decisionOptions?: any[] }): string | undefined {
+function commentTargetLabel(c: Comment, optionTitle?: string): string | undefined {
   const t = c.target;
   if (!t) return undefined;
   const bits: string[] = [];
@@ -671,8 +673,7 @@ function commentTargetLabel(c: Comment, opts?: { decisionOptions?: any[] }): str
   if (t.alternativeIndex != null) bits.push(`alternative #${t.alternativeIndex + 1}`);
   if (t.requirementId) bits.push(`requirement ${t.requirementId}`);
   if (t.optionId) {
-    const opt = opts?.decisionOptions?.find((o: any) => o.id === t.optionId);
-    bits.push(opt?.title ? `option "${opt.title}"` : `option ${t.optionId}`);
+    bits.push(optionTitle ? `option "${optionTitle}"` : `option ${t.optionId}`);
   }
   if (t.questionIndex != null) bits.push(`open question #${t.questionIndex + 1}`);
   if (t.sectionId) bits.push(`section ${t.sectionId}`);
@@ -700,9 +701,9 @@ function collectVersionChain(state: SessionState, head: Artifact): Map<string, A
 
 function formatCommentLine(
   c: Comment,
-  opts?: { decisionOptions?: any[]; versionLabel?: string; indent?: string },
+  opts?: { optionTitle?: string; versionLabel?: string; indent?: string },
 ): string {
-  const on = commentTargetLabel(c, opts);
+  const on = commentTargetLabel(c, opts?.optionTitle);
   const v = opts?.versionLabel ?? "";
   return `${opts?.indent ?? ""}- *${c.author}*${on ? ` on ${on}` : ""}${v}: ${c.content}`;
 }
@@ -712,7 +713,7 @@ function formatCommentLine(
 function artifactComments(
   state: SessionState,
   artifactOrId: Artifact | string,
-  opts?: { decisionOptions?: any[]; renderedIds?: Set<string> },
+  opts?: { renderedIds?: Set<string> },
 ): string[] {
   const head = typeof artifactOrId === "string" ? undefined : artifactOrId;
   const versions = head ? collectVersionChain(state, head) : undefined;
@@ -727,7 +728,14 @@ function artifactComments(
     ...comments.map((c) => {
       const v = versions?.get(c.target.artifactId);
       const versionLabel = v && head && v !== head ? ` (v${v.version})` : "";
-      return formatCommentLine(c, { decisionOptions: opts?.decisionOptions, versionLabel });
+      // An option ID can be reused for different choices across revisions.
+      const optionId = c.target.optionId;
+      const originalOptions = optionId
+        ? state.decisions.find((d) => d.artifactId === c.target.artifactId)?.options ??
+          (v?.type === "decision" ? coerceDecisionContent(v.content).options : undefined)
+        : undefined;
+      const optionTitle = originalOptions?.find((option) => option.id === optionId)?.title;
+      return formatCommentLine(c, { optionTitle, versionLabel });
     }),
     "",
   ];
@@ -930,14 +938,14 @@ function formatFull(state: SessionState): string {
         sections.push(`- ${marker} **${o.title}** (${o.effort} effort, ${o.risk} risk): ${o.description ?? ""}`);
       }
       sections.push("");
-      sections.push(...artifactComments(state, owner ?? d.artifactId, { decisionOptions: d.options, renderedIds }));
+      sections.push(...artifactComments(state, owner ?? d.artifactId, { renderedIds }));
     }
     for (const { artifact, rec } of unresolvedCommentedDecisions) {
       sections.push(`### ${rec?.context ?? artifact.title}\n`);
       const dNote = rejectionNote(artifact);
       if (dNote) sections.push(dNote);
       sections.push(`**Status**: ${artifact.status}\n`);
-      sections.push(...artifactComments(state, artifact, { decisionOptions: rec?.options, renderedIds }));
+      sections.push(...artifactComments(state, artifact, { renderedIds }));
     }
   }
 
@@ -1411,12 +1419,8 @@ function formatPrComments(state: SessionState): string {
           if (location) sections.push(`> \`${location}\``);
         }
         if (ev.snippet) {
-          const lang = ev.language ?? "";
-          sections.push("> ```" + lang);
-          for (const line of ev.snippet.split("\n")) {
-            sections.push("> " + line);
-          }
-          sections.push("> ```");
+          const excerpt = fencedBlock(ev.language ?? "", ev.snippet);
+          for (const line of excerpt.split("\n")) sections.push("> " + line);
         }
         if (ev.explanation) {
           sections.push(`> ${ev.explanation}`);
