@@ -87,6 +87,10 @@ const DeliveryCommentFields = RetirementCommentFields.extend({
   // #727 — delivery compares the re-anchor count, so it must be a list.
   reanchors: z.array(z.object({}).passthrough()).optional(),
 });
+// A new verdict may coexist with legacy comments that never recorded an
+// owner. Only the finding writer can carry them through, without backfilling
+// ownership or treating those comments as suitable for posting or delivery.
+const FindingWriteCommentFields = DeliveryCommentFields.extend({ sessionId: z.string().optional() });
 
 class IncompleteFindingHistoryError extends Error {
   constructor() {
@@ -799,10 +803,13 @@ export class FileStore implements IStore {
   /** An uncertain attempt must announce its truth once a retry confirms persistence. */
   private unannouncedRetirements = new Map<string, string | undefined>();
 
-  private validateRetirementComments(raw: unknown, fields = RetirementCommentFields): Comment[] {
+  private validateRetirementComments(
+    raw: unknown, fields: typeof RetirementCommentFields | typeof FindingWriteCommentFields = RetirementCommentFields,
+  ): Comment[] {
+    const allowOmittedOwner = fields === FindingWriteCommentFields;
     if (!Array.isArray(raw) || raw.some((c: unknown) => !fields.safeParse(c).success) ||
       new Set(raw.map((c: Comment) => c.id)).size !== raw.length ||
-      raw.some((c: Comment) => c.sessionId !== this.sessionId)) {
+      raw.some((c: Comment) => c.sessionId !== this.sessionId && !(allowOmittedOwner && c.sessionId === undefined))) {
       throw Object.assign(new Error("Retirement feedback remains unreadable; original comments were not overwritten."), { code: "ERETIREMENTFEEDBACKUNKNOWN" });
     }
     // Validation only: preserve original records/unknown fields, never normalize.
@@ -2014,8 +2021,9 @@ export class FileStore implements IStore {
       // lower bound. No other caller can continue after observed file loss.
       if (errorCode(error) !== "ENOENT" || !allowBuffered || (this.observedRecordFiles.has(file) && !forFindingWrite)) throw error;
     }
+    const schema = forFindingWrite ? FindingWriteCommentFields : fields;
     const validate = (read: () => unknown) => {
-      try { return this.validateRetirementComments(read(), fields); }
+      try { return this.validateRetirementComments(read(), schema); }
       catch (error) {
         // Keep a subsequent ordinary timer flush from salvaging this exact
         // malformed collection before the operator repairs it.
@@ -2026,7 +2034,7 @@ export class FileStore implements IStore {
     const disk = validate(() => JSON.parse(diskBytes ?? "[]"));
     const local = validate(() => this.comments);
     const baseline = JSON.parse(this.recordBaselines[file] ?? "[]") as Comment[];
-    const merged = this.validateRetirementComments(mergeSessionRecords(baseline, local, disk, (c) => c.id), fields);
+    const merged = this.validateRetirementComments(mergeSessionRecords(baseline, local, disk, (c) => c.id), schema);
     return { disk, local, baseline, merged, filePath, diskBytes };
   }
 
