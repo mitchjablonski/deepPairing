@@ -29,7 +29,7 @@ interface SessionState {
     context: string;
     /** M1.1 — optional short fork-naming title (preferred for headings). */
     title?: string;
-    options: any[];
+    options: Array<{ id: string; title: string; description?: string; effort?: string; risk?: string }>;
     response?: { optionId: string; reasoning?: string };
     rejection?: DecisionRecord["rejection"];
     createdAt: string;
@@ -382,8 +382,14 @@ function formatAdr(state: SessionState): string {
   const sections: string[] = [];
   // Decision records outlive the artifacts that asked for them. A superseded
   // choice is history even when its replacement has not been answered yet.
+  // revise_artifact creates the child before closing its parent and recording
+  // the next question. Honor that link immediately, as classifyClosedDecision does.
+  const owners = new Map(state.artifacts.map((a) => [a.id, a]));
+  const replaced = new Set(state.artifacts.filter((a) =>
+    a.type === "decision" && a.sessionId === state.sessionId && a.parentId && a.parentId !== a.id,
+  ).map((a) => a.parentId));
   const current = state.decisions.filter((d) =>
-    !d.rejection && !isNotShippedStatus(decisionOwningArtifact(state, d)?.status));
+    !d.rejection && !replaced.has(d.artifactId) && !isNotShippedStatus(owners.get(d.artifactId)?.status));
   const resolved = current.flatMap((d) => {
     const chosen = d.response && d.options.find((o) => o.id === d.response?.optionId);
     return chosen ? [{ d, chosen }] : [];
@@ -408,13 +414,13 @@ function formatAdr(state: SessionState): string {
   const research = state.artifacts.filter((a) => a.type === "research" && isShippedArtifact(a));
   if (research.length > 0) {
     sections.push("## Context\n");
+    const groupResearch = research.some((r) => isNeverApprovedStatus(r.status));
     for (const r of research) {
       const content = coerceResearchContent(r.content);
-      const marker = unapprovedMdMarker(r);
-      if (marker) sections.push(`### ${r.title}${marker}\n`);
+      if (groupResearch) sections.push(`### ${r.title}${unapprovedMdMarker(r)}\n`);
       if (content.summary) sections.push(neutralizeVoice(content.summary) + "\n");
       for (const f of content.findings ?? []) {
-        sections.push(`### ${f.title ?? f.category}\n`);
+        sections.push(`${groupResearch ? "####" : "###"} ${f.title ?? f.category}\n`);
         sections.push(neutralizeVoice(f.detail));
         if (f.impact) sections.push(`\n**Impact**: ${neutralizeVoice(f.impact)}`);
         sections.push("");
@@ -446,9 +452,9 @@ function formatAdr(state: SessionState): string {
   const plans = state.artifacts.filter((a) => a.type === "plan" && isShippedArtifact(a));
   if (plans.length > 0) {
     sections.push("## Consequences\n");
+    const groupPlans = plans.some((plan) => isNeverApprovedStatus(plan.status));
     for (const plan of plans) {
-      const marker = unapprovedMdMarker(plan);
-      if (marker) sections.push(`### ${plan.title}${marker}\n`);
+      if (groupPlans) sections.push(`### ${plan.title}${unapprovedMdMarker(plan)}\n`);
       for (const step of coercePlanContent(plan.content).steps) {
         sections.push(`- ${step.description}: ${step.reasoning}`);
       }
@@ -1298,6 +1304,10 @@ export function buildGitHubReviewPayload(
 // severity chip + impact/recommendation. Rejected findings are omitted; the
 // pair already decided they weren't load-bearing.
 
+function prEvidence(value: string | EvidenceInput[] | undefined): EvidenceInput[] {
+  return typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+}
+
 function hasCodeAnchor(ev: EvidenceInput): ev is Exclude<EvidenceInput, string> & { filePath: string; lineStart: number } {
   return !!ev && typeof ev === "object" && !!ev.filePath && Number.isInteger(ev.lineStart) && (ev.lineStart ?? 0) > 0;
 }
@@ -1339,8 +1349,7 @@ function formatPrComments(state: SessionState): string {
   // evidence in the same finding even when it comes before the code.
   const byFile = new Map<string, typeof allFindings>();
   for (const entry of allFindings) {
-    const evidence: EvidenceInput[] = Array.isArray(entry.finding.evidence) ? entry.finding.evidence : [];
-    const key = evidence.find(hasCodeAnchor)?.filePath ?? "General";
+    const key = prEvidence(entry.finding.evidence).find(hasCodeAnchor)?.filePath ?? "General";
     const list = byFile.get(key) ?? [];
     list.push(entry);
     byFile.set(key, list);
@@ -1357,8 +1366,7 @@ function formatPrComments(state: SessionState): string {
       sections.push(`${chip}${category}${title}`);
       sections.push("");
 
-      const evidenceList: EvidenceInput[] = Array.isArray(finding.evidence) ? finding.evidence : [];
-      for (const ev of evidenceList) {
+      for (const ev of prEvidence(finding.evidence)) {
         if (typeof ev === "string") {
           for (const line of ev.split("\n")) sections.push("> " + line);
           continue;

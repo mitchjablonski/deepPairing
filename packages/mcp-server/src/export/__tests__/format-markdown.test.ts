@@ -147,11 +147,26 @@ describe("formatSessionMarkdown", () => {
       expect(settled).not.toMatch(/Choose old|Choice old/);
     });
 
+    it("retires the previous choice as soon as a successor exists, before status and request writes", () => {
+      const old = { ...makeArtifact("decision", "Previous", {}), id: "old" };
+      const next = { ...makeArtifact("decision", "Replacement", {}, "draft"), id: "next", parentId: old.id, version: 2 };
+      const state = makeState({ artifacts: [old, next], decisions: [decision("old", "2026-02-01T10:00:00Z")] });
+      expect(formatSessionMarkdown(state, "adr")).not.toMatch(/Accepted|Choose old|Choice old/);
+      state.decisions.push(decision("next"));
+      const pending = formatSessionMarkdown(state, "adr");
+      expect(pending).toContain("# ADR: Choose next");
+      expect(pending).toContain("**Status**: Pending");
+      expect(pending).not.toContain("Choice old");
+    });
+
     it("marks partial decisions and provisional context and consequences", () => {
       const md = formatSessionMarkdown(makeState({
         artifacts: [
-          makeArtifact("research", "Study", { summary: "Findings", findings: [] }, "reviewing"),
+          makeArtifact("research", "Study", { summary: "Findings", findings: [
+            { category: "Timing", detail: "Review latency", significance: "high" },
+          ] }, "reviewing"),
           makeArtifact("plan", "Rollout", { steps: [{ description: "Try it", reasoning: "Test" }] }, "draft"),
+          { ...makeArtifact("plan", "Deployment", { steps: [{ description: "Deploy", reasoning: "Ready" }] }), id: "live" },
         ],
         decisions: [decision("pending"), decision("current", "2026-02-05T10:00:00Z"), decision("earlier", "2026-02-01T10:00:00Z")],
       }), "adr");
@@ -159,17 +174,23 @@ describe("formatSessionMarkdown", () => {
       expect(md).toContain("**Status**: Partially decided");
       expect(md).toContain("**Date**: 2026-02-05");
       expect(md).toContain("Study _(not approved — still under review)_");
+      expect(md).toContain("#### Timing");
       expect(md).toContain("Rollout _(not approved — still a draft)_");
+      expect(md).toContain("### Deployment\n\n- Deploy: Ready");
     });
   });
 
   describe("pr-comments evidence", () => {
     const doc = { filePath: "docs/design.md", locator: { kind: "heading", value: "Rollback" }, snippet: "Restore", explanation: "Context" };
-    const render = (evidence: unknown[]) => formatSessionMarkdown(makeState({
+    const render = (evidence: string | unknown[]) => formatSessionMarkdown(makeState({
       artifacts: [makeArtifact("research", "Review", { summary: "s", findings: [
         { title: "Retry", category: "risk", detail: "d", significance: "high", evidence },
       ] })],
     }), "pr-comments");
+
+    it("quotes legacy evidence stored directly as a string", () => {
+      expect(render("First\nSecond")).toContain("> First\n> Second");
+    });
 
     it("keeps document, locator-only and legacy evidence without making up a line number", () => {
       const md = render([doc, { ...doc, filePath: undefined, locator: { kind: "charRange", value: "5-20" } }, "First\nSecond"]);
