@@ -16309,6 +16309,8 @@ var CommentReanchorSchema = external_exports.object({
 });
 var CommentSchema = external_exports.object({
   id: external_exports.string(),
+  /** Set by the store for individual verdicts saved without text deduplication. */
+  findingTriageVersion: external_exports.literal(1).optional(),
   sessionId: external_exports.string(),
   target: CommentTargetSchema,
   parentCommentId: external_exports.string().nullable(),
