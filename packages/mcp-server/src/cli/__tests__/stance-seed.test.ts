@@ -1432,6 +1432,43 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(help).toMatch(/plain-prose passwords/i);
   });
 
+  it("screens a multi-rule line once instead of rescanning per sentence (sts-7e44)", () => {
+    const root2k = makeProject();
+    const twoThousand = Array.from({ length: 2_000 }, (_, i) => `Avoid alpha${i} beta${i}.`).join(" ");
+    expect(Buffer.byteLength(twoThousand, "utf8")).toBeLessThan(256 * 1024);
+    fs.writeFileSync(path.join(root2k, "CLAUDE.md"), twoThousand);
+
+    const t0 = performance.now();
+    const res2k = discoverStanceSeedCandidates(root2k);
+    const elapsed2k = performance.now() - t0;
+    expect(res2k.totalExtractedBeforeCap).toBe(2_000);
+    expect(elapsed2k).toBeLessThan(1500);
+
+    const root13k = makeProject();
+    const thirteenThousand = Array.from({ length: 13_000 }, (_, i) => `Avoid x${i} y${i}.`).join(" ");
+    expect(Buffer.byteLength(thirteenThousand, "utf8")).toBeLessThan(256 * 1024);
+    fs.writeFileSync(path.join(root13k, "CLAUDE.md"), thirteenThousand);
+
+    const t1 = performance.now();
+    const res13k = discoverStanceSeedCandidates(root13k);
+    const elapsed13k = performance.now() - t1;
+    // x0 y0..x9 y9 are skipped by length/token filters; 12,990 valid rules remain.
+    expect(res13k.totalExtractedBeforeCap).toBe(12_990);
+    expect(elapsed13k).toBeLessThan(15_000);
+  });
+
+  it("omits every candidate on a multi-rule line containing unsafe text (sts-7e44)", () => {
+    const root = makeProject();
+    fs.writeFileSync(
+      path.join(root, "CLAUDE.md"),
+      "Avoid alpha beta. Avoid gamma delta. api_key = synthetic-value",
+    );
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates).toEqual([]);
+    expect(result.omittedUnsafeCount).toBe(2);
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
