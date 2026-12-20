@@ -254,6 +254,38 @@ describe("human finding exclusions in outbound reviews", () => {
     expect(auth).toMatchObject({ reason: expect.stringContaining(`Omitted 1 ${omission}.`) });
   });
 
+  it.each(["Rejected: no", "Needs revision: no"])("keeps a card's title off the review when it holds a withheld finding (%s)", (content) => {
+    const mixed = findings("mixed", "approved", "Refresh races the write, and a style note");
+    (mixed.content as { findings: unknown[] }).findings.push((findingsAt("x", "low").content as { findings: unknown[] }).findings[0]);
+    const other = { ...keep(), title: "Style pass" };
+    const body = (artifacts: Artifact[], verdicts: Comment[]) => {
+      const auth = authorizeReviewPost(session(artifacts, { findingVerdicts: verdicts }), { event: "COMMENT" });
+      if (!auth.ok) throw new Error(auth.reason);
+      return auth.payload.body;
+    };
+    const verdicts = [vote(mixed, { content })];
+
+    const alone = body([mixed], verdicts);
+    expect(alone).toMatch(/^## deepPairing notes\n/);
+    expect(alone).not.toContain("Refresh races the write");
+    expect(alone).toContain("A low note");
+    // A later card with nothing withheld can still name the review.
+    expect(body([mixed, other], verdicts)).toMatch(/^## deepPairing notes — Style pass\n/);
+    // Nothing withheld: the title stays.
+    expect(body([mixed], [])).toMatch(/^## deepPairing notes — Refresh races the write, and a style note\n/);
+  });
+
+  it("keeps the title of a card with private findings off the review", () => {
+    const mixed = { ...keep(), title: "You rejected polling twice" };
+    (mixed.content as { findings: unknown[] }).findings.push({
+      category: "Stance", title: "Private", detail: "d", significance: "low", audience: "internal", evidence: EVIDENCE,
+    });
+    const auth = authorizeReviewPost(session([mixed]), { event: "COMMENT" });
+    if (!auth.ok) throw new Error(auth.reason);
+    expect(auth.payload.body).toMatch(/^## deepPairing notes\n/);
+    expect(auth.payload.body).not.toContain("polling");
+  });
+
   it("requires the same changeset approval for an APPROVE with every finding dropped", () => {
     const rejected = drop();
     const findingVerdicts = [vote(rejected)];
