@@ -1,10 +1,9 @@
 import { AllowedOnceSection } from "../AllowedOnce";
 import { useMemo, useState, type ReactNode } from "react";
 import type { Artifact, Comment, DebriefContent } from "@deeppairing/shared";
-import { coerceDebriefContent, coercePlanContent } from "@deeppairing/shared";
+import { coerceDebriefContent, coercePlanContent, placeFindingComments, type FindingLike } from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { useChainComments } from "../../hooks/useChainComments";
-import { placeFindingComments, type FindingLike } from "../../lib/findingThreads";
 import { EarlierThreads } from "../EarlierThreads";
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { ConceptBadge } from "../ConceptBadge";

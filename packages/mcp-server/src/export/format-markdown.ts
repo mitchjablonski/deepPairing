@@ -1,4 +1,4 @@
-import type { Artifact, Comment, SessionAnnotation } from "@deeppairing/shared";
+import type { Artifact, Comment, Finding, SessionAnnotation } from "@deeppairing/shared";
 import { isNeverApprovedStatus, isNotShippedStatus } from "@deeppairing/shared";
 import { buildTimeline } from "../replay/timeline.js";
 import { pageSpot } from "./page-spot.js";
@@ -7,6 +7,9 @@ import type { DecisionRecord, PlanReviewRecord } from "../store/store-interface.
 import { exteriorDriftParts } from "../mcp/skeleton-drift.js";
 import type { SkeletonExportDrift } from "./skeleton-export-drift.js";
 import {
+  collectChainComments,
+  findingVerdict,
+  placeFindingComments,
   normalizeConceptKey,
   coercePlanContent,
   coerceResearchContent,
@@ -375,6 +378,31 @@ function skeletonPlanPrSection(
   return out;
 }
 
+function findingVerdictsByArtifact(comments: Comment[]): Record<string, Comment[]> {
+  const byArtifact: Record<string, Comment[]> = Object.create(null);
+  for (const comment of comments) {
+    if (comment.author === "human" && comment.target?.sectionId === "verdict") {
+      (byArtifact[comment.target.artifactId] ??= []).push(comment);
+    }
+  }
+  return byArtifact;
+}
+
+/** Keep only findings whose verdict on the current card permits inclusion. */
+function unrejectedFindings(
+  artifacts: Artifact[],
+  verdictsByArtifact: Record<string, Comment[]>,
+  artifact: Artifact,
+  findings: Finding[],
+): Finding[] {
+  const verdicts = collectChainComments(artifacts, verdictsByArtifact, artifact.id);
+  if (verdicts.length === 0) return findings;
+  const { placed } = placeFindingComments(artifact, artifacts, verdicts, (version) =>
+    version.id === artifact.id ? findings : coerceResearchContent(version.content).findings,
+  );
+  return findings.filter((_, index) => findingVerdict(placed, index) !== "rejected");
+}
+
 // --- Architecture Decision Record ---
 
 function formatAdr(state: SessionState): string {
@@ -391,11 +419,12 @@ function formatAdr(state: SessionState): string {
   // narrative is neutralized out of pair-voice for an external reader.
   const research = state.artifacts.filter((a) => a.type === "research" && isShippedArtifact(a));
   if (research.length > 0) {
+    const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
     sections.push("## Context\n");
     for (const r of research) {
       const content = coerceResearchContent(r.content);
       if (content.summary) sections.push(neutralizeVoice(content.summary) + "\n");
-      for (const f of content.findings ?? []) {
+      for (const f of unrejectedFindings(state.artifacts, verdictsByArtifact, r, content.findings)) {
         sections.push(`### ${f.title ?? f.category}\n`);
         sections.push(neutralizeVoice(f.detail));
         if (f.impact) sections.push(`\n**Impact**: ${neutralizeVoice(f.impact)}`);
@@ -1295,15 +1324,17 @@ function formatPrComments(state: SessionState): string {
     (a) => a.type === "research" && isShippedArtifact(a),
   );
 
+  const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
   const allFindings: Array<{
     artifact: Artifact;
     finding: any;
     index: number;
   }> = [];
   for (const artifact of researchArtifacts) {
-    const findings = coerceResearchContent(artifact.content).findings;
-    if (!Array.isArray(findings)) continue;
-    findings.forEach((f: any, i: number) => {
+    const findings = unrejectedFindings(
+      state.artifacts, verdictsByArtifact, artifact, coerceResearchContent(artifact.content).findings,
+    );
+    findings.forEach((f, i) => {
       allFindings.push({ artifact, finding: f, index: i });
     });
   }

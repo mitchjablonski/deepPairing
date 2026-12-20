@@ -460,6 +460,15 @@ export {
 export { DecisionOptionBaseSchema, DecisionOptionConceptSchema } from "./schemas/content-types.js";
 /** R1 (#279) — the one "may this finding leave the machine?" predicate. */
 export { isPostableFinding } from "./schemas/content-types.js";
+export {
+  chainArtifactIds,
+  collectChainComments,
+  findingVerdict,
+  placeFindingComments,
+  type EarlierThread,
+  type FindingLike,
+  type FindingVerdict,
+} from "./finding-threads.js";
 export { normalizeConceptKey } from "./normalize.js";
 export {
   threadRootId,
