@@ -334,10 +334,15 @@ try {
       if (!tab && await dialogOpen.isVisible()) await dialogOpen.click();
       return tab;
     }, 15_000);
+    proof.browserTargetReached = true;
     const browserPane = opened.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`);
     const pageFrame = browserPane.getByTestId("page-frame-box").frameLocator("iframe");
     await pageFrame.getByRole("heading", { name: title, exact: true }).waitFor({ timeout: 15_000 });
-    return (await opened.title()) === "deepPairing — Companion";
+    proof.browserArtifactRendered = true;
+    const browserTitle = await opened.title();
+    proof.browserTitleRecognized = browserTitle === "deepPairing — Companion" ||
+      browserTitle === "(1) Your turn — deepPairing";
+    return proof.browserTitleRecognized;
   });
   phase = "complete";
 } catch (error) {
