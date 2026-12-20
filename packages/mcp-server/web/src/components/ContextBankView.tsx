@@ -311,6 +311,12 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
   const switchSession = useConnectionStore((s) => s.switchSession);
 
   const isCurrentProject = samePath(session.projectRoot, currentProjectRoot);
+  // Only this project's live sessions have a name here: daemons keep names in
+  // memory, and session ids can repeat across projects.
+  const liveLabel = isCurrentProject
+    ? activeSessions.find((s) => s.sessionId === session.sessionId)?.label?.trim()
+    : undefined;
+  const workerName = liveLabel && liveLabel !== session.sessionId ? liveLabel : null;
   const decisions = visibleDecisions(session, closedOut);
   const tags = laneTags(session);
   const alsoIn =
@@ -372,6 +378,15 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
           <span className="text-2xs font-semibold text-text-secondary shrink-0 max-w-[30%] truncate">
             {project.name}
           </span>
+          {workerName && (
+            <span
+              className="text-2xs text-text-secondary shrink-0 max-w-[30%] truncate"
+              title={workerName}
+              data-testid="bank-worker-name"
+            >
+              {workerName}
+            </span>
+          )}
           {/* #569 proposal 1 — a demo thread names itself, row by row, not
               only via the section it is grouped under. */}
           {session.fixtureLike && <DemoTag />}
@@ -611,11 +626,14 @@ export function ContextBankView({ onClose }: { onClose: () => void }) {
           <h2 className="text-sm font-bold text-text-primary">My active threads</h2>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => load({ fresh: true })}
-              disabled={loading}
+              // Not `disabled`: this button has focus when the window opens,
+              // and disabling it drops focus to the page, where Escape is lost.
+              onClick={() => { if (!loading) load({ fresh: true }); }}
+              aria-disabled={loading}
               data-testid="bank-refresh"
               className="px-2 py-0.5 rounded text-2xs text-text-muted border border-border-default
-                         hover:text-text-primary hover:bg-surface-hover transition-colors disabled:opacity-50"
+                         hover:text-text-primary hover:bg-surface-hover transition-colors
+                         aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
             >
               {loading ? "Refreshing…" : "Refresh"}
             </button>
