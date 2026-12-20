@@ -7,7 +7,7 @@ class FakeNotification {
   static requestPermission() { FakeNotification.asked++; return Promise.resolve("default"); }
 }
 
-/** jsdom never marks an event as the user's own, so say so here. */
+/** The DOM test environment dispatches synthetic events by default. */
 function act(event: Event, real = true) {
   Object.defineProperty(event, "isTrusted", { value: real });
   window.dispatchEvent(event);
@@ -44,7 +44,19 @@ describe("askToNotifyOnFirstAction", () => {
     expect(FakeNotification.asked).toBe(1);
   });
 
-  it("goes by the browser's own answer where it gives one", () => {
+  it("waits for an eligible action even when the browser still reports activation", () => {
+    vi.stubGlobal("navigator", { userActivation: { isActive: true } });
+    ask();
+    press("Escape");
+    press("Tab");
+    press("Shift");
+    click(false);
+    expect(FakeNotification.asked).toBe(0);
+    click();
+    expect(FakeNotification.asked).toBe(1);
+  });
+
+  it("waits while the browser reports no activation", () => {
     const activation = { isActive: false };
     vi.stubGlobal("navigator", { userActivation: activation });
     ask();
