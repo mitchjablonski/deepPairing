@@ -88,6 +88,14 @@ const DeliveryCommentFields = RetirementCommentFields.extend({
   reanchors: z.array(z.object({}).passthrough()).optional(),
 });
 
+class IncompleteFindingHistoryError extends Error {
+  constructor() {
+    super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. " +
+      "Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. " +
+      "Check GitHub for an earlier post before sending again.");
+  }
+}
+
 function isFindingTriage(c: Comment): boolean {
   return c.author === "human" && c.parentCommentId == null &&
     c.target.sectionId === "verdict" && c.target.findingIndex != null;
@@ -5263,7 +5271,7 @@ export class FileStore implements IStore {
       if (diskBytes !== undefined) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();
-      if (floor === null || rows.length < floor) throw new Error("Finding verdict history is incomplete.");
+      if (floor === null || rows.length < floor) throw new IncompleteFindingHistoryError();
       const identity = (c: Comment) => JSON.stringify([
         c.target.artifactId, c.target.findingIndex, c.target.evidenceIndex, c.target.lineStart, c.content, c.createdAt, c.findingTriageVersion,
       ]);
@@ -5283,7 +5291,8 @@ export class FileStore implements IStore {
       }
       this.observedFindingVerdicts = persisted;
       return rows;
-    } catch {
+    } catch (error) {
+      if (error instanceof IncompleteFindingHistoryError) throw error;
       throw new Error("Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
     }
   }

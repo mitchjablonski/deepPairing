@@ -63,7 +63,7 @@ describe("posting-specific fresh authorization state", () => {
     const store = seed(true);
     triage(store, "first");
     fs.writeFileSync(file("finding-verdict-count.json"), "2");
-    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(() => open().getReviewPostState()).toThrow(/keep reviewing.*posting is blocked.*backup.*new approvals/i);
     expect(triage(store, "next").id).toBe("next");
     expect(fs.readFileSync(file("finding-verdict-count.json"), "utf8").trim()).toBe("3");
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
