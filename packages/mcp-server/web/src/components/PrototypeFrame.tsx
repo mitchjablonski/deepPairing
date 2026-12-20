@@ -154,19 +154,21 @@ export interface PrototypeFrameProps {
    *  running). Called from a layout effect in the commit that sets the new
    *  srcdoc, so before that document can post anything. */
   onDocChange?: (doc: string | null) => void;
+  /** Query that opens this item in the browser companion, for the VS Code note. */
+  browserPath?: string;
 }
 
 /** The VS Code view's own policy blocks every inline script, and a srcdoc frame
  *  inherits it, so neither Run nor our comment layer can work there. */
-function VsCodeScriptNote({ noun, canComment, canRun }: { noun: string; canComment: boolean; canRun: boolean }) {
+function VsCodeScriptNote({ noun, canComment, canRun, path = "" }: { noun: string; canComment: boolean; canRun: boolean; path?: string }) {
   const host = vscodeWebviewDaemonHost();
   const cant = [canRun && "run it", canComment && "comment on parts of it"].filter(Boolean).join(" or ");
   return (
     <p role="note" className="rounded border border-border-default bg-surface-elevated p-2 text-xs text-text-secondary">
       VS Code blocks scripts in this {noun}, so you can&apos;t {cant} here.{" "}
       {host
-        ? <a href={`http://${host}/`} className="text-accent-violet underline">Open deepPairing in your browser</a>
-        : "Open deepPairing in your browser"}{" "}
+        ? <a href={`http://${host}/${path}`} target="_blank" rel="noopener noreferrer" className="text-accent-violet underline">Open it in your browser</a>
+        : "Open it in your browser"}{" "}
       to do that.
     </p>
   );
@@ -184,6 +186,7 @@ export function PrototypeFrame({
   iframeRef,
   onRunningChange,
   onDocChange,
+  browserPath,
 }: PrototypeFrameProps) {
   const [running, setRunning] = useState(false);
   const inVsCode = inVsCodeWebview();
@@ -356,7 +359,7 @@ export function PrototypeFrame({
         </button>
       )}
       {inVsCode && !staticPreview && !tooBig && (scripted || annotating || !staticFirst) && (
-        <VsCodeScriptNote noun={noun} canComment={annotating} canRun={scripted || !staticFirst} />
+        <VsCodeScriptNote noun={noun} canComment={annotating} canRun={scripted || !staticFirst} path={browserPath} />
       )}
 
       <button

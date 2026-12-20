@@ -246,10 +246,13 @@ describe("PrototypeFrame", () => {
     });
 
     it("says what doesn't work and links to the browser, instead of offering Run", () => {
-      render(<PrototypeFrame html="<h1>hi</h1>" />);
+      const { rerender } = render(<PrototypeFrame html="<h1>hi</h1>" />);
       expect(screen.queryByRole("button", { name: /run prototype/i })).not.toBeInTheDocument();
       expect(screen.getByRole("note")).toHaveTextContent("VS Code blocks scripts in this prototype, so you can't run it here.");
       expect(screen.getByRole("link", { name: /in your browser/i })).toHaveAttribute("href", "http://localhost:29901/");
+      // Several sessions may be open: the link leads to this item, not just the app.
+      rerender(<PrototypeFrame html="<h1>hi</h1>" browserPath="?session=s2&artifact=p1" />);
+      expect(screen.getByRole("link", { name: /in your browser/i })).toHaveAttribute("href", "http://localhost:29901/?session=s2&artifact=p1");
     });
 
     it("still shows a page to read, and stays quiet when nothing is lost", () => {
