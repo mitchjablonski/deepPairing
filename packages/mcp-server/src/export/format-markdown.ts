@@ -505,7 +505,7 @@ function pushEvidenceLines(sections: string[], evidence: unknown): void {
 /** The debrief rendered as markdown — the five lanes (narrative + ordered
  *  sections, decisions made without you, needs-your-eyes, deferred, open
  *  questions). Reusable by formatFull and (its summary) formatPrDescription. */
-function formatDebriefSections(state: SessionState): string[] {
+function formatDebriefSections(state: SessionState, renderedIds?: Set<string>): string[] {
   const sections: string[] = [];
   const debriefs = state.artifacts.filter((a) => a.type === "debrief" && a.status !== "superseded");
   for (const d of debriefs) {
@@ -566,13 +566,14 @@ function formatDebriefSections(state: SessionState): string[] {
       for (const q of content.openQuestions) sections.push(`- ${q}`);
       sections.push("");
     }
+    if (renderedIds) sections.push(...artifactComments(state, d, { renderedIds }));
   }
   return sections;
 }
 
 /** The explainer rendered as markdown — the ordered walk-through (overview +
  *  numbered sections, each with its evidence). */
-function formatExplainerSections(state: SessionState): string[] {
+function formatExplainerSections(state: SessionState, renderedIds?: Set<string>): string[] {
   const sections: string[] = [];
   const explainers = state.artifacts.filter((a) => a.type === "explainer" && a.status !== "superseded");
   for (const ex of explainers) {
@@ -586,27 +587,95 @@ function formatExplainerSections(state: SessionState): string[] {
       if (s.body) sections.push(`${s.body}\n`);
       pushEvidenceLines(sections, s.evidence);
     });
+    if (renderedIds) sections.push(...artifactComments(state, ex, { renderedIds }));
   }
   return sections;
 }
 
-/** The conversation on a page, earlier versions included (only the newest
- *  version gets a section). */
-function pageComments(state: SessionState, page: Artifact): string[] {
+function formatLineRange(start: number, end?: number): string {
+  return end != null && end !== start ? `${start}-${end}` : String(start);
+}
+
+/** Human-readable description of what a comment targets, for full markdown exports. */
+function commentTargetLabel(c: Comment, opts?: { decisionOptions?: any[] }): string | undefined {
+  const t = c.target;
+  if (!t) return undefined;
+  const bits: string[] = [];
+  const spot = pageSpot(t);
+  if (spot) bits.push(spot);
+  if (Array.isArray(t.anchors) && t.anchors.length > 1) {
+    bits.push(t.anchors.map((a) => `${a.filePath}:${formatLineRange(a.lineStart, a.lineEnd)}`).join(", "));
+  } else if (t.filePath) {
+    const line = t.lineStart ?? t.lineNumber;
+    const loc = line != null ? `:${formatLineRange(line, t.lineEnd)}` : "";
+    bits.push(`${t.filePath}${loc}${t.side === "old" ? " (removed line)" : ""}`);
+  } else if (t.lineStart != null || t.lineNumber != null) {
+    const line = (t.lineStart ?? t.lineNumber)!;
+    bits.push(`line ${formatLineRange(line, t.lineEnd)}`);
+  }
+  if (t.findingIndex != null) bits.push(`finding #${t.findingIndex + 1}`);
+  if (t.evidenceIndex != null) bits.push(`evidence #${t.evidenceIndex + 1}`);
+  if (t.stepIndex != null) bits.push(`step ${t.stepIndex + 1}`);
+  if (t.alternativeIndex != null) bits.push(`alternative #${t.alternativeIndex + 1}`);
+  if (t.requirementId) bits.push(`requirement ${t.requirementId}`);
+  if (t.optionId) {
+    const opt = opts?.decisionOptions?.find((o: any) => o.id === t.optionId);
+    bits.push(opt?.title ? `option "${opt.title}"` : `option ${t.optionId}`);
+  }
+  if (t.questionIndex != null) bits.push(`open question #${t.questionIndex + 1}`);
+  if (t.sectionId) bits.push(`section ${t.sectionId}`);
+  if (t.visualId) {
+    bits.push(
+      t.region?.labels?.length
+        ? `diagram (${t.region.labels.join(", ")})`
+        : t.region
+          ? "a region of the diagram"
+          : "the diagram",
+    );
+  }
+  return bits.length ? bits.join(" · ") : undefined;
+}
+
+function collectVersionChain(state: SessionState, head: Artifact): Map<string, Artifact> {
   const byId = new Map(state.artifacts.map((a) => [a.id, a]));
   const versions = new Map<string, Artifact>();
-  for (let a: Artifact | undefined = page; a && !versions.has(a.id); a = a.parentId ? byId.get(a.parentId) : undefined) {
-    if (a !== page && a.status !== "superseded") break;
+  for (let a: Artifact | undefined = head; a && !versions.has(a.id); a = a.parentId ? byId.get(a.parentId) : undefined) {
+    if (a !== head && a.status !== "superseded") break;
     versions.set(a.id, a);
   }
-  const comments = state.comments.filter((c) => versions.has(c.target.artifactId));
+  return versions;
+}
+
+function formatCommentLine(
+  c: Comment,
+  opts?: { decisionOptions?: any[]; versionLabel?: string; indent?: string },
+): string {
+  const on = commentTargetLabel(c, opts);
+  const v = opts?.versionLabel ?? "";
+  return `${opts?.indent ?? ""}- *${c.author}*${on ? ` on ${on}` : ""}${v}: ${c.content}`;
+}
+
+/** The conversation on an artifact, earlier superseded versions included
+ *  (only the newest version gets a section). */
+function artifactComments(
+  state: SessionState,
+  artifactOrId: Artifact | string,
+  opts?: { decisionOptions?: any[]; renderedIds?: Set<string> },
+): string[] {
+  const head = typeof artifactOrId === "string" ? undefined : artifactOrId;
+  const versions = head ? collectVersionChain(state, head) : undefined;
+  const comments = state.comments.filter((c) => {
+    if (opts?.renderedIds?.has(c.id)) return false;
+    return versions ? versions.has(c.target.artifactId) : c.target.artifactId === artifactOrId;
+  });
   if (!comments.length) return [];
+  for (const c of comments) opts?.renderedIds?.add(c.id);
   return [
     "**Comments:**",
     ...comments.map((c) => {
-      const on = pageSpot(c.target);
-      const v = versions.get(c.target.artifactId)!;
-      return `- *${c.author}*${on ? ` on ${on}` : ""}${v === page ? "" : ` (v${v.version})`}: ${c.content}`;
+      const v = versions?.get(c.target.artifactId);
+      const versionLabel = v && head && v !== head ? ` (v${v.version})` : "";
+      return formatCommentLine(c, { decisionOptions: opts?.decisionOptions, versionLabel });
     }),
     "",
   ];
@@ -614,7 +683,7 @@ function pageComments(state: SessionState, page: Artifact): string[] {
 
 /** #680 — page artifacts: title, summary and source. The HTML itself is not
  *  inlined into the report (it renders only in the companion's sandbox). */
-function formatPageSections(state: SessionState): string[] {
+function formatPageSections(state: SessionState, renderedIds?: Set<string>): string[] {
   const sections: string[] = [];
   const pages = state.artifacts.filter((a) => a.type === "page" && a.status !== "superseded");
   for (const pg of pages) {
@@ -625,7 +694,7 @@ function formatPageSections(state: SessionState): string[] {
     if (content.summary) sections.push(`${content.summary}\n`);
     if (content.concept?.name) sections.push(`**Pattern**: ${content.concept.name}\n`);
     sections.push(`_HTML page${content.sourcePath ? ` from \`${content.sourcePath}\`` : ""}; reviewed in the companion, not inlined here._\n`);
-    sections.push(...pageComments(state, pg));
+    sections.push(...artifactComments(state, pg, { renderedIds }));
   }
   return sections;
 }
@@ -633,7 +702,7 @@ function formatPageSections(state: SessionState): string[] {
 /** Spec artifacts rendered as markdown — objective + requirements (each with
  *  rationale + acceptance criteria). #192 secondary: the review flagged spec as
  *  a pre-existing formatFull omission alongside debrief/explainer. */
-function formatSpecSections(state: SessionState): string[] {
+function formatSpecSections(state: SessionState, renderedIds?: Set<string>): string[] {
   const sections: string[] = [];
   const specs = state.artifacts.filter((a) => a.type === "spec" && a.status !== "superseded");
   for (const sp of specs) {
@@ -652,6 +721,7 @@ function formatSpecSections(state: SessionState): string[] {
       }
       sections.push("");
     }
+    if (renderedIds) sections.push(...artifactComments(state, sp, { renderedIds }));
   }
   return sections;
 }
@@ -659,7 +729,7 @@ function formatSpecSections(state: SessionState): string[] {
 /** Changeset artifacts rendered as markdown — per-file unified diffs. #192
  *  secondary: the changeset is the batched code surface; a full report should
  *  carry what actually changed. */
-function formatChangesetSections(state: SessionState): string[] {
+function formatChangesetSections(state: SessionState, renderedIds?: Set<string>): string[] {
   const sections: string[] = [];
   const changesets = state.artifacts.filter((a) => a.type === "changeset" && a.status !== "superseded");
   for (const cs of changesets) {
@@ -683,6 +753,7 @@ function formatChangesetSections(state: SessionState): string[] {
       }
       sections.push("");
     }
+    if (renderedIds) sections.push(...artifactComments(state, cs, { renderedIds }));
   }
   return sections;
 }
@@ -706,6 +777,7 @@ export function allowedOnceLines(artifacts: Artifact[]): string[] {
 
 function formatFull(state: SessionState): string {
   const sections: string[] = [];
+  const renderedIds = new Set<string>();
 
   sections.push(`# deepPairing Session Report\n`);
   sections.push(`**Session**: ${state.sessionId}`);
@@ -762,30 +834,41 @@ function formatFull(state: SessionState): string {
         if (f.recommendation) sections.push(`**Recommendation**: ${f.recommendation}\n`);
       }
 
-      // Comments on this artifact
-      const artComments = state.comments.filter((c) => c.target.artifactId === r.id);
-      if (artComments.length > 0) {
-        sections.push("**Comments:**");
-        for (const c of artComments) {
-          sections.push(`- *${c.author}*: ${c.content}`);
-        }
-        sections.push("");
-      }
+      // Comments on this artifact (including earlier superseded versions)
+      sections.push(...artifactComments(state, r, { renderedIds }));
     }
   }
 
   // Spec (#192) — objective + requirements, when a spec artifact exists.
-  sections.push(...formatSpecSections(state));
+  sections.push(...formatSpecSections(state, renderedIds));
 
   // Decisions
   const resolved = state.decisions.filter((d) => d.response);
-  if (resolved.length > 0) {
+  const handledDecisionIds = new Set<string>();
+  const resolvedOwners = resolved.map((d) => {
+    const owner = decisionOwningArtifact(state, d);
+    handledDecisionIds.add(owner?.id ?? d.artifactId);
+    return owner;
+  });
+  const unresolvedCommentedDecisions = state.artifacts
+    .filter((a) => a.type === "decision" && a.status !== "superseded" && !handledDecisionIds.has(a.id))
+    .map((a) => {
+      const rec = state.decisions.find((d) => d.artifactId === a.id);
+      const versions = collectVersionChain(state, a);
+      const hasComments = state.comments.some((c) => !renderedIds.has(c.id) && versions.has(c.target.artifactId));
+      return hasComments ? { artifact: a, rec } : null;
+    })
+    .filter((entry): entry is { artifact: Artifact; rec: SessionState["decisions"][number] | undefined } => entry !== null);
+
+  if (resolved.length > 0 || unresolvedCommentedDecisions.length > 0) {
     sections.push("## Decisions\n");
-    for (const d of resolved) {
+    for (let i = 0; i < resolved.length; i++) {
+      const d = resolved[i]!;
+      const owner = resolvedOwners[i];
       const chosen = d.options.find((o: any) => o.id === d.response?.optionId);
       sections.push(`### ${d.context}\n`);
       // Fix 3 — the full record keeps a rejected/retracted decision but marks it.
-      const dNote = decisionIsRejected(state, d) ? rejectionNote(decisionOwningArtifact(state, d)!) : null;
+      const dNote = decisionIsRejected(state, d) ? rejectionNote(owner!) : null;
       if (dNote) sections.push(dNote);
       sections.push(`**Selected**: ${chosen?.title ?? d.response?.optionId}`);
       if (d.response?.reasoning) sections.push(`**Reasoning**: ${d.response.reasoning}`);
@@ -795,6 +878,14 @@ function formatFull(state: SessionState): string {
         sections.push(`- ${marker} **${o.title}** (${o.effort} effort, ${o.risk} risk): ${o.description ?? ""}`);
       }
       sections.push("");
+      sections.push(...artifactComments(state, owner ?? d.artifactId, { decisionOptions: d.options, renderedIds }));
+    }
+    for (const { artifact, rec } of unresolvedCommentedDecisions) {
+      sections.push(`### ${rec?.context ?? artifact.title}\n`);
+      const dNote = rejectionNote(artifact);
+      if (dNote) sections.push(dNote);
+      sections.push(`**Status**: ${artifact.status}\n`);
+      sections.push(...artifactComments(state, artifact, { decisionOptions: rec?.options, renderedIds }));
     }
   }
 
@@ -816,21 +907,33 @@ function formatFull(state: SessionState): string {
         }
       }
       sections.push("");
+      sections.push(...artifactComments(state, plan, { renderedIds }));
     }
   }
 
   // Changeset (#192) — the batched code surface, per-file unified diffs.
-  sections.push(...formatChangesetSections(state));
+  sections.push(...formatChangesetSections(state, renderedIds));
+
+  // Single-file code changes that carry comments (keep comment-free exports unchanged).
+  const codeChanges = state.artifacts.filter((a) => a.type === "code_change" && a.status !== "superseded");
+  for (const cc of codeChanges) {
+    const ccComments = artifactComments(state, cc, { renderedIds });
+    if (!ccComments.length) continue;
+    sections.push(`## Code Change — ${cc.title}\n`);
+    const note = rejectionNote(cc);
+    if (note) sections.push(note);
+    sections.push(...ccComments);
+  }
 
   // Debrief (#192) — the end-of-run session digest (the five lanes). This IS
   // the report's narrative of what changed and why the agent decided as it did.
-  sections.push(...formatDebriefSections(state));
+  sections.push(...formatDebriefSections(state, renderedIds));
 
   // Explainer (#192) — read-only walk-through of how something works.
-  sections.push(...formatExplainerSections(state));
+  sections.push(...formatExplainerSections(state, renderedIds));
 
   // Page (#680) — agent-authored HTML pages, summarized (never inlined).
-  sections.push(...formatPageSections(state));
+  sections.push(...formatPageSections(state, renderedIds));
 
   // Reasoning log
   const reasoning = state.artifacts.filter((a) => a.type === "reasoning");
@@ -839,8 +942,24 @@ function formatFull(state: SessionState): string {
     for (const r of reasoning) {
       const content = coerceReasoningContent(r.content);
       sections.push(`- **${content.action}** (${content.confidence}): ${content.reasoning}`);
+      const rComments = state.comments.filter((c) => !renderedIds.has(c.id) && c.target.artifactId === r.id);
+      for (const c of rComments) {
+        renderedIds.add(c.id);
+        sections.push(formatCommentLine(c, { indent: "  " }));
+      }
     }
     sections.push("\n</details>\n");
+  }
+
+  // Any remaining comments (session-level or targeting a superseded-only/missing artifact).
+  const otherComments = state.comments.filter((c) => !renderedIds.has(c.id));
+  if (otherComments.length > 0) {
+    sections.push("## Other Comments\n");
+    for (const c of otherComments) {
+      renderedIds.add(c.id);
+      sections.push(formatCommentLine(c));
+    }
+    sections.push("");
   }
 
   // #470 — the system-built list of what was admitted under a stance

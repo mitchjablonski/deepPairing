@@ -775,3 +775,136 @@ describe("pr-description — skeleton plans", () => {
     }
   });
 });
+
+describe("sts-dkyc — formatFull includes comments across every artifact type", () => {
+  const mkComment = (
+    id: string,
+    author: "human" | "agent",
+    content: string,
+    target: Record<string, unknown>,
+  ): Comment =>
+    ({
+      id,
+      sessionId: "test_session",
+      author,
+      intent: "comment",
+      content,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      acknowledged: true,
+      parentCommentId: null,
+      target,
+    }) as unknown as Comment;
+
+  it("renders comments with target labels for every artifact type, prior superseded versions, and general comments", () => {
+    const researchV1: Artifact = { ...makeArtifact("research", "Audit", { summary: "s", findings: [] }, "superseded"), id: "res_1", version: 1 };
+    const researchV2: Artifact = { ...makeArtifact("research", "Audit", { summary: "s2", findings: [] }, "approved"), id: "res_2", version: 2, parentId: "res_1" };
+    const spec = makeArtifact("spec", "Auth spec", { objective: "Obj", requirements: [{ id: "REQ-1", statement: "Require cookie" }] });
+    const decisionResolved: Artifact = { ...makeArtifact("decision", "Cache strategy", {}, "approved"), id: "dec_1" };
+    const decisionUnresolved: Artifact = { ...makeArtifact("decision", "Retry policy", {}, "rejected"), id: "dec_2" };
+    const planV1: Artifact = { ...makeArtifact("plan", "Rollout", { steps: [{ description: "Old", reasoning: "r" }] }, "superseded"), id: "plan_1", version: 1 };
+    const planV2: Artifact = { ...makeArtifact("plan", "Rollout", { steps: [{ description: "New", reasoning: "r2" }] }, "approved"), id: "plan_2", version: 2, parentId: "plan_1" };
+    const changeset = makeArtifact("changeset", "Guard diff", { summary: "2 files", files: [] });
+    const codeChange = makeArtifact("code_change", "modify src/auth.ts", { filePath: "src/auth.ts" });
+    const debrief = makeArtifact("debrief", "Run summary", { summary: "Done", openQuestions: ["Keep flag?"] });
+    const explainer = makeArtifact("explainer", "How login works", { title: "How login works", overview: "Flow", sections: [{ heading: "Entry", body: "b" }] });
+    const page = makeArtifact("page", "Review page", { title: "Review page", html: "<p>hi</p>" });
+    const reasoning = makeArtifact("reasoning", "Why cookies", { action: "Use cookies", confidence: "high", reasoning: "Simpler" });
+
+    const state = makeState({
+      artifacts: [
+        researchV1,
+        researchV2,
+        spec,
+        decisionResolved,
+        decisionUnresolved,
+        planV1,
+        planV2,
+        changeset,
+        codeChange,
+        debrief,
+        explainer,
+        page,
+        reasoning,
+      ],
+      decisions: [
+        {
+          decisionId: "d1",
+          artifactId: "dec_1",
+          context: "Which cache?",
+          options: [
+            { id: "opt_a", title: "In-process LRU", effort: "low", risk: "low", description: "fast" },
+            { id: "opt_b", title: "Redis", effort: "high", risk: "med", description: "shared" },
+          ],
+          response: { optionId: "opt_a", reasoning: "Simple" },
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          decisionId: "d2",
+          artifactId: "dec_2",
+          context: "How to retry?",
+          options: [{ id: "opt_r1", title: "Exponential backoff", effort: "low", risk: "low", description: "safe" }],
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      comments: [
+        mkComment("c_res1", "human", "Need evidence here", { artifactId: "res_1", findingIndex: 0, evidenceIndex: 1 }),
+        mkComment("c_spec1", "human", "Clarify 401 body", { artifactId: spec.id, requirementId: "REQ-1" }),
+        mkComment("c_spec2", "agent", "Will include JSON error", { artifactId: spec.id, questionIndex: 0 }),
+        mkComment("c_dec1", "human", "Why not Redis?", { artifactId: "dec_1", optionId: "opt_b" }),
+        mkComment("c_dec2", "human", "Skip retries for now", { artifactId: "dec_2", optionId: "opt_r1" }),
+        mkComment("c_plan1", "human", "Swap steps", { artifactId: "plan_1", stepIndex: 1 }),
+        mkComment("c_plan2", "human", "Missing edge", { artifactId: "plan_2", visualId: "arch", region: { x: 0, y: 0, w: 1, h: 1, labels: ["AuthGate", "Store"] } }),
+        mkComment("c_cs1", "human", "Why remove this?", { artifactId: changeset.id, filePath: "src/guard.ts", lineStart: 10, lineEnd: 12, side: "old" }),
+        mkComment("c_cs2", "human", "Keep in sync", {
+          artifactId: changeset.id,
+          anchors: [
+            { filePath: "src/a.ts", lineStart: 5 },
+            { filePath: "src/b.ts", lineStart: 12, lineEnd: 14 },
+          ],
+        }),
+        mkComment("c_cc1", "human", "Check null case", { artifactId: codeChange.id, filePath: "src/auth.ts", lineStart: 42 }),
+        mkComment("c_deb1", "human", "Expand this note", { artifactId: debrief.id, sectionId: "walk-1" }),
+        mkComment("c_deb2", "agent", "Keeping the flag", { artifactId: debrief.id, questionIndex: 0 }),
+        mkComment("c_exp1", "human", "Good overview", { artifactId: explainer.id, sectionId: "entry" }),
+        mkComment("c_page1", "human", "Yes, drop it", { artifactId: page.id, htmlAnchor: { kind: "element", locator: "#q1", quote: "Drop cache?" } }),
+        mkComment("c_reas1", "human", "Revisit later", { artifactId: reasoning.id, alternativeIndex: 0 }),
+        mkComment("c_gen1", "human", "General session note", { artifactId: "" }),
+      ],
+    });
+
+    const md = formatSessionMarkdown(state, "full");
+    expect(md).toContain("- *human* on finding #1 · evidence #2 (v1): Need evidence here");
+    expect(md).toContain("- *human* on requirement REQ-1: Clarify 401 body");
+    expect(md).toContain("- *agent* on open question #1: Will include JSON error");
+    expect(md).toContain('- *human* on option "Redis": Why not Redis?');
+    expect(md).toContain("### How to retry?");
+    expect(md).toContain("- *human* on option \"Exponential backoff\": Skip retries for now");
+    expect(md).toContain("- *human* on step 2 (v1): Swap steps");
+    expect(md).toContain("- *human* on diagram (AuthGate, Store): Missing edge");
+    expect(md).toContain("- *human* on src/guard.ts:10-12 (removed line): Why remove this?");
+    expect(md).toContain("- *human* on src/a.ts:5, src/b.ts:12-14: Keep in sync");
+    expect(md).toContain("## Code Change — modify src/auth.ts");
+    expect(md).toContain("- *human* on src/auth.ts:42: Check null case");
+    expect(md).toContain("- *human* on section walk-1: Expand this note");
+    expect(md).toContain("- *agent* on open question #1: Keeping the flag");
+    expect(md).toContain("- *human* on section entry: Good overview");
+    expect(md).toContain('- *human* on "Drop cache?": Yes, drop it');
+    expect(md).toContain("  - *human* on alternative #1: Revisit later");
+    expect(md).toContain("## Other Comments");
+    expect(md).toContain("- *human*: General session note");
+  });
+
+  it("adds no extra comment or artifact headings when artifacts have no comments", () => {
+    const state = makeState({
+      artifacts: [
+        makeArtifact("code_change", "modify src/config.ts", { filePath: "src/config.ts" }),
+        makeArtifact("decision", "Pending fork", {}, "draft"),
+      ],
+    });
+    const md = formatSessionMarkdown(state, "full");
+    expect(md).not.toContain("**Comments:**");
+    expect(md).not.toContain("## Code Change");
+    expect(md).not.toContain("## Decisions");
+    expect(md).not.toContain("## Other Comments");
+  });
+});
