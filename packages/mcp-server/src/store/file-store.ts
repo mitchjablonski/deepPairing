@@ -115,7 +115,15 @@ function hasCommentIdentityDamage(raw: unknown): boolean {
   });
 }
 
-function isFindingTriage(c: Comment): boolean {
+/** The saved verdict count, or null when it can't vouch for the history. */
+export function parseFindingTriageFloor(raw: string): number | null {
+  let floor: unknown;
+  try { floor = JSON.parse(raw); }
+  catch { return null; }
+  return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+}
+
+export function isFindingTriage(c: Comment): boolean {
   return c.author === "human" && c.parentCommentId == null &&
     c.target.sectionId === "verdict" && c.target.findingIndex != null;
 }
@@ -5365,10 +5373,7 @@ export class FileStore implements IStore {
       if (errorCode(error) === "ENOENT") return 0;
       throw error;
     }
-    let floor: unknown;
-    try { floor = JSON.parse(raw); }
-    catch { return null; }
-    return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+    return parseFindingTriageFloor(raw);
   }
 
   /** Caller holds the session flush lock. A pending or lost local verdict

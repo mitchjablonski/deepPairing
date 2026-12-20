@@ -168,6 +168,22 @@ describe("bank landing heuristic", () => {
     expect(screen.queryByTestId("context-bank-view")).not.toBeInTheDocument();
   });
 
+  it("stays closed when the person opened and closed it before the first read returned", async () => {
+    const held: Array<(r: Response) => void> = [];
+    stubDaemon(twoProjects, [], (url) =>
+      url.includes("/api/context-bank") ? new Promise<Response>((resolve) => held.push(resolve)) : undefined);
+    render(<App />);
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    fireEvent.click(await screen.findByTestId("open-context-bank"));
+    await waitFor(() => expect(useContextBankStore.getState().open).toBe(true));
+    act(() => useContextBankStore.getState().setOpen(false));
+    await act(async () => {
+      for (const resolve of held) resolve(new Response(JSON.stringify(twoProjects), { status: 200 }));
+    });
+    await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
+    expect(useContextBankStore.getState().open).toBe(false);
+  });
+
   it("leaves a deep link alone — ?session= still wins over the bank", async () => {
     window.history.replaceState({}, "", "/?session=s2");
     stubDaemon(twoProjects);

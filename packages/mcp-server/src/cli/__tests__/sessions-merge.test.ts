@@ -106,6 +106,21 @@ describe("sessions merge (U0.6)", () => {
     expect(merged[0].content).toBe("into-version");
   });
 
+  it("keeps posting blocked, and keeps the source, when a saved verdict is missing", () => {
+    if (!fs.existsSync(cliEntry)) return;
+    writeSession("from", { "comments.json": [{ id: "c1", sessionId: "from", target: { artifactId: "x" }, content: "note" }] });
+    writeSession("into", { "comments.json": [] });
+    const sessions = path.join(tmpDir, ".deeppairing/sessions");
+    fs.writeFileSync(path.join(sessions, "from/finding-verdict-count.json"), JSON.stringify({ incomplete: true, priorCount: 1 }));
+
+    const r = runMerge(["from", "into"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("can't post reviews to GitHub");
+    expect(fs.existsSync(path.join(sessions, "from"))).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(sessions, "into/finding-verdict-count.json"), "utf-8"))).toEqual({ incomplete: true });
+    expect(JSON.parse(fs.readFileSync(path.join(sessions, "into/comments.json"), "utf-8"))).toHaveLength(1);
+  });
+
   it("removes the source directory after a successful merge with --yes", () => {
     if (!fs.existsSync(cliEntry)) return;
     writeSession("from", { "comments.json": [{ id: "c1", sessionId: "from", target: { artifactId: "x" } }] });

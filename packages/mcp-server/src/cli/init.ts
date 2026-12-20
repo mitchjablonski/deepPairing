@@ -1213,6 +1213,8 @@ async function sessionsCmd(sub: string | undefined, rest: string[]): Promise<voi
     // the user explicitly chose it as the canonical store).
     const filesToMerge = ["artifacts.json", "comments.json", "decisions.json", "plan-reviews.json", "requests.json", "retrospectives.json"];
     const summary: Record<string, { from: number; into: number; merged: number }> = {};
+    const { mergedVerdictCount, VERDICT_COUNT_FILE } = await import("../store/merge-verdict-count.js");
+    let verdictsIncomplete = false;
     const claimDirs = [fromDir, intoDir].sort((a, b) => a.localeCompare(b));
     withSessionFlushLock(path.join(claimDirs[0]!, ".flush.lock"), () => {
       withSessionFlushLock(path.join(claimDirs[1]!, ".flush.lock"), () => {
@@ -1242,6 +1244,10 @@ async function sessionsCmd(sub: string | undefined, rest: string[]): Promise<voi
           });
           plans.push({ file, intoPath, merged: [...intoArr, ...additions], from: fromArr.length, into: intoArr.length, added: additions.length });
         }
+        // First, so stopping partway leaves posting blocked, never allowed.
+        const count = mergedVerdictCount(fromDir, intoDir);
+        verdictsIncomplete = typeof count === "object";
+        if (count !== undefined) writeJsonAtomic(path.join(intoDir, VERDICT_COUNT_FILE), count);
         for (const plan of plans) {
           writeJsonAtomic(plan.intoPath, plan.merged);
           summary[plan.file] = { from: plan.from, into: plan.into, merged: plan.added };
@@ -1253,6 +1259,13 @@ async function sessionsCmd(sub: string | undefined, rest: string[]): Promise<voi
     console.log(`  ${green("✓")} Merged ${fromId} → ${intoId}`);
     for (const [file, s] of Object.entries(summary)) {
       console.log(`    ${dim("·")} ${file.padEnd(22)} +${s.merged} record(s) ${dim(`(from=${s.from}, into=${s.into})`)}`);
+    }
+    if (verdictsIncomplete) {
+      // The source may hold the only backup of the missing verdict.
+      console.log(`  ${red("!")} Some saved verdicts on findings are missing, so ${intoId} can't post reviews to GitHub.`);
+      console.log(`  ${dim(`Source kept at ${fromDir}. Your comments were merged.`)}`);
+      console.log(`  ${dim("To post, review the findings again in a new session.")}\n`);
+      return;
     }
     const yes = rest.includes("--yes") || rest.includes("-y");
     const removeSrc = yes || (process.stdin.isTTY ? await confirmPrompt(`\n  Remove source ${fromId}? [y/N] `) : false);

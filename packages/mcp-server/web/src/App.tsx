@@ -523,6 +523,9 @@ function LiveApp() {
   useEffect(() => {
     // #838 — the focus view never lands on the bank (it renders no bank).
     if (focusParams) return;
+    // Once the person has opened it themselves, a late first read must not
+    // open it again after they close it.
+    if (bankOpen) bankLandingDecidedRef.current = true;
     if (bankLandingDecidedRef.current || !bank || !hydrated) return;
     bankLandingDecidedRef.current = true;
     const deepLinkedSession = initialDeepLink.sessionId;
@@ -532,7 +535,7 @@ function LiveApp() {
     ) {
       setBankOpen(true);
     }
-  }, [bank, hydrated, projectRoot, setBankOpen, focusParams, initialDeepLink.sessionId, initialDeepLink.artifactId]);
+  }, [bank, bankOpen, hydrated, projectRoot, setBankOpen, focusParams, initialDeepLink.sessionId, initialDeepLink.artifactId]);
   const [showHelp, setShowHelp] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
