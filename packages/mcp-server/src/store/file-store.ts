@@ -1821,6 +1821,7 @@ export class FileStore implements IStore {
       // when the comment isn't a human comment on a page.
       ...(ruleOut ? { ruleOut } : {}),
       ...(linkedVerdictFeedback ? { verdictFeedback: true as const } : {}),
+      ...(findingTriage ? { findingTriageVersion: 1 as const } : {}),
       // #187 — spread so a normal draft-review comment is byte-identical on disk.
       ...(isFollowUp ? { followUp: true } : {}),
       answeredByCommentId: null,
@@ -1840,10 +1841,18 @@ export class FileStore implements IStore {
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
-        this.writeDurableComments([...merged, comment], filePath, diskBytes);
-        // The count is a lower bound, never permission. Write it last so a
-        // failed comment write cannot claim a vote was recorded.
-        writeJsonAtomic(path.join(this.sessionDir(), "finding-verdict-count.json"), count + 1);
+        // Reserve the lower bound first. The atomic comments rename is the
+        // commit point: no fallible sidecar write after the vote goes live.
+        // A crash in between (or a failed rollback) blocks posting until
+        // reconciled, rather than treating the missing verdict as permission.
+        const floorPath = path.join(this.sessionDir(), "finding-verdict-count.json");
+        writeJsonAtomic(floorPath, count + 1);
+        try {
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+        } catch (error) {
+          writeJsonAtomic(floorPath, count);
+          throw error;
+        }
       });
     } else {
       this.comments.push(comment);
@@ -5226,7 +5235,7 @@ export class FileStore implements IStore {
       throw error;
     }
     const floor: unknown = JSON.parse(raw);
-    if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 1 || count < floor) {
+    if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0 || count < floor) {
       throw new Error("Finding verdict history is incomplete. Restore the session before continuing.");
     }
   }
@@ -5240,7 +5249,7 @@ export class FileStore implements IStore {
       const rows = disk.filter(isFindingTriage);
       this.checkFindingTriageCount(rows.length);
       const identity = (c: Comment) => JSON.stringify([
-        c.target.artifactId, c.target.findingIndex, c.target.evidenceIndex, c.target.lineStart, c.content, c.createdAt,
+        c.target.artifactId, c.target.findingIndex, c.target.evidenceIndex, c.target.lineStart, c.content, c.createdAt, c.findingTriageVersion,
       ]);
       const persisted = new Map(rows.map((c) => [c.id, identity(c)]));
       for (const [id, prior] of this.observedFindingVerdicts) {

@@ -303,6 +303,8 @@ export type CommentReanchor = z.infer<typeof CommentReanchorSchema>;
 
 export const CommentSchema = z.object({
   id: z.string(),
+  /** Set by the store for individual verdicts saved without text deduplication. */
+  findingTriageVersion: z.literal(1).optional(),
   sessionId: z.string(),
   target: CommentTargetSchema,
   parentCommentId: z.string().nullable(),

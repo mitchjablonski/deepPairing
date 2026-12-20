@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { FileStore } from "../file-store.js";
@@ -30,7 +30,7 @@ describe("posting-specific fresh authorization state", () => {
     const human = seed(true);
     const cli = open();
     human.addComment({ id: "ordinary", artifactId: "a", author: "human", content: "Review notes" });
-    triage(human, "first");
+    expect(triage(human, "first").findingTriageVersion).toBe(1);
     expect(cli.getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["first"]);
     triage(human, "second", "Approved");
     triage(human, "third");
@@ -39,6 +39,32 @@ describe("posting-specific fresh authorization state", () => {
     snapshot.findingVerdicts[2]!.content = "Approved";
     expect(open().getReviewPostState().findingVerdicts[2]!.content).toMatch(/^Rejected/);
     expect(open().getCommentsForArtifact("a").map(c => c.id)).toContain("ordinary");
+  });
+
+  it.each(["finding-verdict-count.json", "comments.json"])("leaves no hidden vote after a failed %s rename", (name) => {
+    const store = seed(true);
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file(name)) throw new Error("forced rename failure");
+      return rename(from, to);
+    });
+    try {
+      expect(() => triage(store, "failed")).toThrow(/forced rename failure/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(store.getCommentsForArtifact("a")).toEqual([]);
+    expect(open().getReviewPostState().findingVerdicts).toEqual([]);
+    triage(store, "retry");
+    expect(open().getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["retry"]);
+  });
+
+  it("refuses a cold read after interruption between floor reservation and vote commit", () => {
+    const store = seed(true);
+    triage(store, "first");
+    fs.writeFileSync(file("finding-verdict-count.json"), "2");
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(() => triage(store, "next")).toThrow(/incomplete/i);
   });
 
   it("does not acknowledge or retain a failed verdict write when another writer owns the lock", () => {
