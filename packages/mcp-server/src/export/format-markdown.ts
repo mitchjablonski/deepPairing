@@ -1,4 +1,4 @@
-import type { Artifact, Comment, EvidenceInput, Finding, SessionAnnotation } from "@deeppairing/shared";
+import type { Artifact, ArtifactThreadScope, Comment, EvidenceInput, Finding, SessionAnnotation } from "@deeppairing/shared";
 import { isNeverApprovedStatus, isNotShippedStatus } from "@deeppairing/shared";
 import { buildTimeline } from "../replay/timeline.js";
 import { pageSpot } from "./page-spot.js";
@@ -7,6 +7,7 @@ import type { DecisionRecord, PlanReviewRecord } from "../store/store-interface.
 import { exteriorDriftParts } from "../mcp/skeleton-drift.js";
 import type { SkeletonExportDrift } from "./skeleton-export-drift.js";
 import {
+  artifactThreadScope,
   collectChainComments,
   findingVerdict,
   placeFindingComments,
@@ -395,8 +396,9 @@ function unrejectedFindings(
   verdictsByArtifact: Record<string, Comment[]>,
   artifact: Artifact,
   findings: Finding[],
+  scope: ArtifactThreadScope | null,
 ): Finding[] {
-  const verdicts = collectChainComments(artifacts, verdictsByArtifact, artifact.id);
+  const verdicts = collectChainComments(artifacts, verdictsByArtifact, artifact.id, scope);
   if (verdicts.length === 0) return findings;
   const { placed } = placeFindingComments(artifact, artifacts, verdicts, (version) =>
     version.id === artifact.id ? findings : coerceResearchContent(version.content).findings,
@@ -442,13 +444,14 @@ function formatAdr(state: SessionState): string {
   const research = state.artifacts.filter((a) => a.type === "research" && isShippedArtifact(a));
   if (research.length > 0) {
     const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
+    const threadScope = artifactThreadScope(state.artifacts, state.sessionId);
     sections.push("## Context\n");
     const groupResearch = research.some((r) => isNeverApprovedStatus(r.status));
     for (const r of research) {
       const content = coerceResearchContent(r.content);
       if (groupResearch) sections.push(`### ${r.title}${unapprovedMdMarker(r)}\n`);
       if (content.summary) sections.push(neutralizeVoice(content.summary) + "\n");
-      for (const f of unrejectedFindings(state.artifacts, verdictsByArtifact, r, content.findings)) {
+      for (const f of unrejectedFindings(state.artifacts, verdictsByArtifact, r, content.findings, threadScope)) {
         sections.push(`${groupResearch ? "####" : "###"} ${f.title ?? f.category}\n`);
         sections.push(neutralizeVoice(f.detail));
         if (f.impact) sections.push(`\n**Impact**: ${neutralizeVoice(f.impact)}`);
@@ -1356,6 +1359,7 @@ function formatPrComments(state: SessionState): string {
   );
 
   const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
+  const threadScope = artifactThreadScope(state.artifacts, state.sessionId);
   const allFindings: Array<{
     artifact: Artifact;
     finding: any;
@@ -1363,7 +1367,7 @@ function formatPrComments(state: SessionState): string {
   }> = [];
   for (const artifact of researchArtifacts) {
     const findings = unrejectedFindings(
-      state.artifacts, verdictsByArtifact, artifact, coerceResearchContent(artifact.content).findings,
+      state.artifacts, verdictsByArtifact, artifact, coerceResearchContent(artifact.content).findings, threadScope,
     );
     findings.forEach((f, i) => {
       allFindings.push({ artifact, finding: f, index: i });

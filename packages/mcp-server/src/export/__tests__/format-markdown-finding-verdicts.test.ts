@@ -66,6 +66,26 @@ describe.each(["adr", "pr-comments"] as const)("%s finding verdicts", (format) =
     expect(markdown).toContain(rejected.title);
   });
 
+  it("carries a legacy rejection from the same session envelope without assigning an owner", () => {
+    const { previous, current } = versions([other, rejected]);
+    const legacy = { ...previous, sessionId: undefined } as unknown as Artifact;
+    const markdown = formatSessionMarkdown(state([legacy, current], [verdict(legacy, 0)]), format);
+    expect(markdown).not.toContain(rejected.title);
+    expect(markdown).toContain(other.title);
+    expect(legacy.sessionId).toBeUndefined();
+  });
+
+  it("does not carry a foreign rejection through a legacy bridge", () => {
+    const { previous, current } = versions([other, rejected]);
+    const foreign = { ...previous, id: "foreign", sessionId: "another-session" };
+    const bridge = { ...previous, parentId: foreign.id, sessionId: undefined } as unknown as Artifact;
+    const markdown = formatSessionMarkdown(
+      state([foreign, bridge, current], [verdict(foreign, 0, { sessionId: foreign.sessionId })]), format,
+    );
+    expect(markdown).toContain(rejected.title);
+    expect(markdown).toContain(other.title);
+  });
+
   it("keeps the finding when its substance changes", () => {
     const revised = { ...rejected, detail: "Retry the write once when the connection times out." };
     const { previous, current } = versions([other, revised]);
