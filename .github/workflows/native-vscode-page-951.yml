@@ -1,0 +1,110 @@
+# One-off hosted witness, restricted to the validation branch.
+name: Native VS Code page witness for PR 951
+
+on:
+  push:
+    branches: [codex/xqzq-vscode-page-validation]
+
+permissions:
+  contents: read
+
+env:
+  PRODUCT_SHA: 4d637e18cdb7deedc6bbb83e7b9a9d9309c1a1cb
+  VSCODE_VERSION: '1.148.0'
+
+jobs:
+  native-page-report:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          path: product
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.13.0'
+      - name: Prepare job-owned display and workspace
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          root="$(mktemp -d "$RUNNER_TEMP/dp951.XXXXXXXX")"
+          mkdir -p "$root"/{home,tmp,cache,config,data,runtime,driver}
+          printf '%s\n' "DP951_ROOT=$root" "DP951_PRODUCT=$GITHUB_WORKSPACE/product" >> "$GITHUB_ENV"
+          if ! sudo apt-get update -qq >"$root/apt.log" 2>&1 ||
+            ! sudo apt-get install --no-install-recommends -y xvfb xauth openbox libgtk-3-0 libnss3 libnspr4 \
+              libatk-bridge2.0-0 libsecret-1-0 libxss1 libasound2 libgbm1 >>"$root/apt.log" 2>&1; then
+            echo "::error::Hosted display dependencies failed to install"
+            exit 1
+          fi
+      - name: Build pinned product
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          export HOME="$DP951_ROOT/home" TMPDIR="$DP951_ROOT/tmp"
+          export XDG_CACHE_HOME="$DP951_ROOT/cache" XDG_CONFIG_HOME="$DP951_ROOT/config"
+          export XDG_DATA_HOME="$DP951_ROOT/data" XDG_RUNTIME_DIR="$DP951_ROOT/runtime"
+          export npm_config_cache="$DP951_ROOT/cache/npm"
+          cd "$DP951_PRODUCT"
+          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+          test "$(node --version)" = 'v22.13.0'
+          test "$(pnpm --version)" = '10.33.0'
+          printf 'Product %s, Node %s, pnpm %s\n' "$PRODUCT_SHA" "$(node --version)" "$(pnpm --version)"
+          if ! timeout --kill-after=10s 480s pnpm install --frozen-lockfile >"$DP951_ROOT/build.log" 2>&1; then
+            echo "::error::Pinned product dependency install failed"
+            exit 1
+          fi
+          if ! timeout --kill-after=10s 480s pnpm build >>"$DP951_ROOT/build.log" 2>&1; then
+            echo "::error::Pinned product build failed"
+            exit 1
+          fi
+          test -s packages/vscode-extension/web-dist/index.html
+          test -s packages/vscode-extension/dist/extension.js
+          test -s packages/mcp-server/dist/web/mermaid-renderer.html
+      - name: Report native sidebar behavior
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          export HOME="$DP951_ROOT/home" TMPDIR="$DP951_ROOT/tmp"
+          export XDG_CACHE_HOME="$DP951_ROOT/cache" XDG_CONFIG_HOME="$DP951_ROOT/config"
+          export XDG_DATA_HOME="$DP951_ROOT/data" XDG_RUNTIME_DIR="$DP951_ROOT/runtime"
+          export npm_config_cache="$DP951_ROOT/cache/npm"
+          printf '%s\n' '{"private":true}' >"$DP951_ROOT/driver/package.json"
+          if ! timeout --kill-after=10s 90s npm install --prefix "$DP951_ROOT/driver" \
+            --no-audit --no-fund --ignore-scripts --save-exact @vscode/test-electron@2.5.2 >"$DP951_ROOT/driver.log" 2>&1; then
+            echo "::error::Pinned VS Code download driver install failed"
+            exit 1
+          fi
+          result=0
+          timeout --kill-after=15s 300s xvfb-run -a -s '-screen 0 1600x1000x24' bash -c '
+            openbox &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            node .github/validation/native-vscode-page-951.mjs
+          ' >"$DP951_ROOT/ui.log" 2>&1 || result=$?
+          if test -s "$DP951_ROOT/report.json"; then
+            cat "$DP951_ROOT/report.json"
+          else
+            printf '{"product":"%s","passed":false,"failurePhase":"runtime-no-report","exit":%s}\n' \
+              "$PRODUCT_SHA" "$result" | tee "$DP951_ROOT/report.json"
+            test "$result" -ne 0 || result=1
+          fi
+          exit "$result"
+      - name: Upload only the sanitized report
+        if: always() && env.DP951_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-vscode-page-951-report
+          path: ${{ env.DP951_ROOT }}/report.json
+          if-no-files-found: ignore
+          retention-days: 7
