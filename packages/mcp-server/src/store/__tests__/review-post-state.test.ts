@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { FileStore } from "../file-store.js";
+import { commentResolutionSnapshot } from "../comment-resolution.js";
 import { SessionReviewConflictError } from "../session-records.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
 import { executeDurableReviewPost } from "../../github/durable-review-post.js";
@@ -292,6 +293,11 @@ describe("posting-specific fresh authorization state", () => {
       expect(() => triage(writer, "failed-vote")).toThrow();
     }
     const pending = writer.addComment({ id: "pending-note", artifactId: "a", author: "human", content: "A note to keep" });
+    if (damage === "a verdict without an ID") {
+      // A waiting check_feedback can try to acknowledge the new note before its timer fires.
+      expect(() => writer.acknowledgeComments([pending.id], [commentResolutionSnapshot(pending)])).toThrow();
+      expect(pending.acknowledged).toBe(false);
+    }
     writer.forceFlush();
     writer.dispose();
 

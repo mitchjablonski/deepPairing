@@ -2107,14 +2107,11 @@ export class FileStore implements IStore {
       let raw: unknown;
       try { return this.validateRetirementComments(raw = read(), fields); }
       catch (error) {
-        // Keep a subsequent ordinary timer flush from salvaging this exact
-        // malformed collection before the operator repairs it. Rows that merge
-        // without loss can't be laundered, so refusing them here must not also
-        // stop the person's ordinary comments from saving.
-        // A failed posting check before the first ordinary note must not
-        // suppress recovery of the exact damaged collection opened on disk.
-        const recoverable = (forFindingWrite || fields === PostingCommentFields) &&
-          diskBytes !== undefined && diskBytes === this.damagedCommentsAtLoad;
+        // The strict operation still fails. A delivery ACK or posting check
+        // can race the first note's timer, so leave cold recovery available
+        // for the exact damaged file opened by this writer. Changed damage
+        // or ambiguous local edits still require reconciliation.
+        const recoverable = diskBytes !== undefined && diskBytes === this.damagedCommentsAtLoad;
         if (!recoverable && !this.isMergeable(raw)) this.retirementFeedbackBlocked = true;
         throw error;
       }
