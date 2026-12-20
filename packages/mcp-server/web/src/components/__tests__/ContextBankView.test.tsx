@@ -342,12 +342,24 @@ describe("ContextBankView — decision triage", () => {
     expect(screen.getByTestId("bank-decision")).toBeInTheDocument();
   });
 
-  it("never offers close-out for another project's decision — it offers the switch instead", async () => {
-    stubDaemon(withDecision({ projectRoot: OTHER, projectName: "beta" }));
+  it("offers one switch for the whole thread and keeps its identity available on demand", async () => {
+    stubDaemon(withDecision({
+      projectRoot: OTHER, projectName: "beta", sessionId: "s_beta",
+      openDecisionCount: 2,
+      openDecisions: [decision(), decision({ decisionId: "dec_2", artifactId: "art_2", context: "When do we ship?" })],
+    }));
     render(<ContextBankView onClose={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
-    expect(screen.queryByTestId("bank-close-out")).not.toBeInTheDocument();
-    expect(screen.getByTestId("bank-switch-to-act").textContent).toMatch(/switch to beta to act/i);
+    const card = within(screen.getByTestId("bank-card"));
+    expect(card.getAllByTestId("bank-decision")).toHaveLength(2);
+    expect(card.queryByTestId("bank-close-out")).not.toBeInTheDocument();
+    expect(card.getAllByRole("button", { name: /switch to beta/i })).toHaveLength(1);
+    const summary = card.getByText(/Thread details · 4 artifacts/);
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    await userEvent.click(summary);
+    expect(summary.closest("details")).toHaveAttribute("open");
+    expect(card.getByText(OTHER)).toBeVisible();
+    expect(card.getByText("s_beta")).toBeVisible();
   });
 
   it("offers a retry when a switch target is unavailable without declaring the project offline", async () => {
@@ -357,7 +369,7 @@ describe("ContextBankView — decision triage", () => {
     render(<ContextBankView onClose={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
     await waitFor(() => expect(useContextBankStore.getState().checkingProjects).toBe(false));
-    await userEvent.click(screen.getByTestId("bank-switch-to-act"));
+    await userEvent.click(screen.getByRole("button", { name: "Switch to beta" }));
     expect(useToastStore.getState().toasts[0]).toMatchObject({
       title: "Can’t switch to beta yet",
       body: expect.stringContaining("refreshing My active threads"),
@@ -400,7 +412,7 @@ describe("ContextBankView — decision triage", () => {
     render(<ContextBankView onClose={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
     await waitFor(() => expect(useContextBankStore.getState().peers).toHaveLength(1));
-    await userEvent.click(screen.getByTestId("bank-switch-to-act"));
+    await userEvent.click(screen.getByRole("button", { name: "Switch to beta" }));
     expect(assign).toHaveBeenCalledWith("http://localhost:3900/?session=s_beta");
   });
 });

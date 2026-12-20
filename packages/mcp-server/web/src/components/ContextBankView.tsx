@@ -163,7 +163,6 @@ interface DecisionRowProps {
   decision: BankOpenDecision;
   session: BankSession;
   isCurrentProject: boolean;
-  onSwitchToProject: () => void;
 }
 
 /**
@@ -172,9 +171,9 @@ interface DecisionRowProps {
  * The close-out button exists ONLY for the CURRENT project: the route refuses a
  * cross-project write with a clean 400 (two daemons owning the same files is the
  * AA4 hazard), so offering the button off-project would be offering a click that
- * cannot land. Off-project rows get the honest alternative instead — go there.
+ * cannot land. The thread offers one switch for all its off-project decisions.
  */
-function DecisionRow({ decision, session, isCurrentProject, onSwitchToProject }: DecisionRowProps) {
+function DecisionRow({ decision, session, isCurrentProject }: DecisionRowProps) {
   const offline = useOfflineReason(); // #487 review — act paths gate on the shared offline condition (#467)
   const closeOut = useContextBankStore((s) => s.closeOut);
   const closing = useContextBankStore((s) => !!s.closing[decision.artifactId]);
@@ -274,17 +273,7 @@ function DecisionRow({ decision, session, isCurrentProject, onSwitchToProject }:
             {closing ? "Closing…" : "Close without deciding"}
           </button>
         )
-      ) : (
-        <button
-          onClick={onSwitchToProject}
-          data-testid="bank-switch-to-act"
-          className="mt-2 px-2 py-0.5 rounded text-2xs text-text-secondary border border-border-default
-                     hover:text-text-primary hover:border-accent-blue transition-colors"
-          title={`This decision lives in ${session.projectName}. Open that project's companion to act on it.`}
-        >
-          Switch to {session.projectName} to act
-        </button>
-      )}
+      ) : null}
     </li>
   );
 }
@@ -469,10 +458,17 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
               {session.oneLiner || <span className="italic text-text-muted">Nothing was recorded.</span>}
             </p>
             <QualityNote session={session} />
-            <p className="mt-1 text-2xs text-text-muted font-mono truncate" title={session.projectRoot}>
-              {session.sessionId} · {session.artifactCount} artifact
-              {session.artifactCount === 1 ? "" : "s"}
-            </p>
+            <details className="mt-1 text-2xs text-text-muted">
+              <summary className="w-fit cursor-pointer rounded hover:text-text-primary focus-visible:ring-1 focus-visible:ring-accent-blue">
+                Thread details · {session.artifactCount} artifact{session.artifactCount === 1 ? "" : "s"}
+              </summary>
+              <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+                <dt>Project</dt>
+                <dd className="min-w-0 break-all font-mono select-text">{session.projectRoot}</dd>
+                <dt>Session ID</dt>
+                <dd className="min-w-0 break-all font-mono select-text">{session.sessionId}</dd>
+              </dl>
+            </details>
           </section>
 
           <section>
@@ -488,7 +484,6 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
                     decision={d}
                     session={session}
                     isCurrentProject={isCurrentProject}
-                    onSwitchToProject={switchToProject}
                   />
                 ))}
               </ul>
