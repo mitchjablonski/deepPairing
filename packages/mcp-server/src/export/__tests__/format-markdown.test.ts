@@ -202,6 +202,23 @@ describe("formatSessionMarkdown", () => {
       expect(md).not.toContain("undefined");
     });
 
+    it("keeps a Markdown fence inside a quoted document excerpt", () => {
+      const snippet = ["Before", "```ts", "restore()", "```", "After", ""].join("\n");
+      const md = render([{ ...doc, filePath: undefined, language: "markdown", snippet }]);
+
+      expect(md).toContain([
+        "> ````markdown",
+        "> Before",
+        "> ```ts",
+        "> restore()",
+        "> ```",
+        "> After",
+        "> ",
+        "> ````",
+        "> Context",
+      ].join("\n"));
+    });
+
     it("groups mixed evidence by the first code location and keeps its line range", () => {
       const md = render([doc, { filePath: "src/a.ts", lineStart: 3, lineEnd: 6, snippet: "go()", explanation: "Source" }]);
       expect(md).toContain("### src/a.ts");
@@ -988,6 +1005,46 @@ describe("sts-dkyc — formatFull includes comments across every artifact type",
     expect(md).toContain("  - *human* on alternative #1: Revisit later");
     expect(md).toContain("## Other Comments");
     expect(md).toContain("- *human*: General session note");
+  });
+
+  it.each([
+    ["the original decision record", true, false, 'option "Redis"'],
+    ["the original decision artifact", false, true, 'option "Redis"'],
+    ["the option ID when the original metadata is missing", false, false, "option a"],
+  ] as const)("labels an earlier comment from %s", (_label, hasRecord, hasArtifactOptions, expected) => {
+    const originalOption = { id: "a", title: "Redis" };
+    const currentOption = { id: "a", title: "SQLite" };
+    const first: Artifact = {
+      ...makeArtifact("decision", "First decision", { options: hasArtifactOptions ? [originalOption] : [] }, "superseded"),
+      id: "dec_1",
+    };
+    const second: Artifact = {
+      ...makeArtifact("decision", "Current decision", { options: [currentOption] }, "draft"),
+      id: "dec_2",
+      version: 2,
+      parentId: first.id,
+    };
+    const previous = {
+      decisionId: "d1", artifactId: first.id, context: "First decision",
+      options: [originalOption], createdAt: first.createdAt,
+    };
+    const current = {
+      decisionId: "d2", artifactId: second.id, context: "Current decision",
+      options: [currentOption], createdAt: second.createdAt,
+    };
+    const state = makeState({
+      artifacts: [first, second],
+      decisions: hasRecord ? [previous, current] : [current],
+      comments: [
+        mkComment("c_old", "human", "What about connection limits?", { artifactId: first.id, optionId: "a" }),
+        mkComment("c_current", "human", "Use WAL?", { artifactId: second.id, optionId: "a" }),
+      ],
+    });
+
+    const md = formatSessionMarkdown(state, "full");
+    expect(md).toContain(`- *human* on ${expected} (v1): What about connection limits?`);
+    expect(md).not.toContain('option "SQLite" (v1)');
+    expect(md).toContain('- *human* on option "SQLite": Use WAL?');
   });
 
   it("adds no extra comment or artifact headings when artifacts have no comments", () => {
