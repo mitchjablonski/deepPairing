@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { FileStore } from "../file-store.js";
@@ -23,6 +23,143 @@ function seed(approved = false) {
 }
 
 describe("posting-specific fresh authorization state", () => {
+  const triage = (store: FileStore, id: string, content = "Rejected: already handled") =>
+    store.addComment({ id, artifactId: "a", author: "human", content, target: { sectionId: "verdict", findingIndex: 0 } });
+
+  it("commits a late finding verdict before returning and does not dedupe a reversal by text", () => {
+    const human = seed(true);
+    const cli = open();
+    human.addComment({ id: "ordinary", artifactId: "a", author: "human", content: "Review notes" });
+    expect(triage(human, "first").findingTriageVersion).toBe(1);
+    expect(cli.getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["first"]);
+    triage(human, "second", "Approved");
+    triage(human, "third");
+    const snapshot = cli.getReviewPostState();
+    expect(snapshot.findingVerdicts.map(c => c.id)).toEqual(["first", "second", "third"]);
+    snapshot.findingVerdicts[2]!.content = "Approved";
+    expect(open().getReviewPostState().findingVerdicts[2]!.content).toMatch(/^Rejected/);
+    expect(open().getCommentsForArtifact("a").map(c => c.id)).toContain("ordinary");
+  });
+
+  it.each(["finding-verdict-count.json", "comments.json"])("leaves no hidden vote after a failed %s rename", (name) => {
+    const store = seed(true);
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file(name)) throw new Error("forced rename failure");
+      return rename(from, to);
+    });
+    try {
+      expect(() => triage(store, "failed")).toThrow(/forced rename failure/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(store.getCommentsForArtifact("a")).toEqual([]);
+    expect(open().getReviewPostState().findingVerdicts).toEqual([]);
+    triage(store, "retry");
+    expect(open().getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["retry"]);
+  });
+
+  it("refuses a cold read after interruption between floor reservation and vote commit", () => {
+    const store = seed(true);
+    triage(store, "first");
+    fs.writeFileSync(file("finding-verdict-count.json"), "2");
+    expect(() => open().getReviewPostState()).toThrow(/keep reviewing.*posting is blocked.*backup.*new approvals/i);
+    expect(triage(store, "next").id).toBe("next");
+    expect(fs.readFileSync(file("finding-verdict-count.json"), "utf8").trim()).toBe("3");
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("does not acknowledge or retain a failed verdict write when another writer owns the lock", () => {
+    const store = seed(true);
+    fs.writeFileSync(file(".flush.lock"), "other writer owns this");
+    try {
+      expect(() => triage(store, "blocked")).toThrow(/lock busy/i);
+      expect(store.getCommentsForArtifact("a")).toEqual([]);
+    } finally {
+      fs.unlinkSync(file(".flush.lock"));
+    }
+    expect(store.getReviewPostState().findingVerdicts).toEqual([]);
+  });
+
+  it("refuses a disappeared or changed verdict even if the remaining file parses", () => {
+    const store = seed(true);
+    const observer = open();
+    const row = triage(store, "one");
+    expect(observer.getReviewPostState().findingVerdicts).toHaveLength(1);
+    for (const raw of [[], [{ ...row, content: "Approved" }], [row, row], [{ ...row, sessionId: "other" }]]) {
+      fs.writeFileSync(file("comments.json"), JSON.stringify(raw));
+      expect(() => store.getReviewPostState()).toThrow(/finding verdicts/i);
+      expect(() => observer.getReviewPostState()).toThrow(/finding verdicts/i);
+    }
+    fs.writeFileSync(file("comments.json"), JSON.stringify([row]));
+  });
+
+  it("refuses malformed comments without repairing them from the local cache", () => {
+    const store = seed(true);
+    fs.writeFileSync(file("comments.json"), "{broken");
+    expect(() => store.getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(fs.readFileSync(file("comments.json"), "utf8")).toBe("{broken");
+    fs.writeFileSync(file("comments.json"), "[]");
+  });
+
+  it("detects lost triage on a cold read while allowing sessions that never had comments", () => {
+    const store = seed(true);
+    expect(open().getReviewPostState().findingVerdicts).toEqual([]);
+    triage(store, "one");
+    fs.unlinkSync(file("comments.json"));
+    const cold = open();
+    expect(() => cold.getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(triage(cold, "next").id).toBe("next");
+    expect(open().getCommentsForArtifact("a").map(c => c.id)).toEqual(["next"]);
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it.each([true, false])("lets a running writer record a vote after the file disappears (marker = %s)", (marker) => {
+    const writer = seed(true);
+    triage(writer, "lost");
+    fs.unlinkSync(file("comments.json"));
+    if (!marker) fs.unlinkSync(file("finding-verdict-count.json"));
+    expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(triage(writer, "next").id).toBe("next");
+    const reader = open();
+    expect(reader.getCommentsForArtifact("a").map(c => c.id)).toEqual(["next"]);
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("keeps accepting votes after a row was lost without filling the gap in posting history", () => {
+    const store = seed(true);
+    triage(store, "lost");
+    const kept = triage(store, "kept");
+    fs.writeFileSync(file("comments.json"), JSON.stringify([kept]));
+    triage(open(), "third");
+    triage(open(), "fourth", "Approved");
+    const reader = open();
+    expect(reader.getCommentsForArtifact("a").map(c => c.id)).toEqual(["kept", "third", "fourth"]);
+    expect(JSON.parse(fs.readFileSync(file("finding-verdict-count.json"), "utf8"))).toBe(4);
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("allows triage but preserves an invalid count marker for repair", () => {
+    const store = seed(true);
+    fs.writeFileSync(file("finding-verdict-count.json"), "{broken");
+    triage(store, "new");
+    expect(open().getCommentsForArtifact("a").map(c => c.id)).toEqual(["new"]);
+    expect(fs.readFileSync(file("finding-verdict-count.json"), "utf8")).toBe("{broken");
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("keeps unrelated legacy feedback readable and refuses triage after disposal", () => {
+    const store = seed(true);
+    const note = store.addComment({ id: "legacy", artifactId: "a", content: "Old comment", author: "human" });
+    note.humanResolvedAt = "previously accepted opaque text";
+    store.forceFlush();
+    triage(store, "one");
+    expect(open().getReviewPostState().findingVerdicts).toHaveLength(1);
+    store.dispose();
+    expect(() => triage(store, "late")).toThrow(/disposed/i);
+    expect(open().getReviewPostState().findingVerdicts).toHaveLength(1);
+  });
+
   it.each(["{broken", "{}", '[{"reviewId":1}]'])("refuses corrupt or invalid posting history: %s", bytes => {
     const store = seed(true);
     fs.writeFileSync(file("posted-reviews.json"), bytes);

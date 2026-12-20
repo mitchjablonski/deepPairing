@@ -1013,7 +1013,7 @@ async function demoCmd(): Promise<void> {
  */
 async function postPrReviewCmd(ref: string, sessionId?: string, event?: string, repost = false) {
   const { FileStore } = await import("../store/file-store.js");
-  const { authorizeReviewPost } = await import("../github/review-authorization.js");
+  const { authorizeReviewPost, findingOmissionMessage } = await import("../github/review-authorization.js");
   const { authorizeDurableReview } = await import("../github/authorized-durable-review.js");
   const { executeDurableReviewPost } = await import("../github/durable-review-post.js");
   const { ReviewPostJournal } = await import("../store/review-post-journal.js");
@@ -1094,7 +1094,7 @@ async function postPrReviewCmd(ref: string, sessionId?: string, event?: string, 
         finalReader.dispose();
       }
     };
-    const { payload, identity } = authorizeFresh();
+    const { payload, identity, omittedFindings, revisionRequestedFindings } = authorizeFresh();
     const posted = await executeDurableReviewPost({
       store: new ReviewPostJournal(cwd, chosenSessionId), payload, identity, repost,
       reauthorize: () => authorizeFresh().identity,
@@ -1103,6 +1103,7 @@ async function postPrReviewCmd(ref: string, sessionId?: string, event?: string, 
     const { result } = posted;
     console.log(`  ${green("✓")} Posted ${payload.comments.length} inline comment${payload.comments.length === 1 ? "" : "s"} on PR ${ref}`);
     if (result.htmlUrl) console.log(`    ${dim(result.htmlUrl)}`);
+    if (omittedFindings > 0) console.log(`    ${dim(findingOmissionMessage(omittedFindings, revisionRequestedFindings).trimStart())}`);
     if (posted.receipt === "unconfirmed") {
       console.error(`  ${red("!")} Review ${posted.operationId} posted, but its durable receipt is unconfirmed. Do not retry or repost; reconcile this operation first.`);
     }

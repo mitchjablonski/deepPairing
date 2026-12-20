@@ -184,6 +184,55 @@ describe("#344 M1 — the real CLI refuses a typo without creating a session or 
     expect(ghInvocations()).toEqual([]);
   });
 
+  it("uses newly persisted finding triage after the head read and reports what it omitted", () => {
+    const projectSession = path.join(sessionsDir(), "s_real");
+    const at = "2026-09-01T00:00:00.000Z";
+    const makeFinding = (title: string, lineStart: number) => ({
+      category: "Review", title, detail: title, significance: "medium",
+      evidence: [{ filePath: "src/example.ts", lineStart, snippet: "work()", explanation: title }],
+    });
+    fs.writeFileSync(path.join(projectSession, "artifacts.json"), JSON.stringify([{
+      id: "a1", sessionId: "s_real", type: "research", version: 1, parentId: null, status: "approved", title: "A review",
+      agentReasoning: null, createdAt: at, updatedAt: at,
+      content: { summary: "s", findings: [makeFinding("Leave this out", 1), makeFinding("Keep this one", 2), makeFinding("Needs a different anchor", 3)] },
+    }]));
+    const commentsPath = path.join(projectSession, "comments.json");
+    const recordedVerdict = [{
+      id: "vote", sessionId: "s_real", author: "human", parentCommentId: null,
+      target: { artifactId: "a1", sectionId: "verdict", findingIndex: 0 },
+      content: "Rejected: this is covered already", acknowledged: false, createdAt: at,
+    }, {
+      id: "revise-vote", sessionId: "s_real", author: "human", parentCommentId: null,
+      target: { artifactId: "a1", sectionId: "verdict", findingIndex: 2 },
+      content: "Needs revision", acknowledged: false, createdAt: at,
+    }];
+    const gh = path.join(tmp, "bin", "gh");
+    fs.writeFileSync(gh, `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (!args.includes("POST")) {
+  fs.writeFileSync(${JSON.stringify(commentsPath)}, ${JSON.stringify(JSON.stringify(recordedVerdict))});
+  process.stdout.write("0123456789abcdef0123456789abcdef01234567");
+} else {
+  fs.appendFileSync(${JSON.stringify(ghLog)}, fs.readFileSync(0, "utf8") + "\\n");
+  process.stdout.write(JSON.stringify({ id: 1, state: "COMMENTED",
+    html_url: "https://github.com/acme/widgets/pull/42#pullrequestreview-1" }));
+}
+`);
+    fs.chmodSync(gh, 0o755);
+
+    const result = runCli(["post-pr-review", "https://github.com/acme/widgets/pull/42", "--session-id", "s_real"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Omitted 1 individually rejected finding.");
+    expect(result.stdout).toContain("Omitted 1 finding you asked to revise.");
+    expect(ghInvocations()).toHaveLength(1);
+    const payload = JSON.parse(ghInvocations()[0]!);
+    expect(payload.body).not.toContain("Leave this out");
+    expect(payload.body).not.toContain("Needs a different anchor");
+    expect(payload.comments).toHaveLength(1);
+    expect(payload.comments[0].body).toContain("Keep this one");
+  });
+
   it("the no-PR example the CLI prints names --session-id (it is required now)", () => {
     const result = runCli(["post-pr-review"]);
     expect(result.status).toBe(1);

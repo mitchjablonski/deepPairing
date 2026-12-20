@@ -4229,7 +4229,7 @@ var require_core = __commonJS({
       errorsText(errors = this.errors, { separator = ", ", dataVar = "data" } = {}) {
         if (!errors || errors.length === 0)
           return "No errors";
-        return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text, msg) => text + separator + msg);
+        return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text2, msg) => text2 + separator + msg);
       }
       $dataMetaSchema(metaSchema, keywordsJsonPointers) {
         const rules = this.RULES.all;
@@ -14441,8 +14441,8 @@ function ko_default() {
 }
 
 // ../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js
-var capitalizeFirstCharacter = (text) => {
-  return text.charAt(0).toUpperCase() + text.slice(1);
+var capitalizeFirstCharacter = (text2) => {
+  return text2.charAt(0).toUpperCase() + text2.slice(1);
 };
 function getUnitTypeFromNumber(number4) {
   const abs = Math.abs(number4);
@@ -23799,10 +23799,10 @@ function validKey(kind, key2) {
 }
 var HEAD_RE = /^v([1-9][0-9]{0,5}) (scripts-on|scripts-off) \| (.+)$/;
 var ITEM_RE = /^(script|rejection|resource|blocked) (.+)=([1-9][0-9]{0,3})$/;
-function parsePageRenderIssues(text) {
-  if (typeof text !== "string" || text.length > PAGE_RENDER_ISSUES_LIMITS.maxLength)
+function parsePageRenderIssues(text2) {
+  if (typeof text2 !== "string" || text2.length > PAGE_RENDER_ISSUES_LIMITS.maxLength)
     return null;
-  const head = HEAD_RE.exec(text);
+  const head = HEAD_RE.exec(text2);
   if (!head)
     return null;
   const items = [];
@@ -24200,9 +24200,9 @@ var AskTextHasher = class {
     return `${n.toString(36)}:${this.chars.toString(36)}`;
   }
 };
-function askTextHash(text) {
+function askTextHash(text2) {
   const h = new AskTextHasher();
-  h.push(text);
+  h.push(text2);
   return h.digest();
 }
 function askTextsContinue(prev, cur) {
@@ -24395,6 +24395,153 @@ var PreflightTraceSchema = external_exports.object({
   /** #470 — set when this artifact was admitted under a stance allowance. */
   exception: PreflightTraceExceptionSchema.optional()
 });
+
+// ../shared/dist/finding-threads.js
+function chainArtifactIds(artifacts, id) {
+  const ids = [];
+  let current = artifacts.find((a) => a.id === id);
+  if (!current)
+    return [id];
+  const seen = /* @__PURE__ */ new Set();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    ids.push(current.id);
+    if (!current.parentId)
+      break;
+    const parent = artifacts.find((a) => a.id === current.parentId);
+    if (!parent || parent.sessionId !== current.sessionId)
+      break;
+    current = parent;
+  }
+  return ids;
+}
+function collectChainComments(artifacts, comments, id) {
+  const ids = chainArtifactIds(artifacts, id);
+  if (ids.length <= 1)
+    return comments[id] ?? [];
+  const out = [];
+  for (const cid of ids) {
+    const list2 = comments[cid];
+    if (list2)
+      out.push(...list2);
+  }
+  out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return out;
+}
+var text = (v2) => typeof v2 === "string" ? v2.trim().replace(/\s+/g, " ") : "";
+function overlap(a, b) {
+  const words = (s) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  const [x, y] = [words(a), words(b)];
+  return [...x].filter((w) => y.has(w)).length / Math.max(x.size, y.size, 1);
+}
+var REWORDED = 0.6;
+function matchIndex(from, index, to, keys) {
+  const item = from[index];
+  if (item === void 0)
+    return void 0;
+  for (const key2 of keys) {
+    const want = key2(item);
+    if (!want || from.filter((x) => key2(x) === want).length !== 1)
+      continue;
+    const hits = to.flatMap((x, i) => key2(x) === want ? [i] : []);
+    if (hits.length === 1)
+      return hits[0];
+  }
+  return void 0;
+}
+var evidenceList = (f) => Array.isArray(f?.evidence) ? f.evidence : f?.evidence ? [f.evidence] : [];
+var num2 = (v2) => typeof v2 === "number" ? String(v2) : "";
+var evidenceKey = (e) => {
+  if (typeof e === "string")
+    return text(e);
+  const o = e ?? {};
+  const parts = [text(o.filePath), num2(o.lineStart), num2(o.lineEnd), typeof o.snippet === "string" ? o.snippet : "", text(o.locator?.kind), text(o.locator?.value), text(o.locator?.href)];
+  return parts.some(Boolean) ? JSON.stringify(parts) : "";
+};
+var subjectOf = (e) => {
+  if (typeof e === "string")
+    return text(e);
+  const o = e ?? {};
+  return text(o.filePath) || text(o.locator?.href) || text(o.locator?.value) || text(o.snippet);
+};
+var substance = (f) => JSON.stringify(f, (key2, v2) => {
+  if (key2 === "" && v2) {
+    const { title: _title, relatedFindings: _related, ...rest } = v2;
+    v2 = rest;
+  }
+  if (!v2 || typeof v2 !== "object" || Array.isArray(v2))
+    return v2;
+  return Object.fromEntries(Object.entries(v2).sort(([a], [b]) => a < b ? -1 : 1));
+});
+function matchFinding(from, at, to, verdict) {
+  const title = (f) => text(f.title);
+  const exact = matchIndex(from, at, to, [substance, (f) => JSON.stringify([title(f), substance(f)])]);
+  if (exact !== void 0 || verdict)
+    return exact;
+  const i = matchIndex(from, at, to, [title]);
+  if (i === void 0)
+    return void 0;
+  const [old, now] = [from[at], to[i]];
+  const detail = text(old.detail);
+  if (detail && to.some((f, n) => n !== i && text(f.detail) === detail))
+    return void 0;
+  const [was, is] = [evidenceList(old).map(subjectOf), evidenceList(now).map(subjectOf)];
+  const samePlace = !was.length || !is.length || was.some((x) => x && is.includes(x));
+  return samePlace && overlap(detail, text(now.detail)) >= REWORDED ? i : void 0;
+}
+function placeFindingComments(artifact, artifacts, comments, read) {
+  const placed = [];
+  const earlier = /* @__PURE__ */ new Map();
+  const findingsOf = /* @__PURE__ */ new Map();
+  const findings = (a) => {
+    let list2 = findingsOf.get(a.id);
+    if (!list2)
+      findingsOf.set(a.id, list2 = a.type === artifact.type ? read(a) : []);
+    return list2;
+  };
+  for (const c of comments) {
+    const at = c.target?.findingIndex;
+    if (at == null || c.target.artifactId === artifact.id) {
+      placed.push(c);
+      continue;
+    }
+    const source = artifacts.find((a) => a.id === c.target.artifactId);
+    const from = source ? findings(source) : [];
+    const to = findings(artifact);
+    const findingIndex = matchFinding(from, at, to, c.target.sectionId === "verdict");
+    const ev = c.target.evidenceIndex;
+    const evidenceIndex = ev == null || findingIndex === void 0 ? void 0 : matchIndex(evidenceList(from[at]), ev, evidenceList(to[findingIndex]), [evidenceKey]);
+    if (findingIndex !== void 0 && (ev == null || evidenceIndex !== void 0)) {
+      const target = { ...c.target, findingIndex, ...ev == null ? {} : { evidenceIndex } };
+      placed.push({ ...c, target });
+      continue;
+    }
+    const key2 = `${c.target.artifactId}:${at}`;
+    const group = earlier.get(key2) ?? {
+      key: key2,
+      title: text(from[at]?.title) || text(from[at]?.detail) || null,
+      version: source?.version,
+      comments: []
+    };
+    group.comments.push(c);
+    earlier.set(key2, group);
+  }
+  return { placed, earlier: [...earlier.values()] };
+}
+function findingVerdict(comments, findingIndex) {
+  let latest;
+  let verdict = null;
+  for (const comment of comments) {
+    if (comment.author !== "human" || comment.parentCommentId != null || comment.target?.sectionId !== "verdict" || comment.target.findingIndex !== findingIndex || comment.target.evidenceIndex != null || comment.target.lineStart != null || latest && comment.createdAt < latest.createdAt)
+      continue;
+    const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
+    if (!label)
+      continue;
+    latest = comment;
+    verdict = label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+  }
+  return verdict;
+}
 
 // ../shared/dist/normalize.js
 function normalizeConceptKey(name) {
@@ -24963,22 +25110,22 @@ function blank(chars, start, end) {
       chars[i] = BLANK;
   }
 }
-function maskNonProse(text) {
-  const chars = text.split("");
+function maskNonProse(text2) {
+  const chars = text2.split("");
   const fence = /^[ \t]*(?:```|~~~)/gm;
   let openAt = null;
   let m;
-  while ((m = fence.exec(text)) !== null) {
+  while ((m = fence.exec(text2)) !== null) {
     if (openAt === null) {
       openAt = m.index;
     } else {
-      const lineEnd = text.indexOf("\n", m.index);
-      blank(chars, openAt, lineEnd === -1 ? text.length : lineEnd);
+      const lineEnd = text2.indexOf("\n", m.index);
+      blank(chars, openAt, lineEnd === -1 ? text2.length : lineEnd);
       openAt = null;
     }
   }
   if (openAt !== null)
-    blank(chars, openAt, text.length);
+    blank(chars, openAt, text2.length);
   const masked0 = chars.join("");
   const span = /`[^`\n]*`/g;
   while ((m = span.exec(masked0)) !== null) {
@@ -25096,13 +25243,13 @@ function splitProse(masked) {
         const start = at === -1 ? cursor : at;
         cursor = start + piece.length;
         const trimmedLead = piece.length - piece.trimStart().length;
-        const text = piece.trim();
-        if (!text)
+        const text2 = piece.trim();
+        if (!text2)
           continue;
         sentences.push({
-          text,
+          text: text2,
           index: lineStart + shift + start + trimmedLead,
-          words: countWords(text),
+          words: countWords(text2),
           ...fromListItem ? { fromListItem: true } : {}
         });
       }
@@ -25163,9 +25310,9 @@ var parentheticalDensity = {
   tier: 1,
   severity: "medium",
   modes: ["strict", "flavored"],
-  check: (text, ctx) => {
+  check: (text2, ctx) => {
     const out = [];
-    const { groups, nested } = scanParens(text);
+    const { groups, nested } = scanParens(text2);
     const substantial = groups.filter((g) => g.end - g.start - 2 >= PARENTHETICAL_MIN_CHARS);
     const sentenceCount = Math.max(1, ctx.sentences.length);
     const budget = Math.max(1, Math.ceil(sentenceCount / PARENTHETICAL_SENTENCES_PER));
@@ -25184,12 +25331,12 @@ var semicolon = {
   tier: 1,
   severity: "medium",
   modes: ["strict", "flavored"],
-  check: (text, ctx) => {
+  check: (text2, ctx) => {
     const out = [];
     const re = /;/g;
     let m;
-    while ((m = re.exec(text)) !== null) {
-      const before = text.slice(Math.max(0, m.index - 12), m.index);
+    while ((m = re.exec(text2)) !== null) {
+      const before = text2.slice(Math.max(0, m.index - 12), m.index);
       if (/&#?\w+$/.test(before))
         continue;
       out.push(v(semicolon, "Semicolon \u2014 split it into two sentences.", ctx, m.index, 60));
@@ -25197,17 +25344,17 @@ var semicolon = {
     return out;
   }
 };
-function lineStartAt(text, index) {
-  const at = text.lastIndexOf("\n", Math.max(0, index - 1));
+function lineStartAt(text2, index) {
+  const at = text2.lastIndexOf("\n", Math.max(0, index - 1));
   return at === -1 ? 0 : at + 1;
 }
-function lineEndAt(text, index) {
-  const at = text.indexOf("\n", index);
-  return at === -1 ? text.length : at;
+function lineEndAt(text2, index) {
+  const at = text2.indexOf("\n", index);
+  return at === -1 ? text2.length : at;
 }
-function insideQuotes(text, index) {
-  const line = text.slice(lineStartAt(text, index), lineEndAt(text, index));
-  const at = index - lineStartAt(text, index);
+function insideQuotes(text2, index) {
+  const line = text2.slice(lineStartAt(text2, index), lineEndAt(text2, index));
+  const at = index - lineStartAt(text2, index);
   let openStraight = false;
   let openSmart = false;
   for (let i = 0; i < at; i++) {
@@ -25224,23 +25371,23 @@ function insideQuotes(text, index) {
   const rest = line.slice(at);
   return openStraight ? rest.includes('"') : rest.includes("\u201D");
 }
-function onHeadingLine(text, index) {
-  const line = text.slice(lineStartAt(text, index), lineEndAt(text, index));
+function onHeadingLine(text2, index) {
+  const line = text2.slice(lineStartAt(text2, index), lineEndAt(text2, index));
   return /^[ \t]*#{1,6}\s/.test(line);
 }
-function wholeCapsToken(text, start, end) {
+function wholeCapsToken(text2, start, end) {
   let s = start;
   let e = end;
-  while (s >= 2 && /[-/]/.test(text[s - 1] ?? "") && /[A-Za-z0-9]/.test(text[s - 2] ?? "")) {
-    const prev = /[A-Za-z0-9]+$/.exec(text.slice(0, s - 1));
+  while (s >= 2 && /[-/]/.test(text2[s - 1] ?? "") && /[A-Za-z0-9]/.test(text2[s - 2] ?? "")) {
+    const prev = /[A-Za-z0-9]+$/.exec(text2.slice(0, s - 1));
     if (!prev)
       break;
     s = s - 1 - prev[0].length;
   }
   for (; ; ) {
-    if (!/[-/]/.test(text[e] ?? ""))
+    if (!/[-/]/.test(text2[e] ?? ""))
       break;
-    const next = /^[A-Za-z0-9]+/.exec(text.slice(e + 1));
+    const next = /^[A-Za-z0-9]+/.exec(text2.slice(e + 1));
     if (!next)
       break;
     e = e + 1 + next[0].length;
@@ -25252,14 +25399,14 @@ var allCapsEmphasis = {
   tier: 1,
   severity: "medium",
   modes: ["strict", "flavored"],
-  check: (text, ctx) => {
+  check: (text2, ctx) => {
     const whitelist = new Set(ALL_CAPS_WHITELIST.map((w) => w.toUpperCase()));
     const emphasis = new Set(ALL_CAPS_EMPHASIS_WORDS.map((w) => w.toUpperCase()));
     const candidates = [];
     const re = /\b([A-Z][A-Z0-9]{2,})(s?)\b/g;
     let reportedTo = -1;
     let m;
-    while ((m = re.exec(text)) !== null) {
+    while ((m = re.exec(text2)) !== null) {
       const word = m[1] ?? "";
       if (m.index < reportedTo)
         continue;
@@ -25271,14 +25418,14 @@ var allCapsEmphasis = {
         continue;
       if (m[2] === "s" && whitelist.has(word))
         continue;
-      if (text[m.index + m[0].length] === "(")
+      if (text2[m.index + m[0].length] === "(")
         continue;
-      if (onHeadingLine(text, m.index))
+      if (onHeadingLine(text2, m.index))
         continue;
-      if (insideQuotes(text, m.index))
+      if (insideQuotes(text2, m.index))
         continue;
-      const token = wholeCapsToken(text, m.index, m.index + m[0].length);
-      const full = text.slice(token.start, token.end);
+      const token = wholeCapsToken(text2, m.index, m.index + m[0].length);
+      const full = text2.slice(token.start, token.end);
       reportedTo = token.end;
       if (full !== word && /\d/.test(full))
         continue;
@@ -25295,7 +25442,7 @@ var allCapsEmphasis = {
       const runsWith = (other) => {
         if (!other)
           return false;
-        const gap = other.start > c.end ? text.slice(c.end, other.start) : text.slice(other.end, c.start);
+        const gap = other.start > c.end ? text2.slice(c.end, other.start) : text2.slice(other.end, c.start);
         return gap.length <= 3 && /^[\s,:–—-]*$/.test(gap);
       };
       if (!isWord && !runsWith(prev) && !runsWith(next))
@@ -25310,12 +25457,12 @@ var slashPack = {
   tier: 1,
   severity: "medium",
   modes: ["strict", "flavored"],
-  check: (text, ctx) => {
+  check: (text2, ctx) => {
     const exceptions = new Set(SLASH_PACK_EXCEPTIONS.map((s) => s.toLowerCase()));
     const out = [];
     const re = /\b\w{3,}\/\w{3,}(?:\/\w{3,})*\b/g;
     let m;
-    while ((m = re.exec(text)) !== null) {
+    while ((m = re.exec(text2)) !== null) {
       const tok = m[0];
       if (exceptions.has(tok.toLowerCase()))
         continue;
@@ -25332,13 +25479,13 @@ var arrowChain = {
   tier: 1,
   severity: "high",
   modes: ["strict", "flavored"],
-  check: (text, ctx) => {
+  check: (text2, ctx) => {
     const out = [];
     const re = /(?:→|⇒|->)/g;
     let m;
-    while ((m = re.exec(text)) !== null) {
-      const before = /([\d.,%]+)\s*$/.exec(text.slice(0, m.index));
-      const after = /^\s*(~?[\d.,%]+)/.exec(text.slice(m.index + m[0].length));
+    while ((m = re.exec(text2)) !== null) {
+      const before = /([\d.,%]+)\s*$/.exec(text2.slice(0, m.index));
+      const after = /^\s*(~?[\d.,%]+)/.exec(text2.slice(m.index + m[0].length));
       if (before && after && /\d/.test(before[1] ?? "") && /\d/.test(after[1] ?? ""))
         continue;
       out.push(v(arrowChain, "Arrow in prose \u2014 write the causation out; arrows belong in visuals[] diagrams.", ctx, m.index, 60));
@@ -25394,12 +25541,12 @@ var undefinedCoinage = {
   // own the first line of the agent's STYLE block.
   severity: "medium",
   modes: ["strict", "flavored"],
-  check: (text, ctx) => {
+  check: (text2, ctx) => {
     const common = new Set(COMMON_HYPHEN_COMPOUNDS.map((w) => w.toLowerCase()));
     const candidates = {};
     const stacked = /\b[A-Za-z]{2,}(?:-[A-Za-z]{2,}){2,}\b/g;
     let m;
-    while ((m = stacked.exec(text)) !== null) {
+    while ((m = stacked.exec(text2)) !== null) {
       const label = m[0];
       if (common.has(label.toLowerCase()))
         continue;
@@ -25417,7 +25564,7 @@ var undefinedCoinage = {
       const minUses = hasProperSegment(c.label) ? 2 : COINAGE_PLAIN_MIN_USES;
       if (c.count < minUses)
         continue;
-      const tail = text.slice(c.firstEnd, c.firstEnd + COINAGE_DEFINITION_WINDOW);
+      const tail = text2.slice(c.firstEnd, c.firstEnd + COINAGE_DEFINITION_WINDOW);
       const defined = /^\s*(?:is|are|means|=|—|:)\s/.test(tail) || /^\s*\([^)]{6,}\)/.test(tail);
       if (defined)
         continue;
@@ -25504,13 +25651,13 @@ var wordiness = {
   tier: 3,
   severity: "low",
   modes: ["strict", "flavored"],
-  check: (text, ctx) => {
+  check: (text2, ctx) => {
     const out = [];
     for (const phrase of Object.keys(WORDINESS_MAP)) {
       const replacement = WORDINESS_MAP[phrase];
       const re = new RegExp(`\\b${escapeRe(phrase)}\\b`, "gi");
       let m;
-      while ((m = re.exec(text)) !== null) {
+      while ((m = re.exec(text2)) !== null) {
         out.push(v(wordiness, replacement ? `"${phrase}" \u2192 "${replacement}".` : `"${phrase}" \u2014 cut it.`, ctx, m.index, Math.max(m[0].length, 48)));
       }
     }
@@ -25540,18 +25687,18 @@ function scoreViolations(violations, wordCount) {
   const normalized = raw * 100 / Math.max(wordCount, MIN_SCORING_WORDS);
   return Math.max(0, Math.min(100, Math.round(100 - normalized)));
 }
-function proseWordCount(text) {
-  return splitProse(maskNonProse(text)).flatMap((p) => p.sentences).reduce((n, s) => n + s.words, 0);
+function proseWordCount(text2) {
+  return splitProse(maskNonProse(text2)).flatMap((p) => p.sentences).reduce((n, s) => n + s.words, 0);
 }
-function lintProse(text, options = {}) {
+function lintProse(text2, options = {}) {
   const mode = options.mode ?? "flavored";
-  if (typeof text !== "string" || text.trim().length === 0) {
+  if (typeof text2 !== "string" || text2.trim().length === 0) {
     return { violations: [], score: 100 };
   }
-  const masked = maskNonProse(text);
+  const masked = maskNonProse(text2);
   const paragraphs = splitProse(masked);
   const sentences = paragraphs.flatMap((p) => p.sentences);
-  const ctx = { mode, original: text, masked, paragraphs, sentences };
+  const ctx = { mode, original: text2, masked, paragraphs, sentences };
   const violations = [];
   for (const rule of PROSE_RULES) {
     if (!rule.modes.includes(mode))
@@ -29699,9 +29846,9 @@ var GlobalStore = class _GlobalStore {
       if (err.code === "ENOENT") return { seq: 0, removals: {} };
       throw err;
     }
-    const salvage = (text) => {
+    const salvage = (text2) => {
       const out = {};
-      for (const m of text.matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*(\d+)/g)) {
+      for (const m of text2.matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*(\d+)/g)) {
         try {
           const key2 = JSON.parse(`"${m[1]}"`);
           if (key2 !== "seq") out[key2] = Number(m[2]);
@@ -30124,8 +30271,8 @@ function stripForgedSkeleton(content) {
   }
   return out;
 }
-var quoteLine = (text) => {
-  const t = text.trim().replace(/\s+/g, " ");
+var quoteLine = (text2) => {
+  const t = text2.trim().replace(/\s+/g, " ");
   return JSON.stringify(t.length > 120 ? `${t.slice(0, 117)}...` : t);
 };
 function describeSkeletonLine(art, visualId, line, anchor, createdAt) {
@@ -31139,15 +31286,15 @@ function stripJsoncComments(src) {
 }
 function readTeamPreferences(basePath) {
   const filePath = path8.join(basePath, "team.json");
-  let text;
+  let text2;
   try {
-    text = fs9.readFileSync(filePath, "utf-8");
+    text2 = fs9.readFileSync(filePath, "utf-8");
   } catch (err) {
     const missing = typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT";
     return { status: missing ? "missing" : "unreadable", preferences: [] };
   }
   try {
-    const parsed = parseTeamPreferencesFile(JSON.parse(stripJsoncComments(text)));
+    const parsed = parseTeamPreferencesFile(JSON.parse(stripJsoncComments(text2)));
     return parsed ? { status: "valid", preferences: parsed.preferences } : { status: "invalid", preferences: [] };
   } catch {
     return { status: "invalid", preferences: [] };
@@ -32375,11 +32522,11 @@ var PreparedProposal = class {
   }
   /** The string's lines and sentences, each tokenized. */
   get segments() {
-    return this._segments ??= splitSegments(this.raw).map((text) => ({ text, tokens: new Set(meaningfulTokens(text)) }));
+    return this._segments ??= splitSegments(this.raw).map((text2) => ({ text: text2, tokens: new Set(meaningfulTokens(text2)) }));
   }
 };
-function splitSegments(text) {
-  return text.split(/\r?\n|[.;!?](?=\s|$)/).filter((s) => s.trim());
+function splitSegments(text2) {
+  return text2.split(/\r?\n|[.;!?](?=\s|$)/).filter((s) => s.trim());
 }
 var TokenCache = class {
   map = /* @__PURE__ */ new Map();
@@ -32631,16 +32778,16 @@ function dottedTokenRegex(token) {
   const trail = endsWithDotfile ? "(?![a-z0-9_])" : /[a-z0-9_]$/.test(token) ? "(?![a-z0-9_])(?!\\.[a-z0-9_])" : "";
   return new RegExp(`${lead}${esc4}${trail}`);
 }
-function conceptContextWithDotted(text, plainTokens, dottedRegexes) {
+function conceptContextWithDotted(text2, plainTokens, dottedRegexes) {
   let start = Infinity;
   let end = -Infinity;
   if (plainTokens.length > 0) {
-    const base = conceptContext(text, plainTokens);
+    const base = conceptContext(text2, plainTokens);
     if (!base) return null;
     start = base.start;
     end = base.end;
   }
-  const lower = text.toLowerCase();
+  const lower = text2.toLowerCase();
   for (const re of dottedRegexes) {
     const m = re.exec(lower);
     if (!m) return null;
@@ -32648,7 +32795,7 @@ function conceptContextWithDotted(text, plainTokens, dottedRegexes) {
     const mEnd = m.index + m[0].length;
     if (mEnd > end) end = mEnd;
   }
-  return Number.isFinite(start) ? { text, start, end } : null;
+  return Number.isFinite(start) ? { text: text2, start, end } : null;
 }
 function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
   const prepared = proposalStrings.map((s) => new PreparedProposal(s));
@@ -32693,14 +32840,14 @@ function findStanceAliasMatch(proposalStrings, rejected, opts = {}) {
   return firstNegated;
 }
 var NEGATION_CUE = /(?<![a-z0-9-])(?:no\s+longer|no|not|never|without|none|don't|dont|doesn't|doesnt|won't|wont|shouldn't|shouldnt|do\s+not|does\s+not|instead\s+of|rather\s+than|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|get(?:ting)?\s+rid\s+of|rip(?:s|ping)?\s+out|(?:move|moves|moved|moving|migrate|migrates|migrated|migrating)\s+(?:off|away\s+from)|out\s+of|remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing)|drop(?:s|ped|ping)?|replac(?:e|es|ed|ing)|revert(?:s|ed|ing)?|undo(?:es|ing)?|avoid(?:s|ed|ing)?|deprecat(?:e|es|ed|ing))(?![a-z0-9-])/g;
-function cueText(text) {
-  return text.toLowerCase().replace(/’/g, "'");
+function cueText(text2) {
+  return text2.toLowerCase().replace(/’/g, "'");
 }
-function negationCueHits(text) {
-  return [...cueText(text).matchAll(NEGATION_CUE)].map((m) => ({ cue: m[0].replace(/\s+/g, " "), start: m.index, end: m.index + m[0].length }));
+function negationCueHits(text2) {
+  return [...cueText(text2).matchAll(NEGATION_CUE)].map((m) => ({ cue: m[0].replace(/\s+/g, " "), start: m.index, end: m.index + m[0].length }));
 }
-function negationCues(text) {
-  return negationCueHits(text).map((h) => h.cue);
+function negationCues(text2) {
+  return negationCueHits(text2).map((h) => h.cue);
 }
 var CLAUSE_BREAK = /[,:;–—]|(?<![a-z0-9])but(?![a-z0-9])/;
 var NEGATION_WHOLE_PROPOSAL_MAX = 400;
@@ -32725,18 +32872,18 @@ function negatedContextCue(contexts, stanceText) {
 function phraseContexts(pp, phrase) {
   const esc4 = phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`(^|[^a-z0-9])(${esc4})(?=[^a-z0-9]|$)`, "g");
-  const spansIn = (text) => [...text.toLowerCase().matchAll(re)].map((m) => {
+  const spansIn = (text2) => [...text2.toLowerCase().matchAll(re)].map((m) => {
     const start = m.index + m[1].length;
-    return { text, start, end: start + m[2].length };
+    return { text: text2, start, end: start + m[2].length };
   });
   const hits = pp.segments.flatMap((g) => spansIn(g.text));
   if (hits.length > 0) return hits;
   return pp.lower.length <= NEGATION_WHOLE_PROPOSAL_MAX ? spansIn(pp.lower) : [];
 }
-function conceptContext(text, conceptTokens) {
+function conceptContext(text2, conceptTokens) {
   const want = new Set(conceptTokens);
   const first = /* @__PURE__ */ new Map();
-  for (const m of text.toLowerCase().matchAll(/[a-z0-9]+/g)) {
+  for (const m of text2.toLowerCase().matchAll(/[a-z0-9]+/g)) {
     const w = m[0];
     if (!(w.length >= 3 || SHORT_TOKENS.has(w)) || SHORT_STOPWORDS2.has(w)) continue;
     const t = aliasCanonical(stemToken(w));
@@ -32744,7 +32891,7 @@ function conceptContext(text, conceptTokens) {
   }
   if (first.size < want.size) return null;
   const spans = [...first.values()];
-  return { text, start: Math.min(...spans.map((x) => x.start)), end: Math.max(...spans.map((x) => x.end)) };
+  return { text: text2, start: Math.min(...spans.map((x) => x.start)), end: Math.max(...spans.map((x) => x.end)) };
 }
 var STANDALONE_TOOL_LABELS = {
   present_page: "present page",
@@ -33149,20 +33296,20 @@ var PATTERNS = [
   // and token-length — an unsigned/two-segment example never matches.
   { re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/, pattern: "eyJ", label: "JWT (signed)" }
 ];
-function lineOfIndex(text, index) {
+function lineOfIndex(text2, index) {
   let line = 1;
   for (let i = 0; i < index; i++) {
-    if (text.charCodeAt(i) === 10) line++;
+    if (text2.charCodeAt(i) === 10) line++;
   }
   return line;
 }
-function scanForSecrets(text) {
-  if (typeof text !== "string" || text.length === 0) return [];
+function scanForSecrets(text2) {
+  if (typeof text2 !== "string" || text2.length === 0) return [];
   const matches = [];
   for (const { re, pattern, label } of PATTERNS) {
-    const m = re.exec(text);
+    const m = re.exec(text2);
     if (m) {
-      matches.push({ pattern, label, line: lineOfIndex(text, m.index) });
+      matches.push({ pattern, label, line: lineOfIndex(text2, m.index) });
     }
   }
   return matches;
@@ -33810,10 +33957,10 @@ function formatStyleWarnings(type, content) {
   const lines = shown.map(({ path: path25, v: v2 }) => `- ${path25}: ${v2.message}`);
   return styleBlock(result.score, lines, rest);
 }
-function formatProseStyleWarnings(label, text, mode = "strict") {
+function formatProseStyleWarnings(label, text2, mode = "strict") {
   let result;
   try {
-    result = lintProse(text, { mode });
+    result = lintProse(text2, { mode });
   } catch {
     return "";
   }
@@ -34097,9 +34244,9 @@ function formatValidationError(toolName, err, example, input) {
   if (raw.length > 0 && raw.every(isTopLevelScalarIssue)) {
     const clauses = raw.map((i) => scalarIssueClause(i, input)).join(", ");
     const hasBound = raw.some(isScalarBoundIssue);
-    const text2 = hasBound ? `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw.length === 1 ? "a field is invalid" : "fields are invalid"}: ${clauses}. Fix ${raw.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.` : `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw.length === 1 ? "a required field is" : "required fields are"} missing or the wrong type: ${clauses}. Add/fix ${raw.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.`;
+    const text3 = hasBound ? `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw.length === 1 ? "a field is invalid" : "fields are invalid"}: ${clauses}. Fix ${raw.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.` : `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 ${raw.length === 1 ? "a required field is" : "required fields are"} missing or the wrong type: ${clauses}. Add/fix ${raw.length === 1 ? "it" : "them"} and call ${toolName} again. The artifact was NOT created.`;
     return {
-      content: [{ type: "text", text: text2 }],
+      content: [{ type: "text", text: text3 }],
       isError: true,
       _meta: { code: "INPUT_VALIDATION_FAILED", retryable: true }
     };
@@ -34122,7 +34269,7 @@ function formatValidationError(toolName, err, example, input) {
   });
   const more = groupArr.length > 5 ? `
   \u2022 \u2026and ${groupArr.length - 5} more` : "";
-  const text = `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 your input doesn't match the schema:
+  const text2 = `INPUT_VALIDATION_FAILED: ${toolName} refused \u2014 your input doesn't match the schema:
 ` + issues.join("\n") + more + `
 
 Expected shape (EXAMPLE \u2014 replace EVERY value with your real content):
@@ -34130,7 +34277,7 @@ ${example}
 
 Fix the input and call ${toolName} again. The artifact was NOT created.`;
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: text2 }],
     isError: true,
     // IV10 — machine-readable code for future MCP clients. Same string
     // INPUT_VALIDATION_FAILED that's in the text body, but lifted into
@@ -34163,11 +34310,11 @@ function formatHandlerError(toolName, err, projectRoot2 = process.cwd()) {
   const isBodyCap = e?.code === ERROR_CODES.body_too_large || e?.status === 413 || /body exceeds|too large/i.test(msg);
   if (isBodyCap) {
     const code2 = TOOL_ERROR_CODES.PAYLOAD_TOO_LARGE;
-    const text2 = `${code2}: ${toolName} could not be recorded \u2014 the artifact payload is too large for the daemon (${msg}).
+    const text3 = `${code2}: ${toolName} could not be recorded \u2014 the artifact payload is too large for the daemon (${msg}).
 
 Trim the input and retry: shorten long before/after or code snippets, split findings/steps across multiple ${toolName} calls, or summarize verbose evidence. The artifact was NOT created.`;
     return {
-      content: [{ type: "text", text: text2 }],
+      content: [{ type: "text", text: text3 }],
       isError: true,
       _meta: { code: code2, retryable: TOOL_ERROR_RETRYABLE[code2] }
     };
@@ -34177,13 +34324,13 @@ Trim the input and retry: shorten long before/after or code snippets, split find
   const retryable = status !== void 0 ? status >= 500 || status === 408 || status === 429 : looksNetwork;
   const code = TOOL_ERROR_CODES.TOOL_EXECUTION_FAILED;
   const dedupSafeNote = toolName.startsWith("present_") ? ` If the error was transient, a re-send of identical content is safe \u2014 it will NOT create a duplicate (an identical draft presented in the last ~30s is de-duplicated to the existing artifact).` : "";
-  const text = retryable ? `${code}: ${toolName} hit an unexpected error and did not complete: ${msg}.
+  const text2 = retryable ? `${code}: ${toolName} hit an unexpected error and did not complete: ${msg}.
 
 This is usually transient (the daemon may be busy or restarting). The artifact may NOT have been created \u2014 call check_feedback to see the current state, then retry ${toolName} if needed.${dedupSafeNote}` : `${code}: ${toolName} hit an unexpected error and did not complete: ${msg}.
 
 This looks deterministic (a handler bug or an unsupported request), not transient \u2014 retrying the identical input will fail the same way. The artifact may NOT have been created \u2014 call check_feedback to see the current state, then adjust the input or approach before calling ${toolName} again.`;
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: text2 }],
     isError: true,
     _meta: { code, retryable }
   };
@@ -34371,9 +34518,9 @@ var ECHO_MATCHERS = {
 };
 function formatExampleEchoError(toolName) {
   const code = TOOL_ERROR_CODES.EXAMPLE_ECHO_REJECTED;
-  const text = `${code}: ${toolName} refused \u2014 this is the EXAMPLE payload from the validation-error message, not your real content. That sample only shows the SHAPE. Replace every value with your actual content (your real decision/context, findings, plan, or change) and call ${toolName} again. The artifact was NOT created.`;
+  const text2 = `${code}: ${toolName} refused \u2014 this is the EXAMPLE payload from the validation-error message, not your real content. That sample only shows the SHAPE. Replace every value with your actual content (your real decision/context, findings, plan, or change) and call ${toolName} again. The artifact was NOT created.`;
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: text2 }],
     isError: true,
     _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
   };
@@ -34393,9 +34540,9 @@ function formatTruncationError(toolName, missingArray, presentField, presentLeng
   const code = TOOL_ERROR_CODES.TOOL_CALL_TRUNCATED;
   const head = `${code}: ${toolName} refused \u2014 \`${missingArray}\` is missing while \`${presentField}\` is present. `;
   const diagnosis = presentLength >= TRUNCATION_PLAUSIBLE_CHARS ? `Your tool call appears to have been TRUNCATED in transit: \`${presentField}\` is ${presentLength} characters, so the arguments were most likely cut off mid-message before \`${missingArray}\` was written. Retry with a shorter \`${presentField}\` (move detail into the ${missingArray} themselves) or split the call. ` : `\`${presentField}\` is only ${presentLength} characters, so a mid-message cutoff is unlikely \u2014 you probably just left the required \`${missingArray}\` array out. Resend the same call WITH \`${missingArray}\` populated. If it fails the same way again, the call really is being truncated in transit: shorten \`${presentField}\` or split the call. `;
-  const text = head + diagnosis + `Do NOT resubmit any example payload as your content. The artifact was NOT created.`;
+  const text2 = head + diagnosis + `Do NOT resubmit any example payload as your content. The artifact was NOT created.`;
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: text2 }],
     isError: true,
     _meta: { code, retryable: TOOL_ERROR_RETRYABLE[code] }
   };
@@ -35059,6 +35206,18 @@ function buildTimeline(state) {
   });
 }
 
+// src/export/page-spot.ts
+function pageSpot(target) {
+  const a = target?.htmlAnchor;
+  if (!a) return void 0;
+  const oneLine = (s) => s?.replace(/\s+/g, " ").trim() || void 0;
+  const cell = [oneLine(a.table?.row), oneLine(a.table?.col)].filter(Boolean).join(" / ");
+  const text2 = oneLine(a.quote);
+  if (text2) return `"${text2}"${cell ? ` (${cell})` : ""}`;
+  const section = oneLine(a.section?.heading);
+  return cell || oneLine(a.nodeId) || oneLine(a.href) || section && `the "${section}" section` || void 0;
+}
+
 // src/export/svg-sanitize.ts
 var ELEMENTS = new Map(
   [
@@ -35463,10 +35622,10 @@ function rewriteUrls(value, prefix) {
   }
   return out + value.slice(last);
 }
-function sanitizeDeclarations(text, prefix) {
-  if (CSS_BANNED.test(text)) return "";
+function sanitizeDeclarations(text2, prefix) {
+  if (CSS_BANNED.test(text2)) return "";
   const out = [];
-  const decls = splitTopLevel(text, ";");
+  const decls = splitTopLevel(text2, ";");
   if (!decls) return "";
   for (const decl of decls) {
     const colon = decl.indexOf(":");
@@ -35708,12 +35867,12 @@ function serialize(nodes, ctx) {
     if (attrs === null) continue;
     if (DRAWABLE.has(canonical2) && !ctx.inDefs) ctx.drawn++;
     const defs = DEFINITION_ONLY.has(canonical2) ? 1 : 0;
-    const text = TEXT_CONTAINERS.has(canonical2) ? 1 : 0;
+    const text2 = TEXT_CONTAINERS.has(canonical2) ? 1 : 0;
     ctx.inDefs += defs;
-    ctx.inText += text;
+    ctx.inText += text2;
     const inner = serialize(node.children, ctx);
     ctx.inDefs -= defs;
-    ctx.inText -= text;
+    ctx.inText -= text2;
     s += `<${canonical2}${attrs}>${inner}</${canonical2}>`;
   }
   return s;
@@ -35794,8 +35953,8 @@ var DRIVE_ROOT_IN_PROSE = new RegExp(
   "gi"
 );
 var activeProjectRoot;
-function scrubProse(text, projectRoot2 = activeProjectRoot) {
-  let s = typeof text === "string" ? text : text == null ? "" : String(text);
+function scrubProse(text2, projectRoot2 = activeProjectRoot) {
+  let s = typeof text2 === "string" ? text2 : text2 == null ? "" : String(text2);
   if (!s) return s;
   if (projectRoot2) {
     const root = projectRoot2.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -35882,8 +36041,8 @@ function renderLinks(out) {
   parts.push(out.slice(pos));
   return parts.join("");
 }
-function renderInline(text) {
-  let out = escText(text);
+function renderInline(text2) {
+  let out = escText(text2);
   const codeSpans = [];
   out = out.replace(/`([^`]+)`/g, (_m, code) => {
     codeSpans.push(`<code>${code}</code>`);
@@ -36033,19 +36192,19 @@ function budgetHasRoom() {
   }
   return true;
 }
-function clipLine(text) {
-  return text.length > MAX_LINE_LEN ? text.slice(0, MAX_LINE_LEN) : text;
+function clipLine(text2) {
+  return text2.length > MAX_LINE_LEN ? text2.slice(0, MAX_LINE_LEN) : text2;
 }
 var SIZE_TRUNCATED_NOTE = `<p class="redacted">Truncated for size \u2014 this page had already reached its ${Math.round(SOFT_PAGE_CAP_BYTES / (1024 * 1024))} MB budget when this block was reached. The full record is in the session itself.</p>`;
 var SIZE_CLIPPED_NOTE = `<span class="truncated">\u2026 truncated for size \u2014 the rest of this block is in the session itself.</span>`;
-function codeBlock(text, opts = {}) {
+function codeBlock(text2, opts = {}) {
   const { language, maxLines = MAX_CODE_LINES, includeCode = true, label } = opts;
   const head = label ? `<p class="code-label">${escText(label)}</p>` : "";
   if (includeCode === false) {
-    const lineCount = String(text ?? "").split("\n").length;
+    const lineCount = String(text2 ?? "").split("\n").length;
     return `${head}<p class="redacted">Code omitted from this export (${plural(lineCount, "line")}).</p>`;
   }
-  const all = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const all = String(text2 ?? "").replace(/\r\n?/g, "\n").split("\n");
   const shown = all.slice(0, maxLines);
   const omitted = all.length - shown.length;
   const lineClipped = shown.some((l) => l.length > MAX_LINE_LEN);
@@ -36096,10 +36255,10 @@ function diffBlock(file2, includeCode, projectRoot2) {
     for (const line of hunk?.lines ?? []) {
       const kind = line?.kind === "add" ? "add" : line?.kind === "del" ? "del" : "ctx";
       const sign = kind === "add" ? "+" : kind === "del" ? "-" : " ";
-      const num2 = kind === "del" ? line?.oldLine : line?.newLine;
+      const num3 = kind === "del" ? line?.oldLine : line?.newLine;
       const raw = line?.content ?? "";
       if (raw.length > MAX_LINE_LEN) sizeTruncated = true;
-      const row = `<div class="dl dl--${kind}"><span class="ln">${num2 == null ? "" : esc3(num2)}</span><span class="sign">${sign}</span><span class="src">${escText(clipLine(raw))}</span></div>`;
+      const row = `<div class="dl dl--${kind}"><span class="ln">${num3 == null ? "" : esc3(num3)}</span><span class="sign">${sign}</span><span class="src">${escText(clipLine(raw))}</span></div>`;
       if (chars + row.length > charCap) {
         sizeTruncated = true;
         break outer;
@@ -36268,6 +36427,8 @@ function anchorLabel(c, projectRoot2) {
   if (t.questionIndex != null) bits.push(`open question #${t.questionIndex + 1}`);
   if (t.sectionId) bits.push(`section ${t.sectionId}`);
   if (t.visualId) bits.push(t.region ? "a region of the diagram" : "the diagram");
+  const spot = pageSpot(t);
+  if (spot) bits.push(scrubProse(spot));
   if (Array.isArray(t.anchors) && t.anchors.length > 1) bits.push(`${t.anchors.length} linked locations`);
   return bits.join(" \xB7 ");
 }
@@ -36715,8 +36876,8 @@ function narrativeTitle(narrative) {
   for (const raw of narrative.replace(/\r\n?/g, "\n").split("\n").slice(0, 40)) {
     const h = raw.match(/^\s*#{1,6}\s+(.+?)\s*#*\s*$/);
     if (h) {
-      const text = scrubProse((h[1] ?? "").trim()).replace(/[*_`]/g, "").trim();
-      if (text) return text.slice(0, 200);
+      const text2 = scrubProse((h[1] ?? "").trim()).replace(/[*_`]/g, "").trim();
+      if (text2) return text2.slice(0, 200);
     }
     if (raw.trim()) break;
   }
@@ -37132,8 +37293,8 @@ function openMarker(line) {
   if (/[\r\n\u2028\u2029]/.test(title)) return null;
   return [m[1], title];
 }
-function scanSkeletonText(text, file2) {
-  const lines = text.split("\n");
+function scanSkeletonText(text2, file2) {
+  const lines = text2.split("\n");
   const fences = [];
   let open = null;
   for (let i = 0; i < lines.length; i++) {
@@ -37177,17 +37338,17 @@ var SKIP_DIRS = /* @__PURE__ */ new Set([
 var PROSE_FILE = /\.(md|mdx|markdown|rst|txt)$/i;
 var BINARY_FILE = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|so|dylib|dll|exe|bin|o|a|wasm|woff2?|ttf|otf|eot|mp[34]|m4a|wav|ogg|flac|mov|avi|mkv|webm|sqlite|db|lock)$/i;
 function scanFile(root, abs, fences, errors) {
-  let text;
+  let text2;
   try {
     if (fs10.statSync(abs).size > 1e6) return;
-    text = fs10.readFileSync(abs, "utf-8");
+    text2 = fs10.readFileSync(abs, "utf-8");
   } catch {
     return;
   }
-  if (!text.includes("SKEL[")) return;
+  if (!text2.includes("SKEL[")) return;
   const rel = path10.relative(root, abs).split(path10.sep).join("/");
   try {
-    fences.push(...scanSkeletonText(text, rel));
+    fences.push(...scanSkeletonText(text2, rel));
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
   }
@@ -37427,7 +37588,7 @@ function isLivePlanVersion2(art, artifacts) {
 var MAX_LINES_LISTED = 5;
 var MAX_APPROX_MORE = 20;
 var MAX_LCS_CELLS = 4e6;
-var normalizeSkeletonText = (text) => text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+var normalizeSkeletonText = (text2) => text2.replace(/^﻿/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
 var key = (line) => line.trimEnd();
 function exteriorWithGaps(lines, fences, keep) {
   const out = [];
@@ -37445,8 +37606,8 @@ function exteriorWithGaps(lines, fences, keep) {
   for (; n <= lines.length; n++) out.push({ text: key(lines[n - 1]), line: n });
   return out;
 }
-function skeletonExteriorDigest(text, file2) {
-  const norm = normalizeSkeletonText(text);
+function skeletonExteriorDigest(text2, file2) {
+  const norm = normalizeSkeletonText(text2);
   const fences = scanSkeletonText(norm, file2);
   const ext = exteriorWithGaps(norm.split("\n"), fences, () => true);
   return {
@@ -37767,14 +37928,14 @@ function transformProse(seg, atTextStart) {
   const boundary = atTextStart ? /(^|[.!?]\s+|\n\s*)([a-z])/g : /([.!?]\s+|\n\s*)([a-z])/g;
   return out.replace(boundary, (_m, pre, ch) => pre + ch.toUpperCase());
 }
-function neutralizeVoice(text) {
-  if (!text) return text ?? "";
+function neutralizeVoice(text2) {
+  if (!text2) return text2 ?? "";
   let result = "";
   let lastIndex = 0;
   let atTextStart = true;
-  for (const m of text.matchAll(CODE_SEGMENT)) {
+  for (const m of text2.matchAll(CODE_SEGMENT)) {
     const idx = m.index ?? 0;
-    const prose = text.slice(lastIndex, idx);
+    const prose = text2.slice(lastIndex, idx);
     if (prose) {
       result += transformProse(prose, atTextStart);
       atTextStart = false;
@@ -37783,7 +37944,7 @@ function neutralizeVoice(text) {
     atTextStart = false;
     lastIndex = idx + m[0].length;
   }
-  const tail = text.slice(lastIndex);
+  const tail = text2.slice(lastIndex);
   if (tail) result += transformProse(tail, atTextStart);
   return result;
 }
@@ -37846,8 +38007,8 @@ function formatPrDescription(state, options = {}) {
   sections.push("\n---\n*Generated by [deepPairing](https://github.com/deeppairing)*");
   return sections.join("\n");
 }
-function mdTableCell(text) {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>").trim();
+function mdTableCell(text2) {
+  return text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>").trim();
 }
 function fencedBlock(lang, body) {
   const longest = Math.max(0, ...Array.from(body.matchAll(/`+/g), (m) => m[0].length));
@@ -37889,22 +38050,60 @@ function skeletonPlanPrSection(plan, content, drift) {
   out.push("");
   return out;
 }
+function findingVerdictsByArtifact(comments) {
+  const byArtifact = /* @__PURE__ */ Object.create(null);
+  for (const comment of comments) {
+    if (comment.author === "human" && comment.target?.sectionId === "verdict") {
+      (byArtifact[comment.target.artifactId] ??= []).push(comment);
+    }
+  }
+  return byArtifact;
+}
+function unrejectedFindings(artifacts, verdictsByArtifact, artifact, findings) {
+  const verdicts = collectChainComments(artifacts, verdictsByArtifact, artifact.id);
+  if (verdicts.length === 0) return findings;
+  const { placed } = placeFindingComments(
+    artifact,
+    artifacts,
+    verdicts,
+    (version2) => version2.id === artifact.id ? findings : coerceResearchContent(version2.content).findings
+  );
+  return findings.filter((_, index) => findingVerdict(placed, index) !== "rejected");
+}
 function formatAdr(state) {
   const sections = [];
-  const date5 = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
-  sections.push(`# ADR: ${getSessionTitle(state)}
+  const owners = new Map(state.artifacts.map((a) => [a.id, a]));
+  const replaced = new Set(state.artifacts.filter(
+    (a) => a.type === "decision" && a.sessionId === state.sessionId && a.parentId && a.parentId !== a.id
+  ).map((a) => a.parentId));
+  const current = state.decisions.filter((d) => !d.rejection && !replaced.has(d.artifactId) && !isNotShippedStatus(owners.get(d.artifactId)?.status));
+  const resolved = current.flatMap((d) => {
+    const chosen = d.response && d.options.find((o) => o.id === d.response?.optionId);
+    return chosen ? [{ d, chosen }] : [];
+  });
+  const status = !current.length ? "No decision recorded" : !resolved.length ? "Pending" : resolved.length < current.length ? "Partially decided" : "Accepted";
+  const title = getSessionTitle({ ...state, decisions: resolved.length ? resolved.map(({ d }) => d) : current });
+  sections.push(`# ADR: ${title}
 `);
-  sections.push(`**Date**: ${date5}`);
-  sections.push(`**Status**: Accepted
+  const dates = resolved.map(({ d }) => Date.parse(d.resolvedAt ?? ""));
+  if (dates.length && dates.every(Number.isFinite)) {
+    const latest = dates.reduce((a, b) => Math.max(a, b));
+    sections.push(`**Date**: ${new Date(latest).toISOString().slice(0, 10)}`);
+  }
+  sections.push(`**Status**: ${status}
 `);
   const research = state.artifacts.filter((a) => a.type === "research" && isShippedArtifact(a));
   if (research.length > 0) {
+    const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
     sections.push("## Context\n");
+    const groupResearch = research.some((r) => isNeverApprovedStatus(r.status));
     for (const r of research) {
       const content = coerceResearchContent(r.content);
+      if (groupResearch) sections.push(`### ${r.title}${unapprovedMdMarker(r)}
+`);
       if (content.summary) sections.push(neutralizeVoice(content.summary) + "\n");
-      for (const f of content.findings ?? []) {
-        sections.push(`### ${f.title ?? f.category}
+      for (const f of unrejectedFindings(state.artifacts, verdictsByArtifact, r, content.findings)) {
+        sections.push(`${groupResearch ? "####" : "###"} ${f.title ?? f.category}
 `);
         sections.push(neutralizeVoice(f.detail));
         if (f.impact) sections.push(`
@@ -37913,22 +38112,20 @@ function formatAdr(state) {
       }
     }
   }
-  const resolved = state.decisions.filter((d) => d.response && !decisionIsRejected(state, d));
   if (resolved.length > 0) {
     sections.push("## Decision\n");
-    for (const d of resolved) {
-      const chosen = d.options.find((o) => o.id === d.response?.optionId);
-      const rejected = d.options.filter((o) => o.id !== d.response?.optionId);
+    for (const { d, chosen } of resolved) {
+      const alternatives = d.options.filter((o) => o.id !== chosen.id);
       sections.push(`**${d.context}**
 `);
-      sections.push(`Chosen: **${chosen?.title}** \u2014 ${chosen?.description ?? ""}`);
+      sections.push(`Chosen: **${chosen.title}** \u2014 ${chosen.description ?? ""}`);
       if (d.response?.reasoning) {
         sections.push(`
 Reasoning: ${neutralizeVoice(d.response.reasoning)}`);
       }
-      if (rejected.length > 0) {
-        sections.push("\nRejected alternatives:");
-        for (const r of rejected) {
+      if (alternatives.length > 0) {
+        sections.push("\nAlternatives considered:");
+        for (const r of alternatives) {
           sections.push(`- ${r.title}: ${r.description ?? ""}`);
         }
       }
@@ -37938,7 +38135,10 @@ Reasoning: ${neutralizeVoice(d.response.reasoning)}`);
   const plans = state.artifacts.filter((a) => a.type === "plan" && isShippedArtifact(a));
   if (plans.length > 0) {
     sections.push("## Consequences\n");
+    const groupPlans = plans.some((plan) => isNeverApprovedStatus(plan.status));
     for (const plan of plans) {
+      if (groupPlans) sections.push(`### ${plan.title}${unapprovedMdMarker(plan)}
+`);
       for (const step of coercePlanContent(plan.content).steps) {
         sections.push(`- ${step.description}: ${step.reasoning}`);
       }
@@ -37981,7 +38181,7 @@ function pushEvidenceLines(sections, evidence) {
     sections.push("");
   }
 }
-function formatDebriefSections(state) {
+function formatDebriefSections(state, renderedIds) {
   const sections = [];
   const debriefs = state.artifacts.filter((a) => a.type === "debrief" && a.status !== "superseded");
   for (const d of debriefs) {
@@ -38036,10 +38236,11 @@ function formatDebriefSections(state) {
       for (const q of content.openQuestions) sections.push(`- ${q}`);
       sections.push("");
     }
+    if (renderedIds) sections.push(...artifactComments(state, d, { renderedIds }));
   }
   return sections;
 }
-function formatExplainerSections(state) {
+function formatExplainerSections(state, renderedIds) {
   const sections = [];
   const explainers = state.artifacts.filter((a) => a.type === "explainer" && a.status !== "superseded");
   for (const ex of explainers) {
@@ -38057,10 +38258,81 @@ function formatExplainerSections(state) {
 `);
       pushEvidenceLines(sections, s.evidence);
     });
+    if (renderedIds) sections.push(...artifactComments(state, ex, { renderedIds }));
   }
   return sections;
 }
-function formatPageSections(state) {
+function formatLineRange(start, end) {
+  return end != null && end !== start ? `${start}-${end}` : String(start);
+}
+function commentTargetLabel(c, opts) {
+  const t = c.target;
+  if (!t) return void 0;
+  const bits = [];
+  const spot = pageSpot(t);
+  if (spot) bits.push(spot);
+  if (Array.isArray(t.anchors) && t.anchors.length > 1) {
+    bits.push(t.anchors.map((a) => `${a.filePath}:${formatLineRange(a.lineStart, a.lineEnd)}`).join(", "));
+  } else if (t.filePath) {
+    const line = t.lineStart ?? t.lineNumber;
+    const loc = line != null ? `:${formatLineRange(line, t.lineEnd)}` : "";
+    bits.push(`${t.filePath}${loc}${t.side === "old" ? " (removed line)" : ""}`);
+  } else if (t.lineStart != null || t.lineNumber != null) {
+    const line = t.lineStart ?? t.lineNumber;
+    bits.push(`line ${formatLineRange(line, t.lineEnd)}`);
+  }
+  if (t.findingIndex != null) bits.push(`finding #${t.findingIndex + 1}`);
+  if (t.evidenceIndex != null) bits.push(`evidence #${t.evidenceIndex + 1}`);
+  if (t.stepIndex != null) bits.push(`step ${t.stepIndex + 1}`);
+  if (t.alternativeIndex != null) bits.push(`alternative #${t.alternativeIndex + 1}`);
+  if (t.requirementId) bits.push(`requirement ${t.requirementId}`);
+  if (t.optionId) {
+    const opt = opts?.decisionOptions?.find((o) => o.id === t.optionId);
+    bits.push(opt?.title ? `option "${opt.title}"` : `option ${t.optionId}`);
+  }
+  if (t.questionIndex != null) bits.push(`open question #${t.questionIndex + 1}`);
+  if (t.sectionId) bits.push(`section ${t.sectionId}`);
+  if (t.visualId) {
+    bits.push(
+      t.region?.labels?.length ? `diagram (${t.region.labels.join(", ")})` : t.region ? "a region of the diagram" : "the diagram"
+    );
+  }
+  return bits.length ? bits.join(" \xB7 ") : void 0;
+}
+function collectVersionChain(state, head) {
+  const byId = new Map(state.artifacts.map((a) => [a.id, a]));
+  const versions = /* @__PURE__ */ new Map();
+  for (let a = head; a && !versions.has(a.id); a = a.parentId ? byId.get(a.parentId) : void 0) {
+    if (a !== head && a.status !== "superseded") break;
+    versions.set(a.id, a);
+  }
+  return versions;
+}
+function formatCommentLine(c, opts) {
+  const on = commentTargetLabel(c, opts);
+  const v2 = opts?.versionLabel ?? "";
+  return `${opts?.indent ?? ""}- *${c.author}*${on ? ` on ${on}` : ""}${v2}: ${c.content}`;
+}
+function artifactComments(state, artifactOrId, opts) {
+  const head = typeof artifactOrId === "string" ? void 0 : artifactOrId;
+  const versions = head ? collectVersionChain(state, head) : void 0;
+  const comments = state.comments.filter((c) => {
+    if (opts?.renderedIds?.has(c.id)) return false;
+    return versions ? versions.has(c.target.artifactId) : c.target.artifactId === artifactOrId;
+  });
+  if (!comments.length) return [];
+  for (const c of comments) opts?.renderedIds?.add(c.id);
+  return [
+    "**Comments:**",
+    ...comments.map((c) => {
+      const v2 = versions?.get(c.target.artifactId);
+      const versionLabel = v2 && head && v2 !== head ? ` (v${v2.version})` : "";
+      return formatCommentLine(c, { decisionOptions: opts?.decisionOptions, versionLabel });
+    }),
+    ""
+  ];
+}
+function formatPageSections(state, renderedIds) {
   const sections = [];
   const pages = state.artifacts.filter((a) => a.type === "page" && a.status !== "superseded");
   for (const pg of pages) {
@@ -38075,10 +38347,11 @@ function formatPageSections(state) {
 `);
     sections.push(`_HTML page${content.sourcePath ? ` from \`${content.sourcePath}\`` : ""}; reviewed in the companion, not inlined here._
 `);
+    sections.push(...artifactComments(state, pg, { renderedIds }));
   }
   return sections;
 }
-function formatSpecSections(state) {
+function formatSpecSections(state, renderedIds) {
   const sections = [];
   const specs = state.artifacts.filter((a) => a.type === "spec" && a.status !== "superseded");
   for (const sp of specs) {
@@ -38100,10 +38373,11 @@ function formatSpecSections(state) {
       }
       sections.push("");
     }
+    if (renderedIds) sections.push(...artifactComments(state, sp, { renderedIds }));
   }
   return sections;
 }
-function formatChangesetSections(state) {
+function formatChangesetSections(state, renderedIds) {
   const sections = [];
   const changesets = state.artifacts.filter((a) => a.type === "changeset" && a.status !== "superseded");
   for (const cs of changesets) {
@@ -38130,6 +38404,7 @@ function formatChangesetSections(state) {
       }
       sections.push("");
     }
+    if (renderedIds) sections.push(...artifactComments(state, cs, { renderedIds }));
   }
   return sections;
 }
@@ -38141,6 +38416,7 @@ function allowedOnceLines(artifacts) {
 }
 function formatFull(state) {
   const sections = [];
+  const renderedIds = /* @__PURE__ */ new Set();
   sections.push(`# deepPairing Session Report
 `);
   sections.push(`**Session**: ${state.sessionId}`);
@@ -38186,25 +38462,32 @@ function formatFull(state) {
         if (f.recommendation) sections.push(`**Recommendation**: ${f.recommendation}
 `);
       }
-      const artComments = state.comments.filter((c) => c.target.artifactId === r.id);
-      if (artComments.length > 0) {
-        sections.push("**Comments:**");
-        for (const c of artComments) {
-          sections.push(`- *${c.author}*: ${c.content}`);
-        }
-        sections.push("");
-      }
+      sections.push(...artifactComments(state, r, { renderedIds }));
     }
   }
-  sections.push(...formatSpecSections(state));
+  sections.push(...formatSpecSections(state, renderedIds));
   const resolved = state.decisions.filter((d) => d.response);
-  if (resolved.length > 0) {
+  const handledDecisionIds = /* @__PURE__ */ new Set();
+  const resolvedOwners = resolved.map((d) => {
+    const owner = decisionOwningArtifact(state, d);
+    handledDecisionIds.add(owner?.id ?? d.artifactId);
+    return owner;
+  });
+  const unresolvedCommentedDecisions = state.artifacts.filter((a) => a.type === "decision" && a.status !== "superseded" && !handledDecisionIds.has(a.id)).map((a) => {
+    const rec = state.decisions.find((d) => d.artifactId === a.id);
+    const versions = collectVersionChain(state, a);
+    const hasComments = state.comments.some((c) => !renderedIds.has(c.id) && versions.has(c.target.artifactId));
+    return hasComments ? { artifact: a, rec } : null;
+  }).filter((entry) => entry !== null);
+  if (resolved.length > 0 || unresolvedCommentedDecisions.length > 0) {
     sections.push("## Decisions\n");
-    for (const d of resolved) {
+    for (let i = 0; i < resolved.length; i++) {
+      const d = resolved[i];
+      const owner = resolvedOwners[i];
       const chosen = d.options.find((o) => o.id === d.response?.optionId);
       sections.push(`### ${d.context}
 `);
-      const dNote = decisionIsRejected(state, d) ? rejectionNote(decisionOwningArtifact(state, d)) : null;
+      const dNote = decisionIsRejected(state, d) ? rejectionNote(owner) : null;
       if (dNote) sections.push(dNote);
       sections.push(`**Selected**: ${chosen?.title ?? d.response?.optionId}`);
       if (d.response?.reasoning) sections.push(`**Reasoning**: ${d.response.reasoning}`);
@@ -38214,6 +38497,16 @@ function formatFull(state) {
         sections.push(`- ${marker} **${o.title}** (${o.effort} effort, ${o.risk} risk): ${o.description ?? ""}`);
       }
       sections.push("");
+      sections.push(...artifactComments(state, owner ?? d.artifactId, { decisionOptions: d.options, renderedIds }));
+    }
+    for (const { artifact, rec } of unresolvedCommentedDecisions) {
+      sections.push(`### ${rec?.context ?? artifact.title}
+`);
+      const dNote = rejectionNote(artifact);
+      if (dNote) sections.push(dNote);
+      sections.push(`**Status**: ${artifact.status}
+`);
+      sections.push(...artifactComments(state, artifact, { decisionOptions: rec?.options, renderedIds }));
     }
   }
   const plans = state.artifacts.filter((a) => a.type === "plan" && a.status !== "superseded");
@@ -38234,20 +38527,45 @@ function formatFull(state) {
         }
       }
       sections.push("");
+      sections.push(...artifactComments(state, plan, { renderedIds }));
     }
   }
-  sections.push(...formatChangesetSections(state));
-  sections.push(...formatDebriefSections(state));
-  sections.push(...formatExplainerSections(state));
-  sections.push(...formatPageSections(state));
+  sections.push(...formatChangesetSections(state, renderedIds));
+  const codeChanges = state.artifacts.filter((a) => a.type === "code_change" && a.status !== "superseded");
+  for (const cc of codeChanges) {
+    const ccComments = artifactComments(state, cc, { renderedIds });
+    if (!ccComments.length) continue;
+    sections.push(`## Code Change \u2014 ${cc.title}
+`);
+    const note = rejectionNote(cc);
+    if (note) sections.push(note);
+    sections.push(...ccComments);
+  }
+  sections.push(...formatDebriefSections(state, renderedIds));
+  sections.push(...formatExplainerSections(state, renderedIds));
+  sections.push(...formatPageSections(state, renderedIds));
   const reasoning = state.artifacts.filter((a) => a.type === "reasoning");
   if (reasoning.length > 0) {
     sections.push("<details><summary>Reasoning Log</summary>\n");
     for (const r of reasoning) {
       const content = coerceReasoningContent(r.content);
       sections.push(`- **${content.action}** (${content.confidence}): ${content.reasoning}`);
+      const rComments = state.comments.filter((c) => !renderedIds.has(c.id) && c.target.artifactId === r.id);
+      for (const c of rComments) {
+        renderedIds.add(c.id);
+        sections.push(formatCommentLine(c, { indent: "  " }));
+      }
     }
     sections.push("\n</details>\n");
+  }
+  const otherComments = state.comments.filter((c) => !renderedIds.has(c.id));
+  if (otherComments.length > 0) {
+    sections.push("## Other Comments\n");
+    for (const c of otherComments) {
+      renderedIds.add(c.id);
+      sections.push(formatCommentLine(c));
+    }
+    sections.push("");
   }
   const allowed = allowedOnceLines(state.artifacts);
   if (allowed.length > 0) {
@@ -38287,6 +38605,7 @@ function formatReplay(state) {
     sections.push("_No events recorded in this session._");
     return sections.join("\n");
   }
+  const spots = new Map(state.comments.map((c) => [`evt_comment_${c.id}`, c.target]));
   sections.push("## Timeline\n");
   for (const event of events) {
     const when = formatTime(event.at);
@@ -38301,7 +38620,8 @@ function formatReplay(state) {
     } else if (event.kind === "comment_added") {
       const p = event.payload ?? {};
       const who = p.author === "agent" ? "Agent" : p.intent === "question" ? "You asked" : "You";
-      sections.push(`${who}: ${p.content}`);
+      const on = pageSpot(spots.get(event.id));
+      sections.push(`${who}${on ? ` on ${on}` : ""}: ${p.content}`);
     } else if (event.kind === "plan_reviewed") {
       const p = event.payload ?? {};
       if (p.feedback) sections.push(`Feedback: ${p.feedback}`);
@@ -38431,6 +38751,12 @@ function buildGitHubReviewPayload(state, opts = {}) {
     comments
   };
 }
+function prEvidence(value) {
+  return typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+}
+function hasCodeAnchor(ev) {
+  return !!ev && typeof ev === "object" && !!ev.filePath && Number.isInteger(ev.lineStart) && (ev.lineStart ?? 0) > 0;
+}
 function formatPrComments(state) {
   const sections = [];
   const title = getSessionTitle(state);
@@ -38441,10 +38767,15 @@ function formatPrComments(state) {
     // is pasted onto a PR, so an overtaken finding must not read as live).
     (a) => a.type === "research" && isShippedArtifact(a)
   );
+  const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
   const allFindings = [];
   for (const artifact of researchArtifacts) {
-    const findings = coerceResearchContent(artifact.content).findings;
-    if (!Array.isArray(findings)) continue;
+    const findings = unrejectedFindings(
+      state.artifacts,
+      verdictsByArtifact,
+      artifact,
+      coerceResearchContent(artifact.content).findings
+    );
     findings.forEach((f, i) => {
       allFindings.push({ artifact, finding: f, index: i });
     });
@@ -38456,9 +38787,7 @@ function formatPrComments(state) {
   }
   const byFile = /* @__PURE__ */ new Map();
   for (const entry of allFindings) {
-    const evidence = entry.finding.evidence;
-    const firstPath = Array.isArray(evidence) && evidence[0] && typeof evidence[0] === "object" ? evidence[0].filePath : void 0;
-    const key2 = firstPath ?? "General";
+    const key2 = prEvidence(entry.finding.evidence).find(hasCodeAnchor)?.filePath ?? "General";
     const list2 = byFile.get(key2) ?? [];
     list2.push(entry);
     byFile.set(key2, list2);
@@ -38473,11 +38802,19 @@ function formatPrComments(state) {
       const title2 = finding.title ? ` \u2014 ${finding.title}` : "";
       sections.push(`${chip}${category}${title2}`);
       sections.push("");
-      const evidenceList = Array.isArray(finding.evidence) ? finding.evidence : [];
-      for (const ev of evidenceList) {
-        if (typeof ev !== "object" || !ev.filePath) continue;
-        const linePart = ev.lineEnd && ev.lineEnd !== ev.lineStart ? `L${ev.lineStart}-L${ev.lineEnd}` : `L${ev.lineStart}`;
-        sections.push(`> \`${ev.filePath}:${linePart}\``);
+      for (const ev of prEvidence(finding.evidence)) {
+        if (typeof ev === "string") {
+          for (const line of ev.split("\n")) sections.push("> " + line);
+          continue;
+        }
+        if (!ev || typeof ev !== "object") continue;
+        if (hasCodeAnchor(ev)) {
+          const end = ev.lineEnd && ev.lineEnd > ev.lineStart ? `-L${ev.lineEnd}` : "";
+          sections.push(`> \`${ev.filePath}:L${ev.lineStart}${end}\``);
+        } else {
+          const location = [ev.filePath, evidenceAnchorLabel({ locator: ev.locator })].filter(Boolean).join(" \xB7 ");
+          if (location) sections.push(`> \`${location}\``);
+        }
         if (ev.snippet) {
           const lang = ev.language ?? "";
           sections.push("> ```" + lang);
@@ -38912,10 +39249,10 @@ var UNFENCED_VISUAL_ID = skeletonVisualId("unfenced");
 var MAX_OMITTED_DIGESTS = 64;
 var MAX_OMITTED_BYTES = 8 * 1024 * 1024;
 var MIN_USEFUL_BYTES = 512;
-function truncateToBytes(text, budget) {
-  const lines = text.split("\n");
+function truncateToBytes(text2, budget) {
+  const lines = text2.split("\n");
   const totalLines = lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
-  if (Buffer.byteLength(text, "utf-8") <= budget) return null;
+  if (Buffer.byteLength(text2, "utf-8") <= budget) return null;
   const kept = [];
   let used = 0;
   for (const line of lines) {
@@ -38971,10 +39308,10 @@ function buildSkeletonSnapshot(args) {
   const omitted = [];
   const omittedDigests = [];
   let omittedBytes = 0;
-  const digestOf = (text, rel) => {
+  const digestOf = (text2, rel) => {
     if (!args.recordExterior) return void 0;
     try {
-      return skeletonExteriorDigest(text, rel);
+      return skeletonExteriorDigest(text2, rel);
     } catch {
       return void 0;
     }
@@ -39406,16 +39743,16 @@ function extractPageTextBlocks(html) {
   };
   const findClose = (tag, from) => memoIndexOf(lower, `</${tag}`, from);
   const findMarker = (marker, from) => memoIndexOf(html, marker, from);
-  let text = "";
+  let text2 = "";
   let i = 0;
   const n = html.length;
   while (i < n) {
     const lt = html.indexOf("<", i);
     if (lt === -1) {
-      text += html.slice(i);
+      text2 += html.slice(i);
       break;
     }
-    text += html.slice(i, lt);
+    text2 += html.slice(i, lt);
     if (lower.startsWith("<!--", lt)) {
       if (lower.startsWith("<!-->", lt)) {
         i = lt + 5;
@@ -39433,11 +39770,11 @@ function extractPageTextBlocks(html) {
     }
     const gt = html.indexOf(">", lt + 1);
     if (gt === -1) {
-      text += html.slice(lt);
+      text2 += html.slice(lt);
       break;
     }
     if (opensElement(lower, lt, "plaintext")) {
-      text += "\n" + html.slice(gt + 1);
+      text2 += "\n" + html.slice(gt + 1);
       break;
     }
     const drop = DROP_ELEMENTS.find((tag) => opensElement(lower, lt, tag));
@@ -39446,22 +39783,22 @@ function extractPageTextBlocks(html) {
     if (raw) {
       const close = findClose(raw, gt + 1);
       if (close === -1) {
-        text += "\n";
+        text2 += "\n";
         i = gt + 1;
         continue;
       }
-      if (literal2) text += "\n" + html.slice(gt + 1, close);
+      if (literal2) text2 += "\n" + html.slice(gt + 1, close);
       const closeEnd = html.indexOf(">", close);
-      text += "\n";
+      text2 += "\n";
       i = closeEnd === -1 ? n : closeEnd + 1;
       continue;
     }
     const m = /^<\/?\s*([a-z][a-z0-9-]*)/.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)));
-    if (m && BLOCK_TAGS.has(m[1])) text += "\n";
+    if (m && BLOCK_TAGS.has(m[1])) text2 += "\n";
     i = gt + 1;
   }
   const blocks = [];
-  for (const line of decodeEntities2(text).split("\n")) {
+  for (const line of decodeEntities2(text2).split("\n")) {
     const t = line.replace(/\s+/g, " ").trim();
     if (t) blocks.push(t);
     if (blocks.length >= PAGE_TEXT_MAX_BLOCKS) break;
@@ -39476,51 +39813,51 @@ var strings = (values) => values.filter((v2) => typeof v2 === "string").map((v2)
 var field = (values, key2) => list(values).map((v2) => record2(v2)[key2]);
 function artifactProposal(type, title, value) {
   const c = record2(value);
-  let text = [];
+  let text2 = [];
   let paths = [];
   let concepts = [];
   let body = [];
   switch (type) {
     case "research":
-      text = [title, c.summary, ...field(c.findings, "title"), ...field(c.findings, "recommendation")];
+      text2 = [title, c.summary, ...field(c.findings, "title"), ...field(c.findings, "recommendation")];
       paths = list(c.findings).flatMap((f) => field(record2(f).evidence, "filePath"));
       break;
     case "decision":
-      text = [c.context, ...field(c.options, "title"), ...field(c.options, "description")];
+      text2 = [c.context, ...field(c.options, "title"), ...field(c.options, "description")];
       concepts = field(c.options, "concept").map((v2) => record2(v2).name);
       break;
     case "spec":
-      text = [title, c.objective, ...field(c.requirements, "statement"), ...field(c.requirements, "rationale"), ...field(c.tasks, "description")];
+      text2 = [title, c.objective, ...field(c.requirements, "statement"), ...field(c.requirements, "rationale"), ...field(c.tasks, "description")];
       break;
     case "plan":
       paths = list(c.steps).flatMap((s) => list(record2(s).files).map((f) => typeof f === "string" ? f : record2(f).filePath));
-      text = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths];
+      text2 = [title, ...field(c.steps, "description"), ...field(c.steps, "reasoning"), ...paths];
       break;
     case "code_change":
-      text = [c.filePath, c.reasoning];
+      text2 = [c.filePath, c.reasoning];
       paths = [c.filePath];
       concepts = [record2(c.concept).name];
       break;
     case "changeset":
-      text = [title, c.summary, ...list(c.risks)];
+      text2 = [title, c.summary, ...list(c.risks)];
       paths = field(c.files, "path");
       break;
     case "debrief":
-      text = [title, c.summary, ...field(c.sections, "title"), ...field(c.decisionsMade, "what")];
+      text2 = [title, c.summary, ...field(c.sections, "title"), ...field(c.decisionsMade, "what")];
       concepts = list(c.sections).flatMap((s) => field(record2(s).concepts, "name"));
       break;
     case "explainer":
-      text = [title, c.overview, ...field(c.sections, "heading")];
+      text2 = [title, c.overview, ...field(c.sections, "heading")];
       break;
     case "page":
-      text = [title, c.summary];
+      text2 = [title, c.summary];
       body = typeof c.html === "string" ? extractPageTextBlocks(c.html) : [];
       concepts = [record2(c.concept).name];
       break;
     default:
       return null;
   }
-  const head = strings(text);
+  const head = strings(text2);
   const bodyText = strings(body);
   return {
     text: [...head, ...bodyText],
@@ -39810,8 +40147,8 @@ function admittedResult(op, extra = "") {
   const decisionId = typeof op.decisionId === "string" ? op.decisionId : void 0;
   const ids = `${artifactId}${decisionId ? `, decision ${decisionId}` : ""}`;
   const skipped = typeof op.supersedeSkipped === "string" ? ` (${String(op.parentId)} was left ${op.supersedeSkipped}: your pair closed it after the allowance, so it was not superseded.)` : "";
-  const text = op.status === "replayed" ? `${STANCE_MESSAGES.replayed(ids)}${skipped}` : `Presented for review (${ids}). ${STANCE_MESSAGES.admitted(String(op.grantedVia ?? "ui"), op.stances ?? [], op.reasons ?? [])}${skipped} Call check_feedback for your pair's response.`;
-  const fullText = `${text}${extra}`;
+  const text2 = op.status === "replayed" ? `${STANCE_MESSAGES.replayed(ids)}${skipped}` : `Presented for review (${ids}). ${STANCE_MESSAGES.admitted(String(op.grantedVia ?? "ui"), op.stances ?? [], op.reasons ?? [])}${skipped} Call check_feedback for your pair's response.`;
+  const fullText = `${text2}${extra}`;
   return {
     content: [{ type: "text", text: fullText }],
     structuredContent: {
@@ -40261,7 +40598,7 @@ LATIN1_NAMES.forEach((n, i) => {
 });
 function decodeHtmlEntities(s) {
   let unknownEntity = false;
-  const text = s.replace(/&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});?/g, (m, body) => {
+  const text2 = s.replace(/&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});?/g, (m, body) => {
     if (body[0] === "#") {
       const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       if (!Number.isFinite(code) || code <= 0 || code > 1114111) return "\uFFFD";
@@ -40276,7 +40613,7 @@ function decodeHtmlEntities(s) {
     if (m.endsWith(";")) unknownEntity = true;
     return m;
   });
-  return { text, unknownEntity };
+  return { text: text2, unknownEntity };
 }
 
 // src/mcp/page-asks.ts
@@ -40448,11 +40785,11 @@ function extractPageAsks(html) {
   const feed = (s, source = s) => {
     if (!s && !source) return;
     if (hashing.length > 0 && source) {
-      const text = decode3(source);
+      const text2 = decode3(source);
       let closed = false;
       for (const c of hashing) {
         if (c.closed) closed = true;
-        else c.hasher.push(text);
+        else c.hasher.push(text2);
       }
       if (closed) hashing = hashing.filter((c) => !c.closed);
     }
@@ -40888,12 +41225,12 @@ function annotateResult(result, o) {
   const heldLines = [];
   const heldStructured = [];
   for (const [label, tally] of Object.entries(held)) {
-    const { total, text: text2 } = describeHeld(tally);
+    const { total, text: text3 } = describeHeld(tally);
     if (total === 0) continue;
     const r = reservations.find((x) => x.label === label);
     const releaseInSec = r?.releaseInMs == null ? null : Math.max(1, Math.ceil(r.releaseInMs / 1e3));
     const when = ended ? "" : releaseInSec === null ? `while its check_feedback is open, then ${LIVE_POLL_GRACE_MS / 1e3}s` : `released to you in ${releaseInSec}s if it doesn't poll again`;
-    heldLines.push(`${text2} held for "${label}"${when ? ` (${when})` : ""}`);
+    heldLines.push(`${text3} held for "${label}"${when ? ` (${when})` : ""}`);
     heldStructured.push({
       label,
       count: total,
@@ -40928,12 +41265,12 @@ function annotateResult(result, o) {
     notes.push(ended ? "\n\nThe review has ended. This is its final feedback. Any unacknowledged items remain saved." : "\n\nThe review is closing. Unacknowledged items remain saved and can be delivered again if closeout fails and the review reopens.");
   }
   if (notes.length === 0) return result;
-  let text = (ended ? o.endedText?.() : void 0) ?? result.content[0]?.text ?? "";
+  let text2 = (ended ? o.endedText?.() : void 0) ?? result.content[0]?.text ?? "";
   let sc = result.structuredContent;
   if (heldStructured.length > 0 && sc) {
     const heldAction = `Something is held for a live subagent (${heldLines.join("; ")}) \u2014 don't treat this as clear; call check_feedback again.`;
     if (!ended && sc.status === "proceed") {
-      for (const go of [PROCEED, PROCEED_WITH_OTHER_WORK]) text = text.replace(`Suggested action: ${go}`, () => `Suggested action: ${heldAction}`);
+      for (const go of [PROCEED, PROCEED_WITH_OTHER_WORK]) text2 = text2.replace(`Suggested action: ${go}`, () => `Suggested action: ${heldAction}`);
       sc = { ...sc, status: "held", suggestedAction: heldAction };
     }
     sc = { ...sc, heldBackFor: heldStructured.map((h) => h.label), held: heldStructured };
@@ -40947,7 +41284,7 @@ function annotateResult(result, o) {
   const [, ...rest] = result.content;
   return {
     ...result,
-    content: [{ type: "text", text: `${text}${notes.join("")}` }, ...rest],
+    content: [{ type: "text", text: `${text2}${notes.join("")}` }, ...rest],
     ...sc ? { structuredContent: sc } : {}
   };
 }
@@ -41117,7 +41454,7 @@ async function assembleCheckFeedback(ctx, args, reviewHasEnded, noteRefusal = ()
   const structuredSuggestions = [];
   const commentOnlyOnClosed = [];
   const sessionMessages = allComments.filter((c) => c.target.artifactId === "__session__");
-  const artifactComments = allComments.filter((c) => c.target.artifactId !== "__session__");
+  const artifactComments2 = allComments.filter((c) => c.target.artifactId !== "__session__");
   const ackDeliveredComments = (comments) => store.acknowledgeComments(
     comments.map((c) => c.id),
     comments.map(commentResolutionSnapshot)
@@ -41134,7 +41471,7 @@ Adjust your approach based on this guidance.`, directive);
       structuredComments.push({ id: c.id, artifactId: "__session__", kind: "directive", content: c.content });
     }
   }
-  const artifactCommentsSorted = artifactComments.slice().sort((a, b) => {
+  const artifactCommentsSorted = artifactComments2.slice().sort((a, b) => {
     const aIsQ = a.intent === "question" && !a.answeredByCommentId ? 0 : 1;
     const bIsQ = b.intent === "question" && !b.answeredByCommentId ? 0 : 1;
     return aIsQ - bIsQ;
@@ -41800,10 +42137,10 @@ Suggested action: ${STOP_ENDED_REVIEW}`
     // spreads nothing (byte-for-byte-unchanged payload) when healthy.
     ...ledgerHealthField()
   };
-  const text = (ended2) => parts.map((part) => typeof part === "string" ? part : ended2 ? part.ended : part.live).filter((part) => !ended2 || part !== "").join("\n\n") + (ended2 ? "" : portNote);
+  const text2 = (ended2) => parts.map((part) => typeof part === "string" ? part : ended2 ? part.ended : part.live).filter((part) => !ended2 || part !== "").join("\n\n") + (ended2 ? "" : portNote);
   return {
-    result: { content: [{ type: "text", text: text(false) }], structuredContent },
-    endedText: () => text(true)
+    result: { content: [{ type: "text", text: text2(false) }], structuredContent },
+    endedText: () => text2(true)
   };
 }
 
@@ -44709,18 +45046,18 @@ function extractHeadingRawText(inner) {
   const lower = asciiLower(inner);
   const { findTagClose, findCommentEnd } = makeScanners(inner, lower);
   const dropTags = [...DROP_ELEMENTS, "svg", "noembed", "noframes"];
-  let text = "";
+  let text2 = "";
   let i = 0;
   const n = inner.length;
   while (i < n) {
     const lt = inner.indexOf("<", i);
     if (lt === -1) {
-      text += inner.slice(i);
+      text2 += inner.slice(i);
       break;
     }
-    text += inner.slice(i, lt);
+    text2 += inner.slice(i, lt);
     if (!startsTag(lower, lt)) {
-      text += "<";
+      text2 += "<";
       i = lt + 1;
       continue;
     }
@@ -44739,11 +45076,11 @@ function extractHeadingRawText(inner) {
     }
     const gt = tagEnd(inner, lt + 1);
     if (gt === -1) {
-      text += inner.slice(lt);
+      text2 += inner.slice(lt);
       break;
     }
     if (opensElement(lower, lt, "plaintext")) {
-      text += " " + inner.slice(gt + 1);
+      text2 += " " + inner.slice(gt + 1);
       break;
     }
     const drop = dropTags.find((tag) => opensElement(lower, lt, tag));
@@ -44752,21 +45089,21 @@ function extractHeadingRawText(inner) {
     if (container) {
       const close = findTagClose(container, gt + 1);
       if (close === -1) {
-        text += " ";
+        text2 += " ";
         i = gt + 1;
         continue;
       }
-      if (literal2) text += " " + inner.slice(gt + 1, close);
+      if (literal2) text2 += " " + inner.slice(gt + 1, close);
       const closeEnd = tagEnd(inner, close + 1);
-      text += " ";
+      text2 += " ";
       i = closeEnd === -1 ? n : closeEnd + 1;
       continue;
     }
     const m = /^<\/?\s*([a-z][a-z0-9-]*)/.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)));
-    if (m && BLOCK_TAGS.has(m[1])) text += " ";
+    if (m && BLOCK_TAGS.has(m[1])) text2 += " ";
     i = gt + 1;
   }
-  return text;
+  return text2;
 }
 function filenameFallback(filenameSource) {
   if (!filenameSource) return void 0;
@@ -45034,7 +45371,7 @@ async function presentPage(ctx, args, opts = {}) {
   return withPresentUrls({
     content: [{
       type: "text",
-      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame with no network; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`
+      text: `Page "${artifact.title}" presented for review (${id})${from}. Your pair reviews it at localhost:${reviewPort}, in a sandboxed frame that blocks web requests; scripts run only when they click Run. Call check_feedback for their verdict and comments.${watchNote}${servedNote}${traceSummary}${nudge}${formatStyleWarnings(artifact.type, artifact.content)}${formatPageLintWarnings(warnings)}${passiveFeedback}`
     }],
     ...warnings.length > 0 ? { structuredContent: { warnings } } : {}
   }, reviewPort, ctx.store.getSessionId?.(), id);
@@ -45302,9 +45639,9 @@ async function handleRecordStance(ctx, args) {
     return { content: [{ type: "text", text: "record_stance: nothing was recorded. This store can't add stances (no project-bound deepPairing store)." }], isError: true };
   }
   const outcome = await recordStance({ addStance }, { what, why, addedVia: "mcp", requestedBy: "user", suggestedAliases: args?.suggestedAliases });
-  const { ok, text } = formatRecordStanceOutcome(outcome, "This project");
-  if (!ok) return { content: [{ type: "text", text: `record_stance: ${text}` }], isError: true };
-  return { content: [{ type: "text", text: text + suggestedAliasesNote(args?.suggestedAliases, outcome) }] };
+  const { ok, text: text2 } = formatRecordStanceOutcome(outcome, "This project");
+  if (!ok) return { content: [{ type: "text", text: `record_stance: ${text2}` }], isError: true };
+  return { content: [{ type: "text", text: text2 + suggestedAliasesNote(args?.suggestedAliases, outcome) }] };
 }
 
 // src/daemon/status.ts
@@ -45403,11 +45740,11 @@ async function handleGetCompanionUrl(ctx, _args) {
     projectRoot: status.projectRoot
   };
   const liveness = status.alive ? "running" : "not currently reachable (open a session or restart Claude Code)";
-  const text = `Companion UI for this project: ${status.companionUrl}
+  const text2 = `Companion UI for this project: ${status.companionUrl}
 Port: ${status.port} \xB7 ${liveness}` + (status.version ? ` \xB7 daemon v${status.version}` : "") + `
 Give the human THIS exact URL to open the review surface.`;
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: text2 }],
     structuredContent
   };
 }
@@ -46046,9 +46383,9 @@ Workflow: SINGLE REVIEW SURFACE \u2014 the companion UI is the only review surfa
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const uri = request.params.uri;
     if (uri === "deeppairing://onboarding") {
-      const text = await buildFirstCallHint(store, store.getLivePort?.() ?? port, [], hintEnv);
+      const text2 = await buildFirstCallHint(store, store.getLivePort?.() ?? port, [], hintEnv);
       return {
-        contents: [{ uri, mimeType: "text/plain", text: text || "(no onboarding context available yet)" }]
+        contents: [{ uri, mimeType: "text/plain", text: text2 || "(no onboarding context available yet)" }]
       };
     }
     if (uri === "deeppairing://session/current") {
@@ -46612,8 +46949,8 @@ function spawnDaemon(projectRoot2, opts = {}, spawner = spawn2) {
   const child = spawner("node", [scriptPath], daemonSpawnOptions(projectRoot2, env, { standalone: opts.standalone }));
   let stderrBuf = "";
   const onData = (chunk) => {
-    const text = chunk.toString();
-    stderrBuf += text;
+    const text2 = chunk.toString();
+    stderrBuf += text2;
     if (stderrBuf.length > 4096) stderrBuf = stderrBuf.slice(-4096);
   };
   child.stderr?.on("data", onData);

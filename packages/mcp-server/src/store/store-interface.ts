@@ -548,6 +548,8 @@ export interface IStore {
   getReviewPostState(): MaybePromise<{
     sessionId: string;
     artifacts: Artifact[];
+    /** Human finding triage may remove comments, never authorize a post. */
+    findingVerdicts: Comment[];
     postedReviews?: PostedReviewRecord[];
   }>;
   getFullState(options?: { readOnly?: boolean }): MaybePromise<{
