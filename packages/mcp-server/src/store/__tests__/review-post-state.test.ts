@@ -258,60 +258,135 @@ describe("posting-specific fresh authorization state", () => {
     "a verdict with a blank ID",
     "unparseable JSON",
     "a non-array JSON object",
-  ] as const)("preserves markerless history on the first ordinary flush when it contains %s", (damage) => {
+  ] as const)("backs up damaged markerless history on the first ordinary flush when it contains %s", (damage) => {
     const original = seed(true);
     const oldNote = original.addComment({ id: "old-note", artifactId: "a", author: "human", content: "An older note" });
     const verdict = { ...triage(original, "rejected") };
     delete verdict.findingTriageVersion;
     fs.unlinkSync(file("finding-verdict-count.json"));
-    const commentsPath = file("comments.json");
-    const repaired = JSON.stringify([verdict, oldNote]);
     const duplicateNote = { ...oldNote, id: verdict.id };
-    const damaged = {
-      "a duplicate note before the verdict": JSON.stringify([duplicateNote, verdict]),
-      "a duplicate note after the verdict": JSON.stringify([verdict, duplicateNote]),
-      "a verdict without an ID": JSON.stringify([{ ...verdict, id: undefined }, oldNote]),
-      "a verdict with a blank ID": JSON.stringify([{ ...verdict, id: "" }, oldNote]),
-      "unparseable JSON": repaired.slice(0, -1),
-      "a non-array JSON object": JSON.stringify({ rows: [verdict, oldNote] }),
+    const historicalRows = {
+      "a duplicate note before the verdict": [duplicateNote, verdict],
+      "a duplicate note after the verdict": [verdict, duplicateNote],
+      "a verdict without an ID": [{ ...verdict, id: undefined }, oldNote],
+      "a verdict with a blank ID": [{ ...verdict, id: "" }, oldNote],
+      "unparseable JSON": [],
+      "a non-array JSON object": [],
     }[damage];
-    fs.writeFileSync(commentsPath, damaged);
+    const damaged = damage === "unparseable JSON"
+      ? JSON.stringify([verdict, oldNote]).slice(0, -1)
+      : damage === "a non-array JSON object"
+        ? JSON.stringify({ rows: [verdict, oldNote] })
+        : JSON.stringify(historicalRows);
+    fs.writeFileSync(file("comments.json"), damaged);
 
-    // Open the writer on damaged history. An ordinary note is the first flush
-    // attempt, before any posting check or finding save can set a guard.
+    const hasPriorBackup = damage === "a duplicate note after the verdict";
+    const priorBackup = "comments.json.corrupt-prior";
+    const priorBytes = "An unrelated backup that must remain intact.";
+    if (hasPriorBackup) fs.writeFileSync(file(priorBackup), priorBytes);
+
+    // The ordinary note is the first write after opening the damaged history.
     const writer = open();
-    const pending = writer.addComment({ id: "pending-note", artifactId: "a", author: "human", content: "A note for after repair" });
-    expect(() => writer.forceFlush()).toThrow(/comment history/i);
-    expect(fs.readFileSync(commentsPath, "utf8")).toBe(damaged);
-    expect(writer.getComment(pending.id)).toEqual(pending);
-    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
-    // A check on the writer itself sets the stricter feedback guard. Its
-    // damaged cold baseline must not prevent retry after disk repair.
-    expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
-
-    fs.writeFileSync(commentsPath, repaired);
+    if (damage === "a duplicate note after the verdict" || damage === "unparseable JSON") {
+      expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
+      expect(() => triage(writer, "failed-vote")).toThrow();
+    }
+    const pending = writer.addComment({ id: "pending-note", artifactId: "a", author: "human", content: "A note to keep" });
     writer.forceFlush();
+    writer.dispose();
+
+    const newBackups = fs.readdirSync(path.dirname(file("comments.json")))
+      .filter((name) => name.startsWith("comments.json.corrupt-") && name !== priorBackup);
+    expect(newBackups).toHaveLength(1);
+    expect(fs.readFileSync(file(newBackups[0]!), "utf8")).toBe(damaged);
+    if (hasPriorBackup) expect(fs.readFileSync(file(priorBackup), "utf8")).toBe(priorBytes);
+
     const reader = open();
-    expect(reader.getReviewPostState().findingVerdicts).toEqual([verdict]);
-    expect(reader.getCommentsForArtifact("a").map((row) => row.id)).toEqual(["rejected", "old-note", "pending-note"]);
+    const recovered = reader.getCommentsForArtifact("a");
+    const recoveredIds = recovered.map((row) => row.id);
+    expect(new Set(recoveredIds).size).toBe(recoveredIds.length);
+    expect(recovered).toContainEqual(pending);
+    expect(recovered.filter((row) => row.id !== pending.id)).toEqual(
+      historicalRows.map((row) => ({ ...row, id: expect.stringMatching(/\S/) })),
+    );
+    for (const row of historicalRows) {
+      if (row.id) expect(recoveredIds).toContain(row.id);
+    }
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+
+    const later = triage(reader, "later", "Approved");
+    const afterTriage = open();
+    expect(afterTriage.getComment(later.id)).toEqual(later);
+    expect(() => afterTriage.getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
-  it("does not discard a damaged rejection while cleaning up an interrupted decision", () => {
+  it.each(["backup", "marker", "comments"])("can retry a failed %s without losing the original or a pending note", (stage) => {
+    const verdict = triage(seed(true), "keep");
+    fs.unlinkSync(file("finding-verdict-count.json"));
+    const damaged = JSON.stringify([{ ...verdict, id: undefined }]);
+    fs.writeFileSync(file("comments.json"), damaged);
+    const writer = open();
+    writer.addComment({ id: "note", artifactId: "a", author: "human", content: "Later note" });
+    const copy = fs.copyFileSync;
+    const rename = fs.renameSync;
+    const copySpy = vi.spyOn(fs, "copyFileSync").mockImplementation((from, to, mode) => {
+      if (stage === "backup" && String(to).startsWith(file("comments.json.corrupt-"))) throw new Error("forced failure");
+      return copy(from, to, mode);
+    });
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if ((stage === "marker" && to === file("finding-verdict-count.json")) ||
+          (stage === "comments" && to === file("comments.json"))) throw new Error("forced failure");
+      return rename(from, to);
+    });
+    try { expect(() => writer.forceFlush()).toThrow(/forced failure/); }
+    finally { copySpy.mockRestore(); renameSpy.mockRestore(); }
+    expect(fs.readFileSync(file("comments.json"), "utf8")).toBe(damaged);
+    expect(fs.existsSync(file("finding-verdict-count.json"))).toBe(stage === "comments");
+    if (stage === "comments") {
+      // Even a readable replacement between the two renames cannot authorize posting.
+      fs.writeFileSync(file("comments.json"), "[]");
+      expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+      fs.writeFileSync(file("comments.json"), damaged);
+    }
+    writer.forceFlush();
+    const reader = open();
+    expect(reader.getCommentsForArtifact("a").map(c => c.content)).toEqual([verdict.content, "Later note"]);
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("does not recover a different damaged file written after opening", () => {
+    const verdict = triage(seed(true), "keep");
+    fs.writeFileSync(file("comments.json"), "{bad");
+    const writer = open();
+    writer.addComment({ id: "note", artifactId: "a", author: "human", content: "New note" });
+    fs.writeFileSync(file("comments.json"), "{changed");
+    expect(() => writer.forceFlush()).toThrow(/changed or became unreadable/);
+    expect(fs.readFileSync(file("comments.json"), "utf8")).toBe("{changed");
+    fs.writeFileSync(file("comments.json"), JSON.stringify([verdict]));
+    writer.forceFlush();
+    expect(open().getCommentsForArtifact("a").map(c => c.id)).toEqual(["keep", "note"]);
+  });
+
+  it.each(["missing ID", "unparseable"])("protects damaged comments during interrupted decision repair (%s)", (damage) => {
     const verdict = triage(seed(true), "keep");
     fs.unlinkSync(file("finding-verdict-count.json"));
     const orphan = { ...verdict, id: "orphan", target: { artifactId: "d" }, verdictFeedback: true };
     const decision = { decisionId: "decision", artifactId: "d", rejection: { feedbackCommentId: orphan.id } };
-    const damaged = JSON.stringify([{ ...verdict, id: undefined }, orphan]);
+    const damaged = damage === "missing ID" ? JSON.stringify([{ ...verdict, id: undefined }, orphan]) : "{broken";
     fs.writeFileSync(file("decisions.json"), JSON.stringify([decision]));
     fs.writeFileSync(file("comments.json"), damaged);
 
     // Reconciliation runs while opening a writer, before an ordinary flush.
     const writer = open();
-    expect(fs.readFileSync(file("comments.json"), "utf8")).toBe(damaged);
-    expect(JSON.parse(fs.readFileSync(file("decisions.json"), "utf8"))).toEqual([decision]);
-    fs.writeFileSync(file("comments.json"), JSON.stringify([verdict, orphan]));
+    const backup = fs.readdirSync(path.dirname(file())).find(name => name.startsWith("comments.json.corrupt-"));
+    expect(fs.readFileSync(file(backup!), "utf8")).toBe(damaged);
+    writer.addComment({ id: "note", artifactId: "a", author: "human", content: "New note" });
     writer.forceFlush();
-    expect(JSON.parse(fs.readFileSync(file("comments.json"), "utf8"))).toEqual([verdict]);
+    expect(JSON.parse(fs.readFileSync(file("comments.json"), "utf8"))).toEqual([
+      ...(damage === "missing ID" ? [{ ...verdict, id: expect.any(String) }] : []),
+      expect.objectContaining({ id: "note" }),
+    ]);
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
     expect(JSON.parse(fs.readFileSync(file("decisions.json"), "utf8"))[0]).not.toHaveProperty("rejection");
   });
 
