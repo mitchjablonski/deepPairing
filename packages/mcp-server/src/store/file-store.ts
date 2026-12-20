@@ -93,20 +93,41 @@ const PostingCommentFields = DeliveryCommentFields.extend({ sessionId: z.string(
 // Enough to merge a row by id and show it without losing anything: unique ids
 // (checked below), a usable target and no other session's owner. Older rows may
 // lack the rest. A new verdict saves beside them and leaves them as they were.
-const MergeableCommentFields = z.object({
+export const MergeableCommentFields = z.object({
   id: z.string().min(1), sessionId: z.string().optional(),
   target: z.object({ artifactId: z.string().min(1) }).passthrough(),
 }).passthrough();
 
-class IncompleteFindingHistoryError extends Error {
-  constructor() {
-    super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. " +
-      "Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. " +
-      "Check GitHub for an earlier post before sending again.");
+/** Only fixed guidance crosses the daemon boundary. A failed read alone
+ * does not establish permanent loss of verdict history. */
+export class FindingHistoryError extends Error {
+  constructor(reason: "incomplete" | "unverified") {
+    super(reason === "incomplete"
+      ? "Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. " +
+        "Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. " +
+        "Check GitHub for an earlier post before sending again."
+      : "Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
   }
 }
 
-function isFindingTriage(c: Comment): boolean {
+function hasCommentIdentityDamage(raw: unknown): boolean {
+  const ids = new Set<string>();
+  return !Array.isArray(raw) || raw.some((row) => {
+    if (typeof row?.id !== "string" || !row.id || ids.has(row.id)) return true;
+    ids.add(row.id);
+    return false;
+  });
+}
+
+/** The saved verdict count, or null when it can't vouch for the history. */
+export function parseFindingTriageFloor(raw: string): number | null {
+  let floor: unknown;
+  try { floor = JSON.parse(raw); }
+  catch { return null; }
+  return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+}
+
+export function isFindingTriage(c: Comment): boolean {
   return c.author === "human" && c.parentCommentId == null &&
     c.target.sectionId === "verdict" && c.target.findingIndex != null;
 }
@@ -327,6 +348,7 @@ export class FileStore implements IStore {
    * disappearing between two such reads even if this writer never added it. */
   private observedFindingVerdicts = new Map<string, string>();
   private backedUpCorruption: Record<string, string> = {};
+  private damagedCommentsAtLoad?: string;
 
   // BB2 — held for FileStore.invalidateLedgerDigestCache, which is keyed
   // by projectRoot so all sessions in this project bust the same cache.
@@ -582,8 +604,21 @@ export class FileStore implements IStore {
     const diskArtifacts = FileStore.salvageArray<Artifact>(
       `${this.sessionId}:artifacts.json`, this.loadJsonFile<unknown>(path.join(dir, "artifacts.json"), [], { readOnly: true }), "id",
     );
+    // Repair can rewrite comments directly, before the first regular flush.
+    // Leave the decision marker pending if its feedback cannot be read safely.
+    this.rejectionReconcilePending = true;
+    const cmtPath = path.join(dir, "comments.json");
+    let rawComments: unknown = [];
+    let commentBytes: string | undefined;
+    try {
+      commentBytes = fs.readFileSync(cmtPath, "utf8");
+      rawComments = JSON.parse(commentBytes);
+    } catch (error) {
+      if (error instanceof SyntaxError) rawComments = null;
+      else if (errorCode(error) !== "ENOENT" || this.observedRecordFiles.has("comments.json")) throw error;
+    }
     const diskComments = FileStore.salvageArray<Comment>(
-      `${this.sessionId}:comments.json`, this.loadJsonFile<unknown>(path.join(dir, "comments.json"), [], { readOnly: true }), "id",
+      `${this.sessionId}:comments.json`, rawComments, "id",
     );
     const diskDecisions = FileStore.salvageArray<DecisionRecord>(
       `${this.sessionId}:decisions.json`, this.loadJsonFile<unknown>(path.join(dir, "decisions.json"), [], { readOnly: true }), "decisionId",
@@ -619,13 +654,14 @@ export class FileStore implements IStore {
       uncommitted.some((o) => o.feedbackCommentId === c.id && (!o.artifactId || c.target.artifactId === o.artifactId));
 
     // Step 1: Clean scoped orphan comments FIRST (before removing the rejection marker).
-    const cleanedDiskComments = diskComments.filter((c) => !isOrphanComment(c));
-    if (cleanedDiskComments.length !== diskComments.length) {
-      const cmtPath = path.join(dir, "comments.json");
+    if (hasCommentIdentityDamage(rawComments) || diskComments.some(isOrphanComment)) {
+      // Match the original feedback id before assigning any replacement ids.
+      const cleanedDiskComments = this.commentsForRewrite(cmtPath, rawComments, commentBytes, isOrphanComment);
       if (fs.existsSync(cmtPath) || this.observedRecordFiles.has("comments.json")) {
         writeJsonAtomic(cmtPath, cleanedDiskComments);
         this.observedRecordFiles.add("comments.json");
         delete this.backedUpCorruption[cmtPath];
+        this.damagedCommentsAtLoad = undefined;
       }
       const prevBaseComments = (JSON.parse(this.recordBaselines["comments.json"] ?? "[]") as Comment[])
         .filter((c) => !isOrphanComment(c));
@@ -716,7 +752,11 @@ export class FileStore implements IStore {
       }
       bytes = fs.readFileSync(filePath, "utf-8");
       if (!options?.readOnly) this.observedRecordFiles.add(path.basename(filePath));
-      return JSON.parse(bytes);
+      const raw = JSON.parse(bytes);
+      if (!options?.readOnly && path.basename(filePath) === "comments.json" && hasCommentIdentityDamage(raw)) {
+        this.damagedCommentsAtLoad = bytes;
+      }
+      return raw;
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
         return fallback;
@@ -729,8 +769,10 @@ export class FileStore implements IStore {
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
       if (this.snapshotOnly) return fallback;
+      if (err instanceof SyntaxError && path.basename(filePath) === "comments.json") this.damagedCommentsAtLoad = bytes;
       try {
-        fs.copyFileSync(filePath, filePath + ".corrupt");
+        fs.copyFileSync(filePath, filePath + ".corrupt",
+          path.basename(filePath) === "comments.json" ? fs.constants.COPYFILE_EXCL : 0);
         if (err instanceof SyntaxError && bytes !== undefined) this.backedUpCorruption[filePath] = bytes;
       } catch { /* best-effort backup */ }
       return fallback;
@@ -824,6 +866,37 @@ export class FileStore implements IStore {
     try { this.validateRetirementComments(raw, MergeableCommentFields); return true; } catch { return false; }
   }
 
+  /** Under the flush lock, before salvage or an id-keyed merge can lose a
+   * legacy rejection. Preserve the original first, then block posting across
+   * restarts before replacing comments. Neither failure may advance the save. */
+  private commentsForRewrite(filePath: string, raw: unknown, bytes: string | undefined, omit?: (c: Comment) => boolean): Comment[] {
+    if (!hasCommentIdentityDamage(raw)) {
+      const rows = raw as Comment[];
+      return omit ? rows.filter(c => !omit(c)) : rows;
+    }
+    if (this.retirementFeedbackBlocked || bytes === undefined || bytes !== this.damagedCommentsAtLoad) {
+      throw new Error("Comment history changed or became unreadable since opening. Reopen the session before saving.");
+    }
+    fs.copyFileSync(filePath, `${filePath}.corrupt-${crypto.randomUUID()}`, fs.constants.COPYFILE_EXCL);
+    const floor = this.readFindingTriageFloor();
+    if (floor !== null) {
+      // A nonnumeric floor remains incomplete even after new votes arrive.
+      writeJsonAtomic(path.join(this.sessionDir(), "finding-verdict-count.json"), { incomplete: true, priorCount: floor });
+    }
+    const ids = new Set<string>();
+    const kept: Comment[] = [];
+    for (const row of Array.isArray(raw) ? raw : []) {
+      const unique = typeof row?.id === "string" && row.id.length > 0 && !ids.has(row.id);
+      if (unique) ids.add(row.id);
+      if (row?.target && omit?.(row)) continue;
+      if (unique) kept.push(row);
+      else if (typeof row?.target?.artifactId === "string" && row.target.artifactId) {
+        kept.push({ ...row, id: `cmt_recovered_${crypto.randomUUID()}` });
+      }
+    }
+    return kept;
+  }
+
   private flushRecords<T>(
     file: string, local: T[], key: (value: T) => string, salvage: (raw: unknown) => T[],
     optional = false,
@@ -834,8 +907,14 @@ export class FileStore implements IStore {
       const filePath = path.join(this.sessionDir(), file);
       const diskBytes = fs.readFileSync(filePath, "utf8");
       const disk = this.validateRetirementComments(JSON.parse(diskBytes));
-      const pending = this.validateRetirementComments(local);
-      const merged = this.validateRetirementComments(mergeSessionRecords(JSON.parse(baseline) as Comment[], pending, disk, (c) => c.id));
+      const before = JSON.parse(baseline) as Comment[];
+      // A cold load can retain duplicate IDs. If the original rows are
+      // unchanged, keep the repaired disk rows and validate only the new
+      // suffix against them. Never deduplicate a collision with a new note.
+      const repairedPrefix = !this.isMergeable(before) && JSON.stringify(local.slice(0, before.length)) === baseline;
+      const merged = this.validateRetirementComments(repairedPrefix
+        ? [...disk, ...local.slice(before.length)]
+        : mergeSessionRecords(before, this.validateRetirementComments(local), disk, (c) => c.id));
       const bytes = JSON.stringify(merged, null, 2);
       if (diskBytes !== bytes) writeStringAtomic(filePath, bytes);
       // Install recovered external input even when the old local array was clean.
@@ -845,6 +924,7 @@ export class FileStore implements IStore {
       this.observedRecordFiles.add(file);
       delete this.backedUpCorruption[filePath];
       this.retirementFeedbackBlocked = false;
+      this.damagedCommentsAtLoad = undefined;
       // The runtime file discriminator above establishes the Comment collection.
       return merged as unknown as T[];
     }
@@ -869,9 +949,13 @@ export class FileStore implements IStore {
           { code: "ESESSIONFILEMISSING", path: filePath },
         );
       }
-      if (errorCode(err) !== "ENOENT" && !knownCorruption) throw err;
-      raw = [];
+      if (file === "comments.json" && err instanceof SyntaxError && diskBytes !== undefined) raw = null;
+      else {
+        if (errorCode(err) !== "ENOENT" && !knownCorruption) throw err;
+        raw = [];
+      }
     }
+    if (file === "comments.json") raw = this.commentsForRewrite(filePath, raw, diskBytes);
     const merged = merge(JSON.parse(baseline) as T[], local, salvage(raw), key);
     const mergedBytes = JSON.stringify(merged, null, 2);
     if (dirty && (!optional || merged.length > 0 || diskBytes !== undefined) && diskBytes !== mergedBytes) {
@@ -880,6 +964,7 @@ export class FileStore implements IStore {
     }
     // Advance only AFTER a successful write. A failed flush retains its delta.
     this.recordBaselines[file] = JSON.stringify(merged);
+    if (file === "comments.json") this.damagedCommentsAtLoad = undefined;
     delete this.backedUpCorruption[filePath];
     return merged;
   }
@@ -2034,11 +2119,12 @@ export class FileStore implements IStore {
       let raw: unknown;
       try { return this.validateRetirementComments(raw = read(), fields); }
       catch (error) {
-        // Keep a subsequent ordinary timer flush from salvaging this exact
-        // malformed collection before the operator repairs it. Rows that merge
-        // without loss can't be laundered, so refusing them here must not also
-        // stop the person's ordinary comments from saving.
-        if (!this.isMergeable(raw)) this.retirementFeedbackBlocked = true;
+        // The strict operation still fails. A delivery ACK or posting check
+        // can race the first note's timer, so leave cold recovery available
+        // for the exact damaged file opened by this writer. Changed damage
+        // or ambiguous local edits still require reconciliation.
+        const recoverable = diskBytes !== undefined && diskBytes === this.damagedCommentsAtLoad;
+        if (!recoverable && !this.isMergeable(raw)) this.retirementFeedbackBlocked = true;
         throw error;
       }
     };
@@ -2077,6 +2163,7 @@ export class FileStore implements IStore {
     if (bytes !== diskBytes) writeStringAtomic(filePath, bytes);
     this.comments = comments;
     this.recordBaselines["comments.json"] = JSON.stringify(comments);
+    this.damagedCommentsAtLoad = undefined;
     this.observedRecordFiles.add("comments.json");
     delete this.backedUpCorruption[filePath];
     if (clearRetirementBlock) this.retirementFeedbackBlocked = false;
@@ -5290,10 +5377,7 @@ export class FileStore implements IStore {
       if (errorCode(error) === "ENOENT") return 0;
       throw error;
     }
-    let floor: unknown;
-    try { floor = JSON.parse(raw); }
-    catch { return null; }
-    return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+    return parseFindingTriageFloor(raw);
   }
 
   /** Caller holds the session flush lock. A pending or lost local verdict
@@ -5304,7 +5388,7 @@ export class FileStore implements IStore {
       if (diskBytes !== undefined) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();
-      if (floor === null || rows.length < floor) throw new IncompleteFindingHistoryError();
+      if (floor === null || rows.length < floor) throw new FindingHistoryError("incomplete");
       const identity = (c: Comment) => JSON.stringify([
         c.target.artifactId, c.target.findingIndex, c.target.evidenceIndex, c.target.lineStart, c.content, c.createdAt, c.findingTriageVersion,
       ]);
@@ -5325,8 +5409,8 @@ export class FileStore implements IStore {
       this.observedFindingVerdicts = persisted;
       return rows;
     } catch (error) {
-      if (error instanceof IncompleteFindingHistoryError) throw error;
-      throw new Error("Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
+      if (error instanceof FindingHistoryError) throw error;
+      throw new FindingHistoryError("unverified");
     }
   }
 

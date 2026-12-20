@@ -163,7 +163,6 @@ interface DecisionRowProps {
   decision: BankOpenDecision;
   session: BankSession;
   isCurrentProject: boolean;
-  onSwitchToProject: () => void;
 }
 
 /**
@@ -172,9 +171,9 @@ interface DecisionRowProps {
  * The close-out button exists ONLY for the CURRENT project: the route refuses a
  * cross-project write with a clean 400 (two daemons owning the same files is the
  * AA4 hazard), so offering the button off-project would be offering a click that
- * cannot land. Off-project rows get the honest alternative instead — go there.
+ * cannot land. The thread offers one switch for all its off-project decisions.
  */
-function DecisionRow({ decision, session, isCurrentProject, onSwitchToProject }: DecisionRowProps) {
+function DecisionRow({ decision, session, isCurrentProject }: DecisionRowProps) {
   const offline = useOfflineReason(); // #487 review — act paths gate on the shared offline condition (#467)
   const closeOut = useContextBankStore((s) => s.closeOut);
   const closing = useContextBankStore((s) => !!s.closing[decision.artifactId]);
@@ -274,17 +273,7 @@ function DecisionRow({ decision, session, isCurrentProject, onSwitchToProject }:
             {closing ? "Closing…" : "Close without deciding"}
           </button>
         )
-      ) : (
-        <button
-          onClick={onSwitchToProject}
-          data-testid="bank-switch-to-act"
-          className="mt-2 px-2 py-0.5 rounded text-2xs text-text-secondary border border-border-default
-                     hover:text-text-primary hover:border-accent-blue transition-colors"
-          title={`This decision lives in ${session.projectName}. Open that project's companion to act on it.`}
-        >
-          Switch to {session.projectName} to act
-        </button>
-      )}
+      ) : null}
     </li>
   );
 }
@@ -306,11 +295,17 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
   const expanded = useContextBankStore((s) => !!s.expanded[expandKey]);
   const toggleExpanded = useContextBankStore((s) => s.toggleExpanded);
   const closedOut = useContextBankStore((s) => s.closedOut);
-  const peers = useContextBankStore((s) => s.peers);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const switchSession = useConnectionStore((s) => s.switchSession);
 
   const isCurrentProject = samePath(session.projectRoot, currentProjectRoot);
+  // Only this project's live sessions have a name here: daemons keep names in
+  // memory, and session ids can repeat across projects. The root must match
+  // exactly, because samePath ignores case and Linux folders don't.
+  const liveLabel = session.projectRoot === currentProjectRoot
+    ? activeSessions.find((s) => s.sessionId === session.sessionId && s.live !== false)?.label?.trim()
+    : undefined;
+  const workerName = liveLabel && liveLabel !== session.sessionId ? liveLabel : null;
   const decisions = visibleDecisions(session, closedOut);
   const tags = laneTags(session);
   const alsoIn =
@@ -321,12 +316,21 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
         : null;
 
   const switchToProject = () => {
+    const { peers, checkingProjects } = useContextBankStore.getState();
     const host = hostForProject(peers, session.projectRoot);
     if (!host) {
+      if (checkingProjects) {
+        useToastStore.getState().push({
+          kind: "info",
+          title: `Still checking ${session.projectName}`,
+          body: "Try switching again once the project check finishes.",
+        });
+        return;
+      }
       useToastStore.getState().push({
         kind: "info",
-        title: `No companion running for ${session.projectName}`,
-        body: `Start Claude Code in ${session.projectRoot} — the bank can read that project from disk, but only its own daemon can write to it.`,
+        title: `Can’t switch to ${session.projectName} yet`,
+        body: "Try again after refreshing My active threads. If the project is offline, start deepPairing in its folder.",
       });
       return;
     }
@@ -372,6 +376,15 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
           <span className="text-2xs font-semibold text-text-secondary shrink-0 max-w-[30%] truncate">
             {project.name}
           </span>
+          {workerName && (
+            <span
+              className="text-2xs text-text-secondary shrink-0 max-w-[30%] truncate"
+              title={workerName}
+              data-testid="bank-worker-name"
+            >
+              {workerName}
+            </span>
+          )}
           {/* #569 proposal 1 — a demo thread names itself, row by row, not
               only via the section it is grouped under. */}
           {session.fixtureLike && <DemoTag />}
@@ -445,10 +458,17 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
               {session.oneLiner || <span className="italic text-text-muted">Nothing was recorded.</span>}
             </p>
             <QualityNote session={session} />
-            <p className="mt-1 text-2xs text-text-muted font-mono truncate" title={session.projectRoot}>
-              {session.sessionId} · {session.artifactCount} artifact
-              {session.artifactCount === 1 ? "" : "s"}
-            </p>
+            <details className="mt-1 text-2xs text-text-muted">
+              <summary className="w-fit cursor-pointer rounded hover:text-text-primary focus-visible:ring-1 focus-visible:ring-accent-blue">
+                Thread details · {session.artifactCount} artifact{session.artifactCount === 1 ? "" : "s"}
+              </summary>
+              <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+                <dt>Project</dt>
+                <dd className="min-w-0 break-all font-mono select-text">{session.projectRoot}</dd>
+                <dt>Session ID</dt>
+                <dd className="min-w-0 break-all font-mono select-text">{session.sessionId}</dd>
+              </dl>
+            </details>
           </section>
 
           <section>
@@ -464,7 +484,6 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
                     decision={d}
                     session={session}
                     isCurrentProject={isCurrentProject}
-                    onSwitchToProject={switchToProject}
                   />
                 ))}
               </ul>
@@ -611,11 +630,14 @@ export function ContextBankView({ onClose }: { onClose: () => void }) {
           <h2 className="text-sm font-bold text-text-primary">My active threads</h2>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => load({ fresh: true })}
-              disabled={loading}
+              // Not `disabled`: this button has focus when the window opens,
+              // and disabling it drops focus to the page, where Escape is lost.
+              onClick={() => { if (!loading) load({ fresh: true }); }}
+              aria-disabled={loading}
               data-testid="bank-refresh"
               className="px-2 py-0.5 rounded text-2xs text-text-muted border border-border-default
-                         hover:text-text-primary hover:bg-surface-hover transition-colors disabled:opacity-50"
+                         hover:text-text-primary hover:bg-surface-hover transition-colors
+                         aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
             >
               {loading ? "Refreshing…" : "Refresh"}
             </button>

@@ -7,7 +7,7 @@
  * with one project and one thread) is the over-correction.
  */
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
 import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
 import { useContextBankStore } from "../../stores/contextBank";
@@ -168,6 +168,22 @@ describe("bank landing heuristic", () => {
     expect(screen.queryByTestId("context-bank-view")).not.toBeInTheDocument();
   });
 
+  it("stays closed when the person opened and closed it before the first read returned", async () => {
+    const held: Array<(r: Response) => void> = [];
+    stubDaemon(twoProjects, [], (url) =>
+      url.includes("/api/context-bank") ? new Promise<Response>((resolve) => held.push(resolve)) : undefined);
+    render(<App />);
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    fireEvent.click(await screen.findByTestId("open-context-bank"));
+    await waitFor(() => expect(useContextBankStore.getState().open).toBe(true));
+    act(() => useContextBankStore.getState().setOpen(false));
+    await act(async () => {
+      for (const resolve of held) resolve(new Response(JSON.stringify(twoProjects), { status: 200 }));
+    });
+    await waitFor(() => expect(useContextBankStore.getState().bank).not.toBeNull());
+    expect(useContextBankStore.getState().open).toBe(false);
+  });
+
   it("leaves a deep link alone — ?session= still wins over the bank", async () => {
     window.history.replaceState({}, "", "/?session=s2");
     stubDaemon(twoProjects);
@@ -313,7 +329,7 @@ function makeArtifact(
 }
 
 describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
-  it("falls back with toast when a stale session is paired with a foreign artifact and replay fails", async () => {
+  it("shows a notice when a stale session is paired with a foreign artifact and replay fails", async () => {
     window.history.replaceState({}, "", "/?session=s_stale&artifact=art_foreign");
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
@@ -326,21 +342,13 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     render(<App />);
 
     await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
-    await waitFor(() =>
-      expect(useToastStore.getState().toasts).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: "info",
-            title: "Artifact not found in this session",
-            body: "Showing the session view instead.",
-          }),
-        ]),
-      ),
-    );
+    const notice = await screen.findByTestId("artifact-link-notice");
+    expect(notice).toHaveTextContent("Artifact not found in this session");
+    expect(notice).toHaveTextContent("Ask for a new link that includes both the session and the artifact.");
     expect(useArtifactStore.getState().selectedArtifactId).not.toBe("art_foreign");
   });
 
-  it("ignores foreign artifacts when stale-session replay succeeds and falls back with toast", async () => {
+  it("ignores foreign artifacts when stale-session replay succeeds and shows a notice", async () => {
     window.history.replaceState({}, "", "/?session=s_stale&artifact=art_foreign");
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
@@ -357,17 +365,9 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     render(<App />);
 
     await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
-    await waitFor(() =>
-      expect(useToastStore.getState().toasts).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: "info",
-            title: "Artifact not found in this session",
-            body: "Showing the session view instead.",
-          }),
-        ]),
-      ),
-    );
+    const notice = await screen.findByTestId("artifact-link-notice");
+    expect(notice).toHaveTextContent("Artifact not found in this session");
+    expect(notice).toHaveTextContent("Ask for a new link that includes both the session and the artifact.");
     expect(useArtifactStore.getState().selectedArtifactId).toBe("art_stale");
   });
 
@@ -479,31 +479,29 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     expect(useArtifactStore.getState().agentFilter).toBe("all");
   });
 
-  it("rejects foreign aggregate artifacts on a hydrated live session", async () => {
-    window.history.replaceState({}, "", "/?session=s_live&artifact=art_foreign");
-    stubDaemon(oneProject, [{ sessionId: "s_live" }]);
-    useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
-    useArtifactStore.setState({
-      artifacts: [makeArtifact("art_live", "s_live"), makeArtifact("art_foreign", "s_other")],
-      selectedArtifactId: "art_live",
-    } as never);
+  it.each(["/?artifact=art_foreign", "/?session=s_live&artifact=art_foreign"])(
+    "ignores foreign aggregate artifacts for %s and leaves a dismissible notice",
+    async (url) => {
+      window.history.replaceState({}, "", url);
+      stubDaemon(oneProject, [{ sessionId: "s_live" }]);
+      useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+      useArtifactStore.setState({
+        artifacts: [makeArtifact("art_live", "s_live"), makeArtifact("art_foreign", "s_other")],
+        selectedArtifactId: "art_live",
+      } as never);
 
-    render(<App />);
+      render(<App />);
 
-    await waitFor(() =>
-      expect(useToastStore.getState().toasts).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: "info",
-            title: "Artifact not found in this session",
-            body: "Showing the session view instead.",
-          }),
-        ]),
-      ),
-    );
-    expect(openSessionReplay).not.toHaveBeenCalled();
-    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live");
-  });
+      const notice = await screen.findByTestId("artifact-link-notice");
+      expect(notice).toHaveTextContent("Artifact not found in this session");
+      expect(notice).toHaveTextContent("Ask for a new link that includes both the session and the artifact.");
+      expect(openSessionReplay).not.toHaveBeenCalled();
+      expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live");
+      expect(useToastStore.getState().toasts.some((toast) => toast.title === "Artifact not found in this session")).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss artifact link notice" }));
+      expect(screen.queryByTestId("artifact-link-notice")).not.toBeInTheDocument();
+    },
+  );
 
   it("preserves explicit ?history= behavior without starting live bootstrap or bank checks", async () => {
     window.history.replaceState({}, "", "/?history=s_ended&artifact=art_1");

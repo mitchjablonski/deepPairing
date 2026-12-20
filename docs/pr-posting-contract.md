@@ -67,7 +67,8 @@ is held while acquiring the other or while awaiting a network operation.
 Approving a findings card lets its findings post. A finding whose latest verdict
 is **Reject** or **Needs revision** is then left out of the body, the inline
 comments and the severity check for `REQUEST_CHANGES`. The result says how many
-were left out. Verdicts only remove findings. They never add one or authorize a
+were left out. A card's title heads the review only if every finding on that card
+is posted with it. Verdicts only remove findings. They never add one or authorize a
 post, and an ordinary comment or reply is not a verdict.
 
 A verdict follows an unchanged finding into later versions of its card. Posting
@@ -79,6 +80,15 @@ findings before posting.
 expect. Older sessions don't have one, which is normal. Posting
 refuses if fewer are found, or if the file is malformed. Neither alone stops
 the person from recording more verdicts.
+
+`sessions merge` checks each session before rewriting ownership. If a
+verdict could move to a different finding or lose its revision history,
+the command keeps the source even with `--yes` and blocks posting from
+the merged session. A comment and its card can still be reunited across
+sessions. When a thread contains both an approval and a rejection or
+revision request, every session that voted on it must have the same
+complete chain of cards. This check applies even if the votes refer to
+different findings on that thread.
 
 ## Identity and authorization
 

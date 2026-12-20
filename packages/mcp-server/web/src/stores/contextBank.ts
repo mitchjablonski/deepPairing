@@ -62,6 +62,7 @@ interface ContextBankState {
   noteDrafts: Record<string, string>;
   /** projectRoot → "localhost:PORT" for every LIVE peer daemon. */
   peers: PeerProject[];
+  checkingProjects: boolean;
 
   load: (opts?: { fresh?: boolean }) => Promise<void>;
   setOpen: (open: boolean) => void;
@@ -69,6 +70,8 @@ interface ContextBankState {
   closeOut: (args: CloseOutArgs) => Promise<boolean>;
   reset: () => void;
 }
+
+let loadGeneration = 0;
 
 export const useContextBankStore = create<ContextBankState>((set) => ({
   bank: null,
@@ -80,39 +83,51 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
   closing: {},
   noteDrafts: {},
   peers: [],
+  checkingProjects: false,
 
   load: async ({ fresh } = {}) => {
-    set({ loading: true, error: null });
+    const generation = ++loadGeneration;
+    const base = apiBase();
+    const query = fresh ? "?fresh=1" : "";
+    // A fresh read must verify the destination again before it can be used.
+    set((state) => ({ loading: true, error: null, checkingProjects: true, peers: fresh ? [] : state.peers }));
     try {
-      const res = await apiGet(`${apiBase()}/api/context-bank${fresh ? "?fresh=1" : ""}`);
+      const res = await apiGet(`${base}/api/context-bank${query}`);
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
       // Fail-soft normalization: a payload missing `totals` (older daemon,
       // truncated body) must not be able to crash the shell from a badge.
       const bank = normalizeBank(await res.json());
       if (!bank) throw new Error("The daemon returned an unreadable bank");
+      if (generation !== loadGeneration) return;
       set({ bank, loading: false });
     } catch (err) {
+      if (generation !== loadGeneration) return;
       set({
         loading: false,
+        peers: [],
+        checkingProjects: false,
         error: err instanceof Error ? err.message : "Couldn't load your threads",
       });
       return;
     }
-    // The peer sweep is a SEPARATE, best-effort read: it only powers the
-    // "switch to that project" affordance, so a dead sweep must not fail the
-    // bank (which is the whole surface).
+    // The peer sweep is separate from bank loading. A failure clears the
+    // switch targets while leaving the latest bank available.
+    if (generation !== loadGeneration) return;
+    let peers: PeerProject[] = [];
     try {
-      const res = await apiGet(`${apiBase()}/api/projects`);
-      if (!res.ok) return;
-      const data = (await res.json()) as { projects?: Array<{ projectRoot?: string; port?: number }> };
-      const peers: PeerProject[] = (data.projects ?? [])
-        .filter((p): p is { projectRoot: string; port: number } =>
-          typeof p.projectRoot === "string" && typeof p.port === "number")
-        .map((p) => ({ projectRoot: p.projectRoot, port: p.port }));
-      set({ peers });
+      const res = await apiGet(`${base}/api/projects${query}`);
+      if (res.ok) {
+        const data = (await res.json()) as { projects?: Array<{ projectRoot?: string; port?: number } | null> } | null;
+        if (Array.isArray(data?.projects)) {
+          peers = data.projects
+            .filter((p): p is PeerProject => typeof p?.projectRoot === "string" && typeof p.port === "number")
+            .map((p) => ({ projectRoot: p.projectRoot, port: p.port }));
+        }
+      }
     } catch {
-      // best-effort
+      // Best effort. Publish an empty map on failure.
     }
+    if (generation === loadGeneration) set({ peers, checkingProjects: false });
   },
 
   setOpen: (open) => set({ open }),
@@ -184,7 +199,8 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
     }
   },
 
-  reset: () =>
+  reset: () => {
+    loadGeneration++;
     set({
       bank: null,
       loading: false,
@@ -195,7 +211,9 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
       closing: {},
       noteDrafts: {},
       peers: [],
-    }),
+      checkingProjects: false,
+    });
+  },
 }));
 
 /** "localhost:PORT" for a registered project with a LIVE daemon, else null. */

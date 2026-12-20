@@ -1001,13 +1001,49 @@ describe("connection store — handleMessage dispatch", () => {
       expect(useConnectionStore.getState().reviewEnded).toEqual(newEnd ? { code: "session_marker_invalid" } : null);
     });
 
-    it("pushes an info toast on `feedback_received` (Q5 pair-tempo signal)", async () => {
+    it.each([
+      {
+        name: "no session identity even though another agent is live",
+        sessions: [{ sessionId: "sibling", live: true }],
+      },
+      {
+        name: "a bound session missing from the catalog",
+        binding: "recipient",
+        sessions: [{ sessionId: "sibling", live: true }],
+      },
+      {
+        name: "a known recipient without liveness evidence",
+        binding: "recipient",
+        sessions: [{ sessionId: "recipient" }, { sessionId: "sibling", live: true }],
+      },
+      {
+        name: "the active bound recipient",
+        binding: "recipient",
+        sessions: [{ sessionId: "recipient", live: true }, { sessionId: "sibling", live: false }],
+        body: "The agent can read it on its next check.",
+      },
+      {
+        name: "the exited recipient named in the frame, even though another agent is live",
+        frameSessionId: "recipient",
+        sessions: [{ sessionId: "sibling", live: true }, { sessionId: "recipient", live: false }],
+        body: "Resume this session to continue with the agent.",
+      },
+    ])("acknowledges feedback with $name", async ({ binding, frameSessionId, sessions, body }) => {
       const { useToastStore } = await import("../toast");
       useToastStore.getState().dismissAll();
+      useConnectionStore.getState().connect(binding);
+      useConnectionStore.setState({
+        activeSessions: sessions.map((session) => ({
+          title: session.sessionId,
+          project: "App",
+          artifactCount: 0,
+          ...session,
+        })),
+      });
 
-      useConnectionStore.getState().connect();
       activeAdapter.emit({
         type: "feedback_received",
+        sessionId: frameSessionId,
         commentId: "cmt_1",
         artifactId: "art_1",
         intent: "comment",
@@ -1016,45 +1052,39 @@ describe("connection store — handleMessage dispatch", () => {
 
       const toasts = useToastStore.getState().toasts;
       expect(toasts).toHaveLength(1);
-      expect(toasts[0]!.kind).toBe("info");
-      expect(toasts[0]!.title).toMatch(/claude will see this/i);
+      expect(toasts[0]).toMatchObject({ kind: "info", title: "Feedback added to this session" });
+      expect(toasts[0]?.body).toBe(body);
     });
 
-    it("L3 (#196) — a LIVE agent gets the 'next check' toast", async () => {
+    it("drops a pending receipt and late frames from the previous session", async () => {
       const { useToastStore } = await import("../toast");
       useToastStore.getState().dismissAll();
+      useConnectionStore.getState().connect("previous");
+      const receipt = { type: "feedback_received", sessionId: "previous", commentId: "cmt_1" };
 
-      useConnectionStore.getState().connect();
-      useConnectionStore.setState({ activeSessions: [{ sessionId: "s1", live: true } as any] });
-      activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1" });
+      activeAdapter.emit(receipt);
+      useConnectionStore.getState().switchSession("next");
+      activeAdapter.emit(receipt);
       await flush();
 
-      const toasts = useToastStore.getState().toasts;
-      expect(toasts[0]!.title).toMatch(/next check/i);
-      expect(toasts[0]!.title).not.toMatch(/resumes/i);
+      expect(useConnectionStore.getState().sessionId).toBe("next");
+      expect(useToastStore.getState().toasts).toHaveLength(0);
     });
 
-    it("L3 (#196) — an EXITED agent gets the 'when the session resumes' toast, not the 30s promise", async () => {
-      const { useToastStore } = await import("../toast");
-      useToastStore.getState().dismissAll();
-
-      useConnectionStore.getState().connect();
-      useConnectionStore.setState({ activeSessions: [{ sessionId: "s1", live: false } as any] });
-      activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1" });
-      await flush();
-
-      const toasts = useToastStore.getState().toasts;
-      expect(toasts[0]!.title).toMatch(/when the session resumes/i);
-      expect(toasts[0]!.title).not.toMatch(/next check/i);
-      expect(toasts[0]!.body).not.toMatch(/every 30 seconds/i);
-    });
+    const exitedReviewSession = {
+      sessionId: "review_abc",
+      title: "Standalone review",
+      project: "App",
+      artifactCount: 1,
+      live: false,
+    };
 
     it.each(["page_fixture", "decision_fixture"])("#817 — acknowledges saved standalone feedback on %s", async (artifactId) => {
       const { useToastStore } = await import("../toast");
       useToastStore.getState().dismissAll();
 
-      useConnectionStore.getState().connect("review_abc");
-      useConnectionStore.setState({ activeSessions: [{ sessionId: "review_abc", live: false } as any] });
+      useConnectionStore.getState().connect(exitedReviewSession.sessionId);
+      useConnectionStore.setState({ activeSessions: [exitedReviewSession] });
       activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1", artifactId, intent: "comment" });
       await flush();
 
@@ -1067,8 +1097,8 @@ describe("connection store — handleMessage dispatch", () => {
       const { useToastStore } = await import("../toast");
       useToastStore.getState().dismissAll();
 
-      useConnectionStore.getState().connect("review_abc");
-      useConnectionStore.setState({ activeSessions: [{ sessionId: "review_abc", live: false } as any] });
+      useConnectionStore.getState().connect(exitedReviewSession.sessionId);
+      useConnectionStore.setState({ activeSessions: [exitedReviewSession] });
       activeAdapter.emit({ type: "feedback_received", commentId: "cmt_1", artifactId: "__session__", intent: "comment" });
       await flush();
 

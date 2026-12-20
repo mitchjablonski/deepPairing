@@ -44162,6 +44162,7 @@ function authorizeReviewPost(state, opts) {
     return { ok: false, reason: "Refusing to post: current finding verdicts are unavailable. Reopen the session in an up-to-date daemon and try again." };
   }
   const outgoing = [];
+  let heading;
   let omittedFindings = 0;
   let revisionRequestedFindings = 0;
   for (const artifact of approved) {
@@ -44169,6 +44170,7 @@ function authorizeReviewPost(state, opts) {
     const selection = excludedFindingIndices(state, artifact, content.findings, verdicts ?? []);
     if ("reason" in selection) return { ok: false, reason: selection.reason };
     if (selection.indices.size === 0) {
+      if (content.findings.every(isOutboundFinding)) heading ??= artifact.title;
       outgoing.push(artifact);
       continue;
     }
@@ -44179,7 +44181,8 @@ function authorizeReviewPost(state, opts) {
       outgoing.push({ ...artifact, content: { ...artifact.content, findings } });
     }
   }
-  const payload = buildGitHubReviewPayload({ ...state, artifacts: outgoing, decisions: [] }, { event });
+  const headed = outgoing.map((artifact) => ({ ...artifact, title: heading ?? "" }));
+  const payload = buildGitHubReviewPayload({ ...state, artifacts: headed, decisions: [] }, { event });
   if (reviewedHead.headSha) payload.commit_id = reviewedHead.headSha;
   const omission = findingOmissionMessage(omittedFindings, revisionRequestedFindings);
   if (payload.comments.length === 0) {

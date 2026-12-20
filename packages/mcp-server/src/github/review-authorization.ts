@@ -775,6 +775,9 @@ export function authorizeReviewPost(
     return { ok: false, reason: "Refusing to post: current finding verdicts are unavailable. Reopen the session in an up-to-date daemon and try again." };
   }
   const outgoing: Artifact[] = [];
+  // A card's title can name any finding on it, so it may head the review only
+  // when every finding on the card is going out with it.
+  let heading: string | undefined;
   let omittedFindings = 0;
   let revisionRequestedFindings = 0;
   for (const artifact of approved) {
@@ -782,6 +785,7 @@ export function authorizeReviewPost(
     const selection = excludedFindingIndices(state, artifact, content.findings, verdicts ?? []);
     if ("reason" in selection) return { ok: false, reason: selection.reason };
     if (selection.indices.size === 0) {
+      if (content.findings.every(isOutboundFinding)) heading ??= artifact.title;
       outgoing.push(artifact);
       continue;
     }
@@ -794,7 +798,8 @@ export function authorizeReviewPost(
   }
 
   // Private decisions must not supply the outbound title.
-  const payload = buildGitHubReviewPayload({ ...state, artifacts: outgoing, decisions: [] } as never, { event });
+  const headed = outgoing.map((artifact) => ({ ...artifact, title: heading ?? "" }));
+  const payload = buildGitHubReviewPayload({ ...state, artifacts: headed, decisions: [] } as never, { event });
   if (reviewedHead.headSha) payload.commit_id = reviewedHead.headSha;
 
   const omission = findingOmissionMessage(omittedFindings, revisionRequestedFindings);

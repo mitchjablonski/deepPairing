@@ -19,10 +19,23 @@ test("#837 selecting another worker's artifact in All keeps general messages wit
     }
 
     await page.setViewportSize({ width: 1440, height: 900 });
+    const box = page.getByRole("region", { name: "Message the agent", exact: true });
+    await page.goto(daemon.baseURL + "/?session=worker_a&artifact=art_b");
+    const notice = page.getByTestId("artifact-link-notice");
+    await expect(notice.getByRole("status")).toContainText("Ask for a new link that includes both the session and the artifact.", { timeout: 15_000 });
+    const draft = box.getByRole("textbox", { name: /^Message the agent/ });
+    await draft.fill("Keep this draft here.");
+    const sendButton = box.getByRole("button", { name: /^Send\b/ });
+    await expect(sendButton).toBeEnabled();
+    await sendButton.click({ trial: true });
+    const [noticeBounds, sendBounds] = await Promise.all([notice.boundingBox(), sendButton.boundingBox()]);
+    if (!noticeBounds || !sendBounds) throw new Error("Expected the fallback notice and Send button to be visible");
+    expect(noticeBounds.y + noticeBounds.height).toBeLessThanOrEqual(sendBounds.y);
+    await draft.fill("");
+
     await page.goto(daemon.baseURL + "/?session=worker_a&artifact=art_a");
     const menu = page.getByTestId("agents-filter-menu");
     const row = (id: string) => page.getByTestId("sidebar-scroll").locator('[data-artifact-item="' + id + '"]');
-    const box = page.getByRole("region", { name: "Message the agent", exact: true });
     const warning = box.getByTestId("message-recipient-mismatch");
     const send = async (name: string, sessionId: string, content: string) => {
       const input = box.getByRole("textbox", { name: "Message the agent in " + name, exact: true });
