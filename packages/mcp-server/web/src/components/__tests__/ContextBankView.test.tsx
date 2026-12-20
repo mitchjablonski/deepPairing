@@ -350,6 +350,49 @@ describe("ContextBankView — decision triage", () => {
     expect(screen.getByTestId("bank-switch-to-act").textContent).toMatch(/switch to beta to act/i);
   });
 
+  it("offers a retry when a switch target is unavailable without declaring the project offline", async () => {
+    const bank = withDecision({ projectRoot: OTHER, projectName: "beta" });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) =>
+      new Response(JSON.stringify(String(input).includes("/api/projects") ? { projects: [] } : bank))));
+    render(<ContextBankView onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
+    await waitFor(() => expect(useContextBankStore.getState().checkingProjects).toBe(false));
+    await userEvent.click(screen.getByTestId("bank-switch-to-act"));
+    expect(useToastStore.getState().toasts[0]).toMatchObject({
+      title: "Can’t switch to beta yet",
+      body: expect.stringContaining("refreshing My active threads"),
+    });
+  });
+
+  it("reports that the project is still being checked until the peer sweep settles", async () => {
+    const bank = withDecision({ projectRoot: OTHER, projectName: "beta", sessionId: "s_beta" });
+    let finishSweep!: (response: Response) => void;
+    const sweep = new Promise<Response>((resolve) => { finishSweep = resolve; });
+    const fetchPeers = vi.fn(() => sweep);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) =>
+      String(input).includes("/api/projects") ? fetchPeers() : new Response(JSON.stringify(bank))));
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, search: "" });
+    useContextBankStore.setState({ peers: [{ projectRoot: OTHER, port: 3800 }] });
+
+    render(<ContextBankView onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
+    await waitFor(() => expect(fetchPeers).toHaveBeenCalledOnce());
+    expect(useContextBankStore.getState()).toMatchObject({ loading: false, checkingProjects: true, peers: [] });
+    const switchProject = screen.getByTestId("bank-open-elsewhere");
+    await userEvent.click(switchProject);
+    expect(useToastStore.getState().toasts[0]).toMatchObject({
+      title: "Still checking beta",
+      body: "Try switching again once the project check finishes.",
+    });
+    expect(assign).not.toHaveBeenCalled();
+
+    finishSweep(new Response(JSON.stringify({ projects: [{ projectRoot: OTHER, port: 3900 }] })));
+    await waitFor(() => expect(useContextBankStore.getState().checkingProjects).toBe(false));
+    await userEvent.click(switchProject);
+    expect(assign).toHaveBeenCalledExactlyOnceWith("http://localhost:3900/?session=s_beta");
+  });
+
   it("routes a cross-project switch at the owning daemon AND the right session", async () => {
     stubDaemon(withDecision({ projectRoot: OTHER, projectName: "beta", sessionId: "s_beta" }));
     const assign = vi.fn();
