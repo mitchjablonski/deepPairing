@@ -14,7 +14,7 @@
  * enforced by src/__tests__/version-lockstep.test.ts, which fails a release
  * bump that updates this literal without the manifests (or vice-versa).
  */
-export const SERVER_VERSION = "0.1.88";
+export const SERVER_VERSION = "0.1.89";
 
 /**
  * Parse a semver-ish version string into [major, minor, patch]. Returns null

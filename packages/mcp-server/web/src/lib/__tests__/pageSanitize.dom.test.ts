@@ -126,6 +126,13 @@ describe("sanitizePageHtml — document attributes on the wrappers", () => {
     expect(clean('<html><frameset cols="50%,50%"><frame src="a.html"></frameset></html>')).not.toMatch(/frame/i);
   });
 
+  it("keeps no <link>, in head, body or SVG", () => {
+    const out = clean('<html><head><link rel="stylesheet" href="https://a.example/x.css"><style>p{color:red}</style></head><body><p>Text</p><LINK rel="icon" href="x.png"><svg><link href="y"></link></svg></body></html>');
+    expect(out).not.toMatch(/<link/i);
+    expect(out).toContain("p{color:red}");
+    expect(out).toContain("<p>Text</p>");
+  });
+
   it("isSafeInlineStyle", () => {
     expect(isSafeInlineStyle("color: red; padding: 4px")).toBe(true);
     for (const bad of ["background: URL(x)", "x: expression(1)", "@import 'x'", "behavior: url(x.htc)", "-moz-binding: x", "content: '\\61'"]) {

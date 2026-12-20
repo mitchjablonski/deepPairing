@@ -1381,6 +1381,57 @@ describe("#620 Phase 1 — stance seed --dry-run extractor and guards", () => {
     expect(elapsedMs).toBeLessThan(1500);
   });
 
+  it("stays linear on hostile ~200 KB markdown link, image, comment, and prefer inputs", () => {
+    const cases: Array<{ name: string; content: string }> = [
+      { name: "repeated [a](", content: "[a](".repeat(50_000) },
+      { name: "repeated ![a](", content: "![a](".repeat(40_000) },
+      { name: "unclosed [a before single ]", content: `${"[a".repeat(99_999)}]` },
+      { name: "repeated <!--", content: "<!--".repeat(50_000) },
+      { name: "repeated prefer", content: "prefer ".repeat(28_000) },
+    ];
+    for (const c of cases) {
+      const root = makeProject();
+      expect(Buffer.byteLength(c.content, "utf8"), c.name).toBeLessThan(256 * 1024);
+      fs.writeFileSync(path.join(root, "CLAUDE.md"), `${c.content}\n`);
+      const t0 = performance.now();
+      const result = discoverStanceSeedCandidates(root);
+      const elapsedMs = performance.now() - t0;
+      expect(result.candidates, c.name).toEqual([]);
+      expect(elapsedMs, `${c.name} took ${elapsedMs.toFixed(1)}ms`).toBeLessThan(1500);
+    }
+  });
+
+  it("strips markdown links, images, and inline HTML comments identically without altering suggestions", () => {
+    const root = makeProject();
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), [
+      "- Avoid [global mutable state](https://example.com/state) in shared workers.",
+      "- Never use ![legacy banner](https://example.com/img.png) on checkout pages.",
+      "- Avoid nested [outer [inner link](https://example.com/x) references.",
+      "- Avoid unclosed [bracket link](https://example.com/open references.",
+      "- Prefer `async await` over <!-- inline note --> callback pyramids.",
+      "- Never use Redis.",
+    ].join("\n"));
+
+    const result = discoverStanceSeedCandidates(root);
+    expect(result.candidates.map((c) => c.what)).toEqual([
+      "global mutable state in shared workers",
+      "use legacy banner on checkout pages",
+      "nested outer [inner link references",
+      "unclosed [bracket link",
+      "callback pyramids",
+    ]);
+  });
+
+  it("documents one-word skips and plain-prose password caveats in stance seed --help", async () => {
+    const root = makeProject();
+    const { io, out } = makeIo(root);
+    expect(await runStanceSeedCommand(["--help"], io)).toBe(0);
+    const help = out.join("");
+    expect(help).toContain("Never use Redis");
+    expect(help).toContain("one-word names");
+    expect(help).toMatch(/plain-prose passwords/i);
+  });
+
   it("refuses interactive invocation without --dry-run until precision gate ships", async () => {
     const root = makeProject();
     const { io, err } = makeIo(root);
