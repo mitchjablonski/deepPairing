@@ -12,8 +12,9 @@ import { resolveTheme, usePreferencesStore } from "../stores/preferences";
  *     DOM, read the daemon's cookies / localStorage, or make same-origin
  *     (credentialed) requests. This is the hard isolation.
  *  2) A locked-down CSP injected into the document: `default-src 'none'` with no
- *     `connect-src` blocks ALL network egress (fetch / XHR / WebSocket / beacon),
- *     so a prototype can't phone home or pull in third-party resources. Inline
+ *     `connect-src` blocks web requests (fetch / XHR / WebSocket / beacon) and
+ *     third-party resources. It doesn't cover everything a running script can
+ *     do, so after Run a hostile prototype can still send data out. Inline
  *     style/script are allowed so a self-contained prototype actually runs;
  *     `form-action 'none'` and `base-uri 'none'` close the obvious side doors.
  *

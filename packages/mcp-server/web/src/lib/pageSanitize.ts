@@ -9,7 +9,7 @@
  *  - `<script>` (HTML and SVG), and `<noscript>`/`<template>` (their content
  *    parses differently once scripting is on — a classic mutation-XSS vector);
  *  - `<iframe>`, `<frame>`, `<frameset>`, `<object>`, `<embed>`, `<applet>`,
- *    `<portal>`, `<base>`, and `<meta http-equiv="refresh">`;
+ *    `<portal>`, `<base>`, `<link>`, and `<meta http-equiv="refresh">`;
  *  - every `on*` attribute;
  *  - `javascript:`, `vbscript:`, `data:text/html` and `data:application/xhtml+xml`
  *    URLs in href / src / action / formaction / xlink:href (and the few other
@@ -124,6 +124,9 @@ function strip(doc: Document): boolean {
   }
   for (const el of Array.from(doc.querySelectorAll("script"))) drop(el);
   for (const el of Array.from(doc.getElementsByTagNameNS("*", "script"))) drop(el);
+  // Nothing a <link> points to can load in the frame, and the CSP doesn't
+  // cover every kind, so none is kept.
+  for (const el of Array.from(doc.querySelectorAll("link"))) drop(el);
   for (const el of Array.from(doc.querySelectorAll("meta"))) {
     if ((el.getAttribute("http-equiv") ?? "").trim().toLowerCase() === "refresh") drop(el);
   }
