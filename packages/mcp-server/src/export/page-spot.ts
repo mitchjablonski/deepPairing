@@ -10,5 +10,5 @@ export function pageSpot(target: CommentTarget | undefined): string | undefined 
   const text = oneLine(a.quote);
   if (text) return `"${text}"${cell ? ` (${cell})` : ""}`;
   const section = oneLine(a.section?.heading);
-  return cell || oneLine(a.nodeId) || (section && `the "${section}" section`) || undefined;
+  return cell || oneLine(a.nodeId) || oneLine(a.href) || (section && `the "${section}" section`) || undefined;
 }

@@ -17,6 +17,7 @@ const state = {
     comment("c1", "human", "Yes, drop it", { artifactId: "p1", htmlAnchor: { kind: "element", locator: "#q1", quote: "Should we keep\n  the <Redis> cache?" } }),
     comment("c2", "agent", "Dropped", { artifactId: "p1" }, "c1"),
     comment("c3", "human", "Why 5s?", { artifactId: "p2", htmlAnchor: { kind: "cell", locator: "td", quote: "", table: { row: "Timeout", col: "Value" } } }),
+    comment("c4", "human", "Dead link", { artifactId: "p2", htmlAnchor: { kind: "link", locator: "a", quote: "", href: "https://example.com/doc" } }),
   ],
   decisions: [],
   planReviews: [],
@@ -28,6 +29,7 @@ describe("exports keep the conversation on a page", () => {
     expect(md).toContain('- *human* on "Should we keep the <Redis> cache?" (v1): Yes, drop it');
     expect(md).toContain("- *agent* (v1): Dropped");
     expect(md).toContain("- *human* on Timeout / Value: Why 5s?");
+    expect(md).toContain("- *human* on https://example.com/doc: Dead link");
     expect(md.match(/\*\*Comments:\*\*/g)).toHaveLength(1);
   });
 
