@@ -1,7 +1,7 @@
 # Recoverable PR review posting (#344)
 
-Status: implemented for review; draft stack, **do not merge**. Commit provenance comes from
-#343; this protocol must not weaken its target, verdict, or reviewed-SHA gates.
+Status: shipped. Commit provenance comes from #343; this protocol must not weaken
+its target, verdict, or reviewed-SHA gates.
 
 ## Invariant
 
@@ -61,6 +61,19 @@ cross-platform PID-based claim stealing. An orphaned filesystem claim requires
 all writers to stop before explicit local repair.
 The journal claim is distinct from the artifact writer's `.flush.lock`; neither
 is held while acquiring the other or while awaiting a network operation.
+
+## Verdicts on single findings
+
+Approving a findings card lets its findings post. A finding whose latest verdict
+is **Reject** or **Needs revision** is then left out of the body, the inline
+comments and the severity check for `REQUEST_CHANGES`. The result says how many
+were left out. Verdicts only remove findings. They never add one or authorize a
+post, and an ordinary comment or reply is not a verdict.
+
+A verdict follows an unchanged finding into later versions of its card. If it
+could match more than one finding, posting refuses. It also refuses when saved
+verdicts are missing or unreadable, checked against the count in
+`finding-verdict-count.json`. The person can keep recording verdicts meanwhile.
 
 ## Identity and authorization
 
