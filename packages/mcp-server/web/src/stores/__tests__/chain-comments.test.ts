@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { Artifact, Comment } from "@deeppairing/shared";
+import { artifactThreadScope, type Artifact, type Comment } from "@deeppairing/shared";
 import { chainArtifactIds, collectChainComments, commentPriorVersion } from "../artifact";
 
 /**
@@ -35,6 +35,38 @@ describe("Bug2 — chain comment aggregation", () => {
   it("chainArtifactIds walks parentId from the displayed artifact back to the root", () => {
     expect(chainArtifactIds(chain, "v3")).toEqual(["v3", "v2", "v1"]);
     expect(chainArtifactIds(chain, "v1")).toEqual(["v1"]);
+  });
+
+  it("uses only legacy rows from the verified envelope and retains explicit owner barriers", () => {
+    const legacy = { ...artifact("legacy", { version: 2, parentId: "foreign" }), sessionId: undefined } as unknown as Artifact;
+    const current = artifact("current", { version: 3, parentId: legacy.id });
+    const foreign = artifact("foreign", { sessionId: "s2" });
+    const unverified = { ...artifact("unverified", { parentId: current.id }), sessionId: undefined } as unknown as Artifact;
+    const snapshot = [foreign, legacy, current];
+    const scope = artifactThreadScope(snapshot, "s1");
+    expect(chainArtifactIds(snapshot, current.id)).toEqual([current.id]);
+    expect(chainArtifactIds(snapshot, current.id, scope)).toEqual([current.id, legacy.id]);
+    expect(chainArtifactIds([...snapshot, unverified], unverified.id, scope)).toEqual([unverified.id]);
+  });
+
+  it("filters explicit foreign comments from a scoped legacy bucket without assigning owners", () => {
+    const legacy = { ...artifact("legacy"), sessionId: undefined } as unknown as Artifact;
+    const current = artifact("current", { version: 2, parentId: legacy.id });
+    const snapshot = [legacy, current];
+    const scope = artifactThreadScope(snapshot, "s1");
+    const omitted = {
+      ...comment("omitted", legacy.id, "2026-04-16T10:00:00.000Z"), sessionId: undefined,
+    } as unknown as Comment;
+    const foreign = { ...comment("foreign", legacy.id, "2026-04-16T10:01:00.000Z"), sessionId: "s2" };
+    const own = comment("own", legacy.id, "2026-04-16T10:02:00.000Z");
+    const bucket = [omitted, foreign, own];
+    const comments = { [legacy.id]: bucket };
+
+    expect(collectChainComments(snapshot, comments, current.id, scope)).toEqual([omitted, own]);
+    expect(collectChainComments(snapshot, comments, legacy.id, scope)).toEqual([omitted, own]);
+    expect(collectChainComments(snapshot, comments, legacy.id)).toBe(bucket);
+    expect(omitted.sessionId).toBeUndefined();
+    expect(foreign.sessionId).toBe("s2");
   });
 
   it("collectChainComments surfaces v1's comment on v3, chronologically merged", () => {

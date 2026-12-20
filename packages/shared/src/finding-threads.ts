@@ -1,6 +1,25 @@
 import type { Artifact } from "./schemas/artifact.js";
 import type { Comment, CommentTarget } from "./schemas/comment.js";
 
+/** Read-only ownership evidence from a verified, single-session snapshot. */
+export interface ArtifactThreadScope {
+  readonly sessionId: string;
+  readonly omittedOwnerIds: ReadonlySet<string>;
+}
+
+export function artifactThreadScope(artifacts: readonly Artifact[], sessionId: string): ArtifactThreadScope | null {
+  if (!sessionId) return null;
+  const omittedOwnerIds = new Set(artifacts.flatMap((artifact) =>
+    artifact && typeof artifact.id === "string" && artifact.sessionId === undefined ? [artifact.id] : [],
+  ));
+  return omittedOwnerIds.size > 0 ? { sessionId, omittedOwnerIds } : null;
+}
+
+function threadOwner(artifact: Artifact, scope?: ArtifactThreadScope | null): string | undefined {
+  if (artifact.sessionId !== undefined) return artifact.sessionId;
+  return scope?.omittedOwnerIds.has(artifact.id) ? scope.sessionId : undefined;
+}
+
 /**
  * The ids in `id`'s version chain, from the displayed artifact back to the
  * root (id, parent, grandparent, … root). Comments are bucketed per-version by
@@ -9,17 +28,20 @@ import type { Comment, CommentTarget } from "./schemas/comment.js";
  * under v1's id and vanish. Walking the chain lets the READ side re-collect
  * them. Returns `[id]` when the artifact is unknown.
  */
-export function chainArtifactIds(artifacts: readonly Artifact[], id: string): string[] {
+export function chainArtifactIds(
+  artifacts: readonly Artifact[], id: string, scope?: ArtifactThreadScope | null,
+): string[] {
   const ids: string[] = [];
   let current = artifacts.find((a) => a.id === id);
   if (!current) return [id];
+  const owner = threadOwner(current, scope);
   const seen = new Set<string>();
   while (current && !seen.has(current.id)) {
     seen.add(current.id);
     ids.push(current.id);
     if (!current.parentId) break;
     const parent = artifacts.find((a) => a.id === current!.parentId);
-    if (!parent || parent.sessionId !== current.sessionId) break;
+    if (!parent || threadOwner(parent, scope) !== owner) break;
     current = parent;
   }
   return ids;
@@ -38,15 +60,22 @@ export function collectChainComments(
   artifacts: readonly Artifact[],
   comments: Record<string, Comment[]>,
   id: string,
+  scope?: ArtifactThreadScope | null,
 ): Comment[] {
-  const ids = chainArtifactIds(artifacts, id);
-  // Fast path: a v1 (or unknown) artifact — no ancestors, return the bucket
-  // as-is so the array identity stays stable for downstream memos.
-  if (ids.length <= 1) return comments[id] ?? [];
+  const ids = chainArtifactIds(artifacts, id, scope);
+  const root = scope ? artifacts.find((artifact) => artifact.id === id) : undefined;
+  const owner = root ? threadOwner(root, scope) : undefined;
+  const belongs = (comment: Comment) => comment.sessionId === undefined || comment.sessionId === owner;
+  // Preserve the original bucket when no ancestors or foreign comments need
+  // handling. Legacy comments with no owner still belong to the scoped thread.
+  if (ids.length <= 1) {
+    const bucket = comments[id] ?? [];
+    return owner === undefined || bucket.every(belongs) ? bucket : bucket.filter(belongs);
+  }
   const out: Comment[] = [];
   for (const cid of ids) {
     const list = comments[cid];
-    if (list) out.push(...list);
+    if (list) out.push(...(owner === undefined ? list : list.filter(belongs)));
   }
   out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return out;

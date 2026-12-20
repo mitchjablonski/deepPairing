@@ -1,10 +1,12 @@
 import { createElement } from "react";
+import type { Comment } from "@deeppairing/shared";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import App from "../../App";
 import { MultiAgentSync } from "../../components/ArtifactPanel";
 import { usePreferencesStore } from "../preferences";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useSessionVisits } from "../../hooks/useSessionVisits";
+import { useChainComments } from "../../hooks/useChainComments";
 import { scopedPendingArtifacts, useArtifactStore } from "../artifact";
 import { useConnectionStore } from "../connection";
 import { useReplayStore, replayRehydrateSettled } from "../replay";
@@ -193,15 +195,33 @@ describe("#430 — canonical selection through real connected hydration", () => 
     type: "decision", content: { context: "Choose", options: [] },
     createdAt: "2026-01-01T00:00:02.000Z", ...over,
   });
-  async function hydrate(artifacts: any[], sessionId = "A", projectRoot = "/p") {
+  async function hydrate(artifacts: any[], sessionId = "A", projectRoot = "/p", comments: Comment[] = []) {
     if (useConnectionStore.getState().adapter && useConnectionStore.getState().sessionId !== sessionId) {
       useConnectionStore.getState().switchSession(sessionId);
       await vi.waitFor(() => expect(adapter.switched.at(-1)).toBe(sessionId));
     } else useConnectionStore.getState().connect(sessionId);
     useConnectionStore.setState({ hydrated: false });
-    adapter.emit({ type: "connected", projectRoot, state: { sessionId, artifacts, comments: [], requests: [], decisions: [] } });
+    adapter.emit({ type: "connected", projectRoot, state: { sessionId, artifacts, comments, requests: [], decisions: [] } });
     await vi.waitFor(() => expect(useConnectionStore.getState().hydrated).toBe(true));
   }
+
+  it("carries a legacy thread from bound hydration and stops at an explicit foreign owner", async () => {
+    const foreign = mk("foreign", { sessionId: "B", status: "superseded" });
+    const legacy = mk("legacy", { sessionId: undefined, status: "superseded", parentId: foreign.id });
+    const current = mk("current", { parentId: legacy.id });
+    await hydrate([foreign, legacy, current], "A", "/p", [
+      { id: "legacy-note", sessionId: "A", target: { artifactId: legacy.id }, parentCommentId: null,
+        author: "human", content: "Review the earlier finding", acknowledged: false, createdAt: "2026-01-01T00:00:00Z" },
+      { id: "foreign-note", sessionId: "B", target: { artifactId: foreign.id }, parentCommentId: null,
+        author: "human", content: "Another session's comment", acknowledged: false, createdAt: "2026-01-01T00:00:00Z" },
+    ]);
+
+    const { result } = renderHook(() => useChainComments(current.id));
+    expect(result.current.map((comment) => comment.id)).toEqual(["legacy-note"]);
+    expect(result.current[0]?.target.artifactId).toBe(legacy.id);
+    expect(useArtifactStore.getState().owningSession(legacy.id)).toBeUndefined();
+    expect(legacy.sessionId).toBeUndefined();
+  });
 
   it.each([false, true])("uses tier/age/id order despite shuffled snapshot order (reverse=%s)", async (reverse) => {
     const items = [

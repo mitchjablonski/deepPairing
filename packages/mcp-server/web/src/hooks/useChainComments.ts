@@ -13,8 +13,9 @@ import { useArtifactStore, collectChainComments } from "../stores/artifact";
 export function useChainComments(artifactId: string): Comment[] {
   const artifacts = useArtifactStore((s) => s.artifacts);
   const comments = useArtifactStore((s) => s.comments);
+  const scope = useArtifactStore((s) => s.threadScope);
   return useMemo(
-    () => collectChainComments(artifacts, comments, artifactId),
-    [artifacts, comments, artifactId],
+    () => collectChainComments(artifacts, comments, artifactId, scope),
+    [artifacts, comments, artifactId, scope],
   );
 }

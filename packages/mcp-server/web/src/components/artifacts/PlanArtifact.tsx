@@ -168,10 +168,11 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
   const steps = content.steps as unknown as PlanStep[];
   const comments = useChainComments(artifact.id);
   const artifacts = useArtifactStore((s) => s.artifacts);
+  const threadScope = useArtifactStore((s) => s.threadScope);
   const stepCommentsByVersion = useMemo(() => groupPlanStepComments(comments), [comments]);
   const earlierNotesId = useId();
   const earlierNotes = useMemo(
-    () => chainArtifactIds(artifacts, artifact.id).slice(1).flatMap((id) => {
+    () => chainArtifactIds(artifacts, artifact.id, threadScope).slice(1).flatMap((id) => {
       const source = artifacts.find((a) => a.id === id);
       const steps = stepCommentsByVersion.get(id);
       // #885 — every parentId ancestor is a genuine predecessor, whatever
@@ -183,7 +184,7 @@ export function PlanArtifact({ artifact }: PlanArtifactProps) {
         return { source, stepIndex, heading, ...countPlanStepThreads(notes) };
       });
     }),
-    [artifact.id, artifacts, stepCommentsByVersion],
+    [artifact.id, artifacts, stepCommentsByVersion, threadScope],
   );
   // #885 — unanswered threads apart from the rest: an all-resolved source must
   // not read as pending, and an agent reply (even a counterproposal) is only

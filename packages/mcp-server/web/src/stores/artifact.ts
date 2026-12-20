@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { isDemoSessionId } from "@deeppairing/shared";
-import type { Artifact, Comment, HtmlAnchor, ArtifactStatus, CommentSuggestion, Request, RequestIntent, RequestScope, RequestSource } from "@deeppairing/shared";
+import type { Artifact, ArtifactThreadScope, Comment, HtmlAnchor, ArtifactStatus, CommentSuggestion, Request, RequestIntent, RequestScope, RequestSource } from "@deeppairing/shared";
 import { apiBase, sessionHeaders, safeFetch, ApiError, isForeignSession } from "../lib/api";
 import { useReplayStore } from "./replay";
 import { orderedPendingArtifacts } from "../lib/attention";
@@ -436,6 +436,7 @@ export interface ResolvedDecisionInfo {
 
 export interface ArtifactState {
   artifacts: Artifact[];
+  threadScope: ArtifactThreadScope | null;
   comments: Record<string, Comment[]>;
   selectedArtifactId: string | null;
   /** Transient view keyed by actual project/bound session, never agent labels. */
@@ -742,6 +743,7 @@ export function commentPriorVersion(
 
 export const useArtifactStore = create<ArtifactState>((set, get) => ({
   artifacts: [],
+  threadScope: null,
   comments: {},
   selectedArtifactId: null,
   agentFilter: "all",
@@ -1722,7 +1724,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     storeGeneration++;
     backfilledIds.clear(); // #458 review — the merged history went with the store
     rollbackChains = {}; // #422 — nothing from before the boundary may roll back into it
-    set({ artifacts: [], comments: {}, selectedArtifactId: null, exactNavigationId: null, unreadIds: [], acknowledgedDecisions: {}, resolvedDecisions: {}, requests: [], sampleContent: false, sampleSessionIds: [] });
+    set({ artifacts: [], threadScope: null, comments: {}, selectedArtifactId: null, exactNavigationId: null, unreadIds: [], acknowledgedDecisions: {}, resolvedDecisions: {}, requests: [], sampleContent: false, sampleSessionIds: [] });
   },
 
   markDecisionsAcknowledged: (decisionIds) =>

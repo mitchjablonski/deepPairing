@@ -1,4 +1,4 @@
-import type { Artifact, Comment, Request } from "@deeppairing/shared";
+import { artifactThreadScope, type Artifact, type Comment, type Request } from "@deeppairing/shared";
 import { useArtifactStore } from "../stores/artifact";
 
 interface PersistedDecision {
@@ -9,6 +9,7 @@ interface PersistedDecision {
 }
 
 export interface SessionHydrationState {
+  sessionId: string;
   artifacts?: Artifact[];
   comments?: Comment[];
   requests?: Request[];
@@ -22,7 +23,9 @@ export function hydrateArtifactSession(
 ): void {
   const store = useArtifactStore.getState();
   store.reset();
-  for (const artifact of state.artifacts ?? []) store.addArtifact(artifact);
+  const artifacts = state.artifacts ?? [];
+  useArtifactStore.setState({ threadScope: artifactThreadScope(artifacts, state.sessionId) });
+  for (const artifact of artifacts) store.addArtifact(artifact);
   for (const comment of state.comments ?? []) store.addComment(comment);
   store.setRequests(state.requests ?? []);
 
