@@ -172,10 +172,24 @@ const TIER: Record<DecideKind, number> = { decision: 0, "review-blocking": 0, re
 /** Tier, then oldest, then id — deterministic on timestamp ties. */
 const tierOf = (it: AttentionItem): number =>
   it.kind === "held" ? (it.terminal ? 0 : 9) : (TIER[it.kind as DecideKind] ?? 9);
-const byConsequence = (x: AttentionItem, y: AttentionItem) =>
+const byConsequence = (x: AttentionItem, y: AttentionItem, at = (it: AttentionItem) => it.createdAt ?? "") =>
   tierOf(x) - tierOf(y)
-  || (x.createdAt ?? "").localeCompare(y.createdAt ?? "")
+  || at(x).localeCompare(at(y))
   || x.id.localeCompare(y.id);
+
+/** A revised page keeps its first version's place in the queue, so the page that
+ *  explains a diff still comes before it. Only explicit supersessions count. */
+function queuedAt(a: Artifact, byId: Map<string, Artifact>): string {
+  let first = a;
+  const seen = new Set<string>();
+  while (first.type === "page" && first.parentId && !seen.has(first.id)) {
+    seen.add(first.id);
+    const parent = byId.get(first.parentId);
+    if (parent?.type !== "page" || parent.status !== "superseded") break;
+    first = parent;
+  }
+  return first.createdAt ?? "";
+}
 
 /** Same rule as lib/provenance's classifyProvenance ("demo" or "sample"). */
 function isDemoSession(sid: string | undefined, sample: AttentionInput["sample"]): boolean {
@@ -285,7 +299,8 @@ export function computeAttention(input: AttentionInput): Attention {
     // on a dead artifact belongs in the summary only.
     if (secret) flags.push({ id: a.id, title: a.title, artifactId: a.id, createdAt: a.createdAt, kind: "flag" });
   }
-  ranked.sort(byConsequence);
+  const byId = new Map(artifacts.map((a) => [a.id, a]));
+  ranked.sort((x, y) => byConsequence(x, y, (it) => queuedAt(byId.get(it.id)!, byId)));
   const decide = withReviewPages(ranked, artifacts);
   read.sort(byOldest);
   flags.sort(byOldest);
@@ -312,7 +327,7 @@ export function computeAttention(input: AttentionInput): Attention {
   // #430 slice 1 — `next` is the most consequential item: the Decide head, or
   // a terminal-held hook `ask` (blocking tier too), oldest first between them.
   // Compare holds against the original blocker, never the page's date or tier.
-  const lead = [...ranked.slice(0, 1), ...held.filter((h) => h.terminal)].sort(byConsequence)[0];
+  const lead = [...ranked.slice(0, 1), ...held.filter((h) => h.terminal)].sort((x, y) => byConsequence(x, y))[0];
   const next = (lead?.kind === "held" ? lead : decide[0]) ?? null;
   const highDecisionCandidates = decide.filter(
     (d) => d !== next && d.kind === "decision" && d.stakes === "high" && !!d.artifactId &&

@@ -1,5 +1,11 @@
 import type { Artifact, Evidence, Comment, PlanVisual } from "@deeppairing/shared";
-import { coerceResearchContent } from "@deeppairing/shared";
+import {
+  coerceResearchContent,
+  findingVerdict,
+  placeFindingComments,
+  type FindingLike,
+  type FindingVerdict as Verdict,
+} from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { useChainComments } from "../../hooks/useChainComments";
 import { scrollToAnchor } from "../../lib/comment-anchor";
@@ -8,7 +14,6 @@ import { ArtifactVisuals } from "../ArtifactVisuals";
 import { ConceptBadge } from "../ConceptBadge";
 import { FileViewer } from "./FileViewer";
 import { CommentableCode } from "../CommentableCode";
-import { placeFindingComments, type FindingLike } from "../../lib/findingThreads";
 import { EarlierThreads } from "../EarlierThreads";
 import { CommentTrigger, AskTrigger } from "../CommentThread";
 import { AnchoredThread } from "../AnchoredThread";
@@ -95,23 +100,6 @@ function getCategoryColor(category: string): string {
 
 type ColorBy = "significance" | "category";
 
-type Verdict = "approved" | "revised" | "rejected";
-
-/** Latest verdict for one finding, derived from its verdict-section comments.
- *  Shared by FindingTriage (per-finding) and TriageProgressStrip (aggregate). */
-function deriveVerdict(comments: Comment[], findingIndex: number): Verdict | null {
-  const verdicts = comments.filter(
-    (c) => c.target.sectionId === "verdict" && c.target.findingIndex === findingIndex,
-  );
-  const newest = verdicts[verdicts.length - 1];
-  if (!newest) return null;
-  const content = newest.content.toLowerCase();
-  if (content.startsWith("approved")) return "approved";
-  if (content.startsWith("needs revision")) return "revised";
-  if (content.startsWith("rejected")) return "rejected";
-  return null;
-}
-
 const VERDICT_CHIP: Record<Verdict, string> = {
   approved: "bg-accent-green",
   revised: "bg-accent-amber",
@@ -138,7 +126,7 @@ function TriageProgressStrip({
   // run unconditionally) so small artifacts skip the O(findings × comments)
   // scan entirely. Hygiene at typical sizes; matters on huge artifacts.
   const verdicts = useMemo(
-    () => (findings.length < 3 ? [] : findings.map((_, i) => deriveVerdict(comments, i))),
+    () => (findings.length < 3 ? [] : findings.map((_, i) => findingVerdict(comments, i))),
     [findings, comments],
   );
   if (findings.length < 3) return null;
@@ -207,12 +195,12 @@ function FindingTriage({
   const [submitting, setSubmitting] = useState(false);
   const submitComment = useArtifactStore((s) => s.submitComment);
 
-  // C5 review — REAL single-sourcing: consume the shared deriveVerdict (the
+  // C5 review — REAL single-sourcing: consume the shared findingVerdict (the
   // strip and the chip previously ran near-duplicate derivations over
   // different comment subsets — a divergence door if a verdict comment ever
   // carried evidence fields).
   const latestVerdict = useMemo<Verdict | null>(
-    () => deriveVerdict(comments, findingIndex),
+    () => findingVerdict(comments, findingIndex),
     [comments, findingIndex],
   );
 
