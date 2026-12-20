@@ -175,6 +175,22 @@ function sameFindingAnchor(a: Comment, b: Comment): boolean {
   return a.target.artifactId === b.target.artifactId && a.target.findingIndex === b.target.findingIndex;
 }
 
+function latestFindingVote(entries: FindingVote[]): { rejected: boolean } | { reason: string } {
+  entries.sort((a, b) => a.time - b.time ||
+    Number(a.comment.findingTriageVersion === 1) - Number(b.comment.findingTriageVersion === 1));
+  const latest = entries.at(-1)!;
+  const rejected = latest.verdict === "rejected";
+  if (entries.some((vote) => vote.time === latest.time && (vote.verdict === "rejected") !== rejected)) {
+    return { reason: "conflicting finding verdicts have the same timestamp. Record a fresh verdict before posting." };
+  }
+  if (!rejected && latest.comment.findingTriageVersion !== 1 && entries.some((vote) =>
+    vote.verdict === "rejected" && latest.time - vote.time < LEGACY_VERDICT_DEDUPE_MS &&
+    sameFindingAnchor(vote.comment, latest.comment))) {
+    return { reason: "finding verdicts changed within the legacy duplicate-comment window. Record a fresh verdict before posting." };
+  }
+  return { rejected };
+}
+
 function rejectedIndices(
   state: AuthorizableSession,
   approved: Artifact,
@@ -185,6 +201,7 @@ function rejectedIndices(
   const eligible = new Set(findings.flatMap((finding, index) => isOutboundFinding(finding) ? [index] : []));
   const findingsByVersion = new Map([[approved.id, findings]]);
   const votes = new Map<number, FindingVote[]>();
+  const ambiguousVotes = new Map<string, FindingVote[]>();
   const refusal = (reason: string) => ({
     reason: `Refusing to post findings from "${approved.title}" (${approved.id}): ${reason}`,
   });
@@ -210,30 +227,36 @@ function rejectedIndices(
     const match: ReturnType<typeof matchFindingVerdict> = sourceId === approved.id
       ? { index: indexAtSource }
       : matchFindingVerdict(sourceFindings, indexAtSource, findings);
-    if (verdict === "rejected" && match.ambiguousIndices?.some((index) => eligible.has(index))) {
-      return refusal("an earlier rejection has an ambiguous match across revisions. Resolve the duplicate findings before posting.");
-    }
-    if (match.index === undefined || !eligible.has(match.index)) continue;
+    const exact = match.index !== undefined && eligible.has(match.index) ? match.index : undefined;
+    const ambiguous = match.ambiguousIndices?.some((index) => eligible.has(index));
+    if (exact === undefined && !ambiguous) continue;
     const time = Date.parse(comment.createdAt);
     if (!Number.isFinite(time)) return refusal("a finding verdict has an unreadable timestamp. Re-review the findings before posting.");
-    const entries = votes.get(match.index) ?? [];
-    entries.push({ verdict, time, comment });
-    votes.set(match.index, entries);
+    const entry = { verdict, time, comment };
+    if (exact !== undefined) {
+      const entries = votes.get(exact) ?? [];
+      entries.push(entry);
+      votes.set(exact, entries);
+    } else {
+      // Resolve withdrawals on the original anchor before deciding whether a
+      // still-standing rejection could apply to several replacement findings.
+      const key = JSON.stringify([sourceId, indexAtSource]);
+      const entries = ambiguousVotes.get(key) ?? [];
+      entries.push(entry);
+      ambiguousVotes.set(key, entries);
+    }
   }
 
+  for (const entries of ambiguousVotes.values()) {
+    const result = latestFindingVote(entries);
+    if ("reason" in result) return refusal(result.reason);
+    if (result.rejected) return refusal("an earlier rejection has an ambiguous match across revisions. Resolve the duplicate findings before posting.");
+  }
   const indices = new Set<number>();
   for (const [index, entries] of votes) {
-    entries.sort((a, b) => a.time - b.time);
-    const latest = entries.at(-1)!;
-    const rejected = latest.verdict === "rejected";
-    if (entries.some((vote) => vote.time === latest.time && (vote.verdict === "rejected") !== rejected)) {
-      return refusal("conflicting finding verdicts have the same timestamp. Record a fresh verdict before posting.");
-    }
-    if (rejected) indices.add(index);
-    else if (entries.some((vote) => vote.verdict === "rejected" && latest.time - vote.time < LEGACY_VERDICT_DEDUPE_MS &&
-      sameFindingAnchor(vote.comment, latest.comment))) {
-      return refusal("finding verdicts changed within the legacy duplicate-comment window. Record a fresh verdict before posting.");
-    }
+    const result = latestFindingVote(entries);
+    if ("reason" in result) return refusal(result.reason);
+    if (result.rejected) indices.add(index);
   }
   return { indices };
 }

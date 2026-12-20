@@ -1,6 +1,23 @@
+import { readFindingVerdict } from "@deeppairing/shared";
 import { authorizeReviewPost, type AuthorizableSession } from "./review-authorization.js";
 import { bindReviewPayloadToPreparedTarget, type PreparedPrReviewTarget } from "./post-review.js";
 import { canonicalReviewTarget, reviewPostDigest, type ReviewPostIdentity } from "../store/review-post-journal.js";
+
+function stableFindingVotes(state: AuthorizableSession) {
+  return (state.findingVerdicts ?? []).flatMap((comment) => {
+    const verdict = readFindingVerdict(comment);
+    if (!verdict) return [];
+    return [{
+      id: comment.id,
+      sessionId: comment.sessionId,
+      artifactId: comment.target.artifactId,
+      findingIndex: comment.target.findingIndex,
+      createdAt: comment.createdAt,
+      findingTriageVersion: comment.findingTriageVersion,
+      verdict,
+    }];
+  }).sort((a, b) => a.id.localeCompare(b.id));
+}
 
 /** Rebuild the payload and permission fingerprint from one fresh local snapshot.
  * No remote reads here: head preparation precedes every final local gate. */
@@ -18,10 +35,10 @@ export function authorizeDurableReview(
     target, event: auth.event,
     ...(auth.reviewedHeadSha ? { reviewedHeadSha: auth.reviewedHeadSha } : {}),
     payloadDigest: reviewPostDigest(payload),
-    // Rechecks must also detect a late triage change, even when its finding
-    // produced the same rendered payload as another one.
+    // Detect late changes to the verdicts independently of the payload's
+    // text. Background acknowledgments are delivery state, not verdicts.
     authorizationDigest: reviewPostDigest({
-      sessionId: state.sessionId, artifacts: state.artifacts, findingVerdicts: state.findingVerdicts ?? [],
+      sessionId: state.sessionId, artifacts: state.artifacts, findingVerdicts: stableFindingVotes(state),
     }),
   };
   return { payload, identity, omittedFindings: auth.omittedFindings };

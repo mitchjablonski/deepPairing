@@ -309,18 +309,54 @@ describe("human finding exclusions in outbound reviews", () => {
       .toMatchObject({ ok: false, reason: expect.stringContaining("ambiguous match across revisions") });
   });
 
+  it("does not treat a withdrawn historical rejection as ambiguous on a replacement", () => {
+    const old = findings("old", "superseded");
+    const next = findings("next", "approved");
+    next.version = 2;
+    next.parentId = old.id;
+    const items = next.content.findings as unknown[];
+    next.content.findings = [...items, ...items];
+    const findingVerdicts = [
+      vote(old),
+      vote(old, { id: "withdrawal", content: "Approved", createdAt: "2026-08-20T10:00:12.000Z" }),
+    ];
+    const auth = authorizeReviewPost(session([old, next], { findingVerdicts }), { pr, event: "COMMENT" });
+    expect(auth).toMatchObject({ ok: true, omittedFindings: 0 });
+    if (!auth.ok) throw new Error(auth.reason);
+    expect(auth.payload.comments).toHaveLength(2);
+  });
+
   it("distinguishes a tie, a legacy dedupe overlap, and a fresh non-rejection", () => {
     const artifact = drop();
     const rejection = vote(artifact);
-    const approval = (createdAt: string) => vote(artifact, { id: "approve", content: "Approved", createdAt });
-    const authorize = (createdAt: string) => authorizeReviewPost(
-      session([artifact], { findingVerdicts: [rejection, approval(createdAt)] }), { pr, event: "COMMENT" },
+    const authorize = (createdAt: string, findingTriageVersion?: 1) => authorizeReviewPost(
+      session([artifact], { findingVerdicts: [
+        rejection, vote(artifact, { id: "approve", content: "Approved", createdAt, findingTriageVersion }),
+      ] }), { pr, event: "COMMENT" },
     );
     expect(authorize(rejection.createdAt)).toMatchObject({ ok: false, reason: expect.stringContaining("same timestamp") });
     expect(authorize("2026-08-20T10:00:10.999Z")).toMatchObject({
       ok: false, reason: expect.stringContaining("legacy duplicate-comment window"),
     });
     expect(authorize("2026-08-20T10:00:11.000Z")).toMatchObject({ ok: true, omittedFindings: 0 });
+    expect(authorize("2026-08-20T10:00:06.001Z", 1)).toMatchObject({ ok: true, omittedFindings: 0 });
+    expect(authorize(rejection.createdAt, 1)).toMatchObject({ ok: false, reason: expect.stringContaining("same timestamp") });
+  });
+
+  it("does not abort a send when recorded finding verdicts are acknowledged or reordered", async () => {
+    const rejected = drop();
+    const surviving = keep();
+    const verdicts = [
+      vote(rejected, { acknowledged: false }),
+      vote(surviving, { id: "approve", content: "Approved", acknowledged: false }),
+    ];
+    const result = await handlePostPrReview(ctxFor([rejected, surviving], verdicts, () => {
+      verdicts[0]!.acknowledged = true;
+      verdicts.reverse();
+    }), { pr });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0]?.text).toContain("Omitted 1 individually rejected finding.");
+    expect(apiCalls()).toHaveLength(1);
   });
 
   it("starts no POST after a late rejection during the durable sending transition", async () => {
@@ -328,7 +364,8 @@ describe("human finding exclusions in outbound reviews", () => {
     const verdicts: Comment[] = [];
     const result = await handlePostPrReview(ctxFor([artifact, keep()], verdicts, () => verdicts.push(vote(artifact))), { pr });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain("changed during the sending transition");
+    expect(result.content[0]?.text).toContain("did not start its POST");
+    expect(result.content[0]?.text).not.toContain("changed during the sending transition");
     expect(apiCalls()).toHaveLength(0);
   });
 });
