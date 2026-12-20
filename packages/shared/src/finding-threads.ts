@@ -206,6 +206,7 @@ export function findingVerdict(comments: readonly Comment[], findingIndex: numbe
   for (const comment of comments) {
     if (comment.author !== "human" || comment.parentCommentId != null ||
         comment.target?.sectionId !== "verdict" || comment.target.findingIndex !== findingIndex ||
+        comment.target.evidenceIndex != null || comment.target.lineStart != null ||
         (latest && comment.createdAt < latest.createdAt)) continue;
     // A reply may inherit the target. Only the triage control's root messages
     // count, including the original bare labels and the optional typed reason.

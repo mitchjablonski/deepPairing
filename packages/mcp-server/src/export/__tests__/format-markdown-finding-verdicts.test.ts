@@ -106,6 +106,16 @@ describe.each(["adr", "pr-comments"] as const)("%s finding verdicts", (format) =
     expect(formatSessionMarkdown(state([artifact], [note, agentNote]), format)).toContain(rejected.title);
   });
 
+  it("does not promote a verdict on an excerpt or line to a verdict on its finding", () => {
+    const artifact = research("v1", [rejected]);
+    const root = verdict(artifact, 0);
+    const notes = [
+      { ...root, target: { ...root.target, evidenceIndex: 0 } },
+      { ...root, id: "line", target: { ...root.target, lineStart: 5 } },
+    ];
+    expect(formatSessionMarkdown(state([artifact], notes), format)).toContain(rejected.title);
+  });
+
   it("ignores a verdict on a separate artifact containing the same finding", () => {
     const previous = research("unrelated", [rejected], { status: "obsolete" });
     const current = research("v1", [rejected]);
