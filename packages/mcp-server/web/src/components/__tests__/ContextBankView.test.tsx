@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContextBankView } from "../ContextBankView";
 import { useContextBankStore } from "../../stores/contextBank";
@@ -448,5 +448,60 @@ describe("ContextBankView — opening a live session", () => {
     } finally {
       useConnectionStore.setState(before, true);
     }
+  });
+});
+
+describe("My active threads: keyboard and worker names", () => {
+  it("keeps focus while it loads, so Escape closes it straight away", async () => {
+    const user = userEvent.setup();
+    let finish!: (r: Response) => void;
+    const fetchFake = vi.fn((input: RequestInfo) =>
+      String(input).includes("/api/context-bank")
+        ? new Promise<Response>((resolve) => { finish = resolve; })
+        : Promise.resolve(new Response("{}", { status: 200 })));
+    vi.stubGlobal("fetch", fetchFake);
+    const bankReads = () => fetchFake.mock.calls.filter(([url]) => String(url).includes("/api/context-bank")).length;
+    const onClose = vi.fn();
+    render(<ContextBankView onClose={onClose} />);
+
+    const refresh = screen.getByTestId("bank-refresh");
+    expect(refresh).toHaveAttribute("aria-disabled", "true");
+    expect(refresh).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.click(refresh);
+    expect(bankReads()).toBe(1);
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+
+    finish(new Response(JSON.stringify(bankOf([project({ sessions: [session()] })])), { status: 200 }));
+    await waitFor(() => expect(refresh).toHaveAttribute("aria-disabled", "false"));
+    expect(refresh).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(bankReads()).toBe(2);
+    expect(refresh).toHaveFocus();
+  });
+
+  it("names the worker on this project's live threads only", async () => {
+    stubDaemon(bankOf([
+      project({ sessions: [session({ sessionId: "s1" }), session({ sessionId: "s2" }), session({ sessionId: "s3" }), session({ sessionId: "s4" })] }),
+      project({ projectRoot: CURRENT.toUpperCase(), name: "ALPHA", sessions: [session({ sessionId: "s1", projectRoot: CURRENT.toUpperCase(), projectName: "ALPHA" })] }),
+      project({ projectRoot: OTHER, name: "beta", sessions: [session({ sessionId: "s1", projectRoot: OTHER, projectName: "beta" })] }),
+    ]));
+    useConnectionStore.setState({
+      activeSessions: [
+        { sessionId: "s1", title: "s1", label: " alpha-auth ", project: "alpha", artifactCount: 1 },
+        { sessionId: "s2", title: "s2", label: "  ", project: "alpha", artifactCount: 1 },
+        { sessionId: "s3", title: "s3", label: "s3", project: "alpha", artifactCount: 1 },
+        { sessionId: "s4", title: "s4", label: "left-already", project: "alpha", artifactCount: 1, live: false },
+      ],
+    } as never);
+    render(<ContextBankView onClose={() => {}} />);
+    expect(await screen.findAllByTestId("bank-row")).toHaveLength(6);
+    expect(screen.getAllByTestId("bank-worker-name").map((el) => el.textContent)).toEqual(["alpha-auth"]);
+
+    act(() => useConnectionStore.setState({
+      activeSessions: [{ sessionId: "s1", title: "s1", label: "alpha-login", project: "alpha", artifactCount: 1 }],
+    } as never));
+    expect(screen.getByTestId("bank-worker-name")).toHaveTextContent("alpha-login");
   });
 });
