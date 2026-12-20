@@ -1,4 +1,4 @@
-import type { Artifact, Comment, Finding, SessionAnnotation } from "@deeppairing/shared";
+import type { Artifact, Comment, EvidenceInput, Finding, SessionAnnotation } from "@deeppairing/shared";
 import { isNeverApprovedStatus, isNotShippedStatus } from "@deeppairing/shared";
 import { buildTimeline } from "../replay/timeline.js";
 import { pageSpot } from "./page-spot.js";
@@ -32,8 +32,9 @@ interface SessionState {
     context: string;
     /** M1.1 — optional short fork-naming title (preferred for headings). */
     title?: string;
-    options: any[];
+    options: Array<{ id: string; title: string; description?: string; effort?: string; risk?: string }>;
     response?: { optionId: string; reasoning?: string };
+    rejection?: DecisionRecord["rejection"];
     createdAt: string;
     resolvedAt?: string;
   }>;
@@ -407,11 +408,32 @@ function unrejectedFindings(
 
 function formatAdr(state: SessionState): string {
   const sections: string[] = [];
-  const date = new Date().toISOString().split("T")[0];
-
-  sections.push(`# ADR: ${getSessionTitle(state)}\n`);
-  sections.push(`**Date**: ${date}`);
-  sections.push(`**Status**: Accepted\n`);
+  // Decision records outlive the artifacts that asked for them. A superseded
+  // choice is history even when its replacement has not been answered yet.
+  // revise_artifact creates the child before closing its parent and recording
+  // the next question. Honor that link immediately, as classifyClosedDecision does.
+  const owners = new Map(state.artifacts.map((a) => [a.id, a]));
+  const replaced = new Set(state.artifacts.filter((a) =>
+    a.type === "decision" && a.sessionId === state.sessionId && a.parentId && a.parentId !== a.id,
+  ).map((a) => a.parentId));
+  const current = state.decisions.filter((d) =>
+    !d.rejection && !replaced.has(d.artifactId) && !isNotShippedStatus(owners.get(d.artifactId)?.status));
+  const resolved = current.flatMap((d) => {
+    const chosen = d.response && d.options.find((o) => o.id === d.response?.optionId);
+    return chosen ? [{ d, chosen }] : [];
+  });
+  const status = !current.length ? "No decision recorded"
+    : !resolved.length ? "Pending"
+    : resolved.length < current.length ? "Partially decided" : "Accepted";
+  const title = getSessionTitle({ ...state, decisions: resolved.length ? resolved.map(({ d }) => d) : current });
+  sections.push(`# ADR: ${title}\n`);
+  // An export timestamp would silently re-date the decision on every export.
+  const dates = resolved.map(({ d }) => Date.parse(d.resolvedAt ?? ""));
+  if (dates.length && dates.every(Number.isFinite)) {
+    const latest = dates.reduce((a, b) => Math.max(a, b));
+    sections.push(`**Date**: ${new Date(latest).toISOString().slice(0, 10)}`);
+  }
+  sections.push(`**Status**: ${status}\n`);
 
   // Context — from findings
   // F2 (H1) — an ADR records what was DECIDED and shipped; rejected/retracted
@@ -421,11 +443,13 @@ function formatAdr(state: SessionState): string {
   if (research.length > 0) {
     const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
     sections.push("## Context\n");
+    const groupResearch = research.some((r) => isNeverApprovedStatus(r.status));
     for (const r of research) {
       const content = coerceResearchContent(r.content);
+      if (groupResearch) sections.push(`### ${r.title}${unapprovedMdMarker(r)}\n`);
       if (content.summary) sections.push(neutralizeVoice(content.summary) + "\n");
       for (const f of unrejectedFindings(state.artifacts, verdictsByArtifact, r, content.findings)) {
-        sections.push(`### ${f.title ?? f.category}\n`);
+        sections.push(`${groupResearch ? "####" : "###"} ${f.title ?? f.category}\n`);
         sections.push(neutralizeVoice(f.detail));
         if (f.impact) sections.push(`\n**Impact**: ${neutralizeVoice(f.impact)}`);
         sections.push("");
@@ -433,22 +457,19 @@ function formatAdr(state: SessionState): string {
     }
   }
 
-  // Decision — from resolved decisions (Fix 3 — exclude rejected/retracted).
-  const resolved = state.decisions.filter((d) => d.response && !decisionIsRejected(state, d));
   if (resolved.length > 0) {
     sections.push("## Decision\n");
-    for (const d of resolved) {
-      const chosen = d.options.find((o: any) => o.id === d.response?.optionId);
-      const rejected = d.options.filter((o: any) => o.id !== d.response?.optionId);
+    for (const { d, chosen } of resolved) {
+      const alternatives = d.options.filter((o) => o.id !== chosen.id);
 
       sections.push(`**${d.context}**\n`);
-      sections.push(`Chosen: **${chosen?.title}** — ${chosen?.description ?? ""}`);
+      sections.push(`Chosen: **${chosen.title}** — ${chosen.description ?? ""}`);
       if (d.response?.reasoning) {
         sections.push(`\nReasoning: ${neutralizeVoice(d.response.reasoning)}`);
       }
-      if (rejected.length > 0) {
-        sections.push("\nRejected alternatives:");
-        for (const r of rejected) {
+      if (alternatives.length > 0) {
+        sections.push("\nAlternatives considered:");
+        for (const r of alternatives) {
           sections.push(`- ${r.title}: ${r.description ?? ""}`);
         }
       }
@@ -460,7 +481,9 @@ function formatAdr(state: SessionState): string {
   const plans = state.artifacts.filter((a) => a.type === "plan" && isShippedArtifact(a));
   if (plans.length > 0) {
     sections.push("## Consequences\n");
+    const groupPlans = plans.some((plan) => isNeverApprovedStatus(plan.status));
     for (const plan of plans) {
+      if (groupPlans) sections.push(`### ${plan.title}${unapprovedMdMarker(plan)}\n`);
       for (const step of coercePlanContent(plan.content).steps) {
         sections.push(`- ${step.description}: ${step.reasoning}`);
       }
@@ -1310,6 +1333,14 @@ export function buildGitHubReviewPayload(
 // severity chip + impact/recommendation. Rejected findings are omitted; the
 // pair already decided they weren't load-bearing.
 
+function prEvidence(value: string | EvidenceInput[] | undefined): EvidenceInput[] {
+  return typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+}
+
+function hasCodeAnchor(ev: EvidenceInput): ev is Exclude<EvidenceInput, string> & { filePath: string; lineStart: number } {
+  return !!ev && typeof ev === "object" && !!ev.filePath && Number.isInteger(ev.lineStart) && (ev.lineStart ?? 0) > 0;
+}
+
 function formatPrComments(state: SessionState): string {
   const sections: string[] = [];
   const title = getSessionTitle(state);
@@ -1345,15 +1376,11 @@ function formatPrComments(state: SessionState): string {
     return sections.join("\n");
   }
 
-  // Group by file (first file mentioned in each finding's evidence). Files
-  // that don't resolve (non-structured evidence) go into a "General" bucket.
+  // Group by the first actual code anchor. Preserve document and prose
+  // evidence in the same finding even when it comes before the code.
   const byFile = new Map<string, typeof allFindings>();
   for (const entry of allFindings) {
-    const evidence = entry.finding.evidence;
-    const firstPath = Array.isArray(evidence) && evidence[0] && typeof evidence[0] === "object"
-      ? (evidence[0] as any).filePath
-      : undefined;
-    const key = firstPath ?? "General";
+    const key = prEvidence(entry.finding.evidence).find(hasCodeAnchor)?.filePath ?? "General";
     const list = byFile.get(key) ?? [];
     list.push(entry);
     byFile.set(key, list);
@@ -1370,14 +1397,19 @@ function formatPrComments(state: SessionState): string {
       sections.push(`${chip}${category}${title}`);
       sections.push("");
 
-      // File:line anchor + snippet
-      const evidenceList = Array.isArray(finding.evidence) ? finding.evidence : [];
-      for (const ev of evidenceList) {
-        if (typeof ev !== "object" || !ev.filePath) continue;
-        const linePart = ev.lineEnd && ev.lineEnd !== ev.lineStart
-          ? `L${ev.lineStart}-L${ev.lineEnd}`
-          : `L${ev.lineStart}`;
-        sections.push(`> \`${ev.filePath}:${linePart}\``);
+      for (const ev of prEvidence(finding.evidence)) {
+        if (typeof ev === "string") {
+          for (const line of ev.split("\n")) sections.push("> " + line);
+          continue;
+        }
+        if (!ev || typeof ev !== "object") continue;
+        if (hasCodeAnchor(ev)) {
+          const end = ev.lineEnd && ev.lineEnd > ev.lineStart ? `-L${ev.lineEnd}` : "";
+          sections.push(`> \`${ev.filePath}:L${ev.lineStart}${end}\``);
+        } else {
+          const location = [ev.filePath, evidenceAnchorLabel({ locator: ev.locator })].filter(Boolean).join(" · ");
+          if (location) sections.push(`> \`${location}\``);
+        }
         if (ev.snippet) {
           const lang = ev.language ?? "";
           sections.push("> ```" + lang);
