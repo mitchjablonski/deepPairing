@@ -483,7 +483,8 @@ describe("My active threads: keyboard and worker names", () => {
 
   it("names the worker on this project's live threads only", async () => {
     stubDaemon(bankOf([
-      project({ sessions: [session({ sessionId: "s1" }), session({ sessionId: "s2" }), session({ sessionId: "s3" })] }),
+      project({ sessions: [session({ sessionId: "s1" }), session({ sessionId: "s2" }), session({ sessionId: "s3" }), session({ sessionId: "s4" })] }),
+      project({ projectRoot: CURRENT.toUpperCase(), name: "ALPHA", sessions: [session({ sessionId: "s1", projectRoot: CURRENT.toUpperCase(), projectName: "ALPHA" })] }),
       project({ projectRoot: OTHER, name: "beta", sessions: [session({ sessionId: "s1", projectRoot: OTHER, projectName: "beta" })] }),
     ]));
     useConnectionStore.setState({
@@ -491,10 +492,11 @@ describe("My active threads: keyboard and worker names", () => {
         { sessionId: "s1", title: "s1", label: " alpha-auth ", project: "alpha", artifactCount: 1 },
         { sessionId: "s2", title: "s2", label: "  ", project: "alpha", artifactCount: 1 },
         { sessionId: "s3", title: "s3", label: "s3", project: "alpha", artifactCount: 1 },
+        { sessionId: "s4", title: "s4", label: "left-already", project: "alpha", artifactCount: 1, live: false },
       ],
     } as never);
     render(<ContextBankView onClose={() => {}} />);
-    expect(await screen.findAllByTestId("bank-row")).toHaveLength(4);
+    expect(await screen.findAllByTestId("bank-row")).toHaveLength(6);
     expect(screen.getAllByTestId("bank-worker-name").map((el) => el.textContent)).toEqual(["alpha-auth"]);
 
     act(() => useConnectionStore.setState({

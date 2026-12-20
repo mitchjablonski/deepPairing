@@ -10,6 +10,8 @@ test("My active threads closes with Escape while it's still loading, and names l
     await daemon.post("one", "artifacts", {
       id: "first", type: "page", title: "First page", content: { title: "First page", html: "<h1>First</h1>" },
     });
+    // The window reads the disk, so the thread has to be on it.
+    await daemon.post("one", "flush", {});
     let release = () => {};
     let reads = 0;
     await page.route(/\/api\/context-bank\?fresh=1/, async (route) => {
@@ -26,6 +28,7 @@ test("My active threads closes with Escape while it's still loading, and names l
     await opener.click();
     await expect(refresh).toHaveText("Refreshing…");
     await expect(refresh).toBeFocused();
+    await expect.poll(() => reads).toBe(1);
     await page.keyboard.press("Enter");
     expect(reads).toBe(1);
     await page.keyboard.press("Escape");
