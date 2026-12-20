@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { FileStore } from "../file-store.js";
 import { SessionReviewConflictError } from "../session-records.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
 import { executeDurableReviewPost } from "../../github/durable-review-post.js";
+import { authorizeDurableReview } from "../../github/authorized-durable-review.js";
 import type { DurableReviewPostStore } from "../../github/durable-review-post.js";
 import { reviewPostDigest } from "../review-post-journal.js";
 
@@ -67,6 +69,49 @@ describe("posting-specific fresh authorization state", () => {
     expect(triage(store, "next").id).toBe("next");
     expect(fs.readFileSync(file("finding-verdict-count.json"), "utf8").trim()).toBe("3");
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it("returns the committed vote on lock cleanup failure and recovers it after the owner exits", () => {
+    const store = seed(true);
+    const lock = file(".flush.lock");
+    const unlink = fs.unlinkSync;
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failCleanup = vi.spyOn(fs, "unlinkSync").mockImplementation((target) => {
+      if (target === lock) throw Object.assign(new Error("test cleanup failure"), { code: "EIO" });
+      return unlink(target);
+    });
+    try {
+      const saved = triage(store, "committed");
+      expect(saved.id).toBe("committed");
+      expect(store.getCommentsForArtifact("a")).toEqual([saved]);
+      expect(JSON.parse(fs.readFileSync(file("comments.json"), "utf8"))).toEqual([saved]);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/verdict saved.*lock.*restart deepPairing/i), "EIO");
+      expect(fs.existsSync(lock)).toBe(true);
+    } finally {
+      failCleanup.mockRestore();
+      warn.mockRestore();
+    }
+    // Model a daemon restart with the PID of an exited child. Leave recovery
+    // of the stranded lock to the next writer, including its ownership checks.
+    const owner = JSON.parse(fs.readFileSync(lock, "utf8"));
+    expect(owner.pid).toBe(process.pid);
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    expect(exited.status).toBe(0);
+    fs.writeFileSync(lock, JSON.stringify({ ...owner, pid: exited.pid, processStartTime: null }));
+    triage(open(), "next", "Approved");
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(open().getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["committed", "next"]);
+  });
+
+  it("merges a second writer's verdict and each writer's pending notes exactly once", () => {
+    const first = seed(true);
+    const second = open();
+    first.addComment({ id: "one", artifactId: "a", author: "human", content: "First note" });
+    second.addComment({ id: "two", artifactId: "a", author: "human", content: "Second note" });
+    triage(second, "reject");
+    triage(first, "revise", "Needs revision");
+    expect(second.getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["reject", "revise"]);
+    expect(open().getCommentsForArtifact("a").map(c => c.id).sort()).toEqual(["one", "reject", "revise", "two"]);
   });
 
   it("does not acknowledge or retain a failed verdict write when another writer owns the lock", () => {
@@ -148,6 +193,64 @@ describe("posting-specific fresh authorization state", () => {
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
+  it("saves new verdicts alongside ownerless legacy rows without making them postable", () => {
+    const original = seed(true);
+    original.addComment({ id: "note", artifactId: "a", content: "Old question", author: "human" });
+    triage(original, "rejected");
+    const path = file("comments.json");
+    const rows = JSON.parse(fs.readFileSync(path, "utf8")) as Record<string, unknown>[];
+    for (const row of rows) delete row.sessionId;
+    fs.writeFileSync(path, JSON.stringify(rows));
+    const writer = open();
+    expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
+    const saved = triage(writer, "next", "Needs revision");
+    expect(saved.sessionId).toBe("review");
+    expect(JSON.parse(fs.readFileSync(path, "utf8"))).toEqual([...rows, saved]);
+    expect(JSON.parse(fs.readFileSync(file("finding-verdict-count.json"), "utf8"))).toBe(2);
+    const reader = open();
+    expect(reader.getCommentsForArtifact("a").map(c => c.id)).toEqual(["note", "rejected", "next"]);
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it.each(["other", "", null, 7])("refuses an explicit invalid owner %j without changing history", (sessionId) => {
+    const writer = seed(true);
+    const row = triage(writer, "first");
+    const path = file("comments.json");
+    const bytes = JSON.stringify([{ ...row, sessionId }]);
+    fs.writeFileSync(path, bytes);
+    try {
+      expect(() => triage(writer, "next")).toThrow(/unreadable/i);
+      expect(fs.readFileSync(path, "utf8")).toBe(bytes);
+      expect(JSON.parse(fs.readFileSync(file("finding-verdict-count.json"), "utf8"))).toBe(1);
+    } finally {
+      fs.writeFileSync(path, JSON.stringify([row]));
+    }
+  });
+
+  it.each([
+    ["shares an id", (rows: Record<string, unknown>[]) => [...rows, { ...rows[0], target: { artifactId: "a" }, content: "Same id" }]],
+    ["has no id", (rows: Record<string, unknown>[]) => [...rows, { ...rows[0], id: undefined }]],
+    ["has no target", (rows: Record<string, unknown>[]) => [...rows, { id: "bare" }]],
+  ])("a row that %s can't make a rejection disappear", (_name, damage) => {
+    triage(seed(true), "rejected");
+    fs.unlinkSync(file("finding-verdict-count.json")); // as an older session
+    const good = fs.readFileSync(file("comments.json"), "utf8");
+    const damaged = JSON.stringify(damage(JSON.parse(good)));
+    const store = open();
+    fs.writeFileSync(file("comments.json"), damaged);
+    expect(() => store.getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(() => triage(store, "vote", "Approved")).toThrow(/unreadable/i);
+    store.addComment({ id: "note", artifactId: "a", author: "human", content: "A later note" });
+    try { store.forceFlush(); } catch { /* refusing is the point */ }
+    expect(fs.readFileSync(file("comments.json"), "utf8")).toBe(damaged);
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+    // Repairing the file lets the waiting note save, and the rejection stands.
+    fs.writeFileSync(file("comments.json"), good);
+    store.forceFlush();
+    expect(open().getReviewPostState().findingVerdicts.map((c) => c.id)).toEqual(["rejected"]);
+    expect(open().getCommentsForArtifact("a").map((c) => c.id)).toEqual(["rejected", "note"]);
+  });
+
   it("keeps unrelated legacy feedback readable and refuses triage after disposal", () => {
     const store = seed(true);
     const note = store.addComment({ id: "legacy", artifactId: "a", content: "Old comment", author: "human" });
@@ -158,6 +261,57 @@ describe("posting-specific fresh authorization state", () => {
     store.dispose();
     expect(() => triage(store, "late")).toThrow(/disposed/i);
     expect(open().getReviewPostState().findingVerdicts).toHaveLength(1);
+  });
+
+  // Sessions from older versions hold rows today's schema wouldn't accept. The
+  // ordinary comment writer always kept them, so a verdict must not choke on one.
+  describe.each([
+    ["no session id", (row: Record<string, unknown>) => { delete row.sessionId; }],
+    ["no acknowledged flag", (row: Record<string, unknown>) => { delete row.acknowledged; }],
+    ["an older date format", (row: Record<string, unknown>) => { row.createdAt = "2026-01-02 03:04:05"; }],
+  ])("an older comment with %s", (_name, age) => {
+    const seedOld = () => {
+      const store = seed(true);
+      store.addComment({ id: "old", artifactId: "a", author: "human", content: "From an older version" });
+      store.forceFlush();
+      const rows = JSON.parse(fs.readFileSync(file("comments.json"), "utf8"));
+      age(rows[0]);
+      fs.writeFileSync(file("comments.json"), JSON.stringify(rows, null, 2));
+      return rows[0] as Record<string, unknown>;
+    };
+    const saved = () => JSON.parse(fs.readFileSync(file("comments.json"), "utf8")) as Array<{ id: string }>;
+
+    it("doesn't stop new verdicts or notes, and is kept as it was", () => {
+      const old = seedOld();
+      const store = open();
+      triage(store, "vote");
+      store.addComment({ id: "note", artifactId: "a", author: "human", content: "A later note" });
+      store.forceFlush();
+      expect(saved().map((c) => c.id)).toEqual(["old", "vote", "note"]);
+      expect(saved()[0]).toEqual(old);
+    });
+
+    it("doesn't stop notes saving after a posting check", () => {
+      seedOld();
+      const store = open();
+      try { store.getReviewPostState(); } catch { /* refusing to post is allowed */ }
+      store.addComment({ id: "note", artifactId: "a", author: "human", content: "A later note" });
+      store.forceFlush();
+      expect(saved().map((c) => c.id)).toEqual(["old", "note"]);
+    });
+  });
+
+  it("posts beside an older note with no session id, but never past a verdict with none", () => {
+    const store = seed(true);
+    store.addComment({ id: "old", artifactId: "a", author: "human", content: "From an older version" });
+    triage(store, "vote");
+    const rows = JSON.parse(fs.readFileSync(file("comments.json"), "utf8"));
+    delete rows[0].sessionId;
+    fs.writeFileSync(file("comments.json"), JSON.stringify(rows));
+    expect(open().getReviewPostState().findingVerdicts.map((c) => c.id)).toEqual(["vote"]);
+    delete rows[1].sessionId;
+    fs.writeFileSync(file("comments.json"), JSON.stringify(rows));
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
   it.each(["{broken", "{}", '[{"reviewId":1}]'])("refuses corrupt or invalid posting history: %s", bytes => {
@@ -214,6 +368,60 @@ describe("posting-specific fresh authorization state", () => {
     }
     expect(journal.list()).toHaveLength(1);
     expect(() => store.getReviewPostState()).toThrow(/history is unreadable or invalid/);
+  });
+
+  it.each([
+    { record: "artifact", name: "artifacts.json", reason: /malformed persisted artifacts/ },
+    { record: "human finding verdict", name: "comments.json", reason: /cannot verify durable finding verdicts/i },
+  ])("refuses an omitted-owner $record before posting", async ({ name, reason }) => {
+    const store = open();
+    store.createArtifact({
+      id: "a", type: "research", title: "Approved review",
+      content: { summary: "Reviewed text", findings: [3, 4].map((lineStart) => ({
+        category: "Review", title: `Line ${lineStart}`, detail: "Review note", significance: "medium",
+        evidence: [{ filePath: "src/worker.ts", lineStart, snippet: "work()", explanation: "Evidence" }],
+      })) },
+    });
+    store.updateArtifactStatus("a", "approved", "ui_approve_button");
+    store.forceFlush();
+    triage(store, "rejected");
+
+    const prepared = { target: "https://github.com/acme/widgets/pull/42", currentHeadSha: "a".repeat(40) };
+    const authorize = () => authorizeDurableReview(store.getReviewPostState(), { event: "COMMENT", repost: false }, prepared);
+    const { payload, identity } = authorize();
+    expect(payload.comments.map((comment) => comment.line)).toEqual([4]);
+
+    const original = fs.readFileSync(file(name), "utf8");
+    const [record, ...rest] = JSON.parse(original) as Record<string, unknown>[];
+    const ownerless = JSON.stringify([{ ...record, sessionId: undefined }, ...rest]);
+    fs.writeFileSync(file(name), ownerless);
+    const cold = open();
+    expect(() => cold.getReviewPostState()).toThrow(reason);
+    expect(fs.readFileSync(file(name), "utf8")).toBe(ownerless);
+    fs.writeFileSync(file(name), original);
+
+    // The fresh authorization after markSending must refuse even when the
+    // operation initially had a valid payload. No network function is used.
+    const journal = store.reviewPosts;
+    const markSending = journal.markSending.bind(journal);
+    const spy = vi.spyOn(journal, "markSending").mockImplementation((lease, value) => {
+      markSending(lease, value);
+      fs.writeFileSync(file(name), ownerless);
+    });
+    const send = vi.fn(async () => { throw new Error("Must not send"); });
+    try {
+      await expect(executeDurableReviewPost({
+        store: journal, payload, identity, repost: false, reauthorize: () => authorize().identity, send,
+      })).rejects.toMatchObject({
+        reservationReleased: true,
+        cause: expect.objectContaining({ message: expect.stringMatching(reason) }),
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(journal.list()).toMatchObject([{ state: "failed", unsentRelease: { priorState: "sending" } }]);
+      expect(fs.readFileSync(file(name), "utf8")).toBe(ownerless);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("observes external revocation without an artifact mutation or a helpful forceFlush", () => {

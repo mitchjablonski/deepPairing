@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { Artifact } from "@deeppairing/shared";
 import { enterSessionReplay, openSessionReplay } from "../session-replay";
 import { beginSessionTransition } from "../session-transition";
-import { useArtifactStore } from "../../stores/artifact";
+import { collectChainComments, useArtifactStore } from "../../stores/artifact";
 import { useReplayStore } from "../../stores/replay";
 
 function deferred<T>() {
@@ -279,6 +279,18 @@ describe("openSessionReplay validates the snapshot before touching any store", (
     serve({ ...SESSION_STATE, futureField: { x: 1 }, artifacts: SESSION_STATE.artifacts.map((a) => ({ ...a, featureId: "f", extra: true })) });
     await expect(openSessionReplay("s1", "a1")).resolves.toEqual({ status: "opened" });
     expect(useArtifactStore.getState().artifacts.map((a) => a.id).sort()).toEqual(["a1", "a2"]);
+  });
+
+  it("carries a legacy thread in verified replay without changing the artifact owner", async () => {
+    const parent = { ...SESSION_STATE.artifacts[0]!, sessionId: undefined, status: "superseded" };
+    const current = { ...SESSION_STATE.artifacts[0]!, id: "v2", parentId: parent.id, version: 2 };
+    serve({ ...SESSION_STATE, artifacts: [parent, current] });
+
+    await expect(openSessionReplay("s1", current.id)).resolves.toEqual({ status: "opened" });
+    const { artifacts, comments, selectedArtifactId, threadScope } = useArtifactStore.getState();
+    expect(selectedArtifactId).toBe(current.id);
+    expect(collectChainComments(artifacts, comments, current.id, threadScope).map((comment) => comment.id)).toEqual(["c1"]);
+    expect(artifacts.find((artifact) => artifact.id === parent.id)?.sessionId).toBeUndefined();
   });
 
   it("observes a rejecting replay init: failed, no unhandled rejection, replay not left active", async () => {

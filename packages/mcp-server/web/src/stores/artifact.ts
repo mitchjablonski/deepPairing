@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { isDemoSessionId } from "@deeppairing/shared";
-import type { Artifact, Comment, HtmlAnchor, ArtifactStatus, CommentSuggestion, Request, RequestIntent, RequestScope, RequestSource } from "@deeppairing/shared";
+import type { Artifact, ArtifactThreadScope, Comment, HtmlAnchor, ArtifactStatus, CommentSuggestion, Request, RequestIntent, RequestScope, RequestSource } from "@deeppairing/shared";
 import { apiBase, sessionHeaders, safeFetch, ApiError, isForeignSession } from "../lib/api";
 import { useReplayStore } from "./replay";
 import { orderedPendingArtifacts } from "../lib/attention";
@@ -436,6 +436,7 @@ export interface ResolvedDecisionInfo {
 
 export interface ArtifactState {
   artifacts: Artifact[];
+  threadScope: ArtifactThreadScope | null;
   comments: Record<string, Comment[]>;
   selectedArtifactId: string | null;
   /** Transient view keyed by actual project/bound session, never agent labels. */
@@ -505,6 +506,8 @@ export interface ArtifactState {
       parentCommentId?: string | null;
       // #172 — a first-class suggested edit posted with the comment.
       suggestion?: CommentSuggestion;
+      /** Wait for the server comment before rendering a verdict as recorded. */
+      optimistic?: boolean;
       // #866 round 5 — the server's id for this comment, straight from the
       // POST receipt. Called even when a store reset fences the reconcile
       // (the comment is durable server-side either way). Not sent.
@@ -740,6 +743,7 @@ export function commentPriorVersion(
 
 export const useArtifactStore = create<ArtifactState>((set, get) => ({
   artifacts: [],
+  threadScope: null,
   comments: {},
   selectedArtifactId: null,
   agentFilter: "all",
@@ -1119,22 +1123,23 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     // Reply anchors can carry a stale or undefined ID. Use the same bucket for
     // optimistic display, the POST, and reconciliation or rollback.
     const commentTarget = { ...target, artifactId };
-    const provisional: Comment = {
-      id: `local_${Date.now().toString(36)}_${++localCommentSeq}`,
-      sessionId: routeTo ?? "",
-      target: commentTarget,
-      parentCommentId: options?.parentCommentId ?? null,
-      author: "human",
-      content,
-      acknowledged: false,
-      createdAt: new Date().toISOString(),
-      ...(options?.intent ? { intent: options.intent } : {}),
-      ...(options?.suggestion ? { suggestion: options.suggestion } : {}),
-    } as Comment;
-    // A reset during the guard's await means this call started in a store that
-    // is gone: still send it — to the session it was started in (`routeTo`,
-    // resolved before the await) — but paint nothing in the store that replaced it.
-    if (storeGeneration === generationAtSubmit) useArtifactStore.getState().addComment(provisional);
+    const provisionalId = options?.optimistic === false ? undefined : `local_${Date.now().toString(36)}_${++localCommentSeq}`;
+    if (provisionalId && storeGeneration === generationAtSubmit) {
+      useArtifactStore.getState().addComment({
+        id: provisionalId,
+        sessionId: routeTo ?? "",
+        target: commentTarget,
+        parentCommentId: options?.parentCommentId ?? null,
+        author: "human",
+        content,
+        acknowledged: false,
+        createdAt: new Date().toISOString(),
+        ...(options?.intent ? { intent: options.intent } : {}),
+        ...(options?.suggestion ? { suggestion: options.suggestion } : {}),
+      });
+    }
+    // Keep sending to the original session if the guard's await let the tab switch.
+    // The generation checks keep the old request out of the new session's UI.
     try {
       const res = await safeFetch(`${apiBase()}/api/comments`, {
         method: "POST",
@@ -1167,7 +1172,8 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       // `comment_added` echo, deduped by id.
       if (storeGeneration !== generationAtSubmit) return;
       set((state) => {
-        const list = (state.comments[artifactId] ?? []).filter((c) => c.id !== provisional.id);
+        const stored = state.comments[artifactId] ?? [];
+        const list = provisionalId ? stored.filter((c) => c.id !== provisionalId) : stored;
         const next =
           serverComment && !list.some((c) => c.id === serverComment!.id)
             ? [...list, serverComment]
@@ -1183,12 +1189,14 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
       if (storeGeneration !== generationAtSubmit) throw err;
       // Roll back ONLY the provisional so a failed send doesn't leave a phantom
       // — without discarding comments that arrived over the WS in the meantime.
-      set((state) => ({
-        comments: {
-          ...state.comments,
-          [artifactId]: (state.comments[artifactId] ?? []).filter((c) => c.id !== provisional.id),
-        },
-      }));
+      if (provisionalId) {
+        set((state) => ({
+          comments: {
+            ...state.comments,
+            [artifactId]: (state.comments[artifactId] ?? []).filter((c) => c.id !== provisionalId),
+          },
+        }));
+      }
       await toastApiError("Send comment", err);
       throw err;
     }
@@ -1716,7 +1724,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => ({
     storeGeneration++;
     backfilledIds.clear(); // #458 review — the merged history went with the store
     rollbackChains = {}; // #422 — nothing from before the boundary may roll back into it
-    set({ artifacts: [], comments: {}, selectedArtifactId: null, exactNavigationId: null, unreadIds: [], acknowledgedDecisions: {}, resolvedDecisions: {}, requests: [], sampleContent: false, sampleSessionIds: [] });
+    set({ artifacts: [], threadScope: null, comments: {}, selectedArtifactId: null, exactNavigationId: null, unreadIds: [], acknowledgedDecisions: {}, resolvedDecisions: {}, requests: [], sampleContent: false, sampleSessionIds: [] });
   },
 
   markDecisionsAcknowledged: (decisionIds) =>

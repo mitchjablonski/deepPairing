@@ -22189,11 +22189,23 @@ var PreflightTraceSchema = external_exports.object({
 });
 
 // ../shared/dist/finding-threads.js
-function chainArtifactIds(artifacts, id) {
+function artifactThreadScope(artifacts, sessionId) {
+  if (!sessionId)
+    return null;
+  const omittedOwnerIds = new Set(artifacts.flatMap((artifact) => artifact && typeof artifact.id === "string" && artifact.sessionId === void 0 ? [artifact.id] : []));
+  return omittedOwnerIds.size > 0 ? { sessionId, omittedOwnerIds } : null;
+}
+function threadOwner(artifact, scope) {
+  if (artifact.sessionId !== void 0)
+    return artifact.sessionId;
+  return scope?.omittedOwnerIds.has(artifact.id) ? scope.sessionId : void 0;
+}
+function chainArtifactIds(artifacts, id, scope) {
   const ids = [];
   let current = artifacts.find((a) => a.id === id);
   if (!current)
     return [id];
+  const owner = threadOwner(current, scope);
   const seen = /* @__PURE__ */ new Set();
   while (current && !seen.has(current.id)) {
     seen.add(current.id);
@@ -22201,21 +22213,26 @@ function chainArtifactIds(artifacts, id) {
     if (!current.parentId)
       break;
     const parent = artifacts.find((a) => a.id === current.parentId);
-    if (!parent || parent.sessionId !== current.sessionId)
+    if (!parent || threadOwner(parent, scope) !== owner)
       break;
     current = parent;
   }
   return ids;
 }
-function collectChainComments(artifacts, comments, id) {
-  const ids = chainArtifactIds(artifacts, id);
-  if (ids.length <= 1)
-    return comments[id] ?? [];
+function collectChainComments(artifacts, comments, id, scope) {
+  const ids = chainArtifactIds(artifacts, id, scope);
+  const root = scope ? artifacts.find((artifact) => artifact.id === id) : void 0;
+  const owner = root ? threadOwner(root, scope) : void 0;
+  const belongs = (comment) => comment.sessionId === void 0 || comment.sessionId === owner;
+  if (ids.length <= 1) {
+    const bucket = comments[id] ?? [];
+    return owner === void 0 || bucket.every(belongs) ? bucket : bucket.filter(belongs);
+  }
   const out = [];
   for (const cid of ids) {
     const list2 = comments[cid];
     if (list2)
-      out.push(...list2);
+      out.push(...owner === void 0 ? list2 : list2.filter(belongs));
   }
   out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return out;
@@ -31543,6 +31560,12 @@ var DeliveryCommentFields = RetirementCommentFields.extend({
   // #727 — delivery compares the re-anchor count, so it must be a list.
   reanchors: external_exports.array(external_exports.object({}).passthrough()).optional()
 });
+var PostingCommentFields = DeliveryCommentFields.extend({ sessionId: external_exports.string().optional() });
+var MergeableCommentFields = external_exports.object({
+  id: external_exports.string().min(1),
+  sessionId: external_exports.string().optional(),
+  target: external_exports.object({ artifactId: external_exports.string().min(1) }).passthrough()
+}).passthrough();
 var IncompleteFindingHistoryError = class extends Error {
   constructor() {
     super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. Check GitHub for an earlier post before sending again.");
@@ -32080,10 +32103,19 @@ var FileStore = class _FileStore {
   /** An uncertain attempt must announce its truth once a retry confirms persistence. */
   unannouncedRetirements = /* @__PURE__ */ new Map();
   validateRetirementComments(raw2, fields = RetirementCommentFields) {
-    if (!Array.isArray(raw2) || raw2.some((c) => !fields.safeParse(c).success) || new Set(raw2.map((c) => c.id)).size !== raw2.length || raw2.some((c) => c.sessionId !== this.sessionId)) {
+    if (!Array.isArray(raw2) || raw2.some((c) => !fields.safeParse(c).success) || new Set(raw2.map((c) => c.id)).size !== raw2.length || // A schema that requires an owner has already refused a missing one.
+    raw2.some((c) => c.sessionId !== void 0 && c.sessionId !== this.sessionId)) {
       throw Object.assign(new Error("Retirement feedback remains unreadable; original comments were not overwritten."), { code: "ERETIREMENTFEEDBACKUNKNOWN" });
     }
     return raw2;
+  }
+  isMergeable(raw2) {
+    try {
+      this.validateRetirementComments(raw2, MergeableCommentFields);
+      return true;
+    } catch {
+      return false;
+    }
   }
   flushRecords(file2, local, key2, salvage, optional2 = false, merge2 = mergeSessionRecords) {
     const baseline = this.recordBaselines[file2] ?? "[]";
@@ -32881,8 +32913,8 @@ var FileStore = class _FileStore {
     if (findingTriage && !this.isDemoSession) {
       this.assertWritable();
       if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
-      withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
-        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
+      const save2 = () => {
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, MergeableCommentFields);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
@@ -32904,7 +32936,17 @@ var FileStore = class _FileStore {
           writeJsonAtomic(floorPath, count2);
           throw error51;
         }
-      });
+      };
+      let committed = false;
+      try {
+        withSessionFlushLock(path20.join(this.sessionDir(), ".flush.lock"), () => {
+          save2();
+          committed = true;
+        });
+      } catch (error51) {
+        if (!committed) throw error51;
+        console.error("[deepPairing] Finding verdict saved, but the session lock could not be released. Restart deepPairing if later changes to this session fail to save.", errorCode(error51));
+      }
     } else {
       this.comments.push(comment);
       this.scheduleFlush();
@@ -32999,7 +33041,8 @@ var FileStore = class _FileStore {
     if (current?.digest !== proof.digest) throw new PageRevisionFeedbackConflictError("Page revision feedback no longer matches its receipt.");
     return { artifacts, merged, filePath, diskBytes, current };
   }
-  readDurableComments(allowBuffered, fields = RetirementCommentFields, { forFindingWrite = false } = {}) {
+  readDurableComments(allowBuffered, fields = RetirementCommentFields) {
+    const forFindingWrite = fields === MergeableCommentFields;
     const file2 = "comments.json";
     const filePath = path20.join(this.sessionDir(), file2);
     let diskBytes;
@@ -33009,10 +33052,11 @@ var FileStore = class _FileStore {
       if (errorCode(error51) !== "ENOENT" || !allowBuffered || this.observedRecordFiles.has(file2) && !forFindingWrite) throw error51;
     }
     const validate = (read) => {
+      let raw2;
       try {
-        return this.validateRetirementComments(read(), fields);
+        return this.validateRetirementComments(raw2 = read(), fields);
       } catch (error51) {
-        this.retirementFeedbackBlocked = true;
+        if (!this.isMergeable(raw2)) this.retirementFeedbackBlocked = true;
         throw error51;
       }
     };
@@ -35746,7 +35790,7 @@ var FileStore = class _FileStore {
    * cannot be reconciled by guessing which writer saw the human last. */
   readPostingVerdicts() {
     try {
-      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
+      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, PostingCommentFields);
       if (diskBytes !== void 0) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();
@@ -44116,6 +44160,7 @@ ${scanFootnote}
 }
 
 // src/export/format-markdown.ts
+var DEEPPAIRING_LINK = "[deepPairing](https://github.com/mitchjablonski/deepPairing)";
 function formatSessionMarkdown(state, format = "full", options = {}) {
   switch (format) {
     case "pr-description":
@@ -44262,17 +44307,20 @@ function formatPrDescription(state, options = {}) {
       sections.push("");
     }
   }
-  sections.push("\n---\n*Generated by [deepPairing](https://github.com/deeppairing)*");
+  sections.push(`
+---
+*Generated by ${DEEPPAIRING_LINK}*`);
   return sections.join("\n");
 }
 function mdTableCell(text2) {
   return text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>").trim();
 }
 function fencedBlock(lang, body) {
-  const longest = Math.max(0, ...Array.from(body.matchAll(/`+/g), (m) => m[0].length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
+  let length = 3;
+  for (const [run] of body.matchAll(/`+/g)) length = Math.max(length, run.length + 1);
+  const fence = "`".repeat(length);
   return `${fence}${lang}
-${body.replace(/\n+$/, "")}
+${body}
 ${fence}`;
 }
 function skeletonDriftLine(plan, drift) {
@@ -44301,7 +44349,7 @@ function skeletonPlanPrSection(plan, content, drift) {
   out.push("");
   const diagram = content.visuals?.find((v2) => v2.kind === "diagram" && typeof v2.source === "string" && v2.source.trim());
   if (diagram?.source) {
-    out.push(fencedBlock("mermaid", diagram.source));
+    out.push(fencedBlock("mermaid", diagram.source.replace(/\n+$/, "")));
     out.push("");
   }
   out.push(skeletonDriftLine(plan, drift));
@@ -44317,8 +44365,8 @@ function findingVerdictsByArtifact(comments) {
   }
   return byArtifact;
 }
-function unrejectedFindings(artifacts, verdictsByArtifact, artifact, findings) {
-  const verdicts = collectChainComments(artifacts, verdictsByArtifact, artifact.id);
+function unrejectedFindings(artifacts, verdictsByArtifact, artifact, findings, scope) {
+  const verdicts = collectChainComments(artifacts, verdictsByArtifact, artifact.id, scope);
   if (verdicts.length === 0) return findings;
   const { placed } = placeFindingComments(
     artifact,
@@ -44353,6 +44401,7 @@ function formatAdr(state) {
   const research = state.artifacts.filter((a) => a.type === "research" && isShippedArtifact(a));
   if (research.length > 0) {
     const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
+    const threadScope = artifactThreadScope(state.artifacts, state.sessionId);
     sections.push("## Context\n");
     const groupResearch = research.some((r) => isNeverApprovedStatus(r.status));
     for (const r of research) {
@@ -44360,7 +44409,7 @@ function formatAdr(state) {
       if (groupResearch) sections.push(`### ${r.title}${unapprovedMdMarker(r)}
 `);
       if (content.summary) sections.push(neutralizeVoice(content.summary) + "\n");
-      for (const f of unrejectedFindings(state.artifacts, verdictsByArtifact, r, content.findings)) {
+      for (const f of unrejectedFindings(state.artifacts, verdictsByArtifact, r, content.findings, threadScope)) {
         sections.push(`${groupResearch ? "####" : "###"} ${f.title ?? f.category}
 `);
         sections.push(neutralizeVoice(f.detail));
@@ -44523,7 +44572,7 @@ function formatExplainerSections(state, renderedIds) {
 function formatLineRange(start, end) {
   return end != null && end !== start ? `${start}-${end}` : String(start);
 }
-function commentTargetLabel(c, opts) {
+function commentTargetLabel(c, optionTitle) {
   const t = c.target;
   if (!t) return void 0;
   const bits = [];
@@ -44545,8 +44594,7 @@ function commentTargetLabel(c, opts) {
   if (t.alternativeIndex != null) bits.push(`alternative #${t.alternativeIndex + 1}`);
   if (t.requirementId) bits.push(`requirement ${t.requirementId}`);
   if (t.optionId) {
-    const opt = opts?.decisionOptions?.find((o) => o.id === t.optionId);
-    bits.push(opt?.title ? `option "${opt.title}"` : `option ${t.optionId}`);
+    bits.push(optionTitle ? `option "${optionTitle}"` : `option ${t.optionId}`);
   }
   if (t.questionIndex != null) bits.push(`open question #${t.questionIndex + 1}`);
   if (t.sectionId) bits.push(`section ${t.sectionId}`);
@@ -44567,7 +44615,7 @@ function collectVersionChain(state, head) {
   return versions;
 }
 function formatCommentLine(c, opts) {
-  const on = commentTargetLabel(c, opts);
+  const on = commentTargetLabel(c, opts?.optionTitle);
   const v2 = opts?.versionLabel ?? "";
   return `${opts?.indent ?? ""}- *${c.author}*${on ? ` on ${on}` : ""}${v2}: ${c.content}`;
 }
@@ -44585,7 +44633,10 @@ function artifactComments(state, artifactOrId, opts) {
     ...comments.map((c) => {
       const v2 = versions?.get(c.target.artifactId);
       const versionLabel = v2 && head && v2 !== head ? ` (v${v2.version})` : "";
-      return formatCommentLine(c, { decisionOptions: opts?.decisionOptions, versionLabel });
+      const optionId = c.target.optionId;
+      const originalOptions = optionId ? state.decisions.find((d) => d.artifactId === c.target.artifactId)?.options ?? (v2?.type === "decision" ? coerceDecisionContent(v2.content).options : void 0) : void 0;
+      const optionTitle = originalOptions?.find((option) => option.id === optionId)?.title;
+      return formatCommentLine(c, { optionTitle, versionLabel });
     }),
     ""
   ];
@@ -44755,7 +44806,7 @@ function formatFull(state) {
         sections.push(`- ${marker} **${o.title}** (${o.effort} effort, ${o.risk} risk): ${o.description ?? ""}`);
       }
       sections.push("");
-      sections.push(...artifactComments(state, owner ?? d.artifactId, { decisionOptions: d.options, renderedIds }));
+      sections.push(...artifactComments(state, owner ?? d.artifactId, { renderedIds }));
     }
     for (const { artifact, rec } of unresolvedCommentedDecisions) {
       sections.push(`### ${rec?.context ?? artifact.title}
@@ -44764,7 +44815,7 @@ function formatFull(state) {
       if (dNote) sections.push(dNote);
       sections.push(`**Status**: ${artifact.status}
 `);
-      sections.push(...artifactComments(state, artifact, { decisionOptions: rec?.options, renderedIds }));
+      sections.push(...artifactComments(state, artifact, { renderedIds }));
     }
   }
   const plans = state.artifacts.filter((a) => a.type === "plan" && a.status !== "superseded");
@@ -44830,7 +44881,8 @@ function formatFull(state) {
     sections.push("## Allowed once\n");
     sections.push(...allowed, "");
   }
-  sections.push("---\n*Generated by [deepPairing](https://github.com/deeppairing)*");
+  sections.push(`---
+*Generated by ${DEEPPAIRING_LINK}*`);
   return sections.join("\n");
 }
 function getSessionTitle(state) {
@@ -44892,7 +44944,8 @@ function formatReplay(state) {
     }
     sections.push("");
   }
-  sections.push("---\n*Generated by [deepPairing](https://github.com/deeppairing)*");
+  sections.push(`---
+*Generated by ${DEEPPAIRING_LINK}*`);
   return sections.join("\n");
 }
 function replayIcon(kind) {
@@ -44943,13 +44996,15 @@ function formatPrComments(state) {
     (a) => a.type === "research" && isShippedArtifact(a)
   );
   const verdictsByArtifact = findingVerdictsByArtifact(state.comments);
+  const threadScope = artifactThreadScope(state.artifacts, state.sessionId);
   const allFindings = [];
   for (const artifact of researchArtifacts) {
     const findings = unrejectedFindings(
       state.artifacts,
       verdictsByArtifact,
       artifact,
-      coerceResearchContent(artifact.content).findings
+      coerceResearchContent(artifact.content).findings,
+      threadScope
     );
     findings.forEach((f, i) => {
       allFindings.push({ artifact, finding: f, index: i });
@@ -44991,12 +45046,8 @@ function formatPrComments(state) {
           if (location) sections.push(`> \`${location}\``);
         }
         if (ev.snippet) {
-          const lang = ev.language ?? "";
-          sections.push("> ```" + lang);
-          for (const line of ev.snippet.split("\n")) {
-            sections.push("> " + line);
-          }
-          sections.push("> ```");
+          const excerpt2 = fencedBlock(ev.language ?? "", ev.snippet);
+          for (const line of excerpt2.split("\n")) sections.push("> " + line);
         }
         if (ev.explanation) {
           sections.push(`> ${ev.explanation}`);
@@ -45019,7 +45070,7 @@ function formatPrComments(state) {
       sections.push("");
     }
   }
-  sections.push("*Output from a [deepPairing](https://github.com/deeppairing) session \u2014 paste into a PR comment.*");
+  sections.push(`*Output from a ${DEEPPAIRING_LINK} session \u2014 paste into a PR comment.*`);
   return sections.join("\n");
 }
 function formatLearnings(state) {
@@ -45133,7 +45184,7 @@ function formatLearnings(state) {
     sections.push("_Nothing crystallized yet. Keep pairing \u2014 the agent's `log_reasoning.concept` field and your rejection reasons become the material here._");
     sections.push("");
   }
-  sections.push(`*Generated from session ${state.sessionId} \u2014 [deepPairing](https://github.com/deeppairing).*`);
+  sections.push(`*Generated from session ${state.sessionId} \u2014 ${DEEPPAIRING_LINK}.*`);
   return sections.join("\n");
 }
 

@@ -87,6 +87,16 @@ const DeliveryCommentFields = RetirementCommentFields.extend({
   // #727 — delivery compares the re-anchor count, so it must be a list.
   reanchors: z.array(z.object({}).passthrough()).optional(),
 });
+// Posting reads rows older versions wrote without a session id. Verdict rows
+// still have to satisfy the full CommentSchema (readPostingVerdicts).
+const PostingCommentFields = DeliveryCommentFields.extend({ sessionId: z.string().optional() });
+// Enough to merge a row by id and show it without losing anything: unique ids
+// (checked below), a usable target and no other session's owner. Older rows may
+// lack the rest. A new verdict saves beside them and leaves them as they were.
+const MergeableCommentFields = z.object({
+  id: z.string().min(1), sessionId: z.string().optional(),
+  target: z.object({ artifactId: z.string().min(1) }).passthrough(),
+}).passthrough();
 
 class IncompleteFindingHistoryError extends Error {
   constructor() {
@@ -799,14 +809,19 @@ export class FileStore implements IStore {
   /** An uncertain attempt must announce its truth once a retry confirms persistence. */
   private unannouncedRetirements = new Map<string, string | undefined>();
 
-  private validateRetirementComments(raw: unknown, fields = RetirementCommentFields): Comment[] {
+  private validateRetirementComments(raw: unknown, fields: z.ZodTypeAny = RetirementCommentFields): Comment[] {
     if (!Array.isArray(raw) || raw.some((c: unknown) => !fields.safeParse(c).success) ||
       new Set(raw.map((c: Comment) => c.id)).size !== raw.length ||
-      raw.some((c: Comment) => c.sessionId !== this.sessionId)) {
+      // A schema that requires an owner has already refused a missing one.
+      raw.some((c: Comment) => c.sessionId !== undefined && c.sessionId !== this.sessionId)) {
       throw Object.assign(new Error("Retirement feedback remains unreadable; original comments were not overwritten."), { code: "ERETIREMENTFEEDBACKUNKNOWN" });
     }
     // Validation only: preserve original records/unknown fields, never normalize.
     return raw as Comment[];
+  }
+
+  private isMergeable(raw: unknown): boolean {
+    try { this.validateRetirementComments(raw, MergeableCommentFields); return true; } catch { return false; }
   }
 
   private flushRecords<T>(
@@ -1842,8 +1857,8 @@ export class FileStore implements IStore {
       // A separate CLI can post immediately after the UI receives this
       // response. Commit before returning or waking observers. Keep unrelated
       // pending comments and concurrent writers via the existing locked merge.
-      withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
-        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
+      const save = () => {
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, MergeableCommentFields);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
@@ -1874,7 +1889,21 @@ export class FileStore implements IStore {
           writeJsonAtomic(floorPath, count);
           throw error;
         }
-      });
+      };
+      let committed = false;
+      try {
+        withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
+          save();
+          committed = true;
+        });
+      } catch (error) {
+        if (!committed) throw error;
+        // The vote is already on disk. Returning a failed save would roll
+        // back the chip and invite a duplicate retry. Leave the lock alone:
+        // later writes must still establish ownership in the normal way.
+        console.error("[deepPairing] Finding verdict saved, but the session lock could not be released. " +
+          "Restart deepPairing if later changes to this session fail to save.", errorCode(error));
+      }
     } else {
       this.comments.push(comment);
       this.scheduleFlush();
@@ -1990,7 +2019,8 @@ export class FileStore implements IStore {
     return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes, current };
   }
 
-  private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields, { forFindingWrite = false } = {}) {
+  private readDurableComments(allowBuffered: boolean, fields: z.ZodTypeAny = RetirementCommentFields) {
+    const forFindingWrite = fields === MergeableCommentFields;
     const file = "comments.json";
     const filePath = path.join(this.sessionDir(), file);
     let diskBytes: string | undefined;
@@ -2001,11 +2031,14 @@ export class FileStore implements IStore {
       if (errorCode(error) !== "ENOENT" || !allowBuffered || (this.observedRecordFiles.has(file) && !forFindingWrite)) throw error;
     }
     const validate = (read: () => unknown) => {
-      try { return this.validateRetirementComments(read(), fields); }
+      let raw: unknown;
+      try { return this.validateRetirementComments(raw = read(), fields); }
       catch (error) {
         // Keep a subsequent ordinary timer flush from salvaging this exact
-        // malformed collection before the operator repairs it.
-        this.retirementFeedbackBlocked = true;
+        // malformed collection before the operator repairs it. Rows that merge
+        // without loss can't be laundered, so refusing them here must not also
+        // stop the person's ordinary comments from saving.
+        if (!this.isMergeable(raw)) this.retirementFeedbackBlocked = true;
         throw error;
       }
     };
@@ -5267,7 +5300,7 @@ export class FileStore implements IStore {
    * cannot be reconciled by guessing which writer saw the human last. */
   private readPostingVerdicts(): Comment[] {
     try {
-      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
+      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, PostingCommentFields);
       if (diskBytes !== undefined) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();

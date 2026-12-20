@@ -66,6 +66,38 @@ describe.each(["adr", "pr-comments"] as const)("%s finding verdicts", (format) =
     expect(markdown).toContain(rejected.title);
   });
 
+  it.each([sessionId, undefined])("carries a legacy rejection with comment owner %s", (owner) => {
+    const { previous, current } = versions([other, rejected]);
+    const legacy = { ...previous, sessionId: undefined } as unknown as Artifact;
+    const rejection = { ...verdict(legacy, 0), sessionId: owner } as unknown as Comment;
+    const markdown = formatSessionMarkdown(state([legacy, current], [rejection]), format);
+    expect(markdown).not.toContain(rejected.title);
+    expect(markdown).toContain(other.title);
+    expect(legacy.sessionId).toBeUndefined();
+    expect(rejection.sessionId).toBe(owner);
+  });
+
+  it("does not let a foreign human verdict on an ownerless parent suppress a local finding", () => {
+    const { previous, current } = versions([other, rejected]);
+    const legacy = { ...previous, sessionId: undefined } as unknown as Artifact;
+    const rejection = verdict(legacy, 0, { sessionId: "another-session" });
+    const markdown = formatSessionMarkdown(state([legacy, current], [rejection]), format);
+    expect(markdown).toContain(rejected.title);
+    expect(markdown).toContain(other.title);
+    expect(rejection.sessionId).toBe("another-session");
+  });
+
+  it("does not carry a foreign rejection through a legacy bridge", () => {
+    const { previous, current } = versions([other, rejected]);
+    const foreign = { ...previous, id: "foreign", sessionId: "another-session" };
+    const bridge = { ...previous, parentId: foreign.id, sessionId: undefined } as unknown as Artifact;
+    const markdown = formatSessionMarkdown(
+      state([foreign, bridge, current], [verdict(foreign, 0, { sessionId: foreign.sessionId })]), format,
+    );
+    expect(markdown).toContain(rejected.title);
+    expect(markdown).toContain(other.title);
+  });
+
   it("keeps the finding when its substance changes", () => {
     const revised = { ...rejected, detail: "Retry the write once when the connection times out." };
     const { previous, current } = versions([other, revised]);

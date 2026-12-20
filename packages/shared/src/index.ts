@@ -461,8 +461,10 @@ export { DecisionOptionBaseSchema, DecisionOptionConceptSchema } from "./schemas
 /** R1 (#279) — the one "may this finding leave the machine?" predicate. */
 export { isPostableFinding } from "./schemas/content-types.js";
 export {
+  artifactThreadScope,
   chainArtifactIds,
   collectChainComments,
+  type ArtifactThreadScope,
   findingVerdict,
   matchFindingVerdict,
   placeFindingComments,

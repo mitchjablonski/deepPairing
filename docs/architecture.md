@@ -122,7 +122,8 @@ in `src/mcp/server.ts`. The split:
 
 **Side-channel**:
 - `answer_question` — agent reply to a human question on an artifact
-- `post_pr_review` — push approved findings as inline comments to a PR
+- `post_pr_review` — push approved findings as inline comments to a PR,
+  minus any the human marked Reject or Needs revision
 - `export_session` — markdown export (`pr-description` / `pr-comments` /
   `adr` / `full` / `replay` / `learnings`)
 - `get_companion_url` — read-only: report this project's companion UI
@@ -220,6 +221,7 @@ involved, the backstop's reason rides along on the same ask. Faults fail open.
     <session_id>/
       artifacts.json              # Findings, decisions, plans, code-changes
       comments.json               # Human ↔ agent inline comments
+      finding-verdict-count.json  # Minimum saved verdicts to expect; fewer blocks GitHub posts
       decisions.json              # Resolved + pending decision records
       plan-reviews.json           # Plan approval verdicts
       preflight-traces.json       # Sidecar: what stances were considered
