@@ -221,7 +221,7 @@ involved, the backstop's reason rides along on the same ask. Faults fail open.
     <session_id>/
       artifacts.json              # Findings, decisions, plans, code-changes
       comments.json               # Human ↔ agent inline comments
-      finding-verdict-count.json  # Verdicts saved so far; a shortfall blocks GitHub posts
+      finding-verdict-count.json  # Minimum saved verdicts to expect; fewer blocks GitHub posts
       decisions.json              # Resolved + pending decision records
       plan-reviews.json           # Plan approval verdicts
       preflight-traces.json       # Sidecar: what stances were considered

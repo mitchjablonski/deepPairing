@@ -70,10 +70,14 @@ comments and the severity check for `REQUEST_CHANGES`. The result says how many
 were left out. Verdicts only remove findings. They never add one or authorize a
 post, and an ordinary comment or reply is not a verdict.
 
-A verdict follows an unchanged finding into later versions of its card. If it
-could match more than one finding, posting refuses. It also refuses when saved
-verdicts are missing or unreadable, checked against the count in
-`finding-verdict-count.json`. The person can keep recording verdicts meanwhile.
+A verdict follows an unchanged finding into later versions of its card. Posting
+refuses while an outstanding Reject or Needs revision could apply to more than
+one finding that would post. Approving the original finding clears it.
+
+`finding-verdict-count.json` holds the minimum number of saved verdicts to
+expect. Older sessions don't have one, which is normal. Posting
+refuses if fewer are found, or if the file is malformed. The person can keep
+recording verdicts as long as `comments.json` itself can be read and written.
 
 ## Identity and authorization
 
