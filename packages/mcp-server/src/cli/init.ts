@@ -1262,7 +1262,7 @@ async function sessionsCmd(sub: string | undefined, rest: string[]): Promise<voi
     }
     if (verdictsIncomplete) {
       // The source may hold the only backup of the missing verdict.
-      console.log(`  ${red("!")} Some saved verdicts on findings are missing, so ${intoId} can't post reviews to GitHub.`);
+      console.log(`  ${red("!")} Some finding verdicts are missing or ambiguous, so ${intoId} can't post reviews to GitHub.`);
       console.log(`  ${dim(`Source kept at ${fromDir}. Your comments were merged.`)}`);
       console.log(`  ${dim("To post, review the findings again in a new session.")}\n`);
       return;

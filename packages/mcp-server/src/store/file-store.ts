@@ -93,7 +93,7 @@ const PostingCommentFields = DeliveryCommentFields.extend({ sessionId: z.string(
 // Enough to merge a row by id and show it without losing anything: unique ids
 // (checked below), a usable target and no other session's owner. Older rows may
 // lack the rest. A new verdict saves beside them and leaves them as they were.
-const MergeableCommentFields = z.object({
+export const MergeableCommentFields = z.object({
   id: z.string().min(1), sessionId: z.string().optional(),
   target: z.object({ artifactId: z.string().min(1) }).passthrough(),
 }).passthrough();

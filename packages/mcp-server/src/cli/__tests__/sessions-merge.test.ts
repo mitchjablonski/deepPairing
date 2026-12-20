@@ -13,23 +13,24 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
+import { FileStore } from "../../store/file-store.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // __tests__/ → cli/ → src/ → mcp-server/
 const cliEntry = path.resolve(here, "../../../dist/cli/init.js");
 
 let tmpDir: string;
+let fixture: GlobalStoreFixture;
 
 beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dp-sessions-merge-"));
+  fixture = withGlobalStore("dp-sessions-merge-");
+  tmpDir = fixture.dir;
 });
 
-afterEach(() => {
-  fs.rmSync(tmpDir, { recursive: true, force: true });
-});
+afterEach(() => fixture.dispose());
 
 function writeSession(id: string, files: Record<string, any[]>) {
   const dir = path.join(tmpDir, ".deeppairing", "sessions", id);
@@ -37,6 +38,34 @@ function writeSession(id: string, files: Record<string, any[]>) {
   for (const [name, arr] of Object.entries(files)) {
     fs.writeFileSync(path.join(dir, name), JSON.stringify(arr, null, 2));
   }
+}
+
+function recordFindingVerdict(sessionId: string, artifactId: string, lineStart: number, verdict: "Approved" | "Rejected") {
+  const store = fixture.track(new FileStore(tmpDir, sessionId));
+  store.createArtifact({
+    id: artifactId,
+    type: "research",
+    title: "PR review",
+    content: {
+      summary: "Reviewed the changes",
+      findings: [{
+        category: "Review",
+        title: `Finding on line ${lineStart}`,
+        detail: "Review note",
+        significance: "medium",
+        evidence: [{ filePath: "src/worker.ts", lineStart, snippet: "work()", explanation: "Evidence" }],
+      }],
+    },
+  });
+  store.updateArtifactStatus(artifactId, "approved", "ui_approve_button");
+  store.forceFlush();
+  return store.addComment({
+    id: `${sessionId}-vote`,
+    artifactId,
+    author: "human",
+    content: verdict,
+    target: { sectionId: "verdict", findingIndex: 0 },
+  });
 }
 
 function runMerge(args: string[]): { exitCode: number; stdout: string; stderr: string } {
@@ -119,6 +148,42 @@ describe("sessions merge (U0.6)", () => {
     expect(fs.existsSync(path.join(sessions, "from"))).toBe(true);
     expect(JSON.parse(fs.readFileSync(path.join(sessions, "into/finding-verdict-count.json"), "utf-8"))).toEqual({ incomplete: true });
     expect(JSON.parse(fs.readFileSync(path.join(sessions, "into/comments.json"), "utf-8"))).toHaveLength(1);
+  });
+
+  it("keeps the source and blocks posting when the same artifact and index describe different findings", () => {
+    if (!fs.existsSync(cliEntry)) return;
+    const rejected = recordFindingVerdict("into", "review", 12, "Rejected");
+    const approved = recordFindingVerdict("from", "review", 24, "Approved");
+    const source = fixture.track(new FileStore(tmpDir, "from"));
+    const target = fixture.track(new FileStore(tmpDir, "into"));
+    expect(source.getReviewPostState().findingVerdicts).toEqual([approved]);
+    expect(target.getReviewPostState().findingVerdicts).toEqual([rejected]);
+
+    const sessions = path.join(tmpDir, ".deeppairing", "sessions");
+    const sourceComments = path.join(sessions, "from", "comments.json");
+    const original = fs.readFileSync(sourceComments, "utf8");
+
+    const result = runMerge(["from", "into"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("can't post reviews to GitHub");
+    expect(fs.readFileSync(sourceComments, "utf8")).toBe(original);
+    expect(JSON.parse(fs.readFileSync(path.join(sessions, "into", "finding-verdict-count.json"), "utf8")))
+      .toEqual({ incomplete: true });
+
+    const reopened = fixture.track(new FileStore(tmpDir, "into"));
+    expect(() => reopened.getReviewPostState()).toThrow(/posting is blocked/i);
+  });
+
+  it("rescues a nonconflicting verdict and reopens the merged posting state", () => {
+    if (!fs.existsSync(cliEntry)) return;
+    const rejected = recordFindingVerdict("into", "target-review", 12, "Rejected");
+    const approved = recordFindingVerdict("from", "source-review", 24, "Approved");
+
+    const result = runMerge(["from", "into"]);
+    expect(result.exitCode).toBe(0);
+    expect(fs.existsSync(path.join(tmpDir, ".deeppairing", "sessions", "from"))).toBe(false);
+    const reopened = fixture.track(new FileStore(tmpDir, "into"));
+    expect(reopened.getReviewPostState().findingVerdicts).toEqual([rejected, { ...approved, sessionId: "into" }]);
   });
 
   it("removes the source directory after a successful merge with --yes", () => {

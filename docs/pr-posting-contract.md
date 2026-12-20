@@ -81,6 +81,12 @@ expect. Older sessions don't have one, which is normal. Posting
 refuses if fewer are found, or if the file is malformed. Neither alone stops
 the person from recording more verdicts.
 
+`sessions merge` checks each session before rewriting ownership. If a
+verdict could move to a different finding or lose its revision history,
+the command keeps the source even with `--yes` and blocks posting from
+the merged session. A comment and its card can still be reunited when
+they were saved in separate sessions.
+
 ## Identity and authorization
 
 Persist versioned, strictly validated records with canonical case-folded
