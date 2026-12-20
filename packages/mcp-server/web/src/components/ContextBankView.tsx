@@ -306,7 +306,6 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
   const expanded = useContextBankStore((s) => !!s.expanded[expandKey]);
   const toggleExpanded = useContextBankStore((s) => s.toggleExpanded);
   const closedOut = useContextBankStore((s) => s.closedOut);
-  const peers = useContextBankStore((s) => s.peers);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const switchSession = useConnectionStore((s) => s.switchSession);
 
@@ -321,8 +320,17 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
         : null;
 
   const switchToProject = () => {
+    const { peers, checkingProjects } = useContextBankStore.getState();
     const host = hostForProject(peers, session.projectRoot);
     if (!host) {
+      if (checkingProjects) {
+        useToastStore.getState().push({
+          kind: "info",
+          title: `Still checking ${session.projectName}`,
+          body: "Try switching again once the project check finishes.",
+        });
+        return;
+      }
       useToastStore.getState().push({
         kind: "info",
         title: `Can’t switch to ${session.projectName} yet`,

@@ -62,6 +62,7 @@ interface ContextBankState {
   noteDrafts: Record<string, string>;
   /** projectRoot → "localhost:PORT" for every LIVE peer daemon. */
   peers: PeerProject[];
+  checkingProjects: boolean;
 
   load: (opts?: { fresh?: boolean }) => Promise<void>;
   setOpen: (open: boolean) => void;
@@ -82,13 +83,14 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
   closing: {},
   noteDrafts: {},
   peers: [],
+  checkingProjects: false,
 
   load: async ({ fresh } = {}) => {
     const generation = ++loadGeneration;
     const base = apiBase();
     const query = fresh ? "?fresh=1" : "";
     // A fresh read must verify the destination again before it can be used.
-    set((state) => ({ loading: true, error: null, peers: fresh ? [] : state.peers }));
+    set((state) => ({ loading: true, error: null, checkingProjects: true, peers: fresh ? [] : state.peers }));
     try {
       const res = await apiGet(`${base}/api/context-bank${query}`);
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
@@ -103,6 +105,7 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
       set({
         loading: false,
         peers: [],
+        checkingProjects: false,
         error: err instanceof Error ? err.message : "Couldn't load your threads",
       });
       return;
@@ -124,7 +127,7 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
     } catch {
       // Best effort. Publish an empty map on failure.
     }
-    if (generation === loadGeneration) set({ peers });
+    if (generation === loadGeneration) set({ peers, checkingProjects: false });
   },
 
   setOpen: (open) => set({ open }),
@@ -208,6 +211,7 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
       closing: {},
       noteDrafts: {},
       peers: [],
+      checkingProjects: false,
     });
   },
 }));

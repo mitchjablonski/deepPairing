@@ -65,15 +65,16 @@ describe("context bank refreshes", () => {
     expect(hostForProject(store().peers, projectRoot)).toBe(priorTarget);
     const bank = await nextRequest();
     expect(bank.url).toBe("/api/context-bank" + query);
-    expect(store().loading).toBe(true);
+    expect(store()).toMatchObject({ loading: true, checkingProjects: true });
     bank.respond(newerBank);
     const peers = await nextRequest();
     expect(peers.url).toBe("/api/projects" + query);
-    expect(store()).toMatchObject({ bank: newerBank, loading: false, error: null });
+    expect(store()).toMatchObject({ bank: newerBank, loading: false, checkingProjects: true, error: null });
     expect(hostForProject(store().peers, projectRoot)).toBe(priorTarget);
     peers.respond(newerPeers);
     await load;
 
+    expect(store().checkingProjects).toBe(false);
     expect(hostForProject(store().peers, projectRoot)).toBe("localhost:3902");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -134,7 +135,7 @@ describe("context bank refreshes", () => {
     (await nextRequest()).respond({}, 500);
     await load;
 
-    expect(store()).toMatchObject({ bank: olderBank, loading: false, error: "Request failed (500)", peers: [] });
+    expect(store()).toMatchObject({ bank: olderBank, loading: false, checkingProjects: false, error: "Request failed (500)", peers: [] });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -149,7 +150,7 @@ describe("context bank refreshes", () => {
     reply(await nextRequest());
     await load;
 
-    expect(store()).toMatchObject({ bank: newerBank, loading: false, error: null, peers: [] });
+    expect(store()).toMatchObject({ bank: newerBank, loading: false, checkingProjects: false, error: null, peers: [] });
     expect(hostForProject(store().peers, projectRoot)).toBeNull();
   });
 });
