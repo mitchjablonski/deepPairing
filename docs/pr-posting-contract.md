@@ -67,7 +67,8 @@ is held while acquiring the other or while awaiting a network operation.
 Approving a findings card lets its findings post. A finding whose latest verdict
 is **Reject** or **Needs revision** is then left out of the body, the inline
 comments and the severity check for `REQUEST_CHANGES`. The result says how many
-were left out. Verdicts only remove findings. They never add one or authorize a
+were left out. A card's title heads the review only if no finding on that card
+was left out or marked internal. Verdicts only remove findings. They never add one or authorize a
 post, and an ordinary comment or reply is not a verdict.
 
 A verdict follows an unchanged finding into later versions of its card. Posting
