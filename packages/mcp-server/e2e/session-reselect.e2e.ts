@@ -1,8 +1,14 @@
 import { test, expect } from "./test.js";
 import { AttentionDaemon } from "./attention-walkthrough-harness.js";
 
-test("clicking the session you're in keeps the item you have open", async ({ page }, info) => {
+test("clicking the session you're in keeps the item you have open, and is what asks about notifications", async ({ page }, info) => {
   const daemon = await AttentionDaemon.create(info);
+  // Nobody answers a prompt here, so permission stays "default" after each ask.
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", { get: () => "default" });
+    Notification.requestPermission = () => { (window as any).asks = ((window as any).asks ?? 0) + 1; return Promise.resolve("default"); };
+  });
+  const asks = () => page.evaluate(() => (window as any).asks ?? 0);
   try {
     await daemon.post("solo", "register", { title: "Cache policy" });
     for (const name of ["First", "Second"]) {
@@ -14,9 +20,12 @@ test("clicking the session you're in keeps the item you have open", async ({ pag
     const open = (id: string) => page.locator(`[data-dp-pane][data-artifact-id="${id}"]:not([inert])`);
     await page.goto(`${daemon.baseURL}/?session=solo&artifact=second`);
     await expect(open("second")).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press("Escape");
+    expect(await asks()).toBe(0);
     await page.getByRole("navigation", { name: "Sessions", exact: true }).getByRole("button", { name: /Cache policy/ }).click();
     // The old reset took effect a moment after the click.
     await page.waitForTimeout(1500);
+    expect(await asks()).toBe(1);
     await expect(open("second")).toBeVisible();
     await expect(open("first")).toHaveCount(0);
   } finally {
