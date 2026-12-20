@@ -114,6 +114,18 @@ describe("posting-specific fresh authorization state", () => {
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
+  it.each([true, false])("lets a running writer record a vote after the file disappears (marker = %s)", (marker) => {
+    const writer = seed(true);
+    triage(writer, "lost");
+    fs.unlinkSync(file("comments.json"));
+    if (!marker) fs.unlinkSync(file("finding-verdict-count.json"));
+    expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(triage(writer, "next").id).toBe("next");
+    const reader = open();
+    expect(reader.getCommentsForArtifact("a").map(c => c.id)).toEqual(["next"]);
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
   it("keeps accepting votes after a row was lost without filling the gap in posting history", () => {
     const store = seed(true);
     triage(store, "lost");

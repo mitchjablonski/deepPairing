@@ -1835,7 +1835,7 @@ export class FileStore implements IStore {
       // response. Commit before returning or waking observers. Keep unrelated
       // pending comments and concurrent writers via the existing locked merge.
       withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
-        const { merged, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
@@ -1847,7 +1847,13 @@ export class FileStore implements IStore {
           this.writeDurableComments([...merged, comment], filePath, diskBytes);
           return;
         }
-        const count = Math.max(floor, merged.filter(isFindingTriage).length);
+        // A warm writer can also know about legacy votes with no marker.
+        // Preserve evidence of their absence without resurrecting deleted rows.
+        const knownIds = new Set(this.observedFindingVerdicts.keys());
+        for (const rows of [baseline, merged]) {
+          for (const row of rows) if (isFindingTriage(row)) knownIds.add(row.id);
+        }
+        const count = Math.max(floor, knownIds.size);
         // Reserve the lower bound first. The atomic comments rename is the
         // commit point: no fallible sidecar write after the vote goes live.
         // A crash in between (or a failed rollback) blocks posting until
@@ -1976,13 +1982,15 @@ export class FileStore implements IStore {
     return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes, current };
   }
 
-  private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields) {
+  private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields, { forFindingWrite = false } = {}) {
     const file = "comments.json";
     const filePath = path.join(this.sessionDir(), file);
     let diskBytes: string | undefined;
     try { diskBytes = fs.readFileSync(filePath, "utf8"); }
     catch (error) {
-      if (errorCode(error) !== "ENOENT" || this.observedRecordFiles.has(file) || !allowBuffered) throw error;
+      // Only the triage writer reserves the missing votes in its durable
+      // lower bound. No other caller can continue after observed file loss.
+      if (errorCode(error) !== "ENOENT" || !allowBuffered || (this.observedRecordFiles.has(file) && !forFindingWrite)) throw error;
     }
     const validate = (read: () => unknown) => {
       try { return this.validateRetirementComments(read(), fields); }
