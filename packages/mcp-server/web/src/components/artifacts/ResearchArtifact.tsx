@@ -217,7 +217,8 @@ function FindingTriage({
       await submitComment(
         artifactId,
         body,
-        { findingIndex, sectionId: "verdict" } as any,
+        { findingIndex, sectionId: "verdict" },
+        { optimistic: false },
       );
       setPromptVerdict(null);
       setReason("");
@@ -276,6 +277,7 @@ function FindingTriage({
         disabled={(submitting || locked) || !!offline}
         aria-label={`Approve finding ${findingIndex + 1}`}
         title={offline ?? (locked ? undefined : `Approve — "${findingTitle.slice(0, 60)}"`)}
+        aria-pressed={latestVerdict === "approved"}
         className={chipClass(latestVerdict === "approved", "green")}
       >
         ✓
@@ -288,6 +290,7 @@ function FindingTriage({
         disabled={submitting || locked}
         aria-label={`Request changes on finding ${findingIndex + 1}`}
         title={locked ? undefined : "Request changes — needs a reason"}
+        aria-pressed={latestVerdict === "revised"}
         className={chipClass(latestVerdict === "revised", "amber")}
       >
         ↻
@@ -300,10 +303,13 @@ function FindingTriage({
         disabled={submitting || locked}
         aria-label={`Reject finding ${findingIndex + 1}`}
         title={locked ? undefined : "Reject — needs a reason"}
+        aria-pressed={latestVerdict === "rejected"}
         className={chipClass(latestVerdict === "rejected", "red")}
       >
         ✗
       </button>
+
+      {submitting && <span role="status" className="ml-1 text-2xs text-text-muted">Saving verdict…</span>}
 
       {!locked && promptVerdict && (
         <div className="absolute top-full right-0 mt-1 p-2 bg-surface-elevated border border-border-default rounded-lg shadow-lg z-10 w-72">
@@ -314,8 +320,13 @@ function FindingTriage({
             rows={2}
             autoFocus
             value={reason}
+            readOnly={submitting}
             onChange={(e) => setReason(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === "Escape" && submitting) {
+                e.stopPropagation();
+                return;
+              }
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && reason.trim()) {
                 e.preventDefault();
                 submit(promptVerdict, reason);
@@ -331,6 +342,7 @@ function FindingTriage({
           <div className="flex gap-1.5 mt-1.5 justify-end">
             <button
               onClick={() => { setPromptVerdict(null); setReason(""); }}
+              disabled={submitting}
               className="px-2 py-1 text-2xs text-text-muted hover:text-text-secondary"
             >
               Cancel
