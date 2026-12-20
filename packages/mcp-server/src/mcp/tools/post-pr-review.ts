@@ -59,7 +59,7 @@ export async function handlePostPrReview(ctx: ToolContext, args: any): Promise<T
     });
     const target = prepared.target;
     const options = { event: args?.event, repost: args?.repost === true };
-    const { payload, identity, omittedFindings } = authorizeDurableReview(await store.getReviewPostState(), options, prepared);
+    const { payload, identity, omittedFindings, revisionRequestedFindings } = authorizeDurableReview(await store.getReviewPostState(), options, prepared);
     const posted = await executeDurableReviewPost({
       store: store.reviewPosts, payload, identity, repost: options.repost,
       reauthorize: async () => authorizeDurableReview(await store.getReviewPostState(), options, prepared).identity,
@@ -101,7 +101,7 @@ export async function handlePostPrReview(ctx: ToolContext, args: any): Promise<T
         text: (payload.comments.length === 0
           ? `Posted a review on PR ${ref} as ${payload.event} with no inline comments: ${result.htmlUrl}`
           : `Posted ${payload.comments.length} inline comment${payload.comments.length === 1 ? "" : "s"} on PR ${ref} as ${payload.event}: ${result.htmlUrl}`)
-          + findingOmissionMessage(omittedFindings)
+          + findingOmissionMessage(omittedFindings, revisionRequestedFindings)
           + ` Give your pair the URL. This session will refuse a second post to this PR unless they ask you to post again.`
           + stampNote,
       }],

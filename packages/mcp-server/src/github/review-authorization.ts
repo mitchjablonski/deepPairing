@@ -85,11 +85,15 @@ export interface AuthorizableSession {
 }
 
 export type ReviewAuthorization =
-  | { ok: true; payload: GitHubReviewPayload; event: GitHubReviewEvent; reviewedHeadSha?: string; omittedFindings: number }
+  | { ok: true; payload: GitHubReviewPayload; event: GitHubReviewEvent; reviewedHeadSha?: string; omittedFindings: number; revisionRequestedFindings: number }
   | { ok: false; reason: string };
 
-export function findingOmissionMessage(count: number): string {
-  return count > 0 ? ` Omitted ${count} individually rejected finding${count === 1 ? "" : "s"}.` : "";
+export function findingOmissionMessage(count: number, revisionRequested: number): string {
+  const rejected = count - revisionRequested;
+  const rejectedNote = rejected > 0 ? ` Omitted ${rejected} individually rejected finding${rejected === 1 ? "" : "s"}.` : "";
+  const revisionNote = revisionRequested > 0
+    ? ` Omitted ${revisionRequested} finding${revisionRequested === 1 ? "" : "s"} you asked to revise.` : "";
+  return rejectedNote + revisionNote;
 }
 
 /** R1 (#279) — the three events GitHub's review API accepts, and the ONLY three
@@ -162,7 +166,7 @@ function hasPostableEvidence(artifact: Artifact): boolean {
 }
 
 // Before triage bypassed ordinary comment deduplication, an identical
-// rejection could be swallowed for five seconds after the first.
+// Reject or Needs revision could be swallowed for five seconds after the first.
 const LEGACY_VERDICT_DEDUPE_MS = 5_000;
 
 interface FindingVote {
@@ -175,28 +179,27 @@ function sameFindingAnchor(a: Comment, b: Comment): boolean {
   return a.target.artifactId === b.target.artifactId && a.target.findingIndex === b.target.findingIndex;
 }
 
-function latestFindingVote(entries: FindingVote[]): { rejected: boolean } | { reason: string } {
+function latestFindingVote(entries: FindingVote[]): { verdict: FindingVerdict } | { reason: string } {
   entries.sort((a, b) => a.time - b.time ||
     Number(a.comment.findingTriageVersion === 1) - Number(b.comment.findingTriageVersion === 1));
   const latest = entries.at(-1)!;
-  const rejected = latest.verdict === "rejected";
-  if (entries.some((vote) => vote.time === latest.time && (vote.verdict === "rejected") !== rejected)) {
+  if (entries.some((vote) => vote.time === latest.time && vote.verdict !== latest.verdict)) {
     return { reason: "conflicting finding verdicts have the same timestamp. Record a fresh verdict before posting." };
   }
-  if (!rejected && latest.comment.findingTriageVersion !== 1 && entries.some((vote) =>
-    vote.verdict === "rejected" && latest.time - vote.time < LEGACY_VERDICT_DEDUPE_MS &&
+  if (latest.verdict === "approved" && latest.comment.findingTriageVersion !== 1 && entries.some((vote) =>
+    vote.verdict !== "approved" && latest.time - vote.time < LEGACY_VERDICT_DEDUPE_MS &&
     sameFindingAnchor(vote.comment, latest.comment))) {
     return { reason: "finding verdicts changed within the legacy duplicate-comment window. Record a fresh verdict before posting." };
   }
-  return { rejected };
+  return { verdict: latest.verdict };
 }
 
-function rejectedIndices(
+function excludedFindingIndices(
   state: AuthorizableSession,
   approved: Artifact,
   findings: Finding[],
   verdicts: Comment[],
-): { indices: Set<number> } | { reason: string } {
+): { indices: Set<number>; revisionRequested: number } | { reason: string } {
   const lineage = new Set(chainArtifactIds(state.artifacts, approved.id));
   const eligible = new Set(findings.flatMap((finding, index) => isOutboundFinding(finding) ? [index] : []));
   const findingsByVersion = new Map([[approved.id, findings]]);
@@ -239,7 +242,7 @@ function rejectedIndices(
       votes.set(exact, entries);
     } else {
       // Resolve withdrawals on the original anchor before deciding whether a
-      // still-standing rejection could apply to several replacement findings.
+      // verdict that withholds a finding could apply to several replacements.
       const key = JSON.stringify([sourceId, indexAtSource]);
       const entries = ambiguousVotes.get(key) ?? [];
       entries.push(entry);
@@ -250,15 +253,19 @@ function rejectedIndices(
   for (const entries of ambiguousVotes.values()) {
     const result = latestFindingVote(entries);
     if ("reason" in result) return refusal(result.reason);
-    if (result.rejected) return refusal("an earlier rejection has an ambiguous match across revisions. Resolve the duplicate findings before posting.");
+    if (result.verdict !== "approved") {
+      return refusal("an earlier rejection or revision request has an ambiguous match across revisions. Resolve the duplicate findings before posting.");
+    }
   }
   const indices = new Set<number>();
+  let revisionRequested = 0;
   for (const [index, entries] of votes) {
     const result = latestFindingVote(entries);
     if ("reason" in result) return refusal(result.reason);
-    if (result.rejected) indices.add(index);
+    if (result.verdict !== "approved") indices.add(index);
+    if (result.verdict === "revised") revisionRequested++;
   }
-  return { indices };
+  return { indices, revisionRequested };
 }
 
 /** The session's external-review changesets — a colleague's PR on the review
@@ -769,15 +776,17 @@ export function authorizeReviewPost(
   }
   const outgoing: Artifact[] = [];
   let omittedFindings = 0;
+  let revisionRequestedFindings = 0;
   for (const artifact of approved) {
     const content = coerceResearchContent(artifact.content);
-    const selection = rejectedIndices(state, artifact, content.findings, verdicts ?? []);
+    const selection = excludedFindingIndices(state, artifact, content.findings, verdicts ?? []);
     if ("reason" in selection) return { ok: false, reason: selection.reason };
     if (selection.indices.size === 0) {
       outgoing.push(artifact);
       continue;
     }
     omittedFindings += selection.indices.size;
+    revisionRequestedFindings += selection.revisionRequested;
     const findings = content.findings.filter((_, index) => !selection.indices.has(index));
     if (findings.some(isOutboundFinding)) {
       outgoing.push({ ...artifact, content: { ...artifact.content, findings } });
@@ -788,9 +797,11 @@ export function authorizeReviewPost(
   const payload = buildGitHubReviewPayload({ ...state, artifacts: outgoing, decisions: [] } as never, { event });
   if (reviewedHead.headSha) payload.commit_id = reviewedHead.headSha;
 
-  const omission = findingOmissionMessage(omittedFindings);
+  const omission = findingOmissionMessage(omittedFindings, revisionRequestedFindings);
   if (payload.comments.length === 0) {
-    if (event === "APPROVE") return { ok: true, payload, event, reviewedHeadSha: reviewedHead.headSha, omittedFindings };
+    if (event === "APPROVE") {
+      return { ok: true, payload, event, reviewedHeadSha: reviewedHead.headSha, omittedFindings, revisionRequestedFindings };
+    }
 
     // Zero comments on a non-APPROVE event. As in the first Q6 cut, except it
     // now also names an EXCLUDED artifact rather than looking like the findings
@@ -840,6 +851,7 @@ export function authorizeReviewPost(
     payload,
     event,
     omittedFindings,
+    revisionRequestedFindings,
     ...(reviewedHead.headSha ? { reviewedHeadSha: reviewedHead.headSha } : {}),
   };
 }

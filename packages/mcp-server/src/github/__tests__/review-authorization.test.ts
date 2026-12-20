@@ -220,30 +220,38 @@ describe("human finding exclusions in outbound reviews", () => {
   const keep = () => findingsAt("keep", "low");
   const drop = () => findings("drop", "approved");
 
-  it("removes the body summary and every inline entry for an excluded finding", async () => {
+  it("removes both kinds of withheld finding and reports them separately", async () => {
     const rejected = drop();
+    const revisionRequested = findingsAt("revise", "high");
     const stored = (rejected.content.findings as Array<{ evidence: typeof EVIDENCE }>)[0]!;
     stored.evidence = [...EVIDENCE, { ...EVIDENCE[0]!, lineStart: 9, lineEnd: 9 }];
-    const result = await handlePostPrReview(ctxFor([rejected, keep()], [vote(rejected)]), { pr });
+    const verdicts = [vote(rejected), vote(revisionRequested, { id: "revise-vote", content: "Needs revision: find a better anchor" })];
+    const result = await handlePostPrReview(ctxFor([rejected, revisionRequested, keep()], verdicts), { pr });
     expect(result.isError).toBeFalsy();
     expect(result.content[0]?.text).toContain("Omitted 1 individually rejected finding.");
+    expect(result.content[0]?.text).toContain("Omitted 1 finding you asked to revise.");
     const [post] = apiCalls();
     expect(apiCalls()).toHaveLength(1);
     const payload = JSON.parse(post!.stdin);
     expect(payload.body).toContain("A low note");
     expect(payload.body).not.toContain("Refresh races the write");
+    expect(payload.body).not.toContain("A high note");
     expect(payload.body).not.toContain(rejected.title);
     expect(payload.comments).toHaveLength(1);
     expect(payload.comments[0].body).toContain("A low note");
   });
 
-  it("gates REQUEST_CHANGES on the remaining findings", () => {
-    const rejected = drop();
+  it.each([
+    ["Rejected", "individually rejected finding"],
+    ["Needs revision", "finding you asked to revise"],
+  ])("gates REQUEST_CHANGES on the remaining findings after %s", (content, omission) => {
+    const withheld = drop();
     const auth = authorizeReviewPost(
-      session([rejected, keep()], { findingVerdicts: [vote(rejected)] }),
+      session([withheld, keep()], { findingVerdicts: [vote(withheld, { content })] }),
       { pr, event: "REQUEST_CHANGES" },
     );
-    expect(auth).toMatchObject({ ok: false, reason: expect.stringMatching(/outgoing findings is "low".*Omitted 1 individually rejected finding/) });
+    expect(auth).toMatchObject({ ok: false, reason: expect.stringContaining('outgoing findings is "low"') });
+    expect(auth).toMatchObject({ reason: expect.stringContaining(`Omitted 1 ${omission}.`) });
   });
 
   it("requires the same changeset approval for an APPROVE with every finding dropped", () => {
@@ -259,6 +267,24 @@ describe("human finding exclusions in outbound reviews", () => {
     expect(authorizeReviewPost(session([rejected, changeset("cs", "draft", true)], { findingVerdicts }), {
       pr, event: "APPROVE",
     })).toMatchObject({ ok: false, reason: expect.stringContaining("has not approved the PR changeset") });
+  });
+
+  it("uses the latest finding-level verdict and allows a fresh approval to restore eligibility", () => {
+    const artifact = drop();
+    const original = vote(artifact, { content: "Approved" });
+    const revise = vote(artifact, {
+      id: "revise", content: "Needs revision", createdAt: "2026-08-20T10:00:12.000Z", findingTriageVersion: 1,
+    });
+    const state = session([artifact, changeset("cs", "approved", true)], { findingVerdicts: [revise, original] });
+    expect(authorizeReviewPost(state, { pr, event: "APPROVE" })).toMatchObject({
+      ok: true, omittedFindings: 1, revisionRequestedFindings: 1, payload: { commit_id: REVIEWED_SHA, comments: [] },
+    });
+    const approved = vote(artifact, {
+      id: "final", content: "Approved", createdAt: "2026-08-20T10:00:12.001Z", findingTriageVersion: 1,
+    });
+    expect(authorizeReviewPost({ ...state, findingVerdicts: [approved, revise, original] }, {
+      pr, event: "COMMENT",
+    })).toMatchObject({ ok: true, omittedFindings: 0, revisionRequestedFindings: 0 });
   });
 
   it("does not let an individual approval release a draft card", () => {
@@ -298,14 +324,14 @@ describe("human finding exclusions in outbound reviews", () => {
     expect(auth.payload.body).not.toContain("Refresh races the write");
   });
 
-  it("refuses when an earlier rejection has ambiguous matches in a replacement", () => {
+  it.each(["Rejected", "Needs revision"])("refuses when %s has ambiguous matches in a replacement", (content) => {
     const old = findings("old", "superseded");
     const next = findings("next", "approved");
     next.version = 2;
     next.parentId = old.id;
     const items = next.content.findings as unknown[];
     next.content.findings = [...items, ...items];
-    expect(authorizeReviewPost(session([old, next], { findingVerdicts: [vote(old)] }), { pr, event: "COMMENT" }))
+    expect(authorizeReviewPost(session([old, next], { findingVerdicts: [vote(old, { content })] }), { pr, event: "COMMENT" }))
       .toMatchObject({ ok: false, reason: expect.stringContaining("ambiguous match across revisions") });
   });
 
@@ -359,10 +385,10 @@ describe("human finding exclusions in outbound reviews", () => {
     expect(apiCalls()).toHaveLength(1);
   });
 
-  it("starts no POST after a late rejection during the durable sending transition", async () => {
+  it.each(["Rejected", "Needs revision"])("starts no POST after late %s during the durable sending transition", async (content) => {
     const artifact = drop();
     const verdicts: Comment[] = [];
-    const result = await handlePostPrReview(ctxFor([artifact, keep()], verdicts, () => verdicts.push(vote(artifact))), { pr });
+    const result = await handlePostPrReview(ctxFor([artifact, keep()], verdicts, () => verdicts.push(vote(artifact, { content }))), { pr });
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("did not start its POST");
     expect(result.content[0]?.text).not.toContain("changed during the sending transition");

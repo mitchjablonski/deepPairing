@@ -216,8 +216,8 @@ calls out to GitHub and refuses if they aren't there, so:
 - findings I rejected are excluded automatically;
 - findings marked `audience: "internal"` never post — not as comments, not in
   the body;
-- rejecting one finding with its finding-level verdict control omits it from
-  an approved card. Discussion comments do not act as verdicts;
+- marking a finding **Reject** or **Needs revision** omits it from an
+  approved card. Discussion comments do not act as verdicts;
 - if I change my mind about a whole findings artifact I already approved, say
   so and `revise_artifact` it with `mode: "retract"` — in a PR-review session
   that un-arms it, and it can't be posted after that;

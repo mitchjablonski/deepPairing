@@ -41,5 +41,5 @@ export function authorizeDurableReview(
       sessionId: state.sessionId, artifacts: state.artifacts, findingVerdicts: stableFindingVotes(state),
     }),
   };
-  return { payload, identity, omittedFindings: auth.omittedFindings };
+  return { payload, identity, omittedFindings: auth.omittedFindings, revisionRequestedFindings: auth.revisionRequestedFindings };
 }

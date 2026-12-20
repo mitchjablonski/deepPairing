@@ -194,13 +194,17 @@ describe("#344 M1 — the real CLI refuses a typo without creating a session or 
     fs.writeFileSync(path.join(projectSession, "artifacts.json"), JSON.stringify([{
       id: "a1", sessionId: "s_real", type: "research", version: 1, parentId: null, status: "approved", title: "A review",
       agentReasoning: null, createdAt: at, updatedAt: at,
-      content: { summary: "s", findings: [makeFinding("Leave this out", 1), makeFinding("Keep this one", 2)] },
+      content: { summary: "s", findings: [makeFinding("Leave this out", 1), makeFinding("Keep this one", 2), makeFinding("Needs a different anchor", 3)] },
     }]));
     const commentsPath = path.join(projectSession, "comments.json");
     const recordedVerdict = [{
       id: "vote", sessionId: "s_real", author: "human", parentCommentId: null,
       target: { artifactId: "a1", sectionId: "verdict", findingIndex: 0 },
       content: "Rejected: this is covered already", acknowledged: false, createdAt: at,
+    }, {
+      id: "revise-vote", sessionId: "s_real", author: "human", parentCommentId: null,
+      target: { artifactId: "a1", sectionId: "verdict", findingIndex: 2 },
+      content: "Needs revision", acknowledged: false, createdAt: at,
     }];
     const gh = path.join(tmp, "bin", "gh");
     fs.writeFileSync(gh, `#!/usr/bin/env node
@@ -220,9 +224,11 @@ if (!args.includes("POST")) {
     const result = runCli(["post-pr-review", "https://github.com/acme/widgets/pull/42", "--session-id", "s_real"]);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("Omitted 1 individually rejected finding.");
+    expect(result.stdout).toContain("Omitted 1 finding you asked to revise.");
     expect(ghInvocations()).toHaveLength(1);
     const payload = JSON.parse(ghInvocations()[0]!);
     expect(payload.body).not.toContain("Leave this out");
+    expect(payload.body).not.toContain("Needs a different anchor");
     expect(payload.comments).toHaveLength(1);
     expect(payload.comments[0].body).toContain("Keep this one");
   });
