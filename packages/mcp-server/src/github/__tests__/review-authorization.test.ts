@@ -1145,7 +1145,7 @@ describe("R1 (#279) fix 4 — an internal-audience finding is never posted", () 
 
 describe("R1 (#279) fix 5 — the posted body carries no session id and no folder name", () => {
   const folderSession = (artifacts: Artifact[]) =>
-    ({ sessionId: "session_my-secret-client-project_ab12cd", artifacts, comments: [], decisions: [], planReviews: [] });
+    session(artifacts, { sessionId: "session_my-secret-client-project_ab12cd" });
 
   for (const event of ["COMMENT", "REQUEST_CHANGES", "APPROVE"] as const) {
     it(`${event}: the body has no "session_" and no folder token`, () => {

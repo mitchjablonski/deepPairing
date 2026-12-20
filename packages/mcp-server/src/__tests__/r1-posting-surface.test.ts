@@ -217,7 +217,8 @@ describe("R1 F1 — a WARM daemon store sees a post the CLI's separate store mad
     const store = fx.track(new FileStore(fx.dir, "s_same"));
     seedApproved(store);
     store.recordPostedReview({
-      pr: "42", prNumber: 42, event: "COMMENT", reviewId: 1, url: "u",
+      pr: "42", prNumber: 42, event: "COMMENT", reviewId: 1,
+      url: "https://github.com/acme/widgets/pull/42#pullrequestreview-1",
       postedAt: new Date().toISOString(), commentCount: 1,
     });
     expect(authorizeReviewPost(store.getReviewPostState(), { event: "COMMENT", pr: "42" }).ok).toBe(false);
