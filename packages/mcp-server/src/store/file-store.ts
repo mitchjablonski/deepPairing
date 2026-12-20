@@ -90,9 +90,13 @@ const DeliveryCommentFields = RetirementCommentFields.extend({
 // Posting reads rows older versions wrote without a session id. Verdict rows
 // still have to satisfy the full CommentSchema (readPostingVerdicts).
 const PostingCommentFields = DeliveryCommentFields.extend({ sessionId: z.string().optional() });
-// What every saved row needs to be merged by id. A new verdict keeps the rest
-// of an older row untouched, as the ordinary comment writer does.
-const SavedCommentFields = z.object({ id: z.string().min(1) }).passthrough();
+// Enough to merge a row by id and show it without losing anything: unique ids
+// (checked below), a usable target and no other session's owner. Older rows may
+// lack the rest. A new verdict saves beside them and leaves them as they were.
+const MergeableCommentFields = z.object({
+  id: z.string().min(1), sessionId: z.string().optional(),
+  target: z.object({ artifactId: z.string().min(1) }).passthrough(),
+}).passthrough();
 
 class IncompleteFindingHistoryError extends Error {
   constructor() {
@@ -104,7 +108,7 @@ class IncompleteFindingHistoryError extends Error {
 
 function isFindingTriage(c: Comment): boolean {
   return c.author === "human" && c.parentCommentId == null &&
-    c.target?.sectionId === "verdict" && c.target.findingIndex != null;
+    c.target.sectionId === "verdict" && c.target.findingIndex != null;
 }
 
 /** #486 — one cross-project mirror refused by a busy ledger lock, queued in
@@ -808,12 +812,16 @@ export class FileStore implements IStore {
   private validateRetirementComments(raw: unknown, fields: z.ZodTypeAny = RetirementCommentFields): Comment[] {
     if (!Array.isArray(raw) || raw.some((c: unknown) => !fields.safeParse(c).success) ||
       new Set(raw.map((c: Comment) => c.id)).size !== raw.length ||
-      (fields !== SavedCommentFields && raw.some((c: Comment) => c.sessionId !== this.sessionId &&
-        !(fields === PostingCommentFields && c.sessionId === undefined)))) {
+      // A schema that requires an owner has already refused a missing one.
+      raw.some((c: Comment) => c.sessionId !== undefined && c.sessionId !== this.sessionId)) {
       throw Object.assign(new Error("Retirement feedback remains unreadable; original comments were not overwritten."), { code: "ERETIREMENTFEEDBACKUNKNOWN" });
     }
     // Validation only: preserve original records/unknown fields, never normalize.
     return raw as Comment[];
+  }
+
+  private isMergeable(raw: unknown): boolean {
+    try { this.validateRetirementComments(raw, MergeableCommentFields); return true; } catch { return false; }
   }
 
   private flushRecords<T>(
@@ -1850,7 +1858,7 @@ export class FileStore implements IStore {
       // response. Commit before returning or waking observers. Keep unrelated
       // pending comments and concurrent writers via the existing locked merge.
       const save = () => {
-        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, SavedCommentFields);
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, MergeableCommentFields);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
@@ -1859,7 +1867,7 @@ export class FileStore implements IStore {
         // it continues to block posting even after a restart.
         const floor = this.readFindingTriageFloor();
         if (floor === null) {
-          this.writeDurableComments([...merged, comment], filePath, diskBytes, { clearRetirementBlock: false });
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
           return;
         }
         // A warm writer can also know about legacy votes with no marker.
@@ -1876,7 +1884,7 @@ export class FileStore implements IStore {
         const floorPath = path.join(this.sessionDir(), "finding-verdict-count.json");
         writeJsonAtomic(floorPath, count + 1);
         try {
-          this.writeDurableComments([...merged, comment], filePath, diskBytes, { clearRetirementBlock: false });
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
         } catch (error) {
           writeJsonAtomic(floorPath, count);
           throw error;
@@ -2012,7 +2020,7 @@ export class FileStore implements IStore {
   }
 
   private readDurableComments(allowBuffered: boolean, fields: z.ZodTypeAny = RetirementCommentFields) {
-    const forFindingWrite = fields === SavedCommentFields;
+    const forFindingWrite = fields === MergeableCommentFields;
     const file = "comments.json";
     const filePath = path.join(this.sessionDir(), file);
     let diskBytes: string | undefined;
@@ -2023,13 +2031,14 @@ export class FileStore implements IStore {
       if (errorCode(error) !== "ENOENT" || !allowBuffered || (this.observedRecordFiles.has(file) && !forFindingWrite)) throw error;
     }
     const validate = (read: () => unknown) => {
-      try { return this.validateRetirementComments(read(), fields); }
+      let raw: unknown;
+      try { return this.validateRetirementComments(raw = read(), fields); }
       catch (error) {
         // Keep a subsequent ordinary timer flush from salvaging this exact
-        // malformed collection before the operator repairs it. A verdict or a
-        // posting check never owed that: refusing one must not also stop the
-        // person's ordinary comments from saving.
-        if (!forFindingWrite && fields !== PostingCommentFields) this.retirementFeedbackBlocked = true;
+        // malformed collection before the operator repairs it. Rows that merge
+        // without loss can't be laundered, so refusing them here must not also
+        // stop the person's ordinary comments from saving.
+        if (!this.isMergeable(raw)) this.retirementFeedbackBlocked = true;
         throw error;
       }
     };

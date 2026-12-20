@@ -193,6 +193,64 @@ describe("posting-specific fresh authorization state", () => {
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
+  it("saves new verdicts alongside ownerless legacy rows without making them postable", () => {
+    const original = seed(true);
+    original.addComment({ id: "note", artifactId: "a", content: "Old question", author: "human" });
+    triage(original, "rejected");
+    const path = file("comments.json");
+    const rows = JSON.parse(fs.readFileSync(path, "utf8")) as Record<string, unknown>[];
+    for (const row of rows) delete row.sessionId;
+    fs.writeFileSync(path, JSON.stringify(rows));
+    const writer = open();
+    expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
+    const saved = triage(writer, "next", "Needs revision");
+    expect(saved.sessionId).toBe("review");
+    expect(JSON.parse(fs.readFileSync(path, "utf8"))).toEqual([...rows, saved]);
+    expect(JSON.parse(fs.readFileSync(file("finding-verdict-count.json"), "utf8"))).toBe(2);
+    const reader = open();
+    expect(reader.getCommentsForArtifact("a").map(c => c.id)).toEqual(["note", "rejected", "next"]);
+    expect(() => reader.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it.each(["other", "", null, 7])("refuses an explicit invalid owner %j without changing history", (sessionId) => {
+    const writer = seed(true);
+    const row = triage(writer, "first");
+    const path = file("comments.json");
+    const bytes = JSON.stringify([{ ...row, sessionId }]);
+    fs.writeFileSync(path, bytes);
+    try {
+      expect(() => triage(writer, "next")).toThrow(/unreadable/i);
+      expect(fs.readFileSync(path, "utf8")).toBe(bytes);
+      expect(JSON.parse(fs.readFileSync(file("finding-verdict-count.json"), "utf8"))).toBe(1);
+    } finally {
+      fs.writeFileSync(path, JSON.stringify([row]));
+    }
+  });
+
+  it.each([
+    ["shares an id", (rows: Record<string, unknown>[]) => [...rows, { ...rows[0], target: { artifactId: "a" }, content: "Same id" }]],
+    ["has no id", (rows: Record<string, unknown>[]) => [...rows, { ...rows[0], id: undefined }]],
+    ["has no target", (rows: Record<string, unknown>[]) => [...rows, { id: "bare" }]],
+  ])("a row that %s can't make a rejection disappear", (_name, damage) => {
+    triage(seed(true), "rejected");
+    fs.unlinkSync(file("finding-verdict-count.json")); // as an older session
+    const good = fs.readFileSync(file("comments.json"), "utf8");
+    const damaged = JSON.stringify(damage(JSON.parse(good)));
+    const store = open();
+    fs.writeFileSync(file("comments.json"), damaged);
+    expect(() => store.getReviewPostState()).toThrow(/finding verdicts/i);
+    expect(() => triage(store, "vote", "Approved")).toThrow(/unreadable/i);
+    store.addComment({ id: "note", artifactId: "a", author: "human", content: "A later note" });
+    try { store.forceFlush(); } catch { /* refusing is the point */ }
+    expect(fs.readFileSync(file("comments.json"), "utf8")).toBe(damaged);
+    expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
+    // Repairing the file lets the waiting note save, and the rejection stands.
+    fs.writeFileSync(file("comments.json"), good);
+    store.forceFlush();
+    expect(open().getReviewPostState().findingVerdicts.map((c) => c.id)).toEqual(["rejected"]);
+    expect(open().getCommentsForArtifact("a").map((c) => c.id)).toEqual(["rejected", "note"]);
+  });
+
   it("keeps unrelated legacy feedback readable and refuses triage after disposal", () => {
     const store = seed(true);
     const note = store.addComment({ id: "legacy", artifactId: "a", content: "Old comment", author: "human" });
