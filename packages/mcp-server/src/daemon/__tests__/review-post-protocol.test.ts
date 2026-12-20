@@ -64,6 +64,18 @@ it("HTTP posting reads external revocation while UI hydration remains cached", a
   expect(broadcasts.every(event => (event as { type: string }).type === "agent_activity")).toBe(true);
 });
 
+it("returns current human finding triage without unrelated discussion in the posting snapshot", async () => {
+  local.createArtifact({ id: "a", type: "research", title: "Review", content: {} });
+  local.forceFlush();
+  const writer = fx.track(new FileStore(fx.dir, "s"));
+  writer.addComment({ id: "note", artifactId: "a", author: "human", content: "General note" });
+  writer.addComment({
+    id: "triage", artifactId: "a", author: "human", content: "Rejected: duplicate",
+    target: { findingIndex: 0, sectionId: "verdict" },
+  });
+  expect((await client.getReviewPostState()).findingVerdicts.map(c => c.id)).toEqual(["triage"]);
+});
+
 it("posting snapshot route requires bearer, project, and an existing session", async () => {
   const url = "/api/internal/sessions/s/review-post-state";
   const headers = { Authorization: `Bearer ${token}`, "X-Project-Hash": projectHashOf(fx.dir) };

@@ -195,13 +195,12 @@ describe("Q6 — review-pr.md carries the whole in-tandem arc, in order", () => 
     expect(postPr()).toContain("APPROVE");
   });
 
-  it("post-pr.md is honest that rejection is per-ARTIFACT, not per-finding", () => {
-    // There is no per-finding verdict in the product (grep: none). The old copy
-    // said "only the findings we landed on together get posted", which is only
-    // true if the pair revised the artifact. Say the actual mechanism.
+  it("post-pr.md requires card approval and explains which individual verdicts withhold findings", () => {
     const text = postPr();
     expect(text).toContain("revise_artifact");
-    expect(flat(text)).toMatch(/per-artifact/i);
+    expect(flat(text)).toMatch(/from artifacts .*I approved/i);
+    expect(flat(text)).toMatch(/finding I mark .*Reject.* or .*Needs revision.* is omitted/i);
+    expect(flat(text)).toMatch(/discussion comment does not act as a verdict/i);
     expect(text).toMatch(/filePath.*lineStart|lineStart/);
   });
 

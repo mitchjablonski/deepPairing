@@ -88,6 +88,19 @@ const DeliveryCommentFields = RetirementCommentFields.extend({
   reanchors: z.array(z.object({}).passthrough()).optional(),
 });
 
+class IncompleteFindingHistoryError extends Error {
+  constructor() {
+    super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. " +
+      "Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. " +
+      "Check GitHub for an earlier post before sending again.");
+  }
+}
+
+function isFindingTriage(c: Comment): boolean {
+  return c.author === "human" && c.parentCommentId == null &&
+    c.target.sectionId === "verdict" && c.target.findingIndex != null;
+}
+
 /** #486 — one cross-project mirror refused by a busy ledger lock, queued in
  *  `.deeppairing/ledger-mirror-pending.json` for replay. */
 interface PendingLedgerMirror {
@@ -300,6 +313,9 @@ export class FileStore implements IStore {
   // Immutable snapshots identify local changes independently of filesystem mtimes.
   private recordBaselines: Record<string, string> = {};
   private observedRecordFiles = new Set<string>();
+  /** Posting reads do not refresh the hydration cache. Detect a verdict
+   * disappearing between two such reads even if this writer never added it. */
+  private observedFindingVerdicts = new Map<string, string>();
   private backedUpCorruption: Record<string, string> = {};
 
   // BB2 — held for FileStore.invalidateLedgerDigestCache, which is keyed
@@ -1707,7 +1723,11 @@ export class FileStore implements IStore {
       !params.target?.htmlAnchor && !params.suggestion && !params.ruleOut &&
       !this.comments.some((comment) => comment.id === params.id);
     if (reservations.length && !linkedVerdictFeedback) throw new ReservedVerdictFeedbackIdError();
-    const dupe = this.comments.find((c) => {
+    // A repeated triage action can reverse an intervening verdict. A text
+    // match inside the ordinary comment dedupe window is not a retry ID.
+    const findingTriage = params.author === "human" && params.parentCommentId == null &&
+      params.target?.sectionId === "verdict" && params.target.findingIndex != null;
+    const dupe = !findingTriage && this.comments.find((c) => {
       if (c.author !== params.author) return false;
       if (c.target.artifactId !== params.artifactId) return false;
       if (c.content !== params.content) return false;
@@ -1809,14 +1829,56 @@ export class FileStore implements IStore {
       // when the comment isn't a human comment on a page.
       ...(ruleOut ? { ruleOut } : {}),
       ...(linkedVerdictFeedback ? { verdictFeedback: true as const } : {}),
+      ...(findingTriage ? { findingTriageVersion: 1 as const } : {}),
       // #187 — spread so a normal draft-review comment is byte-identical on disk.
       ...(isFollowUp ? { followUp: true } : {}),
       answeredByCommentId: null,
       acknowledged: params.author === "agent",
       createdAt: new Date(now).toISOString(),
     };
-    this.comments.push(comment);
-    this.scheduleFlush();
+    if (findingTriage && !this.isDemoSession) {
+      this.assertWritable();
+      if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
+      // A separate CLI can post immediately after the UI receives this
+      // response. Commit before returning or waking observers. Keep unrelated
+      // pending comments and concurrent writers via the existing locked merge.
+      withSessionFlushLock(path.join(this.sessionDir(), ".flush.lock"), () => {
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
+        if (merged.some((c) => c.id === comment.id)) {
+          throw new Error("Finding verdict ID already exists. Refresh before trying again.");
+        }
+        // Missing history must stop *posting*, never the person's next vote.
+        // Carry any shortfall forward. Leave a malformed marker untouched so
+        // it continues to block posting even after a restart.
+        const floor = this.readFindingTriageFloor();
+        if (floor === null) {
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+          return;
+        }
+        // A warm writer can also know about legacy votes with no marker.
+        // Preserve evidence of their absence without resurrecting deleted rows.
+        const knownIds = new Set(this.observedFindingVerdicts.keys());
+        for (const rows of [baseline, merged]) {
+          for (const row of rows) if (isFindingTriage(row)) knownIds.add(row.id);
+        }
+        const count = Math.max(floor, knownIds.size);
+        // Reserve the lower bound first. The atomic comments rename is the
+        // commit point: no fallible sidecar write after the vote goes live.
+        // A crash in between (or a failed rollback) blocks posting until
+        // reconciled, rather than treating the missing verdict as permission.
+        const floorPath = path.join(this.sessionDir(), "finding-verdict-count.json");
+        writeJsonAtomic(floorPath, count + 1);
+        try {
+          this.writeDurableComments([...merged, comment], filePath, diskBytes);
+        } catch (error) {
+          writeJsonAtomic(floorPath, count);
+          throw error;
+        }
+      });
+    } else {
+      this.comments.push(comment);
+      this.scheduleFlush();
+    }
     if (params.author === "human") this.notifyFeedbackWaiters();
     return comment;
   }
@@ -1928,13 +1990,15 @@ export class FileStore implements IStore {
     return { artifacts: artifacts as Artifact[], merged, filePath, diskBytes, current };
   }
 
-  private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields) {
+  private readDurableComments(allowBuffered: boolean, fields = RetirementCommentFields, { forFindingWrite = false } = {}) {
     const file = "comments.json";
     const filePath = path.join(this.sessionDir(), file);
     let diskBytes: string | undefined;
     try { diskBytes = fs.readFileSync(filePath, "utf8"); }
     catch (error) {
-      if (errorCode(error) !== "ENOENT" || this.observedRecordFiles.has(file) || !allowBuffered) throw error;
+      // Only the triage writer reserves the missing votes in its durable
+      // lower bound. No other caller can continue after observed file loss.
+      if (errorCode(error) !== "ENOENT" || !allowBuffered || (this.observedRecordFiles.has(file) && !forFindingWrite)) throw error;
     }
     const validate = (read: () => unknown) => {
       try { return this.validateRetirementComments(read(), fields); }
@@ -5183,6 +5247,56 @@ export class FileStore implements IStore {
 
   // --- Full state (for web UI hydration) ---
 
+  /** Legacy sessions can legitimately have no comments file. Once this
+   * writer has acknowledged triage, a fresh CLI must detect a lost file
+   * even without a previous read in this process. Called under flush lock. */
+  private readFindingTriageFloor(): number | null {
+    let raw: string;
+    try { raw = fs.readFileSync(path.join(this.sessionDir(), "finding-verdict-count.json"), "utf8"); }
+    catch (error) {
+      if (errorCode(error) === "ENOENT") return 0;
+      throw error;
+    }
+    let floor: unknown;
+    try { floor = JSON.parse(raw); }
+    catch { return null; }
+    return typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+  }
+
+  /** Caller holds the session flush lock. A pending or lost local verdict
+   * cannot be reconciled by guessing which writer saw the human last. */
+  private readPostingVerdicts(): Comment[] {
+    try {
+      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
+      if (diskBytes !== undefined) this.observedRecordFiles.add("comments.json");
+      const rows = disk.filter(isFindingTriage);
+      const floor = this.readFindingTriageFloor();
+      if (floor === null || rows.length < floor) throw new IncompleteFindingHistoryError();
+      const identity = (c: Comment) => JSON.stringify([
+        c.target.artifactId, c.target.findingIndex, c.target.evidenceIndex, c.target.lineStart, c.content, c.createdAt, c.findingTriageVersion,
+      ]);
+      const persisted = new Map(rows.map((c) => [c.id, identity(c)]));
+      for (const [id, prior] of this.observedFindingVerdicts) {
+        if (prior !== persisted.get(id)) throw new Error("Previously observed finding verdict changed");
+      }
+      for (const c of rows) {
+        if (!CommentSchema.safeParse(c).success || (c.target.findingIndex ?? -1) < 0) {
+          throw new Error("Malformed finding verdict");
+        }
+      }
+      for (const collection of [baseline, local]) {
+        for (const c of collection) {
+          if (isFindingTriage(c) && identity(c) !== persisted.get(c.id)) throw new Error("Unsettled finding verdict");
+        }
+      }
+      this.observedFindingVerdicts = persisted;
+      return rows;
+    } catch (error) {
+      if (error instanceof IncompleteFindingHistoryError) throw error;
+      throw new Error("Cannot verify durable finding verdicts for this PR review. Refresh the session and check the findings before posting.");
+    }
+  }
+
   /** Read permission-bearing state under the cooperating writers' claim without
    * flushing or changing the live cache/baselines. UI hydration stays cheap. */
   getReviewPostState() {
@@ -5229,8 +5343,9 @@ export class FileStore implements IStore {
         }
         const artifacts = mergeArtifactRecords(baseline, this.artifacts, disk, value => value.id);
         return JSON.parse(JSON.stringify({
-          sessionId: this.sessionId, artifacts, postedReviews: this.reviewPosts.readLegacyHistory(),
-        })) as { sessionId: string; artifacts: Artifact[]; postedReviews: PostedReviewRecord[] };
+          sessionId: this.sessionId, artifacts, findingVerdicts: this.readPostingVerdicts(),
+          postedReviews: this.reviewPosts.readLegacyHistory(),
+        })) as { sessionId: string; artifacts: Artifact[]; findingVerdicts: Comment[]; postedReviews: PostedReviewRecord[] };
       });
     } catch (error) {
       if (error instanceof SessionReviewConflictError) this.reviewConflict = error;

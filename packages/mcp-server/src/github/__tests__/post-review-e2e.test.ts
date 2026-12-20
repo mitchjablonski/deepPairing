@@ -263,7 +263,7 @@ function approvedExternalChangeset(): Artifact {
 }
 
 function sessionState(artifacts: Artifact[]) {
-  return { sessionId: "s_review", artifacts, comments: [], decisions: [], planReviews: [] };
+  return { sessionId: "s_review", artifacts, findingVerdicts: [], comments: [], decisions: [], planReviews: [] };
 }
 
 function payloadFor(findings: unknown[], event?: GitHubReviewPayload["event"]): GitHubReviewPayload {
