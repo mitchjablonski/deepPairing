@@ -1,3 +1,4 @@
+import { errorMessage } from "@deeppairing/shared";
 import type { GitHubReviewPayload } from "../export/format-markdown.js";
 import {
   reviewPostDigest, reviewPostIdentitySchema, validateReviewPostResult,
@@ -20,7 +21,7 @@ export class ReviewPostNotSentError extends Error {
   constructor(readonly operationId: string, cause: unknown, readonly reservationReleased: boolean) {
     super(`Review operation ${operationId} did not start its POST. ` +
       (reservationReleased ? "Its reservation was released; re-check authorization before trying again." :
-        "Its local reservation needs inspection before trying again."), { cause });
+        "Its local reservation needs inspection before trying again.") + " " + errorMessage(cause), { cause });
     this.name = "ReviewPostNotSentError";
   }
 }

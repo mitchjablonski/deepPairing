@@ -22,9 +22,8 @@ out to GitHub, and refuses if they aren't there. So if it comes back refusing:
   anything.
 - **findings marked `audience: "internal"`** never post either. Anything read
   out of my ledger or my past sessions is mine, not the author's business.
-- To drop one finding and keep the rest, `revise_artifact` first: rejection is
-  per-artifact, so a finding I waved off still posts if it's sitting inside a
-  live artifact.
+- A finding I reject with its finding-level verdict control is omitted from
+  an approved card. A discussion comment does not act as a verdict.
 - **"actually, don't send that one"** on a whole artifact I already approved:
   `revise_artifact` with `mode: "retract"`. In a PR-review session that un-arms
   it — approval is what armed it — and it can't be posted afterwards.

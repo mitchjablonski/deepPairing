@@ -18,9 +18,11 @@ export function authorizeDurableReview(
     target, event: auth.event,
     ...(auth.reviewedHeadSha ? { reviewedHeadSha: auth.reviewedHeadSha } : {}),
     payloadDigest: reviewPostDigest(payload),
-    // These are the gate's permission-bearing inputs. Deliberately conservative:
-    // any artifact change during reservation requires fresh human-state review.
-    authorizationDigest: reviewPostDigest({ sessionId: state.sessionId, artifacts: state.artifacts }),
+    // Rechecks must also detect a late triage change, even when its finding
+    // produced the same rendered payload as another one.
+    authorizationDigest: reviewPostDigest({
+      sessionId: state.sessionId, artifacts: state.artifacts, findingVerdicts: state.findingVerdicts ?? [],
+    }),
   };
-  return { payload, identity };
+  return { payload, identity, omittedFindings: auth.omittedFindings };
 }

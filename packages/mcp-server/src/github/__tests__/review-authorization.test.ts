@@ -17,7 +17,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Artifact } from "@deeppairing/shared";
+import type { Artifact, Comment } from "@deeppairing/shared";
 import { authorizeReviewPost } from "../review-authorization.js";
 import { handlePostPrReview } from "../../mcp/tools/post-pr-review.js";
 import { ReviewPostJournal } from "../../store/review-post-journal.js";
@@ -180,22 +180,158 @@ function findingsAt(id: string, severity: string, status = "approved"): Artifact
 }
 
 const session = (artifacts: Artifact[], extra: Record<string, unknown> = {}) =>
-  ({ sessionId: "s1", artifacts, comments: [], decisions: [], planReviews: [], ...extra });
+  ({ sessionId: "s1", artifacts, findingVerdicts: [], comments: [], decisions: [], planReviews: [], ...extra });
 /** R1 — a FAKE store, not a mock: what recordPostedReview writes is what the
  *  next getFullState hands back, exactly like FileStore's sidecar. That is what
  *  makes "call the tool twice, the second refuses" a real end-to-end pin. */
-const ctxFor = (artifacts: Artifact[]) => {
+const ctxFor = (artifacts: Artifact[], findingVerdicts: Comment[] = [], onSending?: () => void) => {
   const postedReviews: unknown[] = [];
   const project = fs.mkdtempSync(path.join(binDir, "session-"));
   fs.mkdirSync(path.join(project, ".deeppairing", "sessions", "s1"), { recursive: true });
+  const reviewPosts = new ReviewPostJournal(project, "s1");
+  if (onSending) {
+    const markSending = reviewPosts.markSending.bind(reviewPosts);
+    reviewPosts.markSending = (...args) => {
+      markSending(...args);
+      onSending();
+    };
+  }
   return {
     store: {
-      reviewPosts: new ReviewPostJournal(project, "s1"),
-      getReviewPostState: async () => session(artifacts, postedReviews.length ? { postedReviews } : {}),
+      reviewPosts,
+      getReviewPostState: async () => session(artifacts, { findingVerdicts, ...(postedReviews.length ? { postedReviews } : {}) }),
       recordPostedReview: async (r: unknown) => { postedReviews.push(r); },
     },
   } as never;
 };
+
+function vote(artifact: Artifact, overrides: Partial<Comment> = {}): Comment {
+  return {
+    id: "vote", sessionId: artifact.sessionId, author: "human", parentCommentId: null,
+    target: { artifactId: artifact.id, sectionId: "verdict", findingIndex: 0 },
+    content: "Rejected: this is covered already", acknowledged: true,
+    createdAt: "2026-08-20T10:00:06.000Z",
+    ...overrides,
+  };
+}
+
+describe("human finding exclusions in outbound reviews", () => {
+  const pr = "https://github.com/acme/widgets/pull/42";
+  const keep = () => findingsAt("keep", "low");
+  const drop = () => findings("drop", "approved");
+
+  it("removes the body summary and every inline entry for an excluded finding", async () => {
+    const rejected = drop();
+    const stored = (rejected.content.findings as Array<{ evidence: typeof EVIDENCE }>)[0]!;
+    stored.evidence = [...EVIDENCE, { ...EVIDENCE[0]!, lineStart: 9, lineEnd: 9 }];
+    const result = await handlePostPrReview(ctxFor([rejected, keep()], [vote(rejected)]), { pr });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0]?.text).toContain("Omitted 1 individually rejected finding.");
+    const [post] = apiCalls();
+    expect(apiCalls()).toHaveLength(1);
+    const payload = JSON.parse(post!.stdin);
+    expect(payload.body).toContain("A low note");
+    expect(payload.body).not.toContain("Refresh races the write");
+    expect(payload.body).not.toContain(rejected.title);
+    expect(payload.comments).toHaveLength(1);
+    expect(payload.comments[0].body).toContain("A low note");
+  });
+
+  it("gates REQUEST_CHANGES on the remaining findings", () => {
+    const rejected = drop();
+    const auth = authorizeReviewPost(
+      session([rejected, keep()], { findingVerdicts: [vote(rejected)] }),
+      { pr, event: "REQUEST_CHANGES" },
+    );
+    expect(auth).toMatchObject({ ok: false, reason: expect.stringMatching(/outgoing findings is "low".*Omitted 1 individually rejected finding/) });
+  });
+
+  it("requires the same changeset approval for an APPROVE with every finding dropped", () => {
+    const rejected = drop();
+    const findingVerdicts = [vote(rejected)];
+    const state = session([rejected, changeset("cs", "approved", true)], { findingVerdicts });
+    expect(authorizeReviewPost(state, { pr, event: "APPROVE" })).toMatchObject({
+      ok: true, omittedFindings: 1, payload: { event: "APPROVE", commit_id: REVIEWED_SHA, comments: [] },
+    });
+    expect(authorizeReviewPost(state, { pr, event: "COMMENT" })).toMatchObject({
+      ok: false, reason: expect.stringContaining("Omitted 1 individually rejected finding."),
+    });
+    expect(authorizeReviewPost(session([rejected, changeset("cs", "draft", true)], { findingVerdicts }), {
+      pr, event: "APPROVE",
+    })).toMatchObject({ ok: false, reason: expect.stringContaining("has not approved the PR changeset") });
+  });
+
+  it("does not let an individual approval release a draft card", () => {
+    const draft = findings("draft", "draft");
+    const auth = authorizeReviewPost(session([draft, keep()], {
+      findingVerdicts: [vote(draft, { content: "Approved" })],
+    }), { pr, event: "COMMENT" });
+    expect(auth).toMatchObject({ ok: false, reason: expect.stringContaining("has not given a verdict") });
+  });
+
+  it("refuses when the verdict projection is missing", () => {
+    expect(authorizeReviewPost({ sessionId: "s1", artifacts: [drop()] }, { pr, event: "COMMENT" }))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("finding verdicts are unavailable") });
+  });
+
+  it("carries an exact rejection across reorder and ignores replies and ordinary comments", () => {
+    const old = findings("old", "superseded");
+    const next = findings("next", "approved");
+    next.version = 2;
+    next.parentId = old.id;
+    next.content.findings = [
+      (keep().content.findings as unknown[])[0],
+      (old.content.findings as unknown[])[0],
+    ];
+    const rejection = vote(old);
+    const later = { createdAt: "2026-08-20T10:00:15.000Z", content: "Approved" };
+    const findingVerdicts = [
+      rejection,
+      vote(next, { ...later, id: "reply", parentCommentId: rejection.id, target: { artifactId: next.id, sectionId: "verdict", findingIndex: 1 } }),
+      vote(next, { ...later, id: "prose", target: { artifactId: next.id, findingIndex: 1 } }),
+    ];
+    const auth = authorizeReviewPost(session([old, next], { findingVerdicts }), { pr, event: "COMMENT" });
+    expect(auth).toMatchObject({ ok: true, omittedFindings: 1 });
+    if (!auth.ok) throw new Error(auth.reason);
+    expect(auth.payload.comments).toHaveLength(1);
+    expect(auth.payload.body).toContain("A low note");
+    expect(auth.payload.body).not.toContain("Refresh races the write");
+  });
+
+  it("refuses when an earlier rejection has ambiguous matches in a replacement", () => {
+    const old = findings("old", "superseded");
+    const next = findings("next", "approved");
+    next.version = 2;
+    next.parentId = old.id;
+    const items = next.content.findings as unknown[];
+    next.content.findings = [...items, ...items];
+    expect(authorizeReviewPost(session([old, next], { findingVerdicts: [vote(old)] }), { pr, event: "COMMENT" }))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("ambiguous match across revisions") });
+  });
+
+  it("distinguishes a tie, a legacy dedupe overlap, and a fresh non-rejection", () => {
+    const artifact = drop();
+    const rejection = vote(artifact);
+    const approval = (createdAt: string) => vote(artifact, { id: "approve", content: "Approved", createdAt });
+    const authorize = (createdAt: string) => authorizeReviewPost(
+      session([artifact], { findingVerdicts: [rejection, approval(createdAt)] }), { pr, event: "COMMENT" },
+    );
+    expect(authorize(rejection.createdAt)).toMatchObject({ ok: false, reason: expect.stringContaining("same timestamp") });
+    expect(authorize("2026-08-20T10:00:10.999Z")).toMatchObject({
+      ok: false, reason: expect.stringContaining("legacy duplicate-comment window"),
+    });
+    expect(authorize("2026-08-20T10:00:11.000Z")).toMatchObject({ ok: true, omittedFindings: 0 });
+  });
+
+  it("starts no POST after a late rejection during the durable sending transition", async () => {
+    const artifact = drop();
+    const verdicts: Comment[] = [];
+    const result = await handlePostPrReview(ctxFor([artifact, keep()], verdicts, () => verdicts.push(vote(artifact))), { pr });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("changed during the sending transition");
+    expect(apiCalls()).toHaveLength(0);
+  });
+});
 
 // --- (a) nothing unruled may post -------------------------------------------
 
