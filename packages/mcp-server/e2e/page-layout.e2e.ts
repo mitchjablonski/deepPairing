@@ -116,7 +116,8 @@ test("the page stays where it is while the section name changes", async ({ page 
         await expect(pane.getByTestId("page-outline-here")).toHaveText(`${i + 2}/5 ${name}`);
         tops.push(Math.round((await pane.locator("iframe").boundingBox())!.y));
       }
-      expect(new Set(tops).size, `frame tops at ${width}: ${tops.join(", ")}`).toBe(1);
+      // A wrapped name would move it by a whole line; 1px is rounding while the page settles.
+      expect(Math.max(...tops) - Math.min(...tops), `frame tops at ${width}: ${tops.join(", ")}`).toBeLessThanOrEqual(1);
     }
   } finally {
     await daemon.close(info);
