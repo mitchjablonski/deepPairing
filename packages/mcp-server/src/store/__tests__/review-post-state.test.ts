@@ -5,6 +5,7 @@ import { FileStore } from "../file-store.js";
 import { SessionReviewConflictError } from "../session-records.js";
 import { withGlobalStore, type GlobalStoreFixture } from "../../__tests__/global-store-fixture.js";
 import { executeDurableReviewPost } from "../../github/durable-review-post.js";
+import { authorizeDurableReview } from "../../github/authorized-durable-review.js";
 import type { DurableReviewPostStore } from "../../github/durable-review-post.js";
 import { reviewPostDigest } from "../review-post-journal.js";
 
@@ -214,6 +215,60 @@ describe("posting-specific fresh authorization state", () => {
     }
     expect(journal.list()).toHaveLength(1);
     expect(() => store.getReviewPostState()).toThrow(/history is unreadable or invalid/);
+  });
+
+  it.each([
+    { record: "artifact", name: "artifacts.json", reason: /malformed persisted artifacts/ },
+    { record: "human finding verdict", name: "comments.json", reason: /cannot verify durable finding verdicts/i },
+  ])("refuses an omitted-owner $record before posting", async ({ name, reason }) => {
+    const store = open();
+    store.createArtifact({
+      id: "a", type: "research", title: "Approved review",
+      content: { summary: "Reviewed text", findings: [3, 4].map((lineStart) => ({
+        category: "Review", title: `Line ${lineStart}`, detail: "Review note", significance: "medium",
+        evidence: [{ filePath: "src/worker.ts", lineStart, snippet: "work()", explanation: "Evidence" }],
+      })) },
+    });
+    store.updateArtifactStatus("a", "approved", "ui_approve_button");
+    store.forceFlush();
+    triage(store, "rejected");
+
+    const prepared = { target: "https://github.com/acme/widgets/pull/42", currentHeadSha: "a".repeat(40) };
+    const authorize = () => authorizeDurableReview(store.getReviewPostState(), { event: "COMMENT", repost: false }, prepared);
+    const { payload, identity } = authorize();
+    expect(payload.comments.map((comment) => comment.line)).toEqual([4]);
+
+    const original = fs.readFileSync(file(name), "utf8");
+    const [record, ...rest] = JSON.parse(original) as Record<string, unknown>[];
+    const ownerless = JSON.stringify([{ ...record, sessionId: undefined }, ...rest]);
+    fs.writeFileSync(file(name), ownerless);
+    const cold = open();
+    expect(() => cold.getReviewPostState()).toThrow(reason);
+    expect(fs.readFileSync(file(name), "utf8")).toBe(ownerless);
+    fs.writeFileSync(file(name), original);
+
+    // The fresh authorization after markSending must refuse even when the
+    // operation initially had a valid payload. No network function is used.
+    const journal = store.reviewPosts;
+    const markSending = journal.markSending.bind(journal);
+    const spy = vi.spyOn(journal, "markSending").mockImplementation((lease, value) => {
+      markSending(lease, value);
+      fs.writeFileSync(file(name), ownerless);
+    });
+    const send = vi.fn(async () => { throw new Error("Must not send"); });
+    try {
+      await expect(executeDurableReviewPost({
+        store: journal, payload, identity, repost: false, reauthorize: () => authorize().identity, send,
+      })).rejects.toMatchObject({
+        reservationReleased: true,
+        cause: expect.objectContaining({ message: expect.stringMatching(reason) }),
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(journal.list()).toMatchObject([{ state: "failed", unsentRelease: { priorState: "sending" } }]);
+      expect(fs.readFileSync(file(name), "utf8")).toBe(ownerless);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("observes external revocation without an artifact mutation or a helpful forceFlush", () => {
