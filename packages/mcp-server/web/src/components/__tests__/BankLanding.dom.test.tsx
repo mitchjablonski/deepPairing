@@ -7,7 +7,7 @@
  * with one project and one thread) is the over-correction.
  */
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
 import { setAdapterFactoryForTests } from "../../lib/connection-adapter";
 import { useContextBankStore } from "../../stores/contextBank";
@@ -313,7 +313,7 @@ function makeArtifact(
 }
 
 describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
-  it("falls back with toast when a stale session is paired with a foreign artifact and replay fails", async () => {
+  it("shows a notice when a stale session is paired with a foreign artifact and replay fails", async () => {
     window.history.replaceState({}, "", "/?session=s_stale&artifact=art_foreign");
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
@@ -326,21 +326,13 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     render(<App />);
 
     await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
-    await waitFor(() =>
-      expect(useToastStore.getState().toasts).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: "info",
-            title: "Artifact not found in this session",
-            body: "Showing the session view instead.",
-          }),
-        ]),
-      ),
-    );
+    const notice = await screen.findByTestId("artifact-link-notice");
+    expect(notice).toHaveTextContent("Artifact not found in this session");
+    expect(notice).toHaveTextContent("ask for a link that includes the session");
     expect(useArtifactStore.getState().selectedArtifactId).not.toBe("art_foreign");
   });
 
-  it("ignores foreign artifacts when stale-session replay succeeds and falls back with toast", async () => {
+  it("ignores foreign artifacts when stale-session replay succeeds and shows a notice", async () => {
     window.history.replaceState({}, "", "/?session=s_stale&artifact=art_foreign");
     stubDaemon(oneProject, [{ sessionId: "s_live" }]);
     useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
@@ -357,17 +349,9 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     render(<App />);
 
     await waitFor(() => expect(openSessionReplay).toHaveBeenCalledWith("s_stale", undefined, { ownsNavigation: expect.any(Function), onCommit: expect.any(Function) }));
-    await waitFor(() =>
-      expect(useToastStore.getState().toasts).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: "info",
-            title: "Artifact not found in this session",
-            body: "Showing the session view instead.",
-          }),
-        ]),
-      ),
-    );
+    const notice = await screen.findByTestId("artifact-link-notice");
+    expect(notice).toHaveTextContent("Artifact not found in this session");
+    expect(notice).toHaveTextContent("ask for a link that includes the session");
     expect(useArtifactStore.getState().selectedArtifactId).toBe("art_stale");
   });
 
@@ -479,31 +463,29 @@ describe("#838 slice 1 deep-link isolation and ?history= preservation", () => {
     expect(useArtifactStore.getState().agentFilter).toBe("all");
   });
 
-  it("rejects foreign aggregate artifacts on a hydrated live session", async () => {
-    window.history.replaceState({}, "", "/?session=s_live&artifact=art_foreign");
-    stubDaemon(oneProject, [{ sessionId: "s_live" }]);
-    useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
-    useArtifactStore.setState({
-      artifacts: [makeArtifact("art_live", "s_live"), makeArtifact("art_foreign", "s_other")],
-      selectedArtifactId: "art_live",
-    } as never);
+  it.each(["/?artifact=art_foreign", "/?session=s_live&artifact=art_foreign"])(
+    "ignores foreign aggregate artifacts for %s and leaves a dismissible notice",
+    async (url) => {
+      window.history.replaceState({}, "", url);
+      stubDaemon(oneProject, [{ sessionId: "s_live" }]);
+      useConnectionStore.setState({ sessionId: "s_live", hydrated: true, connected: true } as never);
+      useArtifactStore.setState({
+        artifacts: [makeArtifact("art_live", "s_live"), makeArtifact("art_foreign", "s_other")],
+        selectedArtifactId: "art_live",
+      } as never);
 
-    render(<App />);
+      render(<App />);
 
-    await waitFor(() =>
-      expect(useToastStore.getState().toasts).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: "info",
-            title: "Artifact not found in this session",
-            body: "Showing the session view instead.",
-          }),
-        ]),
-      ),
-    );
-    expect(openSessionReplay).not.toHaveBeenCalled();
-    expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live");
-  });
+      const notice = await screen.findByTestId("artifact-link-notice");
+      expect(notice).toHaveTextContent("Artifact not found in this session");
+      expect(notice).toHaveTextContent("ask for a link that includes the session");
+      expect(openSessionReplay).not.toHaveBeenCalled();
+      expect(useArtifactStore.getState().selectedArtifactId).toBe("art_live");
+      expect(useToastStore.getState().toasts.some((toast) => toast.title === "Artifact not found in this session")).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss artifact link notice" }));
+      expect(screen.queryByTestId("artifact-link-notice")).not.toBeInTheDocument();
+    },
+  );
 
   it("preserves explicit ?history= behavior without starting live bootstrap or bank checks", async () => {
     window.history.replaceState({}, "", "/?history=s_ended&artifact=art_1");
