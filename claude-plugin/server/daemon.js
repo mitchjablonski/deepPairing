@@ -31560,6 +31560,12 @@ var DeliveryCommentFields = RetirementCommentFields.extend({
   // #727 — delivery compares the re-anchor count, so it must be a list.
   reanchors: external_exports.array(external_exports.object({}).passthrough()).optional()
 });
+var PostingCommentFields = DeliveryCommentFields.extend({ sessionId: external_exports.string().optional() });
+var MergeableCommentFields = external_exports.object({
+  id: external_exports.string().min(1),
+  sessionId: external_exports.string().optional(),
+  target: external_exports.object({ artifactId: external_exports.string().min(1) }).passthrough()
+}).passthrough();
 var IncompleteFindingHistoryError = class extends Error {
   constructor() {
     super("Cannot verify durable finding verdicts. This session's history is incomplete. You can keep reviewing here, but posting is blocked. Recover the missing comments from a session backup, or start a fresh review of the same PR and commit and obtain new approvals. Check GitHub for an earlier post before sending again.");
@@ -32097,10 +32103,19 @@ var FileStore = class _FileStore {
   /** An uncertain attempt must announce its truth once a retry confirms persistence. */
   unannouncedRetirements = /* @__PURE__ */ new Map();
   validateRetirementComments(raw2, fields = RetirementCommentFields) {
-    if (!Array.isArray(raw2) || raw2.some((c) => !fields.safeParse(c).success) || new Set(raw2.map((c) => c.id)).size !== raw2.length || raw2.some((c) => c.sessionId !== this.sessionId)) {
+    if (!Array.isArray(raw2) || raw2.some((c) => !fields.safeParse(c).success) || new Set(raw2.map((c) => c.id)).size !== raw2.length || // A schema that requires an owner has already refused a missing one.
+    raw2.some((c) => c.sessionId !== void 0 && c.sessionId !== this.sessionId)) {
       throw Object.assign(new Error("Retirement feedback remains unreadable; original comments were not overwritten."), { code: "ERETIREMENTFEEDBACKUNKNOWN" });
     }
     return raw2;
+  }
+  isMergeable(raw2) {
+    try {
+      this.validateRetirementComments(raw2, MergeableCommentFields);
+      return true;
+    } catch {
+      return false;
+    }
   }
   flushRecords(file2, local, key2, salvage, optional2 = false, merge2 = mergeSessionRecords) {
     const baseline = this.recordBaselines[file2] ?? "[]";
@@ -32899,7 +32914,7 @@ var FileStore = class _FileStore {
       this.assertWritable();
       if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
       const save2 = () => {
-        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, DeliveryCommentFields, { forFindingWrite: true });
+        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, MergeableCommentFields);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
@@ -33026,7 +33041,8 @@ var FileStore = class _FileStore {
     if (current?.digest !== proof.digest) throw new PageRevisionFeedbackConflictError("Page revision feedback no longer matches its receipt.");
     return { artifacts, merged, filePath, diskBytes, current };
   }
-  readDurableComments(allowBuffered, fields = RetirementCommentFields, { forFindingWrite = false } = {}) {
+  readDurableComments(allowBuffered, fields = RetirementCommentFields) {
+    const forFindingWrite = fields === MergeableCommentFields;
     const file2 = "comments.json";
     const filePath = path20.join(this.sessionDir(), file2);
     let diskBytes;
@@ -33036,10 +33052,11 @@ var FileStore = class _FileStore {
       if (errorCode(error51) !== "ENOENT" || !allowBuffered || this.observedRecordFiles.has(file2) && !forFindingWrite) throw error51;
     }
     const validate = (read) => {
+      let raw2;
       try {
-        return this.validateRetirementComments(read(), fields);
+        return this.validateRetirementComments(raw2 = read(), fields);
       } catch (error51) {
-        this.retirementFeedbackBlocked = true;
+        if (!this.isMergeable(raw2)) this.retirementFeedbackBlocked = true;
         throw error51;
       }
     };
@@ -35773,7 +35790,7 @@ var FileStore = class _FileStore {
    * cannot be reconciled by guessing which writer saw the human last. */
   readPostingVerdicts() {
     try {
-      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, DeliveryCommentFields);
+      const { disk, baseline, local, diskBytes } = this.readDurableComments(true, PostingCommentFields);
       if (diskBytes !== void 0) this.observedRecordFiles.add("comments.json");
       const rows = disk.filter(isFindingTriage);
       const floor = this.readFindingTriageFloor();

@@ -43196,6 +43196,12 @@ var DeliveryCommentFields = RetirementCommentFields.extend({
   // #727 — delivery compares the re-anchor count, so it must be a list.
   reanchors: external_exports.array(external_exports.object({}).passthrough()).optional()
 });
+var PostingCommentFields = DeliveryCommentFields.extend({ sessionId: external_exports.string().optional() });
+var MergeableCommentFields = external_exports.object({
+  id: external_exports.string().min(1),
+  sessionId: external_exports.string().optional(),
+  target: external_exports.object({ artifactId: external_exports.string().min(1) }).passthrough()
+}).passthrough();
 var MIRROR_QUEUE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
 var ParentSupersededError = class extends Error {
   constructor(parentId, successorId, successorVersion, successorFromFile) {
