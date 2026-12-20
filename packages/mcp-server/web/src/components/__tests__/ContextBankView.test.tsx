@@ -350,6 +350,19 @@ describe("ContextBankView — decision triage", () => {
     expect(screen.getByTestId("bank-switch-to-act").textContent).toMatch(/switch to beta to act/i);
   });
 
+  it("offers a retry when a switch target is unavailable without declaring the project offline", async () => {
+    const bank = withDecision({ projectRoot: OTHER, projectName: "beta" });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) =>
+      new Response(JSON.stringify(String(input).includes("/api/projects") ? { projects: [] } : bank))));
+    render(<ContextBankView onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
+    await userEvent.click(screen.getByTestId("bank-switch-to-act"));
+    expect(useToastStore.getState().toasts[0]).toMatchObject({
+      title: "Can’t switch to beta yet",
+      body: expect.stringContaining("refreshing My active threads"),
+    });
+  });
+
   it("routes a cross-project switch at the owning daemon AND the right session", async () => {
     stubDaemon(withDecision({ projectRoot: OTHER, projectName: "beta", sessionId: "s_beta" }));
     const assign = vi.fn();

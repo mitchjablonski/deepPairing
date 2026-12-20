@@ -325,8 +325,8 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
     if (!host) {
       useToastStore.getState().push({
         kind: "info",
-        title: `No companion running for ${session.projectName}`,
-        body: `Start Claude Code in ${session.projectRoot} — the bank can read that project from disk, but only its own daemon can write to it.`,
+        title: `Can’t switch to ${session.projectName} yet`,
+        body: "Try again after refreshing My active threads. If the project is offline, start deepPairing in its folder.",
       });
       return;
     }
