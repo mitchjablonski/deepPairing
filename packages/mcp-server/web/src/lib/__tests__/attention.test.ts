@@ -357,6 +357,13 @@ describe("#430 slice 1 — the delegate brief is blocking", () => {
     const external = [page, diff({ reviewIntent: "external" })];
     expect(computeAttention({ artifacts: external, comments: {} }).next).toMatchObject({ id: "page" });
     expect(orderedPendingArtifacts(external).map((x) => x.id)).toEqual(["page", "diff"]);
+    // A revision of that page keeps its place in the queue.
+    const revised = [
+      { ...page, status: "superseded" as const },
+      diff({ reviewIntent: "external" }),
+      art("page", "draft", { id: "page2", parentId: "page", version: 2, createdAt: "2026-06-01T03:00:00.000Z" }),
+    ];
+    expect(orderedPendingArtifacts(revised).map((x) => x.id)).toEqual(["page2", "diff"]);
     const own = computeAttention({ artifacts: [page, diff({})], comments: {} });
     expect(own.next).toMatchObject({ id: "diff", kind: "review-blocking" });
   });

@@ -407,7 +407,7 @@ Words to the agent:
     paraphrase. The most grounded visual — prefer it over prose when you're
     saying "here's the line that changes."
   - `kind: "prototype"` — self-contained HTML in `html` for a clickable
-    wireframe / interactive mock (runs in a sandboxed frame; no network).
+    wireframe / interactive mock (runs in a sandboxed frame that blocks web requests).
   Quick picker: **diagram** = how pieces fit · **file_map** = what's touched ·
   **doc_map** = where the clauses/risk sit in a document · **annotated_code** =
   the exact lines changing · **prototype** = how it feels.
@@ -593,7 +593,8 @@ Words to the agent:
   `prefix`/`suffix`), the row and column header names for a cell, the Mermaid
   `nodeId`, or the link `href`. Use them to find the exact spot in the HTML you
   wrote. Give key elements stable `id`s so the locators survive a revision.
-  Links on the page never navigate. New version:
+  A web link on the page opens in a new tab while your pair is reading, and
+  takes a comment in comment mode. New version:
   `revise_artifact` (supersede) with the new inline `html`. Add a
   structured card when the review also needs per-file, per-option or per-line
   marks.

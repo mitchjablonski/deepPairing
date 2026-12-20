@@ -1,9 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Artifact, Comment, ExplainerContent } from "@deeppairing/shared";
-import { coerceExplainerContent } from "@deeppairing/shared";
+import { coerceExplainerContent, placeFindingComments, type FindingLike } from "@deeppairing/shared";
 import { useArtifactStore } from "../../stores/artifact";
 import { useChainComments } from "../../hooks/useChainComments";
-import { placeFindingComments, type FindingLike } from "../../lib/findingThreads";
 import { EarlierThreads } from "../EarlierThreads";
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { CommentThread } from "../CommentThread";

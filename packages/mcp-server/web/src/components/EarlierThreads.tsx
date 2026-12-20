@@ -1,5 +1,5 @@
 import { AnchoredThread } from "./AnchoredThread";
-import type { EarlierThread } from "../lib/findingThreads";
+import type { EarlierThread } from "@deeppairing/shared";
 
 /** Comments from earlier versions whose subject this version no longer has. */
 export function EarlierThreads({ artifactId, threads }: { artifactId: string; threads: EarlierThread[] }) {

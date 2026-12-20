@@ -133,6 +133,21 @@ describe("sanitizePageHtml — document attributes on the wrappers", () => {
     expect(out).toContain("<p>Text</p>");
   });
 
+  // Text in the first parse that becomes a live element in the second.
+  it.each([
+    ["a refresh", '<meta http-equiv="refresh" content="1;url=https://evil.example/">', 'meta[http-equiv]'],
+    ["an inline handler", '<img src="x" onerror="alert(1)">', "[onerror]"],
+    ["a nested frame", '<iframe src="https://evil.example/"></iframe>', "iframe"],
+  ])("re-parsing the result never brings back %s", (_name, payload, selector) => {
+    const out = clean(`<h1>Title</h1><form><math><mtext></form><form><mglyph><style></math>${payload}</style></mglyph></form></mtext></math></form>`);
+    let html = out;
+    for (let i = 0; i < 4; i++) {
+      const doc = parse(`<!doctype html><html><head></head><body>${html}</body></html>`);
+      expect(doc.querySelector(selector), `parse ${i + 1}`).toBeNull();
+      html = doc.body.innerHTML;
+    }
+  });
+
   it("isSafeInlineStyle", () => {
     expect(isSafeInlineStyle("color: red; padding: 4px")).toBe(true);
     for (const bad of ["background: URL(x)", "x: expression(1)", "@import 'x'", "behavior: url(x.htc)", "-moz-binding: x", "content: '\\61'"]) {

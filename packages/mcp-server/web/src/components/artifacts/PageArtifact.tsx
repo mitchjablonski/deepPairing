@@ -4,6 +4,7 @@ import { coercePageContent, effectivePageAnchor, HTML_ANCHOR_LIMITS, isClosedArt
 import { SimpleMarkdown } from "../SimpleMarkdown";
 import { ConceptBadge } from "../ConceptBadge";
 import { PrototypeFrame, type FrameAnnotation } from "../PrototypeFrame";
+import { companionArtifactHref } from "../../lib/focusViewParams";
 import { CommentThread } from "../CommentThread";
 import { ArtifactStatusActions } from "./ArtifactStatusActions";
 import { useChainComments } from "../../hooks/useChainComments";
@@ -2206,6 +2207,7 @@ export function PageArtifact({ artifact }: { artifact: Artifact }) {
               maxBytes={PAGE_HTML_MAX_BYTES}
               staticFirst
               noun="page"
+              browserPath={companionArtifactHref(artifact.sessionId, artifact.id)}
               frameClassName={`w-full ${expanded ? "h-[calc(100dvh-8rem)] min-h-[320px]" : "h-[70vh] min-h-[320px] sm:min-h-[420px]"} rounded border border-border-default ${
                 pageDark ? "bg-surface-secondary [color-scheme:dark]" : "bg-white [color-scheme:light]"
               }`}

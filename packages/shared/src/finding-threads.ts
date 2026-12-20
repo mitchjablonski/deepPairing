@@ -1,0 +1,219 @@
+import type { Artifact } from "./schemas/artifact.js";
+import type { Comment, CommentTarget } from "./schemas/comment.js";
+
+/**
+ * The ids in `id`'s version chain, from the displayed artifact back to the
+ * root (id, parent, grandparent, … root). Comments are bucketed per-version by
+ * `comment.target.artifactId` (a FileStore.targetKey invariant we must not
+ * disturb), so after a supersede advances to v2, comments posted on v1 live
+ * under v1's id and vanish. Walking the chain lets the READ side re-collect
+ * them. Returns `[id]` when the artifact is unknown.
+ */
+export function chainArtifactIds(artifacts: readonly Artifact[], id: string): string[] {
+  const ids: string[] = [];
+  let current = artifacts.find((a) => a.id === id);
+  if (!current) return [id];
+  const seen = new Set<string>();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    ids.push(current.id);
+    if (!current.parentId) break;
+    const parent = artifacts.find((a) => a.id === current!.parentId);
+    if (!parent || parent.sessionId !== current.sessionId) break;
+    current = parent;
+  }
+  return ids;
+}
+
+
+/**
+ * READ-side aggregation of a version chain's comments — the shared selector
+ * every renderer uses so v1's comments render on v2. We do NOT re-parent
+ * comments server-side or mutate `target.artifactId` (that breaks
+ * FileStore.targetKey dedupe + thread-depth invariants and the agent's
+ * check_feedback drain); we only gather them for display. Sorted by createdAt
+ * so the merged thread stays chronological across versions.
+ */
+export function collectChainComments(
+  artifacts: readonly Artifact[],
+  comments: Record<string, Comment[]>,
+  id: string,
+): Comment[] {
+  const ids = chainArtifactIds(artifacts, id);
+  // Fast path: a v1 (or unknown) artifact — no ancestors, return the bucket
+  // as-is so the array identity stays stable for downstream memos.
+  if (ids.length <= 1) return comments[id] ?? [];
+  const out: Comment[] = [];
+  for (const cid of ids) {
+    const list = comments[cid];
+    if (list) out.push(...list);
+  }
+  out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return out;
+}
+
+
+/**
+ * Comments on findings are anchored by position (finding 2, evidence 1), and a
+ * revision can reorder, replace or drop findings. Before an earlier version's
+ * thread is shown under a current finding, match the two by their content.
+ */
+
+/** A finding, or a debrief or explainer section (the same comment anchors). */
+export type FindingLike = { title?: unknown; detail?: unknown; evidence?: unknown };
+
+const text = (v: unknown): string => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "");
+
+/** Share of words two texts have in common (1 = the same words). */
+function overlap(a: string, b: string): number {
+  const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  const [x, y] = [words(a), words(b)];
+  return [...x].filter((w) => y.has(w)).length / Math.max(x.size, y.size, 1);
+}
+/** A reworded finding still counts as the same one from this much overlap. */
+const REWORDED = 0.6;
+
+/** The one index in `to` holding what `from[index]` holds, or undefined unless
+ *  a key identifies exactly one item on both sides. Keys are tried in order. */
+function matchIndex<T>(from: readonly T[], index: number, to: readonly T[], keys: Array<(item: T) => string>): number | undefined {
+  const item = from[index];
+  if (item === undefined) return undefined;
+  for (const key of keys) {
+    const want = key(item);
+    if (!want || from.filter((x) => key(x) === want).length !== 1) continue;
+    const hits = to.flatMap((x, i) => (key(x) === want ? [i] : []));
+    if (hits.length === 1) return hits[0];
+  }
+  return undefined;
+}
+
+const evidenceList = (f: FindingLike | undefined): unknown[] => (Array.isArray(f?.evidence) ? f.evidence : f?.evidence ? [f.evidence] : []);
+const num = (v: unknown): string => (typeof v === "number" ? String(v) : "");
+const evidenceKey = (e: unknown): string => {
+  if (typeof e === "string") return text(e);
+  const o = (e ?? {}) as { filePath?: unknown; lineStart?: unknown; lineEnd?: unknown; snippet?: unknown; locator?: { kind?: unknown; value?: unknown; href?: unknown } };
+  const parts = [text(o.filePath), num(o.lineStart), num(o.lineEnd), typeof o.snippet === "string" ? o.snippet : "", text(o.locator?.kind), text(o.locator?.value), text(o.locator?.href)];
+  return parts.some(Boolean) ? JSON.stringify(parts) : "";
+};
+
+/** What a piece of evidence points at, whatever it quotes from it. */
+const subjectOf = (e: unknown): string => {
+  if (typeof e === "string") return text(e);
+  const o = (e ?? {}) as { filePath?: unknown; snippet?: unknown; locator?: { value?: unknown; href?: unknown } };
+  return text(o.filePath) || text(o.locator?.href) || text(o.locator?.value) || text(o.snippet);
+};
+
+/** Everything a finding says except its title (and links to other findings,
+ *  which are positions), with keys in a fixed order. */
+const substance = (f: FindingLike): string =>
+  JSON.stringify(f, (key, v: unknown) => {
+    if (key === "" && v) {
+      const { title: _title, relatedFindings: _related, ...rest } = v as Record<string, unknown>;
+      v = rest;
+    }
+    if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+    return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)));
+  });
+
+/**
+ * Where a finding went. One that says exactly the same thing is the same
+ * finding, renamed or not. A finding that kept its title, most of its text and
+ * the place it points at still carries its conversation, but not its verdict:
+ * approval was given on what it said then.
+ */
+function matchFinding(from: readonly FindingLike[], at: number, to: readonly FindingLike[], verdict: boolean): number | undefined {
+  const title = (f: FindingLike) => text(f.title);
+  const exact = matchIndex(from, at, to, [substance, (f) => JSON.stringify([title(f), substance(f)])]);
+  if (exact !== undefined || verdict) return exact;
+  const i = matchIndex(from, at, to, [title]);
+  if (i === undefined) return undefined;
+  const [old, now] = [from[at]!, to[i]!];
+  const detail = text(old.detail);
+  // Another finding says it now, so this title alone decides nothing.
+  if (detail && to.some((f, n) => n !== i && text(f.detail) === detail)) return undefined;
+  const [was, is] = [evidenceList(old).map(subjectOf), evidenceList(now).map(subjectOf)];
+  const samePlace = !was.length || !is.length || was.some((x) => x && is.includes(x));
+  return samePlace && overlap(detail, text(now.detail)) >= REWORDED ? i : undefined;
+}
+
+export interface EarlierThread {
+  key: string;
+  /** The finding it was posted on, as that version titled it. */
+  title: string | null;
+  version?: number;
+  comments: Comment[];
+}
+
+/**
+ * `placed`: every comment that belongs somewhere on `artifact`, with finding
+ * and evidence positions translated to this version (target.artifactId still
+ * names the version it was posted on). `earlier`: comments on findings or
+ * evidence this version doesn't have.
+ */
+export function placeFindingComments(
+  artifact: Artifact,
+  artifacts: readonly Artifact[],
+  comments: readonly Comment[],
+  /** The findings (or sections) of one version, in display order. */
+  read: (a: Artifact) => readonly FindingLike[],
+): { placed: Comment[]; earlier: EarlierThread[] } {
+  const placed: Comment[] = [];
+  const earlier = new Map<string, EarlierThread>();
+  const findingsOf = new Map<string, readonly FindingLike[]>();
+  const findings = (a: Artifact): readonly FindingLike[] => {
+    let list = findingsOf.get(a.id);
+    if (!list) findingsOf.set(a.id, (list = a.type === artifact.type ? read(a) : []));
+    return list;
+  };
+  for (const c of comments) {
+    const at = c.target?.findingIndex;
+    if (at == null || c.target.artifactId === artifact.id) {
+      placed.push(c);
+      continue;
+    }
+    const source = artifacts.find((a) => a.id === c.target.artifactId);
+    const from = source ? findings(source) : [];
+    const to = findings(artifact);
+    const findingIndex = matchFinding(from, at, to, c.target.sectionId === "verdict");
+    const ev = c.target.evidenceIndex;
+    const evidenceIndex = ev == null || findingIndex === undefined
+      ? undefined
+      : matchIndex(evidenceList(from[at]), ev, evidenceList(to[findingIndex]), [evidenceKey]);
+    if (findingIndex !== undefined && (ev == null || evidenceIndex !== undefined)) {
+      const target: CommentTarget = { ...c.target, findingIndex, ...(ev == null ? {} : { evidenceIndex }) };
+      placed.push({ ...c, target });
+      continue;
+    }
+    const key = `${c.target.artifactId}:${at}`;
+    const group = earlier.get(key) ?? {
+      key,
+      title: text(from[at]?.title) || text(from[at]?.detail) || null,
+      version: source?.version,
+      comments: [],
+    };
+    group.comments.push(c);
+    earlier.set(key, group);
+  }
+  return { placed, earlier: [...earlier.values()] };
+}
+
+export type FindingVerdict = "approved" | "revised" | "rejected";
+
+/** Latest human verdict on a finding. Across revisions, use placed comments. */
+export function findingVerdict(comments: readonly Comment[], findingIndex: number): FindingVerdict | null {
+  let latest: Comment | undefined;
+  let verdict: FindingVerdict | null = null;
+  for (const comment of comments) {
+    if (comment.author !== "human" || comment.parentCommentId != null ||
+        comment.target?.sectionId !== "verdict" || comment.target.findingIndex !== findingIndex ||
+        comment.target.evidenceIndex != null || comment.target.lineStart != null ||
+        (latest && comment.createdAt < latest.createdAt)) continue;
+    // A reply may inherit the target. Only the triage control's root messages
+    // count, including the original bare labels and the optional typed reason.
+    const label = /^(approved|needs revision|rejected)(?:$|:| — finding #\d+$)/i.exec(comment.content)?.[1]?.toLowerCase();
+    if (!label) continue;
+    latest = comment;
+    verdict = label === "approved" ? "approved" : label === "rejected" ? "rejected" : "revised";
+  }
+  return verdict;
+}

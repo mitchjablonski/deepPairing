@@ -427,3 +427,26 @@ describe("ContextBankView — chrome details", () => {
     expect(chip.className).toMatch(/surface-secondary/);
   });
 });
+
+describe("ContextBankView — opening a live session", () => {
+  it.each([
+    ["keeps your place in the session you're already in", "s1", true, 0],
+    ["retries that session if it hasn't loaded", "s1", false, 1],
+    ["switches to a different one", "s2", true, 1],
+  ])("%s", async (_name, current, hydrated, switches) => {
+    stubDaemon(bankOf([project({ sessions: [session()] })]));
+    const switchSession = vi.fn();
+    const before = useConnectionStore.getState();
+    useConnectionStore.setState({ sessionId: current, hydrated, hydratedBinding: null, activeSessions: [{ sessionId: "s1" }], switchSession } as never);
+    try {
+      const onClose = vi.fn();
+      render(<ContextBankView onClose={onClose} />);
+      await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
+      await userEvent.click(screen.getByTestId("bank-open-here"));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(switchSession).toHaveBeenCalledTimes(switches);
+    } finally {
+      useConnectionStore.setState(before, true);
+    }
+  });
+});
