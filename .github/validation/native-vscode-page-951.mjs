@@ -13,10 +13,25 @@ const title = "Synthetic page review";
 const proof = { product: PRODUCT_SHA, node: process.version, checks: {}, layout: {} };
 let phase = "setup";
 let app;
+let browser;
 let workspace;
 let sessionId;
 let origin;
 let runCli;
+
+function failureKind(error) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "Witness condition not met") return "condition";
+  if (message === "Witness timed out" || error?.name === "TimeoutError") return "timeout";
+  if (/No usable sandbox|SUID sandbox helper|namespace sandbox|Failed to move to new namespace/i.test(message)) return "electron-sandbox";
+  if (/Missing X server|cannot open display|X11.*not available/i.test(message)) return "display";
+  if (/error while loading shared libraries/i.test(message)) return "desktop-library";
+  if (error?.code === "MODULE_NOT_FOUND") return "missing-module";
+  if (error?.code === "ENOENT") return "missing-path";
+  if (error?.name === "SyntaxError") return "unexpected-json";
+  if (typeof error?.code === "number") return "subprocess-exit";
+  return "unexpected-error";
+}
 
 function requireCondition(condition) {
   if (!condition) throw new Error("Witness condition not met");
@@ -34,7 +49,10 @@ async function waitUntil(check, timeout = 30_000) {
 
 async function check(label, test) {
   try { proof.checks[label] = !!(await test()); }
-  catch { proof.checks[label] = false; }
+  catch (error) {
+    proof.checks[label] = false;
+    (proof.checkFailures ??= {})[label] = failureKind(error);
+  }
 }
 
 async function palette(win, command) {
@@ -67,6 +85,7 @@ async function getGeometry(review) {
     return {
       layout: grid.getAttribute("data-review-layout"),
       viewportWidth: window.innerWidth,
+      reviewWidth: Math.round(box(grid).width),
       frameWidth: Math.round(box(frame).width),
       noteInFrame: box(note).width > 0 && box(note).left >= box(frame).left - 1 &&
         box(note).right <= box(frame).right + 1 && note.scrollWidth <= note.clientWidth + 2,
@@ -77,30 +96,75 @@ async function getGeometry(review) {
 }
 
 async function resizeSidebar(win) {
+  const measurements = proof.layout.resize = {};
+  const width = () => win.evaluate(() => window.innerWidth);
+  measurements.workbenchBefore = await width();
+  if (measurements.workbenchBefore < 1450) {
+    await win.keyboard.press("F11");
+    await waitUntil(async () => (await width()) >= 1450, 5_000);
+  }
+  measurements.workbenchWidth = await width();
+
   const sidebar = win.locator('[id="workbench.parts.sidebar"]');
   const old = await sidebar.boundingBox();
   requireCondition(old && old.width < 900);
-  const sashes = await win.locator(".monaco-sash.vertical:not(.disabled)").all();
-  let edge;
-  for (const sash of sashes) {
-    const box = await sash.boundingBox();
-    if (box && box.height > 200 && Math.abs(box.x + box.width / 2 - (old.x + old.width)) <= 6) {
-      edge = box;
-      break;
+  measurements.sidebarBefore = Math.round(old.width);
+  const right = old.x + old.width;
+  const middle = old.y + old.height / 2;
+  const handle = await win.evaluate(({ right, middle }) => {
+    for (const dx of [0, -2, 2, -4, 4]) {
+      const x = right + dx;
+      const sash = document.elementFromPoint(x, middle)?.closest(".monaco-sash.vertical:not(.disabled)");
+      if (sash) return x;
+    }
+    return null;
+  }, { right, middle });
+  measurements.sashHit = handle !== null;
+  if (handle !== null) {
+    await win.mouse.move(handle, middle);
+    await win.mouse.down();
+    try {
+      await win.mouse.move(measurements.workbenchWidth - 100, middle, { steps: 24 });
+    } finally {
+      await win.mouse.up();
     }
   }
-  requireCondition(edge);
-  await win.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
-  await win.mouse.down();
-  try {
-    await win.mouse.move(old.x + 1180, edge.y + edge.height / 2, { steps: 20 });
-  } finally {
-    await win.mouse.up();
+  let current = await sidebar.boundingBox();
+  measurements.sidebarAfterDrag = Math.round(current?.width ?? 0);
+  if (!current || current.width < 1050) {
+    // Fallback uses VS Code's normal keybinding for the focused sidebar.
+    for (let count = 0; count < 16 && (current?.width ?? 0) < 1120; count++) {
+      await sidebar.getByText("Companion", { exact: true }).first().click();
+      const prior = current?.width ?? 0;
+      await win.keyboard.press("Control+Alt+Shift+ArrowRight");
+      current = await waitUntil(async () => {
+        const next = await sidebar.boundingBox();
+        return next && next.width > prior ? next : null;
+      }, 1_500);
+      measurements.sidebarAfterKey = Math.round(current.width);
+    }
   }
-  return waitUntil(async () => {
-    const current = await sidebar.boundingBox();
-    return current && current.width > old.width + 100;
-  }, 5_000);
+  requireCondition(current && current.width > old.width + 100);
+}
+
+async function registerBrowser(profile) {
+  const applications = path.join(process.env.XDG_DATA_HOME, "applications");
+  await fs.mkdir(applications, { recursive: true });
+  await fs.access("/usr/bin/google-chrome");
+  await fs.writeFile(path.join(applications, "dp951-browser.desktop"), [
+    "[Desktop Entry]",
+    "Type=Application",
+    "Name=DeepPairing CI browser",
+    `Exec=/usr/bin/google-chrome --user-data-dir=${profile} %u`,
+    "MimeType=x-scheme-handler/http;x-scheme-handler/https;",
+    "",
+  ].join("\n"));
+  await fs.writeFile(path.join(process.env.XDG_CONFIG_HOME, "mimeapps.list"), [
+    "[Default Applications]",
+    "x-scheme-handler/http=dp951-browser.desktop",
+    "x-scheme-handler/https=dp951-browser.desktop",
+    "",
+  ].join("\n"));
 }
 
 try {
@@ -108,7 +172,7 @@ try {
   requireCondition(/^[a-f0-9]{40}$/.test(PRODUCT_SHA));
   const productRequire = createRequire(path.join(product, "packages/mcp-server/package.json"));
   const testRequire = createRequire(productRequire.resolve("@playwright/test"));
-  const { _electron } = testRequire("playwright");
+  const { _electron, chromium } = testRequire("playwright");
   const driverRequire = createRequire(path.join(root, "driver/package.json"));
   const { downloadAndUnzipVSCode } = driverRequire("@vscode/test-electron");
   const cli = path.join(product, "packages/mcp-server/dist/cli/init.js");
@@ -130,6 +194,7 @@ try {
   phase = "seed-synthetic-page";
   workspace = path.join(root, "workspace");
   const userData = path.join(root, "user-data");
+  const browserProfile = path.join(root, "chrome-profile");
   await fs.mkdir(workspace);
   await fs.mkdir(path.join(userData, "User"), { recursive: true });
   await fs.writeFile(path.join(userData, "User/settings.json"), JSON.stringify({
@@ -143,6 +208,10 @@ try {
     "extensions.autoCheckUpdates": false,
     "chat.disableAIFeatures": true,
   }));
+  await fs.writeFile(path.join(userData, "User/keybindings.json"), JSON.stringify([{
+    key: "ctrl+alt+shift+right",
+    command: "workbench.action.increaseViewSize",
+  }]));
   const env = {
     PATH: process.env.PATH, LANG: "en_US.UTF-8", DISPLAY: process.env.DISPLAY,
     HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, XAUTHORITY: process.env.XAUTHORITY,
@@ -173,12 +242,14 @@ try {
   requireCondition(/^art_[a-zA-Z0-9_-]+$/.test(presented.artifactId));
 
   phase = "launch-vscode";
+  const { BROWSER: _noOpen, ...desktopEnv } = env;
+  const appEnv = Object.fromEntries(Object.entries(desktopEnv).filter(([, value]) => typeof value === "string"));
   app = await _electron.launch({
     executablePath, chromiumSandbox: true, timeout: 60_000,
     args: [workspace, `--user-data-dir=${userData}`, `--extensions-dir=${path.join(root, "extensions")}`,
       `--extensionDevelopmentPath=${extension}`, "--skip-welcome", "--skip-release-notes",
       "--disable-telemetry", "--new-window"],
-    env: Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === "string")),
+    env: appEnv,
   });
   const win = await app.firstWindow({ timeout: 45_000 });
   win.setDefaultTimeout(6_000);
@@ -237,16 +308,44 @@ try {
     await resizeSidebar(win);
     const geometry = await waitUntil(async () => {
       const observed = await getGeometry(review);
+      proof.layout.afterResize = observed;
       return observed?.layout === "rail" ? observed : null;
     }, 8_000);
     proof.layout.wide = geometry;
     return geometry.viewportWidth > proof.layout.narrow?.viewportWidth &&
       geometry.noteInFrame && geometry.columnBeside;
   });
+  await check("browserCompanionOpened", async () => {
+    const link = note.getByRole("link", { name: "Open deepPairing in your browser", exact: true });
+    const target = `${origin}/`;
+    requireCondition(await link.getAttribute("href") === target);
+    await registerBrowser(browserProfile);
+    browser = await chromium.launchPersistentContext(browserProfile, {
+      executablePath: "/usr/bin/google-chrome", headless: false, chromiumSandbox: true,
+      env: appEnv, timeout: 25_000,
+    });
+    proof.browserLaunch = true;
+    await win.bringToFront();
+    await link.click();
+    proof.browserClick = true;
+    const dialogOpen = win.getByRole("dialog").getByRole("button", { name: "Open", exact: true });
+    const opened = await waitUntil(async () => {
+      const tab = browser.pages().find((page) => page.url() === target);
+      if (!tab && await dialogOpen.isVisible()) await dialogOpen.click();
+      return tab;
+    }, 15_000);
+    await opened.locator("#root > *").first().waitFor({ state: "attached", timeout: 8_000 });
+    return (await opened.title()) === "deepPairing — Companion";
+  });
   phase = "complete";
-} catch {
+} catch (error) {
   proof.failurePhase = phase;
+  proof.failureKind = failureKind(error);
 } finally {
+  if (browser) {
+    try { await browser.close(); }
+    catch { proof.failurePhase ??= "close-browser"; }
+  }
   if (app) {
     try { await app.close(); }
     catch { proof.failurePhase ??= "close-vscode"; }

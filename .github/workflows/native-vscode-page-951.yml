@@ -99,6 +99,11 @@ jobs:
               "$PRODUCT_SHA" "$result" | tee "$DP951_ROOT/report.json"
             test "$result" -ne 0 || result=1
           fi
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            console.log("::notice title=Sanitized VS Code page report::" + JSON.stringify(report));
+          ' "$DP951_ROOT/report.json"
           exit "$result"
       - name: Upload only the sanitized report
         if: always() && env.DP951_ROOT != ''
