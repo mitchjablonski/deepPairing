@@ -69,6 +69,41 @@ describe("posting-specific fresh authorization state", () => {
     expect(() => open().getReviewPostState()).toThrow(/finding verdicts/i);
   });
 
+  it("returns the committed vote if releasing the session lock fails after the rename", () => {
+    const store = seed(true);
+    const lock = file(".flush.lock");
+    const unlink = fs.unlinkSync;
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failCleanup = vi.spyOn(fs, "unlinkSync").mockImplementation((target) => {
+      if (target === lock) throw Object.assign(new Error("test cleanup failure"), { code: "EIO" });
+      return unlink(target);
+    });
+    try {
+      const saved = triage(store, "committed");
+      expect(saved.id).toBe("committed");
+      expect(store.getCommentsForArtifact("a")).toEqual([saved]);
+      expect(JSON.parse(fs.readFileSync(file("comments.json"), "utf8"))).toEqual([saved]);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/verdict saved.*lock cleanup failed/i), "EIO");
+      expect(fs.existsSync(lock)).toBe(true);
+    } finally {
+      failCleanup.mockRestore();
+      warn.mockRestore();
+      if (fs.existsSync(lock)) fs.unlinkSync(lock);
+    }
+    expect(open().getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["committed"]);
+  });
+
+  it("merges a second writer's verdict and each writer's pending notes exactly once", () => {
+    const first = seed(true);
+    const second = open();
+    first.addComment({ id: "one", artifactId: "a", author: "human", content: "First note" });
+    second.addComment({ id: "two", artifactId: "a", author: "human", content: "Second note" });
+    triage(second, "reject");
+    triage(first, "revise", "Needs revision");
+    expect(second.getReviewPostState().findingVerdicts.map(c => c.id)).toEqual(["reject", "revise"]);
+    expect(open().getCommentsForArtifact("a").map(c => c.id).sort()).toEqual(["one", "reject", "revise", "two"]);
+  });
+
   it("does not acknowledge or retain a failed verdict write when another writer owns the lock", () => {
     const store = seed(true);
     fs.writeFileSync(file(".flush.lock"), "other writer owns this");
