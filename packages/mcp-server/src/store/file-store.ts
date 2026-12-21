@@ -915,7 +915,13 @@ export class FileStore implements IStore {
         try { fs.copyFileSync(filePath, backup, fs.constants.COPYFILE_EXCL); }
         catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
       }
-      if (!this.matchesCommentBackup(backup, original)) continue;
+      try {
+        if (!this.matchesCommentBackup(backup, original)) continue;
+      } catch {
+        // An unreadable candidate is never proof. Leave it alone and try
+        // the bounded alternate before refusing the rewrite.
+        continue;
+      }
       const floor = this.readFindingTriageFloor();
       if (floor !== null) {
         // A nonnumeric floor remains incomplete even after new votes arrive.

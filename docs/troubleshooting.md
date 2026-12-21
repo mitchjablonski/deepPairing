@@ -247,7 +247,8 @@ session refresh.
 
 Check that the project has free disk space and that the daemon can write to
 the session directory. Dismissing a warning does not save anything. If the
-problem persists, preserve the session files before attempting repairs.
+problem persists, copy pending text first, then stop the daemon and other
+writers and preserve the session files before attempting manual repairs.
 After reopening, compare the thread with your copy before resubmitting.
 If GitHub posting stays blocked, follow the [verdict recovery guidance](pr-posting-contract.md#verdicts-on-single-findings).
 

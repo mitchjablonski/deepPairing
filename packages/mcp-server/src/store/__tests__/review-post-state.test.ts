@@ -367,6 +367,29 @@ describe("posting-specific fresh authorization state", () => {
     expect(() => open().getReviewPostState()).toThrow(/posting is blocked/i);
   });
 
+  it.each([false, true])("requires a verified backup even if the primary cannot be read (both unreadable=%s)", (both) => {
+    seed(true);
+    fs.writeFileSync(file("comments.json"), "{broken");
+    const writer = open();
+    const openFile = fs.openSync;
+    const denied = vi.spyOn(fs, "openSync").mockImplementation((name, flags, mode) => {
+      if (String(name).startsWith(file("comments.json.corrupt-")) && (both || !String(name).endsWith("-recovery"))) {
+        throw Object.assign(new Error("unreadable"), { code: "EACCES" });
+      }
+      return openFile(name, flags, mode);
+    });
+    try {
+      if (both) {
+        expect(() => triage(writer, "later")).toThrow(/cannot verify the backups/i);
+        expect(fs.readFileSync(file("comments.json"), "utf8")).toBe("{broken");
+      } else {
+        expect(triage(writer, "later").id).toBe("later");
+        expect(() => open().getReviewPostState()).toThrow(/posting is blocked/i);
+      }
+    } finally { denied.mockRestore(); }
+    expect(commentBackups()).toHaveLength(2);
+  });
+
   it.each(["marker rename", "comments rename", "a stale backup"])("keeps backups bounded across retry and reopen after %s", (damage) => {
     const prior = triage(seed(true), "keep");
     fs.unlinkSync(file("finding-verdict-count.json"));
