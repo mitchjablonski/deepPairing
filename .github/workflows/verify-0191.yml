@@ -1,0 +1,48 @@
+name: Verify published v0.1.91
+on:
+  push:
+    branches: [codex/verify-v0.1.91]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.repository == 'mitchjablonski/deepPairing'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/verify-0191-plugin.mjs
+            tools/verify-0191-cli.ps1
+          sparse-checkout-cone-mode: false
+          path: smoke
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/v0.1.91
+          persist-credentials: false
+          path: tagged
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check release and tools
+        working-directory: tagged
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '97fe0bb00bbe6f03a7c84526bc919a8803601190') { throw 'Wrong tag commit' }
+          node -e "require('assert').strictEqual(require('./package.json').packageManager,'pnpm@10.33.0'); console.log(process.platform, process.version)"
+          if ($LASTEXITCODE) { exit 1 }
+          npm --version
+      - name: Standalone tagged plugin boot, MCP and browser endpoint
+        working-directory: tagged
+        run: node ../smoke/tools/verify-0191-plugin.mjs
+      - name: Fresh registry installs and launcher checks
+        shell: pwsh
+        working-directory: tagged
+        run: ../smoke/tools/verify-0191-cli.ps1
