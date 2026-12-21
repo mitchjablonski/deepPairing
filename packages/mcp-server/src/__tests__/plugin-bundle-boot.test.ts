@@ -467,7 +467,7 @@ describe("shipped plugin bundle boots with plain node", () => {
       for (const key of ["VITEST", "NODE_ENV", "CLAUDE_CODE_SESSION_ID", "DEEPPAIRING_GLOBAL_DIR", "DEEPPAIRING_PUBLIC_URL"]) delete env[key];
       Object.assign(env, {
         HOME: tmp, USERPROFILE: tmp, APPDATA: tmp, LOCALAPPDATA: tmp, TEMP: tmp, TMP: tmp, TMPDIR: tmp,
-        XDG_CONFIG_HOME: path.join(tmp, ".config"), XDG_CACHE_HOME: path.join(tmp, ".cache"),
+        XDG_CONFIG_HOME: path.join(tmp, ".config"), XDG_CACHE_HOME: path.join(tmp, ".cache"), XDG_RUNTIME_DIR: tmp,
         CLAUDE_CONFIG_DIR: path.join(tmp, ".claude"), CLAUDE_PLUGIN_ROOT: plugin,
         CLAUDE_PROJECT_DIR: project, DEEPPAIRING_PROJECT_ROOT: project,
         DEEPPAIRING_NO_OPEN: "1", DEEPPAIRING_OPEN_BROWSER: "0", DEEPPAIRING_PING: "0", BROWSER: "none",
@@ -479,6 +479,7 @@ describe("shipped plugin bundle boots with plain node", () => {
       });
       let stderr = "";
       transport.stderr?.on("data", (chunk) => { stderr = (stderr + String(chunk)).slice(-2_000); });
+      let verified: Awaited<ReturnType<typeof readOwnedDaemon>> = null;
       try {
         await client.connect(transport, { timeout: 45_000 });
         expect(stderr).not.toMatch(/failed to start server|is not a constructor/);
@@ -486,17 +487,20 @@ describe("shipped plugin bundle boots with plain node", () => {
         const { tools } = await client.listTools({}, { timeout: 15_000 });
         expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["present_findings", "check_feedback"]));
 
-        const daemon = await readOwnedDaemon();
-        expect(daemon?.version).toBe(manifest.version);
-        expect(daemon?.identity.version).toBe(manifest.version);
-        const shell = await fetch(daemon!.origin + "/", { signal: AbortSignal.timeout(5_000), redirect: "error" });
+        verified = await readOwnedDaemon();
+        if (!verified) throw new Error("Shipped plugin did not publish its daemon");
+        expect(verified.version).toBe(manifest.version);
+        expect(verified.identity.version).toBe(manifest.version);
+        const shell = await fetch(verified.origin + "/", { signal: AbortSignal.timeout(5_000), redirect: "error" });
         expect(shell.status).toBe(200);
         expect(/<html/i.test(await shell.text())).toBe(true);
       } finally {
         try {
           await client.close();
         } finally {
-          const daemon = await readOwnedDaemon();
+          // Closing the wrapper must not lose our obligation to observe the
+          // original daemon exit, even if daemon.json has disappeared.
+          const daemon = verified ?? await readOwnedDaemon();
           if (daemon) {
             const response = await fetch(daemon.origin + "/api/evict", {
               method: "POST", signal: AbortSignal.timeout(5_000), redirect: "error",
