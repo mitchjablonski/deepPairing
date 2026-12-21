@@ -403,6 +403,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     log(`Creating session: ${sessionId}`);
     const store = new FileStore(projectRoot, sessionId);
     sessions.set(sessionId, store);
+    store.onPendingCommentSaveFailureChange((unsaved) => {
+      if (disposed || sessions.get(sessionId) !== store) return;
+      broadcast(sessionId, { type: "comment_save_status", unsaved });
+    });
     // #470 (§7) — startup reconciliation: finish any admitted operation a
     // crash left without completedAt, through the session's operation queue.
     if (!sessionId.startsWith("demo_")) reconcileAdmittedOperations(sessionId, store);
@@ -1533,6 +1537,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
             presenceNonce = companionPresence.offer(sessionId, () => !cleanedUp && ws.readyState === 1);
           }
           ws.send(JSON.stringify({ type: "connected", state, projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt,
+            commentsUnsaved: store.hasPendingCommentSaveFailure(),
             ...(presenceNonce ? { companionPresenceNonce: presenceNonce } : {}) }));
         } catch (error) {
           const knownConflict = isSessionReviewConflictError(error);

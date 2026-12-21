@@ -1123,6 +1123,116 @@ describe("connection store — handleMessage dispatch", () => {
   });
 });
 
+describe("comment save warnings", () => {
+  const title = "Some comments haven’t been saved to disk.";
+  let useToastStore: typeof import("../toast").useToastStore;
+  const warnings = () => useToastStore.getState().toasts.filter((toast) => toast.title === title);
+  const emitStatus = (sessionId: string, unsaved: boolean) =>
+    activeAdapter.emit({ type: "comment_save_status", sessionId, unsaved });
+  const emitSnapshot = (commentsUnsaved?: boolean) => activeAdapter.emit({
+    type: "connected",
+    commentsUnsaved,
+    state: { sessionId: "A", artifacts: [], comments: [], requests: [], decisions: [] },
+  });
+
+  beforeEach(async () => {
+    ({ useToastStore } = await import("../toast"));
+    useToastStore.getState().dismissAll();
+  });
+
+  it("keeps one sticky warning until the session confirms its comments were saved", async () => {
+    useConnectionStore.getState().connect("A");
+    const otherToast = useToastStore.getState().push({ kind: "info", title: "Other notice", ttl: 0 });
+    emitStatus("A", true);
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toMatchObject([{
+      kind: "error",
+      ttl: 0,
+      body: "Copy them from this session before you restart deepPairing.",
+    }]);
+
+    emitStatus("A", false);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+    expect(useToastStore.getState().toasts.map((toast) => toast.id)).toEqual([otherToast]);
+
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("restores the warning from a complete snapshot and clears it only on a definite saved status", async () => {
+    useConnectionStore.getState().connect("A");
+    emitSnapshot(true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+    const warningId = warnings()[0]?.id;
+
+    activeAdapter.disconnect();
+    expect(warnings()[0]?.id).toBe(warningId);
+    activeAdapter.connect();
+    emitSnapshot(true);
+    await flush();
+    emitSnapshot();
+    await flush();
+    activeAdapter.emit({ type: "connected", commentsUnsaved: false, state: { sessionId: "A" } });
+    await flush();
+    expect(warnings().map((toast) => toast.id)).toEqual([warningId]);
+
+    emitSnapshot(false);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it("does not warn an unbound tab about another session", async () => {
+    useConnectionStore.getState().connect();
+    activeAdapter.emit({ type: "connected", commentsUnsaved: true, sessions: [] });
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it("clears the old warning on switch and ignores late statuses for the previous session", async () => {
+    useConnectionStore.getState().connect("A");
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+
+    emitStatus("A", true);
+    useConnectionStore.getState().switchSession("B");
+    expect(warnings()).toHaveLength(0);
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+
+    emitStatus("B", true);
+    emitStatus("A", false);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("hides the live warning in replay until the live session is restored", async () => {
+    const { useReplayStore } = await import("../replay");
+    useConnectionStore.getState().connect("A");
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+
+    useReplayStore.setState({ active: true, sessionId: "history" });
+    expect(warnings()).toHaveLength(0);
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+
+    useReplayStore.setState({ exiting: true });
+    emitSnapshot(true);
+    await flush();
+    expect(useReplayStore.getState().active).toBe(false);
+    expect(warnings()).toHaveLength(1);
+  });
+});
+
 describe("connection store — lifecycle", () => {
   it("connect marks connected; disconnect clears", () => {
     const s = useConnectionStore.getState();

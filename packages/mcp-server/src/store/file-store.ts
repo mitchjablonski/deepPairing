@@ -781,8 +781,32 @@ export class FileStore implements IStore {
 
   private flushFailureLogged = false;
   private flushRetryDelay = 100;
+  private pendingCommentSaveFailure = false;
+  private readonly pendingCommentSaveFailureListeners = new Set<(failed: boolean) => void>();
   private reviewConflict: SessionReviewConflictError | null = null;
   private disposed = false;
+
+  hasPendingCommentSaveFailure(): boolean {
+    return this.pendingCommentSaveFailure;
+  }
+
+  onPendingCommentSaveFailureChange(listener: (failed: boolean) => void): () => void {
+    this.pendingCommentSaveFailureListeners.add(listener);
+    return () => { this.pendingCommentSaveFailureListeners.delete(listener); };
+  }
+
+  private setPendingCommentSaveFailure(failed: boolean): void {
+    if (this.disposed || this.pendingCommentSaveFailure === failed) return;
+    this.pendingCommentSaveFailure = failed;
+    for (const listener of [...this.pendingCommentSaveFailureListeners]) {
+      try { listener(failed); } catch { /* Notification failures cannot affect the save. */ }
+    }
+  }
+
+  private hasUnflushedComments(): boolean {
+    try { return JSON.stringify(this.comments) !== (this.recordBaselines["comments.json"] ?? "[]"); }
+    catch { return true; } // Unserializable input has not been saved either.
+  }
 
   private assertAuthorizationReadable(): void {
     if (this.reviewConflict) throw this.reviewConflict;
@@ -969,6 +993,15 @@ export class FileStore implements IStore {
     return merged;
   }
 
+  /** Report when this flush verified a durable comments snapshot. A clean
+   * skip cannot clear the warning, and transactions can still roll back. */
+  private flushComments(label: string): boolean {
+    const confirmsSave = this.pendingCommentSaveFailure && (this.retirementFeedbackBlocked || this.hasUnflushedComments());
+    this.comments = this.flushRecords("comments.json", this.comments, (comment) => comment.id,
+      (raw) => FileStore.salvageArray<Comment>(label, raw, "id"));
+    return confirmsSave;
+  }
+
   private flush(pageFeedback?: { parentId: string; proof: PageRevisionFeedbackProof }): void {
     this.assertWritable();
     // A conflicted writer still holds the stale in-memory verdict that caused
@@ -1012,8 +1045,7 @@ export class FileStore implements IStore {
           });
         }
         attempt(() => {
-          this.comments = this.flushRecords("comments.json", this.comments, (r) => r.id,
-            (raw) => FileStore.salvageArray<Comment>("comments.json (external)", raw, "id"));
+          if (this.flushComments("comments.json (external)")) this.setPendingCommentSaveFailure(false);
         });
         // Decision responses and plan-review verdicts are coupled to artifact
         // authorization. Do not persist either after an artifact ownership
@@ -1059,6 +1091,10 @@ export class FileStore implements IStore {
       });
     } catch (error) {
       if (error instanceof SessionReviewConflictError) this.reviewConflict = error;
+      // A forced flush can cancel the timer for the same pending edits. Check
+      // after all lanes and lock cleanup so another lane's failure doesn't
+      // warn about comments that were already saved.
+      if (!isFileLockError(error) && this.hasUnflushedComments()) this.setPendingCommentSaveFailure(true);
       throw error;
     }
   }
@@ -1069,11 +1105,18 @@ export class FileStore implements IStore {
   forceFlush(pageFeedback?: { parentId: string; proof: PageRevisionFeedbackProof }): void {
     this.assertWritable();
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
+    const hadScheduledFlush = this.flushTimer !== null;
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
-    this.flush(pageFeedback);
+    try {
+      this.flush(pageFeedback);
+    } catch (error) {
+      // Contention shouldn't discard the ordinary save this call interrupted.
+      if (hadScheduledFlush && isFileLockError(error)) this.scheduleFlush();
+      throw error;
+    }
   }
 
   /** Cancel any pending debounced flush WITHOUT writing — for teardown or
@@ -1082,6 +1125,7 @@ export class FileStore implements IStore {
    *  pending write; the caller is disposing the store. Idempotent. */
   dispose(): void {
     this.disposed = true;
+    this.pendingCommentSaveFailureListeners.clear();
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -1474,8 +1518,7 @@ export class FileStore implements IStore {
           markerAdded = !persistedCommentIds.has(marker.id) || this.unannouncedRetirements.get(transitionKey) === marker.id;
           if (markerAdded) pendingMarkerId = marker.id;
           // Root only: no parentCommentId, so a lifecycle marker never answers a question.
-          this.comments = this.flushRecords("comments.json", this.comments, (c) => c.id,
-            (raw) => FileStore.salvageArray<Comment>("retirement comments", raw, "id"));
+          if (this.flushComments("retirement comments")) this.setPendingCommentSaveFailure(false);
         }
         const repaired = replay && (persistedArtifact?.status !== status || markerAdded || this.unannouncedRetirements.has(transitionKey));
         this.unannouncedRetirements.delete(transitionKey);
@@ -2167,6 +2210,7 @@ export class FileStore implements IStore {
     this.observedRecordFiles.add("comments.json");
     delete this.backedUpCorruption[filePath];
     if (clearRetirementBlock) this.retirementFeedbackBlocked = false;
+    this.setPendingCommentSaveFailure(false);
   }
 
   /** Keep the warm read unchanged until the exact acknowledgement is durable. */
@@ -3293,6 +3337,7 @@ export class FileStore implements IStore {
 
           const decSnap = snapDisk("decisions.json");
           const cmtSnap = snapDisk("comments.json");
+          let commentsConfirmed = false;
           try {
             this.decisions = new Map(
               this.flushRecords("decisions.json", [...this.decisions.values()], (r) => r.decisionId,
@@ -3300,8 +3345,7 @@ export class FileStore implements IStore {
                 .map((r) => [r.decisionId, r]),
             );
             this.decisionRejectionCommitFault?.("after_decisions");
-            this.comments = this.flushRecords("comments.json", this.comments, (r) => r.id,
-              (raw) => FileStore.salvageArray<Comment>("comments.json (external)", raw, "id"));
+            commentsConfirmed = this.flushComments("comments.json (external)");
             this.decisionRejectionCommitFault?.("after_comments");
             this.artifacts = this.flushRecords("artifacts.json", this.artifacts, (r) => r.id,
               (raw) => FileStore.salvageArray<Artifact>(`${this.sessionId}:artifacts.json (external)`, raw, "id"),
@@ -3311,6 +3355,7 @@ export class FileStore implements IStore {
             try { restoreDisk("decisions.json", decSnap); } catch { /* best-effort compensate */ }
             throw err;
           }
+          if (commentsConfirmed) this.setPendingCommentSaveFailure(false);
 
           // Non-critical sidecars flush after all 3 core files succeeded.
           try {

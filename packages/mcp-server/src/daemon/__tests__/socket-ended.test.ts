@@ -119,6 +119,50 @@ function standalone(r: Running) {
   return { sessionId, store, dir, markerPath: path.join(dir, "review-ended.json") };
 }
 
+describe("companion comment persistence", () => {
+  it("warns after an accepted note fails to save and clears the warning across tabs after a retry", async () => {
+    const r = await start();
+    const sessionId = "author";
+    const store = r.daemon.createSession(sessionId);
+    store.createArtifact({ id: "a1", type: "research", title: "Review", content: {} });
+    store.forceFlush();
+    r.daemon.createSession("other");
+    const author = await tab(r, sessionId);
+    const other = await tab(r, "other");
+    expect(await author.next("connected")).toMatchObject({ commentsUnsaved: false });
+    await other.next("connected");
+
+    // Simulate external damage after the store opened. The HTTP receipt is
+    // issued before the deferred write discovers it cannot replace this file.
+    const file = path.join(r.fx.dir, ".deeppairing", "sessions", sessionId, "comments.json");
+    fs.writeFileSync(file, "{broken");
+    const response = await r.daemon.app.request("/api/comments", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json", "X-Session-Id": sessionId,
+        "X-Project-Hash": r.hash, Authorization: "Bearer test-token",
+      },
+      body: JSON.stringify({ artifactId: "a1", target: { artifactId: "a1" }, content: "Keep my note" }),
+    });
+    expect(response.status).toBe(200);
+    const type = "comment_save_status";
+    expect(await author.next(type)).toEqual({ type, sessionId, unsaved: true });
+    expect(fs.readFileSync(file, "utf8")).toBe("{broken");
+    const reopened = await tab(r, sessionId);
+    expect(await reopened.next("connected")).toMatchObject({
+      commentsUnsaved: true, state: { comments: [{ content: "Keep my note" }] },
+    });
+    fs.writeFileSync(file, "[]");
+    store.forceFlush();
+    const saved = { type, sessionId, unsaved: false };
+    expect(await author.next(type, 2)).toEqual(saved);
+    expect(await reopened.next(type)).toEqual(saved);
+    expect(other.of(type)).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject([{ content: "Keep my note" }]);
+    expect(await (await tab(r, sessionId)).next("connected")).toMatchObject({ commentsUnsaved: false });
+  });
+});
+
 describe("#711 gate 4 — companion socket End state", () => {
   it("pushes exactly one review_ended to tabs open before End, with the marker's endedAt", async () => {
     const r = await start();

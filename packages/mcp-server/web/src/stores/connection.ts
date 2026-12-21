@@ -6,6 +6,7 @@ import { vscodeWebviewDaemonHost } from "../lib/daemonOrigin";
 import { webviewWriteState } from "../lib/webviewAuth";
 import { selectDefaultSession } from "../lib/selectDefaultSession";
 import { useHookStatusStore } from "./hookStatus";
+import { useToastStore } from "./toast";
 import { isDraftAwaitingReview } from "../lib/pending";
 import { pushDaemonRestartToast, pushStaleDaemonToast } from "../lib/daemon-restart";
 import { reloadIfChunkFailedOffline } from "../lib/chunk-error";
@@ -234,6 +235,25 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
 
   const isCurrent = (connection: number, session: number) =>
     connection === connectionGeneration && session === sessionGeneration;
+
+  let commentSaveToastId: string | null = null;
+  const updateCommentSaveWarning = (unsaved: boolean) => {
+    if (unsaved && commentSaveToastId === null) {
+      commentSaveToastId = useToastStore.getState().push({
+        kind: "error",
+        title: "Some comments haven’t been saved to disk.",
+        body: "Copy them from this session before you restart deepPairing.",
+        ttl: 0,
+      });
+    } else if (!unsaved && commentSaveToastId !== null) {
+      useToastStore.getState().dismiss(commentSaveToastId);
+      commentSaveToastId = null;
+    }
+  };
+
+  useReplayStore.subscribe((state, previous) => {
+    if (state.active && !previous.active) updateCommentSaveWarning(false);
+  });
 
   const hydrateArtifactState = (store: ArtifactStoreState, state: RecoverySnapshot) => {
     const visit = isDemoSessionId(state.sessionId) ? null : sessionVisits.plan({
@@ -522,6 +542,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           // Drop old project evidence without clearing a fresh frame for this socket.
           const clearReviewEnded = sessionId !== previousSessionId ||
             (projectChanged && get().reviewEnded === reviewEndedAtReceipt);
+          if (sessionId !== previousSessionId || projectChanged) updateCommentSaveWarning(false);
           set({
             sessionId,
             ...(clearReviewEnded ? { reviewEnded: null } : {}),
@@ -601,6 +622,9 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
               // A complete snapshot is authoritative: it already contains
               // everything the superseded recovery had buffered.
               set({ hydrated: true, hydratedBinding: bindingKey(get()) });
+              if (typeof data.commentsUnsaved === "boolean" && isCurrent(messageConnection, messageSession)) {
+                updateCommentSaveWarning(data.commentsUnsaved);
+              }
               // #712 — acknowledge only the exact snapshot we actually applied.
               // Old daemons omit this nonce; replay/refused/stale frames never
               // reach here. HTTP keeps the WebSocket receive-only.
@@ -819,6 +843,13 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
               reasoning: data.reasoning,
               resolvedAt: new Date().toISOString(),
             });
+          }
+          break;
+
+        case "comment_save_status":
+          if (typeof data.sessionId === "string" && data.sessionId === get().sessionId &&
+              typeof data.unsaved === "boolean" && !useReplayStore.getState().active) {
+            updateCommentSaveWarning(data.unsaved);
           }
           break;
 
@@ -1307,6 +1338,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       let thisConnection = connectionGeneration;
       const adapter = createAdapter(undefined, sessionId);
       if (sessionId !== undefined && sessionId !== get().sessionId) {
+        updateCommentSaveWarning(false);
         sessionVisits.leave();
         beginSessionTransition(sessionId);
         // A fresh binding may follow explicit teardown, which retains the old
@@ -1455,7 +1487,10 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       const { adapter } = get();
       if (adapter && "switchSession" in adapter) {
         const sameSession = sessionId === get().sessionId;
-        if (!sameSession) sessionVisits.leave();
+        if (!sameSession) {
+          updateCommentSaveWarning(false);
+          sessionVisits.leave();
+        }
         const transition = beginSessionTransition(sessionId);
         sessionGeneration++;
         snapshotGeneration++;
