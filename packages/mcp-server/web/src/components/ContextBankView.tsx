@@ -10,7 +10,6 @@ import {
   displayCounts,
   groupBank,
   laneTags,
-  samePath,
   visibleDecisions,
   type BankOpenDecision,
   type BankRow,
@@ -298,11 +297,10 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const switchSession = useConnectionStore((s) => s.switchSession);
 
-  const isCurrentProject = samePath(session.projectRoot, currentProjectRoot);
-  // Only this project's live sessions have a name here: daemons keep names in
-  // memory, and session ids can repeat across projects. The root must match
-  // exactly, because samePath ignores case and Linux folders don't.
-  const liveLabel = session.projectRoot === currentProjectRoot
+  // Session ids can repeat across projects. Use the exact root that defines
+  // daemon identity for local actions and labels, including case.
+  const isCurrentProject = session.projectRoot === currentProjectRoot;
+  const liveLabel = isCurrentProject
     ? activeSessions.find((s) => s.sessionId === session.sessionId && s.live !== false)?.label?.trim()
     : undefined;
   const workerName = liveLabel && liveLabel !== session.sessionId ? liveLabel : null;

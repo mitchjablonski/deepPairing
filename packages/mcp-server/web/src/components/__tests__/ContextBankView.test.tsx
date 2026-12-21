@@ -343,6 +343,15 @@ describe("ContextBankView — decision triage", () => {
     expect(screen.getByTestId("bank-decision")).toBeInTheDocument();
   });
 
+  it("never offers local navigation or close-out for a case-distinct project", async () => {
+    stubDaemon(withDecision({ projectRoot: "/p/Alpha", projectName: "Alpha", sessionId: "s1" }));
+    render(<ContextBankView onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
+    expect(screen.getByTestId("bank-open-elsewhere")).toBeInTheDocument();
+    expect(screen.queryByTestId("bank-open-here")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("bank-close-out")).not.toBeInTheDocument();
+  });
+
   it("offers one switch for the whole thread and keeps its identity available on demand", async () => {
     stubDaemon(withDecision({
       projectRoot: OTHER, projectName: "beta", sessionId: "s_beta",

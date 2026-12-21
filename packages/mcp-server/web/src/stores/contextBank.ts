@@ -225,7 +225,14 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
 }));
 
 export function targetForProject(peers: PeerProject[], projectRoot: string): { host: string; projectHash: string | undefined } | null {
-  const match = peers.find((p) => samePath(p.projectRoot, projectRoot));
+  // Match the root used to compute the project hash. Folding case first
+  // could send both the port and the hash of a different project.
+  let match = peers.find((p) => p.projectRoot === projectRoot);
+  if (!match && /^(?:[a-z]:[\\/]|\\\\)/i.test(projectRoot)) {
+    // Only tolerate spelling differences for a single legacy Windows peer.
+    const candidates = peers.filter((p) => samePath(p.projectRoot, projectRoot));
+    if (candidates.length === 1 && !candidates[0]!.projectHash) match = candidates[0];
+  }
   return match ? { host: `localhost:${match.port}`, projectHash: match.projectHash } : null;
 }
 
