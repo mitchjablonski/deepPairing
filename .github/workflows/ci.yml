@@ -272,9 +272,8 @@ jobs:
   # #461 — exercise the actual SHIPPED plugin bundle (committed in
   # claude-plugin/server/, no `pnpm build`, no dist/ fallback — exactly what
   # a marketplace install runs) on both maintained Node LTS lines. Bounded
-  # matrix on purpose: one OS (ubuntu; hook-smoke above already covers
-  # Windows, and the #437 crash this test guards against reproduced on
-  # Linux and Windows alike) x the two maintained majors, not every patch.
+  # matrix on purpose: Ubuntu x the two maintained majors. The Windows
+  # hook-smoke lane runs the isolated bundle handshake before its build.
   plugin-boot:
     name: Plugin bundle boot (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
@@ -363,6 +362,18 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Shipped plugin handshake on Windows
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "windows-shipped-plugin.json"
+          pnpm --filter @deeppairing/mcp-server exec vitest run --project server-spawn src/__tests__/plugin-bundle-boot.test.ts --testNamePattern 'answers initialize and tools/list from a copy of claude-plugin/ alone$' --reporter=default --reporter=json --outputFile.json "$report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content -LiteralPath $report -Raw | ConvertFrom-Json).numPassedTests -ne 1) {
+            throw "Expected exactly one passing shipped plugin handshake test."
+          }
 
       - name: Build hook runtime
         run: pnpm build
