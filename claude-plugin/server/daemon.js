@@ -25108,11 +25108,11 @@ function isGuardedDeepLinkTarget(identity, expectedHash) {
   if (identity.projectHash !== projectHashOf(identity.projectRoot)) return false;
   return expectedHash === void 0 || identity.projectHash === expectedHash;
 }
-async function probeDaemonIdentity(port, timeoutMs = 1500) {
+async function probeDaemonIdentity(port, timeoutMs = 1500, host = "localhost") {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
+    const res = await fetch(`http://${host}:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;
@@ -53967,8 +53967,10 @@ function createDaemon(deps) {
   async function readProjectsSweep(fresh) {
     const maxAge = fresh ? 2e3 : PROJECTS_SWEEP_TTL_MS;
     let sweep = projectsSweepCache;
-    if (!sweep || Date.now() - sweep.at >= maxAge) {
-      projectsSweepInFlight ??= sweepProjects().finally(() => {
+    if (projectsSweepInFlight) {
+      sweep = await projectsSweepInFlight;
+    } else if (!sweep || Date.now() - sweep.at >= maxAge) {
+      projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
       sweep = await projectsSweepInFlight;
@@ -54083,7 +54085,7 @@ function createDaemon(deps) {
     const probes = [];
     for (let port = BASE_PORT; port < BASE_PORT + PORT_SPAN; port++) {
       if (port === boundPort) continue;
-      probes.push(probeDaemonIdentity(port, 300).then((identity) => ({ port, identity })));
+      probes.push(probeDaemonIdentity(port, 300, "127.0.0.1").then((identity) => ({ port, identity })));
     }
     const results = await Promise.all(probes);
     const entries = results.flatMap(({ port, identity }) => identity ? [discoveredProject(port, identity, false)] : []);
