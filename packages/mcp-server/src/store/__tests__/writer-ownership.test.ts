@@ -448,18 +448,139 @@ describe("writer-owned deltas", () => {
       ? ["draft", "superseded", "approved"] : ["draft", "approved", "superseded"]);
   });
 
-  it("retries a contended final mutation without waiting for another mutation", () => {
-    vi.useFakeTimers();
+  it.each([false, true])("reports an unsaved comment once through failure and rollback (forceFlush=%s)", (forceFlush) => {
+    const writer = seed();
+    const changed = vi.fn();
+    writer.onPendingCommentSaveFailureChange(() => { throw new Error("observer failed"); });
+    const unsubscribe = writer.onPendingCommentSaveFailureChange(changed);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const rename = fs.renameSync;
+    const failComments = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file("comments.json")) throw Object.assign(new Error("cannot save comments"), { code: "EACCES" });
+      return rename(from, to);
+    });
+    try {
+      expect(writer.hasPendingCommentSaveFailure()).toBe(false);
+      for (const id of ["one", "two"]) {
+        writer.addComment({ id, artifactId: "a", author: "human", content: `Note ${id}` });
+        if (forceFlush) expect(() => writer.forceFlush()).toThrow("cannot save comments");
+        else vi.advanceTimersByTime(100);
+        expect(changed.mock.calls).toEqual([[true]]);
+      }
+      expect(writer.hasPendingCommentSaveFailure()).toBe(true);
+      expect(fs.existsSync(file("comments.json"))).toBe(false);
+      expect(writer.getCommentsForArtifact("a").map(row => row.id)).toEqual(["one", "two"]);
+
+      failComments.mockRestore();
+      writer.setDecisionRejectionCommitFaultForTest((stage) => {
+        if (stage === "after_comments") throw new Error("cannot finish writing review");
+      });
+      expect(() => writer.commitDecisionRejection("d")).toThrow("cannot finish writing review");
+      expect(fs.existsSync(file("comments.json"))).toBe(false);
+      expect(changed.mock.calls).toEqual([[true]]);
+
+      writer.forceFlush();
+      expect(open().getCommentsForArtifact("a").map(row => row.id)).toEqual(["one", "two"]);
+      expect(writer.hasPendingCommentSaveFailure()).toBe(false);
+      expect(changed.mock.calls).toEqual([[true], [false]]);
+    } finally {
+      unsubscribe();
+      failComments.mockRestore();
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not warn about pending comments when only another collection fails to save", () => {
+    const writer = seed();
+    const changed = vi.fn();
+    writer.onPendingCommentSaveFailureChange(changed);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const rename = fs.renameSync;
+    const failArtifacts = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file("artifacts.json")) throw new Error("cannot save artifacts");
+      return rename(from, to);
+    });
+    try {
+      writer.renameArtifact("a", "pending title");
+      writer.addComment({ id: "note", artifactId: "a", author: "human", content: "A note" });
+      vi.advanceTimersByTime(100);
+      const reader = open();
+      expect(reader.getArtifacts()[0].title).toBe("original");
+      expect(reader.getComment("note")?.content).toBe("A note");
+      expect(writer.hasPendingCommentSaveFailure()).toBe(false);
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      failArtifacts.mockRestore();
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("warns once when a lock stays busy through the backoff and clears on eventual persistence", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const writer = seed();
+      const changed = vi.fn();
+      writer.onPendingCommentSaveFailureChange(changed);
+      writer.addComment({ id: "note", artifactId: "a", author: "human", content: "Still waiting" });
+      fs.writeFileSync(file(".flush.lock"), "held");
+      vi.advanceTimersByTime(1_500);
+      expect(changed).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1_600 + 2_000);
+      expect(changed.mock.calls).toEqual([[true]]);
+      fs.unlinkSync(file(".flush.lock"));
+      vi.advanceTimersByTime(2_000);
+      expect(open().getComment("note")?.content).toBe("Still waiting");
+      expect(changed.mock.calls).toEqual([[true], [false]]);
+    } finally {
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not turn a guarded page flush into a proof-free timer retry", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const writer = seed();
+      writer.addComment({ id: "note", artifactId: "a", author: "human", content: "Pending" });
+      fs.writeFileSync(file(".flush.lock"), "held");
+      expect(() => writer.forceFlush({
+        parentId: "a", proof: { commentIds: ["note"], digest: "0".repeat(64) },
+      })).toThrow(/lock busy/i);
+      fs.unlinkSync(file(".flush.lock"));
+      vi.advanceTimersByTime(500);
+      expect(fs.existsSync(file("comments.json"))).toBe(false);
+      expect(writer.hasPendingCommentSaveFailure()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])("retries lock contention without another mutation (forceFlush=%s)", (forceFlush) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const a = seed();
+      const changed = vi.fn();
+      a.onPendingCommentSaveFailureChange(changed);
       a.renameArtifact("a", "eventual");
+      a.addComment({ id: "note", artifactId: "a", author: "human", content: "Wait for the lock" });
       fs.writeFileSync(file(".flush.lock"), "held");
-      vi.advanceTimersByTime(100);
+      if (forceFlush) expect(() => a.forceFlush()).toThrow(/lock busy/i);
+      else vi.advanceTimersByTime(100);
       expect(JSON.parse(fs.readFileSync(file("artifacts.json"), "utf8"))[0].title).toBe("original");
+      expect(a.hasPendingCommentSaveFailure()).toBe(false);
+      expect(fs.existsSync(file("comments.json"))).toBe(false);
       fs.unlinkSync(file(".flush.lock"));
       vi.advanceTimersByTime(200);
-      expect(open().getArtifacts()[0].title).toBe("eventual");
+      const reader = open();
+      expect(reader.getArtifacts()[0].title).toBe("eventual");
+      expect(reader.getComment("note")?.content).toBe("Wait for the lock");
+      expect(changed).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       errors.mockRestore();

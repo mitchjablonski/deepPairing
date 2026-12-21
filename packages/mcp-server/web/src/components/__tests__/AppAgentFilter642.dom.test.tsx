@@ -45,6 +45,47 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it("shows a copy warning only for a loaded sibling with unsaved comments outside replay", async () => {
+  const bound = { sessionId: "bound", title: "Current agent", project: "Example", artifactCount: 1 };
+  const sibling = { sessionId: "B", title: "Agent B", project: "Example", artifactCount: 1 };
+  const absent = { sessionId: "C", title: "Agent C", project: "Example", artifactCount: 1 };
+  const healthy = { sessionId: "D", title: "Agent D", project: "Example", artifactCount: 1 };
+  let sessions = [
+    { ...bound, commentsUnsaved: true as const },
+    { ...sibling, commentsUnsaved: true as const },
+    { ...absent, commentsUnsaved: true as const },
+    healthy,
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) =>
+    Response.json(String(url).includes("/api/active-sessions") ? { sessions } : {})));
+  useConnectionStore.setState({ activeSessions: sessions });
+  seed([art("bound1", "bound"), art("b1", "B"), art("d1", "D")]);
+
+  render(<App />);
+  const bar = screen.getByRole("navigation", { name: "Sessions" });
+  const warning = screen.getByTestId("sibling-comment-save-warning");
+  expect(warning).toHaveAttribute("role", "status");
+  expect(warning).toBeVisible();
+  expect(warning).toHaveTextContent(
+    "Some comment changes haven’t been saved in Agent B. Copy any new comments before restarting deepPairing.",
+  );
+  expect(bar).not.toContainElement(warning);
+
+  // The aggregate view can still submit comments to a loaded card's owner.
+  act(() => useConnectionStore.setState({ sessionId: null }));
+  expect(screen.getByTestId("sibling-comment-save-warning")).toHaveTextContent("Current agent, Agent B.");
+  act(() => useConnectionStore.setState({ sessionId: "bound" }));
+
+  act(() => useReplayStore.setState({ active: true, sessionId: "history" }));
+  expect(screen.queryByTestId("sibling-comment-save-warning")).not.toBeInTheDocument();
+  act(() => useReplayStore.setState({ active: false, sessionId: null }));
+  expect(screen.getByTestId("sibling-comment-save-warning")).toBeVisible();
+
+  sessions = [bound, sibling, absent, healthy];
+  await act(async () => { await useConnectionStore.getState().refreshSessions(); });
+  expect(screen.queryByTestId("sibling-comment-save-warning")).not.toBeInTheDocument();
+});
+
 describe("#642 mounted App filter-following navigation", () => {
   it("#656 item 5 — under agent A, Next stays inside A while A has pending work, even when B's item ranks first globally", async () => {
     seed([

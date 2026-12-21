@@ -81,6 +81,15 @@ expect. Older sessions don't have one, which is normal. Posting
 refuses if fewer are found, or if the file is malformed. Neither alone stops
 the person from recording more verdicts.
 
+If a session opens with unreadable comment JSON or duplicate or missing
+comment IDs, the first finding verdict can trigger recovery. Before replacing
+the file, the daemon verifies a backup of the original bytes and marks the
+verdict history incomplete. Unparseable JSON survives only in the backup.
+Recovery refuses to discard individual rows it cannot safely repair when
+recording a verdict. A later save cannot restore permission to post.
+Preserve the backup and recover the missing history, or review the same PR
+and commit in a fresh session and obtain new approvals.
+
 `sessions merge` checks each session before rewriting ownership. If a
 verdict could move to a different finding or lose its revision history,
 the command keeps the source even with `--yes` and blocks posting from

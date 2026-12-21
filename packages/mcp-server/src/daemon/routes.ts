@@ -401,6 +401,9 @@ export function createActiveSessionRoutes(
         ...(meta?.label ? { label: meta.label } : {}),
         project: meta?.project ?? "",
         artifactCount: store.getArtifacts().length,
+        // A tab may comment on a sibling's card without subscribing to its
+        // socket. Let the existing session poll report that owner's save state.
+        ...(store.hasPendingCommentSaveFailure() ? { commentsUnsaved: true } : {}),
         // D8 (M8) — honest liveness. The data map deliberately retains
         // unregistered sessions (readable history); the UI needs to know
         // which still have a REGISTERED wrapper so dead sessions stop

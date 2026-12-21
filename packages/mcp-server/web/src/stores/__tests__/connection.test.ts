@@ -93,6 +93,66 @@ it("refreshes the displayed worker label when only the catalog label changes (#8
   expect(sessionLabelOf(useConnectionStore.getState().activeSessions[0]!, 0)).toBe("Reviewer");
 });
 
+describe("active session catalog comment warnings", () => {
+  const sibling = { sessionId: "B", title: "Sibling", project: "Example", artifactCount: 1 };
+
+  it("publishes warning and recovery when only the comment save flag changes", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ sessions: [sibling] }))
+      .mockResolvedValueOnce(Response.json({ sessions: [{ ...sibling, commentsUnsaved: true }] }))
+      .mockResolvedValueOnce(Response.json({ sessions: [sibling] }));
+    vi.stubGlobal("fetch", fetcher);
+
+    expect(await useConnectionStore.getState().refreshSessions()).toBe(true);
+    expect(useConnectionStore.getState().activeSessions).toEqual([sibling]);
+    expect(await useConnectionStore.getState().refreshSessions()).toBe(true);
+    expect(useConnectionStore.getState().activeSessions).toEqual([{ ...sibling, commentsUnsaved: true }]);
+    expect(await useConnectionStore.getState().refreshSessions()).toBe(true);
+    expect(useConnectionStore.getState().activeSessions).toEqual([sibling]);
+  });
+
+  it("keeps the newer valid catalog when an earlier request completes later", async () => {
+    const older = deferredResponse();
+    const newer = deferredResponse();
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise));
+    const first = useConnectionStore.getState().refreshSessions();
+    const second = useConnectionStore.getState().refreshSessions();
+    newer.resolve(Response.json({ sessions: [sibling] }));
+    expect(await second).toBe(true);
+
+    older.resolve(Response.json({ sessions: [{ ...sibling, commentsUnsaved: true }] }));
+    // The owner-routing guard may use the valid catalog that already beat this response.
+    expect(await first).toBe(true);
+    expect(useConnectionStore.getState().activeSessions).toEqual([sibling]);
+  });
+
+  it("drops old-project warnings and in-flight catalog responses on rebind", async () => {
+    useConnectionStore.getState().connect("A");
+    useConnectionStore.setState({
+      projectRoot: "/old", projectHash: "old", daemonStartedAt: "old",
+      activeSessions: [{ ...sibling, commentsUnsaved: true }],
+    });
+    const older = deferredResponse();
+    vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) =>
+      String(url).includes("/api/active-sessions") ? older.promise : Promise.resolve(Response.json({}))));
+    const first = useConnectionStore.getState().refreshSessions();
+
+    activeAdapter.emit({
+      type: "connected", projectRoot: "/new", projectHash: "new", daemonStartedAt: "new",
+      state: { sessionId: "A", artifacts: [], comments: [], requests: [], decisions: [] },
+    });
+    await flush();
+    expect(useConnectionStore.getState().projectRoot).toBe("/new");
+    expect(useConnectionStore.getState().activeSessions[0]?.commentsUnsaved).toBeUndefined();
+
+    older.resolve(Response.json({ sessions: [{ ...sibling, commentsUnsaved: true }] }));
+    expect(await first).toBe(false);
+    expect(useConnectionStore.getState().activeSessions[0]?.commentsUnsaved).toBeUndefined();
+  });
+});
+
 describe("#712 applied Companion snapshot acknowledgement", () => {
   const snapshot = (sessionId = "A") => ({ sessionId, artifacts: [], comments: [], requests: [], decisions: [] });
   it("acknowledges the exact nonce only after installing a complete live snapshot", async () => {
@@ -1120,6 +1180,131 @@ describe("connection store — handleMessage dispatch", () => {
       // Two emits within the debounce window — only one toast.
       expect(useToastStore.getState().toasts).toHaveLength(1);
     });
+  });
+});
+
+describe("comment save warnings", () => {
+  const title = "Some comment changes haven’t been saved.";
+  let useToastStore: typeof import("../toast").useToastStore;
+  const warnings = () => useToastStore.getState().toasts.filter((toast) => toast.title === title);
+  const emitStatus = (sessionId: string, unsaved: boolean) =>
+    activeAdapter.emit({ type: "comment_save_status", sessionId, unsaved });
+  const emitSnapshot = (commentsUnsaved?: boolean) => activeAdapter.emit({
+    type: "connected",
+    commentsUnsaved,
+    state: { sessionId: "A", artifacts: [], comments: [], requests: [], decisions: [] },
+  });
+
+  beforeEach(async () => {
+    ({ useToastStore } = await import("../toast"));
+    useToastStore.getState().dismissAll();
+  });
+
+  it("keeps one sticky warning until the session confirms its comments were saved", async () => {
+    useConnectionStore.getState().connect("A");
+    const otherToast = useToastStore.getState().push({ kind: "info", title: "Other notice", ttl: 0 });
+    emitStatus("A", true);
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toMatchObject([{
+      kind: "error",
+      ttl: 0,
+      body: "Copy any new comments before restarting deepPairing.",
+    }]);
+
+    emitStatus("A", false);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+    expect(useToastStore.getState().toasts.map((toast) => toast.id)).toEqual([otherToast]);
+
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("restores the warning from a complete snapshot and clears it only on a definite saved status", async () => {
+    useConnectionStore.getState().connect("A");
+    emitSnapshot(true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+    const warningId = warnings()[0]?.id;
+
+    activeAdapter.disconnect();
+    expect(warnings()[0]?.id).toBe(warningId);
+    activeAdapter.connect();
+    emitSnapshot(true);
+    await flush();
+    emitSnapshot();
+    await flush();
+    activeAdapter.emit({ type: "connected", commentsUnsaved: false, state: { sessionId: "A" } });
+    await flush();
+    expect(warnings().map((toast) => toast.id)).toEqual([warningId]);
+
+    emitSnapshot(false);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it("restores a dismissed warning when reconnect confirms comments are still unsaved", async () => {
+    useConnectionStore.getState().connect("A");
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+    useToastStore.getState().dismiss(warnings()[0]!.id);
+    expect(warnings()).toHaveLength(0);
+
+    activeAdapter.disconnect();
+    activeAdapter.connect();
+    emitSnapshot(true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("does not warn an unbound tab about another session", async () => {
+    useConnectionStore.getState().connect();
+    activeAdapter.emit({ type: "connected", commentsUnsaved: true, sessions: [] });
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it("clears the old warning on switch and ignores late statuses for the previous session", async () => {
+    useConnectionStore.getState().connect("A");
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+
+    emitStatus("A", true);
+    useConnectionStore.getState().switchSession("B");
+    expect(warnings()).toHaveLength(0);
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+
+    emitStatus("B", true);
+    emitStatus("A", false);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("hides the live warning in replay until the live session is restored", async () => {
+    const { useReplayStore } = await import("../replay");
+    useConnectionStore.getState().connect("A");
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(1);
+
+    useReplayStore.setState({ active: true, sessionId: "history" });
+    expect(warnings()).toHaveLength(0);
+    emitStatus("A", true);
+    await flush();
+    expect(warnings()).toHaveLength(0);
+
+    useReplayStore.setState({ exiting: true });
+    emitSnapshot(true);
+    await flush();
+    expect(useReplayStore.getState().active).toBe(false);
+    expect(warnings()).toHaveLength(1);
   });
 });
 

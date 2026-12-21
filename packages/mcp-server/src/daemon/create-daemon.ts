@@ -275,7 +275,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   const daemonProjectHash = projectHashOf(projectRoot);
   // MP1 — the actual bound port, set once index.ts's bind loop succeeds.
   // Factory-scoped so route handlers defined before the server starts can read
-  // it at call time (e.g. /api/projects, to mark which discovered daemon is self).
+  // it at call time (e.g. /api/projects, to advertise the serving daemon).
   let boundPort = 0;
   const dpDir = path.join(projectRoot, ".deeppairing");
   const daemonInfoFile = path.join(dpDir, "daemon.json");
@@ -403,6 +403,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     log(`Creating session: ${sessionId}`);
     const store = new FileStore(projectRoot, sessionId);
     sessions.set(sessionId, store);
+    store.onPendingCommentSaveFailureChange((unsaved) => {
+      if (disposed || sessions.get(sessionId) !== store) return;
+      broadcast(sessionId, { type: "comment_save_status", unsaved });
+    });
     // #470 (§7) — startup reconciliation: finish any admitted operation a
     // crash left without completedAt, through the session's operation queue.
     if (!sessionId.startsWith("demo_")) reconcileAdmittedOperations(sessionId, store);
@@ -856,7 +860,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     return n;
   }
 
-  app.get("/api/daemon-info", (c) => {
+  function localDaemonIdentity(): DaemonIdentity {
     // AA4 — projectHash is the value the browser must send back in
     // X-Project-Hash for any X-Session-Id'd request. Advertised here so a
     // future client can verify before sending mutations.
@@ -868,14 +872,18 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // #848 — deepLinkProjectGuard: this daemon's companion strips a deep link
     // whose `project=` is not its hash (web/src/main.tsx), so an inbox in
     // another project may link here directly.
-    return c.json({ pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
+    return { pid: process.pid, projectRoot, projectHash: daemonProjectHash, startedAt, version, pendingCount: computeDaemonPendingCount(), deepLinkProjectGuard: true };
+  }
+
+  app.get("/api/daemon-info", (c) => {
+    return c.json({ ...localDaemonIdentity(), unansweredQuestionCount: computeDaemonUnansweredCount() });
   });
 
   // MP1 (multi-project spike) — discover every live deepPairing daemon so the
   // SPA can offer a one-page project switcher. The browser can't quickly sweep
   // 128 ports itself, so the daemon does it server-side (reusing the same
-  // probeDaemonIdentity used by `deeppairing list`) and returns the peers,
-  // including itself. This is a read-only discovery endpoint (no session data),
+  // probeDaemonIdentity used by `deeppairing list`) and returns the peers
+  // together with the serving daemon. This is a read-only endpoint (no session data),
   // so it's exempt from the X-Project-Hash gate like /api/daemon-info.
   // B1 — the sweep is expensive (PORT_SPAN=128 parallel probes, and every live
   // peer daemon answers /api/daemon-info), and every visible tab polls this
@@ -888,30 +896,35 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // ride the cache (sweep cadence settles at 60s). Freshness where it matters
   // comes from the ?fresh=1 bypass the dropdown-open refresh sends.
   const PROJECTS_SWEEP_TTL_MS = 35_000;
-  let projectsSweepCache: { at: number; payload: unknown } | null = null;
+  type ProjectsSweep = { at: number; payload: ReturnType<typeof projectsPayload> };
+  let projectsSweepCache: ProjectsSweep | null = null;
   // Single-flight: concurrent requests during a sweep share the same promise
   // instead of each launching their own 128-probe fan-out.
-  let projectsSweepInFlight: Promise<unknown> | null = null;
+  let projectsSweepInFlight: Promise<ProjectsSweep> | null = null;
 
-  async function readProjectsSweep(fresh: boolean): Promise<unknown> {
+  async function readProjectsSweep(fresh: boolean): Promise<ProjectsSweep["payload"]> {
     // fresh=1 bypasses the TTL but still rides a <2s-old result — CORS blocks
     // cross-origin READS, not request execution, so without this floor a
     // drive-by page could force back-to-back 128-probe sweeps.
     const maxAge = fresh ? 2_000 : PROJECTS_SWEEP_TTL_MS;
-    if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return projectsSweepCache.payload;
-    }
-    if (!projectsSweepInFlight) {
-      projectsSweepInFlight = sweepProjects().finally(() => {
+    let sweep = projectsSweepCache;
+    if (!sweep || Date.now() - sweep.at >= maxAge) {
+      projectsSweepInFlight ??= sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
+      sweep = await projectsSweepInFlight;
     }
-    return projectsSweepInFlight;
+    // A sweep may have completed before the listener bound. Refresh just the
+    // local entry, keeping the peer snapshot and its original cache deadline.
+    if (sweep.payload.selfPort !== boundPort) {
+      sweep.payload = projectsPayload(sweep.payload.projects);
+    }
+    return sweep.payload;
   }
 
   app.get("/api/projects", async (c) => {
     const payload = await readProjectsSweep(c.req.query("fresh") === "1");
-    return c.json(payload as any);
+    return c.json(payload);
   });
 
   // #848 — the companion credential check (constant-time).
@@ -950,8 +963,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     const fresh = c.req.query("fresh") === "1";
     let peers: InboxPeer[] = [];
     try {
-      const sweep = (await readProjectsSweep(fresh)) as { projects?: InboxPeer[] };
-      peers = sweep.projects ?? [];
+      peers = (await readProjectsSweep(fresh)).projects;
     } catch (err) {
       // No sweep = every peer reads as offline; the list itself still renders.
       log(`[inbox] project sweep failed: ${err}`);
@@ -1019,52 +1031,48 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     return c.json({ verified });
   });
 
-  async function sweepProjects(): Promise<unknown> {
+  function discoveredProject(port: number, identity: DaemonIdentity, isSelf: boolean) {
+    const root = identity.projectRoot;
+    const segs = root.split(/[\\/]/).filter(Boolean);
+    // Switcher activity and open decisions come from a best-effort disk scan
+    // for every project, so peers need only answer the identity request.
+    const bank = summarizeProject(root);
+    return {
+      projectRoot: root,
+      projectHash: projectHashOf(root),
+      port,
+      label: segs[segs.length - 1] ?? root,
+      isSelf,
+      // An older peer may omit its pending count or version.
+      pendingCount: identity.pendingCount ?? 0,
+      ...(typeof identity.version === "string" ? { version: identity.version } : {}),
+      // Only advertise guarded deep links when the reported hash agrees.
+      ...(isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true as const } : {}),
+      lastActivity: bank.lastActivity,
+      openDecisionCount: bank.openDecisionCount,
+    };
+  }
+
+  function projectsPayload(entries: ReturnType<typeof discoveredProject>[]) {
+    const projects = entries.filter((entry) => !entry.isSelf && entry.port !== boundPort);
+    if (boundPort) projects.push(discoveredProject(boundPort, localDaemonIdentity(), true));
+    projects.sort((a, b) => a.label.localeCompare(b.label) || a.port - b.port);
+    return { projects, selfPort: boundPort, selfHash: daemonProjectHash };
+  }
+
+  async function sweepProjects(): Promise<ProjectsSweep> {
     const probes: Array<Promise<{ port: number; identity: DaemonIdentity | null }>> = [];
     for (let port = BASE_PORT; port < BASE_PORT + PORT_SPAN; port++) {
+      if (port === boundPort) continue;
       probes.push(probeDaemonIdentity(port, 300).then((identity) => ({ port, identity })));
     }
     const results = await Promise.all(probes);
-    const projects = results
-      .filter((r) => r.identity !== null)
-      .map((r) => {
-        const identity = r.identity!;
-        const root = identity.projectRoot;
-        const segs = root.split(/[\\/]/).filter(Boolean);
-        // Context-bank enrichment — the two numbers the switcher wants but the
-        // identity probe can't give: when this project last saw activity, and
-        // how many decisions are still waiting on the human there. Read from
-        // the peer's DISK (a read-only session walk) rather than asking its
-        // daemon, so the sweep stays one round of probes and a peer that is
-        // slow/wedged can't stall the switcher. Additive + optional: a project
-        // we can't read reports `openDecisionCount: 0` and no lastActivity —
-        // never a failed sweep.
-        const bank = summarizeProject(root);
-        return {
-          projectRoot: root,
-          projectHash: projectHashOf(root),
-          port: r.port,
-          label: segs[segs.length - 1] ?? root,
-          isSelf: r.port === boundPort,
-          // MP1 — per-project "agent waiting" count (from each peer's
-          // /api/daemon-info). Drives the switcher badge + global indicator.
-          // #849 — probeDaemonIdentity validates + carries it; an older peer
-          // that omits it reads as 0.
-          pendingCount: identity.pendingCount ?? 0,
-          // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
-          // skip views it does not have (focus view, ?artifact=). Optional.
-          ...(typeof identity.version === "string" ? { version: identity.version } : {}),
-          // #848 — guarded only when the peer's reported hash agrees with
-          // the hash of the root it reports (isGuardedDeepLinkTarget).
-          ...(isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {}),
-          lastActivity: bank.lastActivity,
-          openDecisionCount: bank.openDecisionCount,
-        };
-      })
-      .sort((a, b) => a.label.localeCompare(b.label));
-    const payload = { projects, selfPort: boundPort, selfHash: daemonProjectHash };
-    projectsSweepCache = { at: Date.now(), payload };
-    return payload;
+    const entries = results.flatMap(({ port, identity }) =>
+      identity ? [discoveredProject(port, identity, false)] : []);
+    const payload = projectsPayload(entries);
+    const sweep = { at: Date.now(), payload };
+    projectsSweepCache = sweep;
+    return sweep;
   }
 
   // AA3 — cooperative shutdown endpoint. The doctor's project-mismatch
@@ -1529,6 +1537,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
             presenceNonce = companionPresence.offer(sessionId, () => !cleanedUp && ws.readyState === 1);
           }
           ws.send(JSON.stringify({ type: "connected", state, projectRoot, projectHash: daemonProjectHash, daemonStartedAt: startedAt,
+            commentsUnsaved: store.hasPendingCommentSaveFailure(),
             ...(presenceNonce ? { companionPresenceNonce: presenceNonce } : {}) }));
         } catch (error) {
           const knownConflict = isSessionReviewConflictError(error);

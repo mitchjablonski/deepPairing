@@ -237,6 +237,21 @@ server or hooks inside WSL, Linux spawns `"command": "node"` and fails with
 
 Install Node 22 or 24 inside WSL so `which node` resolves from your WSL shell.
 
+## Some comment changes haven’t been saved
+
+Copy any new comments from the affected session before restarting deepPairing.
+A note can appear in the companion before the daemon finishes writing it to
+disk. If you commented on another session’s card, check the notice below
+Sessions for the affected session name. That notice updates on the next
+session refresh.
+
+Check that the project has free disk space and that the daemon can write to
+the session directory. Dismissing a warning does not save anything. If the
+problem persists, copy pending text first, then stop the daemon and other
+writers and preserve the session files before attempting manual repairs.
+After reopening, compare the thread with your copy before resubmitting.
+If GitHub posting stays blocked, follow the [verdict recovery guidance](pr-posting-contract.md#verdicts-on-single-findings).
+
 ## session_review_conflict
 
 Two session writers raced: one changed reviewed artifact identity while another
