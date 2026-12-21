@@ -2530,6 +2530,88 @@ describe("#849 — the switcher's waiting count and the bank's needs-you count",
     expect(unverified.session?.salience).not.toContain("needs-you");
   });
 
+  it("/api/projects advertises the bound daemon even when every peer is unavailable", async () => {
+    const { tmpDir, daemon } = makeDaemon();
+    const selfPort = BASE_PORT + PORT_SPAN - 1;
+    daemon.setBoundPort(selfPort);
+    const store = daemon.createSession("s_self");
+    store.createArtifact({ id: "self_plan", type: "plan", title: "Plan awaiting review", content: {} });
+    store.forceFlush();
+    const info = await (await daemon.app.request("/api/daemon-info")).json();
+    expect(info.pendingCount).toBe(1);
+
+    const probe = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
+    try {
+      const res = await daemon.app.request("/api/projects?fresh=1");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        selfPort,
+        selfHash: projectHashOf(tmpDir),
+        projects: [{
+          projectRoot: tmpDir,
+          projectHash: projectHashOf(tmpDir),
+          port: selfPort,
+          label: path.basename(tmpDir),
+          isSelf: true,
+          pendingCount: info.pendingCount,
+          version: info.version,
+          deepLinkProjectGuard: true,
+          lastActivity: expect.any(String),
+          openDecisionCount: 0,
+        }],
+      });
+      expect(probe).toHaveBeenCalledTimes(PORT_SPAN - 1);
+      expect(probe).not.toHaveBeenCalledWith(`http://localhost:${selfPort}/api/daemon-info`, expect.anything());
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("/api/projects adds self on bind without repeating a cached peer sweep", async () => {
+    const { tmpDir, daemon } = makeDaemon();
+    const peer = makeDaemon();
+    const peerPort = BASE_PORT;
+    const selfPort = BASE_PORT + PORT_SPAN - 1;
+    // A different daemon can appear at the eventual listening port in a
+    // pre-bind result. Keep the live peer while replacing that stale row.
+    const probe = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const port = Number(new URL(String(input)).port);
+      if (port === peerPort || port === selfPort) return peer.daemon.app.request("/api/daemon-info");
+      return new Response(null, { status: 503 });
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const read = async () => (await daemon.app.request("/api/projects?fresh=1")).json();
+      const [before, concurrent] = await Promise.all([read(), read()]);
+      expect(before).toMatchObject({
+        selfPort: 0,
+        projects: [
+          { port: peerPort, projectRoot: peer.tmpDir, isSelf: false },
+          { port: selfPort, projectRoot: peer.tmpDir, isSelf: false },
+        ],
+      });
+      expect(concurrent).toEqual(before);
+      expect(probe).toHaveBeenCalledTimes(PORT_SPAN);
+
+      daemon.setBoundPort(selfPort);
+      const bound = await read();
+      expect(bound.selfPort).toBe(selfPort);
+      expect(bound.projects).toHaveLength(2);
+      expect(bound.projects).toEqual(expect.arrayContaining([
+        expect.objectContaining({ port: peerPort, projectRoot: peer.tmpDir, isSelf: false }),
+        expect.objectContaining({ port: selfPort, projectRoot: tmpDir, isSelf: true }),
+      ]));
+      expect(probe).toHaveBeenCalledTimes(PORT_SPAN);
+
+      vi.setSystemTime(Date.now() + 2_001);
+      expect(await read()).toEqual(bound);
+      expect(probe).toHaveBeenCalledTimes(2 * PORT_SPAN - 1);
+    } finally {
+      probe.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("/api/projects reports a live peer's pendingCount instead of 0", async () => {
     const peer = makeDaemon();
     const peerStore = peer.daemon.createSession("s_peer");
