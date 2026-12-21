@@ -62,6 +62,8 @@ interface ActiveSession {
   label?: string;
   project: string;
   artifactCount: number;
+  /** Present only when this session's daemon has an unsaved comment change. */
+  commentsUnsaved?: true;
   /** D8 (M8) — wrapper still registered on the daemon. Optional: old daemons omit it. */
   live?: boolean;
   /** #460 — monotonic per-session change counter (status changes + comments
@@ -215,6 +217,9 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
   let connectionGeneration = 0;
   let sessionGeneration = 0;
   let snapshotGeneration = 0;
+  let catalogGeneration = 0;
+  let catalogRequest = 0;
+  let appliedCatalogRequest = 0;
   let pendingRecovery: {
     connection: number;
     session: number;
@@ -238,15 +243,17 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
 
   let commentSaveToastId: string | null = null;
   const updateCommentSaveWarning = (unsaved: boolean) => {
-    if (unsaved && commentSaveToastId === null) {
-      commentSaveToastId = useToastStore.getState().push({
+    const toasts = useToastStore.getState();
+    if (unsaved) {
+      if (toasts.toasts.some((toast) => toast.id === commentSaveToastId)) return;
+      commentSaveToastId = toasts.push({
         kind: "error",
-        title: "Some comments haven’t been saved to disk.",
-        body: "Copy them from this session before you restart deepPairing.",
+        title: "Some comment changes haven’t been saved.",
+        body: "Copy any new comments before restarting deepPairing.",
         ttl: 0,
       });
     } else if (!unsaved && commentSaveToastId !== null) {
-      useToastStore.getState().dismiss(commentSaveToastId);
+      toasts.dismiss(commentSaveToastId);
       commentSaveToastId = null;
     }
   };
@@ -543,8 +550,13 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           const clearReviewEnded = sessionId !== previousSessionId ||
             (projectChanged && get().reviewEnded === reviewEndedAtReceipt);
           if (sessionId !== previousSessionId || projectChanged) updateCommentSaveWarning(false);
+          const catalogSourceChanged = projectChanged || daemonRestarted;
+          if (catalogSourceChanged) catalogGeneration++;
           set({
             sessionId,
+            ...(catalogSourceChanged ? {
+              activeSessions: get().activeSessions.map(({ commentsUnsaved: _oldWarning, ...session }) => session),
+            } : {}),
             ...(clearReviewEnded ? { reviewEnded: null } : {}),
             projectRoot: data.projectRoot ?? null,
             // AA4 — capture the daemon's projectHash so api.ts can echo
@@ -1526,17 +1538,23 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       // Bug A — return the promise (resolving true/false) so the foreign-owner
       // guard can AWAIT a fresh fetch before blocking. The internal catch keeps
       // fire-and-forget callers (the 10s poll) free of unhandled rejections.
-      return apiGet(`${apiBase()}/api/active-sessions`)
+      const base = apiBase();
+      const generation = catalogGeneration;
+      const request = ++catalogRequest;
+      const currentSource = () => generation === catalogGeneration && base === apiBase();
+      return apiGet(`${base}/api/active-sessions`)
         .then(async (r) => {
-          // #624 — retain the last validated catalog on transport/payload
-          // failure. An error body is not evidence that a session departed.
-          if (!r.ok) return false;
-          const data = await r.json();
+          // #624 — retain the last valid catalog if this response is unreadable.
+          const data = r.ok ? await r.json() : null;
+          if (!currentSource()) return false;
+          // A newer valid response already answered this refresh for our callers.
+          if (request < appliedCatalogRequest) return true;
           if (!Array.isArray(data?.sessions) || !data.sessions.every((session: unknown) =>
             session !== null && typeof session === "object" && "sessionId" in session &&
             typeof session.sessionId === "string" && session.sessionId.length > 0,
           )) return false;
           const next: ActiveSession[] = data.sessions;
+          appliedCatalogRequest = request;
           // D6 (P1) — equality bail. An unconditional set minted a new array
           // identity every 10s poll, re-rendering the ENTIRE App subtree at
           // idle. Compare all rendered fields (id alone would freeze the
@@ -1553,6 +1571,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
                 p.label === n.label &&
                 p.project === n.project &&
                 p.artifactCount === n.artifactCount &&
+                p.commentsUnsaved === n.commentsUnsaved &&
                 // #460 — the sibling change signal must propagate too.
                 p.revision === n.revision &&
                 p.revisionEpoch === n.revisionEpoch &&
@@ -1573,7 +1592,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           if (!sameUnverified) set({ unverifiedSessions: nextUnverified });
           return true;
         })
-        .catch(() => false);
+        .catch(() => currentSource() && request < appliedCatalogRequest);
     },
 
     // MP1 (multi-project spike) — repoint the entire SPA at another project's

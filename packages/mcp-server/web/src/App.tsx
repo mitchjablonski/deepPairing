@@ -234,6 +234,18 @@ function LiveApp() {
   // replay hides rows created after the cursor (an all-future replay renders
   // the walkthrough, which has no Artifacts nav).
   const allArtifacts = useArtifactStore((s) => s.artifacts);
+  const siblingSaveWarnings = !replayOn && sessionId !== null
+    ? activeSessions.flatMap((session, index) => {
+        if (session.sessionId === sessionId || session.commentsUnsaved !== true ||
+            !allArtifacts.some((artifact) => artifact.sessionId === session.sessionId)) return [];
+        const label = sessionLabelOf(session, index);
+        const position = `Session ${index + 1}`;
+        if (label === session.sessionId) return [position];
+        const sharedLabel = activeSessions.some((other, otherIndex) =>
+          otherIndex !== index && sessionLabelOf(other, otherIndex) === label);
+        return [sharedLabel ? `${label} (${position})` : label];
+      })
+    : [];
   const replayAt = useReplayStore((s) => s.cursor);
   const queueHasRows = useMemo(() => allArtifacts.some((a) => a.status !== "superseded" &&
     !(replayOn && replayAt && a.createdAt > replayAt)), [allArtifacts, replayOn, replayAt]);
@@ -1277,6 +1289,16 @@ function LiveApp() {
             always-present session bar, far from the composer. */}
         <ProvenanceChip provenance={provenance} className="ml-auto" />
       </nav>
+
+      {siblingSaveWarnings.length > 0 && (
+        <p
+          role="status"
+          data-testid="sibling-comment-save-warning"
+          className="shrink-0 break-words border-b border-accent-amber/20 bg-accent-amber-dim/40 px-3 py-1.5 text-xs text-text-primary"
+        >
+          Some comment changes haven’t been saved in {siblingSaveWarnings.join(", ")}. Copy any new comments before restarting deepPairing.
+        </p>
+      )}
 
       {artifactLinkNotice && isCurrentSessionTransition(artifactLinkNotice.transition) && (
         <div data-testid="artifact-link-notice" className="flex shrink-0 items-start gap-3 border-b border-border-default bg-surface-secondary px-3 py-2 text-xs">

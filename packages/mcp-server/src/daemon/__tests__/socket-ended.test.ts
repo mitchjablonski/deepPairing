@@ -147,6 +147,12 @@ describe("companion comment persistence", () => {
     expect(response.status).toBe(200);
     const type = "comment_save_status";
     expect(await author.next(type)).toEqual({ type, sessionId, unsaved: true });
+    const catalog = async () => {
+      const res = await r.daemon.app.request("/api/active-sessions", { headers: { "X-Project-Hash": r.hash } });
+      expect(res.status).toBe(200);
+      return (await res.json()).sessions as Array<{ sessionId: string; commentsUnsaved?: boolean }>;
+    };
+    expect((await catalog()).filter(row => row.commentsUnsaved).map(row => row.sessionId)).toEqual([sessionId]);
     expect(fs.readFileSync(file, "utf8")).toBe("{broken");
     const reopened = await tab(r, sessionId);
     expect(await reopened.next("connected")).toMatchObject({
@@ -157,6 +163,7 @@ describe("companion comment persistence", () => {
     const saved = { type, sessionId, unsaved: false };
     expect(await author.next(type, 2)).toEqual(saved);
     expect(await reopened.next(type)).toEqual(saved);
+    expect((await catalog()).some(row => row.commentsUnsaved)).toBe(false);
     expect(other.of(type)).toEqual([]);
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject([{ content: "Keep my note" }]);
     expect(await (await tab(r, sessionId)).next("connected")).toMatchObject({ commentsUnsaved: false });
