@@ -519,8 +519,25 @@ describe("writer-owned deltas", () => {
     }
   });
 
+  it("does not turn a guarded page flush into a proof-free timer retry", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const writer = seed();
+      writer.addComment({ id: "note", artifactId: "a", author: "human", content: "Pending" });
+      fs.writeFileSync(file(".flush.lock"), "held");
+      expect(() => writer.forceFlush({
+        parentId: "a", proof: { commentIds: ["note"], digest: "0".repeat(64) },
+      })).toThrow(/lock busy/i);
+      fs.unlinkSync(file(".flush.lock"));
+      vi.advanceTimersByTime(500);
+      expect(fs.existsSync(file("comments.json"))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])("retries lock contention without another mutation (forceFlush=%s)", (forceFlush) => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const a = seed();

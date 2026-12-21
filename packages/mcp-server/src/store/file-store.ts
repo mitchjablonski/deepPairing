@@ -1113,8 +1113,11 @@ export class FileStore implements IStore {
     try {
       this.flush(pageFeedback);
     } catch (error) {
-      // Contention shouldn't discard the ordinary save this call interrupted.
-      if (hadScheduledFlush && isFileLockError(error)) this.scheduleFlush();
+      // Restore an interrupted comment save, but never retry a guarded page
+      // revision through the ordinary timer without its feedback proof.
+      if (hadScheduledFlush && !pageFeedback && isFileLockError(error) && this.hasUnflushedComments()) {
+        this.scheduleFlush();
+      }
       throw error;
     }
   }
