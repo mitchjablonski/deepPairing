@@ -554,6 +554,7 @@ describe("writer-owned deltas", () => {
       fs.unlinkSync(file(".flush.lock"));
       vi.advanceTimersByTime(500);
       expect(fs.existsSync(file("comments.json"))).toBe(false);
+      expect(writer.hasPendingCommentSaveFailure()).toBe(true);
     } finally {
       vi.useRealTimers();
     }

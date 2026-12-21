@@ -1168,8 +1168,9 @@ export class FileStore implements IStore {
     } catch (error) {
       // Restore an interrupted comment save, but never retry a guarded page
       // revision through the ordinary timer without its feedback proof.
-      if (hadScheduledFlush && !pageFeedback && isFileLockError(error) && this.hasUnflushedComments()) {
-        this.scheduleFlush();
+      if (hadScheduledFlush && isFileLockError(error) && this.hasUnflushedComments()) {
+        if (pageFeedback) this.setPendingCommentSaveFailure(true);
+        else this.scheduleFlush();
       }
       throw error;
     }
